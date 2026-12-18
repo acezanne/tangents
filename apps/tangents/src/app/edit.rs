@@ -725,8 +725,8 @@ impl Tangents {
         // Another document: its chains are not this one's in another order.
         self.fx_seen = None;
         self.pending_states.clear();
-        self.studio = studio;
-        self.projects = projects;
+        super::scoped::Scoped::set_main(&mut self.studio, studio);
+        super::scoped::Scoped::set_main(&mut self.projects, projects);
         // Tied to the new project's history at the end (`attach_history`).
         self.hist = super::history::HistLink::default();
         self.studio.rolls = super::roll_tracks::rolls_in(&self.projects.meta.tracks);

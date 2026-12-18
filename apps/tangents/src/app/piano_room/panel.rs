@@ -8,8 +8,9 @@
 //! - input › midi in (the device chooser), › file (choose or drop one, its name, play/pause and
 //!   stop, where it is, its speed and tempo, the files' snap), › code (the instrument tracks'
 //!   pattern editor, play/pause, its tempo; see `code_play`);
-//! - sound › tone (tg-piano's two pads, the dynamic range, autotouch, hd), › scale (root, scale,
-//!   snap played notes);
+//! - sound: its level (the room's channel's fader), then › instrument (tg-piano · tg-synth ·
+//!   tg-mid · tg-noise · plug-in), › tone (the chosen instrument's rows), › effects (the
+//!   channel's effects and plug-in inserts), › scale (root, scale, snap played notes);
 //! - look & feel › piano (lines, textures, wood, gloss, hatching), › roll (the roll mod and the
 //!   holographic pane's settings, dimmed and inert unless it shows), › floor (its pad, hatching),
 //!   › light (the candles), › background (plain or a gradient, its colours, the lines' colour).
@@ -17,87 +18,40 @@
 //! It stands on its own opaque ground (the theme's panel over the theme's background), so it
 //! reads whatever the room's colours are.
 //!
-//! A thin adapter, not a second panel: the widgets and the values' wording are the inspector's
-//! (`synth_pads`, `pads::cell`/`pair`, `range`, `switch`, `xy`, `panel::piano::pad_values`), but
-//! they set the room's own piano, which is no project's track: so they are not bound controls
-//! (no lanes, no matrix, no undo in a project), and are listed in the census as such.
+//! The sound's controls are the inspector's own, not copies: the instrument switch
+//! (`inst_switch`), the instrument's rows and the effects' (`panel::rows`, `panel::effects`), the
+//! channel's fader as a bound control; built with the room's document in place of the project's
+//! and their messages handled so (see `doc`), wrapped as [`RoomMsg::Inner`]. Laid out for a
+//! `doc::PANE_W` inspector: the panel's content is as wide as that one's.
 
 use super::{Fold, RoomColour, RoomMsg, Tangents};
 use crate::app::settings_panel::disclosure_hint;
 use crate::app::look_feel::swatch_row;
 use crate::ui::color_picker;
 use crate::app::Message;
-use crate::app::panel::piano::{AUTOTOUCH, RANGE, autotouch_text, pad_values};
+use crate::app::inst_switch::Pos;
 use crate::ui::range::{Range, RangeInput};
-use crate::ui::synth_pads::{self, Which};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _};
-use crate::ui::xy::{self, XyInput};
-use crate::ui::{icons::Icon, menu, pads, switch};
+use crate::ui::xy;
+use crate::ui::{icons::Icon, menu, switch};
 use iced::widget::{Column, button, column, container, row, scrollable, space, text, tooltip};
 use iced::{Alignment, Element, Length};
-use soundcraft_dsp::plugins::piano::{HD_PARAM, PIANO_INFO};
 
-/// The panel's width, and its pads' side.
+/// The panel's width.
 const WIDTH: f32 = 300.0;
+/// A subsection's controls' inset (the section's and its own): the inspector's controls are laid
+/// out for the width left (see `doc::PANE_W`).
+const SECTION_IN: f32 = 8.0;
+const SUB_IN: f32 = 12.0;
 /// The header's words and a section's heading.
 const TITLE: f32 = 15.0;
 const SECTION: f32 = theme::TEXT_MD;
-const SIDE: f32 = 128.0;
+/// The instrument switch's positions in the room (no "off": the room is to be heard).
+const POSITIONS: [Pos; 5] = [Pos::Piano, Pos::Synth, Pos::Mid, Pos::Noise, Pos::Plugin];
 const LABEL_W: f32 = 74.0;
 const VALUE_W: f32 = 46.0;
 
 impl Tangents {
-    fn room_value(&self, id: &str) -> f32 {
-        let d = PIANO_INFO.param(id).map_or(0.0, |p| p.default);
-        self.room.sound.as_ref().and_then(|s| s.param(id)).unwrap_or(d)
-    }
-
-    fn room_travel(&self, id: &str) -> f32 {
-        PIANO_INFO.param(id).map_or(0.0, |p| p.to_normalized(self.room_value(id)))
-    }
-
-    fn room_set_travel(&mut self, id: &str, t: f32) {
-        let Some(p) = PIANO_INFO.param(id) else { return };
-        let v = p.from_normalized(t.clamp(0.0, 1.0));
-        if let Some(s) = &mut self.room.sound {
-            s.set_param(id, v);
-        }
-    }
-
-    pub(super) fn room_pad(&mut self, which: Which, i: XyInput) {
-        let [a, b] = which.ids();
-        let now = (self.room_travel(a), self.room_travel(b));
-        let to = match i {
-            XyInput::Begin(Some(at)) => at,
-            XyInput::Drag { dx, dy, fine } => xy::dragged(now, dx, dy, fine),
-            XyInput::Reset => {
-                let d = |id: &str| PIANO_INFO.param(id).map_or(0.0, |p| p.to_normalized(p.default));
-                (d(a), d(b))
-            }
-            XyInput::Begin(None) | XyInput::End | XyInput::Context(_) => return,
-        };
-        self.room_set_travel(a, to.0);
-        self.room_set_travel(b, to.1);
-    }
-
-    pub(super) fn room_range(&mut self, head: usize, i: RangeInput) {
-        let id = match head {
-            0 | 1 => RANGE[head],
-            _ => AUTOTOUCH,
-        };
-        match i {
-            RangeInput::Drag(_, dn) => {
-                let t = self.room_travel(id) + dn;
-                self.room_set_travel(id, t);
-            }
-            RangeInput::Reset(_) => {
-                let d = PIANO_INFO.param(id).map_or(0.0, |p| p.to_normalized(p.default));
-                self.room_set_travel(id, d);
-            }
-            RangeInput::Begin(_) | RangeInput::End(_) | RangeInput::Context(..) => {}
-        }
-    }
-
     /// The panel, folded (its header only) or not.
     pub(super) fn room_panel(&self) -> Element<'_, Message> {
         let open = self.room.panel_open;
@@ -113,14 +67,17 @@ impl Tangents {
                     continue;
                 }
                 let mut subs = Column::new().spacing(2);
+                if s == Fold::Sound {
+                    subs = subs.push(container(self.room_level()).padding(iced::Padding { top: 2.0, bottom: 6.0, ..iced::Padding::ZERO }));
+                }
                 for &f in s.subs() {
                     subs = subs.push(self.room_fold(f, theme::TEXT_SM));
                     if self.room.folded_open(f) {
-                        let pad = iced::Padding { left: 12.0, right: 0.0, top: 4.0, bottom: 10.0 };
+                        let pad = iced::Padding { left: SUB_IN, right: 0.0, top: 4.0, bottom: 10.0 };
                         subs = subs.push(container(self.room_sub(f)).padding(pad).width(Length::Fill));
                     }
                 }
-                body = body.push(container(subs).padding(iced::Padding { left: 8.0, bottom: 6.0, ..iced::Padding::ZERO }));
+                body = body.push(container(subs).padding(iced::Padding { left: SECTION_IN, bottom: 6.0, ..iced::Padding::ZERO }));
             }
             // Taller than the room leaves it: the body scrolls under the header (the chevron
             // stays in reach).
@@ -153,7 +110,9 @@ impl Tangents {
             Fold::MidiIn => self.room_input_row(),
             Fold::File => self.room_file(),
             Fold::Code => self.room_code(),
-            Fold::Tone => column![self.room_pads(), self.room_sliders(), self.room_hd_row()].spacing(gap).into(),
+            Fold::Instrument => self.room_instrument(),
+            Fold::Tone => self.room_tone(),
+            Fold::Effects => self.room_effects(),
             Fold::Scale => self.room_key_rows(),
             Fold::Piano => column![
                 self.room_model(),
@@ -235,57 +194,46 @@ impl Tangents {
         column![editor, note, foot].spacing(6).into()
     }
 
-    fn room_pads(&self) -> Element<'_, Message> {
-        let ink = theme::accent();
-        let pad = |which: Which| {
-            let [a, b] = which.ids();
-            let (x, y) = (self.room_travel(a), self.room_travel(b));
-            let p = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated: false, route: Default::default() };
-            let values = pad_values(&PIANO_INFO, which, x, y);
-            let e = synth_pads::view(p, move |i| Message::Room(RoomMsg::Pad(which, i)));
-            pads::cell(Some(which.name()), e, values, SIDE)
-        };
-        pads::pair(pad(Which::PianoFilter), pad(Which::PianoDynamics))
+    /// Sound › instrument: the inspector's instrument switch on the room's track (without
+    /// "off"), the plug-in's line under it.
+    fn room_instrument(&self) -> Element<'_, Message> {
+        let Some(t) = self.room_track() else { return space().into() };
+        let _scope = self.room_scope();
+        let room = WIDTH - SECTION_IN - SUB_IN;
+        inner(self.inst_switch_of(t, &POSITIONS, None, room))
     }
 
-    fn room_sliders(&self) -> Element<'_, Message> {
-        let ink = theme::accent();
-        let (lo, hi, touch) = (self.room_value(RANGE[0]), self.room_value(RANGE[1]), self.room_value(AUTOTOUCH));
-        let range = Range { heads: vec![self.room_travel(RANGE[0]), self.room_travel(RANGE[1])], ink, automated: false };
-        let auto = Range { heads: vec![self.room_travel(AUTOTOUCH)], ink, automated: false };
-        let range = crate::ui::range::view(range, |i| Message::Room(RoomMsg::Range(head_of(&i), i)));
-        let auto = crate::ui::range::view(auto, |i| Message::Room(RoomMsg::Range(2, i)));
-        column![labelled("dynamic range", range, format!("{:.0}–{:.0}", lo.min(hi), lo.max(hi))), labelled("autotouch", auto, autotouch_text(touch)),]
-            .spacing(theme::ITEM_GAP)
-            .into()
-    }
-
-    fn room_hd_row(&self) -> Element<'_, Message> {
-        let on = self.room_value(HD_PARAM) >= 0.5;
-        if !crate::piano_hd::available() {
-            let words = text("hd").type_size(TEXT_SM).color(theme::fade(theme::text_dim(), crate::ui::controls::DISABLED));
-            let off: Element<'_, Message> = row![words].into();
-            return tooltip(
-                off,
-                container(text(crate::piano_hd::MISSING).type_size(CAPTION)).padding([4, 8]).style(theme::popover),
-                tooltip::Position::Top,
-            )
-            .into();
+    /// Sound › tone: the chosen instrument's rows, as its track's inspector has them.
+    fn room_tone(&self) -> Element<'_, Message> {
+        if self.room_track().is_none() {
+            return space().into();
         }
-        let state = match crate::piano_hd::status() {
-            crate::piano_hd::Status::Loading if on => "loading",
-            _ if on => "high resolution",
-            _ => "standard",
-        };
-        let sw: Element<'_, switch::SwitchInput> =
-            iced::widget::canvas(switch::Switch { on, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
-        let sw = sw.map(|i| Message::Room(RoomMsg::Hd(i == switch::SwitchInput::Press)));
-        let words =
-            |s: &str, w: f32| container(text(s.to_string()).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(w);
-        row![words("hd samples", LABEL_W), sw, space().width(Length::Fill), text(state).type_size(CAPTION).color(theme::text_faint())]
-            .spacing(6)
-            .align_y(Alignment::Center)
-            .into()
+        let ch = self.room_channel();
+        let _scope = self.room_scope();
+        let s = self.scope(ch, false);
+        inner(self.inspector_rows(&s, &self.sound_rows(ch)))
+    }
+
+    /// Sound › effects: the channel's effects, as its track's inspector has them (its chooser,
+    /// each effect's row, plug-in inserts with their window).
+    fn room_effects(&self) -> Element<'_, Message> {
+        if self.room_track().is_none() {
+            return space().into();
+        }
+        let _scope = self.room_scope();
+        inner(self.effects())
+    }
+
+    /// The sound's level: the room's channel's fader (a bound control: its double-click resets,
+    /// the wheel steps; its readout in db).
+    fn room_level(&self) -> Element<'_, Message> {
+        use crate::model::mix::{db_text, db_to_pos};
+        let ch = self.room_channel();
+        let _scope = self.room_scope();
+        let db = if self.room_track().is_some() { self.studio.volume(ch) } else { 0.0 };
+        let r = Range { heads: vec![db_to_pos(db)], ink: theme::accent(), automated: false };
+        let s = self.bound_range(vec![self.volume_axes(ch)], None, r, move |_, i| Message::Mix(crate::app::mixer::MixMsg::Volume(ch, i)));
+        tip(labelled("level", inner(s), db_text(db)), "the room's level: its channel's fader (double-click: 0 db)")
     }
 
     /// The MIDI input: every device, one, or none (as a piano roll instrument's chooser).
@@ -635,10 +583,9 @@ fn tip<'a>(e: impl Into<Element<'a, Message>>, words: &'a str) -> Element<'a, Me
     tooltip(e, container(text(words).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
 }
 
-fn head_of(i: &RangeInput) -> usize {
-    match i {
-        RangeInput::Begin(h) | RangeInput::Drag(h, _) | RangeInput::End(h) | RangeInput::Reset(h) | RangeInput::Context(h, _) => *h,
-    }
+/// The inspector's controls' messages, to be handled on the room's document (see `doc`).
+fn inner<'a>(e: Element<'a, Message>) -> Element<'a, Message> {
+    e.map(|m| Message::Room(RoomMsg::Inner(Box::new(m))))
 }
 
 /// A slider with its label at the left and its value at the right (as the inspector's).

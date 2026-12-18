@@ -53,7 +53,7 @@ mod tests {
         let dir = crate::tempdir::TempDir::new("tangents-new-mix");
         let store = Store::new(dir.to_path_buf());
         let mut a = app(Studio::new().unwrap());
-        a.projects = Projects::new(Some(store.clone()), ProjectFile::new("old".into(), 1), a.studio.engine.revision);
+        crate::app::scoped::Scoped::set_main(&mut a.projects, Projects::new(Some(store.clone()), ProjectFile::new("old".into(), 1), a.studio.engine.revision));
         let _ = a.update(Message::NewProject);
         assert_eq!(a.studio.key().0, 9);
         assert_eq!((a.projects.meta.swing, a.studio.swing()), (f64::from(0.07f32), 0.07));
@@ -127,7 +127,7 @@ mod tests {
         let dir = crate::tempdir::TempDir::new("tangents-new-mix");
         let store = Store::new(dir.to_path_buf());
         let mut a = app(Studio::new_project().unwrap());
-        a.projects = Projects::new(Some(store.clone()), ProjectFile::new("n".into(), 1), a.studio.engine.revision);
+        crate::app::scoped::Scoped::set_main(&mut a.projects, Projects::new(Some(store.clone()), ProjectFile::new("n".into(), 1), a.studio.engine.revision));
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Main)));
         assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open), (Some(true), None), "open, though not chosen");
         // Another effect opened beside it leaves it open.
@@ -168,7 +168,7 @@ mod tests {
         assert!(!first.engine.can_undo() && !p.placeholder);
         // An older project, saved without these effects.
         let mut a = app(Studio::new().unwrap());
-        a.projects = Projects::new(Some(store.clone()), ProjectFile::new("old".into(), 1), a.studio.engine.revision);
+        crate::app::scoped::Scoped::set_main(&mut a.projects, Projects::new(Some(store.clone()), ProjectFile::new("old".into(), 1), a.studio.engine.revision));
         a.projects.save(&mut a.studio).unwrap();
         // A new project (as the welcome screen's and the toolbar's do).
         let _ = a.update(Message::NewProject);

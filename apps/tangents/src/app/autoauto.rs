@@ -773,7 +773,8 @@ impl Tangents {
     /// The height of the lane's slot under row (or host) `row` now.
     pub(super) fn auto_slot_h(&self, row: &RowAt) -> f32 {
         let now = self.auto_now();
-        let lane = self.auto.lane.as_ref().filter(|l| l.row == *row);
+        // None in the piano room (it has no timeline: see `piano_room::doc`).
+        let lane = self.auto.lane.as_ref().filter(|l| l.row == *row && !self.room_scoped());
         (scope_lane::HEIGHT + GAP) * lane.map_or(0.0, |l| l.openness(now))
     }
 
@@ -782,6 +783,7 @@ impl Tangents {
     pub(super) fn auto_slot(&self, row: &RowAt) -> Element<'_, Message> {
         let now = self.auto_now();
         let lane = self.auto.lane.as_ref().filter(|l| l.row == *row);
+        let lane = lane.filter(|_| !self.room_scoped());
         let open = lane.map_or(0.0, |l| l.openness(now));
         let h = self.auto_slot_h(row);
         let inner: Element<'_, Message> = match lane {

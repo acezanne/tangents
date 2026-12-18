@@ -152,7 +152,7 @@ impl Tangents {
         // Under it the patch as a lying slider: through every sound in the list's order (the
         // families', then the kits), one step a sound; a bound control of the same parameter.
         if let Some(b) = self.binding(self.inst_axes(s.ch, &["sound"]), "patch", Some(PATCH_TIP)) {
-            let value_w = (pads::inner(self.view.pane_w) * 0.45).floor();
+            let value_w = (pads::inner(self.pane_w()) * 0.45).floor();
             let look = crate::app::bind::SliderLook { label_w: 34.0, lead: 0.0, value_w, height: 22.0, gap: 6.0, cut: true };
             col = col.push(self.bound_hslider(&b, None, look));
         }
@@ -233,7 +233,7 @@ impl Tangents {
     /// eight column grid.
     fn mid_shape(&self, info: &'static PluginInfo, s: &Scope) -> Element<'_, Message> {
         let ink = self.channel_color(s.ch);
-        let inner = self.view.pane_w - super::PANE_CHROME - 10.0;
+        let inner = self.pane_w() - super::PANE_CHROME - 10.0;
         let cw = ((inner - pads::PAD_GAP) / 8.0).floor();
         let in_lane = |id: &str| s.track == self.studio.synth && self.view.lane_param == id;
         let fader = |id: &'static str, label: &str| -> Element<'_, Message> {
@@ -335,7 +335,7 @@ impl Tangents {
             if regions.iter().any(|r| r.covers(HEAR_DRUM, 100)) { HEAR_DRUM } else { regions.first().map_or(HEAR_DRUM, |r| r.keys.0) }
         };
         let ch = self.studio.audition_channel(self.studio.synth);
-        self.audition.play(ch, key, 100, std::time::Duration::from_millis(600));
+        self.audition_now().play(ch, key, 100, std::time::Duration::from_millis(600));
     }
 
     /// What the picker takes while open: ↑/↓ (shift: the family).

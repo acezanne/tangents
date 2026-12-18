@@ -28,7 +28,7 @@ pub(super) fn later(a: &mut Tangents, secs: f64) {
 /// The song playing over its loop (a silent clock).
 pub(super) fn play(a: &mut Tangents) {
     let (player, _driver) = Player::driven(a.studio.engine.session_arc());
-    a.player = player;
+    crate::app::scoped::Scoped::set_main(&mut a.player, player);
     let (s, e) = a.studio.loop_range();
     a.player.play(s, None, Some(Range::new(s, e)));
 }

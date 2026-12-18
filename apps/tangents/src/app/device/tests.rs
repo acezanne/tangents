@@ -237,7 +237,7 @@ fn a_device_bar_moved_while_playing_opens_its_lane_and_a_kept_loop_is_a_row_on_i
     let log = Log::default();
     let (mut a, t) = app(&log, false);
     let (player, _driver) = soundcraft_playback::Player::driven(a.studio.engine.session_arc());
-    a.player = player;
+    crate::app::scoped::Scoped::set_main(&mut a.player, player);
     let (s, e) = a.studio.loop_range();
     a.player.play(s, None, Some(soundcraft_time::Range::new(s, e)));
     a.studio.reset_history();

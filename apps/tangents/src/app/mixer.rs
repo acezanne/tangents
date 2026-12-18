@@ -538,6 +538,10 @@ impl Tangents {
 
     /// The channel inspected (an instrument's tab is always the active instrument's).
     pub(super) fn tab(&self) -> Channel {
+        // The piano room's own channel while its document stands in (see `piano_room::doc`).
+        if self.room_scoped() {
+            return Channel::Inst(self.studio.active);
+        }
         match self.view.tab {
             Channel::Inst(_) => Channel::Inst(self.studio.active),
             // A drum tab is always the edited drum track's.

@@ -361,7 +361,7 @@ impl Tangents {
         let handed = self.player.handed_over();
         if one_driver_per_process(&self.devices.cfg) {
             let stand_in = Player::detached(self.studio.engine.session_arc());
-            drop(std::mem::replace(&mut self.player, stand_in));
+            drop(super::scoped::Scoped::set_main(&mut self.player, stand_in));
         }
         let session_rate = self.studio.engine.session().sample_rate.hz();
         let rule = rule.unwrap_or_else(|| rate_rule(self.devices.rate_as_is, session_rate));
@@ -370,7 +370,7 @@ impl Tangents {
         }
         let player = open_player_by(&self.studio, &self.devices.cfg, rule);
         player.hand_over(&handed);
-        self.player = player;
+        super::scoped::Scoped::set_main(&mut self.player, player);
         self.spectrum.set_scope(self.player.scope());
         self.player.locate(at);
         if playing {

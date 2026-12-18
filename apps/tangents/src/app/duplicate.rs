@@ -171,7 +171,8 @@ impl Tangents {
                 (None, None) => self.mark_settings(&key, mark)?,
                 (Some(Split::Shapes(sel)), Some(i)) => {
                     // The copy plays the moved shapes only (rendered again by the commit).
-                    self.studio.keep_only(&key, clip(&self.studio, copy)?, &[])?;
+                    let c = clip(&self.studio, copy)?;
+                    self.studio.keep_only(&key, c, &[])?;
                     let (all, at) = with_split_shapes(&shapes, i, sel);
                     picked = at;
                     self.commit(&key, mark, all)?;
@@ -254,7 +255,8 @@ impl Tangents {
     /// the shuffle the player plays — and the colours that follow the order kept as they were.
     fn copy_state(&mut self, src: TrackId, copy: TrackId, colours: &[(TrackId, iced::Color)]) {
         if self.studio.is_drum_track(copy) {
-            self.studio.set_row_mutes_of(copy, self.studio.row_mutes_of(src));
+            let mutes = self.studio.row_mutes_of(src);
+            self.studio.set_row_mutes_of(copy, mutes);
             self.projects.note_row_mutes(&self.studio);
             if self.projects.hides_unused(src) && !self.projects.hides_unused(copy) {
                 self.projects.toggle_hide_unused(copy);

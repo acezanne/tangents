@@ -97,14 +97,15 @@ impl Tangents {
     /// `ch`'s scope: in its inspector, or in the hotspots panel (`hot`).
     pub(in crate::app) fn scope(&self, ch: Channel, hot: bool) -> Scope {
         let track = self.studio.channel_track(ch).unwrap_or(self.studio.synth);
-        let automated = if track == self.studio.synth { self.automated.clone() } else { self.studio.automated(track) };
+        // (The room's document's: see `piano_room::doc`.)
+        let automated = if track == self.studio.synth && !self.room_scoped() { self.automated.clone() } else { self.studio.automated(track) };
         Scope { ch, track, automated, hot }
     }
 
     /// Rows `kinds` of `s`, one under the other.
     /// The drum pads' levels and the chosen pad's panel go as one: the pads' line across closes
     /// the panel's top (see [`Tangents::drum_pad_well`]).
-    pub(super) fn inspector_rows(&self, s: &Scope, kinds: &[RowKind]) -> Element<'_, Message> {
+    pub(in crate::app) fn inspector_rows(&self, s: &Scope, kinds: &[RowKind]) -> Element<'_, Message> {
         let mut c = Column::new().spacing(ROW_GAP);
         let mut i = 0;
         while let Some(k) = kinds.get(i) {
@@ -327,7 +328,7 @@ impl Tangents {
         let ink = self.channel_color(s.ch);
         let travel = |id: &str| info.param(id).map_or(0.5, |p| p.to_normalized(value(id).unwrap_or(p.default)));
         // One column grid: eight columns across the inspector (four a half).
-        let inner = self.view.pane_w - PANE_CHROME - 10.0;
+        let inner = self.pane_w() - PANE_CHROME - 10.0;
         let cw = ((inner - pads::PAD_GAP) / 8.0).floor();
         let in_lane = |id: &str| s.track == self.studio.synth && self.view.lane_param == id;
         let fader = |id: &'static str, label: &str| -> Element<'_, Message> {

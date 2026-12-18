@@ -664,20 +664,24 @@ fn smoke_live_rate() -> Res<String> {
     Ok(format!("live at 44.1 kHz: tg-piano within {worst:.0e} of its mixdown"))
 }
 
-/// The piano room's own piano (a hidden studio of its own, see `app::piano_room::sound`): a key
-/// struck sounds; with the hd samples installed they load, and a key struck with hd on plays
-/// them (their size and load time said).
+/// The piano room's sound (a document of its own, see `app::piano_room::doc`): a key struck on
+/// each instrument the room can choose sounds (tg-noise at a level heard); with the hd samples
+/// installed they load, and a key struck on tg-piano with hd on plays them (their size and load
+/// time said).
 fn smoke_room() -> Res<String> {
     use crate::app::piano_room::sound::RoomSound;
-    use soundcraft_dsp::plugins::piano::HD_PARAM;
+    use soundcraft_dsp::plugins::{mid::MID_ID, noise::NOISE_ID, piano::{HD_PARAM, PIANO_ID}};
     crate::piano_samples::ensure(true);
-    let peak_of = |hd: bool| -> Res<f32> {
-        let mut r = RoomSound::new(|s| {
-            let (p, d) = Player::driven(s);
-            (p, Some(d))
-        })
-        .ok_or_else(|| "the room's piano could not be made".to_string())?;
-        r.set_param(HD_PARAM, if hd { 1.0 } else { 0.0 });
+    crate::gm_bank::ensure(true);
+    let peak_with = |plugin: &str, set: &[(&str, f32)]| -> Res<f32> {
+        let mut s = Studio::new()?;
+        s.action("instrument", |s, k| s.set_synth_instrument(k, plugin))?;
+        for (id, v) in set {
+            s.action("param", |s, k| s.set_param(k, id, *v))?;
+        }
+        let (player, d) = Player::driven(s.engine.session_arc());
+        player.set_live_targets(s.live_targets());
+        let mut r = RoomSound::new(&player, s.audition_channel(s.synth), Some(d));
         let mut d = r.driver.take().ok_or_else(|| "no driver".to_string())?;
         let _ = d.render(512);
         r.down(60, 100);
@@ -688,10 +692,18 @@ fn smoke_room() -> Res<String> {
         r.up(60);
         Ok(peak)
     };
+    let peak_of = |hd: bool| peak_with(PIANO_ID, &[(HD_PARAM, if hd { 1.0 } else { 0.0 })]);
+    let synth = peak_with(crate::studio::SYNTH, &[])?;
+    let mid = peak_with(MID_ID, &[])?;
+    let noise = peak_with(NOISE_ID, &[("level", 0.8)])?;
+    for (name, p) in [("tg-synth", synth), ("tg-mid", mid), ("tg-noise", noise)] {
+        check(&format!("the piano room on {name} sounds offline (peak {p:.3})"), p > 0.01)?;
+    }
+    let others = format!("tg-synth {synth:.2}, tg-mid {mid:.2}, tg-noise {noise:.2}");
     let std = peak_of(false)?;
     check(&format!("the piano room's piano sounds offline (peak {std:.3})"), std > 0.01)?;
     if crate::piano_hd::installed().is_none() {
-        return Ok(format!("piano room: its piano sounds (peak {std:.2}); hd samples not installed"));
+        return Ok(format!("piano room: tg-piano sounds (peak {std:.2}; {others}); hd samples not installed"));
     }
     let t = std::time::Instant::now();
     crate::piano_hd::ensure(true);
@@ -701,7 +713,7 @@ fn smoke_room() -> Res<String> {
     };
     let hd = peak_of(true)?;
     check(&format!("a key struck with hd on sounds (peak {hd:.3})"), hd > 0.01)?;
-    Ok(format!("piano room: its piano sounds (peak {std:.2}, hd {hd:.2}); hd samples {} MB in memory, loaded in {secs:.1} s", bytes / 1_000_000))
+    Ok(format!("piano room: tg-piano sounds (peak {std:.2}, hd {hd:.2}; {others}); hd samples {} MB in memory, loaded in {secs:.1} s", bytes / 1_000_000))
 }
 
 /// tg-mid on the demo's synth: its bank loads, it sounds, its filter pad closed darkens it

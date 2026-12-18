@@ -1,12 +1,16 @@
-//! The room's piano: a tg-piano of its own, apart from any project.
+//! The room's instrument: a channel of its own, apart from any project.
 //!
-//! A hidden studio of its own (a new project's, never saved), whose synth track plays tg-piano,
-//! with a player of its own on the app's output device and an audition of its own. The keys
-//! clicked and the computer keyboard play on its port; the app's MIDI devices reach it through
-//! [`RoomLink`], which the app's feed tap calls on the devices' threads while the room shows
-//! (the project's tracks hear no device then, see `roll_tracks::live_track`). An open project
-//! is not touched: its studio, player and undo history are not the room's. Leaving lets every
-//! note go and drops the lot (the player closes its stream).
+//! A hidden document of its own (see `doc`: a studio and a project file, never listed among the
+//! projects, kept in the app's data folder), whose instrument track plays tg-piano at first
+//! and whatever the panel's instrument switch chooses after, with its own effects; a player of
+//! its own on the app's output device and an audition of its own. The studio, the player and the
+//! file sit beside the project's (see `scoped`); this holds the room's way in: the audition on
+//! its player's MIDI feed and the channel that reaches the instrument. The keys clicked and the
+//! computer keyboard play on its port; the app's MIDI devices reach it through [`RoomLink`],
+//! which the app's feed tap calls on the devices' threads while the room shows (the project's
+//! tracks hear no device then, see `roll_tracks::live_track`). An open project is not touched:
+//! its studio, player and undo history are not the room's. Leaving lets every note go and drops
+//! the lot (the player closes its stream).
 //!
 //! **Snap to scale** ([`Snap`]): every note on its way to the piano (the keys clicked and
 //! typed, the devices', a file's, the code pattern's) passes the one [`Snap`] the link holds, which moves an
@@ -18,9 +22,6 @@
 //! last of them lets go.
 
 use crate::app::audition::{Audition, Held};
-use crate::studio::Studio;
-use soundcraft_dsp::plugins::piano::PIANO_ID;
-use soundcraft_engine::model::Session;
 use soundcraft_playback::Player;
 use soundcraft_playback::midi::MidiFeed;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -30,26 +31,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub const SUSTAIN: u8 = 64;
 
 pub struct RoomSound {
-    pub studio: Studio,
-    pub player: Player,
     pub audition: Audition,
-    /// The audition channel (1-based) that reaches the piano.
+    /// The audition channel (1-based) that reaches the instrument.
     pub channel: u8,
     /// Tests and the smoke check: the player's audio thread, run by hand.
     pub driver: Option<soundcraft_playback::Driver>,
 }
 
 impl RoomSound {
-    /// The room's piano, playing through the player `open` makes for its session (and the
-    /// driver, when the caller runs its audio thread).
-    pub fn new(open: impl FnOnce(Arc<Session>) -> (Player, Option<soundcraft_playback::Driver>)) -> Option<RoomSound> {
-        let mut studio = Studio::new().ok()?;
-        studio.action("piano", |s, k| s.set_synth_instrument(k, PIANO_ID)).ok()?;
-        let (player, driver) = open(studio.engine.session_arc());
-        player.set_live_targets(studio.live_targets());
-        let audition = Audition::new(&player, None);
-        let channel = studio.audition_channel(studio.synth);
-        Some(RoomSound { studio, player, audition, channel, driver })
+    /// The room's way in to `player` (its studio's instrument on audition channel `channel`;
+    /// `driver`: its audio thread, when the caller runs it).
+    pub fn new(player: &Player, channel: u8, driver: Option<soundcraft_playback::Driver>) -> RoomSound {
+        RoomSound { audition: Audition::new(player, None), channel, driver }
     }
 
     pub fn down(&mut self, pitch: u8, velocity: u8) {
@@ -71,20 +64,6 @@ impl RoomSound {
         for p in self.audition.held().pitches(|_, _| true) {
             self.up(p);
         }
-    }
-
-    /// A parameter of the piano (the panel's controls), heard at once.
-    pub fn set_param(&mut self, id: &str, value: f32) {
-        if self.studio.param_of(self.studio.synth, id) == Some(value) {
-            return;
-        }
-        if self.studio.action("room piano", |s, k| s.set_param(k, id, value)).is_ok() {
-            self.player.update_session(self.studio.engine.session_arc());
-        }
-    }
-
-    pub fn param(&self, id: &str) -> Option<f32> {
-        self.studio.param_of(self.studio.synth, id)
     }
 
     /// The pitches sounding on the room's port (clicked, typed, the devices').

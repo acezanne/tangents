@@ -236,7 +236,7 @@ fn a_second_take_on_a_track_with_audio_draws_as_it_comes_in() {
 fn driven(r: &mut Rig) -> soundcraft_playback::Driver {
     r.a.rec.fake_clock = None;
     let (player, driver) = soundcraft_playback::Player::driven(r.a.studio.engine.session_arc());
-    r.a.player = player;
+    crate::app::scoped::Scoped::set_main(&mut r.a.player, player);
     driver
 }
 

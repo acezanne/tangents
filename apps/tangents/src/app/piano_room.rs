@@ -37,10 +37,13 @@
 //! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
 
 pub mod code_play;
+pub mod doc;
 pub mod midi_play;
 mod panel;
 pub mod roll;
 pub mod sound;
+#[cfg(test)]
+mod sound_tests;
 #[cfg(test)]
 mod tests;
 
@@ -96,12 +99,9 @@ pub enum RoomMsg {
     Pointer(room3d::Input),
     /// The panel folded or unfolded.
     Panel,
-    /// One of tg-piano's pads.
-    Pad(crate::ui::synth_pads::Which, crate::ui::xy::XyInput),
-    /// The dynamic range's heads (0, 1) or autotouch (2).
-    Range(usize, crate::ui::range::RangeInput),
-    /// The hd switch (true: pressed; its release does nothing).
-    Hd(bool),
+    /// A message of the sound section's controls (the inspector's own, on the room's document:
+    /// see `doc`).
+    Inner(Box<Message>),
     /// The MIDI input: None every device, Some("") none, else the one named.
     Input(Option<String>),
     /// The candles' pad.
@@ -168,7 +168,9 @@ pub enum Fold {
     MidiIn,
     File,
     Code,
+    Instrument,
     Tone,
+    Effects,
     Scale,
     Piano,
     Roll,
@@ -179,14 +181,16 @@ pub enum Fold {
 
 impl Fold {
     pub const SECTIONS: [Fold; 3] = [Fold::Input, Fold::Sound, Fold::Look];
-    pub const ALL: [Fold; 13] = [
+    pub const ALL: [Fold; 15] = [
         Fold::Input,
         Fold::Sound,
         Fold::Look,
         Fold::MidiIn,
         Fold::File,
         Fold::Code,
+        Fold::Instrument,
         Fold::Tone,
+        Fold::Effects,
         Fold::Scale,
         Fold::Piano,
         Fold::Roll,
@@ -199,7 +203,7 @@ impl Fold {
     pub fn subs(self) -> &'static [Fold] {
         match self {
             Fold::Input => &[Fold::MidiIn, Fold::File, Fold::Code],
-            Fold::Sound => &[Fold::Tone, Fold::Scale],
+            Fold::Sound => &[Fold::Instrument, Fold::Tone, Fold::Effects, Fold::Scale],
             Fold::Look => &[Fold::Piano, Fold::Roll, Fold::Floor, Fold::Light, Fold::Background],
             _ => &[],
         }
@@ -214,7 +218,9 @@ impl Fold {
             Fold::MidiIn => "input.midi",
             Fold::File => "input.file",
             Fold::Code => "input.code",
+            Fold::Instrument => "sound.instrument",
             Fold::Tone => "sound.tone",
+            Fold::Effects => "sound.effects",
             Fold::Scale => "sound.scale",
             Fold::Piano => "look.piano",
             Fold::Roll => "look.roll",
@@ -232,12 +238,14 @@ impl Fold {
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Fold::Input => ("input", "what plays the piano: devices, files, code"),
-            Fold::Sound => ("sound", "the piano's tone, touch and tuning to a scale"),
+            Fold::Sound => ("sound", "its level, instrument, tone, effects and scale"),
             Fold::Look => ("look & feel", "the piano, the roll, the floor, light and colours"),
             Fold::MidiIn => ("midi in", "which midi devices play the piano"),
             Fold::File => ("file", "a midi file played on the piano: drop one on the room"),
             Fold::Code => ("code", "a strudel pattern playing the piano, cycle by cycle"),
-            Fold::Tone => ("tone", "filter, dynamics, touch and the hd samples"),
+            Fold::Instrument => ("instrument", "tg-piano, tg-synth, tg-mid, tg-noise or a plug-in"),
+            Fold::Tone => ("tone", "the instrument's own controls"),
+            Fold::Effects => ("effects", "the channel's effects and plug-ins"),
             Fold::Scale => ("scale", "the room's key, and played notes snapped to it"),
             Fold::Piano => ("piano", "its lines, textures, wood, gloss and hatching"),
             Fold::Roll => ("roll", "what shows the notes: a paper roll or a holographic pane"),
@@ -420,8 +428,12 @@ pub struct RoomState {
     stepped: Option<Instant>,
     /// 88 keys, then the three pedals: how far down each is shown (0 … 1).
     pub dips: [f32; 92],
-    /// The room's piano, while the room is there.
+    /// The room's way in to its instrument, while the room is there (its document beside the
+    /// project's: see `doc`).
     pub sound: Option<RoomSound>,
+    /// The room's document's revision its player has, and when it last changed unsaved.
+    pub doc_rev: u64,
+    pub doc_changed: Option<Instant>,
     /// The app's devices to the piano (the app's MIDI tap holds it too).
     pub link: Arc<RoomLink>,
     /// The MIDI input chosen (see [`RoomMsg::Input`]).
@@ -513,6 +525,8 @@ impl RoomState {
             stepped: None,
             dips: [0.0; 92],
             sound: None,
+            doc_rev: 0,
+            doc_changed: None,
             link,
             input: None,
             roll: FloatRoll::default(),
@@ -789,10 +803,7 @@ impl Tangents {
             }
             RoomMsg::Pointer(i) => self.room_pointer(i),
             RoomMsg::Panel => self.room.panel_open = !self.room.panel_open,
-            RoomMsg::Pad(which, i) => self.room_pad(which, i),
-            RoomMsg::Range(head, i) => self.room_range(head, i),
-            RoomMsg::Hd(true) => self.room_hd(),
-            RoomMsg::Hd(false) => {}
+            RoomMsg::Inner(m) => return self.room_inner(*m),
             RoomMsg::Input(v) => self.room_input(v),
             RoomMsg::Candles(i) => self.room_candles(i),
             RoomMsg::CandlesShown(true) => {
@@ -932,15 +943,10 @@ impl Tangents {
         self.room.preset = (self.room.preset.0 + 1, Preset::Home);
         if self.room.sound.is_none() {
             crate::piano_samples::ensure(false);
-            let mut s = RoomSound::new(open_player(&self.devices.cfg, (!self.player.silent).then_some(self.player.device_rate)));
-            if let Some(s) = s.as_mut().filter(|_| crate::piano_hd::available()) {
-                // The room plays the high-resolution samples when they are there.
-                s.set_param(soundcraft_dsp::plugins::piano::HD_PARAM, 1.0);
-                if !cfg!(test) {
-                    crate::piano_hd::ensure(false);
-                }
-            }
-            self.room.sound = s;
+            crate::gm_bank::ensure(false);
+            let cfg = self.devices.cfg.clone();
+            let rate = (!self.player.silent).then_some(self.player.device_rate);
+            self.room.sound = self.room_doc_make(open_player(&cfg, rate));
         }
         self.room_connect();
         self.room.apply_snap();
@@ -951,6 +957,8 @@ impl Tangents {
     /// Escape or the squiggle: every note lets go at once, the room slides away (its piano is
     /// freed when the slide ends, see [`Self::room_free`]).
     fn room_leave(&mut self) {
+        // A chooser of the room's panel closes (the project's would show it for another track).
+        self.view.popup = None;
         self.room_stop_file();
         self.room_stop_code();
         self.room.open = false;
@@ -989,6 +997,7 @@ impl Tangents {
         if let Some(mut s) = self.room.sound.take() {
             s.quiet();
         }
+        self.room_doc_drop();
         self.room.link.snap.clear();
         self.room.dips = [0.0; 92];
         self.room.roll = FloatRoll::default();
@@ -1017,6 +1026,7 @@ impl Tangents {
         if self.room.sound.is_none() {
             return;
         }
+        self.room_doc_tick(now);
         let r = &mut self.room;
         let t = r.clock(now);
         let dt = r.stepped.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32()).min(0.25);
@@ -1441,19 +1451,6 @@ impl Tangents {
         self.room_connect();
     }
 
-    fn room_hd(&mut self) {
-        if !crate::piano_hd::available() {
-            return;
-        }
-        let id = soundcraft_dsp::plugins::piano::HD_PARAM;
-        let Some(s) = &mut self.room.sound else { return };
-        let on = s.param(id).unwrap_or(0.0) >= 0.5;
-        s.set_param(id, if on { 0.0 } else { 1.0 });
-        if !on && !cfg!(test) {
-            crate::piano_hd::ensure(false);
-        }
-    }
-
     /// One of the room's own sliders: dragged, reset; kept when let go (the gloss only while
     /// the textures show).
     fn room_slider(&mut self, which: Slider, i: crate::ui::range::RangeInput) {
@@ -1604,7 +1601,8 @@ impl Tangents {
     /// circle of fifths), `piano-room:toward` (its notes toward the player), `piano-room:extension`
     /// (its other half), `piano-room:depth-<percent>`, `piano-room:tail-<percent>` (note depth,
     /// tail opacity), `piano-room:file` (a file paused 5 s in), `piano-room:horizontal`, `piano-room:circular` (the background's
-    /// gradient).
+    /// gradient), `piano-room:inst:<piano|synth|mid|noise>` (the room's instrument),
+    /// `piano-room:fx:<plugin id>` (an effect added to the room's channel).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -1683,6 +1681,29 @@ impl Tangents {
                 return true;
             }
             "piano-room:file" => return self.look_room_file(),
+            // The sound: another instrument (`piano`, `synth`, `mid`, `noise`), an effect added
+            // (`piano-room:fx:<plugin id>`), through the panel's own messages.
+            _ if what.starts_with("piano-room:inst:") => {
+                use crate::app::inst_switch::{InstMsg, Pos};
+                let pos = match &what["piano-room:inst:".len()..] {
+                    "piano" => Pos::Piano,
+                    "synth" => Pos::Synth,
+                    "mid" => {
+                        crate::gm_bank::ensure(true);
+                        Pos::Mid
+                    }
+                    "noise" => Pos::Noise,
+                    _ => return false,
+                };
+                let Some(t) = self.room_track() else { return false };
+                let _ = self.room_inner(Message::Inst(InstMsg::Pick(t.0, pos)));
+                return true;
+            }
+            _ if what.starts_with("piano-room:fx:") => {
+                let id = what["piano-room:fx:".len()..].to_string();
+                let _ = self.room_inner(Message::Mix(crate::app::mixer::MixMsg::AddFx(id)));
+                return true;
+            }
             // The panel: a section or subsection open (by its id, see `Fold::id`).
             _ if what.starts_with("piano-room:open:") => {
                 let Some(f) = Fold::from_id(&what["piano-room:open:".len()..]) else { return false };

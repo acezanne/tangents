@@ -379,7 +379,7 @@ fn switched_while_playing_the_old_instruments_notes_end() {
     quiet_drums(&mut a);
     a.studio.action("note", |s, k| s.add_note(k, &NoteKey { pitch: 48, start: 0, length: 4 * q })).unwrap();
     let (player, mut driver) = Player::driven(a.studio.engine.session_arc());
-    a.player = player;
+    crate::app::scoped::Scoped::set_main(&mut a.player, player);
     let (s, e) = a.studio.loop_range();
     a.player.play(s, None, Some(Range::new(s, e)));
     let mut before = Vec::new();

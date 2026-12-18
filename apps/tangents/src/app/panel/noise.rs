@@ -126,7 +126,7 @@ impl Tangents {
             let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
             pads::cell(Some(which.name()), pad, pad_values(which, x, y), side)
         };
-        pads::flanked(pads::inner(self.view.pane_w), side, lever("pump", "pump"), pad(Which::NoiseColour), pad(Which::NoiseGrain), lever("level", "level"))
+        pads::flanked(pads::inner(self.pane_w()), side, lever("pump", "pump"), pad(Which::NoiseColour), pad(Which::NoiseGrain), lever("level", "level"))
     }
 
     fn noise_under(&self, info: &'static PluginInfo, s: &Scope) -> Element<'_, Message> {

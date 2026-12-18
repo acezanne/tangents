@@ -293,22 +293,34 @@ impl Tangents {
     /// An instrument track's switch: "sound" and its positions, then a line under it: the plug-in playing (its chooser, its
     /// window), or what "off" means. Always the same rows.
     pub(super) fn inst_switch(&self, t: TrackId) -> Element<'_, Message> {
+        let all: Vec<Pos> = POSITIONS.iter().map(|p| p.0).collect();
+        self.inst_switch_of(t, &all, Some("sound"), ROOM)
+    }
+
+    /// Track `t`'s switch of the positions `positions` (in that order) behind `label` (none: the
+    /// switch alone), laid out in `room` points, and the line under it. The inspector's has them
+    /// all; the piano room's has no "off".
+    pub(super) fn inst_switch_of(&self, t: TrackId, positions: &[Pos], label: Option<&'static str>, room: f32) -> Element<'_, Message> {
         let id = t.0;
         let open = self.view.popup == Some(Popup::PlugIn(id));
         let now = self.inst_pos(t);
         // While the chooser is open the switch shows where it is going.
         let shown = if open { Pos::Plugin } else { now };
-        let mut options: Vec<(String, bool, Option<Message>, String)> = POSITIONS
+        let mut options: Vec<(String, bool, Option<Message>, String)> = positions
             .iter()
+            .filter_map(|p| POSITIONS.iter().find(|q| q.0 == *p))
             .map(|(p, label, tip)| ((*label).to_string(), *p == shown, Some(Message::Inst(InstMsg::Pick(id, *p))), (*tip).to_string()))
             .collect();
-        if SIXTH.load(Ordering::Relaxed) {
+        if SIXTH.load(Ordering::Relaxed) && label.is_some() {
             options.insert(5, ("tg-sampler".into(), false, None, "a made-up sixth position".into()));
         }
         let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
-        let rows = rows_for(&labels);
+        let rows = controls::group_rows(&labels, PAD_X, room);
         let switch = controls::group_tipped(options, [2.0, PAD_X], &rows);
-        let internal = labelled("sound", switch);
+        let internal = match label {
+            Some(l) => labelled(l, switch),
+            None => switch,
+        };
         let internal = anchored(internal, open.then(|| self.plug_in_list(t)), Align::Start, Message::Dismiss);
         column![internal, self.inst_line(t, now)].spacing(6).into()
     }

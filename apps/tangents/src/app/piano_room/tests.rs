@@ -843,7 +843,7 @@ fn the_panel_has_three_sections_folded_at_first_and_what_is_open_is_kept() {
     assert!(a.room.folds.is_empty(), "all folded at first");
     assert_eq!(Fold::SECTIONS.map(|f| f.words().0), ["input", "sound", "look & feel"]);
     assert_eq!(Fold::Input.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["midi in", "file", "code"]);
-    assert_eq!(Fold::Sound.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["tone", "scale"]);
+    assert_eq!(Fold::Sound.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["instrument", "tone", "effects", "scale"]);
     assert_eq!(Fold::Look.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["piano", "roll", "floor", "light", "background"]);
     for f in Fold::ALL {
         assert!(!f.words().1.is_empty() && f.words().1 == f.words().1.to_lowercase(), "{f:?}: one lowercase line");
@@ -859,7 +859,7 @@ fn the_panel_has_three_sections_folded_at_first_and_what_is_open_is_kept() {
     let _ = a.update(Message::Room(RoomMsg::Fold(Fold::Code)));
     let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
     let b = RoomState::new(Some(&back), Default::default());
-    assert_eq!(b.folds.len(), 12);
+    assert_eq!(b.folds.len(), 14);
     assert!(!b.folded_open(Fold::Code) && b.folded_open(Fold::File));
     let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
     assert!(!defaults.contains("folds") && !defaults.contains("code"), "{defaults}");
@@ -920,7 +920,6 @@ fn every_control_is_reachable_in_its_subsection() {
         (Fold::MidiIn, &["Input"]),
         (Fold::File, &["FileChoose", "FilePlay", "FileStop", "MidiSpeed", "MidiFixed", "SnapFile"]),
         (Fold::Code, &["CodeEdit", "CodePlay", "CodeBpm"]),
-        (Fold::Tone, &["Pad", "Range", "Hd"]),
         (Fold::Scale, &["Root", "Scale", "SnapLive"]),
         (Fold::Piano, &["Lines", "Textures", "Gloss", "HatchPiano", "ColourOpen", "ColourPick", "ColourReset"]),
         (Fold::Roll, &["RollMod", "Holo", "NoteScale", "HoloToward", "HoloExtension", "ColourOpen", "ColourPick", "ColourReset"]),
@@ -936,7 +935,14 @@ fn every_control_is_reachable_in_its_subsection() {
             n += 1;
         }
     }
-    assert_eq!(n, 39);
+    assert_eq!(n, 36);
+    // The sound's: the inspector's own controls, their messages handled on the room's document.
+    for (f, builder) in [(Fold::Instrument, "room_instrument"), (Fold::Tone, "room_tone"), (Fold::Effects, "room_effects")] {
+        assert!(arm(f).contains(&format!("self.{builder}(")), "{f:?} builds {builder}");
+        let body = &fns.iter().find(|x| x.0 == builder).unwrap().1;
+        assert!(body.contains("inner(") && body.contains("room_scope()"), "{builder} is scoped and wrapped");
+    }
+    assert!(sends(&fns.iter().find(|x| x.0 == "inner").unwrap().1, "Inner"));
     // The header's fold, and every section and subsection has its heading.
     let panel = &fns.iter().find(|f| f.0 == "room_panel").unwrap().1;
     assert!(sends(panel, "Panel") && panel.contains("room_fold("));

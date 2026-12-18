@@ -44,7 +44,7 @@ fn piece(arrangement: i64, bars: i64, device_rate: u32) -> (Tangents, TrackId, D
     a.edit_roll(t);
     let (player, driver) = Player::driven_at(a.studio.engine.session_arc(), device_rate);
     player.hand_over(&a.player.handed_over());
-    a.player = player;
+    crate::app::scoped::Scoped::set_main(&mut a.player, player);
     (a, t, driver)
 }
 

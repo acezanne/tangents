@@ -285,7 +285,8 @@ impl Tangents {
         }
         if let Some(DrumDrag::Move { now, key: Some(key), .. }) = self.drum_drag.take() {
             // Landed on other hits: one stays in each place.
-            let r = self.studio.dedupe_drum_hits(&key, self.studio.drums, &now);
+            let drums = self.studio.drums;
+            let r = self.studio.dedupe_drum_hits(&key, drums, &now);
             self.report(r);
             self.studio.end_gesture();
         }
@@ -504,7 +505,7 @@ mod tests {
         let store = crate::model::project::Store::new(dir.to_path_buf());
         let meta = crate::model::project::ProjectFile::new(crate::model::project::new_id(), crate::model::project::now());
         let id = meta.id.clone();
-        a.projects = crate::app::Projects::new(Some(store.clone()), meta, a.studio.engine.revision);
+        crate::app::scoped::Scoped::set_main(&mut a.projects, crate::app::Projects::new(Some(store.clone()), meta, a.studio.engine.revision));
         a.projects.note_row_mutes(&a.studio);
         a.projects.toggle_hide_unused(t);
         a.projects.save(&mut a.studio).unwrap();
@@ -559,7 +560,7 @@ mod tests {
         let mut a = crate::app::roll::tests_support::app();
         let _ = a.update(Message::AddDrumTrack);
         let _ = a.update(Message::AddDrumTrack);
-        let reopened = Tangents::with(a.studio, a.projects);
+        let reopened = Tangents::with(crate::app::scoped::Scoped::into_main(a.studio), crate::app::scoped::Scoped::into_main(a.projects));
         let tracks = reopened.studio.drum_tracks();
         assert_eq!(tracks.len(), 3);
         for d in &tracks {

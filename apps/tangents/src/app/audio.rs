@@ -701,7 +701,7 @@ mod tests {
         a.sync();
         assert_eq!(a.free_run.mode(t), Some(true));
         // Saved in the tangents file, handed to the player on opening.
-        let reopened = Tangents::with(a.studio, a.projects);
+        let reopened = Tangents::with(crate::app::scoped::Scoped::into_main(a.studio), crate::app::scoped::Scoped::into_main(a.projects));
         assert_eq!((reopened.keep_of(t), reopened.free_run.mode(t)), (Some(Keep::Repeat), Some(true)));
     }
 

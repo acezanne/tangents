@@ -287,7 +287,7 @@ impl Tangents {
     /// A pad's side in the inspector: a pair's, or (`flanked`) a slider · pad · pad · slider
     /// row's (see `pads`).
     pub(in crate::app) fn pad_side(&self, flanked: bool) -> f32 {
-        pads::side(pads::inner(self.view.pane_w), flanked)
+        pads::side(pads::inner(self.pane_w()), flanked)
     }
 
     // ---- mixer ----------------------------------------------------------------------------
@@ -926,7 +926,7 @@ impl Tangents {
         let key = format!("{}.variations", self.chan_key(self.tab()));
         let open = self.view.lists_open.contains(&key);
         let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let fold = variation_fold(&refs, active, self.view.pane_w - INSPECTOR_CHROME - LIST_CHEVRON_W, open);
+        let fold = variation_fold(&refs, active, self.pane_w() - INSPECTOR_CHROME - LIST_CHEVRON_W, open);
         let option = |v: usize| (labels[v].clone(), v == active, Some(super::drum_variations::choose(row, u8::try_from(v).unwrap_or(0))));
         let list: Element<'_, Message> = match &fold {
             Fold::All(rows) | Fold::Open(rows) => {
@@ -994,7 +994,7 @@ impl Tangents {
 
     // ---- effects --------------------------------------------------------------------------
 
-    fn effects(&self) -> Element<'_, Message> {
+    pub(in crate::app) fn effects(&self) -> Element<'_, Message> {
         let ch = self.tab();
         let open = self.view.popup == Some(Popup::Fx);
         // A chooser: it opens the list of effects to add.
@@ -1332,7 +1332,7 @@ impl Tangents {
             let values = p.values();
             pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| chop_ui::view(p, on), move |i| mix(MixMsg::Chop(ch, slot, which, i))), values, side)
         };
-        let top = pads::flanked(pads::inner(self.view.pane_w), side, filter("lowpass", "lp"), pad(Which::Pitch), pad(Which::Repeat), filter("highpass", "hp"));
+        let top = pads::flanked(pads::inner(self.pane_w()), side, filter("lowpass", "lp"), pad(Which::Pitch), pad(Which::Repeat), filter("highpass", "hp"));
         let sounding = reading.map_or([false; 2], |r| r.sounding);
         let slots = column![self.chop_slot(ch, slot, 0, sounding[0]), self.chop_slot(ch, slot, 1, sounding[1])].spacing(4);
         column![top, slots, self.gyro_switch(ch, slot)].spacing(8).into()
@@ -1352,7 +1352,7 @@ impl Tangents {
         let target = Target::Fx(ch, slot);
         let ink = if path == Path::Send { self.channel_color(Channel::Aux(0)) } else { self.channel_color(ch) };
         let side = self.pad_side(true);
-        let inner = pads::inner(self.view.pane_w);
+        let inner = pads::inner(self.pane_w());
         let filter = |own: &'static str, short: &str| {
             let pid = id(own);
             let stored = self.studio.fx_param(ch, slot, pid).unwrap_or(0.0);
@@ -1552,7 +1552,7 @@ impl Tangents {
         let master = travel("master");
         let presence = travel("presence");
         let top = pads::flanked(
-            pads::inner(self.view.pane_w),
+            pads::inner(self.pane_w()),
             side,
             lever("master", "mstr", amp_ui::master_text(master)),
             pad(Which::Volume),

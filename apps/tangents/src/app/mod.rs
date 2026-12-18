@@ -41,6 +41,7 @@ pub mod corner;
 pub mod credits;
 mod object;
 pub(crate) mod piano_room;
+pub(crate) mod scoped;
 mod chop;
 pub mod chords;
 mod chord_drive;
@@ -539,13 +540,17 @@ struct KnobTurn {
 }
 
 pub struct Tangents {
-    pub studio: Studio,
-    pub player: Player,
+    /// The project's studio, player and file; while the piano room builds or edits its sound,
+    /// the room's (see `scoped`).
+    pub studio: scoped::Scoped<Studio>,
+    pub player: scoped::Scoped<Player>,
+    /// The switch of the three (see `scoped::Scope`).
+    scope_on: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Ticks the app when another thread has something for it (see `wake`).
     wake: wake::Wake,
     audition: Audition,
     pub view: View,
-    pub projects: Projects,
+    pub projects: scoped::Scoped<Projects>,
     last_rev: u64,
     /// The table of stretched loops last handed to the player (see `stretching`).
     stretches_sent: Option<std::sync::Arc<soundcraft_mix::Stretches>>,
@@ -1963,6 +1968,7 @@ impl Tangents {
             .with_zoom(projects.meta.zoom)
             .with_home(projects.fresh);
         let canvas = canvas::CanvasState::new(&projects.meta, studio.canvas_mark(), projects.grid());
+        let scope_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut app = Tangents {
             last_rev: studio.engine.revision,
             stretches_sent: None,
@@ -1972,12 +1978,13 @@ impl Tangents {
             hits: studio.drum_hits(),
             tempo_text: fmt_bpm(studio.bpm()),
             name_text: projects.meta.name.clone(),
-            studio,
-            player,
+            studio: scoped::Scoped::new(studio, &scope_on),
+            player: scoped::Scoped::new(player, &scope_on),
+            scope_on: std::sync::Arc::clone(&scope_on),
             wake,
             audition,
             view,
-            projects,
+            projects: scoped::Scoped::new(projects, &scope_on),
             status: None,
             drag: None,
             paint: None,
@@ -2579,6 +2586,8 @@ impl Tangents {
         self.end_session(None, false);
         self.player.close_editors();
         self.poll_editor();
+        // The piano room's sound is kept too (see `piano_room::doc`).
+        self.room_save();
         if let Err(e) = self.projects.save(&mut self.studio)
             && !self.quit_anyway
         {

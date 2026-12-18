@@ -20,9 +20,9 @@ fn app() -> (Tangents, Driver, TempDir, TempDir, crate::kits::Kit) {
     let (mut a, kits, kit) = app_with_kit();
     let dir = TempDir::new("tangents-switch");
     let store = Store::new(dir.to_path_buf());
-    a.projects = Projects::new(Some(store), ProjectFile::new("first".into(), 1), a.studio.engine.revision);
+    crate::app::scoped::Scoped::set_main(&mut a.projects, Projects::new(Some(store), ProjectFile::new("first".into(), 1), a.studio.engine.revision));
     let (player, driver) = driven(&a);
-    a.player = player;
+    crate::app::scoped::Scoped::set_main(&mut a.player, player);
     (a, driver, dir, kits, kit)
 }
 
