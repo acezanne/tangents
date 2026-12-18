@@ -5,7 +5,8 @@
 //! project's ([`slide::ROOM_GLIDE`]), the room coming in bare; then the room shows itself
 //! ([`REVEAL`]), each layer fading in over the one before: the floor (from the middle out),
 //! the piano, the things on the floor (the candles and their light, the metronome, the roll
-//! mod), then the panel, the roll and the corner. About 2.8 s in all. A press or a key skips
+//! mod), then the panel, the roll and the corner. About 2.8 s in all (at the designed pace: the
+//! settings' transition speed scales it, see `slide`). A press or a key skips
 //! to the end. Later entrances in the run are plain slides (twice a project's, in and out).
 //!
 //! The 3D layers come through the room's own uniforms (the floor's reach, the piano's lines
@@ -72,7 +73,7 @@ impl Tangents {
         if !self.room.open {
             let _ = self.update(Message::Room(super::piano_room::RoomMsg::Enter));
         }
-        self.slide = Some(Slide { frozen: Some(share), ..slide(Instant::now()) });
+        self.slide = Some(Slide { frozen: Some(share), ..slide(Instant::now()).paced(self.look.prefs.transitions) });
         true
     }
 

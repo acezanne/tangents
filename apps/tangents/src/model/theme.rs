@@ -112,6 +112,50 @@ pub struct ThemePrefs {
     /// The typography trial: typeface, text size, weight, spacing, kerning (see `ui::fonts`).
     #[serde(default, skip_serializing_if = "crate::model::typography::Typography::is_default")]
     pub typography: crate::model::typography::Typography,
+    /// The screens' transitions: their speed and easing (see `app::slide`).
+    #[serde(default, skip_serializing_if = "Transitions::is_default")]
+    pub transitions: Transitions,
+}
+
+/// How the screens change (UI only): the speed, in percent of the designed durations' pace (50
+/// … 300; 200: twice as fast, every duration halved), and the easing (0: linear, 50: the
+/// designed curves, 100: strongly eased, a soft landing). Whole numbers so the prefs compare
+/// exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transitions {
+    pub speed: u16,
+    pub easing: u8,
+}
+
+impl Default for Transitions {
+    fn default() -> Self {
+        Transitions { speed: 100, easing: 50 }
+    }
+}
+
+impl Transitions {
+    pub const SPEED_MIN: u16 = 50;
+    pub const SPEED_MAX: u16 = 300;
+
+    pub fn is_default(&self) -> bool {
+        *self == Transitions::default()
+    }
+
+    /// Within range.
+    pub fn clamped(self) -> Self {
+        Transitions { speed: self.speed.clamp(Self::SPEED_MIN, Self::SPEED_MAX), easing: self.easing.min(100) }
+    }
+
+    /// What the designed durations are multiplied by.
+    pub fn scale(self) -> f32 {
+        100.0 / f32::from(self.clamped().speed)
+    }
+
+    /// The easing, 0 … 1.
+    pub fn amount(self) -> f32 {
+        f32::from(self.clamped().easing) / 100.0
+    }
 }
 
 /// The glow pad's position, across and down from its centre, in thousandths of its half-width
@@ -253,6 +297,7 @@ mod tests {
             shapes_as_steps: true,
             notes_as_waves: NotesAsWaves(false),
             typography: crate::model::typography::Typography::default(),
+            transitions: Transitions { speed: 150, easing: 80 },
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();
@@ -271,6 +316,20 @@ mod tests {
         assert!(old.theme.glow.is_centre(), "no glow unless set");
         assert!(old.theme.notes_as_waves.0, "waves unless switched to bars");
         assert!(text.contains("\"notes_as_waves\":false"), "{text}");
+        assert!(text.contains("\"transitions\":{\"speed\":150,\"easing\":80}"), "{text}");
+        assert_eq!(old.theme.transitions, Transitions::default(), "the designed pace unless set");
+        // Only one of the two kept: the other at its default.
+        let half: Transitions = serde_json::from_str("{\"easing\":0}").unwrap();
+        assert_eq!(half, Transitions { speed: 100, easing: 0 });
+    }
+
+    #[test]
+    fn the_transitions_scale_and_ease_within_their_ranges() {
+        assert_eq!(Transitions::default().scale(), 1.0);
+        assert_eq!(Transitions { speed: 200, easing: 50 }.scale(), 0.5);
+        assert_eq!(Transitions { speed: 50, easing: 50 }.scale(), 2.0);
+        assert_eq!(Transitions { speed: 999, easing: 200 }.clamped(), Transitions { speed: 300, easing: 100 });
+        assert_eq!(Transitions::default().amount(), 0.5);
     }
 
     #[test]

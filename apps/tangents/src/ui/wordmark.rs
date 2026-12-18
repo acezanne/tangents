@@ -150,9 +150,10 @@ const STROKES: [&[Pt]; 4] = [
     &[(992.0, 7.0), (982.0, 50.0), (970.0, 110.0), (960.0, 160.0), (956.0, 186.0)],
 ];
 
-/// The handles: (stroke, point) of [`STROKES`]. The crossbar's hook, the a's foot, the bottom
-/// of the g's loop, the last n's shoulder, the second t's top, the s's far curl.
-pub const HANDLES: [(usize, usize); 6] = [(0, 0), (2, 5), (2, 43), (2, 59), (3, 0), (2, 92)];
+/// The handles: (stroke, point) of [`STROKES`]. The crossbar's hook (the line's first end), the
+/// a's foot, the bottom of the g's loop, the last n's shoulder, the second t's top, the s's far
+/// curl, the s's tail (the free end of its inner curl: the long line's last point).
+pub const HANDLES: [(usize, usize); 7] = [(0, 0), (2, 5), (2, 43), (2, 59), (3, 0), (2, 92), (2, STROKES[2].len() - 1)];
 
 /// The handles' offsets (design units).
 pub type Bend = [Pt; HANDLES.len()];
@@ -326,9 +327,12 @@ pub struct Wordmark<'a> {
     pub away: bool,
 }
 
-/// The two outer handles: the crossbar's hook on the left, the s's far curl on the right.
+/// The outer handles: the crossbar's hook on the left (the first stroke's free end), the s's far
+/// curl on the right (mid-stroke), the s's tail (the long line's free end, inside the s).
 pub const LEFT_HANDLE: usize = 0;
+#[cfg(test)]
 pub const RIGHT_HANDLE: usize = 5;
+pub const TAIL_HANDLE: usize = 6;
 
 /// Design units to the window, for a wordmark canvas at `bounds` (in the window).
 pub fn window_of(bounds: Rectangle, p: Pt) -> Point {
@@ -444,15 +448,46 @@ impl Wordmark<'_> {
 /// canvas `size` big (the welcome screen's wordmark, and the lead's and the way-back dot's
 /// share of it: see `app::lead`).
 pub fn draw_tube(f: &mut Frame, size: Size, bend: &Bend, phase: f32, wt: f32) {
+    let line = bent(bend);
+    let (runs, total) = runs(&line);
+    draw_strokes(f, size, &line, &runs, total, phase, wt);
+}
+
+/// A polyline's length (design units).
+pub fn length(s: &[Pt]) -> f32 {
+    s.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()
+}
+
+/// Where along the whole line each stroke starts, and the line's length: the gradient's span.
+pub fn runs(line: &[Vec<Pt>]) -> (Vec<f32>, f32) {
+    let mut run = 0.0;
+    let starts = line
+        .iter()
+        .map(|s| {
+            let at = run;
+            run += length(s);
+            at
+        })
+        .collect();
+    (starts, run.max(1.0))
+}
+
+/// The ink `along` the line (of `total`) at `phase`: the gradient, also past the word's ends.
+pub fn ink_along(phase: f32, along: f32, total: f32) -> Color {
+    ink(phase / CYCLE_S + SPAN * along / total.max(1.0))
+}
+
+/// The tube through `line`'s strokes (design units), each stroke's gradient starting `runs` along
+/// a line `total` long (a line grown out past an end carries the gradient on: see `app::lead`).
+pub fn draw_strokes(f: &mut Frame, size: Size, line: &[Vec<Pt>], runs: &[f32], total: f32, phase: f32, wt: f32) {
     {
-        let line = bent(bend);
-        let lengths: Vec<f32> =
-            line.iter().map(|s| s.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()).collect();
-        let total: f32 = lengths.iter().sum::<f32>().max(1.0);
         let shift = phase / CYCLE_S;
         let style = |w: f32, c: Color| Stroke { width: w * wt, line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
-        let mut run = 0.0;
-        for stroke in &line {
+        for (stroke, start) in line.iter().zip(runs) {
+            if stroke.len() < 2 {
+                continue;
+            }
+            let mut run = *start;
             let pts: Vec<Point> = stroke.iter().map(|p| Wordmark::screen(size, *p)).collect();
             let mut along = vec![run];
             for w in stroke.windows(2) {
@@ -639,9 +674,17 @@ mod tests {
     #[test]
     fn handles_know_their_place_along_the_line() {
         // Their place along the line (for their ink when lit): in order along the one long line.
-        let along: Vec<f32> = [1, 2, 3, 5].iter().map(|i| handle_along(*i)).collect();
+        let along: Vec<f32> = [1, 2, 3, 5, 6].iter().map(|i| handle_along(*i)).collect();
         assert!(along.windows(2).all(|w| w[0] < w[1]) && along.iter().all(|a| (0.0..=1.0).contains(a)), "{along:?}");
         assert!(handle_along(0) < 0.01, "the hook starts the line");
+        // The outer handles that lead (see `app::lead`) are free ends of strokes: the hook is the
+        // crossbar's first point, the tail the long line's last (the s's inner curl).
+        assert_eq!(HANDLES[LEFT_HANDLE], (0, 0));
+        assert_eq!(HANDLES[TAIL_HANDLE], (2, STROKES[2].len() - 1));
+        assert_eq!(handle_rest(TAIL_HANDLE), (1112.0, 120.0));
+        let line = rest();
+        assert_eq!(*line[2].last().unwrap(), handle_rest(TAIL_HANDLE));
+        assert_eq!(line[0][0], handle_rest(LEFT_HANDLE));
     }
 
     #[test]

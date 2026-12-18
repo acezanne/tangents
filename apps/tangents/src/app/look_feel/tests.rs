@@ -187,3 +187,33 @@ fn the_note_colours_are_kept_in_the_prefs_and_redraw_the_canvas() {
     assert_eq!(b.look.prefs.note_colours, NoteLook { system: System::Scriabin, depth: 42, by: ColourBy::Note });
     assert_eq!(crate::ui::note_colour::look(), b.look.prefs.note_colours);
 }
+
+#[test]
+fn the_transitions_speed_and_easing_are_kept_on_release_and_reset() {
+    let root = crate::tempdir::TempDir::new("tangents-transitions-prefs");
+    let boot = || {
+        let (studio, projects, _) = super::super::projects::Projects::boot(Some(Store::new(root.to_path_buf())));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    };
+    let mut a = boot();
+    assert_eq!(a.look.prefs.transitions, Transitions::default());
+    let _ = a.update(look(LookMsg::TransitionSpeed(150.0)));
+    let _ = a.update(look(LookMsg::TransitionEasing(80.0)));
+    assert_eq!(a.look.prefs.transitions, Transitions { speed: 150, easing: 80 }, "live while dragging");
+    assert!(Store::new(root.to_path_buf()).prefs().theme.transitions.is_default(), "not kept before the release");
+    let _ = a.update(look(LookMsg::TransitionsDone));
+    assert_eq!(Store::new(root.to_path_buf()).prefs().theme.transitions, Transitions { speed: 150, easing: 80 });
+    // Out of range: kept in it.
+    let _ = a.update(look(LookMsg::TransitionSpeed(1000.0)));
+    assert_eq!(a.look.prefs.transitions.speed, Transitions::SPEED_MAX);
+    // A new run reads them back, and its slides go at that pace.
+    let b = boot();
+    assert_eq!(b.look.prefs.transitions, Transitions { speed: 150, easing: 80 });
+    let s = b.slide_for(crate::app::slide::Toward::Main, std::time::Instant::now());
+    assert_eq!(s.pace, b.look.prefs.transitions);
+    // The reset: the designed pace, nothing in the prefs.
+    let _ = a.update(look(LookMsg::TransitionsReset));
+    assert!(Store::new(root.to_path_buf()).prefs().theme.transitions.is_default());
+}

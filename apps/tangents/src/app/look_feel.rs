@@ -14,7 +14,7 @@ use crate::ui::theme::Typeset as _;
 use super::settings_panel as sp;
 use super::{Message, Tangents};
 use crate::model::note_colour::{ColourBy, System};
-use crate::model::theme::{Mode, ModeColors, ThemePrefs};
+use crate::model::theme::{Mode, ModeColors, ThemePrefs, Transitions};
 use crate::ui::color_picker::{self, PickerInput};
 use crate::ui::controls;
 use crate::ui::theme::{self, Palette};
@@ -95,6 +95,12 @@ pub enum LookMsg {
     Note(&'static str),
     /// The typography group unfolded, or folded again.
     TypeFold,
+    /// The transitions' speed (percent) and easing (percent) while a slider is dragged; kept on
+    /// release (see `slide`). Reset: both to the designed pace.
+    TransitionSpeed(f32),
+    TransitionEasing(f32),
+    TransitionsDone,
+    TransitionsReset,
 }
 
 /// The theme as the prefs keep it, the picker open and its hue, the settings tab shown; the
@@ -231,6 +237,17 @@ impl Tangents {
                 }
             }
             LookMsg::TypeFold => self.look.type_open = !self.look.type_open,
+            LookMsg::TransitionSpeed(v) => {
+                self.look.prefs.transitions = Transitions { speed: (v.round().max(0.0) as u16), ..self.look.prefs.transitions }.clamped();
+            }
+            LookMsg::TransitionEasing(v) => {
+                self.look.prefs.transitions = Transitions { easing: (v.round().clamp(0.0, 255.0) as u8), ..self.look.prefs.transitions }.clamped();
+            }
+            LookMsg::TransitionsDone => self.save_look(),
+            LookMsg::TransitionsReset => {
+                self.look.prefs.transitions = Transitions::default();
+                self.save_look();
+            }
             LookMsg::Glow(PadInput::Reset) => {
                 self.look.prefs.glow = crate::model::theme::GlowPos::default();
                 self.save_look();
@@ -293,6 +310,7 @@ impl Tangents {
             self.automation_group(),
             self.timing_section(),
             self.ripples_section(),
+            self.transitions_section(),
             self.typography_section(),
         ])
     }
@@ -453,6 +471,32 @@ impl Tangents {
                 line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples),
                 line("sound", !self.look.prefs.chime_off, LookMsg::Chime),
                 sp::note("calm rings across the window and a soft run up the key, on the\nscale preview's instrument."),
+            ],
+        )
+    }
+
+    /// The transitions between screens: their speed and easing (sliders, live; kept on
+    /// release), a reset to the designed pace.
+    fn transitions_section(&self) -> Element<'_, Message> {
+        let t = self.look.prefs.transitions;
+        let speed = iced::widget::slider(f32::from(Transitions::SPEED_MIN)..=f32::from(Transitions::SPEED_MAX), f32::from(t.speed), |v| {
+            Message::Look(LookMsg::TransitionSpeed(v))
+        })
+        .step(5.0_f32)
+        .on_release(Message::Look(LookMsg::TransitionsDone))
+        .style(theme::thin_slider);
+        let easing = iced::widget::slider(0.0..=100.0, f32::from(t.easing), |v| Message::Look(LookMsg::TransitionEasing(v)))
+            .step(1.0_f32)
+            .on_release(Message::Look(LookMsg::TransitionsDone))
+            .style(theme::thin_slider);
+        let tip = crate::ui::audio_header::tip;
+        sp::group(
+            "transitions",
+            vec![
+                sp::setting_valued("speed", tip(speed.into(), "how fast screens change · 100 %: as designed"), format!("{} %", t.speed)),
+                sp::setting_valued("easing", tip(easing.into(), "0: linear · 50: as designed · 100: a soft landing"), format!("{} %", t.easing)),
+                sp::note("the screens' slides, the logo's line and the piano room's entrance."),
+                sp::inset(controls::action_sm("reset transitions", (!t.is_default()).then_some(Message::Look(LookMsg::TransitionsReset)), sp::SMALL)),
             ],
         )
     }

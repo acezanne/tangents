@@ -325,7 +325,7 @@ impl Tangents {
 }
 
 /// The logo's line at rest.
-static REST: Bend = [(0.0, 0.0); 6];
+static REST: Bend = [(0.0, 0.0); crate::ui::wordmark::HANDLES.len()];
 
 /// A line that opens its address, the address faint beside it.
 fn link<'a>(l: Line) -> Element<'a, Message> {

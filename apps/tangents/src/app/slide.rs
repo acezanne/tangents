@@ -18,6 +18,10 @@
 //! `lead`). The piano room's slides take twice as long ([`ROOM_GLIDE`]); its first entrance
 //! in a run is a sequence of its own (see `entrance`).
 //!
+//! **Pace.** The settings' transition speed scales every duration alike (the lead, the glide,
+//! the entrance's fade and reveal: their proportions kept), and their easing is one parametric
+//! curve ([`eased`]) for the glide and the lead (see `model::theme::Transitions`).
+//!
 //! The window's tree keeps one shape (see `tips`): a stack of the main screen's slot, the
 //! welcome screen's, the piano room's, the fixed corner's and the lead's canvas, each the thing
 //! or nothing; the shift round a screen is transparent to its widgets' state, so a slide
@@ -25,6 +29,7 @@
 
 use super::lead::{self, Side, Under};
 use super::{Message, Tangents};
+use crate::model::theme::Transitions;
 use crate::ui::shift::shift;
 use iced::widget::{space, stack};
 use iced::{Element, Length};
@@ -65,6 +70,8 @@ pub struct Slide {
     pub glide: Duration,
     pub fade: Duration,
     pub reveal: Duration,
+    /// The speed (already in the durations) and the easing it was made with.
+    pub pace: Transitions,
 }
 
 /// Where a slide is: the handle's lead 0 (in the word) … 1 (at the edge), the screens' share of
@@ -109,10 +116,30 @@ fn share(u: f32, from: f32, len: Duration) -> f32 {
     if l <= 0.0 { if u >= from { 1.0 } else { 0.0 } } else { ((u - from) / l).clamp(0.0, 1.0) }
 }
 
-/// Ease-out cubic.
-pub fn ease(t: f32) -> f32 {
+/// Which ends a curve eases: the landing only (the screens' glide) or both (the lead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ends {
+    Out,
+    InOut,
+}
+
+/// The one easing curve, `amount` 0 … 1: 0 linear, ½ cubic (the designed curves: the glide's
+/// ease-out, the lead's ease-in-out), 1 a sixth power (strongly eased: a soft landing).
+pub fn eased(t: f32, amount: f32, ends: Ends) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    let a = amount.clamp(0.0, 1.0);
+    let k = if a <= 0.5 { 1.0 + 4.0 * a } else { 3.0 + 6.0 * (a - 0.5) };
+    match ends {
+        Ends::Out => 1.0 - (1.0 - t).powf(k),
+        Ends::InOut if t < 0.5 => (2.0 * t).powf(k) / 2.0,
+        Ends::InOut => 1.0 - (2.0 - 2.0 * t).powf(k) / 2.0,
+    }
+}
+
+/// The glide's curve at the designed easing (ease-out cubic).
+#[cfg(test)]
+pub fn ease(t: f32) -> f32 {
+    eased(t, 0.5, Ends::Out)
 }
 
 impl Slide {
@@ -121,7 +148,24 @@ impl Slide {
     pub fn new(toward: Toward, start: Instant) -> Self {
         let glide = if matches!(toward, Toward::Room | Toward::RoomBack) { ROOM_GLIDE } else { DURATION };
         let lead = if toward.side().is_some() { lead::LEAD } else { Duration::ZERO };
-        Slide { toward, start, frozen: None, lead, glide, fade: Duration::ZERO, reveal: Duration::ZERO }
+        Slide { toward, start, frozen: None, lead, glide, fade: Duration::ZERO, reveal: Duration::ZERO, pace: Transitions::default() }
+    }
+
+    /// This slide (at the designed pace) at the pace `p`: every duration scaled alike, its
+    /// easing `p`'s.
+    pub fn paced(self, p: Transitions) -> Slide {
+        let k = p.scale() / self.pace.scale();
+        Slide { lead: self.lead.mul_f32(k), glide: self.glide.mul_f32(k), fade: self.fade.mul_f32(k), reveal: self.reveal.mul_f32(k), pace: p, ..self }
+    }
+
+    /// The handle's lead (0 … 1, linear) eased as the pace has it (in and out).
+    pub fn lead_eased(&self, lead: f32) -> f32 {
+        eased(lead, self.pace.amount(), Ends::InOut)
+    }
+
+    /// The screens' share of the way (linear) eased as the pace has it (out).
+    fn glide_eased(&self, t: f32) -> f32 {
+        eased(t, self.pace.amount(), Ends::Out)
     }
 
     /// From its start to its end.
@@ -145,13 +189,18 @@ impl Slide {
             let pre = self.lead.max(self.fade).as_secs_f32();
             Phase {
                 lead: share(u, 0.0, self.lead),
-                e: ease(share(u, pre, self.glide)),
+                e: self.glide_eased(share(u, pre, self.glide)),
                 fade: share(u, 0.0, self.fade),
                 reveal: share(u, pre + self.glide.as_secs_f32(), self.reveal),
             }
         } else {
             let g = self.glide.as_secs_f32();
-            Phase { lead: if self.lead.is_zero() { 0.0 } else { 1.0 - share(u, g, self.lead) }, e: ease(share(u, 0.0, self.glide)), fade: 0.0, reveal: 0.0 }
+            Phase {
+                lead: if self.lead.is_zero() { 0.0 } else { 1.0 - share(u, g, self.lead) },
+                e: self.glide_eased(share(u, 0.0, self.glide)),
+                fade: 0.0,
+                reveal: 0.0,
+            }
         }
     }
 
@@ -167,7 +216,7 @@ impl Slide {
     pub fn turned(&self, now: Instant) -> Option<Slide> {
         let back = self.toward.reverse()?;
         let here = self.away(self.progress(now));
-        let mut s = Slide::new(back, now);
+        let mut s = Slide::new(back, now).paced(self.pace);
         // Its progress at the same place: the place is monotonic in it, so halve the range.
         let up = back.outbound();
         let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
@@ -253,7 +302,8 @@ impl Tangents {
     /// The slide toward `toward` from `start` (the room's first entrance: its own, see
     /// `entrance`).
     pub(crate) fn slide_for(&self, toward: Toward, start: Instant) -> Slide {
-        if toward == Toward::Room && !self.room.entered { super::entrance::slide(start) } else { Slide::new(toward, start) }
+        let s = if toward == Toward::Room && !self.room.entered { super::entrance::slide(start) } else { Slide::new(toward, start) };
+        s.paced(self.look.prefs.transitions)
     }
 
     /// The lead under way now, if any (see `lead`), for a window `w` wide.
@@ -272,7 +322,7 @@ impl Tangents {
                 (rx, wx)
             }
         };
-        Some(Under { side, lead: ph.lead, screen_x, welcome_x })
+        Some(Under { side, lead: s.lead_eased(ph.lead), screen_x, welcome_x })
     }
 
     /// Whether the word's line is away with a lead (the welcome screen draws only its glow).
@@ -403,6 +453,65 @@ mod tests {
         assert_eq!(ease(1.0), 1.0);
         assert!((ease(0.5) - 0.875).abs() < 1e-6, "quick at first, slow to land");
         assert!((0..20).all(|i| ease(i as f32 / 20.0) <= ease((i + 1) as f32 / 20.0)));
+    }
+
+    #[test]
+    fn one_easing_curve_linear_to_strong_the_designed_one_in_the_middle() {
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            assert!((eased(t, 0.0, Ends::Out) - t).abs() < 1e-6 && (eased(t, 0.0, Ends::InOut) - t).abs() < 1e-6, "0: linear");
+            // ½: the curves as they were (ease-out cubic, ease-in-out cubic).
+            assert!((eased(t, 0.5, Ends::Out) - (1.0 - (1.0 - t).powi(3))).abs() < 1e-5);
+            let io = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+            assert!((eased(t, 0.5, Ends::InOut) - io).abs() < 1e-5);
+        }
+        // Stronger: later to start (in), sooner near the end and softer to land.
+        assert!(eased(0.2, 1.0, Ends::InOut) < eased(0.2, 0.5, Ends::InOut));
+        assert!(eased(0.8, 1.0, Ends::Out) > eased(0.8, 0.5, Ends::Out));
+        for a in [0.0, 0.3, 0.5, 0.8, 1.0] {
+            for ends in [Ends::Out, Ends::InOut] {
+                assert_eq!(eased(0.0, a, ends), 0.0);
+                assert!((eased(1.0, a, ends) - 1.0).abs() < 1e-6);
+                assert!((0..20).all(|i| eased(i as f32 / 20.0, a, ends) <= eased((i + 1) as f32 / 20.0, a, ends) + 1e-6));
+            }
+        }
+    }
+
+    #[test]
+    fn the_speed_scales_every_duration_alike_and_the_easing_goes_with_the_slide() {
+        let t0 = Instant::now();
+        let fast = Transitions { speed: 200, easing: 50 };
+        let slow = Transitions { speed: 50, easing: 0 };
+        for toward in [Toward::Main, Toward::Welcome, Toward::Room, Toward::RoomBack, Toward::RoomMain] {
+            let s = Slide::new(toward, t0);
+            for (p, k) in [(fast, 0.5), (slow, 2.0)] {
+                let q = s.paced(p);
+                assert_eq!((q.lead, q.glide), (s.lead.mul_f32(k), s.glide.mul_f32(k)), "{toward:?}");
+                assert!((q.total().as_secs_f32() - s.total().as_secs_f32() * k).abs() < 1e-4);
+                // The proportions kept: the same share of the way is the same place.
+                assert_eq!(q.phase(0.3).lead, s.phase(0.3).lead);
+            }
+            // Turned round, it keeps its pace.
+            let q = s.paced(slow);
+            if let Some(b) = q.turned(t0 + q.total() / 3) {
+                assert_eq!(b.pace, slow);
+                assert_eq!(b.glide, Slide::new(b.toward, t0).glide.mul_f32(2.0));
+            }
+        }
+        // The first entrance: its fade and reveal too.
+        let e = crate::app::entrance::slide(t0);
+        let q = e.paced(slow);
+        assert_eq!((q.fade, q.reveal), (e.fade * 2, e.reveal * 2));
+        // Linear easing: half the glide's time, half its way.
+        let lin = Slide::new(Toward::Welcome, t0).paced(Transitions { speed: 100, easing: 0 });
+        let (m, _) = lin.offsets(t0 + DURATION / 2, 1000.0);
+        assert!((m - 500.0).abs() < 1.0, "{m}");
+        // The app's slides take the prefs' pace.
+        let mut a = Tangents::boot_welcome(None);
+        a.look.prefs.transitions = fast;
+        let _ = a.update(Message::Gallery(GalleryMsg::New));
+        assert_eq!(a.slide.map(|s| s.glide), Some(DURATION / 2));
+        assert_eq!(a.slide.map(|s| s.lead), Some(lead::LEAD / 2));
     }
 
     #[test]
