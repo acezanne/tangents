@@ -147,6 +147,8 @@ pub(crate) mod project_panel;
 pub(crate) mod todo_pick;
 pub(crate) mod chime;
 pub(crate) mod slide;
+pub(crate) mod lead;
+pub(crate) mod entrance;
 pub mod sections;
 pub mod sessions;
 pub mod unroll;
@@ -770,6 +772,8 @@ pub struct Tangents {
     pub(crate) scroll_from_margin: bool,
     /// The slide between the welcome and main screens, while it runs (see `slide`).
     pub(crate) slide: Option<slide::Slide>,
+    /// Where the screens' way-back dots were laid out (see `lead`).
+    pub(crate) dots: lead::Dots,
     /// The project panel's own state (see `project_panel`).
     pub(crate) pp: project_panel::ProjectPanel,
     pub(crate) todo: todo_pick::TodoPick,
@@ -1443,6 +1447,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 Some("welcome") => slide::Toward::Welcome,
                 Some("main") => slide::Toward::Main,
                 Some("room") => slide::Toward::Room,
+                // The room's first entrance (see `entrance`), whether or not it has been seen.
+                Some("room-first") => return app.look_entrance(it.next()),
                 Some("room-back") => slide::Toward::RoomBack,
                 Some("room-main") => slide::Toward::RoomMain,
                 _ => return false,
@@ -2110,6 +2116,7 @@ impl Tangents {
             scroll_seen: None,
             scroll_from_margin: false,
             slide: None,
+            dots: lead::Dots::default(),
             pp: project_panel::ProjectPanel::default(),
             todo: todo_pick::TodoPick::default(),
             quit_anyway: false,
@@ -2151,6 +2158,13 @@ impl Tangents {
         let control = movement::is_control(&message).then(|| message.clone());
         // What may draw a shape (autorepeat waits for it, see `autorepeat`).
         let drawing = matches!(message, Message::Canvas(_) | Message::Enter | Message::Chords(_));
+        // The piano room's first entrance: a press or a key skips to its end (see `entrance`).
+        if self.entrance_running()
+            && matches!(&message, Message::Key(iced::keyboard::Event::KeyPressed { .. }) | Message::Insp(inspector_tabs::InspMsg::Button(true)))
+        {
+            self.entrance_skip();
+            return Task::none();
+        }
         // While the screens slide, keys wait (see `slide`).
         if self.sliding() && matches!(&message, Message::Key(iced::keyboard::Event::KeyPressed { .. })) {
             return Task::none();

@@ -302,8 +302,28 @@ fn dummy_on<M>(on: fn(super::Input) -> M) -> super::Room<M> {
         roll: Default::default(),
         metronome_at: crate::app::piano_room::METRONOME_AT,
         swing: 0.0,
+        reveal: [1.0; 4],
         on,
     }
+}
+
+#[test]
+fn the_first_entrance_reveals_the_floor_then_the_piano_then_the_things_on_it() {
+    let eye = super::camera::Eye::default();
+    let size = iced::Size::new(800.0, 500.0);
+    let at = |reveal: [f32; 4]| super::Room { reveal, ..dummy() }.frame(&eye, size);
+    let bare = at([0.0; 4]);
+    assert_eq!(bare.show, [false; 3], "the room bare: nothing drawn");
+    let floor = at([0.5, 0.0, 0.0, 0.0]);
+    assert_eq!(floor.show, [true, false, false]);
+    assert!(floor.extent > 0.0 && floor.extent < scene::FLOOR.extent, "the floor from the middle out");
+    assert_eq!(floor.lines, 0.0);
+    let piano = at([1.0, 0.5, 0.0, 0.0]);
+    assert_eq!(piano.show, [true, true, false]);
+    assert!((piano.lines - 0.5).abs() < 1e-6 && !piano.candles, "the piano's lines fading in, no candles yet");
+    let all = at([1.0; 4]);
+    assert_eq!(all.show, [true; 3]);
+    assert!(all.candles && (all.lines - 1.0).abs() < 1e-6 && (all.extent - scene::FLOOR.extent).abs() < 1e-6);
 }
 
 #[test]

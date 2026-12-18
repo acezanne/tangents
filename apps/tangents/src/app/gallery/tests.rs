@@ -204,3 +204,63 @@ fn new_version_names_it_after_the_family_and_records_it() {
     let names: Vec<String> = all.iter().map(|p| p.name.clone()).collect();
     assert_eq!(project::Store::version_name("one", &family, &names), "one v5");
 }
+
+#[test]
+fn the_first_column_holds_the_piano_room_then_two_inert_placeholders() {
+    use super::entry::{ENTRIES, Entry};
+    assert_eq!(ENTRIES, [Entry::Room, Entry::Tutorial, Entry::Manual]);
+    assert!(matches!(Entry::Room.action(), Some(Message::Room(crate::app::piano_room::RoomMsg::Enter))));
+    for e in [Entry::Tutorial, Entry::Manual] {
+        assert!(e.action().is_none(), "{e:?}: no action");
+        assert_eq!((e.caption(), e.tip()), ("soon", "coming soon"));
+    }
+    assert!(ENTRIES.iter().all(|e| e.label() == e.label().to_lowercase()));
+}
+
+#[test]
+fn the_keyboard_reaches_the_piano_room_tile_and_enter_opens_the_room() {
+    let (mut a, _dir) = app_with_projects();
+    a.welcome_as_at_start();
+    let n = a.gallery_cells().len();
+    let _ = a.update(Message::Gallery(GalleryMsg::Focus(0)));
+    let _ = a.update(Message::Key(press(Key::Named(Named::ArrowLeft))));
+    assert!(a.gallery.entry, "left from the first cell: the piano room's tile");
+    let _ = a.update(Message::Key(press(Key::Named(Named::ArrowRight))));
+    assert!(!a.gallery.entry && a.gallery.focus == 0, "right: back to the first cell");
+    // Tab goes round through it.
+    let _ = a.update(Message::Gallery(GalleryMsg::Focus(n - 1)));
+    let _ = a.update(Message::Key(press(Key::Named(Named::Tab))));
+    assert!(a.gallery.entry, "tab from the last cell");
+    let _ = a.update(Message::Key(press(Key::Named(Named::Tab))));
+    assert!(!a.gallery.entry && a.gallery.focus == 0);
+    // The other keys still move among the cells.
+    let _ = a.update(Message::Key(press(Key::Named(Named::ArrowRight))));
+    assert_eq!(a.gallery.focus, 1);
+    let _ = a.update(Message::Key(press(Key::Named(Named::ArrowLeft))));
+    let _ = a.update(Message::Key(press(Key::Named(Named::ArrowLeft))));
+    assert!(a.gallery.entry);
+    let _ = a.update(Message::Key(press(Key::Named(Named::Enter))));
+    assert!(a.room.open, "enter on it: the piano room");
+}
+
+#[test]
+fn the_entry_column_is_left_of_the_projects_and_only_the_piano_tile_acts() {
+    let Ok(mut l) = crate::look::Look::new(Tangents::boot_welcome(None)) else { return };
+    for (size, w) in [("size=1440x900", 1440.0), ("size=960x640", 960.0)] {
+        l.step(size).unwrap();
+        // The projects' columns: one fewer than the tiles across.
+        let total = (((w - 80.0 + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5);
+        assert_eq!(l.app.gallery.cols.get(), total - 1, "{size}");
+    }
+    // Find the piano tile with the pointer: in the leftmost column, under the heading.
+    let found = (300..620).step_by(10).find(|y| {
+        l.step(&format!("move=150,{y}")).unwrap();
+        l.app.gallery.entry
+    });
+    let y = found.expect("the piano room's tile in the first column");
+    // The placeholders below it do nothing.
+    l.step(&format!("click=150,{}", y + 210)).unwrap();
+    assert!(!l.app.room.open && l.app.gallery.welcome.is_some(), "the tutorial's tile is inert");
+    l.step(&format!("click=150,{y}")).unwrap();
+    assert!(l.app.room.open, "the piano tile opens the room");
+}

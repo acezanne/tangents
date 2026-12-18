@@ -140,9 +140,6 @@ pub enum Icon {
     Fork,
     /// Help: a question mark in a ring.
     Help,
-    /// The piano room: an upright piano from the front (its case, the music desk, the key bed
-    /// with a few keys, the toe blocks and two pedals).
-    Piano,
 }
 
 #[derive(Clone, Copy)]
@@ -472,25 +469,6 @@ fn shape(icon: Icon) -> (Path, bool) {
             arc(b, (12.0, 12.0), 7.5, 200.0, 520.0);
             poly(b, &[(3.2, 7.6), (4.95, 9.43), (7.2, 8.4)]);
             poly(b, &[(12.0, 8.0), (12.0, 12.0), (14.8, 13.8)]);
-        }
-        Icon::Piano => {
-            // The case: sides and top, the lid's line under the top.
-            poly(b, &[(5.0, 12.0), (5.0, 3.5), (19.0, 3.5), (19.0, 12.0)]);
-            poly(b, &[(5.0, 5.5), (19.0, 5.5)]);
-            // The music desk.
-            poly(b, &[(8.0, 9.0), (16.0, 9.0)]);
-            // The key bed, standing out either side, a few black keys in it.
-            poly(b, &[(3.5, 12.0), (20.5, 12.0), (20.5, 14.5), (3.5, 14.5), (3.5, 12.0)]);
-            for x in [6.5, 8.5, 11.5, 13.5, 15.5, 18.0] {
-                poly(b, &[(x, 12.0), (x, 13.3)]);
-            }
-            // The lower panel, the toe blocks, two pedals.
-            poly(b, &[(5.0, 14.5), (5.0, 20.5)]);
-            poly(b, &[(19.0, 14.5), (19.0, 20.5)]);
-            poly(b, &[(3.5, 20.5), (6.5, 20.5)]);
-            poly(b, &[(17.5, 20.5), (20.5, 20.5)]);
-            poly(b, &[(10.5, 19.0), (10.5, 20.5)]);
-            poly(b, &[(13.5, 19.0), (13.5, 20.5)]);
         }
         Icon::Version => {
             // The stem between its two ends, the branch leaving it for a third.

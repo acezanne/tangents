@@ -61,9 +61,10 @@ impl Mark {
     }
 
     /// The wordmark with its glow pad; `window`: the window's size (handles may go anywhere in
-    /// it; the glow reaches with its height).
-    pub fn view(&self, glow: GlowPos, window: iced::Size) -> Element<'_, Message> {
-        let mark: Element<'_, MarkInput> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0, glow: crate::ui::glow::at(glow), window, seen: Some(&self.drawn) })
+    /// it; the glow reaches with its height); `away`: its line is away with a lead (see
+    /// `app::lead`), only its glow shows.
+    pub fn view(&self, glow: GlowPos, window: iced::Size, away: bool) -> Element<'_, Message> {
+        let mark: Element<'_, MarkInput> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0, glow: crate::ui::glow::at(glow), window, seen: Some(&self.drawn), away })
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
@@ -73,16 +74,9 @@ impl Mark {
         let pad: Element<'_, Message> = crate::ui::glow_pad::view(glow).map(|i| Message::Look(crate::app::look_feel::LookMsg::Glow(i)));
         let pad = iced::widget::tooltip(pad, tip, iced::widget::tooltip::Position::Bottom).gap(6);
         let side = crate::ui::glow_pad::SIDE + PAD_GAP;
-        // The piano room's door to the wordmark's left, mirroring the glow pad (see
-        // `app::piano_room`).
-        let door = iced::widget::tooltip(
-            crate::ui::menu::icon_button(crate::ui::icons::Icon::Piano, 30.0, Some(Message::Room(crate::app::piano_room::RoomMsg::Enter)), false),
-            container(text("piano room").type_size(CAPTION)).padding([4, 8]).style(theme::popover),
-            iced::widget::tooltip::Position::Bottom,
-        )
-        .gap(6);
         let mark = row![
-            container(door).width(side).center_y(Length::Fill),
+            // As wide as the pad's side, so the word stays centred.
+            iced::widget::space().width(side),
             mark.map(|m| Message::Gallery(match m {
                 MarkInput::Moved(m) => GalleryMsg::Bend(m),
                 MarkInput::Reset => GalleryMsg::Unbend,

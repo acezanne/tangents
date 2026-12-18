@@ -184,9 +184,18 @@ impl Tangents {
     /// screen's, the piano room's). `fixed`: the one over a slide, shown only while it runs; the
     /// screens' own are drawn invisible meanwhile.
     pub(super) fn window_corner(&self, fixed: bool) -> Element<'_, Message> {
+        self.window_corner_with(fixed, false)
+    }
+
+    /// The corner, and (`dot`: the piano room's) the room's way back after it.
+    pub(super) fn window_corner_with(&self, fixed: bool, dot: bool) -> Element<'_, Message> {
         let corner = iced::widget::responsive(move |size| {
             let mut t = self.toolbar_at(size.width);
             t.corner_hidden = self.sliding() != fixed;
+            t.home = None;
+            if dot {
+                t.corner_dot = Some(self.home_dot(super::lead::Side::Left));
+            }
             t.window_corner()
         })
         .width(Length::Fill)
@@ -235,7 +244,31 @@ impl Tangents {
                 .collect(),
             lights: theme::traffic_lights(self.fullscreen) || (self.view.look_lights && !self.fullscreen),
             perf: self.perf_button(),
+            home: Some(self.home_dot(super::lead::Side::Right)),
+            corner_dot: None,
         }
+    }
+
+    /// The way back to the welcome screen at `side`'s screen (the editor's at the top left, the
+    /// room's at the top right): the wordmark's handle as a dot (see `lead`), hidden while a
+    /// lead draws it.
+    pub(super) fn home_dot(&self, side: super::lead::Side) -> Element<'_, Message> {
+        use super::lead::{HomeDot, Side};
+        let hidden = self.slide.is_some_and(|s| s.toward.side() == Some(side));
+        let (seen, on) = match side {
+            Side::Right => (&self.dots.editor, Message::Gallery(super::gallery::GalleryMsg::Home)),
+            Side::Left => (&self.dots.room, Message::Room(super::piano_room::RoomMsg::Leave)),
+        };
+        super::lead::home_dot(HomeDot {
+            side,
+            pre: self.gallery.mark.bend,
+            mark: self.gallery.mark.drawn.get(),
+            phase: self.gallery.mark.phase,
+            window: self.view.window_size(),
+            hidden,
+            seen: Some(seen),
+            on,
+        })
     }
 
     /// The history's timeline (see `rewind`): its track under the toolbar's clock.

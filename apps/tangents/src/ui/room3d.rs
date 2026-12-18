@@ -260,6 +260,9 @@ pub struct Room<M> {
     /// The metronome's place on the floor (x, z, as kept) and its pendulum's angle (radians).
     pub metronome_at: [f32; 2],
     pub swing: f32,
+    /// How far each layer has come in (0 … 1, the room's first entrance; see
+    /// `app::entrance`): the floor (from the middle out), the piano, the things on the floor.
+    pub reveal: [f32; 4],
     pub on: fn(Input) -> M,
 }
 
@@ -367,7 +370,12 @@ impl<M> Room<M> {
 
     pub fn frame(&self, eye: &Eye, size: iced::Size) -> gpu::Frame {
         let aspect = size.width / size.height.max(1.0);
-        let (lights, col, h) = candle_light(self.time, self.candles.0, self.candles.1);
+        let (mut lights, col, h) = candle_light(self.time, self.candles.0, self.candles.1);
+        // The first entrance: each layer as far as it has come in.
+        let [floor_in, piano_in, things_in, _] = self.reveal.map(|k| k.clamp(0.0, 1.0));
+        for l in &mut lights {
+            *l *= things_in;
+        }
         let w = scene::wicks(self.candles_at());
         let mut dips = [0.0; 92];
         dips.copy_from_slice(&self.dips);
@@ -381,9 +389,9 @@ impl<M> Room<M> {
             bg: rgb(self.bg),
             dark: lum(self.bg) < DARK_ROOM,
             glow: lum(self.ink) > lum(self.bg),
-            candles: self.candles_shown,
-            floor: [r.half_w, 0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1), self.floor.fade],
-            extent: self.floor.extent,
+            candles: self.candles_shown && things_in > 0.0,
+            floor: [r.half_w, 0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1), self.floor.fade * floor_in],
+            extent: self.floor.extent * floor_in,
             flames: [(w[0], lights[0]), (w[1], lights[1])],
             flame_col: col,
             flame_h: h,
@@ -392,8 +400,8 @@ impl<M> Room<M> {
             warmth: self.candles.0,
             brightness: self.candles.1,
             grain: true,
-            lines: self.lines.clamp(0.0, 1.0),
-            textures: self.textures.clamp(0.0, 1.0),
+            lines: self.lines.clamp(0.0, 1.0) * piano_in,
+            textures: self.textures.clamp(0.0, 1.0) * piano_in,
             wood: rgb(self.wood),
             gloss: self.gloss.clamp(0.0, 1.0),
             hatch: [self.hatch_piano, self.hatch_floor],
@@ -405,6 +413,7 @@ impl<M> Room<M> {
             back: { let c = rgb(self.bg2); [c[0], c[1], c[2], self.gradient.index()] },
             metronome: { let m = self.metronome_place(); [m[0], m[1], self.swing] },
             dips,
+            show: [floor_in > 0.0, piano_in > 0.0, things_in > 0.0],
         }
     }
 }

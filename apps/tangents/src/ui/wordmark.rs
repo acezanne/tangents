@@ -321,6 +321,41 @@ pub struct Wordmark<'a> {
     pub window: Size,
     /// Told where the canvas was last drawn (its bounds in the window), if given.
     pub seen: Option<&'a std::cell::Cell<Rectangle>>,
+    /// The line and its handles are away: a screen change's lead draws them over the screens
+    /// (see `app::lead`); only the glow stays.
+    pub away: bool,
+}
+
+/// The two outer handles: the crossbar's hook on the left, the s's far curl on the right.
+pub const LEFT_HANDLE: usize = 0;
+pub const RIGHT_HANDLE: usize = 5;
+
+/// Design units to the window, for a wordmark canvas at `bounds` (in the window).
+pub fn window_of(bounds: Rectangle, p: Pt) -> Point {
+    let q = Wordmark::screen(bounds.size(), p);
+    Point::new(bounds.x + q.x, bounds.y + q.y)
+}
+
+/// The window to design units, for a wordmark canvas at `bounds`.
+pub fn design_of(bounds: Rectangle, p: Point) -> Pt {
+    Wordmark::design(bounds.size(), Point::new(p.x - bounds.x, p.y - bounds.y))
+}
+
+/// Handle `i`'s ink at `phase` (its place along the line's gradient).
+pub fn handle_ink(phase: f32, i: usize) -> Color {
+    ink(phase / CYCLE_S + SPAN * handle_along(i))
+}
+
+/// The handles at rest (the mixer's beads: a ring filled with the ground), but `skip`, on a
+/// canvas `size` big.
+pub fn draw_beads(f: &mut Frame, size: Size, bend: &Bend, skip: Option<usize>) {
+    let r = BEAD / 2.0;
+    for i in (0..HANDLES.len()).filter(|i| Some(*i) != skip) {
+        let p = Wordmark::screen(size, handle_at(bend, i));
+        f.fill(&Path::circle(p, r), theme::background());
+        let ring = Stroke { width: BEAD_RING_W, ..Stroke::default().with_color(theme::ink(BEAD_RING as u8)) };
+        f.stroke(&Path::circle(p, r - BEAD_RING_W / 2.0), ring);
+    }
 }
 
 /// Where handle `i` of `bend` is in the window, for a wordmark drawn at `bounds`.
@@ -401,16 +436,24 @@ impl Wordmark<'_> {
     }
 
     fn draw_line(&self, f: &mut Frame, size: Size) {
-        let line = bent(self.bend);
+        draw_tube(f, size, self.bend, self.phase, self.weight);
+    }
+}
+
+/// The line with `bend`, its gradient at `phase`, its strokes and glows scaled by `wt`, on a
+/// canvas `size` big (the welcome screen's wordmark, and the lead's and the way-back dot's
+/// share of it: see `app::lead`).
+pub fn draw_tube(f: &mut Frame, size: Size, bend: &Bend, phase: f32, wt: f32) {
+    {
+        let line = bent(bend);
         let lengths: Vec<f32> =
             line.iter().map(|s| s.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()).collect();
         let total: f32 = lengths.iter().sum::<f32>().max(1.0);
-        let shift = self.phase / CYCLE_S;
-        let wt = self.weight;
+        let shift = phase / CYCLE_S;
         let style = |w: f32, c: Color| Stroke { width: w * wt, line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
         let mut run = 0.0;
         for stroke in &line {
-            let pts: Vec<Point> = stroke.iter().map(|p| Self::screen(size, *p)).collect();
+            let pts: Vec<Point> = stroke.iter().map(|p| Wordmark::screen(size, *p)).collect();
             let mut along = vec![run];
             for w in stroke.windows(2) {
                 run += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
@@ -468,7 +511,7 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
     type State = State;
 
     fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<MarkInput>> {
-        if !self.handles {
+        if !self.handles || self.away {
             return None;
         }
         let size = bounds.size();
@@ -548,6 +591,9 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
             state.bloom.draw_with_bounds(renderer, crate::ui::glow::reach_of(&strokes, &g), |f| crate::ui::glow::bloom(f, &strokes, &g))
         });
         let mut out: Vec<Geometry> = bloom.into_iter().collect();
+        if self.away {
+            return out;
+        }
         out.push(line);
         if !self.handles {
             return out;
@@ -556,18 +602,14 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
         // The handles: the mixer's beads. At rest a ring filled with the ground (the line does
         // not show through); under the pointer or held, lit in the line's ink there, glowing.
         let r = BEAD / 2.0;
-        for i in 0..HANDLES.len() {
+        let lit = state.hover.or(state.drag);
+        draw_beads(&mut f, size, self.bend, lit);
+        if let Some(i) = lit {
             let p = Self::screen(size, handle_at(self.bend, i));
-            if state.hover == Some(i) || state.drag == Some(i) {
-                let c = ink(self.phase / CYCLE_S + SPAN * handle_along(i));
-                f.fill(&Path::circle(p, r + 5.0), fade(c, 0.12));
-                f.fill(&Path::circle(p, r + 2.5), fade(c, 0.3));
-                f.fill(&Path::circle(p, r), c);
-            } else {
-                f.fill(&Path::circle(p, r), theme::background());
-                let ring = Stroke { width: BEAD_RING_W, ..Stroke::default().with_color(theme::ink(BEAD_RING as u8)) };
-                f.stroke(&Path::circle(p, r - BEAD_RING_W / 2.0), ring);
-            }
+            let c = handle_ink(self.phase, i);
+            f.fill(&Path::circle(p, r + 5.0), fade(c, 0.12));
+            f.fill(&Path::circle(p, r + 2.5), fade(c, 0.3));
+            f.fill(&Path::circle(p, r), c);
         }
         out.push(f.into_geometry());
         out
@@ -654,7 +696,7 @@ mod tests {
     #[test]
     fn a_handle_may_go_anywhere_in_the_window_but_not_out_of_it() {
         let bend = Bend::default();
-        let mark = Wordmark { bend: &bend, phase: 0.0, handles: true, weight: 1.0, glow: None, window: Size::new(1200.0, 800.0), seen: None };
+        let mark = Wordmark { bend: &bend, phase: 0.0, handles: true, weight: 1.0, glow: None, window: Size::new(1200.0, 800.0), seen: None, away: false };
         // The canvas: the window's top third, inset.
         let canvas = Rectangle { x: 100.0, y: 40.0, width: 1000.0, height: 220.0 };
         let room = mark.room(canvas);

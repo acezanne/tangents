@@ -114,22 +114,32 @@ fn every_screen_has_the_corner_where_the_toolbar_has_it() {
         look.settle(&[]);
         r
     };
-    // Light/dark, fullscreen and the gear at the same spots in all three, in either mode.
-    for look in [&mut welcome, &mut editor, &mut room] {
+    // Light/dark, fullscreen and the gear at the same spots in all three, in either mode; in
+    // the room they make way for its way-back dot at the right end (see `app::lead`).
+    let slot = crate::app::lead::ROOM_DOT_SLOT;
+    for (look, dx) in [(&mut welcome, 0.0), (&mut editor, 0.0), (&mut room, slot)] {
         for mode in [Mode::Dark, Mode::Light] {
             let _ = look.app.update(Message::Look(crate::app::look_feel::LookMsg::Mode(mode)));
             look.settle(&[]);
-            assert_eq!(at(look, 1401.0, 46.0), (true, false, false), "settings");
-            assert_eq!(at(look, 1367.0, 46.0), (false, true, false), "fullscreen");
-            assert_eq!(at(look, 1333.0, 46.0), (false, false, true), "light/dark");
+            assert_eq!(at(look, 1401.0 - dx, 46.0), (true, false, false), "settings");
+            assert_eq!(at(look, 1367.0 - dx, 46.0), (false, true, false), "fullscreen");
+            assert_eq!(at(look, 1333.0 - dx, 46.0), (false, false, true), "light/dark");
         }
         let _ = look.app.update(Message::Look(crate::app::look_feel::LookMsg::Mode(Mode::Dark)));
     }
     assert!(room.app.room.open, "still in the room");
+    // The room's dot, right of the gear: back to the welcome screen.
+    room.draw();
+    let dot = room.app.dots.room.get().expect("the room's dot drawn");
+    assert!(dot.x > 1401.0 && (dot.y - 46.0).abs() < 12.0, "right of the corner's buttons: {dot:?}");
+    room.step(&format!("click={},{}", dot.x, dot.y)).unwrap();
+    assert!(!room.app.room.open, "the dot leaves the room");
+    room.step("msg=piano-room").unwrap();
+    assert!(room.app.room.open);
     // In the room: the settings open over it, esc closes them and stays.
     let _ = room.app.update(Message::Toggle(Popup::Settings));
     room.settle(&[]);
-    assert_eq!(at(&mut room, 1401.0, 46.0), (false, false, false), "the lit gear closes them");
+    assert_eq!(at(&mut room, 1401.0 - slot, 46.0), (false, false, false), "the lit gear closes them");
     let _ = room.app.update(Message::Toggle(Popup::Settings));
     room.step("key=escape").unwrap();
     assert!(room.app.view.popup.is_none() && room.app.room.open, "back to the room");

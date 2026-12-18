@@ -5,7 +5,7 @@
 //!
 //! Both screens are laid out and drawn during the slide, each the window's width, side by side
 //! (`pin`s, so canvases move with their layout). Every way between the two screens slides (the
-//! squiggle, opening or making a project, "back", the look steps): a change of screen seen after
+//! way-back dot, opening or making a project, "back", the look steps): a change of screen seen after
 //! any message starts one. While it runs the frames tick; once it has ended nothing more is
 //! drawn. Input is set aside meanwhile: both screens are inert (no events, no pointer, see
 //! `ui::shift`), and keys are dropped (the audio runs on its own thread and is never held).
@@ -13,18 +13,27 @@
 //! The window's corner (light/dark, fullscreen, settings) stays put: over the slide a fixed one
 //! stands in for the screens' own, drawn invisible meanwhile (see `corner`).
 //!
+//! Leaving the welcome screen the wordmark's outer handle goes first ([`lead::LEAD`]) and the
+//! screens slide after it; coming back they slide first and the handle goes home after (see
+//! `lead`). The piano room's slides take twice as long ([`ROOM_GLIDE`]); its first entrance
+//! in a run is a sequence of its own (see `entrance`).
+//!
 //! The window's tree keeps one shape (see `tips`): a stack of the main screen's slot, the
-//! welcome screen's, the piano room's and the fixed corner's, each the thing or nothing; the shift round a screen is transparent to its
-//! widgets' state, so a slide neither starts nor ends with a screen's state lost.
+//! welcome screen's, the piano room's, the fixed corner's and the lead's canvas, each the thing
+//! or nothing; the shift round a screen is transparent to its widgets' state, so a slide
+//! neither starts nor ends with a screen's state lost.
 
+use super::lead::{self, Side, Under};
 use super::{Message, Tangents};
 use crate::ui::shift::shift;
 use iced::widget::{space, stack};
 use iced::{Element, Length};
 use std::time::{Duration, Instant};
 
-/// How long a slide takes.
+/// How long the screens take to slide (the project's slides).
 pub const DURATION: Duration = Duration::from_millis(320);
+/// The piano room's slides, in and out: twice as long.
+pub const ROOM_GLIDE: Duration = Duration::from_millis(640);
 
 /// Which way a slide goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +58,55 @@ pub struct Slide {
     pub start: Instant,
     /// Held at this share of the way (the look's `msg=slide:<0..1>`): it never ends by itself.
     pub frozen: Option<f32>,
+    /// The handle's lead (none from the room to the editor), the screens' glide, and (the
+    /// room's first entrance) the background's fade before the glide and the room's reveal
+    /// after it.
+    pub lead: Duration,
+    pub glide: Duration,
+    pub fade: Duration,
+    pub reveal: Duration,
+}
+
+/// Where a slide is: the handle's lead 0 (in the word) … 1 (at the edge), the screens' share of
+/// the way (eased), the background's fade and the room's reveal (0 … 1, linear).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Phase {
+    pub lead: f32,
+    pub e: f32,
+    pub fade: f32,
+    pub reveal: f32,
+}
+
+impl Toward {
+    /// Away from the welcome screen: the handle leads, then the screens slide.
+    pub fn outbound(self) -> bool {
+        matches!(self, Toward::Main | Toward::Room)
+    }
+
+    /// The side whose handle leads (none between the room and the editor).
+    pub fn side(self) -> Option<Side> {
+        match self {
+            Toward::Main | Toward::Welcome => Some(Side::Right),
+            Toward::Room | Toward::RoomBack => Some(Side::Left),
+            Toward::RoomMain => None,
+        }
+    }
+
+    /// The other way.
+    pub fn reverse(self) -> Option<Toward> {
+        match self {
+            Toward::Main => Some(Toward::Welcome),
+            Toward::Welcome => Some(Toward::Main),
+            Toward::Room => Some(Toward::RoomBack),
+            Toward::RoomBack => Some(Toward::Room),
+            Toward::RoomMain => None,
+        }
+    }
+}
+
+fn share(u: f32, from: f32, len: Duration) -> f32 {
+    let l = len.as_secs_f32();
+    if l <= 0.0 { if u >= from { 1.0 } else { 0.0 } } else { ((u - from) / l).clamp(0.0, 1.0) }
 }
 
 /// Ease-out cubic.
@@ -58,12 +116,72 @@ pub fn ease(t: f32) -> f32 {
 }
 
 impl Slide {
+    /// A plain slide toward `toward` from `start`: the handle's lead and the screens' glide (the
+    /// room's twice as long).
+    pub fn new(toward: Toward, start: Instant) -> Self {
+        let glide = if matches!(toward, Toward::Room | Toward::RoomBack) { ROOM_GLIDE } else { DURATION };
+        let lead = if toward.side().is_some() { lead::LEAD } else { Duration::ZERO };
+        Slide { toward, start, frozen: None, lead, glide, fade: Duration::ZERO, reveal: Duration::ZERO }
+    }
+
+    /// From its start to its end.
+    pub fn total(&self) -> Duration {
+        self.lead.max(self.fade) + self.glide + self.reveal
+    }
+
     /// How far along it is at `now`, 0 … 1 (linear).
     pub fn progress(&self, now: Instant) -> f32 {
         if let Some(f) = self.frozen {
             return f.clamp(0.0, 1.0);
         }
-        now.saturating_duration_since(self.start).as_secs_f32() / DURATION.as_secs_f32()
+        now.saturating_duration_since(self.start).as_secs_f32() / self.total().as_secs_f32().max(1e-6)
+    }
+
+    /// Where it is at progress `p` (see [`Phase`]). Outbound: the lead (with the fade), the
+    /// glide, the reveal; back: the glide, then the lead home.
+    pub fn phase(&self, p: f32) -> Phase {
+        let u = p.clamp(0.0, 1.0) * self.total().as_secs_f32();
+        if self.toward.outbound() {
+            let pre = self.lead.max(self.fade).as_secs_f32();
+            Phase {
+                lead: share(u, 0.0, self.lead),
+                e: ease(share(u, pre, self.glide)),
+                fade: share(u, 0.0, self.fade),
+                reveal: share(u, pre + self.glide.as_secs_f32(), self.reveal),
+            }
+        } else {
+            let g = self.glide.as_secs_f32();
+            Phase { lead: if self.lead.is_zero() { 0.0 } else { 1.0 - share(u, g, self.lead) }, e: ease(share(u, 0.0, self.glide)), fade: 0.0, reveal: 0.0 }
+        }
+    }
+
+    /// How far toward the screen away from the welcome screen it is (0 … 2: the lead and the
+    /// glide), at progress `p`: the same in a slide and in its reverse at the same moment.
+    fn away(&self, p: f32) -> f32 {
+        let ph = self.phase(p);
+        if self.toward.outbound() { ph.lead + ph.e } else { ph.lead + 1.0 - ph.e }
+    }
+
+    /// This slide turned round at `now`: the other way, from where it is (the handle and the
+    /// screens just where they were).
+    pub fn turned(&self, now: Instant) -> Option<Slide> {
+        let back = self.toward.reverse()?;
+        let here = self.away(self.progress(now));
+        let mut s = Slide::new(back, now);
+        // Its progress at the same place: the place is monotonic in it, so halve the range.
+        let up = back.outbound();
+        let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+        for _ in 0..40 {
+            let mid = (lo + hi) / 2.0;
+            if (s.away(mid) < here) == up { lo = mid } else { hi = mid }
+        }
+        let p = (lo + hi) / 2.0;
+        s.start = now.checked_sub(s.total().mul_f32(p)).unwrap_or(now);
+        Some(s)
+    }
+
+    fn e(&self, now: Instant) -> f32 {
+        self.phase(self.progress(now)).e
     }
 
     pub fn done(&self, now: Instant) -> bool {
@@ -72,7 +190,7 @@ impl Slide {
 
     /// The two screens' left edges (main, welcome) in a window `w` wide at `now`.
     pub fn offsets(&self, now: Instant, w: f32) -> (f32, f32) {
-        let e = ease(self.progress(now));
+        let e = self.e(now);
         match self.toward {
             // Main from 0 to +w, welcome from -w to 0.
             Toward::Welcome => (e * w, (e - 1.0) * w),
@@ -87,7 +205,7 @@ impl Slide {
     /// The welcome screen's and the piano room's left edges in a window `w` wide at `now` (the
     /// room's slides; the others leave the room off to the left).
     pub fn room_offsets(&self, now: Instant, w: f32) -> (f32, f32) {
-        let e = ease(self.progress(now));
+        let e = self.e(now);
         match self.toward {
             // Welcome from 0 to +w, the room from -w to 0.
             Toward::Room => (e * w, (e - 1.0) * w),
@@ -109,7 +227,7 @@ impl Tangents {
                 (false, false) => Toward::RoomBack,
                 (false, true) => Toward::RoomMain,
             };
-            self.slide = Some(Slide { toward, start: Instant::now(), frozen: None });
+            self.slide_start(toward);
             return;
         }
         let now_welcome = self.gallery.welcome.is_some();
@@ -117,11 +235,75 @@ impl Tangents {
             return;
         }
         let toward = if now_welcome { Toward::Welcome } else { Toward::Main };
-        self.slide = Some(Slide { toward, start: Instant::now(), frozen: None });
+        self.slide_start(toward);
+    }
+
+    /// A slide toward `toward` starts now, or the one under way turns round where it is.
+    fn slide_start(&mut self, toward: Toward) {
+        let now = self.slide_now();
+        if let Some(s) = self.slide.filter(|s| s.frozen.is_none() && s.toward.reverse() == Some(toward) && !s.done(now)) {
+            self.slide = s.turned(now);
+            return;
+        }
+        self.slide = Some(self.slide_for(toward, Instant::now()));
+        // The room's first entrance is seen once a run.
+        self.room.entered |= toward == Toward::Room;
+    }
+
+    /// The slide toward `toward` from `start` (the room's first entrance: its own, see
+    /// `entrance`).
+    pub(crate) fn slide_for(&self, toward: Toward, start: Instant) -> Slide {
+        if toward == Toward::Room && !self.room.entered { super::entrance::slide(start) } else { Slide::new(toward, start) }
+    }
+
+    /// The lead under way now, if any (see `lead`), for a window `w` wide.
+    pub(crate) fn lead_under(&self, w: f32) -> Option<Under> {
+        let s = self.slide?;
+        let side = s.toward.side()?;
+        let now = self.slide_now();
+        let ph = s.phase(s.progress(now));
+        let (screen_x, welcome_x) = match side {
+            Side::Right => {
+                let (m, wx) = s.offsets(now, w);
+                (m, wx)
+            }
+            Side::Left => {
+                let (wx, rx) = s.room_offsets(now, w);
+                (rx, wx)
+            }
+        };
+        Some(Under { side, lead: ph.lead, screen_x, welcome_x })
+    }
+
+    /// Whether the word's line is away with a lead (the welcome screen draws only its glow).
+    pub(crate) fn lead_away(&self) -> bool {
+        self.slide.is_some_and(|s| s.toward.side().is_some())
+    }
+
+    /// Where the fixed corner is drawn: making way for the room's dot; during the room's first
+    /// entrance out of sight until its last layer (see `entrance`).
+    fn corner_dx(&self) -> f32 {
+        if self.room_layers()[3] < 0.5 { -1.0e5 } else { -lead::ROOM_DOT_SLOT * self.corner_roomward() }
+    }
+
+    /// How far into the room the corner's buttons stand (0 … 1): in the room they make way for
+    /// its dot at the right.
+    fn corner_roomward(&self) -> f32 {
+        match self.slide {
+            Some(s) => {
+                let e = s.e(self.slide_now());
+                match s.toward {
+                    Toward::Room => e,
+                    Toward::RoomBack | Toward::RoomMain => 1.0 - e,
+                    Toward::Main | Toward::Welcome => 0.0,
+                }
+            }
+            None => f32::from(u8::from(self.room.open)),
+        }
     }
 
     /// The app's clock for the slide: its last tick, or the moment it started.
-    fn slide_now(&self) -> Instant {
+    pub(crate) fn slide_now(&self) -> Instant {
         match (self.slide, self.last_tick) {
             (Some(s), Some(t)) if t > s.start => t,
             (Some(s), _) => s.start,
@@ -154,7 +336,7 @@ impl Tangents {
 
     /// The look's `slide:<to>:<share>`: a slide toward `to` held at `share` of the way.
     pub(crate) fn freeze_slide(&mut self, toward: Toward, share: f32) {
-        self.slide = Some(Slide { toward, start: Instant::now(), frozen: Some(share) });
+        self.slide = Some(Slide { frozen: Some(share), ..self.slide_for(toward, Instant::now()) });
     }
 
     /// The main window's content: the screen that shows, or both while sliding (see the module
@@ -193,8 +375,20 @@ impl Tangents {
         };
         // The corner stays put over a slide: the screens' own are drawn invisible meanwhile (see
         // `corner`).
-        let corner: Element<'_, Message> = if inert { shift(self.window_corner(true), 0.0, true).into() } else { space().into() };
-        stack![main, welcome, room, corner].width(Length::Fill).height(Length::Fill).into()
+        let corner: Element<'_, Message> =
+            if inert { shift(self.window_corner(true), self.corner_dx(), true).into() } else { space().into() };
+        // The lead: the word's line and the travelling handle over every screen (see `lead`).
+        let lead = iced::widget::canvas(lead::LeadView {
+            under: self.lead_under(w),
+            pre: self.gallery.mark.bend,
+            mark: &self.gallery.mark.drawn,
+            phase: self.gallery.mark.phase,
+            window: self.view.window_size(),
+            dots: &self.dots,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill);
+        stack![main, welcome, room, corner, lead].width(Length::Fill).height(Length::Fill).into()
     }
 }
 
@@ -214,35 +408,39 @@ mod tests {
     #[test]
     fn going_to_welcome_it_comes_from_the_left_and_main_leaves_to_the_right() {
         let t0 = Instant::now();
-        let s = Slide { toward: Toward::Welcome, start: t0, frozen: None };
+        let s = Slide::new(Toward::Welcome, t0);
         assert_eq!(s.offsets(t0, 1000.0), (0.0, -1000.0));
         let (m, w) = s.offsets(t0 + DURATION / 2, 1000.0);
         assert!(m > 500.0 && w > -500.0 && w < 0.0, "half time, more than half way: {m} {w}");
         assert!((m - w - 1000.0).abs() < 1e-3, "side by side");
-        assert_eq!(s.offsets(t0 + DURATION, 1000.0), (1000.0, 0.0));
-        assert!(!s.done(t0 + DURATION / 2) && s.done(t0 + DURATION));
+        assert_eq!(s.offsets(t0 + DURATION, 1000.0), (1000.0, 0.0), "the screens first");
+        // Then the handle goes home.
+        assert!(!s.done(t0 + DURATION) && s.done(t0 + DURATION + lead::LEAD));
     }
 
     #[test]
     fn opening_a_project_welcome_leaves_to_the_left_and_main_comes_from_the_right() {
         let t0 = Instant::now();
-        let s = Slide { toward: Toward::Main, start: t0, frozen: None };
+        let s = Slide::new(Toward::Main, t0);
+        // The handle leads: the screens wait for it.
         assert_eq!(s.offsets(t0, 800.0), (800.0, 0.0));
-        let (m, w) = s.offsets(t0 + DURATION / 2, 800.0);
+        assert_eq!(s.offsets(t0 + lead::LEAD, 800.0), (800.0, 0.0));
+        let (m, w) = s.offsets(t0 + lead::LEAD + DURATION / 2, 800.0);
         assert!(m < 400.0 && m > 0.0 && w < -400.0 && (m - w - 800.0).abs() < 1e-3);
-        assert_eq!(s.offsets(t0 + DURATION * 2, 800.0), (0.0, -800.0));
+        assert_eq!(s.offsets(t0 + lead::LEAD + DURATION, 800.0), (0.0, -800.0), "the project's slide as long as it was");
+        assert_eq!(s.glide, DURATION);
     }
 
     #[test]
     fn a_held_slide_stays_put_until_let_go() {
         let t0 = Instant::now();
-        let s = Slide { toward: Toward::Main, start: t0, frozen: Some(0.5) };
+        let s = Slide { frozen: Some(0.5), ..Slide::new(Toward::Main, t0) };
         assert_eq!(s.offsets(t0 + Duration::from_secs(9), 100.0), s.offsets(t0, 100.0));
         assert!(!s.done(t0 + Duration::from_secs(9)));
     }
 
     #[test]
-    fn the_squiggle_at_the_top_left_goes_to_the_welcome_screen() {
+    fn the_dot_at_the_top_left_goes_to_the_welcome_screen() {
         let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
         for size in ["size=960x640", "size=1440x900"] {
             l.step(size).unwrap();
@@ -279,7 +477,7 @@ mod tests {
         assert!(!a.player.is_playing(), "space did nothing mid-slide");
         let _ = a.update(Message::Tick(s.start + DURATION / 2));
         assert!(a.sliding());
-        let _ = a.update(Message::Tick(s.start + DURATION + Duration::from_millis(5)));
+        let _ = a.update(Message::Tick(s.start + s.total() + Duration::from_millis(5)));
         assert!(!a.sliding(), "it ended");
         assert!(!a.frame_reasons().contains(&"slide"), "and rests");
         // Back: the other way.

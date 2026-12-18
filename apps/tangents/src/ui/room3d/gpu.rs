@@ -31,6 +31,9 @@ const MARK_BYTES: u64 = 16 * super::MARK_VECS as u64;
 /// What one frame draws.
 #[derive(Debug, Clone)]
 pub struct Frame {
+    /// The layers drawn at all (the room's first entrance): the floor, the piano, the things
+    /// on the floor.
+    pub show: [bool; 3],
     pub view_proj: [f32; 16],
     pub eye: [f32; 3],
     pub time: f32,
@@ -428,7 +431,15 @@ impl shader::Primitive for Draw {
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
             let b = &pipeline.built;
             let mech = self.0.roll == super::RollMod::Mechanical;
-            for r in [b.shade.clone(), b.upright.clone(), if mech { b.mech.clone() } else { b.panel.clone() }, b.keys.clone(), b.metronome.clone()] {
+            let [floor, piano, things] = self.0.show;
+            let solids = [
+                (floor, b.shade.clone()),
+                (piano, b.upright.clone()),
+                (if mech { things } else { piano }, if mech { b.mech.clone() } else { b.panel.clone() }),
+                (piano, b.keys.clone()),
+                (things, b.metronome.clone()),
+            ];
+            for (_, r) in solids.into_iter().filter(|s| s.0) {
                 pass.draw_indexed(r, 0, 0..1);
             }
             if self.0.candles {
@@ -436,17 +447,23 @@ impl shader::Primitive for Draw {
             }
             pass.set_pipeline(&pipeline.lines);
             pass.set_vertex_buffer(0, pipeline.segs.slice(..));
-            pass.draw(0..6, b.floor_lines.clone());
+            if floor {
+                pass.draw(0..6, b.floor_lines.clone());
+            }
             if self.0.lines > 0.0 {
                 pass.draw(0..6, b.upright_lines.clone());
+            }
+            if self.0.lines > 0.0 && (piano && !mech || things && mech) {
                 pass.draw(0..6, if mech { b.mech_lines.clone() } else { b.panel_lines.clone() });
+            }
+            if self.0.lines > 0.0 && things {
                 pass.draw(0..6, b.metronome_lines.clone());
             }
             if self.0.candles {
                 pass.set_pipeline(&pipeline.flames);
                 pass.draw(0..6, 0..4);
             }
-            if self.0.roll == super::RollMod::Holographic {
+            if self.0.roll == super::RollMod::Holographic && things {
                 // Last, over everything: the notes, then the pane's lines, each where it lies
                 // behind what is drawn and in front of it; then the felt over the keys sounding.
                 let h = &self.0.holo_look;

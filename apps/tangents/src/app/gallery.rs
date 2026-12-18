@@ -26,6 +26,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+pub mod entry;
 pub mod fixtures;
 pub mod mark;
 
@@ -105,6 +106,8 @@ pub enum GalleryMsg {
     New,
     /// The keyboard's highlight, by cell.
     Focus(usize),
+    /// The keyboard's highlight on the piano room's tile (the first column's, see `entry`).
+    FocusRoom,
     Filter(String),
     /// A tile's menu (right click or its "…"), or none.
     Menu(Option<String>),
@@ -121,7 +124,7 @@ pub enum GalleryMsg {
     Bend(crate::ui::wordmark::Moved),
     /// The wordmark's shape back to rest (a double click on it).
     Unbend,
-    /// The toolbar's squiggle: back to the welcome screen, the project kept open behind it
+    /// The toolbar's way-back dot (see `lead`): back to the welcome screen, the project kept open behind it
     /// ("back" returns to it), as the projects' "all projects" did.
     Home,
     /// The wordmark's gradient moves on (a tick while the welcome screen shows).
@@ -154,8 +157,10 @@ pub struct Gallery {
     asked: HashSet<String>,
     failed: HashMap<String, String>,
     done: Done,
-    /// The keyboard's highlight: a cell index.
+    /// The keyboard's highlight: a cell index (unless on the piano room's tile).
     pub focus: usize,
+    /// The highlight is on the piano room's tile, before the cells (see `entry`).
+    pub entry: bool,
     pub filter: String,
     pub welcome: Option<Welcome>,
     pub menu: Option<String>,
@@ -387,6 +392,7 @@ impl Tangents {
     pub(super) fn show_welcome(&mut self, back: bool) {
         self.view.popup = None;
         self.gallery.welcome = Some(Welcome { all: false, back });
+        self.gallery.entry = false;
         self.gallery.menu = None;
         self.gallery.renaming = None;
         self.gallery_refresh();
@@ -416,7 +422,11 @@ impl Tangents {
         match m {
             GalleryMsg::Open(id) => return self.gallery_open(&id),
             GalleryMsg::New => self.gallery_new(),
-            GalleryMsg::Focus(i) => self.gallery.focus = i,
+            GalleryMsg::Focus(i) => {
+                self.gallery.focus = i;
+                self.gallery.entry = false;
+            }
+            GalleryMsg::FocusRoom => self.gallery.entry = true,
             GalleryMsg::Filter(f) => {
                 self.gallery.filter = f;
                 // The best match: the first project.
@@ -519,6 +529,9 @@ impl Tangents {
             return Task::none();
         }
         let cells = self.gallery_cells();
+        if let Some(task) = self.entry_key(key, modifiers.shift(), cells.len()) {
+            return task;
+        }
         if let Some(to) = moved(self.gallery.focus, cells.len(), self.gallery.cols.get(), key, modifiers.shift()) {
             self.gallery.focus = to;
             self.gallery.menu = None;
@@ -557,6 +570,42 @@ impl Tangents {
             _ => {}
         }
         Task::none()
+    }
+
+    /// The keys that reach or leave the piano room's tile (before the cells): left from the
+    /// first cell, tab round past it; on it, right and tab go to the first cell, shift tab to
+    /// the last, enter or space opens the room. None: a key for the cells.
+    fn entry_key(&mut self, key: &Key, shift: bool, n: usize) -> Option<Task<Message>> {
+        let last = n.saturating_sub(1);
+        let to_cell = |a: &mut Self, i: usize| {
+            a.gallery.entry = false;
+            a.gallery.focus = i;
+            Some(Task::none())
+        };
+        if self.gallery.entry {
+            return match key {
+                Key::Named(Named::Enter | Named::Space) => Some(self.room_msg(super::piano_room::RoomMsg::Enter)),
+                Key::Named(Named::ArrowRight) => to_cell(self, 0),
+                Key::Named(Named::Tab) if shift => to_cell(self, last),
+                Key::Named(Named::Tab) => to_cell(self, 0),
+                Key::Named(Named::End) => to_cell(self, last),
+                Key::Named(Named::ArrowLeft | Named::ArrowUp | Named::ArrowDown | Named::Home) => Some(Task::none()),
+                _ => None,
+            };
+        }
+        let at = self.gallery.focus.min(last);
+        let into = match key {
+            Key::Named(Named::ArrowLeft) => at == 0,
+            Key::Named(Named::Tab) if shift => at == 0,
+            Key::Named(Named::Tab) => at == last,
+            _ => false,
+        };
+        into.then(|| {
+            self.gallery.entry = true;
+            self.gallery.menu = None;
+            self.delete_armed = None;
+            Task::none()
+        })
     }
 
     /// After a delete key: a second press deleted it (the list shrinks), the first armed it.
@@ -869,7 +918,8 @@ impl Tangents {
         let cols_cell = &self.gallery.cols;
         let all = w.all;
         let grid = iced::widget::responsive(move |size| {
-            let cols = (((size.width + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(1, 5);
+            // The first column is the entries' (see `entry`); the projects fill the rest.
+            let cols = (((size.width + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5) - 1;
             cols_cell.set(cols);
             // Each cell in half the gap all round, so an unfolded family's cells can share a
             // quiet ground that runs through the gaps between them.
@@ -895,12 +945,15 @@ impl Tangents {
                 }
                 rows = rows.push(line);
             }
-            let width = cols as f32 * (tile::TILE_W + GAP);
+            let unit = tile::TILE_W + GAP;
+            let width = (cols + 1) as f32 * unit;
             // Short of the height: a little above the middle, as a page sits.
-            let n_rows = cells.len().div_ceil(cols) as f32;
+            let n_rows = cells.len().div_ceil(cols).max(entry::ENTRIES.len()) as f32;
             let content = n_rows * (TILE_H + GAP) + 40.0;
             let top = ((size.height - content) * 0.4).max(4.0);
-            let inner = container(column![heading(first_run, all, total), rows].spacing(16)).width(width);
+            let head = row![space().width(unit), heading(first_run, all, total)];
+            let body = row![self.entry_column(GAP), rows].align_y(Alignment::Start);
+            let inner = container(column![head, body].spacing(16)).width(width);
             theme::scroll(container(inner).center_x(Length::Fill).padding(Padding { top, bottom: 24.0, ..Padding::ZERO }))
                 .height(Length::Fill)
                 .into()
@@ -928,7 +981,7 @@ impl Tangents {
             .height(FOOT_H)
             .padding(Padding { bottom: 22.0, ..Padding::ZERO });
         let logo = column![
-            container(self.gallery.mark.view(self.look.prefs.glow, self.view.window_size())).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
+            container(self.gallery.mark.view(self.look.prefs.glow, self.view.window_size(), self.lead_away())).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
             space().height(Length::FillPortion(2)),
             space().height(FOOT_H),
         ];
@@ -949,7 +1002,8 @@ impl Tangents {
             .align_right(Length::Fill)
             .align_bottom(Length::Fill)
             .padding(Padding { right: 16.0, bottom: 12.0, ..Padding::ZERO });
-        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), logo, page, version, self.window_corner(false)]
+        // The piano room's first entrance fades the background to the room's (see `entrance`).
+        stack![Backdrop, self.entrance_veil(), super::view::window_drag(Length::Fill, Length::Fill), logo, page, version, self.window_corner(false)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()

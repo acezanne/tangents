@@ -285,7 +285,7 @@ impl Tangents {
 
     fn credits_body(&self) -> Element<'_, Message> {
         let logo: Element<'_, crate::ui::wordmark::MarkInput> =
-            canvas(Wordmark { bend: &REST, phase: self.gallery.mark.phase, handles: false, weight: 0.55, glow: None, window: iced::Size::ZERO, seen: None }).width(LOGO.0).height(LOGO.1).into();
+            canvas(Wordmark { bend: &REST, phase: self.gallery.mark.phase, handles: false, weight: 0.55, glow: None, window: iced::Size::ZERO, seen: None, away: false }).width(LOGO.0).height(LOGO.1).into();
         let logo = logo.map(|_| Message::Credits(CreditsMsg::Close));
         let mut names = Column::new().spacing(6).align_x(Alignment::Center);
         for (i, l) in NAMES.iter().enumerate() {

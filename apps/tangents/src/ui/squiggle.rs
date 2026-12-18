@@ -1,20 +1,12 @@
-//! The toolbar's home button: a small neon squiggle, a miniature of the welcome screen's
-//! wordmark (its tube: soft halos under a bright core, the gradient cyan → periwinkle → violet,
-//! the ends a little brighter), on the round ground the other round buttons get under the
-//! pointer. Drawn in code, cached until its look changes; nothing animates.
+//! A small neon squiggle, a miniature of the welcome screen's wordmark (its tube: soft halos
+//! under a bright core, the gradient cyan → periwinkle → violet, the ends a little brighter):
+//! the settings' header beside its word. Drawn in code; nothing animates.
 
 use crate::ui::theme::{self, fade};
 use crate::ui::wordmark::ink;
-use iced::widget::canvas::{self, Cache, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
-use iced::widget::button;
-use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
-use std::cell::Cell;
+use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
+use iced::{Color, Point};
 use std::f32::consts::TAU;
-
-/// The home button, `d` round.
-pub fn home<'a, M: Clone + 'a>(d: f32, press: M) -> Element<'a, M> {
-    button(canvas::Canvas::new(Squiggle).width(d).height(d)).width(d).height(d).padding(0).style(|_: &Theme, _| button::Style::default()).on_press(press).into()
-}
 
 /// The squiggle's points in a box `d` across: a wave of a turn and a half, its swing easing off
 /// to the right, centred.
@@ -35,55 +27,9 @@ pub fn ink_at(t: f32) -> Color {
     ink(0.42 * t.clamp(0.0, 1.0))
 }
 
-struct Squiggle;
-
-#[derive(Default)]
-struct State {
-    pressed: bool,
-    cache: Cache,
-    key: Cell<Option<u64>>,
-}
-
-impl<M> canvas::Program<M> for Squiggle {
-    type State = State;
-
-    fn update(&self, state: &mut State, event: &canvas::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<M>> {
-        match event {
-            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(bounds) => {
-                state.pressed = true;
-                Some(canvas::Action::request_redraw())
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
-                state.pressed = false;
-                Some(canvas::Action::request_redraw())
-            }
-            _ => None,
-        }
-    }
-
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
-        let hot = cursor.is_over(bounds);
-        let key = u64::from(hot) | u64::from(state.pressed) << 1 | theme::generation() << 8;
-        if state.key.get() != Some(key) {
-            state.cache.clear();
-            state.key.set(Some(key));
-        }
-        vec![state.cache.draw(renderer, bounds.size(), |f| draw(f, bounds.size(), hot, state.pressed))]
-    }
-}
-
-fn draw(f: &mut Frame, size: Size, hot: bool, pressed: bool) {
-    let d = size.width.min(size.height);
-    let c = Point::new(size.width / 2.0, size.height / 2.0);
-    if hot {
-        f.fill(&Path::circle(c, d / 2.0 - 0.5), if pressed { theme::surface_2() } else { theme::surface() });
-    }
-    tube(f, &points(d), if hot { 1.4 } else { 1.0 });
-}
-
 /// The neon tube along `pts`: soft halos under a bright core, cyan into violet along it, its
-/// ends a little brighter; `glow` scales the halos (1: at rest). The home button's squiggle, and
-/// the settings' header beside its word.
+/// ends a little brighter; `glow` scales the halos (1: at rest). The settings' header beside its
+/// word.
 pub fn tube(f: &mut Frame, pts: &[Point], glow: f32) {
     if pts.len() < 2 {
         return;

@@ -79,6 +79,11 @@ pub struct Toolbar<'a> {
     pub matrix: Vec<hero_buttons::Cable>,
     /// The performance panel's button: shown once a control exists; whether it is open.
     pub perf: Option<bool>,
+    /// The way back to the welcome screen: the wordmark's handle as a dot (see `app::lead`),
+    /// first in the left group, in the round buttons' slot.
+    pub home: Option<Element<'a, Message>>,
+    /// The piano room's dot after the corner's buttons (see `window_corner`).
+    pub corner_dot: Option<Element<'a, Message>>,
 }
 
 /// What the toolbar shows at a width (see [`fit`]).
@@ -102,8 +107,8 @@ pub struct Fit {
     /// The centre's buttons at their smaller sizes (at the least widths, after the new project
     /// button).
     pub compact: bool,
-    /// The folder glyph in the project's trigger (at the least widths it gives way: the home
-    /// squiggle beside it marks the place).
+    /// The folder glyph in the project's trigger (at the least widths it gives way: the way-back
+    /// dot beside it marks the place).
     pub folder: bool,
 }
 
@@ -192,8 +197,8 @@ fn text_w(s: &str, ch: f32) -> f32 {
 }
 
 /// The left group's width without the project's name. While a session is armed or recording,
-/// new project, export and the sessions counter step aside for its readout. `round`: the home
-/// squiggle's size (the round buttons', see [`Centre`]), first in the group.
+/// new project, export and the sessions counter step aside for its readout. `round`: the way-back
+/// dot's slot (the round buttons', see [`Centre`]), first in the group.
 fn left_fixed(recording: bool, new_button: bool, round: f32, folder: bool) -> f32 {
     let item = theme::ITEM_GAP / 2.0;
     let home = round + item - if folder { 0.0 } else { FOLDER_W };
@@ -422,12 +427,12 @@ impl<'a> Toolbar<'a> {
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::Projects));
         let projects = anchored(name, self.projects.take(), Align::Start, Message::Dismiss);
-        // First: the squiggle home to the welcome screen.
-        let home = tipped(
-            crate::ui::squiggle::home(f.centre().round, Message::Gallery(crate::app::gallery::GalleryMsg::Home)),
-            "welcome",
-            iced::widget::tooltip::Position::Bottom,
-        );
+        // First: the dot home to the welcome screen (see `app::lead`).
+        let round = f.centre().round;
+        let home: Element<'a, Message> = match self.home.take() {
+            Some(h) => container(h).width(round).height(round).into(),
+            None => space().width(round).height(round).into(),
+        };
         let new =
             tipped(menu::icon_button(Icon::Plus, 16.0, Some(Message::NewProject), false), "new project", iced::widget::tooltip::Position::Bottom);
         let export = anchored(
@@ -502,7 +507,10 @@ impl<'a> Toolbar<'a> {
     pub fn window_corner(mut self) -> Element<'a, Message> {
         let key = NOTE_NAMES[usize::from(self.root % 12)].to_lowercase();
         let f = fit(self.width, self.name, &key, self.mode, &self.grid.label(), self.session.is_some());
-        let group = Row::from_vec(self.window_items(&f)).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
+        let mut group = Row::from_vec(self.window_items(&f)).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
+        if let Some(dot) = self.corner_dot.take() {
+            group = group.push(container(dot).width(crate::app::lead::ROOM_DOT_D).height(crate::app::lead::ROOM_DOT_D));
+        }
         row![space().width(Length::Fill), group]
             .align_y(Alignment::Center)
             .padding(Padding { left: theme::TOOLBAR_LEFT, right: TOOLBAR_RIGHT, ..Padding::ZERO })

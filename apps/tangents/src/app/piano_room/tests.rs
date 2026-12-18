@@ -130,7 +130,8 @@ fn the_room_slides_in_and_out_and_its_piano_goes_with_it_leaving_the_project_alo
     assert!(a.room.open);
     assert_eq!(a.slide.map(|s| s.toward), Some(Toward::Room), "in from the left");
     assert!(a.room.sound.is_some(), "its own piano");
-    let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(1)));
+    // The first entrance of the run: about 2.8 s (see `entrance`).
+    let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(3)));
     assert!(a.slide.is_none(), "the slide over, keys reach the room");
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(60, 90))));
     let _ = a.update(named(keyboard::key::Named::Escape));
@@ -138,7 +139,7 @@ fn the_room_slides_in_and_out_and_its_piano_goes_with_it_leaving_the_project_alo
     assert_eq!(a.slide.map(|s| s.toward), Some(Toward::RoomBack), "back out to the left");
     assert!(held(&a).is_empty(), "every note let go at once");
     assert!(a.room.sound.is_some(), "it rings on through the slide");
-    let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(2)));
+    let _ = a.update(Message::Tick(Instant::now() + Duration::from_secs(4)));
     assert!(a.slide.is_none());
     assert!(a.room.sound.is_none(), "freed once the slide is over");
     assert_eq!(a.studio.engine.revision, rev, "the project untouched");

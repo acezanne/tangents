@@ -1,6 +1,6 @@
-//! The piano room: a screen of its own beside the welcome screen (its door is the upright piano
-//! left of the wordmark). It slides in from the left, the welcome screen moving off to the
-//! right; escape or the squiggle at its top left slides back. No project needs to be open, and
+//! The piano room: a screen of its own beside the welcome screen (its door is the first tile of
+//! the welcome screen's first column, see `gallery::entry`). It slides in from the left, the welcome screen moving off to the
+//! right; escape or the dot at its top right (the wordmark's left handle, see `lead`) slides back. No project needs to be open, and
 //! an open one is left as it is.
 //!
 //! The room is a wireframe room in the manner of warped golf's clubhouse lobby with an upright
@@ -107,9 +107,9 @@ const SUSTAIN_PEDAL: usize = scene::KEYS + 2;
 
 #[derive(Debug, Clone)]
 pub enum RoomMsg {
-    /// The door on the welcome screen.
+    /// The door on the welcome screen (its piano room tile).
     Enter,
-    /// Escape or the squiggle.
+    /// Escape or the way-back dot.
     Leave,
     /// The flames' tick.
     Flame(Instant),
@@ -429,6 +429,8 @@ pub fn background2(bg: iced::Color) -> iced::Color {
 
 pub struct RoomState {
     pub open: bool,
+    /// Its first entrance has been seen in this run (see `entrance`).
+    pub entered: bool,
     /// The control panel unfolded (kept for the run).
     pub panel_open: bool,
     pub candles: (f32, f32),
@@ -580,6 +582,7 @@ impl RoomState {
             background2: c.background2.clone().filter(|h| crate::model::theme::parse_hex(h).is_some()),
         };
         RoomState {
+            entered: false,
             open: false,
             panel_open: true,
             candles: saved.map_or(CANDLES, |s| (s.candles.0.clamp(0.0, 1.0), s.candles.1.clamp(0.0, 1.0))),
@@ -1145,7 +1148,7 @@ impl Tangents {
         self.release_computer_keys();
     }
 
-    /// Escape or the squiggle: every note lets go at once, the room slides away (its piano is
+    /// Escape or the way-back dot: every note lets go at once, the room slides away (its piano is
     /// freed when the slide ends, see [`Self::room_free`]).
     fn room_leave(&mut self) {
         // A chooser of the room's panel closes (the project's would show it for another track).
@@ -1725,11 +1728,14 @@ impl Tangents {
     }
 
     /// The room's screen: the room, the floating roll along its bottom, the panel at the bottom
-    /// right, the way back at the top left.
+    /// right, the way back at the top right (after the corner's buttons).
     pub(super) fn room_view(&self) -> Element<'_, Message> {
         let r = &self.room;
         let scene = self.room_scene();
         let (ink, accent) = roll_inks(scene.bg);
+        // The first entrance: the panel, the roll and its buttons come in last (see `entrance`).
+        let ui = scene.reveal[3];
+        let (ink, accent) = (theme::fade(ink, ink.a * ui), theme::fade(accent, accent.a * ui));
         let room = room3d::view(scene);
         let w = self.room_roll_w();
         let view = RollView {
@@ -1748,16 +1754,20 @@ impl Tangents {
             colours: self.room_note_colours(),
         };
         let roll: Element<'_, roll::RollInput> = canvas(view).width(Length::Fill).height(r.roll_h).into();
-        let corner = container(self.room_roll_corner()).padding(Padding { left: 16.0, bottom: 6.0, ..Padding::ZERO }).align_bottom(r.roll_h);
+        let corner = container(crate::ui::shift::shift(self.room_roll_corner(), if ui < 0.5 { -1.0e5 } else { 0.0 }, ui < 0.5)).padding(Padding { left: 16.0, bottom: 6.0, ..Padding::ZERO }).align_bottom(r.roll_h);
         let roll = column![space().height(Length::Fill), stack![roll.map(|i| Message::Room(RoomMsg::Roll(i))), corner]].width(Length::Fill).height(Length::Fill);
-        let panel = container(opaque(self.room_panel()))
+        let veil = iced::Color { a: 1.0 - ui, ..self.room_ground() };
+        let veil = container(space()).width(Length::Fill).height(Length::Fill).style(move |_: &iced::Theme| container::Style { background: Some(iced::Background::Color(veil)), ..container::Style::default() });
+        // Not there at all until it starts to come in (its veil would hide the floor under it).
+        let panel = crate::ui::shift::shift(stack![opaque(self.room_panel()), veil], if ui <= 0.0 { -1.0e5 } else { 0.0 }, ui < 1.0);
+        let panel = container(panel)
             .align_right(Length::Fill)
             .align_bottom(Length::Fill)
             // Its top clear of the corner (light/dark, fullscreen, settings, see `corner`).
             .padding(Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H, right: 16.0, bottom: r.roll_h + 12.0, ..Padding::ZERO });
-        let home = crate::ui::squiggle::home(30.0, Message::Room(RoomMsg::Leave));
-        let back = container(home).padding(Padding { top: theme::TOOLBAR_TOP + 8.0, left: 16.0, ..Padding::ZERO });
-        stack![room, roll, panel, back, self.window_corner(false)].width(Length::Fill).height(Length::Fill).into()
+        // The way back: the wordmark's left handle as a dot at the top right, the corner's
+        // buttons left of it (see `lead`).
+        stack![room, roll, panel, self.window_corner_with(false, true)].width(Length::Fill).height(Length::Fill).into()
     }
 
     /// The bottom roll's notes' colours (see [`RoomState::roll_note_colours`]).
@@ -1790,6 +1800,7 @@ impl Tangents {
             gloss: r.gloss,
             metronome_at: r.metronome_at,
             swing: self.room_swing(),
+            reveal: self.room_layers(),
             on: |i| Message::Room(RoomMsg::Pointer(i)),
         }
     }
