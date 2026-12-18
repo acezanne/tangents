@@ -97,6 +97,8 @@ has no entry). tangents itself is GPL-3.0-or-later (see `LICENSE` and `NOTICE`).
 | `apps/tangents/assets/samples/chop/dubsiren.wav` | tg-chop's left default sample, "siren" | zoltan87 | https://freesound.org/people/zoltan87/sounds/187768/ | CC0 1.0 (stated in `README.md` beside it) |
 | `apps/tangents/assets/samples/chop/airhorn.wav` | tg-chop's right default sample, "airhorn" | jacksonacademyashmore | https://freesound.org/people/jacksonacademyashmore/sounds/414208/ | CC0 1.0 (stated in `README.md` beside it) |
 | `apps/tangents/assets/devices/midi-guide/` | MIDI Guide device data (the parameters of "midi out" instruments), unmodified | Pencil Research and contributors | https://github.com/pencilresearch/midi at `215c64e8d3b33e0b248f62f75531b409a002ea2f`, shown at https://midi.guide | CC BY-SA 4.0 (`LICENSE` beside it) |
+| `apps/tangents/assets/library/mutopia/` | The piano room's library: MIDI files of works by J. S. Bach and of piano sonatas by L. van Beethoven, unmodified | The Mutopia Project's maintainers (each piece's own; the Beethoven typesetters named per file in `LICENSES.md` beside it) | https://www.mutopiaproject.org (each file's piece page in `library.json`) | Per piece: Public Domain, CC BY 3.0, CC BY-SA 2.5, 3.0 or 4.0 (the CC BY-SA files remain under CC BY-SA; per-file list in `LICENSES.md`) |
+| `apps/tangents/assets/library/pdmx/` | The piano room's library: MIDI files of works by J. S. Bach, unmodified | MuseScore users, via PDMX (Phillip Long, Zachary Novack, Taylor Berg-Kirkpatrick, Julian McAuley) | https://zenodo.org/records/15571083 | Scores CC0 1.0 or the Public Domain Mark 1.0; the dataset CC BY 4.0 |
 
 ## Compiled into the binary
 

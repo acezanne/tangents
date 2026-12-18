@@ -5,7 +5,8 @@
 //! (`settings_panel::disclosure_hint`); the body scrolls under the header when taller than the
 //! room leaves it.
 //!
-//! - input › midi in (the device chooser), › file (choose or drop one, its name, play/pause and
+//! - input › midi in (the device chooser), › file (choose or drop one, or open one from the
+//!   library (see `library_view`), its name, play/pause and
 //!   stop, where it is, its speed and tempo, the files' snap), › code (the instrument tracks'
 //!   pattern editor, play/pause, its tempo; see `code_play`);
 //! - sound: its level (the room's channel's fader), then › instrument (tg-piano · tg-synth ·
@@ -157,7 +158,18 @@ impl Tangents {
         use crate::ui::controls::action_sm;
         let r = &self.room;
         let choose = tip(action_sm("choose file…", Some(Message::Room(RoomMsg::FileChoose)), CAPTION), "a midi file to play on the piano (or drop one on the room)");
-        let top = row![choose, text("or drop one on the room").type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
+        // The library's search (see `library_view`); inert without a library.
+        let has = self.library().is_some();
+        let library = action_sm("library", has.then_some(Message::Room(RoomMsg::Find(super::library_view::FindMsg::Open))), CAPTION);
+        let library = tip(
+            library,
+            if has {
+                "search the library of classical pieces by words or by notes played (⌘u, ctrl+u)"
+            } else {
+                "no library comes with this build (its folder, assets/library, is not there)"
+            },
+        );
+        let top = row![choose, library, text("or drop one").type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
         let name = r.file_name.clone().unwrap_or_else(|| "no file".to_string());
         let name = text(name).type_size(TEXT_SM).color(if r.file_name.is_some() { theme::text_dim() } else { theme::text_faint() }).wrapping(text::Wrapping::None);
         let playing = r.file.as_ref().is_some_and(|f| !f.paused());
@@ -325,6 +337,11 @@ impl Tangents {
 }
 
 impl Tangents {
+    /// The panel's whole width (folded or not, its column keeps its width).
+    pub(super) fn room_panel_outer_w(&self) -> f32 {
+        WIDTH + 28.0
+    }
+
     /// The most the panel's body may take: the window less the toolbar's room, the roll under
     /// the panel, the header and the panel's padding.
     pub(super) fn room_panel_body_h(&self) -> f32 {

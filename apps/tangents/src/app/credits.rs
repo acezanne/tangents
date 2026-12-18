@@ -87,7 +87,7 @@ pub struct Bundled {
 
 /// Folders that may be missing (kept out of git: large; installed beside the app when they are
 /// there). Their credit shows only where they are.
-pub const OPTIONAL_DIRS: [&str; 1] = ["samples/piano-hd"];
+pub const OPTIONAL_DIRS: [&str; 2] = ["samples/piano-hd", "library"];
 
 /// Whether `dir` (under the assets) is there: in the bundle's resources, or in the checkout.
 pub fn present(dir: &str) -> bool {
@@ -99,7 +99,7 @@ pub fn present(dir: &str) -> bool {
 
 /// Everything third-party the app ships, read from each item's own licence file or README (see
 /// `ATTRIBUTION.md`, "tangents").
-pub const BUNDLED: [Bundled; 8] = [
+pub const BUNDLED: [Bundled; 10] = [
     Bundled {
         name: "upright piano kw",
         used_by: "tg-piano",
@@ -147,6 +147,22 @@ pub const BUNDLED: [Bundled; 8] = [
         licence: "cc by-sa 4.0",
         link: Some(crate::device_data::CREDIT_URL),
         dir: Some("devices/midi-guide"),
+    },
+    Bundled {
+        name: "mutopia project midi files",
+        used_by: "the piano room's library (bach, beethoven's piano sonatas)",
+        author: "the mutopia project's maintainers, each piece's own",
+        licence: "public domain, cc by 3.0, cc by-sa 2.5 · 3.0 · 4.0",
+        link: Some("https://www.mutopiaproject.org"),
+        dir: Some("library"),
+    },
+    Bundled {
+        name: "pdmx scores (midi)",
+        used_by: "the piano room's library (bach)",
+        author: "musescore users, via pdmx: long, novack, berg-kirkpatrick, mcauley",
+        licence: "cc0 1.0, public domain mark; the dataset cc by 4.0",
+        link: Some("https://zenodo.org/records/15571083"),
+        dir: Some("library"),
     },
     Bundled {
         name: "mcksamplepacks drum one-shots",
@@ -231,6 +247,9 @@ pub enum CreditsMsg {
     Link(&'static str),
     /// The crates' list: unfold or fold.
     Crates,
+    /// The library's full list of files and attributions (its `LICENSES.md`), in the system's
+    /// viewer.
+    LibraryList,
 }
 
 #[derive(Debug, Default)]
@@ -258,6 +277,12 @@ impl Tangents {
                 self.report(r);
             }
             CreditsMsg::Crates => self.credits.crates = !self.credits.crates,
+            CreditsMsg::LibraryList => {
+                let Some(d) = crate::library::dir() else { return };
+                let path = d.join(crate::library::LICENSES);
+                let r = self.credits.opener.open(&path.to_string_lossy());
+                self.report(r);
+            }
         }
     }
 
@@ -358,6 +383,11 @@ fn bundled_list<'a>() -> Element<'a, Message> {
         let open = b.link.map(|u| Message::Credits(CreditsMsg::Link(u)));
         list = list.push(button(line).padding([4, 8]).width(Length::Fill).style(theme::menu_item(false)).on_press_maybe(open));
     }
+    // The library's files are many: each one's terms and credit in its own list.
+    let full = crate::library::dir().is_some().then(|| Message::Credits(CreditsMsg::LibraryList));
+    let words = text("every file, its licence and its credit · opens licenses.md").type_size(CAPTION).color(theme::text_faint());
+    let more = row![text("the library's full list").type_size(TEXT_SM), words].spacing(12).align_y(Alignment::Center);
+    list = list.push(button(more).padding([4, 8]).width(Length::Fill).style(theme::menu_item(false)).on_press_maybe(full));
     list = list.push(container(caption(BUNDLED_NOTE)).padding([4, 8]));
     list.into()
 }

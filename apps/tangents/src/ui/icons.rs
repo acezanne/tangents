@@ -140,6 +140,10 @@ pub enum Icon {
     Fork,
     /// Help: a question mark in a ring.
     Help,
+    /// Search: a magnifier, its lens a ring, its handle down to the right.
+    Search,
+    /// Close: a thin cross.
+    Close,
 }
 
 #[derive(Clone, Copy)]
@@ -572,6 +576,14 @@ fn shape(icon: Icon) -> (Path, bool) {
             for (y, x0, x1) in [(14.33_f32, 9.6_f32, 13.8_f32), (9.67, 10.9, 15.1)] {
                 poly(b, &[(x0, y), (x1, y)]);
             }
+        }
+        Icon::Search => {
+            b.circle(p(10.5, 10.5), 6.0);
+            poly(b, &[(15.0, 15.0), (20.0, 20.0)]);
+        }
+        Icon::Close => {
+            poly(b, &[(7.0, 7.0), (17.0, 17.0)]);
+            poly(b, &[(17.0, 7.0), (7.0, 17.0)]);
         }
         Icon::Help => {
             b.circle(p(12.0, 12.0), 8.5);

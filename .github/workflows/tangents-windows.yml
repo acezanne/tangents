@@ -108,6 +108,8 @@ jobs:
           Copy-Item -Recurse apps/tangents/assets/samples/chop "$d/Resources/samples/chop"
           Copy-Item -Recurse apps/tangents/assets/samples/piano "$d/Resources/samples/piano"
           Copy-Item -Recurse apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
+          # The piano room's library (classical MIDI files, their licences in LICENSES.md), when there.
+          if (Test-Path apps/tangents/assets/library/library.json) { Copy-Item -Recurse apps/tangents/assets/library "$d/Resources/library" }
           # The licence, its notice, upstream SoundCraft's licences and the attributions.
           Copy-Item LICENSE, NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md "$d/"
           Get-ChildItem -Recurse $d | Measure-Object -Property Length -Sum | Select-Object Count, Sum

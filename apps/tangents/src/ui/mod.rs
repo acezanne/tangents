@@ -4,6 +4,7 @@
 pub mod add_menu;
 pub mod adsr;
 pub mod autorepeat;
+pub mod catch;
 pub mod audio_header;
 pub mod audio_lane;
 pub mod backdrop;

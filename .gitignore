@@ -26,3 +26,7 @@ __pycache__/
 # tg-piano's high-resolution samples (FreePats Upright Piano KW, FLAC, CC0; large, kept out of
 # git for now like the trial fonts; see apps/tangents/src/piano_samples.rs).
 /apps/tangents/assets/samples/piano-hd/
+
+# The piano room library (public-domain and CC MIDI files, see its LICENSES.md); kept out of git
+# until the owner decides, like the trial fonts and the hd piano bank.
+/apps/tangents/assets/library/

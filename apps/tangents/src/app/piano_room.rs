@@ -41,6 +41,7 @@ mod capture;
 mod found;
 pub mod made;
 mod handover;
+pub mod library_view;
 pub mod code_play;
 pub mod doc;
 mod metronome;
@@ -55,6 +56,8 @@ pub mod timeline;
 mod sound_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
@@ -165,6 +168,8 @@ pub enum RoomMsg {
     MidiFixed(bool),
     /// A section or subsection of the panel folded or unfolded.
     Fold(Fold),
+    /// The library's search (see `library_view`).
+    Find(library_view::FindMsg),
     /// Input › file: "choose file…" (a dialog), the file chosen; play or pause, stop.
     FileChoose,
     FileChosen(Option<std::path::PathBuf>),
@@ -550,8 +555,13 @@ pub struct RoomState {
     pub file_path: Option<std::path::PathBuf>,
     /// The panel's sections and subsections open (kept in the prefs).
     pub folds: Vec<Fold>,
-    /// The file's name (as dropped or chosen), while one is loaded.
+    /// The file's name (as dropped or chosen; a library piece's title), while one is loaded.
     pub file_name: Option<String>,
+    /// The library's search over the room (see `library_view`).
+    pub find: library_view::Find,
+    /// Tests: the library to search (the app's is `library::shared`; a test build sees none
+    /// unless one is set here).
+    pub library_override: Option<Arc<crate::library::Library>>,
     /// Input › code: its text, tempo, and the pattern playing.
     pub code: code_play::CodeState,
     /// The bars found in free playing (see `found`).
@@ -670,6 +680,8 @@ impl RoomState {
             file_path: None,
             folds: saved.map_or(Vec::new(), |s| s.folds.iter().filter_map(|f| Fold::from_id(f)).collect()),
             file_name: None,
+            find: library_view::Find::default(),
+            library_override: None,
             // The room's tempo (the code's kept before it, if any).
             code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.bpm.or(s.code_bpm)).unwrap_or(code_play::BPM)),
             click_running: false,
@@ -1073,6 +1085,7 @@ impl Tangents {
                 }
                 self.room_save_prefs();
             }
+            RoomMsg::Find(m) => return self.find_msg(m),
             RoomMsg::FileChoose => {
                 if !self.dialogs {
                     return Task::none();
@@ -1153,6 +1166,7 @@ impl Tangents {
     fn room_leave(&mut self) {
         // A chooser of the room's panel closes (the project's would show it for another track).
         self.view.popup = None;
+        self.find_close();
         self.room_stop_file();
         self.room_stop_code();
         self.room_stop_replay();
@@ -1452,6 +1466,12 @@ impl Tangents {
                     self.room_leave();
                 }
             }
+            // The library's search (its own keys while open: see `library_view`).
+            keyboard::Event::KeyPressed { key: keyboard::Key::Character(c), modifiers, repeat: false, .. }
+                if modifiers.command() && c.as_str() == "u" =>
+            {
+                return self.find_msg(library_view::FindMsg::Open);
+            }
             // (While a project is made, the loop plays on.)
             keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Space), repeat: false, .. } if self.room.making.is_none() => {
                 self.room_transport();
@@ -1593,6 +1613,7 @@ impl Tangents {
                 self.room.schedule = Some(s.clone());
                 self.room.file_name = path.file_name().map(|n| n.to_string_lossy().to_lowercase());
                 self.room.file_path = Some(path.to_path_buf());
+                self.room.find.piece = None;
                 self.room_play(s);
             }
             Err(e) => self.status = Some((e, Instant::now())),
@@ -1759,7 +1780,10 @@ impl Tangents {
         let veil = iced::Color { a: 1.0 - ui, ..self.room_ground() };
         let veil = container(space()).width(Length::Fill).height(Length::Fill).style(move |_: &iced::Theme| container::Style { background: Some(iced::Background::Color(veil)), ..container::Style::default() });
         // Not there at all until it starts to come in (its veil would hide the floor under it).
-        let panel = crate::ui::shift::shift(stack![opaque(self.room_panel()), veil], if ui <= 0.0 { -1.0e5 } else { 0.0 }, ui < 1.0);
+        // Its height measured: the library's field lines up with its header (see `library_view`).
+        let panel_h = |s: iced::Size| Message::Room(RoomMsg::Find(library_view::FindMsg::PanelH(s.height)));
+        let measured = iced::widget::sensor(opaque(self.room_panel())).on_show(panel_h).on_resize(panel_h);
+        let panel = crate::ui::shift::shift(stack![measured, veil], if ui <= 0.0 { -1.0e5 } else { 0.0 }, ui < 1.0);
         let panel = container(panel)
             .align_right(Length::Fill)
             .align_bottom(Length::Fill)
@@ -1767,7 +1791,12 @@ impl Tangents {
             .padding(Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H, right: 16.0, bottom: r.roll_h + 12.0, ..Padding::ZERO });
         // The way back: the wordmark's left handle as a dot at the top right, the corner's
         // buttons left of it (see `lead`).
-        stack![room, roll, panel, self.window_corner_with(false, true)].width(Length::Fill).height(Length::Fill).into()
+        // Over it all, the library's search while open (see `library_view`): its keys first, a
+        // press on the room beside it closes it.
+        let all =
+            stack![room, roll, panel, self.window_corner_with(false, true), self.find_view()].width(Length::Fill).height(Length::Fill);
+        let outside = self.room.find.open.then(|| (Message::Room(RoomMsg::Find(library_view::FindMsg::Close)), self.find_zones()));
+        crate::ui::catch::catch(all, self.find_keys(), outside).into()
     }
 
     /// The bottom roll's notes' colours (see [`RoomState::roll_note_colours`]).
@@ -1908,6 +1937,13 @@ impl Tangents {
                 return true;
             }
             "piano-room:file" => return self.look_room_file(),
+            // The library's search (see `library_view`): notes of a known theme played into it;
+            // the first tile opened.
+            "piano-room:library-notes" => return self.look_library_notes(),
+            "piano-room:library-open" => {
+                let _ = self.find_msg(library_view::FindMsg::Pick(0));
+                return true;
+            }
             "piano-room:found" => return self.look_room_found(false),
             "piano-room:found-loop" => return self.look_room_found(true),
             "piano-room:metronome" => {

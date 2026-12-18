@@ -17,6 +17,8 @@
 //!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
 //! - `tangents <command> …` (`guide`, `project`, `state`, `pattern`, `render`, `bounce`...): the
 //!   command line for agents, headless and isolated (see `cli`; `tangents --help`);
+//! - `--library-index <dir>`: checks the piano room's library folder (sizes, hashes, licences,
+//!   every file read), drops broken files and duplicates, writes its index (see `library::tool`);
 //! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
 //!   onto eight macro knobs and prints the mapping (see `llm_demo`; nothing applied).
 //!
@@ -47,6 +49,7 @@ mod gm_bank;
 mod history;
 mod isolation;
 mod kits;
+mod library;
 mod live_tempo;
 mod llm_demo;
 mod lock;
@@ -88,6 +91,7 @@ fn main() -> ExitCode {
         Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),
         Some("--gamepads") => controls::pads::probe(),
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
+        Some("--library-index") => library::tool::run(args.get(1..).unwrap_or(&[])),
         Some("--midi-report") => midi_report::run(args.get(1..).unwrap_or(&[])),
         // The typing scene needs keys from outside: a real window. Every other look is drawn
         // offscreen, isolated (see `look`).

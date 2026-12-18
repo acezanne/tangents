@@ -65,6 +65,8 @@ jobs:
           cp -R apps/tangents/assets/samples/chop "$d/Resources/samples/chop"
           cp -R apps/tangents/assets/samples/piano "$d/Resources/samples/piano"
           cp -R apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
+          # The piano room's library (classical MIDI files, their licences in LICENSES.md), when there.
+          if [ -f apps/tangents/assets/library/library.json ]; then cp -R apps/tangents/assets/library "$d/Resources/library"; fi
           cp apps/tangents/assets/tangents.icns "$d/Resources/" 2>/dev/null || true
           # The licence, its notice, upstream SoundCraft's licences and the attributions.
           cp LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "$d/"

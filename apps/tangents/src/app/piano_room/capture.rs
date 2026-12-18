@@ -58,7 +58,16 @@ pub enum Line {
     Metronome { t: f64, on: bool },
     Instrument { t: f64, id: Option<String> },
     /// A midi file played: referred to by `id` in its spans.
-    File { id: u32, path: String, hash: String, size: u64, mtime: u64 },
+    File {
+        id: u32,
+        path: String,
+        hash: String,
+        size: u64,
+        mtime: u64,
+        /// A piece of the library: its id (its path and hash beside it, as any file's).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lib: Option<String>,
+    },
     /// A span of it played: from → to in the file (seconds as timed: `fixed` bpm, else as
     /// written), at `speed` (file seconds a room second), beginning at `t`.
     Span { file: u32, t: f64, from: f64, to: f64, speed: f64, fixed: Option<f64> },
@@ -357,6 +366,7 @@ impl Tangents {
     /// timeline of this visit, and (all but a file's notes) into the capture.
     pub(super) fn room_heard(&mut self) {
         let taps = self.room.link.drain();
+        let mut heard_notes = false;
         for e in taps {
             let t = self.room.clock_at(e.at);
             // (Kept to a tenth of a millisecond.)
@@ -364,6 +374,11 @@ impl Tangents {
             let live = e.from != sound::FROM_FILE;
             // Played by hand, a device or the code: a capture loaded goes, the view comes back
             // to now.
+            // The library's search hears what is played by hand or on a device.
+            if live && e.kind == 0x90 && e.from != sound::FROM_CODE && self.room.find.open {
+                self.find_heard(e.d1, e.at);
+                heard_notes = true;
+            }
             if live && e.kind == 0x90 {
                 if self.room.loaded.is_some() {
                     self.room_unload();
@@ -397,6 +412,9 @@ impl Tangents {
                 (_, c) => Line::Cc { t: tk, c, v: e.d2, src },
             };
             self.room_put(&line);
+        }
+        if heard_notes {
+            self.find_refresh();
         }
     }
 
@@ -479,7 +497,8 @@ impl Tangents {
         let (size, mtime) = stat(&path)?;
         let id = self.room.capture.files.len() as u32;
         self.room.capture.files.push((path.clone(), id));
-        self.room_put(&Line::File { id, path: path.to_string_lossy().into_owned(), hash: hash(&bytes), size, mtime });
+        let lib = self.room.find.piece.clone();
+        self.room_put(&Line::File { id, path: path.to_string_lossy().into_owned(), hash: hash(&bytes), size, mtime, lib });
         Some(id)
     }
 

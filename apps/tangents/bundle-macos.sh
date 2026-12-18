@@ -32,6 +32,13 @@ cp -R "$here/assets/samples/gm" "$app/Contents/Resources/samples/gm"
 if [ -d "$here/assets/samples/piano-hd" ]; then
   cp -R "$here/assets/samples/piano-hd" "$app/Contents/Resources/samples/piano-hd"
 fi
+# The piano room's library: classical MIDI files (public domain, CC0, CC BY, CC BY-SA; each
+# file's terms in library.json, the attributions in LICENSES.md), unmodified, with its index,
+# when the checkout has it (without it the room hides the library).
+rm -rf "$app/Contents/Resources/library"
+if [ -f "$here/assets/library/library.json" ]; then
+  cp -R "$here/assets/library" "$app/Contents/Resources/library"
+fi
 # The typography trial's fonts (Quicksand, SIL OFL 1.1; Clash Display, ITF FFL 2.0), their
 # licences beside them, unmodified, when the checkout has them (git-ignored: see src/ui/fonts.rs);
 # without them the app uses the system font.
