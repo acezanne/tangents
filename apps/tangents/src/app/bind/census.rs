@@ -91,7 +91,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("parts.rs", "controls::stepper(", 1, "owner decision: a part's start"),
     ("piano_room/panel.rs", "synth_pads::view(", 1, "ui only: the piano room's own piano, no project's track (no lanes, no matrix, no undo)"),
     ("piano_room/panel.rs", "range::view(", 2, "ui only: the piano room's own piano, no project's track (no lanes, no matrix, no undo)"),
-    ("piano_room/panel.rs", "xy::view(", 1, "ui only: the piano room's candles (kept in the prefs)"),
+    ("piano_room/panel.rs", "xy::view(", 2, "ui only: the piano room's candles and floor (kept in the prefs)"),
     ("rec_lane.rs", "toggle_in(", 1, "ui only: a take lane's repeat (its pick's playback)"),
     ("rig.rs", "controls::stepper(", 1, "settings: a device's midi channel"),
     ("roll_record.rs", "controls::group(", 1, "ui only: a recording's replace or add"),

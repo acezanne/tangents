@@ -109,6 +109,14 @@ pub struct Out {
 
 impl Out {
     fn send(&self, kind: u8, d1: u8, d2: u8) {
+        use super::sound::FROM_FILE;
+        // Through the room's snap to scale (a note-off lets go of what its note struck).
+        let d1 = match kind {
+            0x90 if d2 > 0 => self.link.snap.on(FROM_FILE, d1),
+            0x80 | 0x90 => self.link.snap.off(FROM_FILE, d1),
+            _ => Some(d1),
+        };
+        let Some(d1) = d1 else { return };
         let b = [kind | (self.channel.clamp(1, 16) - 1), d1 & 0x7f, d2 & 0x7f];
         self.feed.receive(self.port, &b);
         self.held.hear(self.port, &b);

@@ -1,6 +1,8 @@
-//! The room's control panel (bottom right, folds away): tg-piano's own controls drawn with the
-//! inspector's widgets (its two pads, the dynamic range and autotouch, see `panel::piano`), its
-//! hd switch, the MIDI input chooser, the candles' pad and switch, and the room's two colours
+//! The room's control panel (bottom right, folds away): the room's key and its snap to scale
+//! switches at the top (plain choosers, as the MIDI input's), then tg-piano's own controls
+//! drawn with the inspector's widgets (its two pads, the dynamic range and autotouch, see `panel::piano`), its
+//! hd switch, the MIDI input chooser, the candles' pad and switch, the floor's pad, and the
+//! room's two colours
 //! (the settings' colour rows and picker, free here). It stands on its own opaque ground (the
 //! theme's panel over the theme's background), so it reads whatever the room's colours are.
 //!
@@ -19,7 +21,7 @@ use crate::ui::synth_pads::{self, Which};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _};
 use crate::ui::xy::{self, XyInput};
 use crate::ui::{icons::Icon, menu, pads, switch};
-use iced::widget::{Column, button, column, container, row, space, text, tooltip};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::piano::{HD_PARAM, PIANO_INFO};
 
@@ -88,13 +90,21 @@ impl Tangents {
         let head = row![text("piano").type_size(CAPTION).color(theme::text_faint()), space().width(Length::Fill), chevron].align_y(Alignment::Center);
         let mut col = Column::new().spacing(theme::ITEM_GAP).width(WIDTH).push(head);
         if open {
-            col = col
+            let body = Column::new()
+                .spacing(theme::ITEM_GAP)
+                .width(WIDTH)
+                .push(self.room_key_rows())
                 .push(self.room_pads())
                 .push(self.room_sliders())
                 .push(self.room_hd_row())
                 .push(self.room_input_row())
                 .push(self.room_candles_pad())
+                .push(self.room_floor_pad())
                 .push(self.room_colours());
+            // Taller than the room leaves it: the body scrolls under the header (the chevron
+            // stays in reach).
+            let body = scrollable(body).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(3).scroller_width(3)));
+            col = col.push(container(body).max_height(self.room_panel_body_h()));
         }
         let width = if open { Length::Fixed(WIDTH + 28.0) } else { Length::Shrink };
         // Opaque: the room behind may be any colour.
@@ -230,6 +240,82 @@ impl Tangents {
 }
 
 impl Tangents {
+    /// The most the panel's body may take: the window less the toolbar's room, the roll under
+    /// the panel, the header and the panel's padding.
+    pub(super) fn room_panel_body_h(&self) -> f32 {
+        (self.view.window_h - self.room.roll_h - 12.0 - theme::TOOLBAR_TOP - 56.0 - 20.0 - 24.0 - theme::ITEM_GAP).max(120.0)
+    }
+
+    /// The room's key (root and scale choosers) and the snap switches.
+    fn room_key_rows(&self) -> Element<'_, Message> {
+        use crate::model::scales::{NOTE_NAMES, mode_names};
+        use crate::state::Popup;
+        let r = &self.room;
+        let root = NOTE_NAMES[usize::from(r.root % 12)].to_lowercase();
+        let roots = (0..12u8).map(|i| (NOTE_NAMES[usize::from(i)].to_lowercase(), RoomMsg::Root(i), i == r.root)).collect();
+        let scales = mode_names().into_iter().map(|m| (m.to_string(), RoomMsg::Scale(m.to_string()), m == r.scale)).collect();
+        let root_row = tip(self.room_chooser("root", root, Popup::RoomRoot, roots, 90.0), "the room's key: its root (for snap to scale)");
+        let scale_row = tip(self.room_chooser("scale", r.scale.clone(), Popup::RoomScale, scales, 200.0), "the room's key: its scale (for snap to scale)");
+        let switch_row = |label: &'static str, on: bool, msg: fn(bool) -> RoomMsg, words: &'static str| {
+            let sw: Element<'_, switch::SwitchInput> =
+                iced::widget::canvas(switch::Switch { on, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
+            let sw = sw.map(move |i| Message::Room(msg(i == switch::SwitchInput::Press)));
+            let l = container(text(label).type_size(TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None)).width(LABEL_W + 50.0);
+            tip(row![l, sw].spacing(6).align_y(Alignment::Center), words)
+        };
+        column![
+            root_row,
+            scale_row,
+            switch_row("snap played notes", r.snap_live, RoomMsg::SnapLive, "clicked, typed and midi notes go to the nearest note of the scale"),
+            switch_row("snap midi files", r.snap_file, RoomMsg::SnapFile, "a dropped midi file's notes go to the nearest note of the scale"),
+        ]
+        .spacing(theme::ITEM_GAP)
+        .into()
+    }
+
+    /// A label and a plain chooser (as the MIDI input's): `entries` are (words, message, chosen).
+    fn room_chooser(&self, label: &'static str, words: String, popup: crate::state::Popup, entries: Vec<(String, RoomMsg, bool)>, w: f32) -> Element<'_, Message> {
+        let open = self.view.popup == Some(popup);
+        let trigger = button(crate::ui::controls::with_caret(text(words).type_size(CAPTION).wrapping(text::Wrapping::None), open))
+            .padding([2, 8])
+            .style(theme::trigger(open))
+            .on_press(Message::Toggle(popup));
+        let list = open.then(|| {
+            let mut col = Column::new().spacing(1).width(Length::Fixed(w));
+            for (words, msg, on) in entries {
+                col = col.push(button(text(words).type_size(TEXT_SM)).padding([5, 10]).width(Length::Fill).style(theme::menu_item(on)).on_press(Message::Room(msg)));
+            }
+            menu::panel(container(scrollable(col)).max_height(260.0))
+        });
+        let chooser = crate::ui::popover::anchored(trigger, list, crate::ui::popover::Align::End, Message::Dismiss);
+        let label = container(text(label).type_size(TEXT_SM).color(theme::text_dim())).width(LABEL_W);
+        row![label, space().width(Length::Fill), chooser].align_y(Alignment::Center).into()
+    }
+
+    /// The floor: across how far the planks reach before they fade, up how long the fade is.
+    fn room_floor_pad(&self) -> Element<'_, Message> {
+        let (x, y) = self.room.floor;
+        let f = self.room.floor_shape();
+        let pad = xy::Xy {
+            x,
+            y,
+            color: theme::accent(),
+            readout: (format!("{:.0}%", f.extent * 100.0), format!("{:.0}%", f.fade * 100.0)),
+            dim: false,
+            lift: false,
+            route: Default::default(),
+            watermark: None,
+        };
+        let pad = xy::view(pad, |i| Message::Room(RoomMsg::Floor(i)));
+        let words = column![
+            text("floor").type_size(TEXT_SM).color(theme::text_dim()),
+            text("across: reaches farther").type_size(CAPTION).color(theme::text_faint()),
+            text("up: fades out longer").type_size(CAPTION).color(theme::text_faint()),
+        ]
+        .spacing(2);
+        row![words, space().width(Length::Fill), pad].align_y(Alignment::Center).into()
+    }
+
     /// The room's background and lines: a colour row each (as the settings' theme colours), the
     /// open one's picker under it.
     fn room_colours(&self) -> Element<'_, Message> {

@@ -9,7 +9,9 @@
 //!   so it dips when played), the felt strip behind them, the pedals (brass, tagged), and dark
 //!   **occluders** in the room's own colour where the piano's case is, so lines behind it are
 //!   hidden as in the lobby; last the two candlesticks (brass) and their candles (wax), from
-//!   [`Solids::candles_at`] on (left out when the candles are hidden).
+//!   [`Solids::candles_at`] on (left out when the candles are hidden). They stand on the floor
+//!   and can be moved: each is built about the origin, its vertices tagged (key −2 the left,
+//!   −3 the right), and the shader sets it where its flame is.
 //!
 //! Proportions are an ordinary upright's: 1.50 m wide, 0.60 m deep with its keys, 1.22 m
 //! tall, the keys' tops at 0.74 m.
@@ -322,26 +324,65 @@ pub const FADE_BEYOND: f32 = 0.8;
 /// How much of the floor shows at (`x`, `z`): all of it inside where the walls stood, then
 /// fading smoothly to nothing [`FADE_BEYOND`] further out (measured in the room's own
 /// proportions, so the fade's edge is a rounded rectangle, its corners round).
+#[cfg(test)]
 pub fn floor_fade(r: &super::camera::Room, x: f32, z: f32) -> f32 {
+    floor_fade_of(r, FLOOR, x, z)
+}
+
+/// The floor's shape (the floor pad): where the fade begins, as a share of the old walls'
+/// distance from the room's middle (`extent`), and how long it is, in the same measure (`fade`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloorShape {
+    pub extent: f32,
+    pub fade: f32,
+}
+
+/// Today's floor: the fade from the old walls, [`FADE_BEYOND`] long.
+pub const FLOOR: FloorShape = FloorShape { extent: 1.0, fade: FADE_BEYOND };
+/// The pad's bounds: a small patch round the piano and the candles … well past the old walls;
+/// an almost hard edge … a very long gentle fade.
+pub const EXTENT: (f32, f32) = (0.25, 2.4);
+pub const FADE: (f32, f32) = (0.03, 2.2);
+/// The pad's place for today's floor (the default).
+pub const FLOOR_PAD: (f32, f32) = (0.5, 0.5);
+
+/// Piecewise linear through (0, lo), (`knee`, mid), (1, hi).
+fn knee(t: f32, lo: f32, mid: f32, hi: f32, knee: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t <= knee { lo + (mid - lo) * t / knee } else { mid + (hi - mid) * (t - knee) / (1.0 - knee) }
+}
+
+impl FloorShape {
+    /// The floor pad's puck (across: extent, up: fade length) as a shape; the default place
+    /// is exactly today's floor.
+    pub fn from_pad((x, y): (f32, f32)) -> FloorShape {
+        FloorShape { extent: knee(x, EXTENT.0, FLOOR.extent, EXTENT.1, FLOOR_PAD.0), fade: knee(y, FADE.0, FLOOR.fade, FADE.1, FLOOR_PAD.1) }
+    }
+}
+
+/// How much of the floor of shape `f` shows at (`x`, `z`) (as [`floor_fade`]).
+pub fn floor_fade_of(r: &super::camera::Room, f: FloorShape, x: f32, z: f32) -> f32 {
     let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
-    let u = (x.abs() / r.half_w - 1.0).max(0.0);
-    let v = ((z - zc).abs() / hd - 1.0).max(0.0);
+    let u = ((x.abs() - r.half_w * f.extent) / r.half_w).max(0.0);
+    let v = (((z - zc).abs() - hd * f.extent) / hd).max(0.0);
     let d = (u * u + v * v).sqrt();
-    let t = (d / FADE_BEYOND).clamp(0.0, 1.0);
+    let t = (d / f.fade.max(1e-4)).clamp(0.0, 1.0);
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
-/// The floor's extent: x `x0 … x1`, z `z0 … z1` (out to where the fade ends).
+/// The floor's extent: x `x0 … x1`, z `z0 … z1` (out to where the fade ends at the floor
+/// pad's widest and longest: the planks are made once, for every shape).
 pub fn floor_extent(r: &super::camera::Room) -> (f32, f32, f32, f32) {
     let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
-    let k = 1.0 + FADE_BEYOND;
+    let k = EXTENT.1 + FADE.1;
     (-r.half_w * k, r.half_w * k, zc - hd * k, zc + hd * k)
 }
 
-/// The floor's lines: the planks out to where the fade ends (those wholly past it left out).
+/// The floor's lines: the planks out to where the widest fade ends.
 pub fn floor(r: &super::camera::Room) -> Vec<Seg> {
     let (x0, x1, z0, z1) = floor_extent(r);
-    let shows = |p: [f32; 3]| floor_fade(r, p[0], p[2]) > 0.0;
+    let widest = FloorShape { extent: EXTENT.1, fade: FADE.1 };
+    let shows = |p: [f32; 3]| floor_fade_of(r, widest, p[0], p[2]) > 0.0;
     planks(x0, x1, z0, z1)
         .into_iter()
         .filter(|s| shows(s.a) || shows(s.b) || shows([0.5 * (s.a[0] + s.b[0]), 0.0, 0.5 * (s.a[2] + s.b[2])]))
@@ -377,14 +418,60 @@ const UPPER_FRONT: f32 = 0.06;
 const TOP: f32 = 1.22;
 /// The arms' (cheeks') inner edge.
 const ARM_IN: f32 = BOARD_W / 2.0;
-/// The candles' places on the lid (x either side, z) and the wick tips' height.
-pub const CANDLE_X: f32 = 0.47;
-pub const CANDLE_Z: f32 = -0.11;
-pub const WICK_TOP: f32 = TOP + 0.035 + 0.30;
+/// The candlesticks stand on the floor: their places at first (x, z: either side in front of
+/// the piano's feet, about half a metre out), the wick tips' height.
+pub const CANDLES_AT: [[f32; 2]; 2] = [[-0.95, 0.72], [0.95, 0.72]];
+pub const WICK_TOP: f32 = 0.035 + 0.30 - 0.022;
+/// A candlestick's reach about its upright (for picking and keeping it off the piano).
+pub const CANDLE_R: f32 = 0.055;
+/// The piano's footprint on the floor (x half width, z back, z front), with the pedals and the
+/// toe blocks; candles keep [`CANDLE_R`] and a little more out of it.
+const FOOTPRINT: (f32, f32, f32) = (HALF_W, BACK, 0.33);
+const CANDLE_GAP: f32 = 0.03;
 
-/// The two wick tips.
-pub fn wicks() -> [[f32; 3]; 2] {
-    [[-CANDLE_X, WICK_TOP, CANDLE_Z], [CANDLE_X, WICK_TOP, CANDLE_Z]]
+/// The two wick tips for candles at `at` (x, z).
+pub fn wicks(at: [[f32; 2]; 2]) -> [[f32; 3]; 2] {
+    at.map(|[x, z]| [x, WICK_TOP, z])
+}
+
+/// A candle's place `p` (x, z) kept off the piano (out by the nearest side) and on the lit floor
+/// of shape `f` (inside where its fade begins, less a margin).
+pub fn candle_kept(r: &super::camera::Room, f: FloorShape, p: [f32; 2]) -> [f32; 2] {
+    let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
+    let m = CANDLE_R + 0.05;
+    let (ax, az) = ((r.half_w * f.extent - m).max(1.0), (hd * f.extent - m).max(1.0));
+    let mut q = [p[0].clamp(-ax, ax), p[1].clamp(zc - az, zc + az)];
+    let (hx, back, front) = FOOTPRINT;
+    let g = CANDLE_R + CANDLE_GAP;
+    let (hx, back, front) = (hx + g, back - g, front + g);
+    if q[0].abs() < hx && q[1] > back && q[1] < front {
+        let outs = [(hx - q[0].abs(), 0), (q[1] - back, 1), (front - q[1], 2)];
+        let (_, side) = outs.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, 2));
+        match side {
+            0 => q[0] = hx.copysign(q[0]),
+            1 => q[1] = back,
+            _ => q[1] = front,
+        }
+    }
+    q
+}
+
+/// The candle (0 left, 1 right) the ray from `o` along `d` meets, and how far along.
+pub fn pick_candle(at: [[f32; 2]; 2], o: [f32; 3], d: [f32; 3]) -> Option<(usize, f32)> {
+    (0..2)
+        .filter_map(|i| {
+            let [x, z] = at[i];
+            hit_box(o, d, [x - CANDLE_R, 0.0, z - CANDLE_R], [x + CANDLE_R, WICK_TOP + 0.06, z + CANDLE_R]).map(|t| (i, t))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Where the ray from `o` along `d` meets the floor (x, z), if it goes down to it.
+pub fn floor_hit(o: [f32; 3], d: [f32; 3]) -> Option<[f32; 2]> {
+    (d[1] < -1e-4 && o[1] > 0.0).then(|| {
+        let t = -o[1] / d[1];
+        [o[0] + d[0] * t, o[2] + d[2] * t]
+    })
 }
 
 /// The piano's parts as boxes: each drawn as an occluder with its edges as lines.
@@ -466,10 +553,11 @@ fn occluders(s: &mut Solids) {
     }
 }
 
-/// A candlestick on the lid at (`x`, `z`): a foot, a stem with a knop, a drip pan, a cup, and
-/// its candle.
-fn candlestick(s: &mut Solids, x: f32, z: f32) {
-    let y = TOP + 0.022;
+/// A candlestick standing on the floor about the origin: a foot, a stem with a knop, a drip
+/// pan, a cup, and its candle; its vertices tagged `tag` (the shader moves it to its place).
+fn candlestick(s: &mut Solids, tag: f32) {
+    let first = s.vertices.len();
+    let (x, z, y) = (0.0, 0.0, 0.0);
     let brass = [
         (y, 0.052),
         (y + 0.006, 0.054),
@@ -489,6 +577,9 @@ fn candlestick(s: &mut Solids, x: f32, z: f32) {
     let c = y + 0.185;
     s.lathe(x, z, &[(c, 0.0115), (WICK_TOP - 0.014, 0.0115), (WICK_TOP - 0.008, 0.009)], 22, Mat::Wax);
     s.lathe(x, z, &[(WICK_TOP - 0.009, 0.0012), (WICK_TOP, 0.0010)], 6, Mat::Ebony);
+    for v in &mut s.vertices[first..] {
+        v.key = tag;
+    }
 }
 
 /// The solids: the case's occluders, the keys, the felt, the pedals, then the candlesticks.
@@ -506,9 +597,8 @@ pub fn solids() -> Solids {
         s.cuboid([x - 0.013, 0.05, 0.03], [x + 0.013, 0.062, 0.14], Mat::Brass, (KEYS + i) as f32);
     }
     s.candles_at = s.indices.len();
-    for x in [-CANDLE_X, CANDLE_X] {
-        candlestick(&mut s, x, CANDLE_Z);
-    }
+    candlestick(&mut s, -2.0);
+    candlestick(&mut s, -3.0);
     s
 }
 

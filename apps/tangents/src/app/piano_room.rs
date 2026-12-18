@@ -22,6 +22,15 @@
 //! colour; per theme mode, each with a reset to the theme's own). All kept in the prefs with
 //! the roll's height. The panel stands on its own opaque themed ground and the roll picks its
 //! ink by contrast, so both read on any background.
+//!
+//! **The candles** stand on the floor in front of the piano; each is dragged over the floor
+//! (kept off the piano and on the lit floor), a double click sends it back to its place; their
+//! places are kept in the prefs. **The floor pad** sets how far the planks reach before they
+//! fade (across) and how long the fade is (up); the default puck is the floor as it was.
+//!
+//! **Snap to scale** (the panel's top: the room's own root and scale, C major at first, and two
+//! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
+//! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
 
 pub mod midi_play;
 mod panel;
@@ -48,6 +57,8 @@ use std::time::{Duration, Instant};
 pub const FLAME_TICK: Duration = Duration::from_millis(33);
 /// The candles pad's place at first: the low corner (dim).
 pub const CANDLES: (f32, f32) = (0.0, 0.0);
+/// The room's scale at first (on C).
+pub const SCALE: &str = "major";
 /// The floating roll's height at first, and its bounds.
 pub const ROLL_H: f32 = 120.0;
 pub const ROLL_MIN: f32 = 48.0;
@@ -91,6 +102,14 @@ pub enum RoomMsg {
     ColourReset(RoomColour),
     /// The roll's top edge.
     Roll(RollInput),
+    /// The floor's pad.
+    Floor(crate::ui::xy::XyInput),
+    /// The room's key: its root (0 = C), its scale.
+    Root(u8),
+    Scale(String),
+    /// The snap switches (true: pressed; the release does nothing): notes played live, a file's.
+    SnapLive(bool),
+    SnapFile(bool),
 }
 
 /// The room's two colours.
@@ -148,6 +167,15 @@ pub struct RoomState {
     pub colour_open: Option<RoomColour>,
     pub hue: f32,
     pub roll_h: f32,
+    /// The candles' places on the floor (x, z), left then right.
+    pub candle_at: [[f32; 2]; 2],
+    /// The floor pad's puck (across: extent, up: the fade's length).
+    pub floor: (f32, f32),
+    /// The room's key for snap to scale, and its switches (live notes, a file's).
+    pub root: u8,
+    pub scale: String,
+    pub snap_live: bool,
+    pub snap_file: bool,
     /// A view for the room to go to (the look's steps), once per number.
     pub preset: (u32, Preset),
     /// The room's clock: when the room opened, and the seconds since.
@@ -193,6 +221,12 @@ impl RoomState {
             colour_open: None,
             hue: 0.0,
             roll_h: saved.map_or(ROLL_H, |s| s.roll_h.clamp(ROLL_MIN, ROLL_MAX)),
+            candle_at: saved.and_then(|s| s.candle_at).filter(|c| c.iter().flatten().all(|v| v.is_finite())).unwrap_or(scene::CANDLES_AT),
+            floor: saved.and_then(|s| s.floor).map_or(scene::FLOOR_PAD, |(x, y)| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))),
+            root: saved.and_then(|s| s.key.as_ref()).map_or(0, |k| k.0 % 12),
+            scale: saved.and_then(|s| s.key.as_ref()).map(|k| k.1.clone()).filter(|m| crate::model::scales::is_mode(m)).unwrap_or_else(|| SCALE.to_string()),
+            snap_live: saved.is_some_and(|s| s.snap_live),
+            snap_file: saved.is_some_and(|s| s.snap_file),
             preset: (0, Preset::Home),
             since: None,
             time: 0.0,
@@ -213,7 +247,34 @@ impl RoomState {
 
     /// What the prefs keep.
     pub fn prefs(&self) -> PianoRoomPrefs {
-        PianoRoomPrefs { candles: self.candles, roll_h: self.roll_h, candles_hidden: !self.candles_shown, dark: self.dark.clone(), light: self.light.clone() }
+        PianoRoomPrefs {
+            candles: self.candles,
+            roll_h: self.roll_h,
+            candles_hidden: !self.candles_shown,
+            dark: self.dark.clone(),
+            light: self.light.clone(),
+            candle_at: (self.candle_at != scene::CANDLES_AT).then_some(self.candle_at),
+            floor: (self.floor != scene::FLOOR_PAD).then_some(self.floor),
+            key: (self.root != 0 || self.scale != SCALE).then(|| (self.root, self.scale.clone())),
+            snap_live: self.snap_live,
+            snap_file: self.snap_file,
+        }
+    }
+
+    /// The floor's shape from its pad.
+    pub fn floor_shape(&self) -> scene::FloorShape {
+        scene::FloorShape::from_pad(self.floor)
+    }
+
+    /// The snap maps now (live, file): the room's scale's where its switch is on.
+    pub fn snap_maps(&self) -> (Option<[u8; 128]>, Option<[u8; 128]>) {
+        let map = crate::model::harmony::snap_map(self.root, &self.scale);
+        (self.snap_live.then_some(map), self.snap_file.then_some(map))
+    }
+
+    fn apply_snap(&self) {
+        let (live, file) = self.snap_maps();
+        self.link.snap.set(live, file);
     }
 
     fn colours(&self, mode: Mode) -> &RoomColors {
@@ -336,6 +397,28 @@ impl Tangents {
             }
             RoomMsg::Roll(RollInput::Resize(dy)) => self.room.roll_h = (self.room.roll_h - dy).clamp(ROLL_MIN, ROLL_MAX),
             RoomMsg::Roll(RollInput::Done) => self.room_save_prefs(),
+            RoomMsg::Floor(i) => self.room_floor(i),
+            RoomMsg::Root(r) => {
+                self.view.popup = None;
+                self.room.root = r % 12;
+                self.room_key_changed();
+            }
+            RoomMsg::Scale(m) => {
+                self.view.popup = None;
+                if crate::model::scales::is_mode(&m) {
+                    self.room.scale = m;
+                }
+                self.room_key_changed();
+            }
+            RoomMsg::SnapLive(true) => {
+                self.room.snap_live = !self.room.snap_live;
+                self.room_key_changed();
+            }
+            RoomMsg::SnapFile(true) => {
+                self.room.snap_file = !self.room.snap_file;
+                self.room_key_changed();
+            }
+            RoomMsg::SnapLive(false) | RoomMsg::SnapFile(false) => {}
         }
         Task::none()
     }
@@ -359,6 +442,7 @@ impl Tangents {
             self.room.sound = s;
         }
         self.room_connect();
+        self.room.apply_snap();
         // The project's own computer keyboard lets go (the room's takes the keys).
         self.release_computer_keys();
     }
@@ -373,6 +457,7 @@ impl Tangents {
         if let Some(s) = &mut self.room.sound {
             s.quiet();
         }
+        self.room.link.snap.clear();
     }
 
     /// The devices play the room's piano (the input chosen).
@@ -401,6 +486,7 @@ impl Tangents {
         if let Some(mut s) = self.room.sound.take() {
             s.quiet();
         }
+        self.room.link.snap.clear();
         self.room.dips = [0.0; 92];
         self.room.roll = FloatRoll::default();
         self.room.sounding.clear();
@@ -462,10 +548,58 @@ impl Tangents {
     }
 
     fn room_pointer(&mut self, i: room3d::Input) {
-        let Some(s) = &mut self.room.sound else { return };
         match i {
-            room3d::Input::Down(k, v) => s.down(k, v),
-            room3d::Input::Up(k) => s.up(k),
+            room3d::Input::Down(k, v) => self.room_down(sound::FROM_HAND, k, v),
+            room3d::Input::Up(k) => self.room_up(sound::FROM_HAND, k),
+            room3d::Input::Candle(i, at) => {
+                if self.room.candles_shown && let Some(c) = self.room.candle_at.get_mut(i) {
+                    *c = scene::candle_kept(&room3d::camera::ROOM, scene::FloorShape::from_pad(self.room.floor), at);
+                }
+            }
+            room3d::Input::CandleDone => self.room_save_prefs(),
+            room3d::Input::CandleReset(i) => {
+                if let (Some(c), Some(d)) = (self.room.candle_at.get_mut(i), scene::CANDLES_AT.get(i)) {
+                    *c = *d;
+                    self.room_save_prefs();
+                }
+            }
+        }
+    }
+
+    /// A note played live (clicked or typed) on the room's piano: through the snap to scale.
+    fn room_down(&mut self, from: u8, pitch: u8, velocity: u8) {
+        let Some(s) = &mut self.room.sound else { return };
+        if let Some(p) = self.room.link.snap.on(from, pitch) {
+            s.down(p, velocity);
+        }
+    }
+
+    fn room_up(&mut self, from: u8, pitch: u8) {
+        let Some(s) = &mut self.room.sound else { return };
+        if let Some(p) = self.room.link.snap.off(from, pitch) {
+            s.up(p);
+        }
+    }
+
+    /// The key or a snap switch changed: the snap follows (notes held keep what they struck),
+    /// kept in the prefs.
+    fn room_key_changed(&mut self) {
+        self.room.apply_snap();
+        self.room_save_prefs();
+    }
+
+    fn room_floor(&mut self, i: crate::ui::xy::XyInput) {
+        use crate::ui::xy::{XyInput, dragged};
+        let f = &mut self.room.floor;
+        match i {
+            XyInput::Begin(Some(at)) => *f = at,
+            XyInput::Drag { dx, dy, fine } => *f = dragged(*f, dx, dy, fine),
+            XyInput::Reset => {
+                *f = scene::FLOOR_PAD;
+                self.room_save_prefs();
+            }
+            XyInput::End => self.room_save_prefs(),
+            XyInput::Begin(None) | XyInput::Context(_) => {}
         }
     }
 
@@ -490,9 +624,7 @@ impl Tangents {
             keyboard::Event::KeyReleased { physical_key: Physical::Code(code), .. } => {
                 if let Some(i) = self.room.typed.iter().position(|t| t.0 == *code) {
                     let (_, pitch) = self.room.typed.swap_remove(i);
-                    if let Some(s) = &mut self.room.sound {
-                        s.up(pitch);
-                    }
+                    self.room_up(sound::FROM_HAND, pitch);
                 }
             }
             _ => {}
@@ -511,9 +643,7 @@ impl Tangents {
                 }
                 r.typed.push((code, pitch));
                 let v = r.velocity;
-                if let Some(s) = &mut r.sound {
-                    s.down(pitch, v);
-                }
+                self.room_down(sound::FROM_HAND, pitch, v);
             }
             Some(KeyAct::Octave(d)) => r.octave = (r.octave + d).clamp(-1, 8),
             Some(KeyAct::Velocity(up)) => {
@@ -679,6 +809,8 @@ impl Tangents {
             time: r.time,
             candles: r.candles,
             candles_shown: r.candles_shown,
+            candle_at: r.candle_at,
+            floor: r.floor_shape(),
             preset: r.preset,
             ink: r.colour(RoomColour::Lines, mode).0,
             bg: r.colour(RoomColour::Background, mode).0,
@@ -687,6 +819,10 @@ impl Tangents {
     }
 
     /// The look's steps: `piano-room` (in it, arriving), `piano-room:keys` (close on the keys),
+    /// `piano-room:near` (the closest zoom from the arrival's angle), `piano-room:candle-moved`
+    /// (the left candle out front left), `piano-room:floor-small`, `piano-room:floor-large` (the
+    /// floor pad's corners: a small patch, a hard edge; far out, a long fade), `piano-room:snap`
+    /// (snap played notes on, a minor pentatonic),
     /// `piano-room:corner` (the security camera), `piano-room:chord` (a few keys held and notes
     /// floating), `piano-room:folded` (the panel folded), `piano-room:candles-off` (the candles
     /// hidden), `piano-room:colours` (a deep blue background, gold lines), `piano-room:picker`
@@ -699,6 +835,26 @@ impl Tangents {
         let p = match what {
             "piano-room" => Preset::Home,
             "piano-room:keys" => Preset::Keys,
+            "piano-room:near" => Preset::Near,
+            "piano-room:candle-moved" => {
+                self.room.candle_at[0] = [-1.6, 1.0];
+                return true;
+            }
+            "piano-room:floor-small" => {
+                self.room.floor = (0.0, 0.04);
+                return true;
+            }
+            "piano-room:floor-large" => {
+                self.room.floor = (1.0, 1.0);
+                return true;
+            }
+            "piano-room:snap" => {
+                self.room.root = 9;
+                self.room.scale = "minor pentatonic".into();
+                self.room.snap_live = true;
+                self.room.apply_snap();
+                return true;
+            }
             "piano-room:corner" => Preset::Corner,
             "piano-room:chord" => return self.look_room_chord(),
             "piano-room:folded" => {

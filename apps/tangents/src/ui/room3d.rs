@@ -2,8 +2,8 @@
 //! clubhouse lobby, an upright piano in its middle with real-looking keys and two candles, drawn
 //! on the GPU through iced's `shader` widget as `ui::object3d` is.
 //!
-//! - [`camera`]: the lobby's eye (look, pan, the wheel's travel, the security camera; pure,
-//!   tested);
+//! - [`camera`]: the eye, orbiting the floor under the pedals (orbit, pan, zoom, the
+//!   security camera; pure, tested);
 //! - [`scene`]: the geometry, the floor's planks, the keys' places and picking (pure, tested);
 //! - [`gpu`]: the pipelines and `room.wgsl`, the shading.
 //!
@@ -11,7 +11,10 @@
 //! the room is dark and the lines glow or are inked follows from the two.
 //!
 //! The widget keeps the eye (its state); the app gives it the keys' dips, the candles and the
-//! flames' clock, and hears the keys pressed with the pointer ([`Input`]). It asks for frames
+//! flames' clock, the candles' places and the floor's shape, and hears the keys pressed and the
+//! candles moved with the pointer ([`Input`]): a candle is picked and dragged over the floor
+//! (it never orbits the eye or plays a key), a double click on it sends it home; a double click
+//! on the open floor sends the eye home. It asks for frames
 //! only while the eye moves; the flames move on the app's tick for the room (see
 //! `Tangents::subscription`).
 
@@ -26,14 +29,25 @@ use iced::widget::shader::{self, Action};
 use iced::{Color, Element, Length, Point, Rectangle, keyboard, mouse, window};
 use std::time::Instant;
 
-/// What the pointer does to the piano.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the pointer does to the piano and the candles.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
     /// A key pressed (pitch, velocity).
     Down(u8, u8),
     /// A key let go.
     Up(u8),
+    /// A candle (0 left, 1 right) dragged to (x, z) on the floor (kept off the piano and on the
+    /// lit floor).
+    Candle(usize, [f32; 2]),
+    /// A candle's drag let go.
+    CandleDone,
+    /// A candle double-clicked: back to its place at first.
+    CandleReset(usize),
 }
+
+/// Two presses this close in time (and place) are a double click.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(350);
+const DOUBLE_SLOP: f32 = 6.0;
 
 /// The velocity of a key pressed with the pointer: firmer toward the key's front.
 pub fn click_velocity(depth: f32) -> u8 {
@@ -49,8 +63,13 @@ pub struct Room<M> {
     pub time: f32,
     /// The candles pad: across (warmth) and up (brightness), 0 … 1.
     pub candles: (f32, f32),
-    /// The candles drawn (hidden, their light stays: the same light on the keys, the same pad).
+    /// The candles drawn (hidden, their light stays: the same light on the keys, the same pad;
+    /// they cannot be dragged).
     pub candles_shown: bool,
+    /// The candles' places on the floor (x, z), as kept (see [`Room::candles_at`]).
+    pub candle_at: [[f32; 2]; 2],
+    /// The floor's shape (the floor pad).
+    pub floor: scene::FloorShape,
     /// A view to go to, once per new number.
     pub preset: (u32, Preset),
     /// The lines' colour (their glow is of it) and the room's background.
@@ -65,6 +84,8 @@ enum Grip {
     Pan,
     /// Playing: the key under the pointer.
     Keys(Option<u8>),
+    /// A candle dragged, and the offset from the floor under the pointer to its place.
+    Candle(usize, [f32; 2]),
 }
 
 #[derive(Default)]
@@ -74,6 +95,8 @@ pub struct State {
     ctrl: bool,
     preset: u32,
     last_step: Option<Instant>,
+    /// The last press: when and where (for a double click).
+    last_press: Option<(Instant, Point)>,
 }
 
 pub fn view<'a, M: 'a>(room: Room<M>) -> Element<'a, M> {
@@ -110,10 +133,16 @@ pub fn candle_light(time: f32, warmth: f32, brightness: f32) -> ([f32; 2], [f32;
 }
 
 impl<M> Room<M> {
+    /// The candles' places as drawn: kept off the piano and on the lit floor of the floor's
+    /// shape now (a candle left outside when the floor shrank is drawn at its edge).
+    pub fn candles_at(&self) -> [[f32; 2]; 2] {
+        self.candle_at.map(|p| scene::candle_kept(&camera::ROOM, self.floor, p))
+    }
+
     pub fn frame(&self, eye: &Eye, size: iced::Size) -> gpu::Frame {
         let aspect = size.width / size.height.max(1.0);
         let (lights, col, h) = candle_light(self.time, self.candles.0, self.candles.1);
-        let w = scene::wicks();
+        let w = scene::wicks(self.candles_at());
         let mut dips = [0.0; 92];
         dips.copy_from_slice(&self.dips);
         let lum = crate::ui::theme::luminance;
@@ -127,7 +156,8 @@ impl<M> Room<M> {
             dark: lum(self.bg) < DARK_ROOM,
             glow: lum(self.ink) > lum(self.bg),
             candles: self.candles_shown,
-            floor: [r.half_w, 0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1), scene::FADE_BEYOND],
+            floor: [r.half_w, 0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1), self.floor.fade],
+            extent: self.floor.extent,
             flames: [(w[0], lights[0]), (w[1], lights[1])],
             flame_col: col,
             flame_h: h,
@@ -155,11 +185,38 @@ pub fn key_at(eye: &Eye, bounds: Rectangle, p: Point) -> Option<(u8, f32)> {
         return None;
     }
     let (o, d) = ray_at(eye, bounds, p);
+    pick_key_ray(o, d)
+}
+
+fn pick_key_ray(o: [f32; 3], d: [f32; 3]) -> Option<(u8, f32)> {
     let k = scene::pick_key(o, d)?;
     let (lo, hi) = scene::key_box(k);
     let t = scene::hit_box(o, d, lo, hi).unwrap_or(0.0);
     let z = o[2] + d[2] * t;
     Some((k, (z - lo[2]) / (hi[2] - lo[2]).max(1e-3)))
+}
+
+impl<M> Room<M> {
+    /// The candle under `p` (none hidden, none through the security camera's lens), nearer
+    /// than any key there.
+    pub fn candle_at_point(&self, eye: &Eye, bounds: Rectangle, p: Point) -> Option<usize> {
+        if !self.candles_shown || eye.lens > 0.05 || eye.in_corner() {
+            return None;
+        }
+        let (o, d) = ray_at(eye, bounds, p);
+        let (i, t) = scene::pick_candle(self.candles_at(), o, d)?;
+        let key = scene::pick_key(o, d).and_then(|k| {
+            let (lo, hi) = scene::key_box(k);
+            scene::hit_box(o, d, lo, hi)
+        });
+        key.is_none_or(|tk| t <= tk).then_some(i)
+    }
+
+    /// The floor under `p` (x, z).
+    fn floor_at(eye: &Eye, bounds: Rectangle, p: Point) -> Option<[f32; 2]> {
+        let (o, d) = ray_at(eye, bounds, p);
+        scene::floor_hit(o, d)
+    }
 }
 
 impl<M> shader::Program<M> for Room<M> {
@@ -201,8 +258,9 @@ impl<M> shader::Program<M> for Room<M> {
             Some((Grip::Look, _)) => mouse::Interaction::Grabbing,
             Some((Grip::Pan, _)) => mouse::Interaction::Move,
             Some((Grip::Keys(_), _)) => mouse::Interaction::Pointer,
+            Some((Grip::Candle(..), _)) => mouse::Interaction::Grabbing,
             None => match cursor.position_over(bounds) {
-                Some(p) if key_at(&state.eye, bounds, p).is_some() => mouse::Interaction::Pointer,
+                Some(p) if self.candle_at_point(&state.eye, bounds, p).is_some() || key_at(&state.eye, bounds, p).is_some() => mouse::Interaction::Pointer,
                 Some(_) => mouse::Interaction::Grab,
                 None => mouse::Interaction::None,
             },
@@ -217,9 +275,26 @@ impl<M> Room<M> {
             mouse::Event::ButtonPressed(b @ (mouse::Button::Left | mouse::Button::Right)) => {
                 let p = cursor.position_over(bounds)?;
                 let right = *b == mouse::Button::Right || state.ctrl;
+                let now = Instant::now();
+                let double = !right && state.last_press.is_some_and(|(t, q)| now.saturating_duration_since(t) < DOUBLE_CLICK && p.distance(q) < DOUBLE_SLOP);
+                state.last_press = if right || double { None } else { Some((now, p)) };
+                if !right && let Some(i) = self.candle_at_point(&state.eye, bounds, p) {
+                    if double {
+                        return Some(Action::publish(on(Input::CandleReset(i))).and_capture());
+                    }
+                    let at = self.candles_at()[i];
+                    let off = Self::floor_at(&state.eye, bounds, p).map_or([0.0, 0.0], |f| [at[0] - f[0], at[1] - f[1]]);
+                    state.grip = Some((Grip::Candle(i, off), p));
+                    return Some(Action::capture());
+                }
                 if !right && let Some((k, depth)) = key_at(&state.eye, bounds, p) {
                     state.grip = Some((Grip::Keys(Some(k)), p));
                     return Some(Action::publish(on(Input::Down(k, click_velocity(depth)))).and_capture());
+                }
+                if double {
+                    state.eye.go_home();
+                    state.last_step = None;
+                    return Some(Action::request_redraw().and_capture());
                 }
                 state.grip = Some((if right { Grip::Pan } else { Grip::Look }, p));
                 state.last_step = None;
@@ -229,6 +304,13 @@ impl<M> Room<M> {
                 let (grip, from) = state.grip?;
                 let (dx, dy) = (position.x - from.x, position.y - from.y);
                 match grip {
+                    Grip::Candle(i, off) => {
+                        // Over the floor under the pointer (kept as the app keeps it).
+                        let f = Self::floor_at(&state.eye, bounds, *position)?;
+                        let to = scene::candle_kept(&camera::ROOM, self.floor, [f[0] + off[0], f[1] + off[1]]);
+                        state.grip = Some((grip, *position));
+                        return Some(Action::publish(on(Input::Candle(i, to))).and_capture());
+                    }
                     Grip::Look => state.eye.look(dx, dy),
                     Grip::Pan => state.eye.pan(dx, dy),
                     Grip::Keys(held) => {
@@ -261,16 +343,18 @@ impl<M> Room<M> {
                 if let Grip::Keys(Some(k)) = grip {
                     return Some(Action::publish(on(Input::Up(k))).and_capture());
                 }
+                if let Grip::Candle(..) = grip {
+                    return Some(Action::publish(on(Input::CandleDone)).and_capture());
+                }
                 Some(if state.eye.moving() { Action::request_redraw().and_capture() } else { Action::capture() })
             }
             mouse::Event::WheelScrolled { delta } => {
-                let p = cursor.position_over(bounds)?;
+                cursor.position_over(bounds)?;
                 let px = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => -y * 100.0,
                     mouse::ScrollDelta::Pixels { y, .. } => -y,
                 };
-                let (_, d) = ray_at(&state.eye, bounds, p);
-                state.eye.wheel(px, d);
+                state.eye.wheel(px);
                 state.last_step = None;
                 Some(Action::request_redraw().and_capture())
             }

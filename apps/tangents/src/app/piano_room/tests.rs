@@ -9,6 +9,21 @@ use crate::ui::room3d::Input;
 use iced::keyboard::{self, Key, Location, Modifiers, key::Code, key::Physical};
 use std::time::{Duration, Instant};
 
+fn plain() -> PianoRoomPrefs {
+    PianoRoomPrefs {
+        candles: CANDLES,
+        roll_h: ROLL_H,
+        candles_hidden: false,
+        dark: Default::default(),
+        light: Default::default(),
+        candle_at: None,
+        floor: None,
+        key: None,
+        snap_live: false,
+        snap_file: false,
+    }
+}
+
 fn app() -> Tangents {
     crate::piano_samples::ensure(true);
     let (studio, projects, _) = Projects::boot(None);
@@ -186,7 +201,7 @@ fn the_candles_and_the_rolls_height_are_kept_in_the_prefs() {
     assert_eq!(fresh.candles, CANDLES);
     assert_eq!(CANDLES, (0.0, 0.0), "the low corner: dim");
     assert_eq!(fresh.roll_h, ROLL_H);
-    let kept = |candles, roll_h| PianoRoomPrefs { candles, roll_h, candles_hidden: false, dark: Default::default(), light: Default::default() };
+    let kept = |candles, roll_h| PianoRoomPrefs { candles, roll_h, ..plain() };
     let prefs = Prefs { piano_room: Some(kept((0.3, 0.8), 200.0)), ..Prefs::default() };
     let json = serde_json::to_string(&prefs).unwrap();
     let back: Prefs = serde_json::from_str(&json).unwrap();
@@ -213,7 +228,7 @@ fn the_candles_switch_and_the_rooms_colours_round_trip_through_the_prefs_per_mod
     let gold = RoomColors { background: Some("#101c3a".into()), lines: Some("#e8c060".into()) };
     let paper = RoomColors { background: None, lines: Some("#3a2a70".into()) };
     let prefs = Prefs {
-        piano_room: Some(PianoRoomPrefs { candles: (0.2, 0.6), roll_h: 150.0, candles_hidden: true, dark: gold.clone(), light: paper.clone() }),
+        piano_room: Some(PianoRoomPrefs { candles: (0.2, 0.6), roll_h: 150.0, candles_hidden: true, dark: gold.clone(), light: paper.clone(), ..plain() }),
         ..Prefs::default()
     };
     let json = serde_json::to_string(&prefs).unwrap();
@@ -237,7 +252,9 @@ fn the_candles_switch_and_the_rooms_colours_round_trip_through_the_prefs_per_mod
     let old: PianoRoomPrefs = serde_json::from_str(r#"{"candles":[0.1,0.2],"roll_h":130.0}"#).unwrap();
     assert!(!old.candles_hidden && old.dark.is_default() && old.light.is_default());
     let plain = serde_json::to_string(&old).unwrap();
-    assert!(!plain.contains("candles_hidden") && !plain.contains("dark") && !plain.contains("light"), "{plain}");
+    for k in ["candles_hidden", "dark", "light", "candle_at", "floor", "key", "snap_live", "snap_file"] {
+        assert!(!plain.contains(k), "{plain}");
+    }
     // A kept colour that is no colour is the default.
     let bad: Prefs = serde_json::from_str(r#"{"piano_room":{"candles":[0,0],"roll_h":120,"dark":{"background":"nope"}}}"#).unwrap();
     assert!(!RoomState::new(Some(&bad), Default::default()).colour(RoomColour::Background, Mode::Dark).1);
@@ -316,4 +333,144 @@ fn the_roll_reads_on_any_background() {
         assert!(theme::contrast(accent, bg) >= 3.0, "{bg:?}");
     }
     assert_eq!(super::roll_inks(theme::background()), (theme::text(), theme::accent()), "the theme's own on its own background");
+}
+
+fn booted(root: &std::path::Path) -> Tangents {
+    crate::piano_samples::ensure(true);
+    let (studio, projects, _) = Projects::boot(Some(crate::model::project::Store::new(root.to_path_buf())));
+    let mut a = Tangents::with(studio, projects);
+    a.dialogs = false;
+    let _ = a.update(Message::Room(RoomMsg::Enter));
+    a.finish_slide();
+    a
+}
+
+#[test]
+fn a_dragged_candle_is_kept_in_the_prefs_and_a_double_click_sends_it_home() {
+    use crate::model::project::Store;
+    use crate::ui::room3d::scene::CANDLES_AT;
+    let root = crate::tempdir::TempDir::new("tangents-room-candle");
+    let mut a = booted(&root);
+    let preset = a.room.preset;
+    assert_eq!(a.room_scene().candle_at, CANDLES_AT);
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Candle(0, [-1.3, 1.6]))));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Candle(0, [-1.4, 1.7]))));
+    assert_eq!(a.room_scene().candle_at[0], [-1.4, 1.7], "drawn where it is dragged");
+    assert!(Store::new(root.to_path_buf()).prefs().piano_room.is_none_or(|p| p.candle_at.is_none()), "kept when let go");
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::CandleDone)));
+    assert_eq!(Store::new(root.to_path_buf()).prefs().piano_room.and_then(|p| p.candle_at), Some([[-1.4, 1.7], CANDLES_AT[1]]));
+    assert_eq!(a.room.preset, preset, "the view was not sent anywhere");
+    assert!(held(&a).is_empty(), "no key played");
+    // Into the piano: kept out of it.
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Candle(1, [0.0, 0.0]))));
+    let c = a.room.candle_at[1];
+    assert!(c[1] > 0.33 || c[1] < -0.3 || c[0].abs() > 0.75, "{c:?}");
+    // Another start: where it was left.
+    let b = booted(&root);
+    assert_eq!(b.room.candle_at[0], [-1.4, 1.7]);
+    // A double click: home, kept.
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::CandleReset(0))));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::CandleReset(1))));
+    assert_eq!(a.room.candle_at, CANDLES_AT);
+    assert!(Store::new(root.to_path_buf()).prefs().piano_room.is_some_and(|p| p.candle_at.is_none()));
+    // Hidden candles are not dragged.
+    let _ = a.update(Message::Room(RoomMsg::CandlesShown(true)));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Candle(0, [-2.0, 2.0]))));
+    assert_eq!(a.room.candle_at, CANDLES_AT);
+}
+
+#[test]
+fn the_floor_pad_and_the_key_round_trip_through_the_prefs() {
+    use crate::ui::room3d::scene;
+    use crate::ui::xy::XyInput;
+    let fresh = RoomState::new(None, Default::default());
+    assert_eq!(fresh.floor_shape(), scene::FLOOR, "today's floor at first");
+    assert_eq!((fresh.root, fresh.scale.as_str(), fresh.snap_live, fresh.snap_file), (0, "major", false, false), "c major, both off");
+    let root = crate::tempdir::TempDir::new("tangents-room-floor");
+    let mut a = booted(&root);
+    let _ = a.update(Message::Room(RoomMsg::Floor(XyInput::Begin(Some((0.2, 0.9))))));
+    let _ = a.update(Message::Room(RoomMsg::Floor(XyInput::End)));
+    let _ = a.update(Message::Room(RoomMsg::Root(2)));
+    let _ = a.update(Message::Room(RoomMsg::Scale("dorian".into())));
+    let _ = a.update(Message::Room(RoomMsg::SnapLive(true)));
+    let _ = a.update(Message::Room(RoomMsg::SnapFile(true)));
+    let _ = a.update(Message::Room(RoomMsg::SnapFile(false)));
+    let b = booted(&root);
+    assert_eq!(b.room.floor, (0.2, 0.9));
+    assert_eq!(b.room_scene().floor, scene::FloorShape::from_pad((0.2, 0.9)));
+    assert_eq!((b.room.root, b.room.scale.as_str(), b.room.snap_live, b.room.snap_file), (2, "dorian", true, true));
+    // The pad's double click: today's floor, kept.
+    let _ = a.update(Message::Room(RoomMsg::Floor(XyInput::Reset)));
+    assert_eq!(a.room.floor, scene::FLOOR_PAD);
+    assert!(crate::model::project::Store::new(root.to_path_buf()).prefs().piano_room.is_some_and(|p| p.floor.is_none()));
+    // A scale that is none is c major's.
+    let bad: Prefs = serde_json::from_str(r#"{"piano_room":{"candles":[0,0],"roll_h":120,"key":[14,"nope"]}}"#).unwrap();
+    let r = RoomState::new(Some(&bad), Default::default());
+    assert_eq!((r.root, r.scale.as_str()), (2, "major"));
+}
+
+#[test]
+fn snapping_moves_played_notes_onto_the_scale_and_lets_go_of_what_was_struck() {
+    let mut a = entered();
+    // Off: untouched.
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(61, 100))));
+    assert_eq!(held(&a), vec![61]);
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(61))));
+    // On, c major: c# goes to c (a tie: down), f# to f; typed and from a device too.
+    let _ = a.update(Message::Room(RoomMsg::SnapLive(true)));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(61, 100))));
+    assert_eq!(held(&a), vec![60]);
+    let _ = a.update(key(Code::KeyT, true));
+    assert_eq!(held(&a), vec![60, 65], "typed f# (t) is f");
+    a.room.link.hear(3, &[0x90, 70, 90]);
+    assert!(held(&a).contains(&69), "a device's a# is a: {:?}", held(&a));
+    // The scale changes while they are held: each lets go of what it struck.
+    let _ = a.update(Message::Room(RoomMsg::Root(1)));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(61))));
+    let _ = a.update(key(Code::KeyT, false));
+    a.room.link.hear(3, &[0x80, 70, 0]);
+    assert!(held(&a).is_empty(), "nothing hangs: {:?}", held(&a));
+    // Two keys on one pitch: struck once, let go with the last.
+    let _ = a.update(Message::Room(RoomMsg::Root(0)));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(60, 100))));
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(61, 100))));
+    assert_eq!(held(&a), vec![60]);
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(60))));
+    assert_eq!(held(&a), vec![60], "the other key still holds it");
+    let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(61))));
+    assert!(held(&a).is_empty());
+    // A file's notes are not snapped by the live switch, and are by their own.
+    let snap = &a.room.link.snap;
+    assert_eq!(snap.pitch(super::sound::FROM_FILE, 61), 61);
+    let _ = a.update(Message::Room(RoomMsg::SnapFile(true)));
+    let _ = a.update(Message::Room(RoomMsg::SnapLive(true)));
+    let snap = &a.room.link.snap;
+    assert_eq!(snap.pitch(super::sound::FROM_FILE, 61), 60);
+    assert_eq!(snap.pitch(super::sound::FROM_HAND, 61), 61, "live off again");
+}
+
+#[test]
+fn a_dropped_file_plays_snapped_when_its_switch_is_on() {
+    let mut a = entered();
+    let _ = a.update(Message::Room(RoomMsg::Root(0)));
+    let _ = a.update(Message::Room(RoomMsg::Scale("minor pentatonic".into())));
+    let _ = a.update(Message::Room(RoomMsg::SnapFile(true)));
+    let dir = crate::tempdir::TempDir::new("tangents-room-midi-snap");
+    let path = dir.join("tune.mid");
+    std::fs::write(&path, super::midi_play::test_file()).unwrap();
+    let _ = a.update(Message::Audio(AudioMsg::Dropped(path)));
+    // 64, 67, 60 in the file: e is between d# and g in c minor pentatonic (c d# f g a#): d#.
+    let start = Instant::now();
+    let mut seen: Vec<u8> = Vec::new();
+    while start.elapsed() < Duration::from_secs(3) && seen.len() < 3 {
+        for p in held(&a) {
+            if !seen.contains(&p) {
+                seen.push(p);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(seen, vec![63, 67, 60], "snapped: {seen:?}");
+    let _ = a.update(named(keyboard::key::Named::Escape));
+    assert!(held(&a).is_empty(), "nothing hangs");
 }

@@ -1,32 +1,112 @@
 use super::camera::{self, Eye, Preset, ROOM};
 use super::scene::{self, LOWEST};
 
-#[test]
-fn looking_is_grab_the_world_and_stops_short_of_the_poles() {
-    let mut e = Eye::default();
-    let (y0, p0) = (e.want.yaw, e.want.pitch);
-    e.look(10.0, 0.0);
-    assert!(e.want.yaw > y0, "dragging right turns the view left (yaw grows)");
-    e.look(0.0, 5000.0);
-    assert!((e.want.pitch - camera::POLE).abs() < 1e-6 && p0 < e.want.pitch);
-    e.look(0.0, -10_000.0);
-    assert!((e.want.pitch + camera::POLE).abs() < 1e-6);
+/// Where `p` shows in the view (−1 … 1, y up).
+fn on_screen(e: &Eye, p: [f32; 3]) -> [f32; 2] {
+    let q = crate::ui::object3d::camera::apply(&e.view_proj(1.6), p);
+    [q[0], q[1]]
 }
 
 #[test]
-fn panning_keeps_the_eye_near_the_piano_and_out_of_it() {
+fn the_arrival_looks_from_the_front_left_and_above_at_the_floor_under_the_pedals() {
+    let e = Eye::default();
+    let o = e.shown;
+    assert_eq!(o.pivot, camera::PIVOT);
+    assert!(camera::PIVOT[1] == 0.0 && camera::PIVOT[0] == 0.0 && (0.03..0.14).contains(&camera::PIVOT[2]), "on the floor under the pedals");
+    let p = e.pose();
+    assert!(p.pos[0] < 0.0 && p.pos[2] > 0.0, "in front, to the piano's left: {p:?}");
+    let az = (-p.pos[0]).atan2(p.pos[2] - camera::PIVOT[2]).to_degrees();
+    assert!((28.0..37.0).contains(&az), "about a third of a right angle round: {az}");
+    assert!(p.pitch < -0.3, "looking down: {p:?}");
+    // The anchor shows where the lens shift puts it: below and left of the middle.
+    let s = on_screen(&e, camera::PIVOT);
+    assert!((s[0] - camera::SHIFT[0]).abs() < 1e-4 && (s[1] - camera::SHIFT[1]).abs() < 1e-4, "{s:?}");
+    const { assert!(camera::SHIFT[0] < 0.0 && camera::SHIFT[1] < 0.0) };
+    // The piano's top stands above the middle, the whole of it in view.
+    let top = on_screen(&e, [0.0, 1.24, 0.0]);
+    assert!(top[1] > 0.2 && top[1] < 0.95, "{top:?}");
+    for c in [[-0.75, 1.24, -0.3], [0.75, 1.24, -0.3], [-0.75, 0.0, 0.33], [0.75, 0.0, 0.33]] {
+        let q = on_screen(&e, c);
+        assert!(q[0].abs() < 1.0 && q[1].abs() < 1.0, "{c:?} at {q:?}");
+    }
+}
+
+#[test]
+fn orbiting_and_zooming_keep_the_anchor_still_on_the_screen() {
+    let mut e = Eye::default();
+    // Orbiting alone: exactly where the arrival shows it.
+    for (dx, dy) in [(120.0, 0.0), (0.0, 60.0), (-300.0, -40.0)] {
+        e.look(dx, dy);
+        settle(&mut e);
+        let s = on_screen(&e, camera::PIVOT);
+        assert!((s[0] - camera::SHIFT[0]).abs() < 1e-3 && (s[1] - camera::SHIFT[1]).abs() < 1e-3, "{s:?}");
+    }
+    for (dx, dy, px) in [(120.0, 0.0, 0.0), (0.0, 60.0, 0.0), (-300.0, -40.0, -400.0), (0.0, 0.0, 250.0)] {
+        e.look(dx, dy);
+        e.wheel(px);
+        settle(&mut e);
+        let s = on_screen(&e, camera::PIVOT);
+        let want = e.shift();
+        assert!((s[0] - want[0]).abs() < 1e-3 && (s[1] - want[1]).abs() < 1e-3, "{s:?} after {dx} {dy} {px}");
+        assert_eq!(e.shown.pivot, camera::PIVOT, "the anchor stays put");
+    }
+    // Dragging right brings the eye round to the left (the world grabbed), down raises it.
+    let mut e = Eye::default();
+    e.look(10.0, 10.0);
+    assert!(e.want.az > camera::HOME_AZ && e.want.el > camera::HOME_EL);
+    e.look(0.0, 10_000.0);
+    assert_eq!(e.want.el, camera::EL_RANGE.1);
+    e.look(0.0, -10_000.0);
+    assert_eq!(e.want.el, camera::EL_RANGE.0);
+}
+
+#[test]
+fn the_zoom_stops_short_of_the_piano_and_at_its_far_limit() {
+    let mut e = Eye::default();
+    for _ in 0..40 {
+        e.wheel(-500.0);
+    }
+    assert_eq!(e.want.dist, camera::NEAR, "no closer");
+    assert!((0.45..0.55).contains(&(camera::NEAR / camera::HOME_DIST)), "about half the arrival's distance");
+    settle(&mut e);
+    // The pedals sit near the middle of the view, the eye out of the piano.
+    let s = on_screen(&e, [0.0, 0.06, 0.1]);
+    assert!(s[0].abs() < 0.25 && s[1].abs() < 0.25, "near the middle: {s:?}");
+    // Every way round, at the closest, the eye stays out of the piano.
+    for k in 0..24 {
+        e.look(80.0, if k % 2 == 0 { 30.0 } else { -45.0 });
+        settle(&mut e);
+        let p = e.pose().pos;
+        assert!(!(p[1] < 1.3 && p[0].abs() < 0.8 && p[2] > -0.35 && p[2] < 0.4), "in the piano: {p:?}");
+        assert!(p[1] > 0.0);
+    }
+    let mut e = Eye::default();
+    for _ in 0..12 {
+        e.wheel(300.0);
+        if e.in_corner() {
+            break;
+        }
+        assert!(e.want.dist <= camera::FAR);
+    }
+    assert!(e.in_corner(), "past the far limit: the corner");
+    let mut e = Eye::default();
+    e.preset(Preset::Near);
+    assert_eq!(e.shown.dist, camera::NEAR);
+}
+
+#[test]
+fn panning_moves_the_anchor_on_the_floor_and_a_double_click_brings_it_home() {
     let mut e = Eye::default();
     for _ in 0..400 {
         e.pan(0.0, 100.0);
     }
-    let p = e.want.pos;
-    let flat = (p[0] * p[0] + p[2] * p[2]).sqrt();
-    assert!((flat - camera::FREE_R).abs() < 1e-3, "out to the edge of its reach, no further: {p:?}");
-    assert!(p[2] < ROOM.z0, "past where the back wall stood: the walls are gone");
-    let q = e.kept([0.0, 50.0, 30.0]);
-    assert!((q[0] * q[0] + q[2] * q[2]).sqrt() <= camera::FREE_R + 1e-4 && q[1] <= camera::FREE_TOP, "{q:?}");
-    let q = e.kept([0.0, 1.0, 0.0]);
-    assert!(q[0].abs() >= 0.9 - 1e-4 || (q[2]).abs() >= 0.5 - 0.03 || q[1] >= 1.5 - 1e-4, "out of the piano: {q:?}");
+    let p = e.want.pivot;
+    assert_eq!(p[1], 0.0, "on the floor");
+    let r = (p[0] * p[0] + (p[2] - camera::PIVOT[2]).powi(2)).sqrt();
+    assert!((r - camera::PAN_R).abs() < 1e-3, "out to its reach, no further: {p:?}");
+    e.go_home();
+    settle(&mut e);
+    assert_eq!(e.shown, camera::home());
 }
 
 fn settle(e: &mut Eye) {
@@ -41,10 +121,10 @@ fn settle(e: &mut Eye) {
 
 #[test]
 fn wheeling_out_goes_up_to_the_security_camera_and_in_comes_back_exactly() {
-    let mut e = Eye::default();
-    let home = e.shown;
+    let mut e = Eye::at(camera::Orbit { dist: camera::FAR, ..camera::home() });
+    let home = e.pose();
     assert!(!e.moving());
-    e.wheel(300.0, [0.0, 0.0, -1.0]);
+    e.wheel(300.0);
     assert!(e.in_corner(), "out with nowhere further back: the corner");
     settle(&mut e);
     let g = e.glide.expect("up");
@@ -52,23 +132,11 @@ fn wheeling_out_goes_up_to_the_security_camera_and_in_comes_back_exactly() {
     assert!((e.lens - 1.0).abs() < 1e-3, "the lens on: {}", e.lens);
     assert!(e.pose().pos[1] > ROOM.h - 0.3, "high up: {:?}", e.pose().pos);
     assert!(e.fov(1.6) > 80.0 && e.barrel() > 0.4);
-    e.wheel(-300.0, [0.0, 0.0, -1.0]);
+    assert_eq!(e.shift(), [0.0, 0.0], "the corner's view is centred");
+    e.wheel(-300.0);
     settle(&mut e);
     assert!(!e.in_corner() && e.lens == 0.0);
-    assert_eq!(e.shown, home, "exactly where it left from");
-}
-
-#[test]
-fn wheeling_in_travels_then_out_goes_back_before_the_corner() {
-    let mut e = Eye::default();
-    let (_, d) = e.ray(0.0, 0.0, 1.6);
-    e.wheel(-100.0, d);
-    settle(&mut e);
-    let moved = e.shown.pos;
-    assert!(moved != camera::home().pos, "it travelled");
-    e.wheel(40.0, d);
-    settle(&mut e);
-    assert!(!e.in_corner() || e.glide.is_some_and(|g| g.share() < 1.0) || e.in_corner());
+    assert_eq!(e.pose(), home, "exactly where it left from");
 }
 
 #[test]
@@ -144,19 +212,21 @@ fn the_floors_planks_reach_where_the_fade_ends_and_no_further() {
     let floor = scene::floor(r);
     assert_eq!(floor, scene::floor(r), "the same every time");
     let (x0, x1, z0, z1) = scene::floor_extent(r);
-    let k = 1.0 + scene::FADE_BEYOND;
+    // Made once, for the floor pad's widest and longest.
+    let k = scene::EXTENT.1 + scene::FADE.1;
     assert!((x1 - r.half_w * k).abs() < 1e-4 && (x0 + x1).abs() < 1e-4);
     assert!((z1 - z0 - (r.z1 - r.z0) * k).abs() < 1e-3);
     let xs = floor.iter().flat_map(|s| [s.a[0], s.b[0]]);
     let (lo, hi) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
-    assert!(lo < -r.half_w * (1.0 + 0.9 * scene::FADE_BEYOND) && hi > r.half_w * (1.0 + 0.9 * scene::FADE_BEYOND), "planks out to the fade's end: {lo} … {hi}");
+    assert!(lo < -r.half_w * (0.95 * k) && hi > r.half_w * (0.95 * k), "planks out to the widest fade's end: {lo} … {hi}");
     assert!(lo >= x0 - 1e-4 && hi <= x1 + 1e-4);
-    let zs: Vec<f32> = floor.iter().flat_map(|s| [s.a[2], s.b[2]]).collect();
-    assert!(zs.iter().any(|z| *z < r.z0 - 0.9 * scene::FADE_BEYOND * 0.5 * (r.z1 - r.z0)));
-    // Each line shows somewhere (none wholly past the fade).
+    // Bounded: a count the lines' pass draws at ease (instanced quads; past the fade they are
+    // dropped in the vertex shader).
+    assert!(floor.len() < 40_000, "{} lines", floor.len());
+    let widest = scene::FloorShape { extent: scene::EXTENT.1, fade: scene::FADE.1 };
     for s in &floor {
         let m = [0.5 * (s.a[0] + s.b[0]), 0.0, 0.5 * (s.a[2] + s.b[2])];
-        assert!([s.a, s.b, m].iter().any(|p| scene::floor_fade(r, p[0], p[2]) > 0.0), "{s:?}");
+        assert!([s.a, s.b, m].iter().any(|p| scene::floor_fade_of(r, widest, p[0], p[2]) > 0.0), "{s:?}");
     }
 }
 
@@ -194,7 +264,18 @@ fn hidden_candles_light_the_keys_just_as_shown_ones() {
 }
 
 fn dummy() -> super::Room<()> {
-    super::Room { dips: [0.0; 92], time: 0.0, candles: (0.0, 0.0), candles_shown: true, preset: (0, Preset::Home), ink: iced::Color::WHITE, bg: iced::Color::BLACK, on: |_| () }
+    super::Room {
+        dips: [0.0; 92],
+        time: 0.0,
+        candles: (0.0, 0.0),
+        candles_shown: true,
+        candle_at: scene::CANDLES_AT,
+        floor: scene::FLOOR,
+        preset: (0, Preset::Home),
+        ink: iced::Color::WHITE,
+        bg: iced::Color::BLACK,
+        on: |_| (),
+    }
 }
 
 #[test]
@@ -215,4 +296,107 @@ fn the_dim_corner_of_the_candles_pad_is_dim() {
     let (high, _, _) = super::candle_light(0.0, 0.0, 1.0);
     assert!(low[0] < high[0] * 0.5);
     assert!(super::click_velocity(1.0) > super::click_velocity(0.0));
+}
+
+#[test]
+fn the_floor_pad_maps_to_extent_and_fade_and_its_default_is_todays_floor() {
+    use scene::{FloorShape, floor_fade_of};
+    assert_eq!(FloorShape::from_pad(scene::FLOOR_PAD), scene::FLOOR, "exactly today's");
+    assert_eq!(scene::FLOOR, FloorShape { extent: 1.0, fade: scene::FADE_BEYOND });
+    assert_eq!(FloorShape::from_pad((0.0, 0.0)), FloorShape { extent: scene::EXTENT.0, fade: scene::FADE.0 });
+    assert_eq!(FloorShape::from_pad((1.0, 1.0)), FloorShape { extent: scene::EXTENT.1, fade: scene::FADE.1 });
+    // Steadily more each way.
+    let mut last = FloorShape::from_pad((0.0, 0.0));
+    for i in 1..=20 {
+        let t = i as f32 / 20.0;
+        let f = FloorShape::from_pad((t, t));
+        assert!(f.extent > last.extent && f.fade > last.fade);
+        last = f;
+    }
+    // The default shape is the floor as it was: the same everywhere.
+    let r = &ROOM;
+    for (x, z) in [(0.0, 0.0), (3.6, 0.3), (4.5, 0.3), (5.5, 6.0), (2.0, -5.5), (7.0, 0.3)] {
+        assert_eq!(floor_fade_of(r, scene::FLOOR, x, z), scene::floor_fade(r, x, z));
+    }
+    // Small: a patch round the piano and its candles, a hard edge.
+    let small = FloorShape::from_pad((0.0, 0.0));
+    assert_eq!(floor_fade_of(r, small, 0.9, 0.8), 1.0);
+    assert_eq!(floor_fade_of(r, small, 1.2, 0.3), 0.0);
+    // Large: far beyond today's.
+    let large = FloorShape::from_pad((1.0, 1.0));
+    assert_eq!(floor_fade_of(r, large, 8.0, 0.3), 1.0);
+    // The frame carries it to the shader.
+    let f = super::Room::<()> { floor: large, ..dummy() }.frame(&Eye::default(), iced::Size::new(800.0, 600.0));
+    assert_eq!((f.extent, f.floor[3]), (large.extent, large.fade));
+}
+
+#[test]
+fn candles_stand_on_the_floor_kept_off_the_piano_and_on_the_lit_floor() {
+    use scene::{CANDLES_AT, candle_kept};
+    let f = scene::FLOOR;
+    for c in CANDLES_AT {
+        assert_eq!(candle_kept(&ROOM, f, c), c, "their places at first are fine");
+    }
+    assert!(CANDLES_AT[0][0] < -0.75 && CANDLES_AT[1][0] > 0.75 && CANDLES_AT[0][1] > 0.33, "either side, in front of the feet");
+    // Into the piano: out by the nearest side.
+    let q = candle_kept(&ROOM, f, [0.0, 0.3]);
+    assert!(q[1] > 0.33 + scene::CANDLE_R, "{q:?}");
+    let q = candle_kept(&ROOM, f, [0.7, 0.0]);
+    assert!(q[0] > 0.75 + scene::CANDLE_R, "{q:?}");
+    // Far out: back on the lit floor, which follows the floor's shape.
+    let q = candle_kept(&ROOM, f, [30.0, -30.0]);
+    assert!(q[0] < ROOM.half_w && q[1] > ROOM.z0, "{q:?}");
+    let small = scene::FloorShape::from_pad((0.0, 0.5));
+    let q = candle_kept(&ROOM, small, [3.0, 0.8]);
+    assert!(q[0] <= 1.0 + 1e-4, "{q:?}");
+    // The wicks are where the candles stand, on the floor.
+    let w = scene::wicks([[1.0, 2.0], [-1.0, 1.5]]);
+    assert_eq!((w[0][0], w[0][2], w[1][0], w[1][2]), (1.0, 2.0, -1.0, 1.5));
+    assert!(w[0][1] < 0.5, "low: on the floor, {}", w[0][1]);
+    // The candlesticks are tagged to be moved by the shader.
+    let s = scene::solids();
+    let tags: std::collections::BTreeSet<i32> = s.indices[s.candles_at..].iter().map(|i| s.vertices[*i as usize].key as i32).collect();
+    assert_eq!(tags.into_iter().collect::<Vec<_>>(), vec![-3, -2]);
+}
+
+#[test]
+fn a_candle_is_picked_and_dragged_over_the_floor_not_the_keys_or_the_eye() {
+    use iced::{Point, Rectangle, mouse};
+    use iced::widget::shader::Program as _;
+    let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(1440.0, 900.0));
+    let room = dummy();
+    let eye = Eye::default();
+    // Where the left candle shows.
+    let wick = scene::wicks(room.candles_at())[0];
+    let s = on_screen_at(&eye, [wick[0], 0.15, wick[2]], bounds);
+    assert_eq!(room.candle_at_point(&eye, bounds, s), Some(0));
+    let hidden = super::Room::<()> { candles_shown: false, ..dummy() };
+    assert_eq!(hidden.candle_at_point(&eye, bounds, s), None, "hidden candles cannot be picked");
+    // A ray down onto the floor: where it lands.
+    assert_eq!(scene::floor_hit([1.0, 2.0, 3.0], [0.0, -1.0, 0.0]), Some([1.0, 3.0]));
+    assert_eq!(scene::floor_hit([1.0, 2.0, 3.0], [0.0, 1.0, 0.0]), None);
+    let d = [0.6f32, -0.8, 0.0];
+    let h = scene::floor_hit([0.0, 1.6, 0.0], d).unwrap();
+    assert!((h[0] - 1.2).abs() < 1e-5 && h[1].abs() < 1e-6);
+    // The keys are picked as before where no candle is.
+    let key = on_screen_at(&eye, [0.0, scene::KEY_TOP, 0.2], bounds);
+    assert_eq!(room.candle_at_point(&eye, bounds, key), None);
+    assert!(super::key_at(&eye, bounds, key).is_some());
+    // The drag through the widget: the candle follows, the eye stays, no key sounds.
+    let mut state = super::State::default();
+    let ev = |e: mouse::Event| iced::Event::Mouse(e);
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, mouse::Cursor::Available(s));
+    assert!(matches!(state.grip, Some((super::Grip::Candle(0, _), _))));
+    let to = Point::new(s.x - 120.0, s.y + 90.0);
+    let _ = room.update(&mut state, &ev(mouse::Event::CursorMoved { position: to }), bounds, mouse::Cursor::Available(to));
+    let _ = room.update(&mut state, &ev(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, mouse::Cursor::Available(to));
+    assert_eq!(state.eye.shown, camera::home(), "the eye did not move");
+    assert_eq!(state.eye.want, camera::home());
+    assert!(state.grip.is_none());
+}
+
+/// The point of `bounds` where `p` shows.
+fn on_screen_at(e: &Eye, p: [f32; 3], b: iced::Rectangle) -> iced::Point {
+    let q = crate::ui::object3d::camera::apply(&e.view_proj(b.width / b.height), p);
+    iced::Point::new(b.x + (q[0] + 1.0) * 0.5 * b.width, b.y + (1.0 - q[1]) * 0.5 * b.height)
 }

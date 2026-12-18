@@ -23,10 +23,11 @@ struct U {
     look: vec4<f32>,
     // x: the composite's y; y: the grain (1/0)
     extra: vec4<f32>,
-    // x: the lines glow (added light; 0: ink over the room); y: the candles drawn (1/0)
+    // x: the lines glow (added light; 0: ink over the room); y: the candles drawn (1/0);
+    // z: where the floor's fade begins, as a share of the old walls' distance (the floor pad)
     opts: vec4<f32>,
     // The floor's fade: the old walls' half width and half depth, the room's middle (z), and how
-    // far past the walls the floor is gone (see `scene::floor_fade`).
+    // long the fade is, in the same measure (see `scene::floor_fade_of`).
     floor: vec4<f32>,
     // The keys' dips (0 … 1): 88 keys, then the three pedals.
     dips: array<vec4<f32>, 23>,
@@ -72,11 +73,30 @@ fn candle_light(p: vec3<f32>) -> vec3<f32> {
     return u.flame_col.rgb * (fa + fb);
 }
 
-// How much of the floor shows at `p` (as `scene::floor_fade`).
+// How much of the floor shows at `p` (as `scene::floor_fade_of`).
 fn floor_fade(p: vec3<f32>) -> f32 {
-    let across = max(abs(p.x) / u.floor.x - 1.0, 0.0);
-    let along = max(abs(p.z - u.floor.z) / u.floor.y - 1.0, 0.0);
-    return 1.0 - smoothstep(0.0, u.floor.w, length(vec2<f32>(across, along)));
+    let across = max(abs(p.x) / u.floor.x - u.opts.z, 0.0);
+    let along = max(abs(p.z - u.floor.z) / u.floor.y - u.opts.z, 0.0);
+    return 1.0 - smoothstep(0.0, max(u.floor.w, 1e-4), length(vec2<f32>(across, along)));
+}
+
+// Whether any of the floor line `a` … `b` shows: its ends, or its point nearest the room's
+// middle (in the room's proportions).
+fn floor_shows(a: vec3<f32>, b: vec3<f32>) -> bool {
+    let s = vec2<f32>(u.floor.x, u.floor.y);
+    let pa = vec2<f32>(a.x, a.z - u.floor.z) / s;
+    let pb = vec2<f32>(b.x, b.z - u.floor.z) / s;
+    let ab = pb - pa;
+    let t = clamp(-dot(pa, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+    let m = mix(a, b, t);
+    return floor_fade(a) > 0.0 || floor_fade(b) > 0.0 || floor_fade(m) > 0.0;
+}
+
+// The warm pool each candle leaves on the floor round its foot (0 … about 1).
+fn floor_pool(p: vec3<f32>) -> f32 {
+    let a = p.xz - u.flame0.xz;
+    let b = p.xz - u.flame1.xz;
+    return u.flame0.w * exp(-dot(a, a) / 0.28) + u.flame1.w * exp(-dot(b, b) / 0.28);
 }
 
 // ---- the lines --------------------------------------------------------------------------------
@@ -105,8 +125,10 @@ fn vs_line(l: LIn, @builtin(vertex_index) vi: u32) -> LOut {
     var cb = u.view_proj * vec4<f32>(l.b, 1.0);
     var wa = l.a;
     var wb = l.b;
-    // Clipped at the near plane (a line running past the eye).
-    if (ca.w < NEAR_W && cb.w < NEAR_W) {
+    // Clipped at the near plane (a line running past the eye); a floor line wholly past the
+    // fade is left out.
+    let on_floor = max(l.a.y, l.b.y) < 0.01;
+    if ((ca.w < NEAR_W && cb.w < NEAR_W) || (on_floor && !floor_shows(l.a, l.b))) {
         o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
         return o;
     }
@@ -164,9 +186,15 @@ fn fs_line(i: LOut) -> @location(0) vec4<f32> {
     let core = 1.0 - smoothstep(core_w - 0.5, core_w + 0.5, dist);
     let sigma = 1.4 * px;
     let halo = exp(-(dist * dist) / (sigma * sigma));
-    // The floor fades out past where the walls stood.
-    let st = i.strength * floor_fade(i.world);
-    let warm = candle_light(i.world);
+    // The floor fades out past where the walls stood, and is warmer and brighter round the
+    // candles' feet.
+    var st = i.strength * floor_fade(i.world);
+    var warm = candle_light(i.world);
+    if (i.world.y < 0.01) {
+        let pool = floor_pool(i.world);
+        st = st * (1.0 + 2.2 * pool);
+        warm = warm + u.flame_col.rgb * pool * 0.6;
+    }
     if (u.opts.x > 0.5) {
         // Glowing: added light, the ink warmed near the candles.
         let ink = u.ink.rgb * (0.8 + 0.25 * u.look.y) + warm * 0.9;
@@ -225,6 +253,11 @@ fn vs_solid(v: SIn) -> SOut {
         let a = dip(k) * 0.14;
         p = tilt(p, vec2<f32>(0.06, 0.0), a);
         n = tilt_n(n, a);
+    } else if (k == -2) {
+        // The candlesticks stand where their flames are.
+        p = p + vec3<f32>(u.flame0.x, 0.0, u.flame0.z);
+    } else if (k == -3) {
+        p = p + vec3<f32>(u.flame1.x, 0.0, u.flame1.z);
     }
     o.world = p;
     o.normal = n;
@@ -238,7 +271,9 @@ fn light_from(f: vec4<f32>, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, shine: f32
     let d2 = dot(to, to);
     let l = to * inverseSqrt(max(d2, 1e-6));
     let att = f.w / (1.0 + d2 * 2.2);
-    let diff = max(dot(n, l), 0.0) * att;
+    // Wrapped a little round: the candles stand low on the floor, and the keys' tops still
+    // catch some of their glow.
+    let diff = sat((dot(n, l) + 0.55) / 1.55) * att;
     let h = normalize(l + v);
     let spec = pow(max(dot(n, h), 0.0), shine) * att * (shine + 2.0) / 8.0;
     return vec2<f32>(diff, spec);

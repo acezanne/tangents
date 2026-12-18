@@ -213,6 +213,21 @@ pub struct PianoRoomPrefs {
     pub dark: RoomColors,
     #[serde(default, skip_serializing_if = "RoomColors::is_default")]
     pub light: RoomColors,
+    /// Where the candles stand on the floor, (x, z) metres each, left then right (`None`: their
+    /// places at first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candle_at: Option<[[f32; 2]; 2]>,
+    /// The floor pad's puck, 0 … 1 across (extent) and up (fade length) (`None`: the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<(f32, f32)>,
+    /// The room's key for snap to scale: root (0 = C) and scale (`None`: C major), and the
+    /// two switches (notes played live, a file's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<(u8, String)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap_live: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap_file: bool,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the

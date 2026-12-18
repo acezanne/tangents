@@ -7,6 +7,15 @@
 //! (the project's tracks hear no device then, see `roll_tracks::live_track`). An open project
 //! is not touched: its studio, player and undo history are not the room's. Leaving lets every
 //! note go and drops the lot (the player closes its stream).
+//!
+//! **Snap to scale** ([`Snap`]): every note on its way to the piano (the keys clicked and
+//! typed, the devices', a file's) passes the one [`Snap`] the link holds, which moves an
+//! out-of-scale pitch to the nearest of the room's scale (`harmony::snap_map`, ties down) when
+//! that source's switch is on, so the sound, the keys and the roll show the pitch struck. It
+//! keeps, per source and pitch played, the pitch struck, so a note-off lets go of what was
+//! struck whatever changed meanwhile; and it counts the holders of each struck pitch: a second
+//! key landing on a pitch already sounding does not strike it again, and it is let go when the
+//! last of them lets go.
 
 use crate::app::audition::{Audition, Held};
 use crate::studio::Studio;
@@ -95,6 +104,93 @@ impl RoomSound {
     }
 }
 
+/// Where a note comes from, for [`Snap`]: the pointer and the computer keyboard, a file, or a
+/// device (by its port of the app's feed).
+pub const FROM_HAND: u8 = 0;
+pub const FROM_FILE: u8 = 255;
+
+pub fn from_device(port: u8) -> u8 {
+    port.saturating_add(1).min(254)
+}
+
+/// The room's snap to scale (see the module's words).
+#[derive(Default)]
+pub struct Snap(Mutex<SnapState>);
+
+struct SnapState {
+    /// The maps for notes played live and from a file (None: off).
+    live: Option<[u8; 128]>,
+    file: Option<[u8; 128]>,
+    /// (source, pitch played, pitch struck) for every note held.
+    struck: Vec<(u8, u8, u8)>,
+    /// How many notes hold each struck pitch.
+    holders: [u8; 128],
+}
+
+impl Default for SnapState {
+    fn default() -> Self {
+        SnapState { live: None, file: None, struck: Vec::new(), holders: [0; 128] }
+    }
+}
+
+impl Snap {
+    fn state(&self) -> std::sync::MutexGuard<'_, SnapState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The maps from now on (notes held keep what they struck).
+    pub fn set(&self, live: Option<[u8; 128]>, file: Option<[u8; 128]>) {
+        let mut s = self.state();
+        s.live = live;
+        s.file = file;
+    }
+
+    /// A note on from `from`: the pitch to strike, or None (it sounds already for another key).
+    pub fn on(&self, from: u8, pitch: u8) -> Option<u8> {
+        let mut s = self.state();
+        let p = pitch & 0x7f;
+        if let Some(&(_, _, out)) = s.struck.iter().find(|t| t.0 == from && t.1 == p) {
+            // The same key again before its release: struck again.
+            return Some(out);
+        }
+        let map = if from == FROM_FILE { s.file } else { s.live };
+        let out = map.map_or(p, |m| m[usize::from(p)]);
+        s.struck.push((from, p, out));
+        let h = &mut s.holders[usize::from(out)];
+        *h = h.saturating_add(1);
+        (*h == 1).then_some(out)
+    }
+
+    /// A note off from `from`: the pitch to let go, or None (another key still holds it).
+    pub fn off(&self, from: u8, pitch: u8) -> Option<u8> {
+        let mut s = self.state();
+        let p = pitch & 0x7f;
+        let Some(i) = s.struck.iter().position(|t| t.0 == from && t.1 == p) else {
+            // Nothing struck from here: let it through when nothing else holds it.
+            return (s.holders[usize::from(p)] == 0).then_some(p);
+        };
+        let (_, _, out) = s.struck.swap_remove(i);
+        let h = &mut s.holders[usize::from(out)];
+        *h = h.saturating_sub(1);
+        (*h == 0).then_some(out)
+    }
+
+    /// Every note let go (the piano quietened): nothing is held.
+    pub fn clear(&self) {
+        let mut s = self.state();
+        s.struck.clear();
+        s.holders = [0; 128];
+    }
+
+    /// The pitch a note from `from` would strike now.
+    #[cfg(test)]
+    pub fn pitch(&self, from: u8, pitch: u8) -> u8 {
+        let s = self.state();
+        let map = if from == FROM_FILE { s.file } else { s.live };
+        map.map_or(pitch & 0x7f, |m| m[usize::from(pitch & 0x7f)])
+    }
+}
+
 /// The app's MIDI devices to the room's piano. Made with the app; the app's feed tap calls
 /// [`RoomLink::hear`] for every device message (on the device's thread). It forwards only while
 /// the room's piano is there ([`RoomLink::connect`]).
@@ -103,6 +199,8 @@ pub struct RoomLink {
     to: Mutex<Option<Forward>>,
     /// The sustain pedal's latest value, for the pedal drawn.
     pedal: AtomicU8,
+    /// Snap to scale, for every way in.
+    pub snap: Snap,
 }
 
 struct Forward {
@@ -134,6 +232,13 @@ impl RoomLink {
         let n = bytes.len().min(3);
         b[..n].copy_from_slice(&bytes[..n]);
         b[0] = (status & 0xF0) | (f.channel.clamp(1, 16) - 1);
+        let kind = status & 0xF0;
+        if n == 3 && (kind == 0x80 || kind == 0x90) {
+            let from = from_device(port);
+            let struck = if kind == 0x90 && b[2] > 0 { self.snap.on(from, b[1]) } else { self.snap.off(from, b[1]) };
+            let Some(p) = struck else { return };
+            b[1] = p;
+        }
         if status & 0xF0 == 0xB0 && b[1] == SUSTAIN {
             self.pedal.store(b[2], Ordering::Relaxed);
         }

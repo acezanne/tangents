@@ -39,8 +39,9 @@ pub struct Frame {
     /// The candles and their flames drawn (their light is there either way).
     pub candles: bool,
     /// The floor's fade: the old walls' half width and half depth, the room's middle (z), and
-    /// how far past the walls it ends (see `scene::floor_fade`).
+    /// the fade's length; and where it begins (see `scene::floor_fade_of`).
     pub floor: [f32; 4],
+    pub extent: f32,
     /// The wicks' tips and each one's light now.
     pub flames: [([f32; 3], f32); 2],
     /// The candles' light colour (linear) and the flames' height.
@@ -72,7 +73,7 @@ impl Frame {
             .chain([size.0 as f32, size.1 as f32, self.barrel, self.lens])
             .chain([self.warmth, self.brightness, scale, origin[0]])
             .chain([origin[1], b(self.grain), 0.0, 0.0])
-            .chain([b(self.glow), b(self.candles), 0.0, 0.0])
+            .chain([b(self.glow), b(self.candles), self.extent, 0.0])
             .chain(self.floor)
             .chain(self.dips.iter().copied())
             .collect();

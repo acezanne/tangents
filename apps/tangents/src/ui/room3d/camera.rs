@@ -1,41 +1,66 @@
-//! The piano room's eye, as warped golf's clubhouse lobby moves it: not an orbit but a floating
-//! first-person eye (metres, y up, the floor at 0; yaw 0 faces −z and grows to the left, pitch
-//! up is positive).
+//! The piano room's eye: an orbit about a fixed point, the **anchor**, on the floor under the
+//! pedals ([`PIVOT`]; metres, y up, the floor at 0, the piano's keys facing +z). The eye is
+//! given by its azimuth (0 straight in front, growing to the piano's left, −x), its elevation
+//! (above the floor, positive) and its distance from the anchor; it always looks at the anchor,
+//! which a lens shift ([`SHIFT`]) holds a little below and left of the view's middle, so the
+//! piano stands above the middle with the floor in front of it, and orbiting and zooming never
+//! move the anchor on the screen.
 //!
-//! - **Left drag looks around**, grabbing the world: yaw += dx·[`LOOK_K`], pitch += dy·`LOOK_K`
-//!   (dragging right turns the view left, dragging down looks up), short of the poles.
-//! - **Right drag pans** on the level (ctrl-click counts as right): forward dy·[`PAN_K`],
-//!   sideways −dx·`PAN_K`; height and look stay.
-//! - **The wheel travels**: in along the ray under the pointer with momentum (an impulse of
-//!   −Δy·[`WHEEL_K`] m/s, slowing with [`TAU`], at most [`VMAX`]); out goes back the way it came
-//!   and, past where the travel started, hands over to the **security camera**: a glide up to
-//!   where the room's top corner most nearly behind the eye used to be (the walls are gone; it
-//!   looks out over the open floor), the lens widening (a fisheye barrel and a vignette on the
-//!   way up). The wheel glides it either way; at the bottom the eye is
-//!   exactly where it left from. A right drag up there brings it down.
+//! - **Left drag orbits**, grabbing the world: azimuth += dx·[`LOOK_K`], elevation +=
+//!   dy·`LOOK_K` (within [`EL_RANGE`]).
+//! - **Right drag pans** the anchor over the floor (ctrl-click counts as right), within
+//!   [`PAN_R`] of the piano; a **double click** on the open floor glides home (the anchor back
+//!   under the pedals, the arrival's angle and distance).
+//! - **The wheel zooms** toward and away from the anchor, between [`NEAR`] (half the
+//!   arrival's distance; the anchor rising toward the view's middle as the eye comes close) and [`FAR`]; the eye never enters the piano (it backs off along its
+//!   line, see [`kept_dist`]). Out past [`FAR`] the **security camera** takes over: a glide up
+//!   to where the room's top corner most nearly behind the eye used to be (the walls are gone;
+//!   it looks out over the open floor), the lens widening (a fisheye barrel and a vignette on
+//!   the way up) and the shift easing to the middle. The wheel glides it either way; at the
+//!   bottom the eye is exactly where it left from. A right drag up there brings it down.
 //!
-//! The input sets a wanted pose; each step the shown pose eases to it (time constant
-//! [`LOOK_TAU`], yaw the short way round). Nothing moves unless something is under way:
+//! The input sets a wanted orbit; each step the shown one eases to it (time constant
+//! [`LOOK_TAU`], the azimuth the short way round). Nothing moves unless something is under way:
 //! [`Eye::moving`] is false at rest.
 
 use std::f32::consts::{FRAC_PI_2, TAU as TURN};
 
-/// Radians per point dragged (look).
-pub const LOOK_K: f32 = 0.0042;
-/// Metres per point dragged (pan).
-pub const PAN_K: f32 = 0.012;
-/// The look's ease, s.
+/// Radians per point dragged (orbit).
+pub const LOOK_K: f32 = 0.0062;
+/// Metres per point dragged (pan), at the arrival's distance (it scales with the distance).
+pub const PAN_K: f32 = 0.004;
+/// The ease, s.
 pub const LOOK_TAU: f32 = 0.11;
-/// m/s per wheel pixel.
+/// The zoom per wheel pixel (the distance is multiplied by e^(px·this)).
+pub const ZOOM_K: f32 = 0.0018;
+/// The glide's push per wheel pixel, m/s.
 pub const WHEEL_K: f32 = 0.085;
-/// The travel's slow-down, s.
+/// The glide's slow-down, s.
 pub const TAU: f32 = 0.42;
-/// The fastest travel, m/s.
+/// The glide's fastest, m/s.
 pub const VMAX: f32 = 24.0;
 /// The pitch limit (short of straight up or down).
 pub const POLE: f32 = FRAC_PI_2 - 0.0015;
 /// The lens's field of view on the floor (vertical, degrees).
 pub const FOV: f32 = 56.0;
+/// The anchor: the floor under the pedals.
+pub const PIVOT: [f32; 3] = [0.0, 0.0, 0.09];
+/// The arrival: azimuth and elevation (radians) and distance (m).
+pub const HOME_AZ: f32 = 0.56;
+pub const HOME_EL: f32 = 0.56;
+pub const HOME_DIST: f32 = 3.2;
+/// The closest and farthest zoom (farther: the security camera).
+pub const NEAR: f32 = 0.5 * HOME_DIST;
+pub const FAR: f32 = 8.0;
+/// The elevation's range.
+pub const EL_RANGE: (f32, f32) = (0.08, 1.35);
+/// Where the anchor shows (the view's −1 … 1 each way, y up) from the arrival's distance out;
+/// coming closer it rises toward the middle, to this share of it at [`NEAR`] (close up the
+/// pedals, just over the anchor, sit near the middle).
+pub const SHIFT: [f32; 2] = [-0.12, -0.27];
+pub const SHIFT_NEAR: f32 = 0.67;
+/// How far the anchor may be panned from the piano.
+pub const PAN_R: f32 = 4.0;
 /// The corner camera's: horizontal, and its bounds as vertical.
 const CORNER_HFOV: f32 = 104.0;
 const CORNER_FOV: (f32, f32) = (86.0, 118.0);
@@ -67,12 +92,9 @@ pub struct Room {
 
 /// The piano room.
 pub const ROOM: Room = Room { half_w: 3.6, z0: -4.0, z1: 4.6, h: 3.2 };
-/// How far the eye may go from the piano (level), and how high.
-pub const FREE_R: f32 = 8.0;
-pub const FREE_TOP: f32 = 6.0;
 /// What the eye keeps out of (the piano's box, with a margin): x, z half extents about (0, zc),
 /// and its top.
-const KEEP_OUT: (f32, f32, f32, f32) = (0.9, 0.5, -0.02, 1.5);
+const KEEP_OUT: (f32, f32, f32, f32) = (0.9, 0.5, 0.0, 1.45);
 
 /// Where the eye is and where it looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,24 +125,67 @@ impl Pose {
     }
 }
 
+/// The orbit: the anchor, the azimuth and elevation (radians) and the distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Orbit {
+    pub pivot: [f32; 3],
+    pub az: f32,
+    pub el: f32,
+    pub dist: f32,
+}
+
+impl Orbit {
+    /// The eye's place.
+    pub fn eye(&self) -> [f32; 3] {
+        let (sa, ca) = self.az.sin_cos();
+        let (se, ce) = self.el.sin_cos();
+        let p = self.pivot;
+        [p[0] - self.dist * sa * ce, p[1] + self.dist * se, p[2] + self.dist * ca * ce]
+    }
+
+    pub fn pose(&self) -> Pose {
+        Pose::looking(self.eye(), self.pivot)
+    }
+}
+
+/// Whether `p` is in the piano (with a margin).
+fn in_piano(p: [f32; 3]) -> bool {
+    let (hx, hz, zc, top) = KEEP_OUT;
+    p[1] < top && p[0].abs() < hx && (p[2] - zc).abs() < hz
+}
+
+/// The least distance at or over `d` that keeps the eye of `o` out of the piano.
+pub fn kept_dist(o: &Orbit, d: f32) -> f32 {
+    let mut q = Orbit { dist: d, ..*o };
+    for _ in 0..200 {
+        if !in_piano(q.eye()) {
+            break;
+        }
+        q.dist += 0.02;
+    }
+    q.dist
+}
+
 /// The views the look tool (and a double click: home) can ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
-    /// Arriving: in front of the piano, a little to its right.
+    /// Arriving: in front of the piano, from its left, above.
     Home,
-    /// Close on the keys and the candles.
+    /// Close on the keys.
     Keys,
+    /// The closest zoom from the arrival's angle.
+    Near,
     /// The security camera, up in its corner.
     Corner,
 }
 
-/// The arrival pose.
-pub fn home() -> Pose {
-    Pose::looking([1.35, 1.5, 2.75], [0.0, 0.92, 0.0])
+/// The arrival.
+pub fn home() -> Orbit {
+    Orbit { pivot: PIVOT, az: HOME_AZ, el: HOME_EL, dist: HOME_DIST }
 }
 
-fn keys_pose() -> Pose {
-    Pose::looking([0.55, 1.22, 0.95], [-0.05, 0.98, -0.05])
+fn keys_orbit() -> Orbit {
+    Orbit { pivot: PIVOT, az: 0.3, el: 0.95, dist: NEAR }
 }
 
 /// Angle `a` brought within half a turn of `near`.
@@ -233,16 +298,12 @@ impl Glide {
     }
 }
 
-/// The eye: the pose shown, the pose wanted, a travel under way, the corner glide, the lens.
+/// The eye: the orbit shown, the orbit wanted, the corner glide, the lens.
 #[derive(Clone, Copy, Debug)]
 pub struct Eye {
     pub room: Room,
-    pub shown: Pose,
-    pub want: Pose,
-    /// The wheel's travel: direction, speed (m/s) and how far it has come (the way back).
-    dir: [f32; 3],
-    v: f32,
-    travelled: f32,
+    pub shown: Orbit,
+    pub want: Orbit,
     pub glide: Option<Glide>,
     /// The lens's share now (0 on the floor, 1 in the corner).
     pub lens: f32,
@@ -255,15 +316,16 @@ impl Default for Eye {
 }
 
 impl Eye {
-    pub fn at(p: Pose) -> Eye {
-        Eye { room: ROOM, shown: p, want: p, dir: [0.0, 0.0, -1.0], v: 0.0, travelled: 0.0, glide: None, lens: 0.0 }
+    pub fn at(o: Orbit) -> Eye {
+        Eye { room: ROOM, shown: o, want: o, glide: None, lens: 0.0 }
     }
 
     /// Straight to a preset (no glide).
     pub fn preset(&mut self, p: Preset) {
         match p {
             Preset::Home => *self = Eye::at(home()),
-            Preset::Keys => *self = Eye::at(keys_pose()),
+            Preset::Keys => *self = Eye::at(keys_orbit()),
+            Preset::Near => *self = Eye::at(Orbit { dist: NEAR, ..home() }),
             Preset::Corner => {
                 *self = Eye::at(home());
                 let mut g = self.start_glide();
@@ -271,6 +333,13 @@ impl Eye {
                 self.glide = Some(g);
                 self.lens = 1.0;
             }
+        }
+    }
+
+    /// Home, eased (a double click on the open floor).
+    pub fn go_home(&mut self) {
+        if self.glide.is_none() {
+            self.want = home();
         }
     }
 
@@ -283,8 +352,16 @@ impl Eye {
     pub fn pose(&self) -> Pose {
         match &self.glide {
             Some(g) => g.pose(),
-            None => self.shown,
+            None => self.shown.pose(),
         }
+    }
+
+    /// Where the anchor shows now (the lens shift: nearer the middle close up, eased to the
+    /// middle on the way up to the corner). Orbiting does not move it.
+    pub fn shift(&self) -> [f32; 2] {
+        let near = ((self.shown.dist - NEAR) / (HOME_DIST - NEAR)).clamp(0.0, 1.0);
+        let k = (1.0 - self.glide.map_or(0.0, |g| smooth(g.share()))) * lerp(SHIFT_NEAR, 1.0, smooth(near));
+        [SHIFT[0] * k, SHIFT[1] * k]
     }
 
     /// The vertical field of view (degrees) at `aspect`.
@@ -297,68 +374,69 @@ impl Eye {
     }
 
     pub fn moving(&self) -> bool {
-        let p = &self.shown;
-        let w = &self.want;
-        let eased = (p.yaw - w.yaw).abs() < 1e-4 && (p.pitch - w.pitch).abs() < 1e-4 && (0..3).all(|i| (p.pos[i] - w.pos[i]).abs() < 1e-4);
+        let (s, w) = (&self.shown, &self.want);
+        let eased = (s.az - w.az).abs() < 1e-4 && (s.el - w.el).abs() < 1e-4 && (s.dist - w.dist).abs() < 1e-4 && (0..3).all(|i| (s.pivot[i] - w.pivot[i]).abs() < 1e-4);
         let lens_to = self.glide.map_or(0.0, |g| lens_at(g.share()));
-        self.v != 0.0 || !eased || self.glide.is_some_and(|g| g.v != 0.0) || (self.lens - lens_to).abs() > 1e-4
+        !eased || self.glide.is_some_and(|g| g.v != 0.0) || (self.lens - lens_to).abs() > 1e-4
     }
 
-    /// A drag of `dx`, `dy` points with the left button: look.
+    /// A drag of `dx`, `dy` points with the left button: orbit.
     pub fn look(&mut self, dx: f32, dy: f32) {
         if let Some(g) = &mut self.glide {
             g.look(dx * LOOK_K, dy * LOOK_K);
             return;
         }
-        self.v = 0.0;
-        self.want.yaw += dx * LOOK_K;
-        self.want.pitch = (self.want.pitch + dy * LOOK_K).clamp(-POLE, POLE);
+        let w = &mut self.want;
+        w.az += dx * LOOK_K;
+        w.el = (w.el + dy * LOOK_K).clamp(EL_RANGE.0, EL_RANGE.1);
+        w.dist = kept_dist(w, w.dist.max(NEAR));
     }
 
-    /// A drag with the right button: pan on the level (in the corner: come down).
+    /// A drag with the right button: the anchor over the floor (in the corner: come down).
     pub fn pan(&mut self, dx: f32, dy: f32) {
         if let Some(g) = &mut self.glide {
             g.v = g.v.min(-6.0);
             return;
         }
-        self.v = 0.0;
-        let (right, fwd) = self.want.flat();
-        let (f, s) = (dy * PAN_K, -dx * PAN_K);
-        let mut p = self.want.pos;
+        let w = &mut self.want;
+        let (right, fwd) = w.pose().flat();
+        let k = PAN_K * w.dist / HOME_DIST;
+        let (f, s) = (dy * k, -dx * k);
+        let mut p = w.pivot;
         for i in [0, 2] {
             p[i] += fwd[i] * f + right[i] * s;
         }
-        self.want.pos = self.kept(p);
-        self.travelled = 0.0;
+        let (x, z) = (p[0] - PIVOT[0], p[2] - PIVOT[2]);
+        let r = (x * x + z * z).sqrt();
+        if r > PAN_R {
+            p[0] = PIVOT[0] + x * PAN_R / r;
+            p[2] = PIVOT[2] + z * PAN_R / r;
+        }
+        w.pivot = p;
+        w.dist = kept_dist(w, w.dist);
     }
 
-    /// The wheel: `px` pixels (positive: out, as a wheel scrolled down) along the ray `ray`
-    /// under the pointer.
-    pub fn wheel(&mut self, px: f32, ray: [f32; 3]) {
-        let impulse = -px * WHEEL_K;
+    /// The wheel: `px` pixels (positive: out, as a wheel scrolled down).
+    pub fn wheel(&mut self, px: f32) {
         if let Some(g) = &mut self.glide {
-            g.v = (g.v - impulse).clamp(-VMAX, VMAX);
+            g.v = (g.v + px * WHEEL_K).clamp(-VMAX, VMAX);
             return;
         }
-        if impulse > 0.0 {
-            // In: a new travel along the ray (the way back starts here if it was at rest).
-            if self.v <= 0.0 {
-                self.dir = ray;
-            }
-            self.v = (self.v.max(0.0) + impulse).min(VMAX);
-        } else if self.travelled > 0.01 || self.v > 0.0 {
-            // Out: back the way it came.
-            self.v = (self.v + impulse).max(-VMAX);
-        } else {
-            // Out, nowhere further back: up to the corner.
+        if px > 0.0 && self.want.dist >= FAR - 1e-3 {
+            // Out, nowhere further: up to the corner (from where the eye shows now).
+            self.shown = self.want;
             let mut g = self.start_glide();
-            g.v = (-impulse).min(VMAX);
+            g.v = (px * WHEEL_K).min(VMAX);
             self.glide = Some(g);
+            return;
         }
+        let w = &mut self.want;
+        let d = (w.dist * (px * ZOOM_K).exp()).clamp(NEAR, FAR);
+        w.dist = kept_dist(w, d).min(FAR.max(d));
     }
 
     fn start_glide(&self) -> Glide {
-        let from = self.shown;
+        let from = self.shown.pose();
         let c = pick_corner(&self.room, &from);
         let to = corner_pose(&self.room, c);
         let d = [0, 1, 2].map(|i| to.pos[i] - from.pos[i]);
@@ -366,64 +444,20 @@ impl Eye {
         Glide { from, to, len, s: 0.0, v: 0.0, off: [0.0, 0.0] }
     }
 
-    /// `p` kept within [`FREE_R`] of the piano, between eye height and [`FREE_TOP`], and out
-    /// of the piano.
-    pub fn kept(&self, p: [f32; 3]) -> [f32; 3] {
-        let flat = (p[0] * p[0] + p[2] * p[2]).sqrt();
-        let k = if flat > FREE_R { FREE_R / flat } else { 1.0 };
-        let mut q = [p[0] * k, p[1].clamp(0.7, FREE_TOP), p[2] * k];
-        let (hx, hz, zc, top) = KEEP_OUT;
-        if q[1] < top && q[0].abs() < hx && (q[2] - zc).abs() < hz {
-            // Out by the nearest side (or over the top when nearer).
-            let outs = [(hx - q[0].abs(), 0), (hz - (q[2] - zc).abs(), 2), (top - q[1], 1)];
-            let (_, axis) = outs.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, 2));
-            match axis {
-                0 => q[0] = hx.copysign(q[0]),
-                1 => q[1] = top,
-                _ => q[2] = zc + hz.copysign(q[2] - zc),
-            }
-        }
-        q
-    }
-
     /// Advances what is under way by `dt` seconds.
     pub fn step(&mut self, dt: f32) {
         let dt = dt.clamp(0.0, 0.1);
-        if self.v != 0.0 {
-            let mut step = self.v * dt;
-            if step < 0.0 {
-                step = step.max(-self.travelled);
-            }
-            let p = self.want.pos;
-            let q = self.kept([0, 1, 2].map(|i| p[i] + self.dir[i] * step));
-            let moved = (0..3).map(|i| (q[i] - p[i]).powi(2)).sum::<f32>().sqrt();
-            self.want.pos = q;
-            self.travelled = (self.travelled + moved * step.signum()).max(0.0);
-            self.v *= (-dt / TAU).exp();
-            // Back where it started, still going: the rest of the push goes up to the corner.
-            if self.v < 0.0 && self.travelled <= 0.0 {
-                let push = -self.v;
-                self.v = 0.0;
-                self.shown = self.want;
-                let mut g = self.start_glide();
-                g.v = push;
-                self.glide = Some(g);
-            }
-            if self.v.abs() < 0.01 || moved < 1e-6 && self.v > 0.0 {
-                self.v = 0.0;
-            }
-        }
         let k = 1.0 - (-dt / LOOK_TAU).exp();
-        let (s, w) = (&mut self.shown, &self.want);
-        let yaw = near_turn(w.yaw, s.yaw);
-        s.yaw += (yaw - s.yaw) * k;
-        s.pitch += (w.pitch - s.pitch) * k;
+        let (s, w) = (&mut self.shown, &mut self.want);
+        w.az = near_turn(w.az, s.az);
+        s.az += (w.az - s.az) * k;
+        s.el += (w.el - s.el) * k;
+        s.dist += (w.dist - s.dist) * k;
         for i in 0..3 {
-            s.pos[i] += (w.pos[i] - s.pos[i]) * k;
+            s.pivot[i] += (w.pivot[i] - s.pivot[i]) * k;
         }
-        if (s.yaw - yaw).abs() < 1e-4 && (s.pitch - w.pitch).abs() < 1e-4 && (0..3).all(|i| (s.pos[i] - w.pos[i]).abs() < 1e-4) {
-            *s = Pose { yaw, ..*w };
-            self.want.yaw = yaw;
+        if (s.az - w.az).abs() < 1e-4 && (s.el - w.el).abs() < 1e-4 && (s.dist - w.dist).abs() < 1e-4 && (0..3).all(|i| (s.pivot[i] - w.pivot[i]).abs() < 1e-4) {
+            *s = *w;
         }
         if let Some(g) = &mut self.glide {
             g.step(dt);
@@ -434,29 +468,29 @@ impl Eye {
             }
             // All the way down, at rest: the eye is where it left from.
             if g.s <= 0.0 && g.v == 0.0 {
-                let from = g.from;
                 self.glide = None;
                 self.lens = 0.0;
-                self.shown = from;
-                self.want = from;
-                self.travelled = 0.0;
             }
         } else if self.lens > 0.0 {
             self.lens = 0.0;
         }
     }
 
-    /// The view and projection (column-major), at `aspect`.
+    /// The view and projection (column-major), at `aspect`, the lens shift on it.
     pub fn view_proj(&self, aspect: f32) -> [f32; 16] {
+        use crate::ui::object3d::camera::{mul, perspective, translate};
         let p = self.pose();
-        let proj = crate::ui::object3d::camera::perspective(self.fov(aspect).to_radians(), aspect, 0.03, 40.0);
-        crate::ui::object3d::camera::mul(&proj, &view(&p))
+        let [sx, sy] = self.shift();
+        let proj = mul(&translate(sx, sy, 0.0), &perspective(self.fov(aspect).to_radians(), aspect, 0.03, 60.0));
+        mul(&proj, &view(&p))
     }
 
     /// The ray through the point (`nx`, `ny`) of the view (−1 … 1, y up) at `aspect`.
     pub fn ray(&self, nx: f32, ny: f32, aspect: f32) -> ([f32; 3], [f32; 3]) {
         let p = self.pose();
         let (r, u, f) = basis(&p);
+        let [sx, sy] = self.shift();
+        let (nx, ny) = (nx - sx, ny - sy);
         let t = (self.fov(aspect).to_radians() * 0.5).tan();
         let d = [0, 1, 2].map(|i| f[i] + r[i] * nx * t * aspect + u[i] * ny * t);
         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);

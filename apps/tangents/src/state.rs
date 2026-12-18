@@ -133,6 +133,9 @@ impl ToolsLayout {
 pub enum Popup {
     /// The piano room's MIDI input chooser.
     RoomInput,
+    /// The piano room's root and scale choosers.
+    RoomRoot,
+    RoomScale,
     Projects,
     Settings,
     Grid,
