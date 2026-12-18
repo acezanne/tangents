@@ -186,3 +186,283 @@ fn idle_capture_makes_nothing_new_to_show_and_asks_for_no_frames() {
     assert_eq!(reasons[0], reasons[1], "capture on asks for nothing capture off does not");
     assert!(reasons[0].0.is_empty(), "{:?}", reasons[0]);
 }
+
+// ---- notes in (stage 2) ---------------------------------------------------------------------
+
+/// A device's port (not the app's own).
+const DEV: u8 = 5;
+
+/// The device plays `bytes`, kept at song beat `b` (the tick drains it).
+fn midi(a: &mut Tangents, b: f64, bytes: &[u8]) {
+    a.events.log.hear(DEV, bytes);
+    at(a, b);
+}
+
+/// Notes on a playing song: 60 at beat 4 for a beat, 64 at 6 for a beat and a half, 67 at 8.
+fn play_three(a: &mut Tangents) {
+    midi(a, 4.0, &[0x90, 60, 100]);
+    midi(a, 5.0, &[0x80, 60, 0]);
+    midi(a, 6.0, &[0x91, 64, 90]);
+    midi(a, 7.5, &[0x91, 64, 0]);
+    midi(a, 8.0, &[0x90, 67, 80]);
+    midi(a, 9.0, &[0x80, 67, 0]);
+    at(a, 10.0);
+}
+
+/// A loop of beats `s` … `e` (capture beats) picked on the lane.
+fn pick_loop(a: &mut Tangents, s: f64, e: f64) {
+    let o = a.events.cap.origin;
+    lane(a, LaneInput::Pick { a: s - o + 0.1, b: e - o - 0.1, bars: false });
+    lane(a, LaneInput::Release);
+    let r = a.events.region.expect("a loop");
+    assert!((r.from - s).abs() < 1e-6 && (r.to - e).abs() < 1e-6, "{r:?}");
+}
+
+fn hand(a: &Tangents, t: soundcraft_engine::model::TrackId) -> Vec<(i64, i64, u8, u8)> {
+    let clip = a.studio.roll_tracks().into_iter().find(|i| i.track == t).expect("the track").clip;
+    let mut n: Vec<(i64, i64, u8, u8)> = a.studio.hand_notes_of(clip).into_iter().map(|(k, v)| (k.start, k.length, k.pitch, v)).collect();
+    n.sort_unstable();
+    n
+}
+
+const Q: i64 = soundcraft_time::TICKS_PER_QUARTER;
+
+#[test]
+fn notes_played_in_are_kept_shown_and_a_loop_of_them_makes_a_new_track_in_one_undo_step() {
+    let mut a = rig();
+    play_three(&mut a);
+    let kept: Vec<(f64, Option<f64>, u8, u8)> = a.events.mem.notes.ring.iter().map(|s| (s.at, s.v.len, s.v.pitch, s.v.vel)).collect();
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert!((kept[0].0 - 4.0).abs() < 1e-3 && (kept[0].1.unwrap() - 1.0).abs() < 1e-3, "{kept:?}");
+    assert!((kept[1].1.unwrap() - 1.5).abs() < 1e-3 && kept[1].3 == 90, "{kept:?}");
+    assert_eq!(a.events.body.notes.len(), 3, "shown");
+    assert!(a.studio.roll_tracks().is_empty());
+    pick_loop(&mut a, 4.0, 8.0);
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert!(a.events.menu, "notes in the loop: ✓ opens the menu");
+    let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
+    assert_eq!(words, vec!["notes → new track".to_string()], "no chords, no piano roll instrument yet");
+    assert_eq!(a.studio.engine.undo_history().len(), undo, "the menu is no undo step");
+    let _ = a.update(Message::Events(EventsMsg::NotesNew));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "one undo step");
+    assert!(a.events.region.is_none() && !a.events.menu, "applied: the loop let go");
+    let t = a.studio.roll_tracks().first().expect("a new piano roll instrument").track;
+    let want = vec![(0, Q, 60, 100), (2 * Q, 3 * Q / 2, 64, 90)];
+    assert_eq!(hand(&a, t), want, "exactly the loop's notes");
+    let part = a.settings_of(t).part.expect("a part the loop's length");
+    assert_eq!((part.len, part.anchor), (4 * Q, 0));
+    let _ = a.update(Message::Undo);
+    assert!(a.studio.roll_tracks().is_empty(), "undone");
+    let _ = a.update(Message::Redo);
+    let t = a.studio.roll_tracks().first().expect("back").track;
+    assert_eq!(hand(&a, t), want);
+}
+
+#[test]
+fn a_loop_of_notes_replaces_a_piano_roll_instruments_notes_and_chords_still_make_a_part() {
+    let mut a = rig();
+    let _ = a.update(Message::AddRollTrack);
+    let t = a.studio.roll_tracks()[0].track;
+    let clip = a.studio.roll_tracks()[0].clip;
+    let old = crate::model::notes::NoteKey { pitch: 40, start: Q, length: Q };
+    let r = a.studio.action("hand", |s, k| s.add_hand_notes(k, clip, &[(old, 70)]));
+    a.report(r);
+    assert_eq!(hand(&a, t).len(), 1);
+    at(&mut a, 3.0);
+    pick(&mut a, Some(4));
+    play_three(&mut a);
+    pick_loop(&mut a, 4.0, 8.0);
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
+    assert_eq!(words, vec!["chords → part A".to_string(), "notes → new track".into(), "notes → replace in keys".into()], "{words:?}");
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::NotesReplace(t.0)));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "one undo step");
+    assert_eq!(hand(&a, t), vec![(0, Q, 60, 100), (2 * Q, 3 * Q / 2, 64, 90)], "the old note gone");
+    assert_eq!(a.settings_of(t).part.map(|p| p.len), Some(4 * Q));
+    let _ = a.update(Message::Undo);
+    assert_eq!(hand(&a, t), vec![(Q, Q, 40, 70)], "undone");
+    // The same loop again: its chords make a part.
+    pick_loop(&mut a, 4.0, 8.0);
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    let _ = a.update(Message::Events(EventsMsg::ApplyChords));
+    assert_eq!(a.projects.meta.sections.len(), 1, "{:?}", a.status);
+}
+
+#[test]
+fn notes_played_while_stopped_lie_on_the_tempo_grid_and_the_pedal_holds_them() {
+    let mut a = rig();
+    a.sections.fake = None;
+    a.roll_rec.test_position = None;
+    let play = |a: &mut Tangents, secs: f64, bytes: &[u8]| {
+        a.events.fake_secs = Some(secs);
+        a.events.log.hear(DEV, bytes);
+        a.events_tick();
+    };
+    // 120 bpm: two beats a second.
+    play(&mut a, 100.0, &[0x90, 60, 100]);
+    play(&mut a, 100.5, &[0xB0, 64, 127]);
+    play(&mut a, 101.0, &[0x80, 60, 0]);
+    play(&mut a, 102.0, &[0x90, 62, 100]);
+    play(&mut a, 102.5, &[0x80, 62, 0]);
+    play(&mut a, 103.0, &[0xB0, 64, 0]);
+    let kept: Vec<(f64, f64)> = a.events.mem.notes.ring.iter().map(|s| (s.at, s.v.len.unwrap_or(-1.0))).collect();
+    assert_eq!(kept.len(), 2);
+    assert!((kept[1].0 - kept[0].0 - 4.0).abs() < 1e-2, "{kept:?}");
+    assert!((kept[0].1 - 6.0).abs() < 1e-2 && (kept[1].1 - 2.0).abs() < 1e-2, "held by the pedal: {kept:?}");
+    assert!(a.events.head.is_none(), "stopped: no beam");
+    // Stopped, nothing new: nothing made again.
+    let shown = a.events.shown;
+    a.events.fake_secs = Some(130.0);
+    a.events_tick();
+    assert_eq!(a.events.shown, shown);
+}
+
+#[test]
+fn notes_switched_off_are_not_tapped_and_what_was_kept_is_forgotten() {
+    let mut a = rig();
+    play_three(&mut a);
+    assert!(!a.events.mem.notes.ring.is_empty());
+    let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
+    assert!(a.events.mem.notes.ring.is_empty(), "forgotten");
+    assert!(a.events.body.notes.is_empty());
+    a.events.log.hear(DEV, &[0x90, 60, 100]);
+    let mut waiting = Vec::new();
+    a.events.log.drain(&mut waiting);
+    assert!(waiting.is_empty(), "not even tapped");
+    let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
+    midi(&mut a, 12.0, &[0x90, 60, 100]);
+    assert_eq!(a.events.mem.notes.ring.len(), 1, "on again: kept");
+}
+
+#[test]
+fn a_track_made_from_notes_in_survives_a_save_and_a_reopen() {
+    use crate::app::Projects;
+    let dir = crate::tempdir::TempDir::new("tangents-events-notes");
+    let store = crate::model::project::Store::new(dir.to_path_buf());
+    let (studio, projects, _) = Projects::boot(Some(store.clone()));
+    let mut a = Tangents::with(studio, projects);
+    a.look.prefs.auto_automate_off = true;
+    let r = a.studio.action("bars", |s, k| s.set_bars(k, 8));
+    a.report(r);
+    a.events.fake_secs = Some(0.0);
+    at(&mut a, 0.0);
+    play_three(&mut a);
+    pick_loop(&mut a, 4.0, 8.0);
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    let _ = a.update(Message::Events(EventsMsg::NotesNew));
+    let t = a.studio.roll_tracks().first().expect("made").track;
+    let notes = hand(&a, t);
+    assert_eq!(notes.len(), 2);
+    let r = a.projects.save(&mut a.studio);
+    assert!(r.is_ok(), "{r:?}");
+    let (studio, projects, _) = Projects::boot(Some(store));
+    let b = Tangents::with(studio, projects);
+    assert_eq!(b.studio.roll_tracks().iter().map(|i| i.track).collect::<Vec<_>>(), vec![t]);
+    assert_eq!(hand(&b, t), notes);
+    assert_eq!(b.settings_of(t).part.map(|p| p.len), Some(4 * Q));
+}
+
+// ---- curves (stage 3) -------------------------------------------------------------------------
+
+use crate::model::matrix::{Slot, Source, Target, What};
+use crate::ui::knob::KnobInput;
+
+fn level_target(a: &Tangents) -> Target {
+    Target { track: a.studio.synth.0, what: What::Param { slot: Slot::Instrument, param: "level".into() } }
+}
+
+fn knob(a: &mut Tangents, input: KnobInput) {
+    let m = crate::app::bind::inst_knob(a, "level", input);
+    let _ = a.update(m);
+}
+
+/// The rows with a cycle (auto-automate's and the events lane's takes): (beats, targets).
+fn takes(a: &Tangents) -> Vec<(f64, Vec<Target>)> {
+    a.projects.meta.matrix.rows.iter().filter_map(|r| r.cycle.map(|c| (c.beats, r.targets.iter().map(|l| l.target.clone()).collect()))).collect()
+}
+
+#[test]
+fn a_bound_slider_moved_while_playing_is_kept_and_a_loop_of_it_becomes_its_automation() {
+    let mut a = rig();
+    let t = level_target(&a);
+    at(&mut a, 4.0);
+    knob(&mut a, KnobInput::Begin);
+    knob(&mut a, KnobInput::Drag { dy: 2000.0, fine: false });
+    at(&mut a, 5.0);
+    knob(&mut a, KnobInput::Drag { dy: -4000.0, fine: false });
+    knob(&mut a, KnobInput::End);
+    at(&mut a, 10.0);
+    let c = a.events.mem.controls.curves.first().expect("kept");
+    assert_eq!(c.key, vec![t.clone()]);
+    assert!(c.value_at(4.5).unwrap() < 0.01 && c.value_at(5.5).unwrap() > 0.99, "{:?}", c.ring.iter().map(|s| (s.at, s.v.v)).collect::<Vec<_>>());
+    assert!(a.events.body.curves.iter().any(|l| l.0 == Cat::Controls.index() && !l.1), "shown");
+    pick_loop(&mut a, 4.0, 8.0);
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert!(a.events.menu);
+    let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
+    assert_eq!(words, vec!["controls → automation · 1".to_string()]);
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::Curves(Cat::Controls.index())));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "one undo step");
+    assert_eq!(takes(&a), vec![(4.0, vec![t])]);
+    let _ = a.update(Message::Undo);
+    assert!(takes(&a).is_empty(), "undone");
+}
+
+#[test]
+fn a_bound_slider_moved_while_stopped_lies_on_the_tempo_grid() {
+    let mut a = rig();
+    a.sections.fake = None;
+    a.roll_rec.test_position = None;
+    a.events.fake_secs = Some(100.0);
+    knob(&mut a, KnobInput::Begin);
+    knob(&mut a, KnobInput::Drag { dy: 2000.0, fine: false });
+    // 120 bpm: two beats a second.
+    a.events.fake_secs = Some(101.0);
+    knob(&mut a, KnobInput::Drag { dy: -4000.0, fine: false });
+    knob(&mut a, KnobInput::End);
+    let c = a.events.mem.controls.curves.first().expect("kept");
+    let pts: Vec<(f64, f32)> = c.ring.iter().map(|s| (s.at, s.v.v)).collect();
+    let low = pts.iter().find(|p| p.1 < 0.01).expect("the bottom").0;
+    let high = pts.iter().find(|p| p.1 > 0.99).expect("the top").0;
+    assert!((high - low - 2.0).abs() < 1e-6, "{pts:?}");
+    let shown = a.events.shown;
+    a.events.fake_secs = Some(130.0);
+    a.events_tick();
+    assert_eq!(a.events.shown, shown, "stopped, nothing new: nothing made again");
+}
+
+#[test]
+fn controller_data_a_row_reads_is_applied_to_its_targets_and_unmapped_data_is_only_shown() {
+    let mut a = rig();
+    let t = level_target(&a);
+    let port = a.audition.feed().ports().assign("knobs");
+    let control = crate::controls::Control::Midi { port: Some("knobs".into()), channel: None, what: crate::controls::MidiWhat::Cc { n: 74 } };
+    a.edit_matrix("map", |m| {
+        m.add_row(Source::Control { control }, vec![t.clone()]);
+    });
+    let cc = |a: &mut Tangents, b: f64, n: u8, v: u8| {
+        a.events.log.hear(port, &[0xB0, n, v]);
+        at(a, b);
+    };
+    for (i, v) in [0u8, 40, 90, 127, 60].into_iter().enumerate() {
+        cc(&mut a, 4.0 + i as f64 * 0.5, 74, v);
+        cc(&mut a, 4.1 + i as f64 * 0.5, 75, 127 - v);
+    }
+    at(&mut a, 9.0);
+    assert_eq!(a.events.mem.controllers.curves.len(), 2);
+    let quiet: Vec<bool> = a.events.body.curves.iter().filter(|l| l.0 == Cat::Controllers.index()).map(|l| l.1).collect();
+    assert_eq!(quiet, vec![false, true], "both shown, the unmapped one quietly");
+    pick_loop(&mut a, 4.0, 8.0);
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
+    assert_eq!(words, vec!["controllers → automation · 1 (1 not mapped, left out)".to_string()]);
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::Curves(Cat::Controllers.index())));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1);
+    assert_eq!(takes(&a), vec![(4.0, vec![t])], "only the mapped one");
+    let _ = a.update(Message::Undo);
+    assert!(takes(&a).is_empty());
+}

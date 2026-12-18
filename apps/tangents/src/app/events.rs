@@ -17,8 +17,12 @@
 //!
 //! **Apply.** Press or drag on the lane to pick a loop (the upper half beats, the lower bars; its
 //! handles and body move it, as in a chord take); the window then holds still. ✓ applies it:
-//! the chords in it become the next part (one undo step), as a chord take's pick does. ✕ (esc)
+//! the chords in it become the next part (one undo step), as a chord take's pick does; a loop
+//! holding notes played in opens a small menu of what it holds instead (see `notes`). ✕ (esc)
 //! lets the loop go.
+//!
+//! **Notes in** (`notes`, `tap`): the devices' notes, kept whether a track is armed or not.
+//! **Curves** (`curves`): bound controls' changes and the devices' controller data.
 
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region};
@@ -30,7 +34,12 @@ use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
 use iced::widget::{Column, button, column, container, row, space, text, tooltip};
 use iced::{Alignment, Element, Length};
+use std::sync::Arc;
 use std::time::Instant;
+
+pub mod curves;
+pub mod notes;
+pub mod tap;
 
 /// The folded lane's height: the auto-automate lane's.
 pub const LANE_H: f32 = scope_lane::HEIGHT;
@@ -54,6 +63,15 @@ pub enum EventsMsg {
     Clear,
     /// The lane shown or hidden (settings).
     Shown(bool),
+    /// ✓'s menu (a loop holding notes) open or shut.
+    Menu(bool),
+    /// The menu's entries: the chords make a part; the notes a new track, or replace those of
+    /// piano roll instrument (track id).
+    ApplyChords,
+    NotesNew,
+    NotesReplace(u64),
+    /// The loop's curves of a category (by index: controls, controllers) to automation.
+    Curves(usize),
 }
 
 pub struct EventsState {
@@ -73,6 +91,14 @@ pub struct EventsState {
     /// Tests: the wall clock (seconds).
     pub fake_secs: Option<f64>,
     expired: f64,
+    /// The devices' messages, as the feed's tap hands them over (see `tap`).
+    pub log: Arc<tap::InLog>,
+    /// What a tick drained (kept to be reused).
+    drained: Vec<tap::Raw>,
+    /// The keys let go while a sustain pedal is down, by (port, channel).
+    pedal: Vec<((u8, u8), Vec<u8>)>,
+    /// ✓'s menu open.
+    pub menu: bool,
 }
 
 impl Default for EventsState {
@@ -90,6 +116,10 @@ impl Default for EventsState {
             boot: Instant::now(),
             fake_secs: None,
             expired: 0.0,
+            log: Arc::new(tap::InLog::default()),
+            drained: Vec::with_capacity(tap::LOG_CAP),
+            pedal: Vec::new(),
+            menu: false,
         }
     }
 }
@@ -101,7 +131,13 @@ impl EventsState {
         for c in Cat::ALL {
             s.mem.on[c.index()] = s.prefs.is_on(c);
         }
+        s.tell_log();
         s
+    }
+
+    /// The tap keeps the categories kept.
+    fn tell_log(&self) {
+        self.log.set_kept(self.mem.is_on(Cat::Notes), self.mem.is_on(Cat::Controllers));
     }
 }
 
@@ -174,6 +210,7 @@ impl Tangents {
 
     /// Every tick: playing, the clock and the window follow the song; what is too old falls off.
     pub(super) fn events_tick(&mut self) {
+        self.events_drain();
         let secs = self.events_secs();
         if secs - self.events.expired >= EXPIRE_EVERY {
             self.events.expired = secs;
@@ -221,8 +258,11 @@ impl Tangents {
         let end = if playing { clock } else { self.events.mem.newest().unwrap_or(clock).max(clock) };
         self.events.head = playing.then_some(clock - win.0);
         let chords = self.event_chord_spans(win, end);
+        let notes = self.event_note_bars(win, end);
+        let curves = self.event_curve_lines(win, end);
         self.events.cap = cap;
-        self.events.body = EventsBody { chords };
+        let curve_inks = [cat_ink(Cat::Controls), cat_ink(Cat::Controllers)];
+        self.events.body = EventsBody { chords, notes, notes_ink: cat_ink(Cat::Notes), curves, curve_inks };
     }
 
     /// The chords in the window (`end`: where the last one is drawn to), from its start.
@@ -262,6 +302,10 @@ impl Tangents {
                 let on = !self.events.mem.is_on(c);
                 self.events.mem.set_on(c, on);
                 self.events.prefs.set_on(c, on);
+                self.events.tell_log();
+                if !on && c == Cat::Notes {
+                    self.events.pedal.clear();
+                }
                 self.events_save();
                 self.events_refresh();
             }
@@ -272,6 +316,15 @@ impl Tangents {
             EventsMsg::Apply => self.events_apply(),
             EventsMsg::Clear => self.events_clear(),
             EventsMsg::Shown(on) => self.events_show(on),
+            EventsMsg::Menu(open) => self.events.menu = open && self.events.region.is_some(),
+            EventsMsg::ApplyChords => self.events_apply_chords(),
+            EventsMsg::NotesNew => self.events_notes_apply(None),
+            EventsMsg::NotesReplace(t) => self.events_notes_apply(Some(soundcraft_engine::model::TrackId(t))),
+            EventsMsg::Curves(i) => {
+                if let Some(&c) = Cat::ALL.get(i) {
+                    self.events_curves_apply(c);
+                }
+            }
         }
     }
 
@@ -338,11 +391,16 @@ impl Tangents {
         self.events.region = None;
         self.events.pinned = None;
         self.events.drag_from = None;
+        self.events.menu = false;
         self.events_refresh();
     }
 
     /// Escape: a loop picked is let go. Whether it took the key.
     pub(super) fn events_escape(&mut self) -> bool {
+        if self.events.menu {
+            self.events.menu = false;
+            return true;
+        }
         if self.events.region.is_none() {
             return false;
         }
@@ -350,10 +408,31 @@ impl Tangents {
         true
     }
 
-    /// ✓: the loop applied: its chords become the next part (one undo step).
+    /// The chords of the loop as a part's steps (none: no chords in it).
+    fn events_loop_steps(&self, r: Region) -> Vec<crate::model::sections::Step> {
+        if self.events.mem.is_on(Cat::Chords) { self.events.mem.chords.part(r) } else { Vec::new() }
+    }
+
+    /// ✓: the loop applied. Only chords in it: they become the next part (one undo step); notes
+    /// in it: a menu of what it holds (see `notes`).
     pub(super) fn events_apply(&mut self) {
         let Some(r) = self.events.region else { return };
-        let steps = if self.events.mem.is_on(Cat::Chords) { self.events.mem.chords.part(r) } else { Vec::new() };
+        let curves = [Cat::Controls, Cat::Controllers].iter().any(|c| {
+            let (takes, unmapped) = self.events_loop_takes(r, *c);
+            !takes.is_empty() || unmapped > 0
+        });
+        if curves || !self.events_loop_notes(r).is_empty() {
+            self.events.menu = !self.events.menu;
+            return;
+        }
+        self.events_apply_chords();
+    }
+
+    /// The loop's chords become the next part (one undo step).
+    fn events_apply_chords(&mut self) {
+        let Some(r) = self.events.region else { return };
+        self.events.menu = false;
+        let steps = self.events_loop_steps(r);
         if steps.is_empty() {
             self.status = Some(("nothing in the loop to apply".into(), Instant::now()));
             return;
@@ -443,8 +522,13 @@ impl Tangents {
     fn events_buttons(&self) -> Element<'_, Message> {
         let picked = self.events.region.is_some();
         let open = self.events.prefs.open;
+        let check = small_button(Icon::Check, picked, EventsMsg::Apply, "apply the loop: its chords make the next part; notes or curves in it, a menu (controller data no matrix row reads is shown, not applied)");
+        // Made only while the menu is open (it reads the loop's contents).
+        let items = if self.events.menu { self.events_menu_items() } else { Vec::new() };
+        let menu = (!items.is_empty()).then(|| crate::ui::menu::list(items, None, 190.0, 200.0));
+        let check = crate::ui::popover::anchored(check, menu, crate::ui::popover::Align::End, Message::Events(EventsMsg::Menu(false)));
         row![
-            small_button(Icon::Check, picked, EventsMsg::Apply, "apply the loop: its chords make the next part"),
+            check,
             small_button(Icon::Reset, picked, EventsMsg::Clear, "let the loop go (esc)"),
             small_button(
                 if open { Icon::ChevronDown } else { Icon::ChevronRight },

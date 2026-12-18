@@ -70,6 +70,12 @@ pub enum Body<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventsBody {
     pub chords: Vec<ChordSpan>,
+    /// Notes played in: (from, to, pitch, velocity), capture beats from the window's start.
+    pub notes: Vec<(f64, f64, u8, u8)>,
+    pub notes_ink: Color,
+    /// Curves (controls, controllers): (category, quiet: not applied, (beat, travel) points).
+    pub curves: Vec<(usize, bool, Vec<(f64, f32)>)>,
+    pub curve_inks: [Color; 2],
 }
 
 /// A stretch of a chord take: capture beats `from` … `to`, its colour (none: off) and name, and
@@ -452,7 +458,49 @@ impl Lane<'_> {
         if cats[0] {
             self.chord_blocks(f, s, &e.chords);
         }
+        // Folded (more than one category on the lane), the notes share it quietly.
+        let quiet = cats.iter().filter(|c| **c).count() > 1;
+        if cats[3] {
+            self.event_notes(f, s, &e.notes, e.notes_ink, quiet);
+        }
+        self.event_curves(f, s, e, cats, quiet);
         self.beam(f, s);
+    }
+
+    /// Curves: a thin line each in its category's colour (one no row reads, dimmer and dashed).
+    fn event_curves(&self, f: &mut Frame, s: Size, e: &EventsBody, cats: [bool; 5], quiet: bool) {
+        let (top, ih) = inner(s.height);
+        for (cat, dim, pts) in e.curves.iter().filter(|c| cats.get(c.0).copied().unwrap_or(false)) {
+            let ink = if *cat == 1 { e.curve_inks[0] } else { e.curve_inks[1] };
+            let mut b = canvas::path::Builder::new();
+            for (i, &(at, v)) in pts.iter().enumerate() {
+                let p = Point::new(self.x(at.clamp(self.span.0, self.span.1), s.width), top + ih - v.clamp(0.0, 1.0) * ih);
+                if i == 0 { b.move_to(p) } else { b.line_to(p) }
+            }
+            let a = if quiet { 0.7 } else { 1.0 } * if *dim { 0.5 } else { 1.0 };
+            let st = line(1.0, self.a(fade(ink, a)));
+            let st = if *dim { Stroke { line_dash: LineDash { segments: &[2.0, 2.0], offset: 0 }, ..st } } else { st };
+            f.stroke(&b.build(), st);
+        }
+    }
+
+    /// Notes played in: thin bars at their pitches (fitted to what is shown, an octave at
+    /// least), brighter the harder they were struck.
+    fn event_notes(&self, f: &mut Frame, s: Size, notes: &[(f64, f64, u8, u8)], ink: Color, quiet: bool) {
+        let (top, ih) = inner(s.height);
+        let (Some(lo), Some(hi)) = (notes.iter().map(|n| n.2).min(), notes.iter().map(|n| n.2).max()) else { return };
+        let (lo, hi) = (f32::from(lo), f32::from(hi));
+        let room = (hi - lo + 1.0).max(12.0);
+        let base = (lo + hi) / 2.0 - room / 2.0;
+        let row = ih / room;
+        let thick = (row * 0.6).clamp(1.0, if quiet { 1.6 } else { 2.6 });
+        let a = if quiet { 0.75 } else { 1.0 };
+        for &(x0, x1, p, v) in notes.iter().filter(|n| n.1 >= self.span.0 && n.0 <= self.span.1) {
+            let y = top + ih - (f32::from(p) - base + 0.5) * row;
+            let (xa, xb) = (self.x(x0.max(self.span.0), s.width), self.x(x1.min(self.span.1), s.width));
+            let c = fade(ink, a * (0.45 + 0.55 * f32::from(v) / 127.0));
+            f.stroke(&Path::line(Point::new(xa, y), Point::new(xb.max(xa + 1.5), y)), line(thick, self.a(c)));
+        }
     }
 
     /// The chord blocks (see [`Self::chords`]).

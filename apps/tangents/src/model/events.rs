@@ -293,6 +293,216 @@ impl Chords {
     }
 }
 
+/// The notes category's cap (entries).
+pub const NOTES_CAP: usize = 16384;
+/// How many of the newest notes a note-off looks through for its key (one held past that many
+/// others lasts on to now).
+const OFF_REACH: usize = 1024;
+
+/// A note played in: its pitch, velocity, MIDI channel (0 … 15) and port, its length in capture
+/// beats (none while the key is still down), and where the song was when it was struck (song
+/// beats within its loop; none while stopped).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub pitch: u8,
+    pub vel: u8,
+    pub ch: u8,
+    pub port: u8,
+    pub len: Option<f64>,
+    pub song: Option<f64>,
+}
+
+/// The notes category: each note-on opens a note, its note-off closes the last one open on the
+/// same key.
+#[derive(Clone, Debug)]
+pub struct Notes {
+    pub ring: Ring<Note>,
+}
+
+impl Default for Notes {
+    fn default() -> Self {
+        Notes { ring: Ring::new(NOTES_CAP) }
+    }
+}
+
+/// A note of a loop: start and length (beats from the loop's start), pitch, velocity.
+pub type LoopNote = (f64, f64, u8, u8);
+
+impl Notes {
+    /// Note `n` struck at capture beat `at` (one still held on its key ends there).
+    pub fn on(&mut self, at: f64, secs: f64, n: Note) {
+        self.off(at, n.port, n.ch, n.pitch);
+        self.ring.push(at, secs, n);
+    }
+
+    /// The key let go at capture beat `at`: the last note open on it ends. Whether one did.
+    pub fn off(&mut self, at: f64, port: u8, ch: u8, pitch: u8) -> bool {
+        let open = self.ring.items.iter_mut().rev().take(OFF_REACH).find(|s| s.v.len.is_none() && (s.v.port, s.v.ch, s.v.pitch) == (port, ch, pitch));
+        match open {
+            Some(s) => {
+                s.v.len = Some((at - s.at).max(1e-3));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The newest capture beat a note reaches (one held: where it began).
+    pub fn newest(&self) -> Option<f64> {
+        self.ring.items.iter().rev().take(64).map(|s| s.at + s.v.len.unwrap_or(0.0)).reduce(f64::max)
+    }
+
+    /// The notes struck in loop `r` (capture beats; `early` beats before its start and its
+    /// end count as in, as a take's pick does), from its start; one still held lasts to `now`.
+    pub fn in_loop(&self, r: Region, early: f64, now: f64) -> Vec<LoopNote> {
+        self.ring
+            .range(r.from - early, r.to - early)
+            .map(|s| (s.at - r.from, s.v.len.unwrap_or((now - s.at).max(1e-3)), s.v.pitch, s.v.vel))
+            .collect()
+    }
+
+    /// Where the song was at the loop's start (song beats within its loop), by the first note
+    /// in it struck while the song played.
+    pub fn song_at(&self, r: Region, early: f64) -> Option<f64> {
+        self.ring.range(r.from - early, r.to - early).find_map(|s| s.v.song.map(|g| g - (s.at - r.from)))
+    }
+}
+
+/// A curve's cap (points), the curves a category keeps, and its points in all.
+pub const CURVE_CAP: usize = 4096;
+pub const MAX_CURVES: usize = 64;
+pub const CURVES_TOTAL: usize = 32768;
+/// Thinning: a point closer than this to the last (beats) takes its place; values closer than
+/// this (travel) are one flat stretch (two points).
+pub const BEAT_EPS: f64 = 1.0 / 64.0;
+pub const VALUE_EPS: f32 = 0.002;
+
+/// A point of a curve: the value (travel 0 … 1) and where the song was (as a note's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvePoint {
+    pub v: f32,
+    pub song: Option<f64>,
+}
+
+/// What one control or controller did, by its key.
+#[derive(Clone, Debug)]
+pub struct Curve<K> {
+    pub key: K,
+    pub ring: Ring<CurvePoint>,
+}
+
+impl<K> Curve<K> {
+    /// The value at capture beat `a`: linear between points, the first before them, the last
+    /// after.
+    pub fn value_at(&self, a: f64) -> Option<f32> {
+        let i = self.ring.items.partition_point(|s| s.at <= a);
+        match (i.checked_sub(1).and_then(|j| self.ring.items.get(j)), self.ring.items.get(i)) {
+            (None, b) => b.map(|b| b.v.v),
+            (Some(p), None) => Some(p.v.v),
+            (Some(p), Some(q)) => {
+                let f = if q.at - p.at <= 1e-12 { 1.0 } else { ((a - p.at) / (q.at - p.at)) as f32 };
+                Some(p.v.v + (q.v.v - p.v.v) * f)
+            }
+        }
+    }
+
+    /// Whether it changed within capture beats `a` … `b`.
+    pub fn moved_in(&self, a: f64, b: f64) -> bool {
+        let pts: Vec<f32> = self.ring.range(a, b).map(|s| s.v.v).collect();
+        let before = self.value_at(a);
+        pts.iter().any(|v| before.is_none_or(|w| (v - w).abs() > VALUE_EPS))
+    }
+}
+
+/// A category of curves (bound controls by their targets, controllers by their source).
+#[derive(Clone, Debug)]
+pub struct Curves<K> {
+    pub curves: Vec<Curve<K>>,
+}
+
+impl<K> Default for Curves<K> {
+    fn default() -> Self {
+        Curves { curves: Vec::new() }
+    }
+}
+
+impl<K: PartialEq + Clone> Curves<K> {
+    /// Value `v` of `key` at capture beat `at`, thinned (see [`BEAT_EPS`]), within the caps.
+    pub fn push(&mut self, key: &K, at: f64, secs: f64, p: CurvePoint) {
+        let i = match self.curves.iter().position(|c| c.key == *key) {
+            Some(i) => i,
+            None => {
+                if self.curves.len() >= MAX_CURVES {
+                    // The curve that changed longest ago gives way.
+                    let newest = |c: &Curve<K>| c.ring.last().map_or(0.0, |s| s.at);
+                    let old = self.curves.iter().enumerate().min_by(|a, b| newest(a.1).total_cmp(&newest(b.1))).map(|(i, _)| i);
+                    if let Some(o) = old {
+                        self.curves.remove(o);
+                    }
+                }
+                self.curves.push(Curve { key: key.clone(), ring: Ring::new(CURVE_CAP) });
+                self.curves.len() - 1
+            }
+        };
+        let items = &mut self.curves[i].ring.items;
+        let n = items.len();
+        let last = items.back().map(|l| (l.at, l.v.v)).filter(|l| at >= l.0 - 1e-9);
+        if let Some((la, lv)) = last {
+            let close = at - la < BEAT_EPS;
+            let flat = (p.v - lv).abs() < VALUE_EPS && n >= 2 && items.get(n - 2).is_some_and(|q| (q.v.v - p.v).abs() < VALUE_EPS);
+            if let Some(l) = items.back_mut().filter(|_| close || flat) {
+                if close {
+                    l.v = p;
+                } else {
+                    (l.at, l.secs) = (at, secs);
+                }
+                return;
+            }
+        }
+        self.curves[i].ring.push(at, secs, p);
+        while self.total() > CURVES_TOTAL {
+            let oldest = self.curves.iter_mut().filter(|c| !c.ring.is_empty()).min_by(|a, b| a.ring.items[0].at.total_cmp(&b.ring.items[0].at));
+            if let Some(c) = oldest {
+                c.ring.items.pop_front();
+            }
+        }
+    }
+
+    /// Points kept in all.
+    pub fn total(&self) -> usize {
+        self.curves.iter().map(|c| c.ring.items.len()).sum()
+    }
+
+    pub fn newest(&self) -> Option<f64> {
+        self.curves.iter().filter_map(|c| c.ring.last().map(|s| s.at)).reduce(f64::max)
+    }
+
+    /// What is too old falls off (a curve left empty goes). Whether anything did.
+    pub fn expire(&mut self, now: f64) -> bool {
+        let mut gone = false;
+        for c in &mut self.curves {
+            gone |= c.ring.expire(now);
+        }
+        let n = self.curves.len();
+        self.curves.retain(|c| !c.ring.is_empty());
+        gone || n != self.curves.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.curves.clear();
+    }
+
+    /// Where the song was at capture beat `a`, by the first point in `a` … `b` with a song beat.
+    pub fn song_at(&self, a: f64, b: f64) -> Option<f64> {
+        self.curves.iter().flat_map(|c| c.ring.range(a, b)).find_map(|s| s.v.song.map(|g| g - (s.at - a)))
+    }
+
+    /// The last beat `key` changed.
+    pub fn last_at(&self, key: &K) -> Option<f64> {
+        self.curves.iter().find(|c| c.key == *key).and_then(|c| c.ring.last()).map(|s| s.at)
+    }
+}
+
 /// The events lane's settings, app-wide (in the prefs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EventPrefs {
@@ -327,13 +537,26 @@ pub struct EventMemory {
     /// Per category: kept (all on unless switched off).
     pub on: [bool; 5],
     pub chords: Chords,
+    pub notes: Notes,
+    /// Bound controls' changes, by their targets (per axis: all it moves).
+    pub controls: Curves<Vec<crate::model::matrix::Target>>,
+    /// Controller data, by source.
+    pub controllers: Curves<crate::controls::Control>,
     /// Bumped on every change (what the lane shows is made again then).
     pub serial: u64,
 }
 
 impl Default for EventMemory {
     fn default() -> Self {
-        EventMemory { clock: Clock::default(), on: [true; 5], chords: Chords::default(), serial: 0 }
+        EventMemory {
+            clock: Clock::default(),
+            on: [true; 5],
+            chords: Chords::default(),
+            notes: Notes::default(),
+            controls: Curves::default(),
+            controllers: Curves::default(),
+            serial: 0,
+        }
     }
 }
 
@@ -345,8 +568,14 @@ impl EventMemory {
     /// Category `c` on or off; off forgets what it kept.
     pub fn set_on(&mut self, c: Cat, on: bool) {
         self.on[c.index()] = on;
-        if !on && c == Cat::Chords {
-            self.chords.ring.clear();
+        if !on {
+            match c {
+                Cat::Chords => self.chords.ring.clear(),
+                Cat::Notes => self.notes.ring.clear(),
+                Cat::Controls => self.controls.clear(),
+                Cat::Controllers => self.controllers.clear(),
+                Cat::Audio => {}
+            }
         }
         self.serial += 1;
     }
@@ -354,17 +583,18 @@ impl EventMemory {
     /// Whether anything is kept.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.chords.ring.is_empty()
+        self.chords.ring.is_empty() && self.notes.ring.is_empty() && self.controls.curves.is_empty() && self.controllers.curves.is_empty()
     }
 
     /// The newest capture beat anything reaches.
     pub fn newest(&self) -> Option<f64> {
-        self.chords.ring.last().map(|s| s.at)
+        let all = [self.chords.ring.last().map(|s| s.at), self.notes.newest(), self.controls.newest(), self.controllers.newest()];
+        all.into_iter().flatten().reduce(f64::max)
     }
 
     /// What is older than the memory's reach falls off. Whether anything did.
     pub fn expire(&mut self, secs: f64) -> bool {
-        let gone = self.chords.ring.expire(secs);
+        let gone = self.chords.ring.expire(secs) | self.notes.ring.expire(secs) | self.controls.expire(secs) | self.controllers.expire(secs);
         if gone {
             self.serial += 1;
         }

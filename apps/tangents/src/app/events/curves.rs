@@ -1,0 +1,192 @@
+//! The events lane's curves: every bound control's change (`app::bind`; with auto-automate on
+//! or off) by its targets, and the devices' controller data (control change but the pedal,
+//! pitch bend, aftertouch; see `tap`) by its source. Each is a curve of travel against capture
+//! beats, thinned and capped (`model::events::Curves`).
+//!
+//! **Apply.** The menu's "controls → automation" and "controllers → automation" keep the loop's
+//! curves as auto-automate keeps a loop (`autoauto::put_loop_takes`: a curve and a row cycling
+//! the loop's length on the same targets, replacing an earlier auto-automate take there; one
+//! undo step). Controller data reaches targets through the matrix rows that read its source:
+//! data no row reads is shown (dimmer) but not applied. Its raw value goes on the row's targets
+//! (the row's own range and transformers are not applied to it). Gamepads are not kept yet.
+
+use super::super::autoauto::LoopTake;
+use super::super::{Message, Tangents};
+use super::Cat;
+use crate::controls::{Control, MidiWhat};
+use crate::model::autoauto::{self as aa, Capture, Region};
+use crate::model::events::{Curve, CurvePoint};
+use crate::model::matrix::{Cycle, Target, What};
+
+/// A press after a pause keeps the value held up to it this long before (beats).
+const HOLD: f64 = 1.0 / 32.0;
+
+/// A bound control's axes and their values before its message is handled.
+pub type Before = Vec<(Vec<Target>, f32)>;
+
+impl Tangents {
+    /// Before a message is handled: a bound control's touch, its axes' values now.
+    pub(in crate::app) fn events_control_before(&self, m: &Message) -> Option<Before> {
+        if !self.events.mem.is_on(Cat::Controls) {
+            return None;
+        }
+        let e = super::super::bind::bound_in(m).filter(|e| e.touch().is_some())?;
+        let skip = |t: &Target| matches!(t.what, What::Perf { .. } | What::Chord | What::Part);
+        let out: Before = e
+            .axes
+            .iter()
+            .filter(|a| a.first().is_some_and(|t| !skip(t)))
+            .filter_map(|a| self.target_travel(a.first()?).map(|v| (a.clone(), v)))
+            .collect();
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// After it: each axis' value kept (after a pause, the value held up to it first).
+    pub(in crate::app) fn events_control_after(&mut self, before: Option<Before>) {
+        let Some(before) = before else { return };
+        let at = self.events_beat();
+        let secs = self.events_secs();
+        let song = self.sec_playing().then(|| self.sec_beat());
+        for (links, was) in before {
+            let Some(v) = links.first().and_then(|t| self.target_travel(t)) else { continue };
+            let c = &mut self.events.mem.controls;
+            if c.last_at(&links).is_none_or(|l| l < at - 2.0 * HOLD) {
+                c.push(&links, at - HOLD, secs, CurvePoint { v: was, song: song.map(|s| s - HOLD) });
+            }
+            c.push(&links, at, secs, CurvePoint { v, song });
+        }
+        self.events.mem.serial += 1;
+        self.events_refresh();
+    }
+
+    /// A device's controller message at capture beat `at`, by its source.
+    pub(in crate::app) fn events_controller(&mut self, m: &super::tap::Raw, at: f64, secs: f64, song: Option<f64>) {
+        let Some(name) = self.audition.feed().ports().name(m.port).map(str::to_string) else { return };
+        let mut got = Vec::new();
+        crate::controls::midi_in::parse(&name, &m.bytes, &mut crate::controls::midi_in::Notes::default(), |c, v| got.push((c, v)));
+        for (c, v) in got {
+            if matches!(c, Control::Midi { what: MidiWhat::Cc { .. } | MidiWhat::PitchBend | MidiWhat::Pressure, .. }) {
+                self.events.mem.controllers.push(&c, at, secs, CurvePoint { v: v.clamp(0.0, 1.0), song });
+            }
+        }
+    }
+
+    /// The targets controller `c` reaches: those of the matrix rows reading it (none: not mapped).
+    fn controller_targets(&self, c: &Control) -> Vec<Target> {
+        let mut out: Vec<Target> = Vec::new();
+        for r in self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && r.source.control().is_some_and(|s| s.takes(c))) {
+            for l in &r.targets {
+                if !out.contains(&l.target) {
+                    out.push(l.target.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The curves in the window, from its start: (category, quiet: not applied, points), each
+    /// drawn on to `end`.
+    pub(in crate::app) fn event_curve_lines(&self, win: (f64, f64), end: f64) -> Vec<(usize, bool, Vec<(f64, f32)>)> {
+        fn line<K>(c: &Curve<K>, win: (f64, f64), end: f64) -> Option<Vec<(f64, f32)>> {
+            let last = c.ring.last()?;
+            if last.at < win.0 && c.ring.range(win.0, win.1).next().is_none() && c.value_at(win.0).is_none() {
+                return None;
+            }
+            let mut pts: Vec<(f64, f32)> = Vec::new();
+            if let Some(v) = c.value_at(win.0).filter(|_| c.ring.at_or_before(win.0).is_some()) {
+                pts.push((0.0, v));
+            }
+            pts.extend(c.ring.range(win.0, win.1).map(|s| (s.at - win.0, s.v.v)));
+            let tail = end.min(win.1) - win.0;
+            if pts.last().is_some_and(|p| p.0 < tail) {
+                pts.push((tail, last.v.v));
+            }
+            (pts.len() >= 2).then_some(pts)
+        }
+        let mut out = Vec::new();
+        if self.events.mem.is_on(Cat::Controls) {
+            out.extend(self.events.mem.controls.curves.iter().filter_map(|c| line(c, win, end)).map(|p| (Cat::Controls.index(), false, p)));
+        }
+        if self.events.mem.is_on(Cat::Controllers) {
+            for c in &self.events.mem.controllers.curves {
+                if let Some(p) = line(c, win, end) {
+                    out.push((Cat::Controllers.index(), self.controller_targets(&c.key).is_empty(), p));
+                }
+            }
+        }
+        out
+    }
+
+    /// Where the song was at the loop's start (song beats): by what was kept in it while it
+    /// played; kept stopped, its place in the bar.
+    fn events_song_at(&self, r: Region) -> f64 {
+        let m = &self.events.mem;
+        m.controls
+            .song_at(r.from, r.to)
+            .or_else(|| m.controllers.song_at(r.from, r.to))
+            .or_else(|| m.notes.song_at(r, 0.0))
+            .unwrap_or_else(|| r.from.rem_euclid(self.events_bar().0.max(1e-9)))
+    }
+
+    /// Curve `c`'s piece in loop `r` as a take on `links` (none: it did not change in it).
+    fn curve_take<K>(&self, c: &Curve<K>, r: Region, links: Vec<Target>, song: f64) -> Option<LoopTake> {
+        let first = links.first()?.clone();
+        if !c.moved_in(r.from, r.to) {
+            return None;
+        }
+        let v0 = c.value_at(r.from)?;
+        let (bar, beat) = self.events_bar();
+        let mut cap = Capture::new(1, [v0; 2], song, true, self.loop_beats(), bar, beat).stepped(0, self.target_steps(&first));
+        for s in c.ring.range(r.from, r.to) {
+            cap.push(s.at - r.from, [s.v.v; 2]);
+        }
+        if let Some(e) = c.value_at(r.to) {
+            cap.push(r.beats(), [e; 2]);
+        }
+        let lp = aa::as_loop(&cap, Region { from: 0.0, to: r.beats(), unit: r.unit });
+        Some(LoopTake { links, name: self.param_short(&first), curve: lp.curves.into_iter().next(), cycle: Cycle { beats: lp.beats, at: lp.at } })
+    }
+
+    /// The loop's takes of category `cat` (controls, or controllers that are mapped), and how
+    /// many curves changed in it but are not mapped.
+    pub(in crate::app) fn events_loop_takes(&self, r: Region, cat: Cat) -> (Vec<LoopTake>, usize) {
+        if !self.events.mem.is_on(cat) {
+            return (Vec::new(), 0);
+        }
+        let song = self.events_song_at(r);
+        match cat {
+            Cat::Controls => (self.events.mem.controls.curves.iter().filter_map(|c| self.curve_take(c, r, c.key.clone(), song)).collect(), 0),
+            Cat::Controllers => {
+                let mut unmapped = 0;
+                let mut takes = Vec::new();
+                for c in &self.events.mem.controllers.curves {
+                    let links = self.controller_targets(&c.key);
+                    if links.is_empty() {
+                        unmapped += usize::from(c.moved_in(r.from, r.to));
+                    } else if let Some(t) = self.curve_take(c, r, links, song) {
+                        takes.push(t);
+                    }
+                }
+                (takes, unmapped)
+            }
+            _ => (Vec::new(), 0),
+        }
+    }
+
+    /// The menu's curves entries: the loop's curves of `cat` kept as auto-automate keeps a loop
+    /// (one undo step).
+    pub(in crate::app) fn events_curves_apply(&mut self, cat: Cat) {
+        let Some(r) = self.events.region else { return };
+        self.events.menu = false;
+        let (takes, _) = self.events_loop_takes(r, cat);
+        if takes.is_empty() {
+            self.status = Some(("nothing in the loop to apply".into(), std::time::Instant::now()));
+            return;
+        }
+        let n = takes.len();
+        let what = format!("events · {} · {}", cat.word(), aa::beats_text(r.beats()));
+        self.put_loop_takes(&what, takes);
+        self.status = Some((format!("{n} {} → automation", if n == 1 { "curve" } else { "curves" }), std::time::Instant::now()));
+        self.events_clear();
+    }
+}

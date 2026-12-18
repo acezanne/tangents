@@ -724,27 +724,35 @@ impl Tangents {
         self.auto_take_back(history);
         let title = if names.len() > 1 { super::movement::common_prefix(&names) } else { names[0].clone() };
         let what = format!("auto-automate · {}", title.trim());
-        self.edit_matrix(&what, |m| {
-            for (k, a) in links.iter().enumerate() {
+        let takes = links.into_iter().zip(names).enumerate().map(|(k, (a, n))| LoopTake { links: a, name: n, curve: lp.curves.get(k).cloned(), cycle: Cycle { beats: lp.beats, at: lp.at } }).collect();
+        self.put_loop_takes(&what, takes);
+        self.auto_close(false);
+    }
+
+    /// Loops as auto-automate keeps them, one undo step `what` (the events lane applies its
+    /// loops this way too, see `events`): per take, an earlier auto-automate take on its targets
+    /// goes (other rows stay), and its curve goes on them, cycling.
+    pub(super) fn put_loop_takes(&mut self, what: &str, takes: Vec<LoopTake>) {
+        self.edit_matrix(what, |m| {
+            for t in takes {
                 // An earlier auto-automate take on it goes; other rows stay.
-                let old = earlier_takes(m, a);
+                let old = earlier_takes(m, &t.links);
                 m.rows.retain(|r| !old.iter().any(|(row, _)| *row == r.id));
                 m.curves.retain(|c| !old.iter().any(|(_, curve)| *curve == c.id));
-                let Some(stroke) = lp.curves.get(k).and_then(|pts| mv::stroke(&mv::thin(pts, THIN))) else { continue };
+                let Some(stroke) = t.curve.as_ref().and_then(|pts| mv::stroke(&mv::thin(pts, THIN))) else { continue };
                 let curve = m.add_curve();
                 if let Some(c) = m.curve_mut(curve) {
-                    c.name = format!("{CURVE_PREFIX}{}", names[k]);
+                    c.name = format!("{CURVE_PREFIX}{}", t.name);
                     c.strokes = vec![stroke];
                 }
                 // One row, a link on each target (several selected shapes move together).
-                if let Some(row) = m.add_row(Source::Curve { id: curve }, a.clone())
+                if let Some(row) = m.add_row(Source::Curve { id: curve }, t.links)
                     && let Some(r) = m.row_mut(row)
                 {
-                    r.cycle = Some(Cycle { beats: lp.beats, at: lp.at });
+                    r.cycle = Some(t.cycle);
                 }
             }
         });
-        self.auto_close(false);
     }
 
     /// ✕: the parameter back where it was before the first movement, the lane closed.
@@ -969,6 +977,15 @@ const GAP: f32 = 6.0;
 
 /// Auto-automate's curves are named so ("auto · cutoff").
 pub const CURVE_PREFIX: &str = "auto · ";
+
+/// A loop to keep on the matrix (see [`Tangents::put_loop_takes`]): the targets it moves, its
+/// parameter's short name, its curve (x 0…1 across a cycle, the travel), its cycle.
+pub struct LoopTake {
+    pub links: Vec<Target>,
+    pub name: String,
+    pub curve: Option<Vec<(f64, f32)>>,
+    pub cycle: Cycle,
+}
 
 /// The auto-automate takes on exactly `targets` (rows with a cycle from a curve auto-automate
 /// named): (row, curve).

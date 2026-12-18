@@ -1900,6 +1900,7 @@ impl Tangents {
         chord_state.panel.hover_play = projects.store.as_ref().is_some_and(|s| s.prefs().chords_hover_play);
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
         let event_prefs = projects.store.as_ref().and_then(|s| s.prefs().events).unwrap_or_default();
+        let events_state = events::EventsState::with(event_prefs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
@@ -1920,8 +1921,11 @@ impl Tangents {
         // The piano room's piano hears them too while it is there (see `piano_room::sound`).
         let room_link = std::sync::Arc::new(piano_room::sound::RoomLink::default());
         let room_tap = std::sync::Arc::clone(&room_link);
+        // The events lane keeps what the devices play (see `events::tap`).
+        let events_tap = std::sync::Arc::clone(&events_state.log);
         audition.feed().set_tap(Some(std::sync::Arc::new(move |port: u8, bytes: &[u8]| {
             held.hear(port, bytes);
+            events_tap.hear(port, bytes);
             controls_tap(port, bytes);
             room_tap.hear(port, bytes);
             waker.ping();
@@ -2054,7 +2058,7 @@ impl Tangents {
             auto: autoauto::AutoState::default(),
             bind: bind::BindState::default(),
             sections: sections::SectionState::default(),
-            events: events::EventsState::with(event_prefs),
+            events: events_state,
             mx: matrix_window::MatrixUi::new(matrix_place),
             add_hover: add_hover::AddHover::default(),
             variance,
@@ -2119,6 +2123,8 @@ impl Tangents {
         // A row's control: its row noted, and auto-automate's capture (see `autoauto`).
         let message = self.auto_unwrap(message);
         let touch = self.auto_before(&message);
+        // The events lane keeps every bound control's change (see `events::curves`).
+        let ev_before = self.events_control_before(&message);
         let control = movement::is_control(&message).then(|| message.clone());
         // What may draw a shape (autorepeat waits for it, see `autorepeat`).
         let drawing = matches!(message, Message::Canvas(_) | Message::Enter | Message::Chords(_));
@@ -2139,6 +2145,7 @@ impl Tangents {
             self.movement_after(m);
         }
         self.auto_after(touch);
+        self.events_control_after(ev_before);
         self.sync();
         self.autorepeat_follow(drawing);
         self.timing_follow();

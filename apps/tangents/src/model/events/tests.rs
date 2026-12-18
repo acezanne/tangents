@@ -113,3 +113,57 @@ fn switching_a_category_off_forgets_it_and_the_memory_expires() {
     m.set_on(Cat::Chords, false);
     assert!(m.is_empty() && !m.is_on(Cat::Chords));
 }
+
+#[test]
+fn notes_close_on_their_key_hold_their_cap_and_a_loop_takes_those_struck_in_it() {
+    let n = |pitch: u8, port: u8| Note { pitch, vel: 100, ch: 0, port, len: None, song: Some(8.0) };
+    let mut m = Notes::default();
+    m.on(0.0, 0.0, n(60, 1));
+    m.on(1.0, 0.0, n(60, 2));
+    assert!(m.off(2.0, 1, 0, 60), "port 1's");
+    assert!(!m.off(2.0, 1, 0, 61));
+    let lens: Vec<Option<f64>> = m.ring.iter().map(|s| s.v.len).collect();
+    assert_eq!(lens, vec![Some(2.0), None]);
+    // A key struck again while held: the first ends there.
+    m.on(3.0, 0.0, n(60, 2));
+    assert_eq!(m.ring.iter().nth(1).and_then(|s| s.v.len), Some(2.0));
+    let r = Region { from: 1.0, to: 3.0, unit: 1.0 };
+    let got = m.in_loop(r, 0.25, 5.0);
+    assert_eq!(got, vec![(0.0, 2.0, 60, 100)], "struck at 1 (the one at 0 is before, at 3 after)");
+    assert_eq!(m.song_at(r, 0.25), Some(8.0));
+    for i in 0..NOTES_CAP + 5 {
+        m.on(10.0 + i as f64, 0.0, n((i % 100) as u8, 3));
+    }
+    assert_eq!(m.ring.len(), NOTES_CAP, "the cap holds");
+}
+
+#[test]
+fn curves_are_thinned_and_their_caps_hold() {
+    let p = |v: f32| CurvePoint { v, song: None };
+    let mut c: Curves<u32> = Curves::default();
+    // Closer than the epsilon: the last takes its place.
+    c.push(&1, 0.0, 0.0, p(0.1));
+    c.push(&1, BEAT_EPS / 2.0, 0.0, p(0.2));
+    assert_eq!(c.total(), 1);
+    // A flat stretch is two points.
+    for i in 1..100 {
+        c.push(&1, f64::from(i), 0.0, p(0.5));
+    }
+    assert_eq!(c.total(), 3, "{:?}", c.curves[0].ring.iter().map(|s| (s.at, s.v.v)).collect::<Vec<_>>());
+    assert_eq!(c.curves[0].value_at(50.0), Some(0.5));
+    for i in 0..(CURVE_CAP + 10) {
+        c.push(&2, i as f64, 0.0, p((i % 2) as f32));
+    }
+    assert_eq!(c.curves[1].ring.len(), CURVE_CAP, "a curve's cap");
+    for k in 3..(MAX_CURVES as u32 + 10) {
+        c.push(&k, 1e6, 0.0, p(0.0));
+    }
+    assert_eq!(c.curves.len(), MAX_CURVES, "the curves' cap");
+    for k in 0..10u32 {
+        for i in 0..CURVE_CAP {
+            c.push(&(1000 + k), 2e6 + i as f64, 0.0, p((i % 2) as f32));
+        }
+    }
+    assert!(c.total() <= CURVES_TOTAL, "the total cap: {}", c.total());
+    assert!(c.expire(MEMORY_SECS + 1.0) && c.curves.is_empty(), "all too old");
+}
