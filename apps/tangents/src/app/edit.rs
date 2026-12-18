@@ -696,7 +696,7 @@ impl Tangents {
 
     // ---- projects ---------------------------------------------------------------------------
 
-    fn leave_current(&mut self) -> bool {
+    pub(super) fn leave_current(&mut self) -> bool {
         self.finish_typing();
         let r = self.projects.save(&mut self.studio);
         let ok = r.is_ok();
@@ -718,14 +718,20 @@ impl Tangents {
         // sound's.
         self.preview_stop();
         self.chime_stop();
-        self.player.stop();
-        // The project left leaves no effect tails ringing into the next one.
-        self.player.silence();
-        self.player.close_editors();
+        // (A project the piano room handed over already plays: its player is left as it is.)
+        let handed = self.room.handing;
+        if !handed {
+            self.player.stop();
+            // The project left leaves no effect tails ringing into the next one.
+            self.player.silence();
+            self.player.close_editors();
+        }
         // Nor anything its instances held: the next project's tracks may have the same ids and
         // plugins (a new project's drum track always does), and an instance kept would go on
         // with what it was last sent that the next one does not store (the kit before).
-        self.player.anew();
+        if !handed {
+            self.player.anew();
+        }
         // Another document: its chains are not this one's in another order.
         self.fx_seen = None;
         self.pending_states.clear();
@@ -812,7 +818,9 @@ impl Tangents {
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
         self.stretch_tick();
-        self.player.locate(0);
+        if !handed {
+            self.player.locate(0);
+        }
         // Centre the roll on the new notes, the canvas on its shapes.
         let size = self.view.roll_size;
         self.roll_input(crate::ui::piano_roll::RollInput::Resized(size));
@@ -832,12 +840,19 @@ impl Tangents {
             Ok(s) => s,
             Err(e) => return self.report(Err(e)),
         };
+        self.install_new(studio, |_| {});
+    }
+
+    /// `studio` (a new project's) opened as "new project" opens one, its tangents file made as
+    /// that makes it and then given `meta` (the open project was left before).
+    pub(super) fn install_new(&mut self, studio: Studio, meta: impl FnOnce(&mut ProjectFile)) {
         let store = self.projects.store.take();
-        let mut meta = ProjectFile::new(project::new_id(), project::now());
+        let mut m = ProjectFile::new(project::new_id(), project::now());
         // Its shuffle (see `Studio::new_project`), kept in the tangents file.
-        meta.swing = f64::from(studio.swing());
+        m.swing = f64::from(studio.swing());
+        meta(&mut m);
         let rev = studio.engine.revision;
-        let mut fresh = Projects::new(store, meta, rev);
+        let mut fresh = Projects::new(store, m, rev);
         fresh.fresh = true;
         self.install(studio, fresh);
     }

@@ -1444,6 +1444,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 Some("main") => slide::Toward::Main,
                 Some("room") => slide::Toward::Room,
                 Some("room-back") => slide::Toward::RoomBack,
+                Some("room-main") => slide::Toward::RoomMain,
                 _ => return false,
             };
             let Some(share) = it.next().and_then(|x| x.parse::<f32>().ok()) else { return false };

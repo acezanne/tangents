@@ -44,13 +44,16 @@ pub struct Bar {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloatRoll {
     pub bars: Vec<Bar>,
+    /// The sustain pedal as it moved (seconds on the timeline, 0 … 127), for a project made from
+    /// these bars (see `made`).
+    pub pedal: Vec<(f64, u8)>,
     pub lo: f32,
     pub hi: f32,
 }
 
 impl Default for FloatRoll {
     fn default() -> Self {
-        FloatRoll { bars: Vec::new(), lo: 54.0, hi: 66.0 }
+        FloatRoll { bars: Vec::new(), pedal: Vec::new(), lo: 54.0, hi: 66.0 }
     }
 }
 

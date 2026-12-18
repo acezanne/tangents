@@ -39,6 +39,8 @@
 mod beats;
 mod capture;
 mod found;
+pub mod made;
+mod handover;
 pub mod code_play;
 pub mod doc;
 mod metronome;
@@ -55,6 +57,10 @@ mod sound_tests;
 mod tests;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod made_tests;
+#[cfg(test)]
+mod handover_tests;
 
 use super::{Message, Tangents};
 use crate::model::project::{PianoRoomPrefs, Prefs, RoomColors};
@@ -190,6 +196,8 @@ pub enum RoomMsg {
     Found(found::FoundMsg),
     /// Look & feel › roll: the bottom roll's notes in the note colours (true: pressed).
     RollColours(bool),
+    /// "make project" by the roll: a project from the bars chosen (see `made`).
+    Make,
 }
 
 /// The panel's three sections and their subsections, each folded to its heading and one line
@@ -553,6 +561,12 @@ pub struct RoomState {
     pub resume: Option<sync::Resume>,
     /// The bottom roll's notes in the note colours (the holographic pane's; kept).
     pub roll_colours: bool,
+    /// The room leaves for the editor (a project made from its bars), not the welcome screen.
+    pub to_main: bool,
+    /// A project being made from the bars chosen (see `made`).
+    pub making: Option<handover::Making>,
+    /// The project's player is left playing while the editor opens the project (see `handover`).
+    pub handing: bool,
 }
 
 impl RoomState {
@@ -660,6 +674,9 @@ impl RoomState {
             resume: None,
             found: found::Found::new(saved.is_some_and(|s| s.found_bars_off)),
             roll_colours: saved.is_some_and(|s| s.roll_colours),
+            to_main: false,
+            making: None,
+            handing: false,
         }
     }
 
@@ -972,6 +989,7 @@ impl Tangents {
                 self.room_save_prefs();
             }
             RoomMsg::RollColours(false) => {}
+            RoomMsg::Make => self.room_make(),
             RoomMsg::Floor(i) => self.room_floor(i),
             RoomMsg::Root(r) => {
                 self.view.popup = None;
@@ -1216,6 +1234,7 @@ impl Tangents {
         self.room_found_tick();
         self.room_glide(now);
         self.room_click_sync();
+        self.room_making_tick();
         let r = &mut self.room;
         let t = r.clock(now);
         let dt = r.stepped.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32()).min(0.25);
@@ -1420,6 +1439,8 @@ impl Tangents {
                 // The corner's settings panel, open over the room, closes first.
                 if self.view.popup.is_some() {
                     self.view.popup = None;
+                } else if self.room.making.is_some() {
+                    self.room_making_cancel();
                 } else if self.room.file.is_some() {
                     self.room_stop_file();
                 } else if self.room.code.play.is_some() {
@@ -1428,7 +1449,10 @@ impl Tangents {
                     self.room_leave();
                 }
             }
-            keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Space), repeat: false, .. } => self.room_transport(),
+            // (While a project is made, the loop plays on.)
+            keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Space), repeat: false, .. } if self.room.making.is_none() => {
+                self.room_transport();
+            }
             keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, repeat, .. }
                 if !(modifiers.command() || modifiers.control() || modifiers.alt()) =>
             {
@@ -1792,7 +1816,9 @@ impl Tangents {
     /// `piano-room:fx:<plugin id>` (an effect added to the room's channel),
     /// `piano-room:metronome` (on, its pendulum out, bars 2–3 chosen to loop),
     /// `piano-room:captures` (two made-up captures listed, input › captures open),
-    /// `piano-room:found`, `piano-room:found-loop` (free playing, its bars found; two chosen).
+    /// `piano-room:found`, `piano-room:found-loop` (free playing, its bars found; two chosen),
+    /// `piano-room:make` (a tune on the metronome's bars, two chosen: "make project"),
+    /// `piano-room:making` (the project on its way), `piano-room:made` (it took over: the editor).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -1881,6 +1907,7 @@ impl Tangents {
                 (self.room.band, self.room.band_file) = (Some((a, b)), self.room.shows_file());
                 return true;
             }
+            "piano-room:make" | "piano-room:making" | "piano-room:made" => return self.look_room_make(what),
             "piano-room:captures" => {
                 let made = |name: &str, secs: f64, notes: usize| capture::Entry { path: std::path::PathBuf::from(format!("/look/{name}.jsonl")), name: format!("{name} · {} · {notes} notes", panel::clock(secs)), secs, notes };
                 self.room.capture.list = vec![made("2026-12-18 21-04-12", 412.0, 1873), made("2026-12-17 09-30-55", 95.0, 214)];

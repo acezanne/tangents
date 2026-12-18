@@ -294,6 +294,11 @@ struct Flags {
     /// A span played round and round (its start and end, seconds; NaN: none).
     loop_from: AtomicU64,
     loop_to: AtomicU64,
+    /// The loop's ends gone round so far, and the one at which it stops (`u64::MAX`: none).
+    wraps: AtomicU64,
+    last_wrap: AtomicU64,
+    /// Where it had played to and when (`soundcraft_playback::clock::now_ns`), at its last step.
+    seen: std::sync::Mutex<(f64, u64)>,
 }
 
 /// A file playing on its thread.
@@ -309,6 +314,7 @@ impl FilePlay {
         flags.speed.store(1.0f64.to_bits(), Ordering::Relaxed);
         flags.loop_from.store(f64::NAN.to_bits(), Ordering::Relaxed);
         flags.loop_to.store(f64::NAN.to_bits(), Ordering::Relaxed);
+        flags.last_wrap.store(u64::MAX, Ordering::Relaxed);
         let f = Arc::clone(&flags);
         let thread = std::thread::Builder::new().name("tangents piano room file".into()).spawn(move || run(&schedule, &out, &f)).ok();
         FilePlay { flags, thread }
@@ -347,6 +353,29 @@ impl FilePlay {
     /// Where it has played to (seconds on its own clock).
     pub fn position(&self) -> f64 {
         f64::from_bits(self.flags.played.load(Ordering::Relaxed))
+    }
+
+    /// Its speed (a share: 1 as timed).
+    pub fn speed(&self) -> f64 {
+        f64::from_bits(self.flags.speed.load(Ordering::Relaxed))
+    }
+
+    /// The loop's ends gone round so far.
+    pub fn wraps(&self) -> u64 {
+        self.flags.wraps.load(Ordering::Relaxed)
+    }
+
+    /// The loop's end number `wrap` (counted as [`Self::wraps`] counts) is its last: there what
+    /// is due before it is sent, every note is let go and it stops, played to its end (None:
+    /// round and round).
+    pub fn end_at_wrap(&self, wrap: Option<u64>) {
+        self.flags.last_wrap.store(wrap.unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
+    /// Where it had played to (seconds on its own clock) and when (on
+    /// `soundcraft_playback::clock::now_ns`), at its last step.
+    pub fn seen(&self) -> (f64, u64) {
+        self.flags.seen.lock().map_or((self.position(), soundcraft_playback::clock::now_ns()), |s| *s)
     }
 
     /// Played to its end.
@@ -405,11 +434,20 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
                     i += 1;
                 }
                 out.quiet(&mut sounding);
+                // Its last time round: nothing of the next is sent.
+                if flags.wraps.fetch_add(1, Ordering::Relaxed) + 1 >= flags.last_wrap.load(Ordering::Relaxed) {
+                    flags.played.store(b.to_bits(), Ordering::Relaxed);
+                    flags.done.store(true, Ordering::Relaxed);
+                    return;
+                }
                 played = a + (played - b) % (b - a);
                 i = s.events.partition_point(|e| e.at < a);
             }
         }
         flags.played.store(played.to_bits(), Ordering::Relaxed);
+        if let Ok(mut seen) = flags.seen.lock() {
+            *seen = (played, soundcraft_playback::clock::now_ns().saturating_sub(u64::try_from(now.elapsed().as_nanos()).unwrap_or(0)));
+        }
         last = now;
         // (Paused, nothing is sent: a place sought on an onset sounds it once played on.)
         while let Some(e) = s.events.get(i).filter(|e| !paused && e.at <= played) {

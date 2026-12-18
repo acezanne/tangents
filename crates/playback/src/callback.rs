@@ -219,6 +219,10 @@ pub(crate) struct AudioState {
     /// many in a row were quiet (see [`AudioState::tail_block`]).
     pub(crate) tail: usize,
     quiet: usize,
+    /// tangents fork: frames of silence before a play asked for at an output time starts
+    /// (`Cmd::PlayAt`), and frames until a stop asked for at one (`Cmd::StopAt`).
+    wait: i64,
+    stop_in: Option<i64>,
     /// Deleted tracks still to drop from the shared snapshot (it was locked when they went).
     forget_shared: Vec<TrackId>,
     /// tangents fork: the next session is another document: the instances go when it arrives
@@ -297,7 +301,16 @@ impl AudioState {
             anew: false,
             tail: 0,
             quiet: 0,
+            wait: 0,
+            stop_in: None,
         }
+    }
+
+    /// tangents fork: device frames from the first frame of this callback's buffer (its pair is
+    /// noted before the callback fills it, see `stream`) to `at_ns`, at the session's rate.
+    fn frames_until(&self, at_ns: u64) -> i64 {
+        let Some((_, ns)) = self.shared.heard.get() else { return 0 };
+        ((at_ns as f64 - ns as f64) * self.session.sample_rate.as_f64() / 1e9).round() as i64
     }
 
     fn drain(&mut self) {
@@ -413,55 +426,32 @@ impl AudioState {
                     }
                 }
                 Cmd::OldSessions(tx) => self.old_sessions = Some(tx),
-                Cmd::Play { from, end, looped } => {
-                    // A cued session capture begins with playback (tangents fork).
-                    if let Some(tap) = &self.session_tap {
-                        tap.cue(false);
+                Cmd::PlayAt { from, end, looped, at_ns } => {
+                    self.start(from, end, looped);
+                    // Silent until `at_ns`; past it already, as far on as it would be by now.
+                    let frames = self.frames_until(at_ns);
+                    self.wait = frames.max(0);
+                    if frames < 0 {
+                        let mut pos = from - frames;
+                        if let Some(l) = self.looped.filter(|l| l.end > l.start && pos >= l.end) {
+                            pos = l.start + (pos - l.start).rem_euclid(l.end - l.start);
+                        }
+                        (self.pos, self.free_pos) = (pos, pos);
                     }
-                    self.pos = from;
-                    self.free_pos = from;
-                    self.shared.heard.landed();
-                    self.mix.free_shift = 0;
-                    self.end = end;
-                    self.looped = looped.filter(|r| super::loops(*r));
-                    self.midi_wraps = 0;
-                    self.midi_stopped = None;
-                    self.playing = true;
-                    self.pending_len = 0;
-                    self.read = 0.0;
-                    // Tails still ringing from the last stop run on into the start, uncut
-                    // (tangents fork).
-                    self.tail = 0;
-                    self.mix.reset_dry();
                 }
+                Cmd::StopAt(at_ns) => {
+                    // What is left of the last block plays first in this buffer.
+                    let unread = (self.pending_len as f64 - self.read).round() as i64;
+                    self.stop_in = self.playing.then(|| (self.wait + self.frames_until(at_ns) - unread).max(0));
+                }
+                Cmd::Play { from, end, looped } => self.start(from, end, looped),
                 Cmd::Loop(looped) => {
                     // Only a looping transport takes new bounds (a pass to an end stays one).
                     if self.looped.is_some() {
                         self.looped = looped.filter(|r| super::loops(*r));
                     }
                 }
-                Cmd::Stop => {
-                    self.midi_stopped = (self.playing && self.recording).then(|| self.midi.as_ref().map_or(i64::MAX, |f| f.clock()));
-                    // The effects' tails ring out (tangents fork): blocks go on being rendered
-                    // until they are quiet, even with nothing monitored.
-                    // A stop while stopped ends them, as a locate does.
-                    let tails = self.playing;
-                    self.tail = if tails { self.tail_blocks(TAIL_MOST_S) } else { 0 };
-                    self.quiet = 0;
-                    self.playing = false;
-                    self.end = None;
-                    self.looped = None;
-                    if tails {
-                        self.mix.reset_dry();
-                    } else {
-                        self.mix.reset();
-                    }
-                    // The meters read the stop at once (what the tail renders comes after).
-                    self.unsent.silence();
-                    if let Ok(mut m) = self.shared.meters.try_lock() {
-                        m.silence();
-                    }
-                }
+                Cmd::Stop => self.stop_now(),
                 Cmd::Silence => {
                     self.tail = 0;
                     self.mix.reset();
@@ -489,6 +479,56 @@ impl AudioState {
         }
         self.send_garbage();
         self.shared.playing.store(self.playing, Ordering::Relaxed);
+    }
+
+    /// Playback stops (`Cmd::Stop`, or a stop asked for at an output time reached).
+    fn stop_now(&mut self) {
+        self.midi_stopped = (self.playing && self.recording).then(|| self.midi.as_ref().map_or(i64::MAX, |f| f.clock()));
+        // The effects' tails ring out (tangents fork): blocks go on being rendered
+        // until they are quiet, even with nothing monitored.
+        // A stop while stopped ends them, as a locate does.
+        let tails = self.playing;
+        (self.wait, self.stop_in) = (0, None);
+        self.shared.playing.store(false, Ordering::Relaxed);
+        self.tail = if tails { self.tail_blocks(TAIL_MOST_S) } else { 0 };
+        self.quiet = 0;
+        self.playing = false;
+        self.end = None;
+        self.looped = None;
+        if tails {
+            self.mix.reset_dry();
+        } else {
+            self.mix.reset();
+        }
+        // The meters read the stop at once (what the tail renders comes after).
+        self.unsent.silence();
+        if let Ok(mut m) = self.shared.meters.try_lock() {
+            m.silence();
+        }
+    }
+
+    /// Playback starts at `from` (`Cmd::Play`).
+    fn start(&mut self, from: Samples, end: Option<Samples>, looped: Option<Range>) {
+        // A cued session capture begins with playback (tangents fork).
+        if let Some(tap) = &self.session_tap {
+            tap.cue(false);
+        }
+        self.pos = from;
+        self.free_pos = from;
+        self.shared.heard.landed();
+        self.mix.free_shift = 0;
+        self.end = end;
+        self.looped = looped.filter(|r| super::loops(*r));
+        self.midi_wraps = 0;
+        self.midi_stopped = None;
+        self.playing = true;
+        self.pending_len = 0;
+        self.read = 0.0;
+        // Tails still ringing from the last stop run on into the start, uncut
+        // (tangents fork).
+        self.tail = 0;
+        self.mix.reset_dry();
+        (self.wait, self.stop_in) = (0, None);
     }
 
     /// tangents fork: the tempo (or the rate) changes to `new`'s. Everything the transport
@@ -824,6 +864,24 @@ impl AudioState {
     /// Render the next block at the session rate into `pending`.
     fn render_next(&mut self, quantum: usize) {
         let mut n = quantum.clamp(1, BLOCK);
+        // tangents fork: a play asked for at an output time is silent until then.
+        if self.playing && self.wait > 0 {
+            let n = n.min(usize::try_from(self.wait).unwrap_or(BLOCK));
+            for c in &mut self.pending {
+                c[..n].iter_mut().for_each(|x| *x = 0.0);
+            }
+            self.pending_len = n;
+            self.wait -= n as i64;
+            return;
+        }
+        // tangents fork: a stop asked for at an output time, reached.
+        if self.playing && self.stop_in.is_some_and(|s| s <= 0) {
+            self.stop_in = None;
+            self.stop_now();
+        }
+        if self.playing && let Some(s) = self.stop_in {
+            n = n.min(usize::try_from(s).unwrap_or(BLOCK).max(1));
+        }
         if let Some(l) = self.looped
             && self.pos >= l.end
         {
@@ -897,6 +955,9 @@ impl AudioState {
         self.pending_len = n;
         self.publish_meters();
         if self.playing {
+            if let Some(s) = &mut self.stop_in {
+                *s -= n as i64;
+            }
             self.pos += n as i64;
             self.free_pos += n as i64;
             self.shared.free_position.store(self.free_pos, Ordering::Relaxed);
@@ -937,7 +998,8 @@ impl AudioState {
         }
         let lag = if self.step(self.speed()) != 1.0 { LAG } else { 0.0 };
         let unread = self.pending_len as f64 - self.read + lag;
-        self.free_pos - unread.round() as Samples
+        // (A play asked for at an output time is that much further off: tangents fork.)
+        self.free_pos - unread.round() as Samples - self.wait
     }
 
     /// Fill an interleaved device buffer: the mix, then (tangents fork) a capture file being

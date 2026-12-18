@@ -180,6 +180,15 @@ enum Cmd {
         looped: Option<Range>,
     },
     Stop,
+    /// tangents fork: [`Cmd::Play`] heard from the output time `at_ns` on ([`clock::now_ns`]).
+    PlayAt {
+        from: Samples,
+        end: Option<Samples>,
+        looped: Option<Range>,
+        at_ns: u64,
+    },
+    /// tangents fork: [`Cmd::Stop`] at the output time `at_ns`.
+    StopAt(u64),
     Locate(Samples),
     /// tangents fork: the same music now `by` samples earlier on the timeline (see
     /// [`Player::shift`]).
@@ -742,6 +751,25 @@ impl Player {
         let _ = self.tx.send(Cmd::Play { from, end, looped });
     }
 
+    /// tangents fork: [`Player::play`], heard from the output time `at_ns` on ([`clock::now_ns`],
+    /// as [`Player::heard`] reports it): silent until then, `from` the first frame heard at
+    /// it, to the frame (at the session's rate). Asked for too late, it starts as far on as it
+    /// would be by now (on its beat). A device callback's frames are placed by the time the
+    /// device reports for its buffer; a driven player's by [`Driver::render_at`]'s.
+    pub fn play_at(&self, from: Samples, end: Option<Samples>, looped: Option<Range>, at_ns: u64) {
+        self.shared.position.store(from, Ordering::Relaxed);
+        self.shared.heard.hold();
+        self.shared.free_position.store(from, Ordering::Relaxed);
+        self.shared.playing.store(true, Ordering::Relaxed);
+        let _ = self.tx.send(Cmd::PlayAt { from, end, looped, at_ns });
+    }
+
+    /// tangents fork: [`Player::stop`] at the output time `at_ns` (to the frame; the effects'
+    /// tails ring out after it). Nothing while stopped.
+    pub fn stop_at(&self, at_ns: u64) {
+        let _ = self.tx.send(Cmd::StopAt(at_ns));
+    }
+
     /// tangents fork: while looping, loop `looped` from now on (where the playhead is: past the
     /// new end it wraps at once). Playback to an end, or none, is left alone.
     pub fn set_loop(&self, looped: Option<Range>) {
@@ -1067,3 +1095,5 @@ impl Player {
 mod tests;
 #[cfg(test)]
 mod heard_tests;
+#[cfg(test)]
+mod at_tests;

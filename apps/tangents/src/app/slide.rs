@@ -37,6 +37,9 @@ pub enum Toward {
     Room,
     /// The piano room off to the left, the welcome screen back in from the right.
     RoomBack,
+    /// The piano room off to the left, the main screen in from the right (a project made from
+    /// the room's bars, see `piano_room::made`).
+    RoomMain,
 }
 
 /// A slide under way.
@@ -77,6 +80,7 @@ impl Slide {
             Toward::Main => ((1.0 - e) * w, -e * w),
             // The room's slides leave the main screen where it is (off).
             Toward::Room | Toward::RoomBack => (w, self.room_offsets(now, w).0),
+            Toward::RoomMain => ((1.0 - e) * w, -w),
         }
     }
 
@@ -89,6 +93,7 @@ impl Slide {
             Toward::Room => (e * w, (e - 1.0) * w),
             // The room from 0 to -w, welcome from +w to 0.
             Toward::RoomBack => ((1.0 - e) * w, -e * w),
+            Toward::RoomMain => (-w, -e * w),
             Toward::Welcome | Toward::Main => (self.offsets(now, w).1, -w),
         }
     }
@@ -99,7 +104,11 @@ impl Tangents {
     pub(super) fn slide_follow(&mut self, was_welcome: bool, was_room: bool) {
         let now_room = self.room.open;
         if was_room != now_room {
-            let toward = if now_room { Toward::Room } else { Toward::RoomBack };
+            let toward = match (now_room, std::mem::take(&mut self.room.to_main)) {
+                (true, _) => Toward::Room,
+                (false, false) => Toward::RoomBack,
+                (false, true) => Toward::RoomMain,
+            };
             self.slide = Some(Slide { toward, start: Instant::now(), frozen: None });
             return;
         }
@@ -156,6 +165,10 @@ impl Tangents {
             Some(s) if matches!(s.toward, Toward::Room | Toward::RoomBack) => {
                 let (wx, rx) = s.room_offsets(self.slide_now(), w);
                 (None, Some(wx), Some(rx))
+            }
+            Some(s) if s.toward == Toward::RoomMain => {
+                let now = self.slide_now();
+                (Some(s.offsets(now, w).0), None, Some(s.room_offsets(now, w).1))
             }
             Some(s) => {
                 let (m, wx) = s.offsets(self.slide_now(), w);

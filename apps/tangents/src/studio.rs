@@ -303,6 +303,12 @@ impl Studio {
     /// takes it from [`Studio::swing`]). The defaults are the project's first state, not steps to
     /// undo.
     pub fn new_project() -> Res<Studio> {
+        Studio::new_project_with(|_, _| Ok(()))
+    }
+
+    /// [`Studio::new_project`] with `more` done to it (in a gesture of its own) before its
+    /// history starts: a project made from something (the piano room's bars) is new all the same.
+    pub fn new_project_with(more: impl FnOnce(&mut Studio, &str) -> Res<()>) -> Res<Studio> {
         let mut s = Studio::new()?;
         s.action("new mix", |s, k| {
             use crate::model::mix::Channel;
@@ -325,6 +331,7 @@ impl Studio {
             }
             Ok(())
         })?;
+        s.action("made", more)?;
         let mut s = Studio::from_engine(Engine::new(s.engine.session().clone()))?.monitored();
         s.set_swing(NEW_SHUFFLE);
         s.basics_on_new = true;

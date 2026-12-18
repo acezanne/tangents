@@ -381,11 +381,18 @@ impl Tangents {
         let play = crate::ui::menu::icon_button(glyph, 18.0, can.then_some(Message::Room(RoomMsg::RollPlay)), playing);
         let what = if r.shows_file() { "the file" } else { "what was played" };
         let rec = self.room_capture_dot();
+        // "make project": there (pressable) while bars are chosen to loop.
+        let (words, tip_words) = self.room_make_words();
+        let make = button(text(words).type_size(theme::CAPTION))
+            .padding([2, 8])
+            .style(theme::pill)
+            .on_press_maybe((r.loop_span().is_some() && r.making.is_none()).then_some(Message::Room(RoomMsg::Make)));
         row![
             tip(zoom.into(), "zoom across  ⌘ + wheel".into()),
             tip(fit.into(), "fit everything around the playhead".into()),
             tip(play, format!("play or pause {what} from the playhead (space)")),
             rec,
+            tip(make.into(), tip_words.into()),
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center)

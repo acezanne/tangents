@@ -30,7 +30,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// The room's document's id (its tangents file names it).
-const ID: &str = "piano-room";
+pub(super) const ID: &str = "piano-room";
 /// Quiet time after the last change before the room's document is written.
 const SAVE_AFTER: Duration = Duration::from_millis(1500);
 /// The inspector width the room's panel lays the inspector's controls out for (its content is

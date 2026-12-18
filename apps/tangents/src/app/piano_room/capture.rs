@@ -68,8 +68,17 @@ pub enum Line {
         #[serde(flatten)]
         fix: super::beats::Corrections,
     },
-    /// A project started from bars chosen here: their span (seconds), how many, its tempo.
-    Made { t: f64, from: f64, to: f64, bars: u32, bpm: f64 },
+    /// A project started from bars chosen here: their span (seconds), how many, its tempo, its
+    /// name.
+    Made {
+        t: f64,
+        from: f64,
+        to: f64,
+        bars: u32,
+        bpm: f64,
+        #[serde(default)]
+        name: String,
+    },
 }
 
 /// The source's name in a capture.
@@ -140,6 +149,8 @@ pub struct Entry {
 #[derive(Debug, Default)]
 pub struct Read {
     pub bars: Vec<Bar>,
+    /// The sustain pedal's moves (time, value), the files' spans' too.
+    pub pedal: Vec<(f64, u8)>,
     pub gaps: Vec<Gap>,
     pub end: f64,
     pub notes: usize,
@@ -175,6 +186,7 @@ pub fn read(lines: &[Line]) -> Read {
                 }
                 out.end = out.end.max(*t);
             }
+            Line::Pedal { t, v, .. } => out.pedal.push((*t, *v)),
             Line::File { id, path, hash: h, size, .. } => {
                 let path = PathBuf::from(path);
                 let s = std::fs::read(&path)
@@ -191,6 +203,12 @@ pub fn read(lines: &[Line]) -> Read {
                 match s {
                     Ok(s) => {
                         let s = s.timed(*fixed);
+                        for e in s.events.iter().filter(|e| e.kind == 0xB0 && e.d1 == sound::SUSTAIN) {
+                            let inside = if to >= from { e.at >= *from && e.at < *to } else { e.at <= *from && e.at > *to };
+                            if inside {
+                                out.pedal.push((t + (e.at - from).abs() / speed, e.d2));
+                            }
+                        }
                         for (p, a, b, v) in notes_of(&s) {
                             let inside = if to >= from { a >= *from && a < *to } else { a <= *from && a > *to };
                             if inside {
@@ -214,6 +232,7 @@ pub fn read(lines: &[Line]) -> Read {
         b.end = Some(end.max(b.start + FloatRoll::MIN_LEN));
     }
     out.bars.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out.pedal.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
 }
 
@@ -359,9 +378,10 @@ impl Tangents {
             }
             let target = if self.room.loaded.is_some() { self.room.live.as_mut() } else { Some(&mut self.room.roll) };
             if let Some(roll) = target {
-                match e.kind {
-                    0x90 => roll.strike(e.d1, e.d2, t),
-                    0x80 => roll.off(e.d1, t),
+                match (e.kind, e.d1) {
+                    (0x90, _) => roll.strike(e.d1, e.d2, t),
+                    (0x80, _) => roll.off(e.d1, t),
+                    (0xB0, sound::SUSTAIN) => roll.pedal.push((t, e.d2)),
                     _ => {}
                 }
             }
@@ -495,7 +515,7 @@ impl Tangents {
         self.room_stop_replay();
         self.room_scrub_quiet();
         let r = &mut self.room;
-        let roll = FloatRoll { bars: read.bars, lo: r.roll.lo, hi: r.roll.hi };
+        let roll = FloatRoll { bars: read.bars, pedal: read.pedal, lo: r.roll.lo, hi: r.roll.hi };
         let live = std::mem::replace(&mut r.roll, roll);
         if r.live.is_none() {
             r.live = Some(live);
