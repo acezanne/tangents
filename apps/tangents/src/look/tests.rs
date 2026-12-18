@@ -82,36 +82,57 @@ fn the_wordmarks_handles_take_their_drags_and_the_band_still_moves_the_window() 
 /// The welcome screen has the toolbar's fullscreen and settings buttons, where the editor has
 /// them; both act there, and settings close back to the welcome screen.
 #[test]
-fn the_welcome_screen_has_fullscreen_and_settings_where_the_toolbar_has_them() {
+fn every_screen_has_the_corner_where_the_toolbar_has_it() {
+    use crate::model::theme::Mode;
     use crate::state::Popup;
     let Ok(mut welcome) = Look::new(Tangents::boot_welcome(None)) else {
         eprintln!("no GPU: skipped");
         return;
     };
     let Ok(mut editor) = Look::new(Tangents::boot(None)) else { return };
-    for look in [&mut welcome, &mut editor] {
+    let Ok(mut room) = Look::new(Tangents::boot_welcome(None)) else { return };
+    room.step("msg=piano-room").unwrap();
+    for look in [&mut welcome, &mut editor, &mut room] {
         look.step("size=1440x900").unwrap();
     }
     // A click (a button acts on its release): whether it opened settings, toggled fullscreen,
-    // and did not move the window; then put back as it was.
+    // switched light and dark, and did not move the window; then put back as it was.
     let at = |look: &mut Look, x: f32, y: f32| {
         let pressed = look.press_messages(Point::new(x, y));
         assert!(!pressed.iter().any(|m| matches!(m, Message::DragWindow)), "the window stays");
         let full = look.app.is_fullscreen();
+        let mode = look.app.look_mode();
         look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
-        let r = (look.app.view.popup == Some(Popup::Settings), look.app.is_fullscreen() != full);
+        let r = (look.app.view.popup == Some(Popup::Settings), look.app.is_fullscreen() != full, look.app.look_mode() != mode);
         look.app.view.popup = None;
         if r.1 {
             let _ = look.app.update(Message::Fullscreen);
         }
+        if r.2 {
+            let _ = look.app.update(Message::Look(crate::app::look_feel::LookMsg::Mode(mode)));
+        }
         look.settle(&[]);
         r
     };
-    // The gear and the fullscreen button at the same spots in both.
-    for look in [&mut welcome, &mut editor] {
-        assert_eq!(at(look, 1401.0, 46.0), (true, false), "settings");
-        assert_eq!(at(look, 1367.0, 46.0), (false, true), "fullscreen");
+    // Light/dark, fullscreen and the gear at the same spots in all three, in either mode.
+    for look in [&mut welcome, &mut editor, &mut room] {
+        for mode in [Mode::Dark, Mode::Light] {
+            let _ = look.app.update(Message::Look(crate::app::look_feel::LookMsg::Mode(mode)));
+            look.settle(&[]);
+            assert_eq!(at(look, 1401.0, 46.0), (true, false, false), "settings");
+            assert_eq!(at(look, 1367.0, 46.0), (false, true, false), "fullscreen");
+            assert_eq!(at(look, 1333.0, 46.0), (false, false, true), "light/dark");
+        }
+        let _ = look.app.update(Message::Look(crate::app::look_feel::LookMsg::Mode(Mode::Dark)));
     }
+    assert!(room.app.room.open, "still in the room");
+    // In the room: the settings open over it, esc closes them and stays.
+    let _ = room.app.update(Message::Toggle(Popup::Settings));
+    room.settle(&[]);
+    assert_eq!(at(&mut room, 1401.0, 46.0), (false, false, false), "the lit gear closes them");
+    let _ = room.app.update(Message::Toggle(Popup::Settings));
+    room.step("key=escape").unwrap();
+    assert!(room.app.view.popup.is_none() && room.app.room.open, "back to the room");
     // From the welcome screen: settings open over it, esc closes them back to it.
     let a = &mut welcome.app;
     assert!(a.gallery.welcome.is_some());

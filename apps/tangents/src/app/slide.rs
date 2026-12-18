@@ -10,8 +10,11 @@
 //! drawn. Input is set aside meanwhile: both screens are inert (no events, no pointer, see
 //! `ui::shift`), and keys are dropped (the audio runs on its own thread and is never held).
 //!
-//! The window's tree keeps one shape (see `tips`): a stack of the main screen's slot and the
-//! welcome screen's, each the screen or nothing; the shift round a screen is transparent to its
+//! The window's corner (light/dark, fullscreen, settings) stays put: over the slide a fixed one
+//! stands in for the screens' own, drawn invisible meanwhile (see `corner`).
+//!
+//! The window's tree keeps one shape (see `tips`): a stack of the main screen's slot, the
+//! welcome screen's, the piano room's and the fixed corner's, each the thing or nothing; the shift round a screen is transparent to its
 //! widgets' state, so a slide neither starts nor ends with a screen's state lost.
 
 use super::{Message, Tangents};
@@ -175,7 +178,10 @@ impl Tangents {
             Some(x) => shift(self.welcome_view(), x, inert).into(),
             None => space().into(),
         };
-        stack![main, welcome, room].width(Length::Fill).height(Length::Fill).into()
+        // The corner stays put over a slide: the screens' own are drawn invisible meanwhile (see
+        // `corner`).
+        let corner: Element<'_, Message> = if inert { shift(self.window_corner(true), 0.0, true).into() } else { space().into() };
+        stack![main, welcome, room, corner].width(Length::Fill).height(Length::Fill).into()
     }
 }
 

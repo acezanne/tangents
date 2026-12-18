@@ -13,6 +13,10 @@ pub enum Icon {
     Plus,
     Expand,
     Shrink,
+    /// Light mode: a small sun, its rays round it.
+    Sun,
+    /// Dark mode: a crescent moon.
+    Moon,
     Gear,
     Pencil,
     Cursor,
@@ -284,6 +288,20 @@ fn shape(icon: Icon) -> (Path, bool) {
             ] {
                 poly(b, &[a, c, d]);
             }
+        }
+        Icon::Sun => {
+            // Short rays well apart from the disc (unlike the gear's ring of teeth).
+            b.circle(p(12.0, 12.0), 3.6);
+            for i in 0..8 {
+                let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                poly(b, &[(12.0 + c * 7.4, 12.0 + s * 7.4), (12.0 + c * 9.4, 12.0 + s * 9.4)]);
+            }
+        }
+        Icon::Moon => {
+            // A disc of radius 8 less one of radius 7 up and to its right: the outer edge the
+            // long way round, then the inner one back (their crossings worked out beforehand).
+            arc(b, (12.0, 12.0), 8.0, 12.0, 258.0);
+            arc(b, (16.5, 7.5), 7.0, 208.4, 61.6);
         }
         Icon::Gear => {
             b.circle(p(12.0, 12.0), 3.0);

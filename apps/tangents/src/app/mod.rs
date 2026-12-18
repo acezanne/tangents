@@ -37,6 +37,7 @@ mod canvas;
 pub mod canvas_list;
 mod carry;
 mod canvas_edit;
+pub mod corner;
 pub mod credits;
 mod object;
 pub(crate) mod piano_room;
@@ -2605,6 +2606,12 @@ impl Tangents {
     #[cfg(test)]
     pub(crate) fn is_fullscreen(&self) -> bool {
         self.fullscreen
+    }
+
+    /// Light or dark, as shown.
+    #[cfg(test)]
+    pub(crate) fn look_mode(&self) -> crate::model::theme::Mode {
+        self.look.prefs.mode
     }
 
     pub(crate) fn gesture_in_progress(&self) -> bool {

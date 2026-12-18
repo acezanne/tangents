@@ -927,7 +927,10 @@ impl Tangents {
     pub(super) fn room_key(&mut self, e: &keyboard::Event) -> Task<Message> {
         match e {
             keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. } => {
-                if self.room.file.is_some() {
+                // The corner's settings panel, open over the room, closes first.
+                if self.view.popup.is_some() {
+                    self.view.popup = None;
+                } else if self.room.file.is_some() {
                     self.room_stop_file();
                 } else {
                     self.room_leave();
@@ -1134,10 +1137,11 @@ impl Tangents {
         let panel = container(opaque(self.room_panel()))
             .align_right(Length::Fill)
             .align_bottom(Length::Fill)
-            .padding(Padding { right: 16.0, bottom: r.roll_h + 12.0, ..Padding::ZERO });
+            // Its top clear of the corner (light/dark, fullscreen, settings, see `corner`).
+            .padding(Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H, right: 16.0, bottom: r.roll_h + 12.0, ..Padding::ZERO });
         let home = crate::ui::squiggle::home(30.0, Message::Room(RoomMsg::Leave));
         let back = container(home).padding(Padding { top: theme::TOOLBAR_TOP + 8.0, left: 16.0, ..Padding::ZERO });
-        stack![room, roll, panel, back].width(Length::Fill).height(Length::Fill).into()
+        stack![room, roll, panel, back, self.window_corner(false)].width(Length::Fill).height(Length::Fill).into()
     }
 
     /// What the room draws now.

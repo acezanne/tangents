@@ -940,7 +940,8 @@ impl Tangents {
         // No title bar: a press on the background (the wordmark's band but for its handles,
         // around and between the tiles) moves the window, as the toolbar's band does in the
         // editor.
-        // Fullscreen and settings over it all, where the editor's toolbar has them.
+        // The corner (light/dark, fullscreen, settings) over it all, where the editor's toolbar
+        // has it.
         // The version, quiet in the bottom right corner (faint, at the settings' floor size).
         let version = container(text(crate::version::version_string()).type_size(TEXT_SM).color(theme::text_faint()))
             .width(Length::Fill)
@@ -948,7 +949,7 @@ impl Tangents {
             .align_right(Length::Fill)
             .align_bottom(Length::Fill)
             .padding(Padding { right: 16.0, bottom: 12.0, ..Padding::ZERO });
-        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), logo, page, version, self.window_corner()]
+        stack![Backdrop, super::view::window_drag(Length::Fill, Length::Fill), logo, page, version, self.window_corner(false)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()

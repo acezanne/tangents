@@ -180,9 +180,17 @@ impl Tangents {
         self.toolbar_at(width).view()
     }
 
-    /// The toolbar's window group alone, placed as in the toolbar (the welcome screen's).
-    pub(super) fn window_corner(&self) -> Element<'_, Message> {
-        let corner = iced::widget::responsive(move |size| self.toolbar_at(size.width).window_corner()).width(Length::Fill).height(theme::TOOLBAR_H);
+    /// The toolbar's window group alone (see `corner`), placed as in the toolbar (the welcome
+    /// screen's, the piano room's). `fixed`: the one over a slide, shown only while it runs; the
+    /// screens' own are drawn invisible meanwhile.
+    pub(super) fn window_corner(&self, fixed: bool) -> Element<'_, Message> {
+        let corner = iced::widget::responsive(move |size| {
+            let mut t = self.toolbar_at(size.width);
+            t.corner_hidden = self.sliding() != fixed;
+            t.window_corner()
+        })
+        .width(Length::Fill)
+        .height(theme::TOOLBAR_H);
         container(corner).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO }).into()
     }
 
@@ -207,6 +215,8 @@ impl Tangents {
             grid_text: &self.view.grid_text,
             swing: self.studio.swing(),
             fullscreen: self.fullscreen,
+            look_mode: self.look.prefs.mode,
+            corner_hidden: self.sliding(),
             projects: (self.view.popup == Some(Popup::Projects)).then(|| self.project_panel()),
             settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
             export: self.export_open().then(|| self.export_panel()),
