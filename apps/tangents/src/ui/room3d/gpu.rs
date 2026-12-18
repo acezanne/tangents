@@ -4,6 +4,9 @@
 //! camera's lens. Three passes into the targets in one render pass (the lit solids, which write
 //! depth; the glowing lines and the flames, which only test it), then the composite.
 //!
+//! Hidden candles leave out the candlesticks (the solids' last indices) and the flames' pass;
+//! their light is in the uniforms all the same.
+//!
 //! Per frame: `prepare` writes one uniform block (and makes the targets again when the widget's
 //! size in pixels changed). The geometry is uploaded once, when iced first makes the pipeline;
 //! a frame without the room lets its targets go (see `trim`).
@@ -17,8 +20,8 @@ use iced::widget::shader::{self, Viewport};
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-/// The uniform block: a matrix, nine vectors, the 23 vectors of the keys' dips.
-const UNIFORM_BYTES: u64 = 64 + 16 * 9 + 16 * 23;
+/// The uniform block: a matrix, eleven vectors, the 23 vectors of the keys' dips.
+const UNIFORM_BYTES: u64 = 64 + 16 * 11 + 16 * 23;
 
 /// What one frame draws.
 #[derive(Debug, Clone)]
@@ -29,7 +32,15 @@ pub struct Frame {
     /// Linear RGB.
     pub ink: [f32; 3],
     pub bg: [f32; 3],
+    /// A dark room (the background is dark: a dim ambient, a deeper vignette).
     pub dark: bool,
+    /// The lines glow (lighter than the background: added light) or are drawn as ink over it.
+    pub glow: bool,
+    /// The candles and their flames drawn (their light is there either way).
+    pub candles: bool,
+    /// The floor's fade: the old walls' half width and half depth, the room's middle (z), and
+    /// how far past the walls it ends (see `scene::floor_fade`).
+    pub floor: [f32; 4],
     /// The wicks' tips and each one's light now.
     pub flames: [([f32; 3], f32); 2],
     /// The candles' light colour (linear) and the flames' height.
@@ -45,7 +56,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn bytes(&self, srgb: bool, size: (u32, u32), scale: f32, origin: [f32; 2]) -> Vec<u8> {
+    pub fn bytes(&self, srgb: bool, size: (u32, u32), scale: f32, origin: [f32; 2]) -> Vec<u8> {
         let b = |x: bool| if x { 1.0 } else { 0.0 };
         let f = &self.flames;
         let floats: Vec<f32> = self
@@ -61,6 +72,8 @@ impl Frame {
             .chain([size.0 as f32, size.1 as f32, self.barrel, self.lens])
             .chain([self.warmth, self.brightness, scale, origin[0]])
             .chain([origin[1], b(self.grain), 0.0, 0.0])
+            .chain([b(self.glow), b(self.candles), 0.0, 0.0])
+            .chain(self.floor)
             .chain(self.dips.iter().copied())
             .collect();
         floats.into_iter().flat_map(f32::to_le_bytes).collect()
@@ -93,6 +106,8 @@ pub struct Pipeline {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    /// The indices before the candlesticks'.
+    candles_at: u32,
     segs: wgpu::Buffer,
     seg_count: u32,
     uniforms: wgpu::Buffer,
@@ -232,6 +247,7 @@ impl shader::Pipeline for Pipeline {
             vertices,
             indices,
             index_count: mesh.indices.len() as u32,
+            candles_at: mesh.candles_at as u32,
             segs: seg_buf,
             seg_count: segs.len() as u32,
             uniforms,
@@ -317,12 +333,15 @@ impl shader::Primitive for Draw {
             pass.set_pipeline(&pipeline.solids);
             pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..pipeline.index_count, 0, 0..1);
+            let solids = if self.0.candles { pipeline.index_count } else { pipeline.candles_at };
+            pass.draw_indexed(0..solids, 0, 0..1);
             pass.set_pipeline(&pipeline.lines);
             pass.set_vertex_buffer(0, pipeline.segs.slice(..));
             pass.draw(0..6, 0..pipeline.seg_count);
-            pass.set_pipeline(&pipeline.flames);
-            pass.draw(0..6, 0..4);
+            if self.0.candles {
+                pass.set_pipeline(&pipeline.flames);
+                pass.draw(0..6, 0..4);
+            }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("room3d composite"),

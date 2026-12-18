@@ -531,28 +531,9 @@ impl Tangents {
     }
 
     fn color_row(&self, role: Role, own: bool) -> Element<'_, Message> {
-        let c = role.get(&self.palette);
         let open = self.look.open == Some(role);
-        let chip = container(space()).width(22).height(16).style(move |_| container::Style {
-            background: Some(Background::Color(c)),
-            border: Border { color: theme::line_strong(), width: 1.0, radius: 4.0.into() },
-            ..container::Style::default()
-        });
-        let label = row![
-            chip,
-            text(role.label()).type_size(sp::BODY).color(theme::text()),
-            space().width(Length::Fill),
-            text(hex_of(c)).type_size(sp::SMALL).font(theme::light()).color(if own { theme::text_dim() } else { theme::text_faint() }),
-            controls::caret(open),
-        ]
-        .spacing(sp::COL_GAP)
-        .align_y(Alignment::Center);
-        let trigger = button(label).padding([5.0, sp::INSET]).width(Length::Fill).style(theme::trigger(open)).on_press(Message::Look(LookMsg::Open(role)));
-        if own {
-            row![trigger, controls::action_sm("reset", Some(Message::Look(LookMsg::Reset(role))), sp::SMALL)].spacing(6).align_y(Alignment::Center).into()
-        } else {
-            trigger.into()
-        }
+        let msgs = (Message::Look(LookMsg::Open(role)), Message::Look(LookMsg::Reset(role)));
+        swatch_row(role.get(&self.palette), role.label(), own, open, msgs, None)
     }
 
     /// An open picker: the field, then the curated swatches (those the rules forbid shown
@@ -578,6 +559,35 @@ impl Tangents {
             swatches = swatches.push(if ok { b.on_press(Message::Look(LookMsg::Swatch(role, c))) } else { b });
         }
         column![picker, swatches, text(rule_of(role)).type_size(sp::SMALL).color(theme::text_faint())].spacing(8).padding([6, 0]).into()
+    }
+}
+
+/// A colour's row (the theme's colours here, the piano room's in its panel): its chip, its
+/// label, its hex (dim when set, faint at its default), the caret that opens its picker
+/// (the first of `msgs`), and a reset (the second) while it is not its default. `small`: in a
+/// smaller panel's type (that size, the label dim, a narrow inset), not the settings'.
+pub(super) fn swatch_row<'a>(c: Color, label: &'a str, own: bool, open: bool, msgs: (Message, Message), small: Option<f32>) -> Element<'a, Message> {
+    let (open_msg, reset_msg) = msgs;
+    let chip = container(space()).width(22).height(16).style(move |_| container::Style {
+        background: Some(Background::Color(c)),
+        border: Border { color: theme::line_strong(), width: 1.0, radius: 4.0.into() },
+        ..container::Style::default()
+    });
+    let label = row![
+        chip,
+        text(label).type_size(small.unwrap_or(sp::BODY)).color(if small.is_some() { theme::text_dim() } else { theme::text() }),
+        space().width(Length::Fill),
+        text(hex_of(c)).type_size(sp::SMALL).font(theme::light()).color(if own { theme::text_dim() } else { theme::text_faint() }),
+        controls::caret(open),
+    ]
+    .spacing(sp::COL_GAP)
+    .align_y(Alignment::Center);
+    let inset = if small.is_some() { 4.0 } else { sp::INSET };
+    let trigger = button(label).padding([5.0, inset]).width(Length::Fill).style(theme::trigger(open)).on_press(open_msg);
+    if own {
+        row![trigger, controls::action_sm("reset", Some(reset_msg), sp::SMALL)].spacing(6).align_y(Alignment::Center).into()
+    } else {
+        trigger.into()
     }
 }
 

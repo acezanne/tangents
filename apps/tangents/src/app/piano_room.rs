@@ -16,8 +16,12 @@
 //! it ([`midi_play`]): space pauses and plays on, escape stops (and, nothing playing, leaves).
 //!
 //! **The panel** (bottom right, folds away; folded or not is kept for the run): tg-piano's
-//! controls, its hd switch, the MIDI input, and the candles' pad (across: how warm and still,
-//! up: how bright), kept in the prefs with the roll's height.
+//! controls, its hd switch, the MIDI input, the candles' pad (across: how warm and still, up:
+//! how bright) and their switch (hidden, their light stays on the keys), and the room's two
+//! colours, its background and its lines (with the settings' colour picker, free here: any
+//! colour; per theme mode, each with a reset to the theme's own). All kept in the prefs with
+//! the roll's height. The panel stands on its own opaque themed ground and the roll picks its
+//! ink by contrast, so both read on any background.
 
 pub mod midi_play;
 mod panel;
@@ -27,7 +31,8 @@ pub mod sound;
 mod tests;
 
 use super::{Message, Tangents};
-use crate::model::project::{PianoRoomPrefs, Prefs};
+use crate::model::project::{PianoRoomPrefs, Prefs, RoomColors};
+use crate::model::theme::Mode;
 use crate::ui::room3d::{self, camera::Preset, scene};
 use crate::ui::theme;
 use iced::keyboard::{self, key::Code, key::Physical};
@@ -78,8 +83,55 @@ pub enum RoomMsg {
     Input(Option<String>),
     /// The candles' pad.
     Candles(crate::ui::xy::XyInput),
+    /// The candles' switch (true: pressed; its release does nothing).
+    CandlesShown(bool),
+    /// One of the room's colours: its picker opened (or closed), picked in, reset.
+    ColourOpen(RoomColour),
+    ColourPick(RoomColour, crate::ui::color_picker::PickerInput),
+    ColourReset(RoomColour),
     /// The roll's top edge.
     Roll(RollInput),
+}
+
+/// The room's two colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomColour {
+    Background,
+    Lines,
+}
+
+impl RoomColour {
+    pub const ALL: [RoomColour; 2] = [RoomColour::Background, RoomColour::Lines];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RoomColour::Background => "background",
+            RoomColour::Lines => "lines",
+        }
+    }
+
+    /// Its default: the theme's main background, the theme's ink (white in dark, the warm black
+    /// in light).
+    pub fn default_colour(self) -> iced::Color {
+        match self {
+            RoomColour::Background => theme::background(),
+            RoomColour::Lines => theme::text(),
+        }
+    }
+
+    fn slot(self, c: &mut RoomColors) -> &mut Option<String> {
+        match self {
+            RoomColour::Background => &mut c.background,
+            RoomColour::Lines => &mut c.lines,
+        }
+    }
+
+    fn kept(self, c: &RoomColors) -> Option<&str> {
+        match self {
+            RoomColour::Background => c.background.as_deref(),
+            RoomColour::Lines => c.lines.as_deref(),
+        }
+    }
 }
 
 pub struct RoomState {
@@ -87,6 +139,14 @@ pub struct RoomState {
     /// The control panel unfolded (kept for the run).
     pub panel_open: bool,
     pub candles: (f32, f32),
+    /// The candles drawn (hidden: their light stays).
+    pub candles_shown: bool,
+    /// The room's colours, per theme mode.
+    pub dark: RoomColors,
+    pub light: RoomColors,
+    /// The colour whose picker is open, and the picker's hue.
+    pub colour_open: Option<RoomColour>,
+    pub hue: f32,
     pub roll_h: f32,
     /// A view for the room to go to (the look's steps), once per number.
     pub preset: (u32, Preset),
@@ -117,11 +177,21 @@ pub struct RoomState {
 
 impl RoomState {
     pub fn new(prefs: Option<&Prefs>, link: Arc<RoomLink>) -> RoomState {
-        let saved = prefs.and_then(|p| p.piano_room);
+        let saved = prefs.and_then(|p| p.piano_room.as_ref());
+        // A colour that does not read as one is the default.
+        let colours = |c: &RoomColors| RoomColors {
+            background: c.background.clone().filter(|h| crate::model::theme::parse_hex(h).is_some()),
+            lines: c.lines.clone().filter(|h| crate::model::theme::parse_hex(h).is_some()),
+        };
         RoomState {
             open: false,
             panel_open: true,
             candles: saved.map_or(CANDLES, |s| (s.candles.0.clamp(0.0, 1.0), s.candles.1.clamp(0.0, 1.0))),
+            candles_shown: saved.is_none_or(|s| !s.candles_hidden),
+            dark: saved.map(|s| colours(&s.dark)).unwrap_or_default(),
+            light: saved.map(|s| colours(&s.light)).unwrap_or_default(),
+            colour_open: None,
+            hue: 0.0,
             roll_h: saved.map_or(ROLL_H, |s| s.roll_h.clamp(ROLL_MIN, ROLL_MAX)),
             preset: (0, Preset::Home),
             since: None,
@@ -143,7 +213,36 @@ impl RoomState {
 
     /// What the prefs keep.
     pub fn prefs(&self) -> PianoRoomPrefs {
-        PianoRoomPrefs { candles: self.candles, roll_h: self.roll_h }
+        PianoRoomPrefs { candles: self.candles, roll_h: self.roll_h, candles_hidden: !self.candles_shown, dark: self.dark.clone(), light: self.light.clone() }
+    }
+
+    fn colours(&self, mode: Mode) -> &RoomColors {
+        match mode {
+            Mode::Dark => &self.dark,
+            Mode::Light => &self.light,
+        }
+    }
+
+    fn colours_mut(&mut self, mode: Mode) -> &mut RoomColors {
+        match mode {
+            Mode::Dark => &mut self.dark,
+            Mode::Light => &mut self.light,
+        }
+    }
+
+    /// `which` colour in `mode` (the theme's own while none is kept), and whether one is kept.
+    pub fn colour(&self, which: RoomColour, mode: Mode) -> (iced::Color, bool) {
+        match which.kept(self.colours(mode)).and_then(crate::model::theme::parse_hex) {
+            Some([r, g, b]) => (iced::Color::from_rgb8(r, g, b), true),
+            None => (which.default_colour(), false),
+        }
+    }
+
+    /// Keeps `c` as `which` colour in `mode` (equal to the default, or `None`: the default).
+    pub fn set_colour(&mut self, which: RoomColour, mode: Mode, c: Option<iced::Color>) {
+        let hex = crate::ui::palette::hex;
+        let d = hex(which.default_colour());
+        *which.slot(self.colours_mut(mode)) = c.map(hex).filter(|h| *h != d);
     }
 
     /// The room's clock at `now` (seconds since it opened).
@@ -175,6 +274,15 @@ impl RoomState {
         let p = i32::from(self.octave + 1) * 12 + i32::from(semitone);
         u8::try_from(p).ok().filter(|p| *p <= 127)
     }
+}
+
+/// The floating roll's ink and bars on the room's background `bg`: the theme's own where they
+/// read (ink 4.5:1, bars 3:1), else whichever of white and the warm black reads better.
+pub fn roll_inks(bg: iced::Color) -> (iced::Color, iced::Color) {
+    let other = theme::ink_on(bg);
+    let ink = if theme::contrast(theme::text(), bg) >= 4.5 { theme::text() } else { other };
+    let accent = if theme::contrast(theme::accent(), bg) >= 3.0 { theme::accent() } else { other };
+    (ink, accent)
 }
 
 /// The player of the room's piano: the output device the app uses, at the rate the app's output
@@ -215,6 +323,17 @@ impl Tangents {
             RoomMsg::Hd(false) => {}
             RoomMsg::Input(v) => self.room_input(v),
             RoomMsg::Candles(i) => self.room_candles(i),
+            RoomMsg::CandlesShown(true) => {
+                self.room.candles_shown = !self.room.candles_shown;
+                self.room_save_prefs();
+            }
+            RoomMsg::CandlesShown(false) => {}
+            RoomMsg::ColourOpen(w) => self.room_colour_open(w),
+            RoomMsg::ColourPick(w, i) => self.room_colour_pick(w, i),
+            RoomMsg::ColourReset(w) => {
+                self.room.set_colour(w, self.look.prefs.mode, None);
+                self.room_save_prefs();
+            }
             RoomMsg::Roll(RollInput::Resize(dy)) => self.room.roll_h = (self.room.roll_h - dy).clamp(ROLL_MIN, ROLL_MAX),
             RoomMsg::Roll(RollInput::Done) => self.room_save_prefs(),
         }
@@ -292,7 +411,7 @@ impl Tangents {
     fn room_save_prefs(&mut self) {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
-            if prefs.piano_room != Some(self.room.prefs()) {
+            if prefs.piano_room.as_ref() != Some(&self.room.prefs()) {
                 prefs.piano_room = Some(self.room.prefs());
                 let r = store.write_prefs(&prefs);
                 self.report(r);
@@ -478,6 +597,29 @@ impl Tangents {
         }
     }
 
+    fn room_colour_open(&mut self, w: RoomColour) {
+        let r = &mut self.room;
+        r.colour_open = if r.colour_open == Some(w) { None } else { Some(w) };
+        let (now, _) = r.colour(w, self.look.prefs.mode);
+        r.hue = crate::ui::color_picker::hue_of(now, r.hue);
+    }
+
+    /// The picker: live while dragged, kept when let go.
+    fn room_colour_pick(&mut self, w: RoomColour, i: crate::ui::color_picker::PickerInput) {
+        use crate::ui::color_picker::{PickerInput, pick_free, pick_free_hue};
+        let mode = self.look.prefs.mode;
+        let r = &mut self.room;
+        let c = match i {
+            PickerInput::Hue(h) => {
+                r.hue = h;
+                pick_free_hue(r.colour(w, mode).0, h)
+            }
+            PickerInput::Field(x, y) => pick_free(r.hue, x, y),
+            PickerInput::Release => return self.room_save_prefs(),
+        };
+        r.set_colour(w, mode, Some(c));
+    }
+
     /// A tg-piano of the project with its hd samples on: they load (once, off this thread).
     pub(super) fn want_piano_hd(&self) {
         if cfg!(test) || crate::piano_hd::status() != crate::piano_hd::Status::NotYet || !crate::piano_hd::available() {
@@ -511,17 +653,10 @@ impl Tangents {
     /// right, the way back at the top left.
     pub(super) fn room_view(&self) -> Element<'_, Message> {
         let r = &self.room;
-        let room = room3d::view(room3d::Room {
-            dips: r.dips,
-            time: r.time,
-            candles: r.candles,
-            preset: r.preset,
-            dark: theme::is_dark(),
-            ink: theme::text(),
-            bg: theme::background(),
-            on: |i| Message::Room(RoomMsg::Pointer(i)),
-        });
-        let roll: Element<'_, RollInput> = canvas(RollView { roll: &r.roll, now: r.time, accent: theme::accent(), ink: theme::text() })
+        let scene = self.room_scene();
+        let (ink, accent) = roll_inks(scene.bg);
+        let room = room3d::view(scene);
+        let roll: Element<'_, RollInput> = canvas(RollView { roll: &r.roll, now: r.time, accent, ink })
             .width(Length::Fill)
             .height(r.roll_h)
             .into();
@@ -535,9 +670,27 @@ impl Tangents {
         stack![room, roll, panel, back].width(Length::Fill).height(Length::Fill).into()
     }
 
+    /// What the room draws now.
+    pub(super) fn room_scene(&self) -> room3d::Room<Message> {
+        let r = &self.room;
+        let mode = self.look.prefs.mode;
+        room3d::Room {
+            dips: r.dips,
+            time: r.time,
+            candles: r.candles,
+            candles_shown: r.candles_shown,
+            preset: r.preset,
+            ink: r.colour(RoomColour::Lines, mode).0,
+            bg: r.colour(RoomColour::Background, mode).0,
+            on: |i| Message::Room(RoomMsg::Pointer(i)),
+        }
+    }
+
     /// The look's steps: `piano-room` (in it, arriving), `piano-room:keys` (close on the keys),
     /// `piano-room:corner` (the security camera), `piano-room:chord` (a few keys held and notes
-    /// floating), `piano-room:folded` (the panel folded).
+    /// floating), `piano-room:folded` (the panel folded), `piano-room:candles-off` (the candles
+    /// hidden), `piano-room:colours` (a deep blue background, gold lines), `piano-room:picker`
+    /// (the background's picker open).
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -550,6 +703,20 @@ impl Tangents {
             "piano-room:chord" => return self.look_room_chord(),
             "piano-room:folded" => {
                 self.room.panel_open = false;
+                return true;
+            }
+            "piano-room:candles-off" => {
+                self.room.candles_shown = false;
+                return true;
+            }
+            "piano-room:colours" => {
+                let mode = self.look.prefs.mode;
+                self.room.set_colour(RoomColour::Background, mode, Some(iced::Color::from_rgb8(0x0c, 0x16, 0x30)));
+                self.room.set_colour(RoomColour::Lines, mode, Some(iced::Color::from_rgb8(0xe8, 0xc0, 0x60)));
+                return true;
+            }
+            "piano-room:picker" => {
+                self.room_colour_open(RoomColour::Background);
                 return true;
             }
             _ => return false,

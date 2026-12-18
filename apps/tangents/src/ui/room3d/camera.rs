@@ -9,8 +9,9 @@
 //! - **The wheel travels**: in along the ray under the pointer with momentum (an impulse of
 //!   −Δy·[`WHEEL_K`] m/s, slowing with [`TAU`], at most [`VMAX`]); out goes back the way it came
 //!   and, past where the travel started, hands over to the **security camera**: a glide up to
-//!   the top corner of the room most nearly behind the eye, the lens widening (a fisheye barrel
-//!   and a vignette on the way up). The wheel glides it either way; at the bottom the eye is
+//!   where the room's top corner most nearly behind the eye used to be (the walls are gone; it
+//!   looks out over the open floor), the lens widening (a fisheye barrel and a vignette on the
+//!   way up). The wheel glides it either way; at the bottom the eye is
 //!   exactly where it left from. A right drag up there brings it down.
 //!
 //! The input sets a wanted pose; each step the shown pose eases to it (time constant
@@ -53,7 +54,9 @@ const CORNER_PITCH: (f32, f32) = (-0.8, 0.42);
 /// The barrel at the corner (the middle swells by 1 + this).
 pub const BARREL: f32 = 0.46;
 
-/// The room: its half width (x), its depth (z from `z0` to `z1`) and height.
+/// The room as it was: its half width (x), its depth (z from `z0` to `z1`) and height. The walls
+/// are gone, but their place still counts: the floor fades out from it (see
+/// `scene::floor_fade`) and the security camera hangs where its top corners were.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
     pub half_w: f32,
@@ -64,6 +67,9 @@ pub struct Room {
 
 /// The piano room.
 pub const ROOM: Room = Room { half_w: 3.6, z0: -4.0, z1: 4.6, h: 3.2 };
+/// How far the eye may go from the piano (level), and how high.
+pub const FREE_R: f32 = 8.0;
+pub const FREE_TOP: f32 = 6.0;
 /// What the eye keeps out of (the piano's box, with a margin): x, z half extents about (0, zc),
 /// and its top.
 const KEEP_OUT: (f32, f32, f32, f32) = (0.9, 0.5, -0.02, 1.5);
@@ -360,11 +366,12 @@ impl Eye {
         Glide { from, to, len, s: 0.0, v: 0.0, off: [0.0, 0.0] }
     }
 
-    /// `p` kept in the room (in from the walls) and out of the piano.
+    /// `p` kept within [`FREE_R`] of the piano, between eye height and [`FREE_TOP`], and out
+    /// of the piano.
     pub fn kept(&self, p: [f32; 3]) -> [f32; 3] {
-        let r = &self.room;
-        let m = 0.4;
-        let mut q = [p[0].clamp(-r.half_w + m, r.half_w - m), p[1].clamp(0.7, r.h - 0.4), p[2].clamp(r.z0 + m, r.z1 - m)];
+        let flat = (p[0] * p[0] + p[2] * p[2]).sqrt();
+        let k = if flat > FREE_R { FREE_R / flat } else { 1.0 };
+        let mut q = [p[0] * k, p[1].clamp(0.7, FREE_TOP), p[2] * k];
         let (hx, hz, zc, top) = KEEP_OUT;
         if q[1] < top && q[0].abs() < hx && (q[2] - zc).abs() < hz {
             // Out by the nearest side (or over the top when nearer).

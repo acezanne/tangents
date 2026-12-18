@@ -1,13 +1,17 @@
 //! The room's control panel (bottom right, folds away): tg-piano's own controls drawn with the
 //! inspector's widgets (its two pads, the dynamic range and autotouch, see `panel::piano`), its
-//! hd switch, the MIDI input chooser and the candles' pad.
+//! hd switch, the MIDI input chooser, the candles' pad and switch, and the room's two colours
+//! (the settings' colour rows and picker, free here). It stands on its own opaque ground (the
+//! theme's panel over the theme's background), so it reads whatever the room's colours are.
 //!
 //! A thin adapter, not a second panel: the widgets and the values' wording are the inspector's
 //! (`synth_pads`, `pads::cell`/`pair`, `range`, `switch`, `xy`, `panel::piano::pad_values`), but
 //! they set the room's own piano, which is no project's track: so they are not bound controls
 //! (no lanes, no matrix, no undo in a project), and are listed in the census as such.
 
-use super::{RoomMsg, Tangents};
+use super::{RoomColour, RoomMsg, Tangents};
+use crate::app::look_feel::swatch_row;
+use crate::ui::color_picker;
 use crate::app::Message;
 use crate::app::panel::piano::{AUTOTOUCH, RANGE, autotouch_text, pad_values};
 use crate::ui::range::{Range, RangeInput};
@@ -89,10 +93,17 @@ impl Tangents {
                 .push(self.room_sliders())
                 .push(self.room_hd_row())
                 .push(self.room_input_row())
-                .push(self.room_candles_pad());
+                .push(self.room_candles_pad())
+                .push(self.room_colours());
         }
         let width = if open { Length::Fixed(WIDTH + 28.0) } else { Length::Shrink };
-        container(col).padding([10, 14]).width(width).style(theme::panel).into()
+        // Opaque: the room behind may be any colour.
+        let ground = theme::over(theme::panel_fill(), theme::background());
+        container(col)
+            .padding([10, 14])
+            .width(width)
+            .style(move |t: &iced::Theme| container::Style { background: Some(iced::Background::Color(ground)), ..theme::panel(t) })
+            .into()
     }
 
     fn room_pads(&self) -> Element<'_, Message> {
@@ -204,14 +215,48 @@ impl Tangents {
             watermark: None,
         };
         let pad = xy::view(pad, |i| Message::Room(RoomMsg::Candles(i)));
+        let on = self.room.candles_shown;
+        let sw: Element<'_, switch::SwitchInput> =
+            iced::widget::canvas(switch::Switch { on, driven: false }).width(switch::WIDTH).height(switch::HEIGHT).into();
+        let sw = tip(sw.map(|i| Message::Room(RoomMsg::CandlesShown(i == switch::SwitchInput::Press))), "show the candles; hidden, their light stays on the keys");
         let words = column![
-            text("candles").type_size(TEXT_SM).color(theme::text_dim()),
+            row![text("candles").type_size(TEXT_SM).color(theme::text_dim()), sw].spacing(8).align_y(Alignment::Center),
             text("across: warmer, stiller").type_size(CAPTION).color(theme::text_faint()),
             text("up: brighter").type_size(CAPTION).color(theme::text_faint()),
         ]
         .spacing(2);
         row![words, space().width(Length::Fill), pad].align_y(Alignment::Center).into()
     }
+}
+
+impl Tangents {
+    /// The room's background and lines: a colour row each (as the settings' theme colours), the
+    /// open one's picker under it.
+    fn room_colours(&self) -> Element<'_, Message> {
+        let mode = self.look.prefs.mode;
+        let mut col = Column::new().spacing(2);
+        for w in RoomColour::ALL {
+            let (c, own) = self.room.colour(w, mode);
+            let open = self.room.colour_open == Some(w);
+            let msgs = (Message::Room(RoomMsg::ColourOpen(w)), Message::Room(RoomMsg::ColourReset(w)));
+            let row = swatch_row(c, w.label(), own, open, msgs, Some(TEXT_SM));
+            let words = match w {
+                RoomColour::Background => "the room's background: any colour (reset: the theme's)",
+                RoomColour::Lines => "the piano's and the floor's lines, and their glow (reset: the theme's ink)",
+            };
+            col = col.push(tip(row, words));
+            if open {
+                let picker = color_picker::view_free(self.palette, c, self.room.hue, move |i| Message::Room(RoomMsg::ColourPick(w, i)));
+                col = col.push(container(picker).padding([6, 0]));
+            }
+        }
+        col.into()
+    }
+}
+
+/// `e` with a small tip above it.
+fn tip<'a>(e: impl Into<Element<'a, Message>>, words: &'a str) -> Element<'a, Message> {
+    tooltip(e, container(text(words).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
 }
 
 fn head_of(i: &RangeInput) -> usize {

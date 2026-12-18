@@ -182,8 +182,12 @@ pub fn text_faint() -> Color {
 
 /// Text on a fill of the accent: whichever of the mode's ink and its opposite reads better.
 pub fn on_accent() -> Color {
-    let a = current().accent;
-    if contrast(Color::WHITE, a) >= contrast(LIGHT_INK, a) { Color::WHITE } else { LIGHT_INK }
+    ink_on(current().accent)
+}
+
+/// Whichever of the two inks (white, the light mode's warm black) reads better on `ground`.
+pub fn ink_on(ground: Color) -> Color {
+    if contrast(Color::WHITE, ground) >= contrast(LIGHT_INK, ground) { Color::WHITE } else { LIGHT_INK }
 }
 
 /// Raised surfaces, by step: hover, pressed, input wells.

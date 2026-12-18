@@ -1,14 +1,15 @@
 //! The piano room's geometry, built in code once (metres, y up, the floor at 0; the piano's
-//! keys face +z, toward the eye on arrival):
+//! keys face +z, toward the eye on arrival). There are no walls: an open floor in dark space.
 //!
-//! - **lines** (glowing wireframe): the room's edges and rails, a window on the back wall, a
-//!   door on the left, the ceiling's beams, the floor's old heavy planks ([`planks`]: long
-//!   boards of varying widths along the room, staggered end joints, a few nail ticks), and the
-//!   upright's case, lid, fallboard, music desk, panels, legs and toe blocks;
+//! - **lines** (glowing wireframe): the floor's old heavy planks ([`planks`]: long boards of
+//!   varying widths, staggered end joints, a few nail ticks) running on past where the room's
+//!   walls once stood and fading out there ([`floor_fade`]), and the upright's case, lid,
+//!   fallboard, music desk, panels, legs and toe blocks;
 //! - **solids** (lit by the candles): the 88 keys (ivory and ebony, each tagged with its key
-//!   so it dips when played), the felt strip behind them, the pedals (brass, tagged), the two
-//!   candlesticks (brass) and their candles (wax); and dark **occluders** in the room's own
-//!   colour where the piano's case is, so lines behind it are hidden as in the lobby.
+//!   so it dips when played), the felt strip behind them, the pedals (brass, tagged), and dark
+//!   **occluders** in the room's own colour where the piano's case is, so lines behind it are
+//!   hidden as in the lobby; last the two candlesticks (brass) and their candles (wax), from
+//!   [`Solids::candles_at`] on (left out when the candles are hidden).
 //!
 //! Proportions are an ordinary upright's: 1.50 m wide, 0.60 m deep with its keys, 1.22 m
 //! tall, the keys' tops at 0.74 m.
@@ -24,16 +25,10 @@ pub struct Seg {
 /// What a line is: its ink's strength.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The room's edges and base rail.
-    Edge,
-    /// Chair and picture rails, the ceiling's beams.
-    Rail,
     /// The floor's board seams and end joints.
     Plank,
     /// Nail ticks.
     Nail,
-    /// The window and the door.
-    Opening,
     /// The piano.
     Piano,
 }
@@ -42,11 +37,8 @@ impl Kind {
     /// The line's strength (its glow's and core's).
     pub fn strength(self) -> f32 {
         match self {
-            Kind::Edge => 0.42,
-            Kind::Rail => 0.16,
             Kind::Plank => 0.09,
             Kind::Nail => 0.07,
-            Kind::Opening => 0.28,
             Kind::Piano => 0.55,
         }
     }
@@ -82,6 +74,8 @@ pub const SEG_BYTES: u64 = 28;
 pub struct Solids {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// Where the candlesticks' indices start (they are last).
+    pub candles_at: usize,
 }
 
 impl Solids {
@@ -319,13 +313,39 @@ pub fn planks(x0: f32, x1: f32, z0: f32, z1: f32) -> Vec<Seg> {
     out
 }
 
-// ---- the room -----------------------------------------------------------------------------
+// ---- the floor ----------------------------------------------------------------------------
 
-fn rect_y(out: &mut Vec<Seg>, x: f32, z0: f32, z1: f32, y: f32, kind: Kind) {
-    let c = [[-x, y, z0], [x, y, z0], [x, y, z1], [-x, y, z1]];
-    for i in 0..4 {
-        out.push(Seg { a: c[i], b: c[(i + 1) % 4], kind });
-    }
+/// How far past the old walls the floor fades out, as a share of the distance from the room's
+/// middle to them (the floor is gone at 1 + this).
+pub const FADE_BEYOND: f32 = 0.8;
+
+/// How much of the floor shows at (`x`, `z`): all of it inside where the walls stood, then
+/// fading smoothly to nothing [`FADE_BEYOND`] further out (measured in the room's own
+/// proportions, so the fade's edge is a rounded rectangle, its corners round).
+pub fn floor_fade(r: &super::camera::Room, x: f32, z: f32) -> f32 {
+    let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
+    let u = (x.abs() / r.half_w - 1.0).max(0.0);
+    let v = ((z - zc).abs() / hd - 1.0).max(0.0);
+    let d = (u * u + v * v).sqrt();
+    let t = (d / FADE_BEYOND).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// The floor's extent: x `x0 … x1`, z `z0 … z1` (out to where the fade ends).
+pub fn floor_extent(r: &super::camera::Room) -> (f32, f32, f32, f32) {
+    let (hd, zc) = (0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1));
+    let k = 1.0 + FADE_BEYOND;
+    (-r.half_w * k, r.half_w * k, zc - hd * k, zc + hd * k)
+}
+
+/// The floor's lines: the planks out to where the fade ends (those wholly past it left out).
+pub fn floor(r: &super::camera::Room) -> Vec<Seg> {
+    let (x0, x1, z0, z1) = floor_extent(r);
+    let shows = |p: [f32; 3]| floor_fade(r, p[0], p[2]) > 0.0;
+    planks(x0, x1, z0, z1)
+        .into_iter()
+        .filter(|s| shows(s.a) || shows(s.b) || shows([0.5 * (s.a[0] + s.b[0]), 0.0, 0.5 * (s.a[2] + s.b[2])]))
+        .collect()
 }
 
 /// The edges of the box `lo … hi`.
@@ -340,59 +360,12 @@ fn line(out: &mut Vec<Seg>, a: [f32; 3], b: [f32; 3], kind: Kind) {
     out.push(Seg { a, b, kind });
 }
 
-/// A rectangle in the plane x = `x` (a wall's), from (y0, z0) to (y1, z1).
-fn rect_x(out: &mut Vec<Seg>, x: f32, y0: f32, y1: f32, z0: f32, z1: f32, kind: Kind) {
-    let c = [[x, y0, z0], [x, y0, z1], [x, y1, z1], [x, y1, z0]];
-    for i in 0..4 {
-        line(out, c[i], c[(i + 1) % 4], kind);
-    }
-}
-
 /// A rectangle in the plane z = `z`, from (x0, y0) to (x1, y1).
 fn rect_z(out: &mut Vec<Seg>, z: f32, x0: f32, x1: f32, y0: f32, y1: f32, kind: Kind) {
     let c = [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
     for i in 0..4 {
         line(out, c[i], c[(i + 1) % 4], kind);
     }
-}
-
-/// The room's lines (its edges, rails, beams, window, door and planks).
-pub fn room(r: &super::camera::Room) -> Vec<Seg> {
-    let e = 0.03;
-    let (x, z0, z1, h) = (r.half_w - e, r.z0 + e, r.z1 - e, r.h - e);
-    let mut out = Vec::new();
-    rect_y(&mut out, x, z0, z1, e, Kind::Edge);
-    rect_y(&mut out, x, z0, z1, h, Kind::Edge);
-    for (cx, cz) in [(-x, z0), (x, z0), (x, z1), (-x, z1)] {
-        line(&mut out, [cx, e, cz], [cx, h, cz], Kind::Edge);
-    }
-    rect_y(&mut out, x, z0, z1, 0.14, Kind::Edge);
-    rect_y(&mut out, x, z0, z1, 0.95, Kind::Rail);
-    rect_y(&mut out, x, z0, z1, 2.65, Kind::Rail);
-    // The ceiling's beams across the room, two edges each.
-    let mut bz = z0 + 0.9;
-    while bz < z1 - 0.5 {
-        for dz in [-0.07, 0.07] {
-            line(&mut out, [-x, h, bz + dz], [x, h, bz + dz], Kind::Rail);
-        }
-        bz += 1.4;
-    }
-    // The back wall's tall window: frame, sill, mullion and transom.
-    let wz = z0;
-    rect_z(&mut out, wz, -1.05, 1.05, 0.95, 2.55, Kind::Opening);
-    rect_z(&mut out, wz, -0.98, 0.98, 1.02, 2.48, Kind::Opening);
-    line(&mut out, [-1.15, 0.93, wz + 0.02], [1.15, 0.93, wz + 0.02], Kind::Opening);
-    line(&mut out, [0.0, 1.02, wz], [0.0, 2.48, wz], Kind::Opening);
-    line(&mut out, [-0.98, 1.85, wz], [0.98, 1.85, wz], Kind::Opening);
-    // The left wall's door: frame, two panels.
-    let dx = -x;
-    rect_x(&mut out, dx, 0.0, 2.2, 1.6, 2.55, Kind::Opening);
-    rect_x(&mut out, dx, 0.0, 2.28, 1.52, 2.63, Kind::Opening);
-    rect_x(&mut out, dx, 1.25, 2.02, 1.72, 2.43, Kind::Rail);
-    rect_x(&mut out, dx, 0.18, 1.05, 1.72, 2.43, Kind::Rail);
-    line(&mut out, [dx, 1.05, 2.36], [dx, 1.05, 2.44], Kind::Opening);
-    out.extend(planks(-x, x, z0, z1));
-    out
 }
 
 // ---- the piano ----------------------------------------------------------------------------
@@ -518,7 +491,7 @@ fn candlestick(s: &mut Solids, x: f32, z: f32) {
     s.lathe(x, z, &[(WICK_TOP - 0.009, 0.0012), (WICK_TOP, 0.0010)], 6, Mat::Ebony);
 }
 
-/// The solids: the keys, the felt, the pedals, the candlesticks, and the case's occluders.
+/// The solids: the case's occluders, the keys, the felt, the pedals, then the candlesticks.
 pub fn solids() -> Solids {
     let mut s = Solids::default();
     occluders(&mut s);
@@ -532,15 +505,16 @@ pub fn solids() -> Solids {
     for (i, x) in PEDAL_X.into_iter().enumerate() {
         s.cuboid([x - 0.013, 0.05, 0.03], [x + 0.013, 0.062, 0.14], Mat::Brass, (KEYS + i) as f32);
     }
+    s.candles_at = s.indices.len();
     for x in [-CANDLE_X, CANDLE_X] {
         candlestick(&mut s, x, CANDLE_Z);
     }
     s
 }
 
-/// Every line in the room.
+/// Every line: the floor's and the piano's.
 pub fn lines() -> Vec<Seg> {
-    let mut out = room(&super::camera::ROOM);
+    let mut out = floor(&super::camera::ROOM);
     out.extend(piano_lines());
     out
 }

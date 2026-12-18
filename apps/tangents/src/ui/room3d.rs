@@ -7,6 +7,9 @@
 //! - [`scene`]: the geometry, the floor's planks, the keys' places and picking (pure, tested);
 //! - [`gpu`]: the pipelines and `room.wgsl`, the shading.
 //!
+//! The app chooses the background and the lines' colour (the glow follows the lines); whether
+//! the room is dark and the lines glow or are inked follows from the two.
+//!
 //! The widget keeps the eye (its state); the app gives it the keys' dips, the candles and the
 //! flames' clock, and hears the keys pressed with the pointer ([`Input`]). It asks for frames
 //! only while the eye moves; the flames move on the app's tick for the room (see
@@ -46,9 +49,11 @@ pub struct Room<M> {
     pub time: f32,
     /// The candles pad: across (warmth) and up (brightness), 0 … 1.
     pub candles: (f32, f32),
+    /// The candles drawn (hidden, their light stays: the same light on the keys, the same pad).
+    pub candles_shown: bool,
     /// A view to go to, once per new number.
     pub preset: (u32, Preset),
-    pub dark: bool,
+    /// The lines' colour (their glow is of it) and the room's background.
     pub ink: Color,
     pub bg: Color,
     pub on: fn(Input) -> M,
@@ -74,6 +79,9 @@ pub struct State {
 pub fn view<'a, M: 'a>(room: Room<M>) -> Element<'a, M> {
     shader::Shader::new(room).width(Length::Fill).height(Length::Fill).into()
 }
+
+/// A background darker than this (relative luminance) makes a dark room.
+const DARK_ROOM: f32 = 0.18;
 
 fn linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
@@ -108,13 +116,18 @@ impl<M> Room<M> {
         let w = scene::wicks();
         let mut dips = [0.0; 92];
         dips.copy_from_slice(&self.dips);
+        let lum = crate::ui::theme::luminance;
+        let r = &camera::ROOM;
         gpu::Frame {
             view_proj: eye.view_proj(aspect),
             eye: eye.pose().pos,
             time: self.time,
             ink: rgb(self.ink),
             bg: rgb(self.bg),
-            dark: self.dark,
+            dark: lum(self.bg) < DARK_ROOM,
+            glow: lum(self.ink) > lum(self.bg),
+            candles: self.candles_shown,
+            floor: [r.half_w, 0.5 * (r.z1 - r.z0), 0.5 * (r.z0 + r.z1), scene::FADE_BEYOND],
             flames: [(w[0], lights[0]), (w[1], lights[1])],
             flame_col: col,
             flame_h: h,

@@ -1,4 +1,4 @@
-// The piano room: glowing wireframe lines (instanced quads, expanded on the screen, a thin core
+// The piano room (an open floor in dark space, no walls): glowing wireframe lines (instanced quads, expanded on the screen, a thin core
 // and a soft halo), lit solids (keys, brass, wax; the case's occluders in the room's own colour),
 // the candle flames (a pixel-cell flame in the manner of warped golf's candelabra, and a halo),
 // then the composite over the app with the security camera's lens (a barrel, a vignette) and a
@@ -8,7 +8,7 @@ struct U {
     view_proj: mat4x4<f32>,
     // xyz: the eye; w: time, s
     eye: vec4<f32>,
-    // rgb: the lines' ink (linear); w: dark theme (1/0)
+    // rgb: the lines' ink (linear); w: a dark room (1/0)
     ink: vec4<f32>,
     // rgb: the room's colour (linear); w: the target is sRGB (1/0)
     bg: vec4<f32>,
@@ -23,6 +23,11 @@ struct U {
     look: vec4<f32>,
     // x: the composite's y; y: the grain (1/0)
     extra: vec4<f32>,
+    // x: the lines glow (added light; 0: ink over the room); y: the candles drawn (1/0)
+    opts: vec4<f32>,
+    // The floor's fade: the old walls' half width and half depth, the room's middle (z), and how
+    // far past the walls the floor is gone (see `scene::floor_fade`).
+    floor: vec4<f32>,
     // The keys' dips (0 … 1): 88 keys, then the three pedals.
     dips: array<vec4<f32>, 23>,
 };
@@ -65,6 +70,13 @@ fn candle_light(p: vec3<f32>) -> vec3<f32> {
     let fa = u.flame0.w / (1.0 + dot(a, a) * 2.2);
     let fb = u.flame1.w / (1.0 + dot(b, b) * 2.2);
     return u.flame_col.rgb * (fa + fb);
+}
+
+// How much of the floor shows at `p` (as `scene::floor_fade`).
+fn floor_fade(p: vec3<f32>) -> f32 {
+    let across = max(abs(p.x) / u.floor.x - 1.0, 0.0);
+    let along = max(abs(p.z - u.floor.z) / u.floor.y - 1.0, 0.0);
+    return 1.0 - smoothstep(0.0, u.floor.w, length(vec2<f32>(across, along)));
 }
 
 // ---- the lines --------------------------------------------------------------------------------
@@ -120,7 +132,7 @@ fn vs_line(l: LIn, @builtin(vertex_index) vi: u32) -> LOut {
     let n = vec2<f32>(-d.y, d.x);
     let px = u.look.z;
     // The halo's reach (the core is thin inside it).
-    let reach = 7.0 * px;
+    let reach = 5.0 * px;
     // Corners: (end, side), two triangles.
     var ends = array<f32, 6>(0.0, 1.0, 1.0, 0.0, 1.0, 0.0);
     var sides = array<f32, 6>(-1.0, -1.0, 1.0, -1.0, 1.0, 1.0);
@@ -147,21 +159,23 @@ fn fs_line(i: LOut) -> @location(0) vec4<f32> {
     // Past the ends the distance grows from the cap (the quad reaches past each end).
     let past = max(max(-i.at.y, i.at.y - i.len), 0.0);
     let dist = length(vec2<f32>(across, past));
-    let core_w = 0.45 * px;
-    let core = 1.0 - smoothstep(core_w - 0.55, core_w + 0.55, dist);
-    let sigma = 2.1 * px;
+    // A fine core (a hair over half a point across) and a tight halo.
+    let core_w = 0.22 * px;
+    let core = 1.0 - smoothstep(core_w - 0.5, core_w + 0.5, dist);
+    let sigma = 1.4 * px;
     let halo = exp(-(dist * dist) / (sigma * sigma));
-    let st = i.strength;
+    // The floor fades out past where the walls stood.
+    let st = i.strength * floor_fade(i.world);
     let warm = candle_light(i.world);
-    if (u.ink.w > 0.5) {
-        // Dark: added light, the ink warmed near the candles.
+    if (u.opts.x > 0.5) {
+        // Glowing: added light, the ink warmed near the candles.
         let ink = u.ink.rgb * (0.8 + 0.25 * u.look.y) + warm * 0.9;
-        let c = ink * (core * 0.9 + halo * 0.24) * st;
+        let c = ink * (core * 1.05 + halo * 0.17) * st;
         return vec4<f32>(encode(min(c, vec3<f32>(1.0))), 0.0);
     }
-    // Light: dark ink over the room, a faint glow round it.
+    // Inked: the lines' colour over the room, a faint glow round it.
     let ink = u.ink.rgb + warm * 0.15;
-    let a = sat((core * 0.9 + halo * 0.14) * st * 1.25);
+    let a = sat((core * 1.05 + halo * 0.10) * st * 1.25);
     return vec4<f32>(encode(ink) * a, a);
 }
 
@@ -369,7 +383,9 @@ fn fs_flame(i: FOut) -> @location(0) vec4<f32> {
         // The halo: the bloom the lobby's flames get.
         let q = (i.uv - vec2<f32>(0.5)) * 2.0;
         let r2 = dot(q, q);
-        let g = (exp(-r2 * 9.0) * 0.55 + exp(-r2 * 2.6) * 0.16) * light * 0.55;
+        // Down to nothing at the quad's rim (no edge shows on an open background).
+        let rim = sat(1.0 - r2);
+        let g = (exp(-r2 * 9.0) * 0.55 + exp(-r2 * 2.6) * 0.16) * light * 0.55 * rim * rim;
         let c = u.flame_col.rgb * g;
         return vec4<f32>(encode(min(c, vec3<f32>(1.0))), g * 0.25 * (1.0 - dark));
     }

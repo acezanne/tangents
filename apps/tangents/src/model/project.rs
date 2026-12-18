@@ -195,12 +195,37 @@ fn is_default_audio(a: &soundcraft_playback::AudioConfig) -> bool {
 }
 
 /// The piano room's remembered settings (see `app::piano_room`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PianoRoomPrefs {
     /// The candles pad's puck, 0 … 1 across and up (the low corner, 0 0, is dim).
     pub candles: (f32, f32),
     /// The floating roll's height, points.
     pub roll_h: f32,
+    /// The candles (and their flames) not drawn; their light stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub candles_hidden: bool,
+    /// Per theme mode, the room's own background and line colours (as the theme's colours are
+    /// kept: "#rrggbb", `None` the default).
+    #[serde(default, skip_serializing_if = "RoomColors::is_default")]
+    pub dark: RoomColors,
+    #[serde(default, skip_serializing_if = "RoomColors::is_default")]
+    pub light: RoomColors,
+}
+
+/// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the
+/// theme's ink).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomColors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<String>,
+}
+
+impl RoomColors {
+    pub fn is_default(&self) -> bool {
+        *self == RoomColors::default()
+    }
 }
 
 fn yes() -> bool {
