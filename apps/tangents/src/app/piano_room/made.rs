@@ -206,8 +206,9 @@ fn file_map(s: &super::midi_play::Schedule, at: f64) -> Option<(TempoMap, u8)> {
     let bar_starts: Vec<usize> = s.beats.iter().enumerate().filter(|(_, b)| b.1).map(|(i, _)| i).collect();
     let k = bar_starts.partition_point(|i| beats[*i] <= at + 1e-6).checked_sub(1)?;
     let n = bar_starts.get(k + 1).map_or(4, |e| e - bar_starts[k]);
-    // The beat's note value from its length in ticks.
-    let den = s.source.as_ref().and_then(|src| src.beats.windows(2).next().map(|w| (PPQ * 4) / (w[1].0 - w[0].0).max(1))).unwrap_or(4);
+    // The beat's note value from its length in ticks (that bar's first beat's).
+    let i = bar_starts[k].min(beats.len().saturating_sub(2));
+    let den = s.source.as_ref().and_then(|src| src.beats.get(i..i + 2).map(|w| (PPQ * 4) / (w[1].0 - w[0].0).max(1))).unwrap_or(4);
     let num = u8::try_from(n).unwrap_or(4).clamp(1, 12);
     Some((TempoMap { beats, bar_starts, beats_per_bar: num, confidence: 1.0 }, u8::try_from(den).unwrap_or(4)))
 }

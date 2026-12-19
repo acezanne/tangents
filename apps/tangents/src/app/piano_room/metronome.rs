@@ -16,7 +16,7 @@
 //! the grid clicks on its own beats while the switch is on, a part off the grid never clicks.
 //!
 //! **Bars to loop.** Where the timeline is on the grid, the roll shows faint bar and beat lines
-//! (a file's own while a file shows and the metronome is on; those found in free playing where
+//! (a file's own while a file shows, whatever the switch says; those found in free playing where
 //! it is off the grid, see `found`) and a thin strip along its top: dragged there, a range of whole bars
 //! is chosen (a soft band with a handle at each end, dragged to move that end); a click on the
 //! strip outside it clears it. A file, a capture played again, and the click loop it.
@@ -149,7 +149,8 @@ impl super::RoomState {
                 return (bars[i], bars[i] + len.max(1e-3));
             }
         }
-        let c = match self.grid_at(t) {
+        let grid = if self.shows_file() { self.file_grid.at(t).and_then(|g| g.0.clock) } else { self.grid_at(t) };
+        let c = match grid {
             Some(c) => c,
             None => match self.found_map().and_then(|m| m.bar_span(t)) {
                 Some(span) => return span,
@@ -160,11 +161,12 @@ impl super::RoomState {
         (c.bar_start(k), c.bar_start(k + 1))
     }
 
-    /// Whether there are bars at `t` of the timeline shown: a file's (the metronome on), the
-    /// grid's where it was played to the metronome, those found where it was not.
+    /// Whether there are bars at `t` of the timeline shown: a file's (its own, whatever the
+    /// switch says; one without beats: the metronome on), the grid's where it was played to the
+    /// metronome, those found where it was not.
     pub fn bars_at(&self, t: f64) -> bool {
         if self.shows_file() {
-            return self.metronome;
+            return self.file_bars();
         }
         self.grid_at(t).is_some() || self.found_map().is_some_and(|m| m.bar_span(t).is_some())
     }
@@ -188,11 +190,17 @@ impl super::RoomState {
         if self.regions.is_empty() { !self.metronome } else { self.regions.any_free() }
     }
 
-    /// Whether the roll has bars now: a file's while the metronome is on; else the grid's where
+    /// Whether a file shown has bars: its own grid (see `grid`: always, from its tempo and
+    /// signature), or, one without beats, the room's while the metronome is on.
+    pub fn file_bars(&self) -> bool {
+        !self.file_grid.is_empty() || self.metronome
+    }
+
+    /// Whether the roll has bars now: a file's (see [`Self::file_bars`]); else the grid's where
     /// it was played to the metronome, or those found in free playing.
     pub fn has_bars(&self) -> bool {
         if self.shows_file() {
-            return self.metronome;
+            return self.file_bars();
         }
         self.any_grid() || self.found_map().is_some()
     }
@@ -210,15 +218,15 @@ impl super::RoomState {
 }
 
 impl Tangents {
-    /// The roll's bar and beat lines: the file's own beats while a file shows (the metronome
-    /// on); else each part's own (see `grid`): the metronome's where it was played to it,
+    /// The roll's bar and beat lines: the file's own beats while a file shows (whatever the
+    /// switch says); else each part's own (see `grid`): the metronome's where it was played to it,
     /// whatever the switch says now, and those found where it was not.
     pub(super) fn room_grid(&self, w: f32) -> Vec<GridLine> {
         let r = &self.room;
         let (a, b) = super::timeline::window(r.head(), r.zoom, r.playhead, w);
         // Beats closer than 6 points: the bars only.
         let min = 6.0 / f64::from(r.zoom.max(1e-3));
-        if r.shows_file() && !r.metronome {
+        if r.shows_file() && !r.file_bars() {
             return Vec::new();
         }
         if r.shows_file()
@@ -335,8 +343,9 @@ impl Tangents {
         }
         r.metronome = on;
         super::trace::say(format_args!("metronome switched {} ({})", if on { "on" } else { "off" }, if r.live() { "following now" } else { "playing back: its sound only" }));
-        // A file's bars come and go with the switch: those chosen on them go.
-        if r.shows_file() {
+        // A file's own bars stay whatever the switch says (it only sounds the click); those of
+        // one without beats come and go with it: chosen on them, they go.
+        if r.shows_file() && r.file_grid.is_empty() {
             r.band = None;
         }
         if on {

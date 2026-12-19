@@ -127,6 +127,47 @@ impl Regions {
         out
     }
 
+    /// A midi file's timeline as regions, all on the grid: its own beats (`s.beats`, from its
+    /// tempo and signature meta events, or as fixed), bar 1 at its start. A tempo or signature
+    /// change begins a region of its own, from the beat it falls on (a change within a beat:
+    /// that beat its own region). None without two beats (one made by hand).
+    pub fn file(s: &super::midi_play::Schedule) -> Regions {
+        let b = &s.beats;
+        if b.len() < 2 {
+            return Regions::default();
+        }
+        // The beats' ticks, for each beat's note value.
+        let ticks = s.source.as_ref().map(|src| &src.beats).filter(|t| t.len() == b.len());
+        let q4 = i64::from(soundcraft_midi::PPQ) * 4;
+        let bars: Vec<usize> = std::iter::once(0).chain((1..b.len()).filter(|i| b[*i].1)).collect();
+        let mut out: Vec<Region> = Vec::new();
+        for i in 0..b.len() {
+            // This beat's length and note value (the last: the one before's).
+            let j = i.min(b.len() - 2);
+            let len = (b[j + 1].0 - b[j].0).max(1e-6);
+            let den = ticks.map_or(4, |t| u8::try_from((q4 / (t[j + 1].0 - t[j].0).max(1)).clamp(1, 64)).unwrap_or(4));
+            // Its bar: where it begins, how many beats (the last, cut short at the file's end:
+            // the one before's).
+            let k = bars.partition_point(|s| *s <= i) - 1;
+            let num = match (bars.get(k + 1), k.checked_sub(1)) {
+                (Some(next), _) => next - bars[k],
+                (None, Some(p)) => bars[k] - bars[p],
+                (None, None) => b.len() - bars[k],
+            };
+            let num = u8::try_from(num.clamp(1, 255)).unwrap_or(4);
+            let clock = Clock { bpm: 60.0 / len, num, den, t0: b[i].0 - (i - bars[k]) as f64 * len };
+            // The region before goes on where this beat is one of its own, on the same count.
+            let same = out.last().and_then(|r| r.clock).is_some_and(|c| {
+                let at = c.beats_at(b[i].0);
+                (c.bpm - clock.bpm).abs() < 1e-6 * c.bpm && c.num == num && c.den == den && (at - at.round()).abs() < 1e-6 && c.accent(at.round() as i64) == (i == bars[k])
+            });
+            if !same {
+                out.push(Region { from: b[i].0, clock: Some(clock) });
+            }
+        }
+        Regions(out)
+    }
+
     /// A region as a capture's line.
     pub fn line(r: &Region) -> Line {
         let c = r.clock;

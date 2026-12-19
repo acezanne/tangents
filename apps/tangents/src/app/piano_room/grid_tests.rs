@@ -252,3 +252,102 @@ fn a_capture_made_before_the_grid_lines_loads_with_its_metronome_parts() {
     assert!(l.contains(&(3000, true)) && l.contains(&(3600, false)) && l.iter().all(|l| l.0 >= 3000), "{l:?}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old, "read, not rewritten");
 }
+
+/// A midi file of `beats` quarter notes (one struck on each) with the tempo and signature meta
+/// events given, dropped in the room and paused at its start.
+fn file_dropped(a: &mut Tangents, tempos: Vec<(i64, f64)>, meters: Vec<(i64, u8, u8)>, beats: i64) -> crate::tempdir::TempDir {
+    use soundcraft_midi::{Note, PPQ, Sequence, Smf, SmfTrack};
+    let q = i64::from(PPQ);
+    let notes = (0..beats).map(|k| Note { pitch: 60 + (k % 7) as u8, velocity: 90, release_velocity: 64, channel: 0, start: k * q, length: q / 2 }).collect();
+    let smf = Smf { tracks: vec![SmfTrack { name: "a".into(), sequence: Sequence { notes, ctrls: Vec::new(), sysex: Vec::new() } }], tempos, meters, ..Smf::default() };
+    let dir = crate::tempdir::TempDir::new("tangents-room-file-bars");
+    let path = dir.join("tune.mid");
+    std::fs::write(&path, soundcraft_midi::write_smf(&smf).unwrap()).unwrap();
+    let _ = a.update(Message::Audio(crate::app::audio::AudioMsg::Dropped(path)));
+    let f = a.room.file.as_ref().expect("it plays");
+    f.set_paused(true);
+    f.seek(0.0);
+    dir
+}
+
+/// The roll's bar lines of what shows (24 s across from 12 s before the playhead), to a ms.
+fn file_bars(a: &mut Tangents) -> Vec<i64> {
+    (a.room.zoom, a.room.playhead) = (40.0, 0.5);
+    a.room_grid(960.0).iter().filter(|l| l.bar).map(|l| (l.t * 1e3).round() as i64).collect()
+}
+
+/// Bars chosen on the strip: pressed at `t`, dragged a little, let go.
+fn choose(a: &mut Tangents, t: f64) {
+    let now = Instant::now();
+    a.room_roll(super::roll::RollInput::Strip(Phase::Press, t), now);
+    a.room_roll(super::roll::RollInput::Strip(Phase::Drag, t + 0.05), now);
+    a.room_roll(super::roll::RollInput::Strip(Phase::Let, t + 0.05), now);
+}
+
+/// (To 0.1 ms: a file's tempo is kept in whole microseconds a beat.)
+fn near(x: Option<(f64, f64)>, want: (f64, f64)) -> bool {
+    x.is_some_and(|x| (x.0 - want.0).abs() < 1e-4 && (x.1 - want.1).abs() < 1e-4)
+}
+
+#[test]
+fn a_midi_file_has_its_own_bars_tempo_and_signature_with_the_metronome_off_and_a_project_made_of_them() {
+    let root = crate::tempdir::TempDir::new("tangents-room-file-grid");
+    let mut a = booted(&root);
+    assert!(!a.room.metronome, "off: playing freely");
+    // 3/4 at 90 for two bars (4 s), then 4/4 at 120.
+    let q = i64::from(soundcraft_midi::PPQ);
+    let _dir = file_dropped(&mut a, vec![(0, 90.0), (6 * q, 120.0)], vec![(0, 3, 4), (6 * q, 4, 4)], 14);
+    assert_eq!(shape(&a.room.file_grid), vec![(0, Some((90_000, 3, 0))), (4000, Some((120_000, 4, 4000)))], "two regions of its own grid");
+    assert!(a.room.has_bars() && a.room_strip_on());
+    let bars = file_bars(&mut a);
+    assert!(bars.starts_with(&[0, 2000, 4000, 6000]), "its bars: {bars:?}");
+    // A bar chosen to loop on the strip; what it makes has that bar's tempo and signature.
+    choose(&mut a, 2.1);
+    assert!(near(a.room.loop_span(), (2.0, 4.0)), "the second bar: {:?}", a.room.loop_span());
+    let t = a.room_take().unwrap();
+    assert_eq!((t.bpm, t.meter), (90.0, (3, 4)));
+    let first = a.room.loop_span();
+    (a.room.band, a.room.band_file) = (Some(a.room.bar_of(4.1)), true);
+    let t = a.room_take().unwrap();
+    assert_eq!((t.bpm, t.meter), (120.0, (4, 4)), "the bar after the change: its own");
+    (a.room.band, a.room.band_file) = (first, true);
+    // The metronome switched on and off: the click only (follows the file's region), the bars stay.
+    room(&mut a, RoomMsg::Metronome(true));
+    assert!(a.room.metronome && near(a.room.loop_span(), (2.0, 4.0)));
+    a.room.file.as_ref().unwrap().seek(4.6);
+    assert_eq!(a.room.click_part().map(|p| ((p.clock.bpm * 1e3).round() as i64, p.clock.num, (p.from * 1e3).round() as i64)), Some((120_000, 4, 4000)));
+    a.room.file.as_ref().unwrap().seek(1.0);
+    assert_eq!(a.room.click_part().map(|p| ((p.clock.bpm * 1e3).round() as i64, p.clock.num, (p.from * 1e3).round() as i64)), Some((90_000, 3, 0)));
+    room(&mut a, RoomMsg::Metronome(true));
+    assert!(!a.room.metronome && near(a.room.loop_span(), (2.0, 4.0)) && !file_bars(&mut a).is_empty());
+    // "make project".
+    let was = (a.gallery.welcome.is_some(), a.room.open);
+    a.room_make_project().unwrap();
+    a.slide_follow(was.0, was.1);
+    assert!((a.studio.bpm() - 90.0).abs() < 1e-9 && a.studio.meter() == (3, 4), "{} {:?}", a.studio.bpm(), a.studio.meter());
+    assert_eq!(a.studio.bars(), 1);
+}
+
+#[test]
+fn a_midi_file_without_tempo_events_has_bars_as_midi_reads_it_or_at_the_rooms_tempo_when_fixed() {
+    let root = crate::tempdir::TempDir::new("tangents-room-file-plain");
+    let mut a = booted(&root);
+    let _dir = file_dropped(&mut a, Vec::new(), Vec::new(), 12);
+    // As written: midi's own 120 in 4/4.
+    assert_eq!(shape(&a.room.file_grid), vec![(0, Some((120_000, 4, 0)))]);
+    assert!(a.room.has_bars() && file_bars(&mut a).starts_with(&[0, 2000, 4000]));
+    choose(&mut a, 2.1);
+    assert!(near(a.room.loop_span(), (2.0, 4.0)));
+    let t = a.room_take().unwrap();
+    assert_eq!((t.bpm, t.meter), (120.0, (4, 4)));
+    // Fixed: the room's tempo (its bars move with it, the band too).
+    room(&mut a, RoomMsg::Bpm("90".into()));
+    room(&mut a, RoomMsg::MidiFixed(true));
+    assert_eq!(shape(&a.room.file_grid), vec![(0, Some((90_000, 4, 0)))]);
+    let bar: f64 = 4.0 * 60.0 / 90.0;
+    assert!(file_bars(&mut a).starts_with(&[0, (bar * 1e3).round() as i64]));
+    choose(&mut a, 0.1);
+    assert!(near(a.room.loop_span(), (0.0, bar)), "{:?}", a.room.loop_span());
+    let t = a.room_take().unwrap();
+    assert_eq!((t.bpm, t.meter), (90.0, (4, 4)));
+}

@@ -28,8 +28,9 @@
 //!   without a glide; with a glide, when it has slowed to the playing speed going forward (the
 //!   glide eases into playback, no stop between) or come to rest. What was paused stays paused.
 //!
-//! A file shows its own beats: the click follows it only when it plays at the room's tempo
-//! (fixed, at 100 %); otherwise it is silent while the file plays.
+//! A file shows its own beats (its tempo and signature, see `grid`): the click follows them
+//! while it plays at 100 % (as written or fixed); at another speed it is silent while the file
+//! plays.
 
 use super::metronome::Clock;
 use super::{RoomState, Tangents};
@@ -121,8 +122,9 @@ impl RoomState {
 
     /// The part of the timeline shown the playhead is in, if it is on a grid the click follows:
     /// on the room's own timeline, the region there (see `grid`: none where it was played with
-    /// the metronome off); on a file's, its first beat at the room's tempo while it plays at it
-    /// (fixed, at 100 %), else none.
+    /// the metronome off); on a file's, while it plays at 100 %, the region of its own grid there
+    /// (its tempo and signature, as written or fixed; one without beats: its first beat at the
+    /// room's tempo while fixed), else none.
     pub fn click_part(&self) -> Option<Part> {
         if !self.shows_file() {
             return match self.regions.at(self.head()) {
@@ -130,8 +132,14 @@ impl RoomState {
                 None => self.metronome.then(|| Part { clock: self.music(), from: f64::NEG_INFINITY, to: f64::INFINITY }),
             };
         }
+        if (self.speed() - 1.0).abs() >= 1e-6 {
+            return None;
+        }
+        if let Some((r, to)) = self.file_grid.at(self.head()) {
+            return r.clock.map(|clock| Part { clock, from: r.from, to });
+        }
         let c = self.music();
-        let s = self.timed.as_ref().filter(|_| self.midi_fixed && (self.speed() - 1.0).abs() < 1e-6)?;
+        let s = self.timed.as_ref().filter(|_| self.midi_fixed)?;
         Some(Part { clock: Clock { t0: s.beats.first().map_or(0.0, |b| b.0), ..c }, from: f64::NEG_INFINITY, to: f64::INFINITY })
     }
 

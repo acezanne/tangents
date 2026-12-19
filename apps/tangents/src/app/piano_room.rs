@@ -517,10 +517,12 @@ pub struct RoomState {
     pub velocity: u8,
     typed: Vec<(Code, u8)>,
     /// A dropped file playing (or paused), what it plays (to play again; as read), and that
-    /// timed as it plays (as written or at a fixed tempo).
+    /// timed as it plays (as written or at a fixed tempo), and its timeline's regions (see
+    /// `grid`: all on its own grid).
     pub file: Option<FilePlay>,
     schedule: Option<Schedule>,
     timed: Option<Schedule>,
+    file_grid: grid::Regions,
     /// A midi file's speed (the slider's place, 0 … 1: see `midi_play::speed_at`) and its tempo
     /// fixed (true) or as written.
     pub midi_speed: f32,
@@ -673,6 +675,7 @@ impl RoomState {
             file: None,
             schedule: None,
             timed: None,
+            file_grid: grid::Regions::default(),
             midi_speed: saved.and_then(|s| s.midi_speed).filter(|v| v.is_finite()).map_or(0.5, |v| v.clamp(0.0, 1.0)),
             midi_fixed: saved.is_some_and(|s| s.midi_fixed),
             zoom: saved.and_then(|s| s.roll_zoom).filter(|z| z.is_finite()).map_or(timeline::ZOOM, |z| z.clamp(timeline::ZOOM_MIN, timeline::ZOOM_MAX)),
@@ -1269,7 +1272,7 @@ impl Tangents {
         (self.room.paper, self.room.pane, self.room.pedal_was) = (Paper::default(), Pane::default(), false);
         self.room.sounding.clear();
         self.room.schedule = None;
-        self.room.timed = None;
+        (self.room.timed, self.room.file_grid) = (None, grid::Regions::default());
         (self.room.view, self.room.loaded) = (None, None);
         (self.room.regions, self.room.live_regions, self.room.click) = (grid::Regions::default(), None, None);
         self.room_save_prefs();
@@ -1600,6 +1603,7 @@ impl Tangents {
         let Some(out) = self.room_out(sound::FROM_FILE) else { return };
         let timed = schedule.timed(self.room_fixed_bpm());
         self.room.ahead = timed.ahead(self.room.snap_maps().1.as_ref());
+        self.room.file_grid = grid::Regions::file(&timed);
         self.room.timed = Some(timed.clone());
         let f = FilePlay::start(timed, out);
         f.set_speed(self.room.speed());

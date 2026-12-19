@@ -1368,9 +1368,9 @@ fn bars_chosen_on_the_strip_loop_the_file_and_a_click_outside_clears_them() {
     assert_eq!(a.room.loop_span(), None);
     std::thread::sleep(Duration::from_millis(900));
     assert!(a.room.file.as_ref().is_none_or(super::FilePlay::done), "over");
-    // The metronome off: no strip, no lines.
+    // The metronome off: a file keeps its own bars (the switch only sounds the click).
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
-    assert!(!a.room_strip_on() && a.room_grid(960.0).is_empty());
+    assert!(!a.room.metronome && a.room_strip_on() && !a.room_grid(960.0).is_empty());
 }
 
 #[test]
