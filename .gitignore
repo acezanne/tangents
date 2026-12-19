@@ -30,3 +30,6 @@ __pycache__/
 # The piano room library (public-domain and CC MIDI files, see its LICENSES.md); kept out of git
 # until the owner decides, like the trial fonts and the hd piano bank.
 /apps/tangents/assets/library/
+
+# The notation spike's music font (SIL OFL; kept out of git until the owner decides).
+/apps/tangents/assets/fonts-notation/
