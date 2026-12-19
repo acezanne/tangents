@@ -45,12 +45,22 @@ pub fn dir(store: &Store) -> PathBuf {
 /// The room's studio and file: as kept in `store`'s data folder, else new (tg-piano, hd on
 /// when installed).
 fn open(store: Option<&Store>) -> (Studio, ProjectFile) {
-    if let Some(s) = store
-        && let Ok(doc) = read(s)
-    {
-        return doc;
+    let (mut studio, meta) = match store.map(read) {
+        Some(Ok(doc)) => doc,
+        _ => fresh(),
+    };
+    no_pattern(&mut studio);
+    (studio, meta)
+}
+
+/// The room's document plays nothing of its own: the new project's kick on every beat (which a
+/// document made before this was kept with) goes, else the metronome's transport plays it.
+fn no_pattern(studio: &mut Studio) {
+    let hits: Vec<_> = studio.drum_tracks().into_iter().map(|d| (d.track, studio.drum_hits_of(d.track))).filter(|(_, h)| !h.is_empty()).collect();
+    if hits.is_empty() {
+        return;
     }
-    fresh()
+    let _ = studio.action("no pattern", |s, k| hits.iter().try_for_each(|(t, h)| s.delete_drum_hits(k, *t, h)));
 }
 
 fn read(store: &Store) -> Result<(Studio, ProjectFile), String> {
@@ -160,6 +170,38 @@ impl Tangents {
         Scoped::set_alt(&mut self.projects, None);
         Scoped::set_alt(&mut self.player, None);
         Scoped::set_alt(&mut self.studio, None);
+    }
+
+    /// The app's output is about to open again (another device, rate or buffer): the room's
+    /// player, while there is one, is kept (its plug-ins' states) and closed; what it was handed
+    /// (its MIDI feed, the click) for the one [`Self::room_output_open`] opens.
+    pub(in crate::app) fn room_output_close(&mut self) -> Option<soundcraft_playback::Handed> {
+        Scoped::alt(&self.player)?;
+        self.room_save();
+        let old = Scoped::set_alt(&mut self.player, None)?;
+        old.stop();
+        old.close_editors();
+        let handed = old.handed_over();
+        drop(old);
+        let r = &mut self.room;
+        (r.click_running, r.click_offset) = (false, None);
+        Some(handed)
+    }
+
+    /// The room's player open again on the app's output as it is now, handed what the old one
+    /// had; the click goes on from the playhead.
+    pub(in crate::app) fn room_output_open(&mut self, handed: Option<soundcraft_playback::Handed>) {
+        let (Some(handed), Some(session)) = (handed, Scoped::alt(&self.studio).map(|s| s.engine.session_arc())) else { return };
+        let main = Scoped::main(&self.player);
+        let rate = (!main.silent).then_some(main.device_rate);
+        let cfg = self.devices.cfg.clone();
+        let (player, driver) = super::open_player(&cfg, rate)(session);
+        player.hand_over(&handed);
+        if let Some(s) = &mut self.room.sound {
+            s.driver = driver;
+        }
+        Scoped::set_alt(&mut self.player, Some(player));
+        self.room_click_sync();
     }
 
     /// The room's document written now, as a project is (see the module notes); nothing without

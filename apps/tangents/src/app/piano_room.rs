@@ -61,6 +61,8 @@ mod library_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
+mod click_tests;
+#[cfg(test)]
 mod made_tests;
 #[cfg(test)]
 mod handover_tests;
@@ -570,6 +572,9 @@ pub struct RoomState {
     /// playing when the pane was grabbed.
     pub click_running: bool,
     pub click_shots: usize,
+    /// The click's place as heard less the playhead's, since it last started or moved (see
+    /// `sync`; None: not measured yet).
+    pub click_offset: Option<f64>,
     pub resume: Option<sync::Resume>,
     /// The bottom roll's notes in the note colours (the holographic pane's; kept).
     pub roll_colours: bool,
@@ -686,6 +691,7 @@ impl RoomState {
             code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.bpm.or(s.code_bpm)).unwrap_or(code_play::BPM)),
             click_running: false,
             click_shots: 0,
+            click_offset: None,
             resume: None,
             found: found::Found::new(saved.is_some_and(|s| s.found_bars_off)),
             roll_colours: saved.is_some_and(|s| s.roll_colours),

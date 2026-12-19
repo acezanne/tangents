@@ -359,6 +359,9 @@ impl Tangents {
         self.player.close_editors();
         self.poll_editor();
         let handed = self.player.handed_over();
+        // The piano room's player is on the app's output too: it follows (closed first, so a
+        // system with one driver a process has it free).
+        let room = self.room_output_close();
         if one_driver_per_process(&self.devices.cfg) {
             let stand_in = Player::detached(self.studio.engine.session_arc());
             drop(super::scoped::Scoped::set_main(&mut self.player, stand_in));
@@ -376,6 +379,7 @@ impl Tangents {
         if playing {
             self.toggle_play();
         }
+        self.room_output_open(room);
     }
 
     /// Opens the take recorder on the chosen input (once; it stays open until the choice

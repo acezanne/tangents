@@ -61,6 +61,17 @@ pub fn swing_at(clock: &Clock, head: f64) -> f32 {
     super::metronome::SWING * (std::f64::consts::PI * clock.beats_at(head)).cos() as f32
 }
 
+/// How far the click heard at `heard` has slipped from the playhead's `at` (seconds), its usual
+/// `offset` taken away; with a loop of `looped` seconds, the nearest way round (the heard clock
+/// runs straight through the loop's wraps).
+pub fn slip(heard: f64, at: f64, offset: f64, looped: Option<f64>) -> f64 {
+    let d = heard - at - offset;
+    match looped.filter(|l| *l > 1e-6) {
+        Some(l) => d - (d / l).round() * l,
+        None => d,
+    }
+}
+
 /// What the click's player is to do: (start at, locate to, stop) in seconds from its start.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Plan {
@@ -112,25 +123,56 @@ impl RoomState {
 impl Tangents {
     /// The click kept on the timeline: running while it runs, from the playhead, on its beat.
     pub(super) fn room_click_sync(&mut self) {
+        self.room_click_sync_at(soundcraft_playback::clock::now_ns());
+    }
+
+    /// [`Self::room_click_sync`] at `now` on the output clock (`soundcraft_playback::clock`).
+    ///
+    /// The click's place is read where it is heard (its player's output clock, at `now`), not
+    /// where its transport has rendered to: that runs a device buffer and a block ahead, more
+    /// than [`SLIP`] on a large buffer, and every move put it back (a click heard twice; and a
+    /// move silences the player, the piano's notes too). Heard, it is a buffer and the output's
+    /// latency behind the playhead: that offset is measured once after each start or move, and
+    /// only a change of it is a slip.
+    pub(super) fn room_click_sync_at(&mut self, now: u64) {
         let r = &self.room;
         let rate = self.room_rate();
         let clock = r.click_clock();
         let want = r.metronome && r.advancing() && clock.is_some();
         let at = clock.map_or(0.0, |c| r.head() - c.t0);
         let running = r.click_running;
+        let span = self.room_click_span();
+        let looped = span.map(|s| (s.end - s.start) as f64 / rate);
         let Some(p) = Scoped::alt(&self.player) else { return };
-        let pos = p.position() as f64 / rate;
+        let r = &mut self.room;
+        // Without a reading (a start or a move on its way to the audio thread, or a player with
+        // no output clock) it is where it should be.
+        let pos = match p.heard() {
+            Some(h) => {
+                let heard = soundcraft_playback::clock::position_at(h, now, rate as u32) as f64 / rate;
+                match r.click_offset.filter(|_| running) {
+                    Some(offset) => at + slip(heard, at, offset, looped),
+                    None => {
+                        r.click_offset = running.then_some(heard - at);
+                        at
+                    }
+                }
+            }
+            None => at,
+        };
         match plan(want, at, running, pos) {
             Plan::Keep => {}
             Plan::Play(at) => {
-                let span = self.room_click_span();
                 p.play((at * rate).round() as i64, None, span);
-                self.room.click_running = true;
+                (r.click_running, r.click_offset) = (true, None);
             }
-            Plan::Locate(at) => p.locate((at * rate).round() as i64),
+            Plan::Locate(at) => {
+                p.locate((at * rate).round() as i64);
+                r.click_offset = None;
+            }
             Plan::Stop => {
                 p.stop();
-                self.room.click_running = false;
+                (r.click_running, r.click_offset) = (false, None);
             }
         }
     }
@@ -267,6 +309,13 @@ mod tests {
         assert!((swing_at(&c, 1.5) + super::super::metronome::SWING).abs() < 1e-6);
         assert!(swing_at(&c, 1.25).abs() < 1e-6);
         assert_eq!(swing_at(&c, 7.3), swing_at(&c, 7.3));
+    }
+
+    #[test]
+    fn the_slip_is_the_change_of_the_heard_offset_the_nearest_way_round_a_loop() {
+        assert!(slip(9.96, 10.0, -0.04, None).abs() < 1e-9, "a buffer and the latency behind: no slip");
+        assert!((slip(10.06, 10.0, -0.04, None) - 0.1).abs() < 1e-9);
+        assert!(slip(4.96, 3.0, -0.04, Some(2.0)).abs() < 1e-9, "the playhead wrapped, the heard clock runs on");
     }
 
     #[test]
