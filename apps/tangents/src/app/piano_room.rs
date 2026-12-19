@@ -50,6 +50,7 @@ mod metronome;
 pub mod midi_play;
 mod panel;
 pub mod roll;
+mod rest;
 mod scrub;
 pub mod sound;
 mod sync;
@@ -485,9 +486,18 @@ pub struct RoomState {
     pub note_scale: Option<crate::model::note_colour::System>,
     /// A view for the room to go to (the look's steps), once per number.
     pub preset: (u32, Preset),
-    /// The room's clock: when the room opened, and the seconds since.
+    /// The room's clock: when the room opened, the seconds since (`real`: the keys, the candles,
+    /// the roll mods run on it), and the live timeline's time (`time`: what was played is on it;
+    /// it stands still in a rest, see `rest`): `real` less the rests' time skipped (`skip`),
+    /// where it stands in a rest, since when nothing has been played (`quiet`; `stirred`:
+    /// anything has been, this visit).
     since: Option<Instant>,
     pub time: f32,
+    pub real: f32,
+    skip: f64,
+    rest: Option<f64>,
+    quiet: Option<f64>,
+    stirred: bool,
     /// When the keys and the roll last moved on.
     stepped: Option<Instant>,
     /// 88 keys, then the three pedals: how far down each is shown (0 … 1).
@@ -655,6 +665,11 @@ impl RoomState {
             preset: (0, Preset::Home),
             since: None,
             time: 0.0,
+            real: 0.0,
+            skip: 0.0,
+            rest: None,
+            quiet: None,
+            stirred: false,
             stepped: None,
             dips: [0.0; 92],
             sound: None,
@@ -920,12 +935,18 @@ impl RoomState {
         self.hold.is_some()
     }
 
-    /// The room's clock at `now` (seconds since it opened).
+    /// The room's clock at `now` (seconds since it opened), the live timeline's time with it.
     fn clock(&mut self, now: Instant) -> f32 {
         let since = *self.since.get_or_insert(now);
+        let raw = now.saturating_duration_since(since).as_secs_f64();
         // Never back (a tick from before the last one leaves it).
-        self.time = self.time.max(now.saturating_duration_since(since).as_secs_f32());
-        self.time
+        self.real = self.real.max(raw as f32);
+        self.settle(raw);
+        self.time = match self.rest {
+            Some(p) => p as f32,
+            None => self.time.max((raw - self.skip) as f32),
+        };
+        self.real
     }
 
     /// Where each key and pedal is going: down while it sounds (the right pedal while the
@@ -1174,8 +1195,9 @@ impl Tangents {
             self.room.out_base = Some(soundcraft_playback::clock::now_ns());
         }
         self.room.time = 0.0;
-        // A new visit's timeline: no regions yet.
+        // A new visit's timeline: no regions yet, no rests.
         let r = &mut self.room;
+        (r.real, r.skip, r.rest, r.quiet, r.stirred) = (0.0, 0.0, None, None, false);
         (r.regions, r.live_regions, r.count_due, r.click, r.click_until) = (grid::Regions::default(), None, false, None, None);
         r.aside.clear();
         self.room_capture_list();
@@ -1297,6 +1319,7 @@ impl Tangents {
         }
         self.room_doc_tick(now);
         self.room_heard();
+        self.room_rest_tick(now);
         self.room_capture_tick(now);
         self.room_found_tick();
         self.room_glide(now);
@@ -1369,7 +1392,7 @@ impl Tangents {
         let playing = r.playing_back();
         let roll_mod = match r.roll_mod {
             RollMod::Off => false,
-            RollMod::Mechanical => r.paper.moving(r.time),
+            RollMod::Mechanical => r.paper.moving(r.real),
             RollMod::Holographic => r.pane.moving(playing),
         };
         r.dips != r.targets() || r.roll_moving(self.room_roll_w()) || playing || roll_mod || r.metronome
@@ -1410,7 +1433,7 @@ impl Tangents {
             lines: 0,
         };
         let marks = if r.roll_mod == RollMod::Holographic {
-            let mut notes = r.pane.marks(r.time, holo.travel, holo.extension, &ahead, file_t, room3d::holo::MAX_NOTES);
+            let mut notes = r.pane.marks(r.real, holo.travel, holo.extension, &ahead, file_t, room3d::holo::MAX_NOTES);
             for n in &mut notes {
                 let c = r.note_rgb(n.pitch, mode);
                 n.colour = [c.r, c.g, c.b];
@@ -1418,7 +1441,7 @@ impl Tangents {
             let beats: Vec<(f64, bool)> = r.timed.as_ref().filter(|_| r.file.is_some()).map_or(Vec::new(), |s| s.beats.iter().map(|b| (b.0 / rate, b.1)).collect());
             // Without a file, the metronome's beats on the room's clock (those in reach).
             let (beats, at) = if beats.is_empty() && r.metronome {
-                let now = f64::from(r.time);
+                let now = r.beat_now();
                 let reach = f64::from(room3d::holo::LINE_REACH / room3d::holo::SPEED);
                 let g = r.music().grid(now - reach, now + reach, 0.0, 512);
                 (g.iter().map(|l| (l.t, l.bar)).collect(), Some(now))
@@ -1618,7 +1641,7 @@ impl Tangents {
         let Some(f) = &r.file else { return };
         let rate = r.speed();
         let ahead: Vec<Ahead> = r.ahead.iter().filter(|a| a.pitch >= 0.0).map(|a| Ahead { on: a.on / rate, off: a.off / rate, sound: a.sound / rate, ..*a }).collect();
-        r.pane.seed(&ahead, f.position() / rate, r.time, open);
+        r.pane.seed(&ahead, f.position() / rate, r.real, open);
     }
 
     /// The tempo as written or fixed: a file playing goes on from the same place in the music.
@@ -1861,7 +1884,7 @@ impl Tangents {
         let mode = self.look.prefs.mode;
         room3d::Room {
             dips: r.dips,
-            time: r.time,
+            time: r.real,
             candles: r.candles,
             candles_shown: r.candles_shown,
             candle_at: r.candle_at,
@@ -2085,7 +2108,7 @@ impl Tangents {
             _ => return false,
         };
         self.room.preset = (self.room.preset.0 + 1, p);
-        self.room.time = 1.37;
+        (self.room.time, self.room.real) = (1.37, 1.37);
         true
     }
 
@@ -2127,7 +2150,7 @@ impl Tangents {
                 *d = 1.0;
             }
         }
-        self.room.time = t;
+        (self.room.time, self.room.real) = (t, t);
         self.room.since = Instant::now().checked_sub(Duration::from_secs_f32(t));
         self.room.stepped = None;
         true
@@ -2178,7 +2201,7 @@ impl Tangents {
         let shown: Vec<roll::Shown> = self.room.roll.bars.iter().map(|b| roll::Shown { pitch: b.pitch, start: b.start, end: b.end.unwrap_or(f64::from(t)), held: b.end.is_none() }).collect();
         roll::ease_rows(&mut self.room.roll.lo, &mut self.room.roll.hi, &shown, 10.0);
         // The room's clock runs on from there.
-        self.room.time = t;
+        (self.room.time, self.room.real) = (t, t);
         self.room.since = Instant::now().checked_sub(Duration::from_secs_f32(t));
         self.room.stepped = None;
         self.room.preset = (self.room.preset.0 + 1, Preset::Home);

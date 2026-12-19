@@ -94,6 +94,9 @@ pub enum Line {
     /// written), at `speed` (file seconds a room second), beginning at `t`.
     Span { file: u32, t: f64, from: f64, to: f64, speed: f64, fixed: Option<f64> },
     End { t: f64 },
+    /// A rest (see `rest`): the timeline stood still at `t` while nothing was played, and
+    /// `secs` of real time were left out of it there (the lines after it are on the timeline).
+    Rest { t: f64, secs: f64 },
     /// The bars found in free playing corrected (see `beats`): the latest of these lines holds.
     Bars {
         #[serde(flatten)]
@@ -400,9 +403,9 @@ impl Tangents {
         let taps = self.room.link.drain();
         let mut heard_notes = false;
         for e in taps {
-            let t = self.room.clock_at(e.at);
-            // (Kept to a tenth of a millisecond.)
-            let tk = (t * 1e4).round() / 1e4;
+            // A rest reached by now begins where it did (see `rest`).
+            let raw = self.room.real_at(e.at);
+            self.room.settle(raw);
             let live = e.from != sound::FROM_FILE;
             // Played by hand, a device or the code: a capture loaded goes, the view comes back
             // to now.
@@ -421,6 +424,9 @@ impl Tangents {
                 if self.room.loaded.is_some() {
                     self.room_unload();
                 }
+                // The timeline runs again, the note where it stood.
+                self.room_resume(raw);
+                let t = self.room.clock_at(e.at);
                 let r = &mut self.room;
                 if r.replay.as_ref().is_none_or(super::FilePlay::paused) {
                     r.view = None;
@@ -431,7 +437,13 @@ impl Tangents {
                     // from this note on.
                     self.room_grid_follow(t);
                 }
+            } else if e.kind == 0x90 {
+                // A file's note: the timeline runs again too.
+                self.room_resume(raw);
             }
+            let t = self.room.clock_at(e.at);
+            // (Kept to a tenth of a millisecond.)
+            let tk = (t * 1e4).round() / 1e4;
             let target = if self.room.loaded.is_some() { self.room.live.as_mut() } else { Some(&mut self.room.roll) };
             if let Some(roll) = target {
                 match (e.kind, e.d1) {
@@ -441,6 +453,7 @@ impl Tangents {
                     _ => {}
                 }
             }
+            self.room.stir(raw, true);
             if !live {
                 continue;
             }

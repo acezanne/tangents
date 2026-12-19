@@ -148,10 +148,11 @@ impl RoomState {
         self.click_part().map(|p| p.clock)
     }
 
-    /// The output clock (`soundcraft_playback::clock`) at the room's time `t`.
+    /// The output clock (`soundcraft_playback::clock`) at the live timeline's time `t` (the
+    /// rests skipped before it are real time gone by: see `rest`).
     pub fn out_ns(&self, t: f64) -> u64 {
-        let base = self.out_base.unwrap_or_else(|| soundcraft_playback::clock::now_ns().saturating_sub((f64::from(self.time) * 1e9) as u64));
-        base.saturating_add((t.max(0.0) * 1e9).round() as u64)
+        let base = self.out_base.unwrap_or_else(|| soundcraft_playback::clock::now_ns().saturating_sub((f64::from(self.real) * 1e9) as u64));
+        base.saturating_add(((t + self.skip).max(0.0) * 1e9).round() as u64)
     }
 
     /// The output clock now (tests: the made-up one they keep).
@@ -280,7 +281,7 @@ impl Tangents {
         if !r.metronome {
             return 0.0;
         }
-        swing_at(&r.click_clock().unwrap_or_else(|| r.music()), r.head())
+        swing_at(&r.click_clock().unwrap_or_else(|| r.music()), r.beat_head())
     }
 
     /// The pane grabbed: what plays is noted (to play on after the scrub).

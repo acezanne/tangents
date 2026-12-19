@@ -28,9 +28,13 @@ impl super::RoomState {
         now.saturating_duration_since(self.epoch).as_secs_f64()
     }
 
-    /// The room's clock at `at` (seconds since the room opened).
+    /// The live timeline's time at `at` (the room's clock less the rests skipped; where it
+    /// stands in a rest).
     pub(super) fn clock_at(&self, at: Instant) -> f64 {
-        self.since.map_or(f64::from(self.time), |s| at.saturating_duration_since(s).as_secs_f64())
+        if let Some(p) = self.rest {
+            return p;
+        }
+        self.since.map_or(f64::from(self.time), |s| at.saturating_duration_since(s).as_secs_f64() - self.skip)
     }
 
     /// The time at the playhead: the file's place, the capture's played again, else where the
@@ -103,7 +107,8 @@ impl super::RoomState {
         if self.file.as_ref().is_some_and(|f| !f.paused()) || self.replay.as_ref().is_some_and(|p| !p.paused()) {
             return true;
         }
-        if self.file.is_some() || self.replay.is_some() || self.view.is_some() {
+        // (In a rest the roll stands still.)
+        if self.file.is_some() || self.replay.is_some() || self.view.is_some() || self.rest.is_some() {
             return false;
         }
         let (a, _) = timeline::window(f64::from(self.time), self.zoom, self.playhead, w);
