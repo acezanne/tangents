@@ -71,6 +71,7 @@ pub mod scrollbar;
 pub mod shift;
 pub mod shot_view;
 pub mod squiggle;
+pub mod staff;
 pub mod space;
 pub mod spectrum;
 pub mod sunnnnnnn;

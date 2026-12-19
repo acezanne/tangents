@@ -13,6 +13,8 @@
 //!   tangents; the `typing` scene alone opens the window, saves it once settled, closes;
 //!   `--screenshot-surge <file.png>`: Surge XT as the synth,
 //!   playing, its editor open, reporting whether that worked;
+//! - `--screenshot-staff <file.mid> <out.png> [--light] [--size WxH] [--json <out.json>]`: the
+//!   staff notation spike, a file transcribed and drawn offscreen (see `ui::staff`, `notation`);
 //! - `--gamepads [--raw]`: lists the gamepads there are and reads them for ten seconds (no
 //!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
 //! - `tangents <command> …` (`guide`, `project`, `state`, `pattern`, `render`, `bounce`...): the
@@ -61,6 +63,7 @@ mod midi_shapes;
 mod mixer;
 mod model;
 mod multitrack;
+mod notation;
 mod pattern;
 mod piano_hd;
 mod piano_samples;
@@ -100,6 +103,8 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("--screenshot") => look::run(args.get(1..).unwrap_or(&[])),
+        // The staff notation spike: a file transcribed and drawn offscreen (see `ui::staff`).
+        Some("--screenshot-staff") => ui::staff::shot::run(args.get(1..).unwrap_or(&[])),
         Some("--screenshot-surge") => match args.get(1) {
             Some(path) => window(Some(shot::Plan { path: path.into(), scene: shot::Scene::Surge })),
             None => usage(),
@@ -113,7 +118,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png>]"
+        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png> | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]]"
     );
     ExitCode::from(2)
 }
