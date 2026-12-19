@@ -106,8 +106,8 @@ fn a_flat_or_tiny_path_is_two_anchors_and_one_sample_one() {
 fn the_frame_maps_both_ways_and_value_holds_its_ends() {
     let sp = Space { t0: 4.0, span: 2.0, lo: -2.0, extent: 8.0 };
     let c = vec![
-        Anchor { at: Pt::new(0.0, 0.25), h_in: None, h_out: Some(Pt::new(0.2, 0.1)) },
-        Anchor { at: Pt::new(1.0, 0.75), h_in: Some(Pt::new(-0.3, 0.0)), h_out: None },
+        Anchor { at: Pt::new(0.0, 0.25), h_in: None, h_out: Some(Pt::new(0.2, 0.1)), note: None },
+        Anchor { at: Pt::new(1.0, 0.75), h_in: Some(Pt::new(-0.3, 0.0)), h_out: None, note: None },
     ];
     let on = sp.on_canvas(&c);
     assert_eq!(on[0].at, Pt::new(4.0, 0.0));
@@ -123,9 +123,9 @@ fn the_frame_maps_both_ways_and_value_holds_its_ends() {
 
 fn three() -> Curve {
     vec![
-        Anchor { at: Pt::new(0.0, 0.0), h_in: None, h_out: Some(Pt::new(0.1, 0.2)) },
-        Anchor { at: Pt::new(0.5, 1.0), h_in: Some(Pt::new(-0.1, 0.0)), h_out: Some(Pt::new(0.1, 0.0)) },
-        Anchor { at: Pt::new(1.0, 0.0), h_in: Some(Pt::new(-0.1, 0.2)), h_out: None },
+        Anchor { at: Pt::new(0.0, 0.0), h_in: None, h_out: Some(Pt::new(0.1, 0.2)), note: None },
+        Anchor { at: Pt::new(0.5, 1.0), h_in: Some(Pt::new(-0.1, 0.0)), h_out: Some(Pt::new(0.1, 0.0)), note: None },
+        Anchor { at: Pt::new(1.0, 0.0), h_in: Some(Pt::new(-0.1, 0.2)), h_out: None, note: None },
     ]
 }
 

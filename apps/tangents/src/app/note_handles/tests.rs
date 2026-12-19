@@ -1,0 +1,194 @@
+//! Note handles in the app: shown for a highlighted curve (ctrl: its anchors), dragged as one
+//! undo step (alt: that note alone), a note begun by a double-click, a note's own timing.
+
+use super::super::roll::tests_support::app;
+use crate::app::{Message, Projects, Tangents};
+use crate::model::shapes::{Pt, Shape, smooth};
+use crate::model::transform::Mods;
+use crate::state::{CanvasTool, Editor};
+use crate::ui::canvas::CanvasInput;
+use iced::Point;
+
+fn canvas_app(a: &mut Tangents, shapes: Vec<Shape>) {
+    let _ = a.update(Message::SetEditor(Editor::Canvas));
+    let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+    a.edit_shapes("setup", shapes);
+    a.studio.reset_history();
+    a.view.shape_sel = vec![0];
+}
+
+/// A rise of a line a beat over four beats.
+fn rise() -> Shape {
+    // A tenth over the lines: never read exactly half way between two.
+    Shape::new(0, smooth(&[Pt::new(0.0, 0.1), Pt::new(2.0, 2.1), Pt::new(4.0, 4.1)]))
+}
+
+fn at(a: &Tangents, p: Pt) -> Point {
+    let (x, y) = a.canvas_view().to_screen(p);
+    Point::new(x, y)
+}
+
+fn drag(a: &mut Tangents, pts: &[Point], mods: Mods) {
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: pts[0], mods, double: false }));
+    for p in &pts[1..] {
+        let _ = a.update(Message::Canvas(CanvasInput::Drag { at: *p, mods }));
+    }
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: pts[pts.len() - 1] }));
+}
+
+/// The shape's notes: (start, pitch).
+fn notes(a: &Tangents) -> Vec<(i64, u8)> {
+    a.note_grips_of(0).unwrap().1.iter().map(|n| (n.key.start, n.key.pitch)).collect()
+}
+
+/// Note `k`'s handle and its place on the screen.
+fn handle(a: &Tangents, k: usize) -> (Pt, Point) {
+    let (s, n) = a.note_grips_of(0).unwrap();
+    let p = crate::model::note_grips::spot(&s, &n[k]);
+    (p, at(a, p))
+}
+
+#[test]
+fn a_highlighted_curve_shows_note_handles_and_ctrl_its_anchors() {
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    let grips = a.shown_note_grips(false).expect("note handles");
+    assert_eq!(grips.len(), notes(&a).len());
+    assert!(a.shown_note_grips(true).is_none(), "ctrl: the anchors");
+    // With ctrl a press on the middle anchor takes it, as ever.
+    let mid = at(&a, Pt::new(2.0, 2.1));
+    let ctrl = Mods { ctrl: true, ..Mods::default() };
+    drag(&mut a, &[mid], ctrl);
+    assert_eq!(a.view.anchor_sel, Some(1));
+    // Without, a press on a note handle holds its note.
+    let (_, h) = handle(&a, 2);
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: h, mods: Mods::default(), double: false }));
+    assert!(matches!(&a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Edit(d)) if matches!(d.what, crate::app::canvas_edit::Grip::Note { index: 2 })));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: h }));
+}
+
+#[test]
+fn dragging_a_note_handle_lands_its_note_one_undo_step_alt_alone() {
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    let before = notes(&a);
+    let k = before.len() / 2;
+    let (p, h) = handle(&a, k);
+    let to = at(&a, Pt::new(p.t + 0.02, p.d + 3.0));
+    drag(&mut a, &[h, Point::new(h.x, h.y - 10.0), to], Mods::default());
+    let after = notes(&a);
+    let scale = a.inst_scale(0);
+    let want = scale.pitch(crate::model::render::line_of(p.d) + 3).unwrap();
+    assert!(after.contains(&(before[k].0, want)), "the note on the line dropped on: {after:?}");
+    assert_eq!(after.first(), before.first(), "far away: as it was");
+    assert_eq!(a.canvas.shapes[0].anchors.first().unwrap().at, rise().anchors[0].at, "the end points stay");
+    assert_eq!(a.canvas.shapes[0].anchors.last().unwrap().at, rise().anchors[2].at);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes[0], rise(), "one undo step: {:?}", a.canvas.shapes[0].anchors);
+    assert!(!a.studio.engine.can_undo());
+    // Alt: only that note changes.
+    let (p, h) = handle(&a, k);
+    let to = at(&a, Pt::new(p.t, p.d - 2.0));
+    let alt = Mods { alt: true, ..Mods::default() };
+    drag(&mut a, &[h, Point::new(h.x, h.y + 10.0), to], alt);
+    let after = notes(&a);
+    assert_eq!(after.len(), before.len(), "{before:?} {after:?} {k}");
+    for (i, (b, n)) in before.iter().zip(&after).enumerate() {
+        if i == k {
+            assert_eq!((n.0, n.1), (b.0, scale.pitch(crate::model::render::line_of(p.d) - 2).unwrap()));
+        } else {
+            assert_eq!(n, b, "note {i} untouched");
+        }
+    }
+}
+
+#[test]
+fn a_note_handle_dragged_along_moves_its_note_by_grid_steps() {
+    let mut a = app();
+    // A held note from beat 1 to 3 between rises.
+    let s = Shape::new(0, smooth(&[Pt::new(0.0, -2.0), Pt::new(1.0, 0.0), Pt::new(2.0, 0.1), Pt::new(3.0, 0.0), Pt::new(4.0, 3.0)]));
+    canvas_app(&mut a, vec![s]);
+    let (_, grips) = a.note_grips_of(0).unwrap();
+    let k = grips.iter().position(|n| n.line == 0 && n.key.length >= 960).unwrap();
+    let held = grips[k];
+    let step = a.steps().beats();
+    let (p, h) = handle(&a, k);
+    // Two steps and a little later: on the second step.
+    let to = at(&a, Pt::new(p.t + 2.3 * step, p.d));
+    drag(&mut a, &[h, Point::new(h.x + 8.0, h.y), to], Mods::default());
+    let (_, now) = a.note_grips_of(0).unwrap();
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    assert!(now.iter().any(|n| n.line == 0 && n.key.start == held.key.start + (2.0 * step * q) as i64), "{now:?}");
+}
+
+#[test]
+fn a_double_click_between_handles_begins_a_note_on_the_grid_or_half_way() {
+    let mut a = app();
+    let flat = Shape::new(0, smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 0.1), Pt::new(4.0, 0.0)]));
+    canvas_app(&mut a, vec![flat]);
+    let step = a.steps().beats();
+    let q = soundcraft_time::TICKS_PER_QUARTER;
+    assert_eq!(notes(&a).len(), 1);
+    let s = a.canvas.shapes[0].clone();
+    let t = 2.0 + 0.3 * step;
+    let p = at(&a, Pt::new(t, crate::model::render::degree_on(&s, t).unwrap()));
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: true }));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
+    let n = notes(&a);
+    assert_eq!(n.len(), 2, "{n:?}");
+    assert_eq!(n[1].0, 2 * q, "on the nearest grid step");
+    assert_eq!(n[0].1, n[1].1, "the same pitch: a fresh note");
+    let _ = a.update(Message::Undo);
+    assert_eq!(notes(&a).len(), 1, "one undo step");
+    // Two notes a grid step each: one begins half way between them.
+    let steps = Shape::new(0, smooth(&[Pt::new(0.0, 0.0), Pt::new(step * 0.5, 1.0), Pt::new(step, 2.0), Pt::new(step * 2.0, 4.0)]));
+    a.edit_shapes("setup", vec![steps]);
+    let before = notes(&a);
+    let s = a.canvas.shapes[0].clone();
+    let t = step * 0.4;
+    let p = at(&a, Pt::new(t, crate::model::render::degree_on(&s, t).unwrap()));
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: true }));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
+    let after = notes(&a);
+    assert_eq!(after.len(), before.len() + 1, "{before:?} {after:?}");
+    assert!(after.iter().any(|n| n.0 == (step * 0.5 * q as f64).round() as i64), "half a step in: {after:?}");
+}
+
+#[test]
+fn alt_scroll_on_a_note_handle_gives_that_note_an_offset_kept_with_the_project() {
+    use crate::model::project::Store;
+    let root = crate::tempdir::TempDir::new("tangents-note-handles");
+    let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let mut a = Tangents::with(studio, projects);
+    a.dialogs = false;
+    canvas_app(&mut a, vec![rise()]);
+    let k = 2;
+    let (p, h) = handle(&a, k);
+    let alt = Mods { alt: true, ..Mods::default() };
+    for _ in 0..5 {
+        let _ = a.update(Message::Canvas(CanvasInput::Wheel { at: h, dx: 0.0, dy: -16.0, zoom: false, lines: true, mods: alt }));
+    }
+    assert_eq!(a.curve_note_nudge(0, p.t), Some(5.0));
+    assert_eq!(a.canvas.shapes[0].nudge_ms, None, "the shape's own stays");
+    assert!(a.status.as_ref().is_some_and(|s| s.0.contains("5 ms late")), "the readout: {:?}", a.status);
+    // That note plays it, the others not.
+    let start = notes(&a)[k].0;
+    let clip = a.studio.instruments()[0].clip;
+    let got: Vec<(i64, f64)> = a.studio.nudges_of(clip).into_iter().filter(|(id, _)| id.0 == crate::studio::RENDER_CHANNEL).map(|(id, v)| (id.1, v)).collect();
+    assert_eq!(got, vec![(start, 5.0)]);
+    a.timing.rest();
+    // Alt + shift + scroll: the note a grid step later, its offset with it.
+    let _ = a.update(Message::Canvas(CanvasInput::Wheel { at: h, dx: 0.0, dy: -16.0, zoom: false, lines: true, mods: Mods { shift: true, ..alt } }));
+    let step = a.steps().beats();
+    assert_eq!(a.curve_note_nudge(0, p.t + step), Some(5.0), "moved along");
+    a.timing.rest();
+    let _ = a.update(Message::Undo);
+    a.projects.save(&mut a.studio).unwrap();
+    let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let b = Tangents::with(again, p2);
+    assert_eq!(crate::model::note_grips::nudge_at(&b.canvas.shapes[0], p.t), Some(5.0), "kept with the project");
+    let clip = b.studio.instruments()[0].clip;
+    assert!(b.studio.nudges_of(clip).iter().any(|(id, v)| id.1 == start && *v == 5.0));
+    let _ = std::fs::remove_dir_all(root);
+}

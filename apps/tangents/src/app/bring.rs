@@ -123,7 +123,7 @@ pub fn filled_shapes<'a>(of: impl Iterator<Item = (usize, &'a Shape)> + Clone, f
 pub fn retimed(s: &Shape, a: f64, e: f64) -> Shape {
     use crate::model::shapes::{Anchor, Pt};
     let handle = |h: Option<Pt>| h.map(|p| Pt::new(p.t * a, p.d));
-    let anchors = s.anchors.iter().map(|x| Anchor { at: Pt::new(a * x.at.t + e, x.at.d), h_in: handle(x.h_in), h_out: handle(x.h_out) }).collect();
+    let anchors = s.anchors.iter().map(|x| Anchor { at: Pt::new(a * x.at.t + e, x.at.d), h_in: handle(x.h_in), h_out: handle(x.h_out), note: x.note }).collect();
     let env = s.env.as_ref().map(|en| en.moved(|p| Pt::new(a * p.t + e, p.d)));
     let wave = if env.is_some() { s.wave } else { s.wave.and_then(|w| w.mapped(a, e, 1.0, 0.0)) };
     let tidy = s.tidy.as_ref().map(|t| Box::new(t.moved(|p| Pt::new(a * p.t + e, p.d))));

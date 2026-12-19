@@ -35,6 +35,7 @@ pub mod mode_info;
 pub mod movement;
 pub mod note_colour;
 pub mod jottings;
+pub mod note_grips;
 pub mod notes;
 pub mod physics;
 pub mod part_view;

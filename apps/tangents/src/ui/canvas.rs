@@ -28,7 +28,7 @@
 //! drawn per frame.
 
 use crate::model::bars::BarStep;
-use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick_masked, snapped};
+use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick_notes, snapped};
 use crate::model::notes::RULER_H;
 use crate::model::render::{ScaleMap, line_of};
 use crate::model::shapes::{self, Pt, Shape, Side};
@@ -270,6 +270,9 @@ pub struct Canvas<'a> {
     /// round's, fainter.
     pub played: Vec<Shape>,
     pub played_past: bool,
+    /// The lone selected curve's note handles (canvas space; see `model::note_grips`), shown
+    /// instead of its anchors while ctrl is not held. None: it shows its anchors.
+    pub note_grips: Option<Vec<Pt>>,
 }
 
 /// The temporary grid extension while a stroke is drawn on past the end.
@@ -330,6 +333,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
                 (p.t.to_bits(), p.d.to_bits()).hash(h);
             }
             (a.h_in.is_some(), a.h_out.is_some()).hash(h);
+            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits))).hash(h);
         }
         if let Some(i) = &s.ink {
             (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
@@ -686,7 +690,7 @@ impl Canvas<'_> {
 
     /// The selection's handle at `p`, if one is drawn there (see [`Pick::is_grip`]); the open
     /// tangent's first.
-    fn grip_at(&self, p: Point) -> Option<Pick> {
+    fn grip_at(&self, p: Point, ctrl: bool) -> Option<Pick> {
         if self.tool != CanvasTool::Select || self.selected.is_empty() {
             return None;
         }
@@ -695,12 +699,17 @@ impl Canvas<'_> {
         {
             return Some(Pick::Bend(i, side));
         }
-        Some(pick_masked(self.view, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s))).filter(|g| g.is_grip())
+        Some(pick_notes(self.view, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s), self.notes_shown(ctrl))).filter(|g| g.is_grip())
     }
 
-    fn hover_at(&self, p: Point, size: Size) -> Hover {
+    /// The note handles while they show (ctrl held: the anchors instead).
+    fn notes_shown(&self, ctrl: bool) -> Option<&[Pt]> {
+        self.note_grips.as_deref().filter(|_| !ctrl && self.tool == CanvasTool::Select)
+    }
+
+    fn hover_at(&self, p: Point, size: Size, ctrl: bool) -> Hover {
         // A handle first, wherever it is drawn (in the gutter, the ruler, by the bar buttons).
-        if let Some(g) = self.grip_at(p) {
+        if let Some(g) = self.grip_at(p, ctrl) {
             return Hover::Grid(g);
         }
         if let Some(step) = tail_button_at(size, p).filter(|_| self.wrap.is_none()) {
@@ -718,7 +727,7 @@ impl Canvas<'_> {
             if let Some((i, k)) = self.voice_at(p) {
                 return Hover::Grid(Pick::Voice(i, k));
             }
-            return Hover::Grid(pick_masked(v, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s)));
+            return Hover::Grid(pick_notes(v, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s), self.notes_shown(ctrl)));
         }
         Hover::Grid(shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
     }
@@ -844,7 +853,7 @@ impl Canvas<'_> {
         ruler(f, &self.time, self.bars, size);
     }
 
-    fn draw_shapes(&self, f: &mut Frame, size: Size) {
+    fn draw_shapes(&self, f: &mut Frame, size: Size, notes: Option<&[Pt]>) {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
             // A shape that is only a curve for its pattern's x is drawn thinner and fainter.
@@ -885,11 +894,31 @@ impl Canvas<'_> {
                         crate::ui::timing::draw_caption(f, &m, crate::ui::timing::cap_for(spacing).max(12.0), fade(ink, 0.8));
                     }
                 }
+                // A curve's notes with offsets of their own: a mark where each starts.
+                for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hides(s) && !s.mod_curve) {
+                    if !crate::ui::timing::visible(true, self.marks, spacing) {
+                        break;
+                    }
+                    for a in &s.anchors {
+                        let Some(ms) = a.note.and_then(|m| m.nudge_ms) else { continue };
+                        let p = self.at(a.at);
+                        let m = crate::ui::timing::Mark { x: p.x, y: p.y, ms, manual: true };
+                        let ink = fade(theme::text(), self.alpha_of(s.inst));
+                        crate::ui::timing::draw(f, &m, crate::ui::timing::cap_for(spacing).max(12.0), ink);
+                        if self.selected.contains(&i) {
+                            crate::ui::timing::draw_caption(f, &m, crate::ui::timing::cap_for(spacing).max(12.0), fade(ink, 0.8));
+                        }
+                    }
+                }
             }
             let lone = self.lone_index();
             if let Some(s) = self.lone() {
                 if s.is_made() {
                     self.draw_made(f, s, None);
+                } else if let Some(n) = notes {
+                    for p in n {
+                        crate::ui::ring::draw(f, self.at(*p), crate::ui::ring::R, crate::ui::ring::Ring::default());
+                    }
                 } else {
                     self.draw_anchors(f, s, None, &self.sub_of(lone.unwrap_or(usize::MAX)));
                 }
@@ -1193,6 +1222,11 @@ impl Canvas<'_> {
                 group_brackets(f, &r);
             }
         }
+        if let (Pick::Note(k), Some(n)) = (hot, self.notes_shown(state.mods.ctrl))
+            && let Some(p) = n.get(k)
+        {
+            crate::ui::ring::draw(f, self.at(*p), crate::ui::ring::R, crate::ui::ring::Ring { hot: true, held: state.pressed, dim: false });
+        }
         if let Some(s) = self.lone()
             && matches!(hot, Pick::Anchor(_) | Pick::Handle(..))
         {
@@ -1456,13 +1490,19 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let local = cursor.position().map(|p| Point::new(p.x - bounds.x, p.y - bounds.y));
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command() };
+                let was = state.mods.ctrl;
+                state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command(), ctrl: m.control() };
                 state.zoom = m.command() || m.control();
+                // Ctrl swaps a highlighted curve's note handles for its anchors and back.
+                if was != state.mods.ctrl && self.note_grips.is_some() {
+                    state.hover = state.at.map_or(Hover::None, |p| self.hover_at(p, state.size, state.mods.ctrl));
+                    return Some(Action::request_redraw());
+                }
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(at) = at else { return self.outside(local?, size, state.mods) };
-                match self.hover_at(at, size) {
+                match self.hover_at(at, size, state.mods.ctrl) {
                     Hover::Grid(g) if g.is_grip() => {}
                     Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
                     // The play strip: a note.
@@ -1482,7 +1522,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let double = state.last_press.is_some_and(|(t, p)| now.duration_since(t) <= DOUBLE_CLICK && p.distance(at) <= 6.0);
                 state.last_press = if double { None } else { Some((now, at)) };
                 state.pressed = true;
-                state.grip = if let Hover::Grid(p) = self.hover_at(at, size) { p } else { Pick::Empty };
+                state.grip = if let Hover::Grid(p) = self.hover_at(at, size, state.mods.ctrl) { p } else { Pick::Empty };
                 Some(Action::publish(CanvasInput::Press { at, mods: state.mods, double }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !state.pressed && at.is_some_and(|p| self.on_head(p, size)) => {
@@ -1505,7 +1545,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
-                state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
+                state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size, state.mods.ctrl));
                 Some(Action::publish(CanvasInput::Release { at: local.unwrap_or(Point::ORIGIN) }).and_capture())
             }
             // A marquee begun in the margin (see `ui::margin`): its moves and release.
@@ -1525,7 +1565,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                 state.at = at;
-                state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size));
+                state.hover = at.map_or(Hover::None, |p| self.hover_at(p, size, state.mods.ctrl));
                 let grip = matches!(state.hover, Hover::Grid(g) if g.is_grip());
                 let strip = self.strip && !grip && at.is_some_and(|p| crate::ui::play_strip::on(p, size));
                 if strip != state.strip_hover {
@@ -1589,6 +1629,9 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             (&self.locked, &self.hidden, self.points).hash(h);
             (self.by_note, &self.scales, self.curves_locked, self.curves_hidden, &self.dimmed).hash(h);
             (&self.groups_hidden, &self.groups_locked, &self.groups_quiet).hash(h);
+            let notes = self.notes_shown(state.mods.ctrl);
+            notes.is_some().hash(h);
+            notes.into_iter().flatten().for_each(|p| (p.t.to_bits(), p.d.to_bits()).hash(h));
             for c in self.colors.iter().chain([&self.curve_color]) {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
@@ -1612,7 +1655,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
         let mut under = Frame::new(renderer, size);
         self.draw_sounding(&mut under, size);
-        let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size));
+        let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size, self.notes_shown(state.mods.ctrl)));
         let mut over = Frame::new(renderer, size);
         self.draw_over(&mut over, size, state);
         self.draw_strip(&mut over, size, state);
@@ -1692,7 +1735,7 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
                 I::ResizingHorizontally
             }
         }
-        Pick::Anchor(_) | Pick::Handle(..) | Pick::Bend(..) => I::Move,
+        Pick::Anchor(_) | Pick::Handle(..) | Pick::Bend(..) | Pick::Note(_) => I::Move,
         Pick::Freq(_) | Pick::Width(_) => I::ResizingHorizontally,
         // A block chord's inner note: up or down.
         Pick::Voice(..) => I::ResizingVertically,

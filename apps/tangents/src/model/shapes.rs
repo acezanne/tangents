@@ -64,11 +64,35 @@ pub struct Anchor {
     pub h_in: Option<Pt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h_out: Option<Pt>,
+    /// The note that starts here, if it was given something of its own with its note handle
+    /// (see `model::note_grips`): a note begun here by hand, its manual timing offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteMark>,
+}
+
+/// What a note of a curve keeps of its own, on the anchor where it starts (see
+/// `model::note_grips`).
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct NoteMark {
+    /// A note starts here even where the curve would hold the one before on (inserted by hand):
+    /// on a grid line a fresh note on the same pitch, between grid lines one off the grid.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start: bool,
+    /// Its manual timing offset (ms; see `Shape::nudge_ms`, which it overrides for this note).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudge_ms: Option<f32>,
+}
+
+impl NoteMark {
+    /// Nothing kept: the mark goes.
+    pub fn is_empty(&self) -> bool {
+        !self.start && self.nudge_ms.is_none()
+    }
 }
 
 impl Anchor {
     pub fn corner(at: Pt) -> Anchor {
-        Anchor { at, h_in: None, h_out: None }
+        Anchor { at, h_in: None, h_out: None, note: None }
     }
 
     /// Whether the anchor carries a handle (a smooth or bent anchor); a corner has none.
@@ -420,7 +444,7 @@ impl Shape {
         let m = ab.lerp(bc, u);
         anchors[seg].h_out = Some(a.sub(p0));
         anchors[seg + 1].h_in = Some(c.sub(p3));
-        anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)) });
+        anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)), note: None });
         // The same curve: its ink stays (the path's length shares do not change).
         Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) }
     }
@@ -432,7 +456,7 @@ impl Shape {
         if self.block.is_some() {
             return self.clone();
         }
-        let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in }).collect();
+        let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in, note: a.note }).collect();
         Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) }
     }
 
@@ -630,7 +654,7 @@ pub fn smooth(pts: &[Pt]) -> Vec<Anchor> {
             }
             let (prev, next) = (pts[i - 1], pts[i + 1]);
             let tan = Pt::new((next.t - prev.t) / 6.0, (next.d - prev.d) / 6.0);
-            Anchor { at: pts[i], h_in: Some(Pt::new(-tan.t, -tan.d)), h_out: Some(tan) }
+            Anchor { at: pts[i], h_in: Some(Pt::new(-tan.t, -tan.d)), h_out: Some(tan), note: None }
         })
         .collect()
 }

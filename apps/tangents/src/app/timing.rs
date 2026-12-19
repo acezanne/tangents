@@ -24,6 +24,9 @@ pub enum Item {
     Note(ClipId, NoteKey),
     /// A canvas shape (its place in the list).
     Shape(usize),
+    /// A note of a canvas curve, by its note handle: the shape, and the time its note is read
+    /// at (beats, as it shows; see `note_handles`).
+    CurveNote(usize, f64),
     /// An audio track's clips (a multitrack group's: every channel's).
     Audio(TrackId),
 }
@@ -37,6 +40,8 @@ impl Item {
             (Item::Note(..), true) => "notes",
             (Item::Shape(..), false) => "shape",
             (Item::Shape(..), true) => "shapes",
+            (Item::CurveNote(..), false) => "note",
+            (Item::CurveNote(..), true) => "notes",
             (Item::Audio(..), false) => "audio track",
             (Item::Audio(..), true) => "audio tracks",
         }
@@ -164,6 +169,7 @@ impl Tangents {
             Item::Hit(t, h) => self.studio.hit_nudge(t, h),
             Item::Note(c, k) => self.studio.note_nudge(c, &k),
             Item::Shape(i) => self.canvas.shapes.get(i).and_then(|s| s.nudge_ms).map(f64::from).and_then(soundcraft_mix::timing::kept_ms),
+            Item::CurveNote(i, t) => self.curve_note_nudge(i, t).map(f64::from).and_then(soundcraft_mix::timing::kept_ms),
             Item::Audio(t) => self.studio.playing_tracks(t).first().and_then(|m| self.studio.track_nudge(*m)),
         }
     }
@@ -224,6 +230,10 @@ impl Tangents {
                 self.nudge(n);
                 self.view.selection.iter().map(|k| Item::Note(c, *k)).collect()
             }
+            Some(Item::CurveNote(i, t)) => {
+                let (i, t) = (*i, *t);
+                vec![Item::CurveNote(i, self.move_curve_note(i, t, notches))]
+            }
             Some(Item::Shape(_)) => {
                 self.view.shape_sel = items.iter().filter_map(|i| if let Item::Shape(s) = i { Some(*s) } else { None }).collect();
                 self.nudge_selection(n);
@@ -251,12 +261,13 @@ impl Tangents {
     fn set_timing(&mut self, key: &str, mark: &mut Option<u64>, items: &[Item], ms: Option<f64>) -> Result<(), String> {
         let mut hits: HashMap<TrackId, Vec<(usize, i64)>> = HashMap::new();
         let mut notes: HashMap<ClipId, Vec<NoteKey>> = HashMap::new();
-        let (mut shapes, mut clips) = (Vec::new(), Vec::new());
+        let (mut shapes, mut clips, mut curve_notes) = (Vec::new(), Vec::new(), Vec::new());
         for i in items {
             match *i {
                 Item::Hit(t, h) => hits.entry(t).or_default().push(h),
                 Item::Note(c, k) => notes.entry(c).or_default().push(k),
                 Item::Shape(s) => shapes.push(s),
+                Item::CurveNote(s, t) => curve_notes.push((s, t)),
                 Item::Audio(t) => clips.extend(self.studio.playing_tracks(t)),
             }
         }
@@ -269,11 +280,16 @@ impl Tangents {
         if !clips.is_empty() {
             self.studio.set_track_nudges(key, &clips, ms)?;
         }
-        if !shapes.is_empty() {
+        if !shapes.is_empty() || !curve_notes.is_empty() {
             let mut all = self.canvas.shapes.clone();
             for s in shapes {
                 if let Some(sh) = all.get_mut(s) {
                     sh.nudge_ms = ms.map(|v| v as f32);
+                }
+            }
+            for (s, t) in curve_notes {
+                if let Some(sh) = self.with_curve_note_nudge(&all, s, t, ms.map(|v| v as f32)) {
+                    all[s] = sh;
                 }
             }
             if all != self.canvas.shapes {

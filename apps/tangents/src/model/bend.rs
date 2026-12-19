@@ -230,9 +230,9 @@ pub fn fit(ts: &[f64], ys: &[f64]) -> Curve {
         let p = controls(ts, ys, a, b, la, lb);
         match out.last_mut() {
             Some(prev) => prev.h_out = Some(p[1].sub(p[0])),
-            None => out.push(Anchor { at: p[0], h_in: None, h_out: Some(p[1].sub(p[0])) }),
+            None => out.push(Anchor { at: p[0], h_in: None, h_out: Some(p[1].sub(p[0])), note: None }),
         }
-        out.push(Anchor { at: p[3], h_in: Some(p[2].sub(p[3])), h_out: None });
+        out.push(Anchor { at: p[3], h_in: Some(p[2].sub(p[3])), h_out: None, note: None });
     }
     out
 }
@@ -257,7 +257,7 @@ pub fn value_at(c: &[Anchor], t: f64) -> f64 {
 
 /// An anchor with its point mapped by `at` and its handles by `h`.
 fn map_anchor(a: &Anchor, at: impl Fn(Pt) -> Pt, h: impl Fn(Pt) -> Pt) -> Anchor {
-    Anchor { at: at(a.at), h_in: a.h_in.map(&h), h_out: a.h_out.map(&h) }
+    Anchor { at: at(a.at), h_in: a.h_in.map(&h), h_out: a.h_out.map(&h), note: a.note }
 }
 
 /// A frame's time and value: `(t0, span)` in beats, `(lo, extent)` in scale degrees.

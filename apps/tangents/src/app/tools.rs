@@ -278,6 +278,45 @@ impl Tangents {
         (left + switch + before * STEP, top - 2.0)
     }
 
+    /// The canvas' top left in the window, as the view lays it out (the rail's room, the editor
+    /// block's place in the room it has, the panels and rows over the canvas).
+    pub(super) fn canvas_origin(&self) -> (f32, f32) {
+        let left = if self.view.avail_w > 0.0 { self.view.block(self.studio.total_ticks()).left } else { 0.0 };
+        let ox = theme::OUTER + theme::RAIL_W + theme::GAP + left;
+        let oy = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP + self.key_panel_h() + self.chords_h() + self.tools_row_h();
+        (ox, oy)
+    }
+
+    /// The tool switcher's parts that border the canvas (the rail and the strip beside it, laid
+    /// down the left; the strip under the tools' row, laid across), in the canvas' own
+    /// coordinates (its top left the editor's): a selection's panel keeps clear of them.
+    pub(super) fn tools_in_canvas(&self) -> Vec<iced::Rectangle> {
+        use iced::{Point, Rectangle, Size};
+        if !self.tools_shown() {
+            return Vec::new();
+        }
+        let (ox, oy) = self.canvas_origin();
+        let local = |x: f32, y: f32, w: f32, h: f32| Rectangle::new(Point::new(x - ox, y - oy), Size::new(w, h));
+        let mut out = Vec::new();
+        let rail_top = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP;
+        if self.across() {
+            if !self.row_fit(self.row_room()).1
+                && let Some((_, w)) = self.submenu_w().filter(|_| self.submenu(Dir::Across { labels: false }).is_some())
+            {
+                let (x, y) = self.submenu_under_at();
+                out.push(local(x, y, w + 16.0, theme::RAIL_W));
+            }
+        } else {
+            let n = self.tool_buttons(false).len() as f32;
+            out.push(local(theme::OUTER, rail_top, theme::RAIL_W, n * STEP + 8.0));
+            if !self.submenu_waits() && self.submenu(Dir::Down).is_some() {
+                let (x, y) = self.submenu_at();
+                out.push(local(x, y, theme::RAIL_W, SUBMENU_DOWN_H));
+            }
+        }
+        out
+    }
+
     /// Where the vertical submenu goes in the window: just right of the rail, its top level with
     /// the tool's button's (laid out as [`Tangents::rail`] lays the rail out).
     pub(super) fn submenu_at(&self) -> (f32, f32) {
@@ -294,6 +333,8 @@ impl Tangents {
 /// The room the brush's submenu wants across, labelled and with icons; the wave's kinds'.
 const LABELLED_W: f32 = 560.0;
 const ICONS_W: f32 = 300.0;
+/// About how tall the strip beside the rail is (a submenu's few icons and upright sliders).
+const SUBMENU_DOWN_H: f32 = 320.0;
 const WAVE_W: f32 = 9.0 * 22.0;
 
 impl Tangents {

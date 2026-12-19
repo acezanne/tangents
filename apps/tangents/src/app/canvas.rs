@@ -344,9 +344,16 @@ pub fn set_shape_nudges(studio: &mut crate::studio::Studio, key: &str, shapes: &
     for (i, inst) in studio.instruments().into_iter().enumerate() {
         let mut want: HashMap<crate::studio::NudgeId, f64> = HashMap::new();
         for s in shapes.iter().filter(|s| s.inst == i) {
-            let Some(ms) = s.nudge_ms.map(f64::from).and_then(soundcraft_mix::timing::kept_ms) else { continue };
+            let own = s.nudge_ms.map(f64::from).and_then(soundcraft_mix::timing::kept_ms);
+            // A curve's notes with offsets of their own (see `note_handles`).
+            let notes = note_nudges(studio, s, g, tracks, auto);
+            if own.is_none() && notes.is_empty() {
+                continue;
+            }
             for r in render_moving(studio, std::slice::from_ref(s), g, tracks, auto) {
-                want.insert((ch, r.key.start, r.key.pitch), ms);
+                if let Some(ms) = notes.get(&r.key.start).copied().or(own) {
+                    want.insert((ch, r.key.start, r.key.pitch), ms);
+                }
             }
         }
         let have: HashMap<crate::studio::NudgeId, f64> = studio.nudges_of(inst.clip).into_iter().filter(|(id, _)| id.0 == ch).collect();
@@ -356,6 +363,24 @@ pub fn set_shape_nudges(studio: &mut crate::studio::Studio, key: &str, shapes: &
         studio.set_nudges(key, inst.clip, &set)?;
     }
     Ok(())
+}
+
+/// The offsets (ms) curve `s`'s notes have of their own (see `model::note_grips`), by their
+/// start (ticks), as it renders in `studio`.
+fn note_nudges(studio: &crate::studio::Studio, s: &Shape, g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> HashMap<i64, f64> {
+    if !s.anchors.iter().any(|a| a.note.is_some_and(|m| m.nudge_ms.is_some())) {
+        return HashMap::new();
+    }
+    let Some(inst) = studio.instruments().get(s.inst).map(|x| x.track) else { return HashMap::new() };
+    let (root, mode) = studio.key();
+    let e = settings::of(tracks, inst.0).effective(&Global { root, mode, grid: g, swing: 0.0 });
+    let (scale, steps) = (ScaleMap::new(e.root, &e.mode), e.grid.steps_in(studio.ticks_per_bar()));
+    let k = shape_xf::per_semitone(scale.len());
+    let p = crate::model::physics::played(&shape_xf::applied_moving(s, auto.get(&s.id), k)).into_owned();
+    crate::model::note_grips::grips(&p, &scale, steps, studio.total_ticks())
+        .iter()
+        .filter_map(|n| crate::model::note_grips::nudge_at(&p, n.from).map(f64::from).and_then(soundcraft_mix::timing::kept_ms).map(|ms| (n.key.start, ms)))
+        .collect()
 }
 
 impl Tangents {
@@ -421,7 +446,15 @@ impl Tangents {
     pub(super) fn canvas_input(&mut self, input: CanvasInput) {
         match input {
             CanvasInput::Press { at, mods, double } => {
-                // Alt + double-click on a shape: its timing back to automatic (see `timing`).
+                // Alt + double-click on a note handle: its note's timing back to the shape's; on a
+                // shape: its timing back to automatic (see `timing`).
+                if mods.alt
+                    && double
+                    && let Some((i, t)) = self.note_grip_under(at, mods.ctrl)
+                {
+                    self.timing_clear(super::timing::Item::CurveNote(i, t));
+                    return;
+                }
                 if mods.alt
                     && double
                     && let Some(i) = self.shape_under(at)
@@ -464,7 +497,15 @@ impl Tangents {
                 if self.wave_wheel(at, dy, lines, mods) {
                     return;
                 }
-                // Alt over a shape: its timing, not the view (see `timing`).
+                // Alt over a note handle: its note's timing; over a shape: its timing, not the
+                // view (see `timing`).
+                if mods.alt
+                    && !zoom
+                    && let Some((i, t)) = self.note_grip_under(at, mods.ctrl)
+                {
+                    self.timing_wheel(super::timing::Item::CurveNote(i, t), dx, dy, !lines, mods.shift);
+                    return;
+                }
                 if mods.alt
                     && !zoom
                     && let Some(i) = self.shape_under(at)
@@ -539,10 +580,11 @@ impl Tangents {
     }
 
     /// Whether one of the selection's handles is under `at`.
-    fn grip_under(&self, at: Point) -> bool {
+    fn grip_under(&self, at: Point, ctrl: bool) -> bool {
         let usable = self.editable_mask();
         let sel = &self.view.shape_sel;
-        !sel.is_empty() && crate::model::canvas::pick_masked(self.canvas_view(), &self.shown_shapes(), sel, self.view.anchor_sel, (at.x, at.y), usable).is_grip()
+        let notes = self.shown_note_grips(ctrl);
+        !sel.is_empty() && crate::model::canvas::pick_notes(self.canvas_view(), &self.shown_shapes(), sel, self.view.anchor_sel, (at.x, at.y), usable, notes.as_deref()).is_grip()
     }
 
     fn canvas_press(&mut self, at: Point, mods: Mods, double: bool) {
@@ -550,7 +592,7 @@ impl Tangents {
         self.view.focus = Focus::Notes;
         // The selection's handles are taken wherever they are drawn (over the ruler and the
         // pitch gutter too, see `Pick::is_grip`).
-        if self.view.canvas_tool == CanvasTool::Select && self.grip_under(at) {
+        if self.view.canvas_tool == CanvasTool::Select && self.grip_under(at, mods.ctrl) {
             self.select_press(at, mods, double);
             return;
         }

@@ -40,7 +40,8 @@ fn at(a: &Tangents, t: f64, d: f64) -> Point {
 }
 
 fn drag(a: &mut Tangents, pts: &[Point]) {
-    let mods = Mods::default();
+    // Ctrl: a highlighted curve's anchors, not its note handles (see `note_handles`).
+    let mods = Mods { ctrl: true, ..Mods::default() };
     let _ = a.update(Message::Canvas(CanvasInput::Press { at: pts[0], mods, double: false }));
     for p in &pts[1..] {
         let _ = a.update(Message::Canvas(CanvasInput::Drag { at: *p, mods }));

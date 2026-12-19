@@ -53,6 +53,9 @@ const TITLE_CHARS: usize = 44;
 /// Which side of a canvas selection its panel is on (see [`shape_spot`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
+    /// In the canvas' left margin, beside its edge, at the selection's height, in one column
+    /// (see [`margin_spot`]).
+    Margin,
     Left,
     Below,
     Above,
@@ -312,7 +315,12 @@ impl Tangents {
         let layer = iced::widget::responsive(move |size| {
             let none = || Element::from(iced::widget::Space::new());
             if panel {
-                let Some((at, (w, h), p)) = self.tip_panel(owner, size.height) else { return none() };
+                // In the canvas' margin: a layer over the window of its own (see
+                // `shape_margin_layer`).
+                if owner == Owner::Canvas && self.margin_panel().is_some() {
+                    return none();
+                }
+                let Some((at, (w, h), p)) = self.tip_panel(owner, size.height, false) else { return none() };
                 if owner != Owner::Canvas {
                     return placed(p, spot(at, size, w, h));
                 }
@@ -366,8 +374,10 @@ impl Tangents {
     /// The panel for editor `owner`'s selection, and where it goes (the selection's box).
     /// The panel for `owner`'s selection: where the selection is, the panel's size, the panel.
     /// A lone shape's open physics tangent goes in a second column when one would be taller
-    /// than `room` (the editor's height).
-    fn tip_panel(&self, owner: Owner, room: f32) -> Option<(Rectangle, (f32, f32), Element<'_, Message>)> {
+    /// than `room` (the editor's height), unless `one_col` (everything in one column, for the
+    /// canvas' margin).
+    pub(super) fn tip_panel(&self, owner: Owner, room: f32, one_col: bool) -> Option<(Rectangle, (f32, f32), Element<'_, Message>)> {
+        let room = if one_col { f32::INFINITY } else { room };
         let items: Vec<Item> = match owner {
             Owner::Canvas => self.view.shape_sel.iter().map(|i| Item::Shape(*i)).collect(),
             Owner::Drums(_) => self.view.drum_sel.iter().map(|h| Item::Hit(h.0, h.1)).collect(),
@@ -516,6 +526,35 @@ impl Tangents {
             _ => {}
         }
         Some((at, (pw, panel_height(lines) + extra), container(body).padding(PANEL_PAD).width(pw).style(theme::popover).into()))
+    }
+
+    /// The canvas selection's panel in one column and where it goes in the canvas' margin
+    /// (canvas coordinates; see [`margin_spot`]), if it goes there: not while a slider dragged
+    /// keeps it on another side.
+    fn margin_panel(&self) -> Option<(Point, Element<'_, Message>)> {
+        if self.panel_owner() != Some(Owner::Canvas) || self.view.editor != Editor::Canvas || self.sess.arr.is_some() || self.sess.page.is_some() {
+            return None;
+        }
+        let lane = self.auto.lane.as_ref().is_some_and(|l| l.row.key.starts_with(super::autoauto::POPUP));
+        let held = if self.tips.drag.is_some() || self.bind.held() || lane { self.tips.spot.get().map(|s| s.1) } else { None };
+        if held.is_some_and(|s| s != Side::Margin) {
+            return None;
+        }
+        let size = self.view.roll_size;
+        let (at, (w, h), panel) = self.tip_panel(Owner::Canvas, size.height, true)?;
+        let (ox, _) = self.canvas_origin();
+        let p = margin_spot(at, size, w, h, theme::OUTER - ox, &self.tools_in_canvas())?;
+        self.tips.spot.set(Some((p, Side::Margin)));
+        Some((p, panel))
+    }
+
+    /// The canvas selection's panel in the canvas' margin, left of the canvas, as a layer over
+    /// the window (an empty layer otherwise: always a layer there, so the ones above keep their
+    /// state).
+    pub(super) fn shape_margin_layer(&self) -> Element<'_, Message> {
+        let Some((p, panel)) = self.margin_panel() else { return iced::widget::Space::new().into() };
+        let (ox, oy) = self.canvas_origin();
+        iced::widget::pin(iced::widget::opaque(panel)).x(ox + p.x).y(oy + p.y).width(Length::Fill).height(Length::Fill).into()
     }
 
     /// Where the canvas selection's panel goes (see [`shape_spot`]), `at` the selection, in a
@@ -747,6 +786,7 @@ pub(super) fn shape_spot(sel: Rectangle, size: Size, w: f32, h: f32, list: Optio
             Side::Below => (at.y + at.height + GAP + h <= size.height).then(|| Point::new(x, at.y + at.height + GAP)),
             Side::Above => (at.y - h - GAP >= 0.0).then(|| Point::new(x, at.y - h - GAP)),
             Side::Right => (at.x + at.width + GAP + w <= size.width && fits_tall).then(|| Point::new(at.x + at.width + GAP, centred)),
+            Side::Margin => None,
             Side::Inside => {
                 let x = (at.x + at.width - w - 2.0 * GAP - 12.0).clamp(0.0, (size.width - w).max(0.0));
                 let y = (at.y + 2.0 * GAP + 24.0).clamp(0.0, (size.height - h).max(0.0));
@@ -765,6 +805,30 @@ pub(super) fn shape_spot(sel: Rectangle, size: Size, w: f32, h: f32, list: Optio
         .find_map(|s| place(s).filter(clear).map(|p| (p, s)))
         .or_else(|| sides.into_iter().find_map(|s| place(s).map(|p| (p, s))))
         .unwrap_or_else(|| (place(Side::Inside).unwrap_or(Point::ORIGIN), Side::Inside))
+}
+
+/// How far a panel in the canvas' margin keeps from the tool switcher.
+const TOOLS_CLEAR: f32 = 12.0;
+
+/// The primary place of the panel about a canvas selection (`sel`), `w` by `h` (one column), by
+/// a canvas `size` big: in the canvas' margin, left of the canvas (its right edge a gap short of
+/// the canvas' left edge), vertically centred on the selection (slid to stay level with the
+/// canvas). None where it is taller than the canvas, would reach past `min_x` (the window's
+/// margin, in the canvas' coordinates) or come within [`TOOLS_CLEAR`] of the tool switcher
+/// (`tools`, its parts in the canvas' coordinates): the panel goes where [`shape_spot`] puts it
+/// then, as it is laid out there.
+pub(super) fn margin_spot(sel: Rectangle, size: Size, w: f32, h: f32, min_x: f32, tools: &[Rectangle]) -> Option<Point> {
+    let x = -GAP - w;
+    if h > size.height || x < min_x {
+        return None;
+    }
+    let y = (sel.y + sel.height / 2.0 - h / 2.0).clamp(0.0, (size.height - h).max(0.0));
+    let r = Rectangle::new(Point::new(x, y), Size::new(w, h));
+    let near = |t: &Rectangle| Rectangle::new(Point::new(t.x - TOOLS_CLEAR, t.y - TOOLS_CLEAR), Size::new(t.width + 2.0 * TOOLS_CLEAR, t.height + 2.0 * TOOLS_CLEAR)).intersects(&r);
+    if tools.iter().any(near) {
+        return None;
+    }
+    Some(Point::new(x, y))
 }
 
 /// The panel at `r` slid up off the instrument list (`list`), if it overlaps it and can go up
@@ -917,6 +981,48 @@ mod tests {
         let sel = r(300.0, 100.0, 200.0, 60.0);
         assert_eq!(shape_spot(sel, size, w, h, None, Some(Side::Below)).1, Side::Below);
         assert_eq!(shape_spot(sel, size, w, h, None, None).1, Side::Left);
+    }
+
+    #[test]
+    fn a_shapes_panel_goes_in_the_margin_left_of_the_canvas_unless_near_the_tool_switcher() {
+        let size = Size::new(1000.0, 500.0);
+        let r = |x, y, w, h| Rectangle::new(Point::new(x, y), Size::new(w, h));
+        let (w, h) = (PANEL_W, panel_height(8));
+        // A wide margin (the arrangement shorter than the room): left of the canvas, level with
+        // the shape.
+        let sel = r(300.0, 200.0, 200.0, 60.0);
+        let p = margin_spot(sel, size, w, h, -400.0, &[]).expect("in the margin");
+        assert_eq!(p.x + w, -GAP, "its right edge a gap short of the canvas");
+        assert!((p.y + h / 2.0 - (sel.y + sel.height / 2.0)).abs() < 0.01, "centred on the shape");
+        // Near the top: slid down to stay level with the canvas.
+        assert_eq!(margin_spot(r(300.0, 0.0, 200.0, 10.0), size, w, h, -400.0, &[]).unwrap().y, 0.0);
+        // The rail at the window's margin, far left of the panel: clear of it.
+        let rail = r(-400.0, -100.0, 46.0, 420.0);
+        assert!(margin_spot(sel, size, w, h, -400.0, &[rail]).is_some());
+        // A narrower margin brings the panel within a few points of the rail: as before.
+        let min_x = -(w + GAP + 40.0);
+        let near = r(min_x, -100.0, 46.0, 420.0);
+        assert!(margin_spot(sel, size, w, h, min_x, &[]).is_some(), "room for it");
+        assert!(margin_spot(sel, size, w, h, min_x, &[near]).is_none(), "too near the rail");
+        // No room at all (the arrangement fills the window), or taller than the canvas: none.
+        assert!(margin_spot(sel, size, w, h, -20.0, &[]).is_none());
+        assert!(margin_spot(sel, size, w, 600.0, -400.0, &[]).is_none());
+    }
+
+    #[test]
+    fn a_lone_shapes_panel_in_one_column_stacks_every_row() {
+        let mut a = app();
+        let _ = a.update(Message::SetEditor(Editor::Canvas));
+        let _ = a.update(Message::Canvas(crate::ui::canvas::CanvasInput::Resized(Size::new(1000.0, 600.0))));
+        let s = Shape::new(0, crate::model::shapes::smooth(&[Pt::new(4.0, 0.0), Pt::new(5.0, 3.0), Pt::new(6.0, 0.0)]));
+        a.edit_shapes("setup", vec![s]);
+        a.view.shape_sel = vec![0];
+        let single = PANEL_W + super::super::xf_panel::XF_VALUE_W - VALUE_W;
+        // Too short a canvas for one column: two as before, but one when asked.
+        let (_, (w1, h1), _) = a.tip_panel(Owner::Canvas, 40.0, true).unwrap();
+        assert!(w1 <= single + 0.01, "one column: {w1}");
+        let (_, (w2, h2), _) = a.tip_panel(Owner::Canvas, 40.0, false).unwrap();
+        assert!(w2 >= w1 && h1 >= h2);
     }
 
     #[test]

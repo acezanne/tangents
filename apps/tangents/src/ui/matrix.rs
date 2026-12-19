@@ -383,7 +383,7 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
         let size = bounds.size();
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command() };
+                state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command(), ctrl: m.control() };
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {

@@ -162,7 +162,7 @@ fn cmd_alt_on_a_corner_tapers_a_sine_and_undo_takes_it_back() {
     let corner = Point::new(x as f32, y as f32);
     // Down by two degrees: the top right corner to the centre line.
     let dy = at(&a, 0.0, 0.0).y - at(&a, 0.0, 2.0).y;
-    let mods = Mods { cmd: true, alt: true, shift: false };
+    let mods = Mods { cmd: true, alt: true, shift: false, ctrl: false };
     drag(&mut a, &[corner, Point::new(corner.x, corner.y + 5.0), Point::new(corner.x, corner.y + dy)], mods);
     let faded = a.canvas.shapes[0].clone();
     assert!(faded.wave.is_some() && faded.env.is_some(), "a wave in an envelope");

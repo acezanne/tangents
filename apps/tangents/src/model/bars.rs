@@ -115,7 +115,7 @@ pub fn cut_shapes(shapes: &[Shape], end: f64) -> Vec<Shape> {
 /// its points as they are, any generator gone; handles scale with the time).
 fn retimed(s: &Shape, k: f64, off: f64) -> Shape {
     let t = |p: Pt| Pt::new(p.t * k, p.d);
-    let anchors = s.anchors.iter().map(|a| Anchor { at: Pt::new(a.at.t * k + off, a.at.d), h_in: a.h_in.map(t), h_out: a.h_out.map(t) }).collect();
+    let anchors = s.anchors.iter().map(|a| Anchor { at: Pt::new(a.at.t * k + off, a.at.d), h_in: a.h_in.map(t), h_out: a.h_out.map(t), note: a.note }).collect();
     Shape::new(s.inst, anchors)
 }
 

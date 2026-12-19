@@ -130,6 +130,7 @@ pub mod perf;
 pub mod phone;
 mod pad_glow;
 mod playing;
+mod note_handles;
 mod points;
 mod projects;
 pub mod rec_lane;

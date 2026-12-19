@@ -131,7 +131,7 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
             return shape.clone();
         }
     }
-    let anchors = shape.anchors.iter().map(|a| Anchor { at: pt(a.at), h_in: dir(a.h_in), h_out: dir(a.h_out) }).collect();
+    let anchors = shape.anchors.iter().map(|a| Anchor { at: pt(a.at), h_in: dir(a.h_in), h_out: dir(a.h_out), note: a.note }).collect();
     // A brush stroke's ink stays (its profile goes by shares of the length), its nib turned.
     Shape { ink: shape.ink.as_ref().map(|i| Box::new(i.mapped(m))), mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, xf: shape.xf, ..Shape::new(shape.inst, anchors) }
 }
@@ -229,6 +229,9 @@ pub struct Mods {
     pub shift: bool,
     pub alt: bool,
     pub cmd: bool,
+    /// The control key itself (on macOS not cmd): on the canvas, a highlighted curve's anchors
+    /// instead of its note handles (see `model::note_grips`).
+    pub ctrl: bool,
 }
 
 /// Below this extent (points) an axis of the box is flat and is not scaled or skewed along.

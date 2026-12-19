@@ -195,40 +195,100 @@ pub fn render(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks: i64
 pub fn render_with(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks: i64, mask: &impl Mask) -> Vec<Rendered> {
     // Cells are the grid's steps: found in beats (an exact fraction of a cycle), placed in ticks
     // exactly (see `grid`), so an odd grid neither drifts nor gaps.
-    let cells = if total_ticks > 0 { steps.index(total_ticks - 1) + 1 } else { 0 };
-    let step = steps.beats();
     let mut out = Vec::new();
     for (si, shape) in shapes.iter().enumerate() {
-        // (pitch, first cell, cell after the last)
-        let mut run: Option<(u8, i64, i64)> = None;
-        let mut flush = |run: &mut Option<(u8, i64, i64)>| {
-            if let Some((pitch, a, b)) = run.take() {
-                let start = steps.at(a);
-                let end = steps.at(b).min(total_ticks);
-                if end > start {
-                    out.push(Rendered { inst: shape.inst, key: NoteKey { pitch, start, length: end - start } });
-                }
-            }
-        };
-        for (k, d) in cells_of(shape, step, cells) {
-            let gate = mask.gate(si, shape.inst, k);
-            let Some(pitch) = scale.pitch(line_of(d)).filter(|_| gate != Gate::Rest) else {
-                flush(&mut run);
-                continue;
-            };
-            match &mut run {
-                Some((p, _, end)) if *p == pitch && *end == k && gate == Gate::Hold => *end = k + 1,
-                _ => {
-                    flush(&mut run);
-                    run = Some((pitch, k, k + 1));
-                }
-            }
-        }
-        flush(&mut run);
+        out.extend(shape_notes(shape, si, scale, steps, total_ticks, mask).into_iter().map(|n| Rendered { inst: shape.inst, key: n.key }));
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// One note a shape renders, and where on the shape it is read: `from` the time (beats) its
+/// pitch is read at (its first cell's grid line, where the path starts if later, or the time a
+/// note was begun by hand off the grid), `last` its last cell's, `line` the pitch line it is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeNote {
+    pub key: NoteKey,
+    pub from: f64,
+    pub last: f64,
+    pub line: i64,
+}
+
+/// The notes of shape `si` (the rule in the module notes), in time order, with where each is
+/// read on the path. Anchors marked as a note's start (see `shapes::NoteMark::start`) begin a
+/// fresh note there: on a grid line in that cell, between grid lines part way into the cell
+/// (its pitch read there).
+pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, total_ticks: i64, mask: &impl Mask) -> Vec<ShapeNote> {
+    // Cells are the grid's steps: found in beats (an exact fraction of a cycle), placed in ticks
+    // exactly (see `grid`), so an odd grid neither drifts nor gaps.
+    let cells = if total_ticks > 0 { steps.index(total_ticks - 1) + 1 } else { 0 };
+    let step = steps.beats();
+    let step = if step > 0.0 { step } else { 1.0 };
+    let starts: Vec<f64> = shape.anchors.iter().filter(|a| a.note.is_some_and(|m| m.start)).map(|a| a.at.t).collect();
+    let t_min = shape.flatten().iter().map(|p| p.t).fold(f64::INFINITY, f64::min);
+    let tau = |k: i64| (k as f64 * step).max(t_min);
+    let on_grid = |t: f64, k: i64| (t - tau(k)).abs() < 1e-6;
+    let mut out: Vec<ShapeNote> = Vec::new();
+    // (pitch, line, first cell, cell after the last)
+    let mut run: Option<(u8, i64, i64, i64)> = None;
+    let mut flush = |run: &mut Option<(u8, i64, i64, i64)>| {
+        if let Some((pitch, line, a, b)) = run.take() {
+            let start = steps.at(a);
+            let end = steps.at(b).min(total_ticks);
+            if end > start {
+                out.push(ShapeNote { key: NoteKey { pitch, start, length: end - start }, from: tau(a), last: tau(b - 1), line });
+            }
+        }
+    };
+    for (k, d) in cells_of(shape, step, cells) {
+        let gate = mask.gate(si, shape.inst, k);
+        let line = line_of(d);
+        let Some(pitch) = scale.pitch(line).filter(|_| gate != Gate::Rest) else {
+            flush(&mut run);
+            continue;
+        };
+        let fresh = starts.iter().any(|t| on_grid(*t, k));
+        match &mut run {
+            Some((p, _, _, end)) if *p == pitch && *end == k && gate == Gate::Hold && !fresh => *end = k + 1,
+            _ => {
+                flush(&mut run);
+                run = Some((pitch, line, k, k + 1));
+            }
+        }
+    }
+    flush(&mut run);
+    // Notes begun by hand between grid lines: the note there is cut.
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    for t in starts {
+        let k = (t / step).floor() as i64;
+        if on_grid(t, k) || on_grid(t, k + 1) {
+            continue;
+        }
+        let at = (t * q).round() as i64;
+        let Some(i) = out.iter().position(|n| n.key.start < at && at < n.key.end()) else { continue };
+        let Some(line) = degree_on(shape, t).map(line_of) else { continue };
+        let Some(pitch) = scale.pitch(line) else { continue };
+        let n = out[i];
+        let before = ShapeNote { key: NoteKey { length: at - n.key.start, ..n.key }, last: tau(k).max(n.from), ..n };
+        let after = ShapeNote { key: NoteKey { pitch, start: at, length: n.key.end() - at }, from: t, last: n.last.max(t), line };
+        out[i] = before;
+        out.insert(i + 1, after);
+    }
+    out
+}
+
+/// The degree on the path at time `t` (beats), reached latest along it (as the renderer reads
+/// it).
+pub fn degree_on(shape: &Shape, t: f64) -> Option<f64> {
+    let pts = shape.flatten();
+    if let [only] = pts.as_slice() {
+        return ((only.t - t).abs() < 1e-9).then_some(only.d);
+    }
+    pts.windows(2).rev().find(|w| w[0].t.min(w[1].t) <= t && t <= w[0].t.max(w[1].t)).map(|w| {
+        let dt = w[1].t - w[0].t;
+        if dt.abs() < 1e-12 { w[1].d } else { w[0].d + (w[1].d - w[0].d) * (t - w[0].t) / dt }
+    })
 }
 
 #[cfg(test)]

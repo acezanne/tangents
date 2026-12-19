@@ -90,9 +90,9 @@ pub fn shapes() -> Vec<crate::model::shapes::Shape> {
         ink: None,
         inst: 2,
         anchors: vec![
-            Anchor { at: Pt::new(4.0, 8.0), h_in: None, h_out: Some(Pt::new(0.8, 4.0)) },
-            Anchor { at: Pt::new(6.0, 11.0), h_in: Some(Pt::new(-0.8, 0.0)), h_out: Some(Pt::new(0.8, 0.0)) },
-            Anchor { at: Pt::new(7.75, 7.0), h_in: Some(Pt::new(-0.6, 2.0)), h_out: None },
+            Anchor { at: Pt::new(4.0, 8.0), h_in: None, h_out: Some(Pt::new(0.8, 4.0)), note: None },
+            Anchor { at: Pt::new(6.0, 11.0), h_in: Some(Pt::new(-0.8, 0.0)), h_out: Some(Pt::new(0.8, 0.0)), note: None },
+            Anchor { at: Pt::new(7.75, 7.0), h_in: Some(Pt::new(-0.6, 2.0)), h_out: None, note: None },
         ],
         ..Default::default()
     };

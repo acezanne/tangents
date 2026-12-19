@@ -22,6 +22,8 @@ pub const PAD: f32 = 10.0;
 pub const HIT_TOL: f32 = 6.0;
 /// How near to an anchor, a handle or a box handle.
 pub const GRIP_TOL: f32 = 7.0;
+/// How near to a note handle (its ring, a little larger than an anchor's mark).
+pub const NOTE_TOL: f32 = 8.0;
 /// The rotate knob stays below this (clear of the ruler), else it goes under the box.
 pub const KNOB_TOP: f32 = RULER_H + 6.0;
 
@@ -126,6 +128,9 @@ pub enum Pick {
     /// An anchor of the open physics tangent's curve, or one of its handles (see
     /// `model::bend`).
     Bend(usize, Option<Side>),
+    /// A note handle of the one selected curve (its note's place in time order; see
+    /// `model::note_grips`).
+    Note(usize),
     #[default]
     Empty,
 }
@@ -135,7 +140,7 @@ impl Pick {
     /// are taken wherever they are drawn, over the ruler, the pitch gutter and the bar buttons
     /// too (a shape across the whole arrangement has its box's handles there).
     pub fn is_grip(self) -> bool {
-        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..))
+        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..) | Pick::Note(_))
     }
 }
 
@@ -147,7 +152,18 @@ pub fn pick(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize
 
 /// [`pick`] passing over the shapes `usable` does not allow (locked or hidden).
 pub fn pick_masked(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32), usable: impl Fn(&Shape) -> bool) -> Pick {
-    match pick_with(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p) {
+    pick_notes(v, shapes, sel, anchor, p, usable, None)
+}
+
+/// [`pick_masked`] with the lone selected curve's note handles shown (`notes`, their places in
+/// canvas space; see `model::note_grips`): they come first, and its anchors and their handles
+/// are not taken (they are not drawn).
+pub fn pick_notes(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32), usable: impl Fn(&Shape) -> bool, notes: Option<&[Pt]>) -> Pick {
+    if let Some(k) = notes.and_then(|n| note_under(v, n, p)) {
+        return Pick::Note(k);
+    }
+    let anchors = notes.is_none();
+    match pick_inner(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p, anchors) {
         Pick::Shape(_) => shapes::hit_test_where(shapes, p, HIT_TOL, move |q: Pt| v.to_screen(q), usable).map_or(Pick::Empty, Pick::Shape),
         other => other,
     }
@@ -163,6 +179,35 @@ pub fn pick_with(
     sel: &[usize],
     anchor: Option<usize>,
     p: (f32, f32),
+) -> Pick {
+    pick_inner(to, rect, top, shapes, sel, anchor, p, true)
+}
+
+/// The note handle (of `notes`, canvas space) under `p`, the nearest.
+pub fn note_under(v: CanvasView, notes: &[Pt], p: (f32, f32)) -> Option<usize> {
+    notes
+        .iter()
+        .enumerate()
+        .map(|(k, q)| {
+            let (x, y) = v.to_screen(*q);
+            (k, (x - p.0).hypot(y - p.1))
+        })
+        .filter(|(_, d)| *d <= NOTE_TOL)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(k, _)| k)
+}
+
+/// [`pick_with`]; `anchors`: the lone shape's anchors and handles may be taken.
+#[allow(clippy::too_many_arguments)]
+fn pick_inner(
+    to: impl Fn(Pt) -> (f32, f32) + Copy,
+    rect: Option<Rect>,
+    top: f64,
+    shapes: &[Shape],
+    sel: &[usize],
+    anchor: Option<usize>,
+    p: (f32, f32),
+    anchors: bool,
 ) -> Pick {
     if let [only] = sel
         && let Some(s) = shapes.get(*only)
@@ -180,13 +225,15 @@ pub fn pick_with(
                 return Pick::Freq(*only);
             }
         }
-        if !s.is_made()
+        if anchors
+            && !s.is_made()
             && let Some(a) = anchor
             && let Some(side) = shapes::hit_handle(s, a, p, GRIP_TOL, to)
         {
             return Pick::Handle(a, side);
         }
-        if !s.is_made()
+        if anchors
+            && !s.is_made()
             && let Some(a) = shapes::hit_anchor(s, p, GRIP_TOL, to)
         {
             return Pick::Anchor(a);

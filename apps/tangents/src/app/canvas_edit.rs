@@ -27,7 +27,7 @@
 use super::Tangents;
 use super::canvas::CanvasDrag;
 use super::keys::Nudge;
-use crate::model::canvas::{CanvasView, Pick, pick, pick_masked};
+use crate::model::canvas::{CanvasView, Pick, pick, pick_notes};
 use crate::model::notes::DRAG_THRESHOLD;
 use crate::model::shapes::{self, Pt, Shape, Side};
 use crate::model::transform::{self, BoxHandle, Mods, Rect};
@@ -71,6 +71,8 @@ pub struct EditDrag {
     pub from: Point,
     pub name: &'static str,
     pub gesture: Option<(String, u64)>,
+    /// A note handle's drag: where its note was last heard (lines, steps, pitch).
+    pub heard: Option<(i64, i64, u8)>,
 }
 
 /// What an edit drag holds.
@@ -95,6 +97,11 @@ pub enum Grip {
         handle: BoxHandle,
         rect: Rect,
     },
+    /// A note handle of the one selected curve: its note's place in time order (see
+    /// `note_handles`).
+    Note {
+        index: usize,
+    },
 }
 
 impl Tangents {
@@ -118,7 +125,9 @@ impl Tangents {
         let usable = self.editable_mask();
         // Picked as they show (their offsets and scales applied, see `model::shape_xf`).
         let shown = self.shown_shapes().into_owned();
-        let picked = pick_masked(v, &shown, &sel, self.view.anchor_sel, p, |s| usable(s));
+        // A highlighted curve's note handles instead of its anchors, but with ctrl.
+        let notes = self.shown_note_grips(mods.ctrl);
+        let picked = pick_notes(v, &shown, &sel, self.view.anchor_sel, p, |s| usable(s), notes.as_deref());
         // A block chord's inner note (the selection's handles first): its voice (see
         // `block_voices`). Not inside a group being edited from outside it.
         if !picked.is_grip()
@@ -129,6 +138,12 @@ impl Tangents {
             return;
         }
         match picked {
+            Pick::Note(index) => {
+                // Its anchors may be split: the anchor and point picks go.
+                self.view.anchor_sel = None;
+                self.view.point_sel.clear();
+                self.begin_edit(Grip::Note { index }, &[sel[0]], at, "move-note");
+            }
             Pick::Handle(anchor, side) => {
                 let shape = sel[0];
                 self.begin_edit(Grip::Handle { anchor, side }, &[shape], at, "bend");
@@ -158,6 +173,7 @@ impl Tangents {
             Pick::Shape(i) if double && crate::model::group::unit(&self.canvas.shapes[i], &self.view.group_iso).is_some_and(|u| !u.is_empty()) => {
                 self.enter_group(i);
             }
+            Pick::Shape(i) if double && notes.is_some() && sel == [i] && self.insert_note(i, p) => {}
             Pick::Shape(i) if double => self.insert_anchor(i, p),
             Pick::Shape(i) if mods.cmd => {
                 self.view.shape_sel = vec![i];
@@ -210,7 +226,7 @@ impl Tangents {
 
     fn begin_edit(&mut self, what: Grip, indices: &[usize], from: Point, name: &'static str) {
         let orig = indices.iter().filter_map(|i| self.canvas.shapes.get(*i).map(|s| (*i, s.clone()))).collect();
-        self.canvas.drag = Some(CanvasDrag::Edit(EditDrag { what, orig, from, name, gesture: None }));
+        self.canvas.drag = Some(CanvasDrag::Edit(EditDrag { what, orig, from, name, gesture: None, heard: None }));
     }
 
     /// One step of an edit drag: the shapes as the pointer has them now, rendered.
@@ -229,6 +245,10 @@ impl Tangents {
         let base = std::mem::take(&mut d.orig);
         d.orig = base.iter().map(|(i, s)| (*i, crate::model::shape_xf::applied(s, k).into_owned())).collect();
         let changed = self.edit_changed(&d, v, at, mods);
+        let heard = match d.what {
+            Grip::Note { index } => self.note_target(&d, index, at),
+            _ => None,
+        };
         d.orig = base;
         let changed = self.backed(&d.orig, changed);
         let before: Vec<Option<i64>> = changed.iter().map(|(i, _)| self.first_line(*i)).collect();
@@ -239,6 +259,16 @@ impl Tangents {
                 self.audition_shape(&s);
             }
         }
+        // A note handle's note sounds where it lands anew.
+        if let Some((_, _, pitch)) = heard
+            && heard != d.heard
+        {
+            if d.heard.is_some() || heard.is_some_and(|h| (h.0, h.1) != (0, 0)) {
+                let inst = d.orig.first().map_or(0, |o| o.1.inst);
+                self.hear_note(inst, pitch);
+            }
+            d.heard = heard;
+        }
         d
     }
 
@@ -248,6 +278,7 @@ impl Tangents {
             Grip::Move { grab } => self.moved(d, grab, at),
             Grip::Anchor { anchor } => self.anchor_moved(d, anchor, at),
             Grip::Points { grab } => self.points_dragged(d, grab, at),
+            Grip::Note { index } => self.note_dragged(d, index, at, mods.alt),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
             Grip::Box { handle: BoxHandle::Scale { x, y }, .. }
                 if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 && d.orig.iter().all(|(_, s)| s.block.is_none()) =>
@@ -594,9 +625,9 @@ mod tests {
         drag(a, &[p], mods);
     }
 
-    fn double(a: &mut Tangents, p: Point) {
-        click(a, p, Mods::default());
-        let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: true }));
+    fn double_with(a: &mut Tangents, p: Point, mods: Mods) {
+        click(a, p, mods);
+        let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods, double: true }));
         let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
     }
 
@@ -712,13 +743,15 @@ mod tests {
             ..Default::default()
         };
         let mut a = canvas_app(vec![curve.clone()]);
+        // A highlighted curve shows its note handles: ctrl shows (and takes) its anchors.
+        let ctrl = Mods { ctrl: true, ..Mods::default() };
         let p = at(&a, 0.0, 0.0);
         click(&mut a, p, Mods::default());
         assert_eq!(a.view.shape_sel, vec![0], "a click on the path's end selects the shape");
         // Its middle anchor: drag it a degree up (snapped to the line).
         let mid = at(&a, 1.0, 3.0);
         let path = [mid, at(&a, 1.02, 3.6), at(&a, 1.01, 3.9)];
-        drag(&mut a, &path, Mods::default());
+        drag(&mut a, &path, ctrl);
         assert_eq!(a.view.anchor_sel, Some(1));
         assert_eq!(a.canvas.shapes[0].anchors[1].at, Pt::new(1.0, 4.0));
         assert_eq!(a.canvas.shapes[0].anchors[1].h_out, curve.anchors[1].h_out, "handles move with it");
@@ -726,26 +759,26 @@ mod tests {
         let anchor = a.canvas.shapes[0].anchors[1];
         let h = at(&a, anchor.at.t + anchor.h_out.unwrap().t, anchor.at.d + anchor.h_out.unwrap().d);
         let to = at(&a, 1.3, 5.0);
-        drag(&mut a, &[h, to], Mods::default());
+        drag(&mut a, &[h, to], ctrl);
         let b = a.canvas.shapes[0].anchors[1];
         let (hi, ho) = (b.h_in.unwrap(), b.h_out.unwrap());
         assert!((ho.t - 0.3).abs() < 0.02 && (ho.d - 1.0).abs() < 0.05, "{ho:?}");
         assert!((hi.t * ho.d - hi.d * ho.t).abs() < 1e-6 && hi.t < 0.0, "smooth: still in line");
         let h2 = at(&a, b.at.t + ho.t, b.at.d + ho.d);
         let to2 = at(&a, 1.5, 4.0);
-        drag(&mut a, &[h2, to2], Mods { alt: true, ..Mods::default() });
+        drag(&mut a, &[h2, to2], Mods { alt: true, ..ctrl });
         assert_eq!(a.canvas.shapes[0].anchors[1].h_in, Some(hi), "alt: a corner, the other handle stays");
         // Double-click the path between anchors 1 and 2: a new anchor, same curve.
         let before = a.canvas.shapes[0].clone();
         let q = before.point_at(1, 0.5).unwrap();
         let qs = at(&a, q.t, q.d);
-        double(&mut a, qs);
+        double_with(&mut a, qs, ctrl);
         assert_eq!(a.canvas.shapes[0].anchors.len(), 4);
         assert_eq!(a.view.anchor_sel, Some(2));
         // Double-click an anchor: corner and back; delete it.
         let c = a.canvas.shapes[0].anchors[2].at;
         let cs = at(&a, c.t, c.d);
-        double(&mut a, cs);
+        double_with(&mut a, cs, ctrl);
         assert!(!a.canvas.shapes[0].anchors[2].has_handles());
         let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 1, beats: 0, semitones: 0 }));
         assert_eq!(a.canvas.shapes[0].anchors[2].at, c.add(Pt::new(0.25, 0.0)), "arrows move the anchor");

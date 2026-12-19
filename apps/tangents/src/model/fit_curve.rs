@@ -245,7 +245,7 @@ fn handles(pts: &[Pt]) -> Vec<Anchor> {
                 let h = (pts[i + 1].t - pts[i].t) / 3.0;
                 Pt::new(h, h * m[i])
             });
-            Anchor { at: pts[i], h_in, h_out }
+            Anchor { at: pts[i], h_in, h_out, note: None }
         })
         .collect()
 }
