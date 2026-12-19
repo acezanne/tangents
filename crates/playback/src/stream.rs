@@ -74,8 +74,10 @@ where
             // (see `clock`).
             let ts = info.timestamp();
             let late = u64::try_from(ts.playback.duration_since(ts.callback).as_nanos()).unwrap_or(0);
-            guard.heard.note(state.heard_from(), super::clock::now_ns().saturating_add(late));
+            let heard_ns = super::clock::now_ns().saturating_add(late);
+            guard.heard.note(state.heard_from(), heard_ns);
             guard.heard.note_latency(late);
+            state.out_ns = Some(heard_ns);
             #[cfg(not(target_arch = "wasm32"))]
             let started = std::time::Instant::now();
             for out in data.chunks_mut(chunk) {

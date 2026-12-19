@@ -1282,7 +1282,6 @@ fn time_and_key_set_the_rooms_tempo_signature_and_metronome_kept_and_heard_by_it
     assert!((a.room.click_level - 0.5).abs() < 1e-6);
     let s = Scoped::alt(&a.studio).expect("the room's document");
     assert_eq!((s.bpm(), s.meter()), (90.0, (3, 8)), "its document takes them");
-    assert!((s.engine.session().edit.value("click.volume_db", -6.0) - super::metronome::level_db(0.5)).abs() < 1e-6);
     let json = serde_json::to_string(&a.room.prefs()).unwrap();
     assert!(!json.contains("code_bpm") && json.contains("\"bpm\""), "{json}");
     let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
@@ -1307,8 +1306,22 @@ fn time_and_key_set_the_rooms_tempo_signature_and_metronome_kept_and_heard_by_it
 fn the_metronome_clicks_on_the_rooms_player_its_bars_first_beat_accented() {
     let mut a = entered();
     assert!(room_blocks(&mut a, 0.3).iter().all(|p| *p < 1e-6), "silent at first");
+    // The output's clock at the room's time 0, and each buffer heard on it from there.
+    const BASE: u64 = 1_000_000_000_000;
+    (a.room.out_base, a.room.out_now) = (Some(BASE), Some(BASE));
+    let mut frame = 0u64;
+    let mut blocks = |a: &mut Tangents, secs: f64| -> Vec<f32> {
+        let d = a.room.sound.as_mut().and_then(|s| s.driver.as_mut()).expect("tests drive the room's player");
+        (0..(secs * 48_000.0 / 512.0).ceil() as usize)
+            .map(|_| {
+                let out = d.render_at(512, BASE + frame * 1_000_000_000 / 48_000);
+                frame += 512;
+                out.iter().fold(0.0f32, |m, x| m.max(x.abs()))
+            })
+            .collect()
+    };
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
-    let b = room_blocks(&mut a, 2.2);
+    let b = blocks(&mut a, 2.2);
     // 120 bpm in 4/4: a click every 0.5 s (every 46.9 blocks), the first of four louder.
     let at = |beat: f64| {
         let k = (beat * 0.5 * 48_000.0 / 512.0) as usize;
@@ -1321,8 +1334,8 @@ fn the_metronome_clicks_on_the_rooms_player_its_bars_first_beat_accented() {
     assert!(between < 0.005, "quiet between the beats: {between}");
     assert!(one > two * 1.15, "the bar's first beat accented: {one} against {two}");
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
-    let _ = room_blocks(&mut a, 0.1);
-    assert!(room_blocks(&mut a, 1.0).iter().all(|p| *p < 1e-4), "off: no click");
+    let _ = blocks(&mut a, 0.1);
+    assert!(blocks(&mut a, 1.0).iter().all(|p| *p < 1e-4), "off: no click");
 }
 
 #[test]
@@ -1369,6 +1382,7 @@ fn a_capture_played_again_loops_the_bars_chosen() {
     a.room_tick(t0);
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
     a.room.clock_t0 = 0.0;
+    a.room.regions = super::grid::Regions::whole(Some(a.room.music()));
     // Notes on every beat of four bars (120 bpm), on the room's clock from bar 1.
     a.room.time = 8.0;
     a.room.since = t0.checked_sub(Duration::from_secs(8));
@@ -1433,7 +1447,9 @@ fn hand_notes_and_the_pedal_are_kept_on_quiet_and_a_restart_lists_and_loads_them
     assert!(lines.iter().any(|l| matches!(l, Line::On { p: 60, v: 100, src, .. } if src == "hand")));
     assert!(lines.iter().any(|l| matches!(l, Line::Off { p: 60, .. })));
     assert!(lines.iter().any(|l| matches!(l, Line::Pedal { v: 127, src, .. } if src == "device 1")));
-    // The metronome on: bar and beat kept with each note.
+    // The metronome on: bar and beat kept with each note. (The last tick above was two seconds
+    // ahead of the real clock the notes are stamped on: the room's clock put back under it.)
+    a.room.since = a.room.since.and_then(|s| s.checked_sub(Duration::from_secs(3)));
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(64, 80))));
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(64))));

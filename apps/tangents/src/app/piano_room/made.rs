@@ -233,9 +233,10 @@ impl Tangents {
         let now = f64::from(r.time);
         let notes = r.roll.bars.iter().map(|b| (b.pitch, b.start, b.end.unwrap_or(now), b.vel)).collect();
         let pedal = r.roll.pedal.clone();
-        if r.metronome {
-            let bpm = quarter(f64::from(r.code.bpm), r.meter.1);
-            return Some(Take { span, bars: Bars::Clock(r.music()), notes, pedal, bpm, meter: r.meter, key });
+        // On the grid where the bars begin: that part's own clock (see `grid`).
+        if let Some(c) = r.grid_at(span.0) {
+            let bpm = quarter(c.bpm, c.den);
+            return Some(Take { span, bars: Bars::Clock(c), notes, pedal, bpm, meter: (c.num, c.den), key });
         }
         let m = r.found_map()?.clone();
         let bpm = quarter(m.bpm(Some(span)), r.meter.1);

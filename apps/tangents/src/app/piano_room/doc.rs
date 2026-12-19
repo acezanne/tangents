@@ -145,7 +145,11 @@ impl Tangents {
         let store = Scoped::main(&self.projects).store.clone();
         let (studio, meta) = open(store.as_ref());
         let (player, driver) = open_player(studio.engine.session_arc());
+        super::trace::say(format_args!("the room's player opened on {} (the project's is on {})", super::trace::who(&player), super::trace::who(Scoped::main(&self.player))));
         player.set_live_targets(studio.live_targets());
+        // The room's click is its own (see `sync`): never the document's, whose transport
+        // never runs here.
+        player.set_click(Some(false));
         let channel = studio.audition_channel(studio.synth);
         let sound = RoomSound::new(&player, channel, driver);
         // Never saved as a project, never with a history: kept by `room_save` only.
@@ -166,6 +170,7 @@ impl Tangents {
         self.room_save();
         if let Some(p) = Scoped::alt_mut(&mut self.player) {
             p.close_editors();
+            super::trace::say(format_args!("the room's player closed (was on {})", super::trace::who(p)));
         }
         Scoped::set_alt(&mut self.projects, None);
         Scoped::set_alt(&mut self.player, None);
@@ -182,9 +187,8 @@ impl Tangents {
         old.stop();
         old.close_editors();
         let handed = old.handed_over();
+        super::trace::say(format_args!("the room's player closed for another output (was on {})", super::trace::who(&old)));
         drop(old);
-        let r = &mut self.room;
-        (r.click_running, r.click_offset) = (false, None);
         Some(handed)
     }
 
@@ -196,7 +200,10 @@ impl Tangents {
         let rate = (!main.silent).then_some(main.device_rate);
         let cfg = self.devices.cfg.clone();
         let (player, driver) = super::open_player(&cfg, rate)(session);
+        // (Its MIDI feed and the click's beats with it: they are on the output clock, which is
+        // the same for every output.)
         player.hand_over(&handed);
+        super::trace::say(format_args!("the room's player opened again on {}", super::trace::who(&player)));
         if let Some(s) = &mut self.room.sound {
             s.driver = driver;
         }

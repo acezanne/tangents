@@ -1,11 +1,21 @@
 //! One timeline for the roll and the metronome: the click's bar and beat are the roll's
 //! position at the playhead, never a clock of their own.
 //!
+//! - **How it sounds.** The click is a list of beats on the output's clock
+//!   (`soundcraft_playback::beats`), on the room's player: "beat k is heard at this moment".
+//!   The room's timeline is real time (the room's clock while it follows now; a file's or a
+//!   capture's place while one plays), so each beat line at or after the playhead has a moment
+//!   it is heard at; those moments are what the player is given ([`beats_from`]). They are given
+//!   again only when they change (the metronome switched, another tempo, the playhead moved,
+//!   another part of the timeline under it): never every tick, and whatever the app's frames
+//!   do meanwhile changes nothing. Nothing else of the player is touched: its transport never
+//!   runs, nothing is sought or reset, so a note held, by hand or by a capture playing, is never
+//!   cut by the click, the playhead, a loop going round or a scrub.
 //! - **Running.** The click runs while the timeline runs on its own ([`RoomState::advancing`]):
-//!   a file or a capture playing, or the live timeline following now. Pause stops the clicks and
-//!   the pendulum (it rests where the playhead is); play starts them again from the playhead, in
-//!   phase with the grid. While it runs, the click's player is kept on the playhead (moved when
-//!   it slips more than [`SLIP`]); with a bar loop, both loop the same bars.
+//!   a file or a capture playing, or the live timeline following now; and only where the
+//!   timeline is on the grid (see `grid`): a part played with the metronome off never clicks.
+//!   Pause stops the clicks and the pendulum (it rests where the playhead is); play starts them
+//!   again from the playhead, in phase with the grid.
 //! - **Live.** With the metronome on, the live timeline (following now) counts as playing:
 //!   pause there holds the view where it is; play again goes on from there (the capture played
 //!   again from the playhead, or, with nothing played yet, the count carrying on from where it
@@ -24,11 +34,10 @@
 use super::metronome::Clock;
 use super::{RoomState, Tangents};
 use crate::app::scoped::Scoped;
+use soundcraft_playback::beats::Beats;
 
-/// The click is moved onto the playhead's beat when this far off (seconds).
-const SLIP: f64 = 0.03;
-/// A scrubbed click's length on the click's player (seconds: the blip is 30 ms).
-const SHOT: f64 = 0.04;
+/// Beats are given to the player again only when they differ by more than this (ns).
+const SAME_NS: u64 = 2_000_000;
 
 /// What was playing when the pane was grabbed (to play on after the scrub).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,35 +70,37 @@ pub fn swing_at(clock: &Clock, head: f64) -> f32 {
     super::metronome::SWING * (std::f64::consts::PI * clock.beats_at(head)).cos() as f32
 }
 
-/// How far the click heard at `heard` has slipped from the playhead's `at` (seconds), its usual
-/// `offset` taken away; with a loop of `looped` seconds, the nearest way round (the heard clock
-/// runs straight through the loop's wraps).
-pub fn slip(heard: f64, at: f64, offset: f64, looped: Option<f64>) -> f64 {
-    let d = heard - at - offset;
-    match looped.filter(|l| *l > 1e-6) {
-        Some(l) => d - (d / l).round() * l,
-        None => d,
-    }
-}
-
-/// What the click's player is to do: (start at, locate to, stop) in seconds from its start.
+/// A part of the timeline on `clock`'s grid, from `from` to `to` (seconds on the timeline).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Plan {
-    Keep,
-    Play(f64),
-    Locate(f64),
-    Stop,
+pub struct Part {
+    pub clock: Clock,
+    pub from: f64,
+    pub to: f64,
 }
 
-/// The plan for the click: it should run (`want`, at `at` seconds into its clock), it runs
-/// (`running`, at `pos`).
-pub fn plan(want: bool, at: f64, running: bool, pos: f64) -> Plan {
-    match (want && at >= 0.0, running) {
-        (true, false) => Plan::Play(at),
-        (true, true) if (pos - at).abs() > SLIP => Plan::Locate(at),
-        (false, true) => Plan::Stop,
-        _ => Plan::Keep,
+/// The beats of `part` heard from the timeline's place `x0` on, which is heard at `ns0` on the
+/// output clock (the timeline running at real time): the first beat line at or after `x0`
+/// (none before the part or its clock's bar 1), every one after it, none from the part's end
+/// on. None when there is none.
+pub fn beats_from(part: &Part, x0: f64, ns0: u64, gain: f32) -> Option<Beats> {
+    let c = &part.clock;
+    let beat = c.beat_len();
+    let first = ((part.from.max(c.t0) - c.t0) / beat - 1e-6).ceil().max(0.0);
+    let k = ((x0 - c.t0) / beat - 1e-6).ceil().max(first);
+    let at = c.t0 + k * beat;
+    if at >= part.to - 1e-9 {
+        return None;
     }
+    let ns = |x: f64| (ns0 as f64 + (x - x0) * 1e9).round().max(0.0) as u64;
+    let bar = i64::from(c.num.max(1));
+    Some(Beats {
+        origin_ns: ns(at),
+        period_ns: (beat * 1e9).round() as u64,
+        bar: u32::from(c.num.max(1)),
+        phase: u32::try_from((k as i64).rem_euclid(bar)).unwrap_or(0),
+        gain: gain.clamp(0.0, 1.0),
+        until_ns: part.to.is_finite().then(|| ns(part.to)),
+    })
 }
 
 impl RoomState {
@@ -108,97 +119,150 @@ impl RoomState {
         self.view.is_none()
     }
 
-    /// The click's clock on the timeline shown: the room's on its own timeline; on a file's,
-    /// its first beat at the room's tempo while it plays at it (fixed, at 100 %), else none.
-    pub fn click_clock(&self) -> Option<Clock> {
-        let c = self.music();
+    /// The part of the timeline shown the playhead is in, if it is on a grid the click follows:
+    /// on the room's own timeline, the region there (see `grid`: none where it was played with
+    /// the metronome off); on a file's, its first beat at the room's tempo while it plays at it
+    /// (fixed, at 100 %), else none.
+    pub fn click_part(&self) -> Option<Part> {
         if !self.shows_file() {
-            return Some(c);
+            return match self.regions.at(self.head()) {
+                Some((r, to)) => r.clock.map(|clock| Part { clock, from: r.from, to }),
+                None => self.metronome.then(|| Part { clock: self.music(), from: f64::NEG_INFINITY, to: f64::INFINITY }),
+            };
         }
+        let c = self.music();
         let s = self.timed.as_ref().filter(|_| self.midi_fixed && (self.speed() - 1.0).abs() < 1e-6)?;
-        Some(Clock { t0: s.beats.first().map_or(0.0, |b| b.0), ..c })
+        Some(Part { clock: Clock { t0: s.beats.first().map_or(0.0, |b| b.0), ..c }, from: f64::NEG_INFINITY, to: f64::INFINITY })
+    }
+
+    /// The click's clock on the timeline shown, at the playhead (see [`Self::click_part`]).
+    pub fn click_clock(&self) -> Option<Clock> {
+        self.click_part().map(|p| p.clock)
+    }
+
+    /// The output clock (`soundcraft_playback::clock`) at the room's time `t`.
+    pub fn out_ns(&self, t: f64) -> u64 {
+        let base = self.out_base.unwrap_or_else(|| soundcraft_playback::clock::now_ns().saturating_sub((f64::from(self.time) * 1e9) as u64));
+        base.saturating_add((t.max(0.0) * 1e9).round() as u64)
+    }
+
+    /// The output clock now (tests: the made-up one they keep).
+    pub fn out_now(&self) -> u64 {
+        self.out_now.unwrap_or_else(soundcraft_playback::clock::now_ns)
     }
 }
 
 impl Tangents {
-    /// The click kept on the timeline: running while it runs, from the playhead, on its beat.
-    pub(super) fn room_click_sync(&mut self) {
-        self.room_click_sync_at(soundcraft_playback::clock::now_ns());
-    }
-
-    /// [`Self::room_click_sync`] at `now` on the output clock (`soundcraft_playback::clock`).
-    ///
-    /// The click's place is read where it is heard (its player's output clock, at `now`), not
-    /// where its transport has rendered to: that runs a device buffer and a block ahead, more
-    /// than [`SLIP`] on a large buffer, and every move put it back (a click heard twice; and a
-    /// move silences the player, the piano's notes too). Heard, it is a buffer and the output's
-    /// latency behind the playhead: that offset is measured once after each start or move, and
-    /// only a change of it is a slip.
-    pub(super) fn room_click_sync_at(&mut self, now: u64) {
-        let r = &self.room;
-        let rate = self.room_rate();
-        let clock = r.click_clock();
-        let want = r.metronome && r.advancing() && clock.is_some();
-        let at = clock.map_or(0.0, |c| r.head() - c.t0);
-        let running = r.click_running;
-        let span = self.room_click_span();
-        let looped = span.map(|s| (s.end - s.start) as f64 / rate);
-        let Some(p) = Scoped::alt(&self.player) else { return };
+    /// The timeline's grid goes on from `now` (the room's clock) as the metronome's switch, the
+    /// tempo and the signature say, while the room follows now (see `grid`); the region begun
+    /// is kept in the capture.
+    pub(super) fn room_grid_follow(&mut self, now: f64) {
         let r = &mut self.room;
-        // Without a reading (a start or a move on its way to the audio thread, or a player with
-        // no output clock) it is where it should be.
-        let pos = match p.heard() {
-            Some(h) => {
-                let heard = soundcraft_playback::clock::position_at(h, now, rate as u32) as f64 / rate;
-                match r.click_offset.filter(|_| running) {
-                    Some(offset) => at + slip(heard, at, offset, looped),
-                    None => {
-                        r.click_offset = running.then_some(heard - at);
-                        at
-                    }
-                }
-            }
-            None => at,
-        };
-        match plan(want, at, running, pos) {
-            Plan::Keep => {}
-            Plan::Play(at) => {
-                p.play((at * rate).round() as i64, None, span);
-                (r.click_running, r.click_offset) = (true, None);
-            }
-            Plan::Locate(at) => {
-                p.locate((at * rate).round() as i64);
-                r.click_offset = None;
-            }
-            Plan::Stop => {
-                p.stop();
-                (r.click_running, r.click_offset) = (false, None);
-            }
-        }
-    }
-
-    /// The bars looped on the click's clock (samples), on the room's own timeline.
-    pub(super) fn room_click_span(&self) -> Option<soundcraft_time::Range> {
-        let r = &self.room;
-        let rate = self.room_rate();
-        let c = r.click_clock()?;
-        let (a, b) = r.loop_span()?;
-        ((a - c.t0) >= 0.0).then(|| soundcraft_time::Range::new(((a - c.t0) * rate).round() as i64, ((b - c.t0) * rate).round() as i64))
-    }
-
-    /// The playhead scrubbed from `from` to `to`: a beat line crossed clicks once (at its own
-    /// place on the click's clock, so a bar's first is accented).
-    pub(super) fn room_click_scrub(&mut self, from: f64, to: f64) {
-        let r = &self.room;
-        if !r.metronome || r.click_running {
+        // (Not while the room slides away: its timeline is over.)
+        if !r.open || !r.live() {
             return;
         }
-        let Some(c) = r.click_clock() else { return };
-        let Some(t) = crossed_beat(&c, from, to).filter(|t| *t >= c.t0) else { return };
-        let rate = self.room_rate();
+        if std::mem::take(&mut r.count_due) && r.metronome {
+            r.clock_t0 = now;
+        }
+        let want = r.metronome.then(|| r.music());
+        // (A note begun before a part and still held is the part before's.)
+        let bars = &r.roll.bars;
+        let Some(region) = r.regions.follow(now, want, |from| bars.iter().rev().any(|b| b.start >= from)) else { return };
+        super::trace::say(format_args!("grid: from {:.3} s the timeline is {}", region.from, match region.clock {
+            Some(c) => format!("on the grid ({} bpm, {}/{}, bar 1 at {:.3} s)", c.bpm, c.num, c.den, c.t0),
+            None => "off the grid".into(),
+        }));
+        if self.room.capture.path.is_some() {
+            self.room_put(&super::grid::Regions::line(&region));
+        }
+    }
+
+    /// The click kept on the timeline: its beats those of the part under the playhead while the
+    /// timeline runs and the metronome is on, given to the room's player when they change.
+    pub(super) fn room_click_sync(&mut self) {
+        self.room_grid_follow(f64::from(self.room.time));
+        let now = self.room.out_now();
+        let want = self.room_click_want(now);
+        let r = &mut self.room;
         let Some(p) = Scoped::alt(&self.player) else { return };
-        let at = ((t - c.t0) * rate).round() as i64;
-        p.play(at, Some(at + (SHOT * rate) as i64), None);
+        let same = match (&r.click, &want) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same(b, SAME_NS),
+            _ => false,
+        };
+        if !same {
+            p.set_beats(want);
+            if super::trace::on() {
+                let words = want.map_or_else(
+                    || "none".to_string(),
+                    |b| {
+                        let ms = (b.origin_ns as f64 - now as f64) / 1e6;
+                        let until = b.until_ns.map_or_else(String::new, |u| format!(", none from {:.1} ms on", (u as f64 - now as f64) / 1e6));
+                        format!("first in {ms:.1} ms, one every {:.3} ms, beat {} of {}, level {:.2}{until}", b.period_ns as f64 / 1e6, b.phase + 1, b.bar, b.gain)
+                    },
+                );
+                super::trace::say(format_args!("click: beats set ({words}) on {}", super::trace::who(p)));
+            }
+            r.click = want;
+        }
+        super::trace::watch("room's", p, &mut r.seen.0);
+        super::trace::watch("project's", Scoped::main(&self.player), &mut r.seen.1);
+    }
+
+    /// The beats the click should have now (the output clock at `now`).
+    fn room_click_want(&self, now: u64) -> Option<Beats> {
+        let r = &self.room;
+        // (Left, the room slides away with its piano ringing on: no click.)
+        if !r.open || !r.metronome || !r.advancing() || r.click_until.is_some_and(|u| now >= u) {
+            return None;
+        }
+        let mut part = r.click_part()?;
+        // Where the timeline is, and when that is heard: what plays is heard a buffer and the
+        // output's latency after it is sent; the room's own clock is the output's.
+        let (x0, ns0) = match r.file.as_ref().or(r.replay.as_ref()) {
+            Some(f) => {
+                let late = Scoped::alt(&self.player).map_or(0, super::handover::heard_after);
+                let (played, seen) = f.seen();
+                let at = f.position();
+                // Its last step's place and time while they hold (a seek since: where it is, now).
+                let on = played + (now as f64 - seen as f64) / 1e9 * f.speed();
+                let (x0, ns0) = if (on - at).abs() < 0.05 { (played, seen) } else { (at, now) };
+                // A loop of whole bars of this part goes round on the beat: the beats run on.
+                // Any other ends them at its end (given again from its start).
+                if let Some((a, b)) = r.loop_span().filter(|l| l.1 <= part.to) {
+                    let n = (b - a) / part.clock.beat_len();
+                    let whole = (n - n.round()).abs() < 1e-3 && (n.round() as i64) % i64::from(part.clock.num.max(1)) == 0 && a >= part.from - 1e-9;
+                    part.to = if whole { f64::INFINITY } else { b };
+                }
+                (x0, ns0.saturating_add(late))
+            }
+            None => {
+                let x = f64::from(r.time);
+                (x, r.out_ns(x))
+            }
+        };
+        let mut beats = beats_from(&part, x0, ns0, r.click_level)?;
+        if let Some(u) = r.click_until {
+            beats.until_ns = Some(beats.until_ns.map_or(u, |e| e.min(u)));
+        }
+        Some(beats)
+    }
+
+    /// The playhead scrubbed from `from` to `to`: a beat line crossed clicks once (the bar's
+    /// first accented), as soft as the scrubbed notes (the damper).
+    pub(super) fn room_click_scrub(&mut self, from: f64, to: f64) {
+        let r = &self.room;
+        if !r.metronome || r.advancing() {
+            return;
+        }
+        let Some(part) = r.click_part() else { return };
+        let c = part.clock;
+        let Some(t) = crossed_beat(&c, from, to).filter(|t| *t >= c.t0 && *t >= part.from && *t < part.to) else { return };
+        let Some(p) = Scoped::alt(&self.player) else { return };
+        let accent = c.accent(c.beats_at(t).round() as i64);
+        p.click_shot(accent, (r.click_level * r.scrub_vel).clamp(0.0, 1.0));
+        super::trace::say(format_args!("click: one scrubbed ({}) on {}", if accent { "accent" } else { "beat" }, super::trace::who(p)));
         self.room.click_shots += 1;
     }
 
@@ -312,19 +376,22 @@ mod tests {
     }
 
     #[test]
-    fn the_slip_is_the_change_of_the_heard_offset_the_nearest_way_round_a_loop() {
-        assert!(slip(9.96, 10.0, -0.04, None).abs() < 1e-9, "a buffer and the latency behind: no slip");
-        assert!((slip(10.06, 10.0, -0.04, None) - 0.1).abs() < 1e-9);
-        assert!(slip(4.96, 3.0, -0.04, Some(2.0)).abs() < 1e-9, "the playhead wrapped, the heard clock runs on");
-    }
-
-    #[test]
-    fn the_click_starts_from_the_playhead_keeps_on_it_and_stops_with_it() {
-        assert_eq!(plan(true, 3.25, false, 0.0), Plan::Play(3.25));
-        assert_eq!(plan(true, 3.25, true, 3.24), Plan::Keep);
-        assert_eq!(plan(true, 3.25, true, 2.0), Plan::Locate(3.25), "a loop's wrap or a slip: back on the playhead");
-        assert_eq!(plan(false, 3.25, true, 3.25), Plan::Stop);
-        assert_eq!(plan(false, 3.25, false, 3.25), Plan::Keep);
-        assert_eq!(plan(true, -0.5, false, 0.0), Plan::Keep, "before bar 1: nothing to play yet");
+    fn the_beats_are_the_parts_beat_lines_from_the_playhead_on_at_the_moments_they_are_heard() {
+        let part = Part { clock: clock(), from: f64::NEG_INFINITY, to: f64::INFINITY };
+        // The playhead at 3.25 s is heard at 10 s on the output clock: the next line (3.5 s, the
+        // sixth beat: beat 2 of its bar) a quarter of a second on.
+        let b = beats_from(&part, 3.25, 10_000_000_000, 0.7).unwrap();
+        assert_eq!((b.origin_ns, b.period_ns, b.bar, b.phase, b.until_ns), (10_250_000_000, 500_000_000, 4, 1, None));
+        // On a line: that one. Later from the same clock: the same beats, so nothing is set again.
+        let on = beats_from(&part, 3.0, 9_750_000_000, 0.7).unwrap();
+        assert_eq!((on.origin_ns, on.phase), (9_750_000_000, 0));
+        assert!(on.same(&b, SAME_NS) && b.same(&beats_from(&part, 7.9, 14_650_000_000, 0.7).unwrap(), SAME_NS));
+        // Before bar 1 the first is bar 1's; a part's end ends them; a part begun later begins them.
+        assert_eq!(beats_from(&part, 0.2, 0, 0.7).unwrap().origin_ns, 800_000_000);
+        let ends = beats_from(&Part { to: 4.25, ..part }, 3.25, 10_000_000_000, 0.7).unwrap();
+        assert_eq!(ends.until_ns, Some(11_000_000_000));
+        assert_eq!(beats_from(&Part { to: 3.4, ..part }, 3.25, 10_000_000_000, 0.7), None, "no line left in the part");
+        let later = beats_from(&Part { from: 2.2, ..part }, 1.6, 5_000_000_000, 0.7).unwrap();
+        assert_eq!((later.origin_ns, later.phase), (5_900_000_000, 3), "the first line in the part: 2.5 s");
     }
 }

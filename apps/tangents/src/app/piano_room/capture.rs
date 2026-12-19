@@ -8,6 +8,14 @@
 //! as its notes; scrubbing through it is kept as spans too, each run one way one span. The code is
 //! kept as the notes it played (its text changes as it is edited; the notes are what was heard).
 //!
+//! **Its grid.** Whether a part was played to the metronome, and to which tempo and signature,
+//! is kept for each part of the timeline: a `grid` line where each region begins (see `grid`).
+//! The older `tempo`, `meter` and `metronome` lines are still written beside them (a capture
+//! made before the `grid` lines is read from those).
+//!
+//! **Listening back.** While a capture plays again, what is played along sounds but is not kept
+//! (see [`Tangents::room_heard`]).
+//!
 //! **Safe.** Lines are only ever appended, written after a second of quiet (or when many are
 //! waiting), when the room is left and when the app quits; a line cut short by a crash is
 //! skipped when read. Nothing is written without a data folder, nothing is ever deleted.
@@ -56,6 +64,20 @@ pub enum Line {
     Tempo { t: f64, bpm: f32 },
     Meter { t: f64, num: u8, den: u8 },
     Metronome { t: f64, on: bool },
+    /// A region of the timeline begins at `t` (see `grid`): on the metronome's grid (its tempo,
+    /// its signature, where its bar 1 is) or off it. A later line for the same `t` holds.
+    Grid {
+        t: f64,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bpm: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        num: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        den: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        t0: Option<f64>,
+    },
     Instrument { t: f64, id: Option<String> },
     /// A midi file played: referred to by `id` in its spans.
     File {
@@ -166,6 +188,8 @@ pub struct Read {
     pub at: Option<String>,
     /// The found bars' corrections last kept.
     pub fix: super::beats::Corrections,
+    /// Its timeline's regions (see `grid`).
+    pub regions: super::grid::Regions,
 }
 
 /// The lines of `text` (a line cut short skipped).
@@ -242,6 +266,7 @@ pub fn read(lines: &[Line]) -> Read {
     }
     out.bars.sort_by(|a, b| a.start.total_cmp(&b.start));
     out.pedal.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.regions = super::grid::Regions::read(lines);
     out
 }
 
@@ -288,8 +313,9 @@ impl Capture {
         Capture { off, ..Default::default() }
     }
 
-    /// `line` kept (this visit's file made at the first, in `dir`).
-    fn put(&mut self, dir: Option<&Path>, line: &Line, start: impl FnOnce() -> Line) {
+    /// `line` kept (this visit's file made at the first, in `dir`, beginning with `start`'s
+    /// lines).
+    fn put(&mut self, dir: Option<&Path>, line: &Line, start: impl FnOnce() -> Vec<Line>) {
         let Some(dir) = dir.filter(|_| !self.off) else { return };
         if self.path.is_none() {
             let stem = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
@@ -300,7 +326,7 @@ impl Capture {
                 n += 1;
             }
             self.path = Some(path);
-            self.waiting.extend(serde_json::to_string(&start()).ok());
+            self.waiting.extend(start().iter().filter_map(|l| serde_json::to_string(l).ok()));
         }
         if matches!(line, Line::On { .. }) {
             self.notes += 1;
@@ -344,8 +370,10 @@ impl Tangents {
             meter: self.room.meter,
             instrument: Scoped::alt(&self.studio).and_then(|s| s.instrument(s.synth)),
         };
-        let start = start();
-        self.room.capture.put(dir.as_deref(), line, || start);
+        // The file begins with its start and the timeline's regions so far.
+        let mut first = vec![start()];
+        first.extend(self.room.regions.all().iter().map(super::grid::Regions::line));
+        self.room.capture.put(dir.as_deref(), line, || first);
         self.room.capture.last = Some(Instant::now());
     }
 
@@ -364,6 +392,10 @@ impl Tangents {
 
     /// What reached the piano since the last look (see `sound::RoomLink::tap`): into the roll's
     /// timeline of this visit, and (all but a file's notes) into the capture.
+    ///
+    /// While a capture plays again (listening back), what is played by hand, a device or the
+    /// code sounds but is set aside: not in the roll, not in the capture, and the capture playing
+    /// plays on.
     pub(super) fn room_heard(&mut self) {
         let taps = self.room.link.drain();
         let mut heard_notes = false;
@@ -379,7 +411,13 @@ impl Tangents {
                 self.find_heard(e.d1, e.at);
                 heard_notes = true;
             }
+            if live && self.room_aside(&e) {
+                // (A later "append combined at the end" would take these, with what plays
+                // again under them, as a new part at the timeline's end.)
+                continue;
+            }
             if live && e.kind == 0x90 {
+                super::trace::say(format_args!("note on {} (velocity {}) from {}", e.d1, e.d2, source(e.from)));
                 if self.room.loaded.is_some() {
                     self.room_unload();
                 }
@@ -389,6 +427,9 @@ impl Tangents {
                     if let Some(p) = r.replay.take() {
                         p.stop();
                     }
+                    // Following now again: the timeline goes on as the metronome's switch says
+                    // from this note on.
+                    self.room_grid_follow(t);
                 }
             }
             let target = if self.room.loaded.is_some() { self.room.live.as_mut() } else { Some(&mut self.room.roll) };
@@ -404,7 +445,7 @@ impl Tangents {
                 continue;
             }
             let src = source(e.from);
-            let bar = self.room.metronome.then(|| self.room.music().position(t));
+            let bar = self.room.grid_at(t).map(|c| c.position(t));
             let line = match (e.kind, e.d1) {
                 (0x90, p) => Line::On { t: tk, p, v: e.d2, src, bar },
                 (0x80, p) => Line::Off { t: tk, p, src },
@@ -415,6 +456,29 @@ impl Tangents {
         }
         if heard_notes {
             self.find_refresh();
+        }
+    }
+
+    /// Whether `e` (played by hand, a device or the code) is set aside: played while a capture
+    /// plays again, or the end of a note that was.
+    fn room_aside(&mut self, e: &sound::Tapped) -> bool {
+        let r = &mut self.room;
+        let listening = r.replay.as_ref().is_some_and(|p| !p.paused());
+        let key = (e.from, e.d1);
+        match e.kind {
+            0x90 if listening => {
+                r.aside.push(key);
+                true
+            }
+            0x80 => match r.aside.iter().position(|k| *k == key) {
+                Some(i) => {
+                    r.aside.swap_remove(i);
+                    true
+                }
+                None => false,
+            },
+            0xB0 => listening,
+            _ => false,
         }
     }
 
@@ -536,12 +600,16 @@ impl Tangents {
         let r = &mut self.room;
         let roll = FloatRoll { bars: read.bars, pedal: read.pedal, lo: r.roll.lo, hi: r.roll.hi };
         let live = std::mem::replace(&mut r.roll, roll);
+        let regions = std::mem::replace(&mut r.regions, read.regions);
         if r.live.is_none() {
             r.live = Some(live);
+            r.live_regions = Some(regions);
         }
         r.gaps = read.gaps;
         r.loaded = Some(path.to_string_lossy().into_owned());
         r.view = Some(r.roll.bars.first().map_or(0.0, |b| b.start));
+        // (Shown, not playing: the click rests.)
+        self.room_click_sync();
     }
 
     /// This visit's roll back (a capture loaded let go).
@@ -550,6 +618,9 @@ impl Tangents {
         let r = &mut self.room;
         if let Some(live) = r.live.take() {
             r.roll = live;
+        }
+        if let Some(regions) = r.live_regions.take() {
+            r.regions = regions;
         }
         r.gaps.clear();
         let was = r.loaded.take().is_some();

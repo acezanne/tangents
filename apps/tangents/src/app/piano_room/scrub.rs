@@ -345,6 +345,7 @@ impl Tangents {
         }
         events.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.kind.cmp(&b.kind)));
         let Some(out) = self.room_out(sound::FROM_REPLAY) else { return };
+        super::trace::say(format_args!("what was played plays again from {from:.3} s ({} notes)", events.len() / 2));
         let p = FilePlay::start(Schedule { events, beats: Vec::new(), source: None }, out);
         p.seek(from);
         p.set_loop(self.room_loop_span());
@@ -356,6 +357,7 @@ impl Tangents {
         if let Some(p) = self.room.replay.take() {
             let at = p.position();
             p.stop();
+            super::trace::say(format_args!("what played again stopped at {at:.3} s (its notes let go)"));
             self.room.view = Some(at);
         }
     }

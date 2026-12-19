@@ -134,6 +134,7 @@ fn the_project_takes_over_on_the_loops_end_in_time_with_nothing_twice() {
     // The loop's end 1.5 s on, heard a buffer later (the room's MIDI is heard a buffer after it
     // is sent).
     assert_eq!(at, now + 1_500_000_000 + (512.0 / RATE * 1e9).round() as u64);
+    assert!(a.room.click_until.is_some_and(|u| u < at && at - u < 10_000_000), "the room's click ends just before it");
     assert_eq!(a.projects.meta.id, before, "nothing opened yet");
     let switch = (at as f64 * RATE / 1e9).round() as i64;
     // Up to just past the switch, then the editor takes the project; on for two more rounds.

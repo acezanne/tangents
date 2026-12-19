@@ -417,7 +417,7 @@ impl Tangents {
             "metronome",
             r.metronome,
             RoomMsg::Metronome,
-            "a click on every beat, the bar's first accented; faint bar and beat lines in the roll, where bars can be chosen to loop (or click the metronome on the floor)",
+            "a click on every beat, the bar's first accented. what you play while it is on is on its grid: bar and beat lines in the roll from then on, where bars can be chosen to loop; what you played with it off stays free and never clicks (or click the metronome on the floor)",
         );
         let v = r.click_level;
         let s = crate::ui::range::view(crate::ui::range::Range { heads: vec![v], ink: theme::accent(), automated: false }, |i| Message::Room(RoomMsg::ClickLevel(i)));
@@ -436,7 +436,7 @@ impl Tangents {
         let words = text(self.room_found_words()).type_size(CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         let head = tip(
             row![l, sw, space().width(Length::Fill), words].spacing(6).align_y(Alignment::Center),
-            "with the metronome off, bars and beats found in what you play: drawn in the roll where you put them (drag a bar line in the strip to where it belongs)",
+            "bars and beats found in what you played with the metronome off: drawn in the roll where you put them (drag a bar line in the strip to where it belongs)",
         );
         let can = r.found_map().is_some();
         let fix = |label: &'static str, m: FoundMsg, words: &'static str| {

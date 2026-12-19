@@ -228,6 +228,10 @@ pub(crate) struct AudioState {
     /// tangents fork: the next session is another document: the instances go when it arrives
     /// (see `Player::anew`).
     anew: bool,
+    /// tangents fork: the click on the output clock (see `beats`), and when the buffer about to
+    /// be filled is heard (set by the device callback, taken by `fill`).
+    clicks: super::beats::Clicks,
+    pub(crate) out_ns: Option<u64>,
 }
 
 /// Live MIDI events one device callback can take in. More than that in one callback counts as
@@ -303,6 +307,8 @@ impl AudioState {
             quiet: 0,
             wait: 0,
             stop_in: None,
+            clicks: super::beats::Clicks::default(),
+            out_ns: None,
         }
     }
 
@@ -454,7 +460,13 @@ impl AudioState {
                 Cmd::Stop => self.stop_now(),
                 Cmd::Silence => {
                     self.tail = 0;
-                    self.mix.reset();
+                    self.reset_mix(true);
+                }
+                Cmd::Beats(b) => self.clicks.set(b),
+                Cmd::ClickShot(accent, gain) => {
+                    if self.clicks.shot(accent, gain, self.device_rate) {
+                        self.shared.clicks.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 Cmd::Shift(by) => self.shift(by),
                 Cmd::Locate(at) => {
@@ -468,7 +480,7 @@ impl AudioState {
                     self.pending_len = 0;
                     self.read = 0.0;
                     self.hist.iter_mut().for_each(|h| *h = [0.0; HISTORY]);
-                    self.mix.reset();
+                    self.reset_mix(true);
                 }
             }
         }
@@ -495,11 +507,7 @@ impl AudioState {
         self.playing = false;
         self.end = None;
         self.looped = None;
-        if tails {
-            self.mix.reset_dry();
-        } else {
-            self.mix.reset();
-        }
+        self.reset_mix(!tails);
         // The meters read the stop at once (what the tail renders comes after).
         self.unsent.silence();
         if let Ok(mut m) = self.shared.meters.try_lock() {
@@ -527,8 +535,19 @@ impl AudioState {
         // Tails still ringing from the last stop run on into the start, uncut
         // (tangents fork).
         self.tail = 0;
-        self.mix.reset_dry();
+        self.reset_mix(false);
         (self.wait, self.stop_in) = (0, None);
+    }
+
+    /// The instruments silenced (every note ends), the effects too when `effects`; counted (see
+    /// `Player::resets`).
+    fn reset_mix(&mut self, effects: bool) {
+        if effects {
+            self.mix.reset();
+        } else {
+            self.mix.reset_dry();
+        }
+        self.shared.resets.fetch_add(1, Ordering::Relaxed);
     }
 
     /// tangents fork: the tempo (or the rate) changes to `new`'s. Everything the transport
@@ -632,7 +651,7 @@ impl AudioState {
             self.tail = 0;
         }
         if self.tail == 0 && !monitoring {
-            self.mix.reset();
+            self.reset_mix(true);
         }
     }
 
@@ -1008,6 +1027,12 @@ impl AudioState {
         self.fill_mix(out, channels);
         if let Some(l) = &self.listen {
             l.mix_into(out, channels);
+        }
+        // The click on the output clock, over it all (see `beats`).
+        let heard = self.out_ns.take();
+        let begun = self.clicks.fill(out, channels, self.device_rate, heard);
+        if begun > 0 {
+            self.shared.clicks.fetch_add(begun, Ordering::Relaxed);
         }
     }
 

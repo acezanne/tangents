@@ -2,16 +2,22 @@
 //! metronome counts it) and a time signature, kept in the prefs, set in the panel's "time & key"
 //! beside the key.
 //!
-//! **The metronome** is the app's own click (the player's metronome, `soundcraft_mix`'s click:
-//! an accent on each bar's first beat), on the room's own player: its document takes the room's
-//! tempo, signature and click level, its transport runs while the metronome is on (nothing else
-//! of the room's document plays), so the clicks are sample-accurate on that player's clock. The
-//! room's musical clock ([`Clock`]) counts the same beats on the room's clock from when it was
-//! switched on; while a capture plays again (or a file at the room's tempo: fixed, at 100 %),
-//! the click is kept on the playhead's beat.
+//! **The metronome** is a click on the output's own clock, on the room's player
+//! (`soundcraft_playback::beats`: an accent on each bar's first beat, placed to the frame). It
+//! asks nothing of that player's transport, which never runs in the room: switching it, moving
+//! the playhead, a loop going round or a scrub cannot start, stop, seek or silence what the
+//! piano sounds (see `sync`). The room's musical clock ([`Clock`]) counts its beats on the
+//! room's clock from when it was switched on.
 //!
-//! **Bars to loop.** With the metronome on, the roll shows faint bar and beat lines (the file's
-//! own while a file shows) and a thin strip along its top: dragged there, a range of whole bars
+//! **Parts on and off the grid.** What is played while the metronome is on is on its grid, what
+//! is played while it is off is not: each part of the timeline keeps which it was, with its
+//! tempo and signature (see `grid`). The switch, the tempo and the signature say how the
+//! timeline goes on from now; they never change a part already played. Played again, a part on
+//! the grid clicks on its own beats while the switch is on, a part off the grid never clicks.
+//!
+//! **Bars to loop.** Where the timeline is on the grid, the roll shows faint bar and beat lines
+//! (a file's own while a file shows and the metronome is on; those found in free playing where
+//! it is off the grid, see `found`) and a thin strip along its top: dragged there, a range of whole bars
 //! is chosen (a soft band with a handle at each end, dragged to move that end); a click on the
 //! strip outside it clears it. A file, a capture played again, and the click loop it.
 
@@ -104,11 +110,6 @@ impl Clock {
     }
 }
 
-/// The click's level (0 … 1) as the click's volume (dB).
-pub fn level_db(level: f32) -> f64 {
-    f64::from(20.0 * level.clamp(0.001, 1.0).log10()).clamp(-60.0, 0.0)
-}
-
 /// The bar-strip's gesture: the bar pressed (its start and end), and which end of the band
 /// is dragged (None: a new range from the bar pressed), whether it moved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,6 +120,17 @@ pub struct StripDrag {
 }
 
 impl super::RoomState {
+    /// The metronome's count begins at bar 1 now: at once while the room follows now, else when
+    /// it does again (what is played back keeps its own grid meanwhile).
+    pub fn count_from_now(&mut self) {
+        if self.live() {
+            self.clock_t0 = f64::from(self.time);
+            self.count_due = false;
+        } else {
+            self.count_due = true;
+        }
+    }
+
     /// The room's musical clock now.
     pub fn music(&self) -> Clock {
         Clock { bpm: f64::from(self.code.bpm), num: self.meter.0, den: self.meter.1, t0: self.clock_t0 }
@@ -137,17 +149,58 @@ impl super::RoomState {
                 return (bars[i], bars[i] + len.max(1e-3));
             }
         }
-        if let Some(span) = self.found_map().and_then(|m| m.bar_span(t)) {
-            return span;
-        }
-        let c = self.music();
+        let c = match self.grid_at(t) {
+            Some(c) => c,
+            None => match self.found_map().and_then(|m| m.bar_span(t)) {
+                Some(span) => return span,
+                None => self.music(),
+            },
+        };
         let k = c.bar_at(t);
         (c.bar_start(k), c.bar_start(k + 1))
     }
 
-    /// Whether the roll has bars now: the metronome's, or those found in free playing.
+    /// Whether there are bars at `t` of the timeline shown: a file's (the metronome on), the
+    /// grid's where it was played to the metronome, those found where it was not.
+    pub fn bars_at(&self, t: f64) -> bool {
+        if self.shows_file() {
+            return self.metronome;
+        }
+        self.grid_at(t).is_some() || self.found_map().is_some_and(|m| m.bar_span(t).is_some())
+    }
+
+    /// The grid at `t` of the timeline of what was played: the clock of the region there (see
+    /// `grid`), none where it is off the grid. (Before the timeline has a region: as the
+    /// metronome's switch says.)
+    pub fn grid_at(&self, t: f64) -> Option<Clock> {
+        match self.regions.at(t) {
+            Some((r, _)) => r.clock,
+            None => self.metronome.then(|| self.music()),
+        }
+    }
+
+    /// Whether any part of the timeline of what was played is on the grid, any off it.
+    pub fn any_grid(&self) -> bool {
+        if self.regions.is_empty() { self.metronome } else { self.regions.any_grid() }
+    }
+
+    pub fn any_free(&self) -> bool {
+        if self.regions.is_empty() { !self.metronome } else { self.regions.any_free() }
+    }
+
+    /// Whether the roll has bars now: a file's while the metronome is on; else the grid's where
+    /// it was played to the metronome, or those found in free playing.
     pub fn has_bars(&self) -> bool {
-        self.metronome || self.found_map().is_some()
+        if self.shows_file() {
+            return self.metronome;
+        }
+        self.any_grid() || self.found_map().is_some()
+    }
+
+    /// The room follows now: this visit's timeline at its end, nothing played back, shown from
+    /// elsewhere or scrubbed. Only then does the timeline's grid go on as the switch says.
+    pub fn live(&self) -> bool {
+        self.file.is_none() && self.replay.is_none() && self.view.is_none() && self.loaded.is_none() && !self.hold_on() && !self.glide.moving()
     }
 
     /// The bars chosen to loop, while there are bars and they belong to what is shown.
@@ -157,15 +210,16 @@ impl super::RoomState {
 }
 
 impl Tangents {
-    /// The roll's bar and beat lines (the metronome on): the file's own beats while a file shows,
-    /// else the room's clock's.
+    /// The roll's bar and beat lines: the file's own beats while a file shows (the metronome
+    /// on); else each part's own (see `grid`): the metronome's where it was played to it,
+    /// whatever the switch says now, and those found where it was not.
     pub(super) fn room_grid(&self, w: f32) -> Vec<GridLine> {
         let r = &self.room;
         let (a, b) = super::timeline::window(r.head(), r.zoom, r.playhead, w);
         // Beats closer than 6 points: the bars only.
         let min = 6.0 / f64::from(r.zoom.max(1e-3));
-        if !r.metronome {
-            return r.found_grid(a, b, min);
+        if r.shows_file() && !r.metronome {
+            return Vec::new();
         }
         if r.shows_file()
             && let Some(s) = &r.timed
@@ -181,7 +235,14 @@ impl Tangents {
             }
             return out;
         }
-        r.music().grid(a, b, min, 2000)
+        let mut out = if r.regions.is_empty() {
+            if r.metronome { r.music().grid(a, b, min, 2000) } else { Vec::new() }
+        } else {
+            r.regions.lines(a, b, min, 2000)
+        };
+        out.extend(r.found_grid(a, b, min));
+        out.sort_by(|x, y| x.t.total_cmp(&y.t));
+        out
     }
 
     pub(super) fn room_band(&self) -> Option<(f64, f64)> {
@@ -197,8 +258,13 @@ impl Tangents {
         if !self.room.has_bars() {
             return;
         }
-        // A found bar line pressed: dragged (see `found`).
-        if !self.room.metronome && (self.room.found.drag.is_some() || phase == Phase::Press) && self.room_found_strip(phase, t) {
+        // A found bar line pressed (where the timeline is off the grid): dragged (see `found`).
+        let free = !self.room.shows_file() && self.room.grid_at(t).is_none();
+        if (self.room.found.drag.is_some() || (phase == Phase::Press && free)) && self.room_found_strip(phase, t) {
+            return;
+        }
+        // No bars there (off the grid, none found): nothing to choose.
+        if phase == Phase::Press && !self.room.bars_at(t) {
             return;
         }
         let r = &mut self.room;
@@ -255,49 +321,36 @@ impl Tangents {
         if let Some(p) = &self.room.replay {
             p.set_loop(span);
         }
-        self.room_click_loop();
+        self.room_click_sync();
     }
 
-    /// The click's player loops the bars chosen on the room's clock (a file's are its own: the
-    /// click is kept on its beat by [`Self::room_click_follow`]).
-    fn room_click_loop(&self) {
-        let r = &self.room;
-        let Some(p) = Scoped::alt(&self.player) else { return };
-        if !r.metronome {
-            return;
-        }
-        p.set_loop(self.room_click_span());
-    }
-
-    /// The room's player's sample rate.
-    pub(super) fn room_rate(&self) -> f64 {
-        Scoped::alt(&self.studio).map_or(48_000.0, |s| f64::from(s.engine.session().sample_rate.hz()))
-    }
-
-    /// The metronome switched on or off.
+    /// The metronome switched on or off. Following now, the timeline goes on on its grid (a
+    /// new count from bar 1 here) or off it from now; while something is played back or shown
+    /// from elsewhere only its sound is switched (what was played keeps its grid; the timeline
+    /// goes on as the switch says once it follows now again).
     pub(super) fn room_metronome(&mut self, on: bool) {
         let r = &mut self.room;
         if r.metronome == on {
             return;
         }
         r.metronome = on;
-        // Bars chosen on the other grid go.
-        r.band = None;
+        super::trace::say(format_args!("metronome switched {} ({})", if on { "on" } else { "off" }, if r.live() { "following now" } else { "playing back: its sound only" }));
+        // A file's bars come and go with the switch: those chosen on them go.
+        if r.shows_file() {
+            r.band = None;
+        }
         if on {
-            r.clock_t0 = f64::from(r.time);
+            r.count_from_now();
         }
         self.room_click();
         self.room_apply_loop();
         self.room_save_prefs();
     }
 
-    /// The click as the room says: its document takes the tempo, signature and level; its
-    /// transport runs from the clock's place while the metronome is on.
+    /// The click as the room says: its document takes the tempo and signature (for what of its
+    /// instrument and effects follows the tempo), the click its beats (see `sync`).
     pub(super) fn room_click(&mut self) {
-        // While the pane is scrubbed, the clicks as soft as the scrubbed notes (the damper).
-        let scrub = self.room.hold_on() || self.room.glide.moving();
-        let level = self.room.click_level * if scrub { self.room.scrub_vel } else { 1.0 };
-        let (bpm, (num, den), on) = (f64::from(self.room.code.bpm), self.room.meter, self.room.metronome);
+        let (bpm, (num, den)) = (f64::from(self.room.code.bpm), self.room.meter);
         let Some(s) = Scoped::alt_mut(&mut self.studio) else { return };
         let mut changed = false;
         if (s.bpm() - bpm).abs() > 1e-6 {
@@ -306,18 +359,8 @@ impl Tangents {
         if s.meter() != (u32::from(num), u32::from(den)) {
             changed |= s.action("meter", |s, k| s.set_meter(k, u32::from(num), u32::from(den))).is_ok();
         }
-        let db = level_db(level);
-        if (s.engine.session().edit.value("click.volume_db", -6.0) - db).abs() > 1e-3 {
-            changed |= s.action("click", |s, k| s.merged(k, "setup.click_countoff", &serde_json::json!({ "volume_db": db })).map(drop)).is_ok();
-        }
         if changed {
             self.room_doc_heard();
-        }
-        let Some(p) = Scoped::alt(&self.player) else { return };
-        p.set_click(Some(on));
-        if !on {
-            p.stop();
-            self.room.click_running = false;
         }
         self.room_click_sync();
     }
@@ -325,10 +368,12 @@ impl Tangents {
     /// The click stopped (the room left).
     pub(super) fn room_click_stop(&mut self) {
         if let Some(p) = Scoped::alt(&self.player) {
-            p.set_click(Some(false));
-            p.stop();
+            p.set_beats(None);
+            if self.room.click.take().is_some() {
+                super::trace::say(format_args!("click: beats ended (the room left) on {}", super::trace::who(p)));
+            }
         }
-        self.room.click_running = false;
+        self.room.click = None;
     }
 
     /// A tempo typed (in time & key or the code's field): taken when in bounds; the clock keeps
@@ -341,7 +386,6 @@ impl Tangents {
         let now = f64::from(r.time);
         r.clock_t0 = r.music().retempo(now, f64::from(v)).t0;
         r.code.bpm = v;
-        r.click_running = false;
         self.room_retime();
         self.room_code_follow();
         self.room_click();
@@ -355,7 +399,7 @@ impl Tangents {
         let r = &mut self.room;
         r.meter = (num.unwrap_or(r.meter.0).clamp(1, 12), den.filter(|d| DENOMINATORS.contains(d)).unwrap_or(r.meter.1));
         // The count starts again from bar 1 here.
-        r.clock_t0 = f64::from(r.time);
+        r.count_from_now();
         self.room_click();
         self.room_apply_loop();
         self.room_save_prefs();
@@ -409,7 +453,5 @@ mod tests {
         let d = c.retempo(t, 60.0);
         assert!((d.beats_at(t) - c.beats_at(t)).abs() < 1e-9, "the same beat at the change");
         assert!((d.beats_at(t + 1.0) - c.beats_at(t) - 1.0).abs() < 1e-9, "a beat a second after it");
-        assert_eq!(super::level_db(1.0), 0.0);
-        assert!((super::level_db(0.5) + 6.02).abs() < 0.01);
     }
 }

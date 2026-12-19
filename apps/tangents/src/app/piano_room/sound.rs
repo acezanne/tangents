@@ -59,6 +59,7 @@ impl RoomSound {
 
     /// Every note let go, the pedal up.
     pub fn quiet(&mut self) {
+        super::trace::say(format_args!("every note of the room's piano let go (the pedal up)"));
         self.control(SUSTAIN, 0);
         self.control(123, 0);
         for p in self.audition.held().pitches(|_, _| true) {

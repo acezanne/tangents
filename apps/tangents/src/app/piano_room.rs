@@ -39,6 +39,8 @@
 mod beats;
 mod capture;
 mod found;
+mod grid;
+mod trace;
 pub mod made;
 mod handover;
 pub mod library_view;
@@ -62,6 +64,8 @@ mod library_tests;
 mod sync_tests;
 #[cfg(test)]
 mod click_tests;
+#[cfg(test)]
+mod grid_tests;
 #[cfg(test)]
 mod made_tests;
 #[cfg(test)]
@@ -568,14 +572,26 @@ pub struct RoomState {
     pub code: code_play::CodeState,
     /// The bars found in free playing (see `found`).
     pub found: found::Found,
-    /// The click running on the timeline, the scrubbed clicks struck (see `sync`), what was
-    /// playing when the pane was grabbed.
-    pub click_running: bool,
+    /// The click's beats as the room's player has them (see `sync`), the scrubbed clicks struck,
+    /// when the click ends for a hand-over (see `handover`), what was playing when the pane was
+    /// grabbed.
+    pub click: Option<soundcraft_playback::beats::Beats>,
     pub click_shots: usize,
-    /// The click's place as heard less the playhead's, since it last started or moved (see
-    /// `sync`; None: not measured yet).
-    pub click_offset: Option<f64>,
+    pub click_until: Option<u64>,
     pub resume: Option<sync::Resume>,
+    /// The output clock at the room's time 0, and (tests) the output clock now.
+    pub out_base: Option<u64>,
+    pub out_now: Option<u64>,
+    /// The timeline's regions on and off the metronome's grid (see `grid`): this visit's (a
+    /// capture's while one is loaded, this visit's kept beside); the metronome's count to
+    /// begin at bar 1 when the room follows now again.
+    pub regions: grid::Regions,
+    pub live_regions: Option<grid::Regions>,
+    pub count_due: bool,
+    /// Notes played while a capture played again, set aside (source, pitch): see `capture`.
+    aside: Vec<(u8, u8)>,
+    /// What the trace last saw the room's player and the project's do (see `trace`).
+    seen: (trace::Seen, trace::Seen),
     /// The bottom roll's notes in the note colours (the holographic pane's; kept).
     pub roll_colours: bool,
     /// The room leaves for the editor (a project made from its bars), not the welcome screen.
@@ -689,10 +705,17 @@ impl RoomState {
             library_override: None,
             // The room's tempo (the code's kept before it, if any).
             code: code_play::CodeState::new(saved.and_then(|s| s.code.as_deref()).unwrap_or_default(), saved.and_then(|s| s.bpm.or(s.code_bpm)).unwrap_or(code_play::BPM)),
-            click_running: false,
+            click: None,
             click_shots: 0,
-            click_offset: None,
+            click_until: None,
             resume: None,
+            out_base: None,
+            out_now: None,
+            regions: grid::Regions::default(),
+            live_regions: None,
+            count_due: false,
+            aside: Vec::new(),
+            seen: Default::default(),
             found: found::Found::new(saved.is_some_and(|s| s.found_bars_off)),
             roll_colours: saved.is_some_and(|s| s.roll_colours),
             to_main: false,
@@ -1143,7 +1166,15 @@ impl Tangents {
         self.view.popup = None;
         self.room.open = true;
         self.room.since = Some(Instant::now());
+        // (Tests keep an output clock of their own.)
+        if self.room.out_now.is_none() {
+            self.room.out_base = Some(soundcraft_playback::clock::now_ns());
+        }
         self.room.time = 0.0;
+        // A new visit's timeline: no regions yet.
+        let r = &mut self.room;
+        (r.regions, r.live_regions, r.count_due, r.click, r.click_until) = (grid::Regions::default(), None, false, None, None);
+        r.aside.clear();
         self.room_capture_list();
         self.room.stepped = None;
         self.room.view = None;
@@ -1158,6 +1189,14 @@ impl Tangents {
         }
         self.room_connect();
         self.room.apply_snap();
+        trace::say(format_args!(
+            "the room entered: metronome {}, {} bpm, {}/{}; the project's player on {}",
+            if self.room.metronome { "on" } else { "off" },
+            self.room.code.bpm,
+            self.room.meter.0,
+            self.room.meter.1,
+            trace::who(crate::app::scoped::Scoped::main(&self.player))
+        ));
         // The metronome kept on counts from bar 1 now.
         if self.room.metronome {
             self.room.clock_t0 = 0.0;
@@ -1180,6 +1219,7 @@ impl Tangents {
         self.room_click_stop();
         self.room_heard();
         self.room_capture_close();
+        trace::say(format_args!("the room left"));
         let t = f64::from(self.room.time);
         self.room.roll.all_off(t);
         self.room.link.set_tapping(false);
@@ -1231,6 +1271,7 @@ impl Tangents {
         self.room.schedule = None;
         self.room.timed = None;
         (self.room.view, self.room.loaded) = (None, None);
+        (self.room.regions, self.room.live_regions, self.room.click) = (grid::Regions::default(), None, None);
         self.room_save_prefs();
     }
 
@@ -1955,6 +1996,7 @@ impl Tangents {
             "piano-room:metronome" => {
                 self.room.metronome = true;
                 self.room.time = 0.25 + 0.5 * 1.5;
+                self.room.regions = grid::Regions::whole(Some(self.room.music()));
                 let (a, _) = self.room.bar_of(2.5);
                 let (_, b) = self.room.bar_of(4.5);
                 (self.room.band, self.room.band_file) = (Some((a, b)), self.room.shows_file());

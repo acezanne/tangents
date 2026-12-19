@@ -216,11 +216,9 @@ impl Tangents {
         if let Some(l) = self.room_loop() {
             l.end_at_wrap(Some(wrap));
         }
-        if self.room.click_running
-            && let Some(rp) = Scoped::alt(&self.player)
-        {
-            rp.stop_at(at.saturating_sub(CLICK_EARLY));
-        }
+        // The room's click ends there too (its beats given again with that end).
+        self.room.click_until = Some(at.saturating_sub(CLICK_EARLY));
+        self.room_click_sync();
         if let Some(m) = &mut self.room.making {
             m.at = Some(at);
         }
@@ -280,8 +278,9 @@ impl Tangents {
             let s = Scoped::main(&self.studio);
             s.set_swing(m.swing);
             s.apply_row_mutes();
-            // The click again where the room's timeline is.
-            self.room.click_running = false;
+        }
+        // The click again where the room's timeline is.
+        if self.room.click_until.take().is_some() {
             self.room_click_sync();
         }
         self.status = Some(("making the project called off".into(), Instant::now()));
@@ -294,6 +293,7 @@ impl Tangents {
         let r = &mut self.room;
         (r.metronome, r.clock_t0, r.code.bpm) = (true, 0.0, 96.0);
         let c = r.music();
+        r.regions = super::grid::Regions::whole(Some(c));
         let beat = c.beat_len();
         let tune: [(f64, u8, f64); 14] = [
             (0.0, 48, 2.0), (0.0, 64, 1.0), (1.0, 67, 1.0), (2.0, 72, 1.5), (3.5, 71, 0.5),

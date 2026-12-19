@@ -29,6 +29,7 @@ pub fn loops(range: Range) -> bool {
 }
 
 /// tangents fork: when blocks are heard and takes captured, on one clock.
+pub mod beats;
 pub mod clock;
 pub mod devices;
 pub mod midi;
@@ -45,7 +46,7 @@ use soundcraft_mix::{MAX_CHANNELS, MixEngine, PreparedInstance, StripMeter, itu_
 use soundcraft_model::{Session, TrackId};
 use soundcraft_time::{Range, Samples};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -195,6 +196,9 @@ enum Cmd {
     Shift(Samples),
     /// tangents fork: every sound stops, effect tails too (see [`Player::silence`]).
     Silence,
+    /// tangents fork: the click on the output clock (see `beats`), and one click now.
+    Beats(Option<beats::Beats>),
+    ClickShot(bool, f32),
     /// tangents fork: new loop bounds for a looping transport (the arrangement got longer or
     /// shorter while playing).
     Loop(Option<Range>),
@@ -212,6 +216,10 @@ struct Shared {
     /// tangents fork: when the free clock's latest block is heard (see `clock`).
     heard: clock::Heard,
     playing: AtomicBool,
+    /// tangents fork: how often the instruments were silenced (a start, a stop, a locate), and
+    /// the output-clock clicks begun (see `beats`).
+    resets: AtomicU64,
+    clicks: AtomicU64,
     /// Speed × 1000.
     speed: AtomicU32,
     meters: Mutex<MeterSnapshot>,
@@ -240,6 +248,7 @@ impl Driver {
     /// notes it, so [`Player::heard`] reports it.
     pub fn render_at(&mut self, frames: usize, heard_ns: u64) -> Vec<f32> {
         self.state.shared.heard.note(self.state.heard_from(), heard_ns);
+        self.state.out_ns = Some(heard_ns);
         self.render(frames)
     }
 }
@@ -296,6 +305,8 @@ pub struct Handed {
     pub live_targets: Option<Arc<soundcraft_mix::LiveTargets>>,
     /// The click as last set (`Some(None)`: as the session says).
     pub click: Option<Option<bool>>,
+    /// The click on the output clock as last set (see [`Player::set_beats`]).
+    pub beats: Option<Option<beats::Beats>>,
     pub midi_out: Option<Arc<soundcraft_mix::MidiOut>>,
     pub free_run: Option<Arc<soundcraft_mix::FreeRun>>,
     pub variance: Option<Arc<soundcraft_mix::Variance>>,
@@ -347,6 +358,8 @@ impl Player {
             free_position: AtomicI64::new(0),
             heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
+            resets: AtomicU64::new(0),
+            clicks: AtomicU64::new(0),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
             scope: Arc::new(scope::Scope::new()),
@@ -380,6 +393,8 @@ impl Player {
             free_position: AtomicI64::new(0),
             heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
+            resets: AtomicU64::new(0),
+            clicks: AtomicU64::new(0),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
             scope: Arc::new(scope::Scope::new()),
@@ -457,6 +472,8 @@ impl Player {
             free_position: AtomicI64::new(0),
             heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
+            resets: AtomicU64::new(0),
+            clicks: AtomicU64::new(0),
             speed: AtomicU32::new(1000),
             meters: Mutex::new(MeterSnapshot::default()),
             scope: Arc::new(scope::Scope::new()),
@@ -819,6 +836,32 @@ impl Player {
         let _ = self.tx.send(Cmd::Click(on));
     }
 
+    /// tangents fork: a click on the output clock (see [`beats`]): the beats heard when `b`
+    /// says, from the next device buffer on (None: none). Nothing of the transport or of what
+    /// the instruments sound is touched: no start, no stop, no seek, no reset.
+    pub fn set_beats(&self, b: Option<beats::Beats>) {
+        self.handed().beats = Some(b);
+        let _ = self.tx.send(Cmd::Beats(b));
+    }
+
+    /// tangents fork: one click now (the accent's or a beat's, at `gain` 0 … 1), whatever the
+    /// beats set.
+    pub fn click_shot(&self, accent: bool, gain: f32) {
+        let _ = self.tx.send(Cmd::ClickShot(accent, gain));
+    }
+
+    /// tangents fork: the output-clock clicks begun so far ([`Player::set_beats`]'s and
+    /// [`Player::click_shot`]'s).
+    pub fn clicks(&self) -> u64 {
+        self.shared.clicks.load(Ordering::Relaxed)
+    }
+
+    /// tangents fork: how often the instruments were silenced so far, every held note ended (a
+    /// transport start or stop, a locate, [`Player::silence`], a stopped tail run out).
+    pub fn resets(&self) -> u64 {
+        self.shared.resets.load(Ordering::Relaxed)
+    }
+
     /// tangents fork: tracks whose instrument's events go to MIDI out, and tracks kept silent
     /// (see `soundcraft_mix::MidiOut` and [`midi_out`]). Shared like
     /// [`Player::set_note_mutes`].
@@ -922,6 +965,7 @@ impl Player {
             swing,
             live_targets,
             click,
+            beats,
             midi_out,
             free_run,
             variance,
@@ -961,6 +1005,9 @@ impl Player {
         }
         if let Some(x) = click {
             self.set_click(x);
+        }
+        if let Some(x) = beats {
+            self.set_beats(x);
         }
         if let Some(x) = midi_out {
             self.set_midi_out(x);

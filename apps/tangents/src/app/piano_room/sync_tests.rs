@@ -19,14 +19,23 @@ fn entered() -> Tangents {
     a
 }
 
-fn click_pos(a: &Tangents) -> (bool, i64) {
-    let p = Scoped::alt(&a.player).unwrap();
-    (p.is_playing(), p.position())
+/// The made-up output clock at the room's time 0 (ns), and at its time `t`.
+const BASE: u64 = 1_000_000_000_000;
+
+fn ns(t: f64) -> u64 {
+    BASE + (t * 1e9).round() as u64
+}
+
+/// The room's clock (and the output's) put at `t` by hand.
+fn at(a: &mut Tangents, t: f32) {
+    a.room.out_base = Some(BASE);
+    a.room.time = t;
+    a.room.out_now = Some(ns(f64::from(t)));
 }
 
 /// The metronome on at the room's time `t` (bar 1 there), the clock set by hand.
 fn metronome_at(a: &mut Tangents, t: f32) {
-    a.room.time = t;
+    at(a, t);
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
     assert_eq!(a.room.clock_t0, f64::from(t));
 }
@@ -41,24 +50,31 @@ fn room_blocks(a: &mut Tangents, secs: f64) -> Vec<f32> {
 fn pause_stops_the_click_and_play_goes_on_from_the_playhead_in_phase() {
     let mut a = entered();
     metronome_at(&mut a, 1.0);
-    assert!(click_pos(&a).0, "the live timeline runs: the click with it");
+    let b = a.room.click.expect("the live timeline runs: the click with it");
+    assert_eq!((b.origin_ns, b.period_ns, b.bar, b.phase), (ns(1.0), 500_000_000, 4, 0), "bar 1 where it was switched on");
+    assert!(!Scoped::alt(&a.player).unwrap().is_playing(), "the room's transport never runs for it");
+    // Later, the same beats: nothing is given again.
+    at(&mut a, 2.2);
+    a.room_click_sync();
+    assert_eq!(a.room.click, Some(b));
     // Paused at an arbitrary place.
-    let at = 3.37f32;
-    a.room.time = at;
+    let place = 3.37f32;
+    at(&mut a, place);
     a.room_click_sync();
     let _ = a.update(Message::Room(RoomMsg::RollPlay));
-    assert_eq!(a.room.view, Some(f64::from(at)), "held where it is");
-    assert!(!click_pos(&a).0 && !a.room.click_running, "pause stops the click");
+    assert_eq!(a.room.view, Some(f64::from(place)), "held where it is");
+    assert!(a.room.click.is_none(), "pause stops the click");
     let swing = a.room_swing();
-    a.room.time = 9.0;
+    at(&mut a, 9.0);
     assert_eq!(a.room_swing(), swing, "the pendulum rests where the playhead is");
     let _ = a.update(Message::Room(RoomMsg::RollPlay));
-    let (on, pos) = click_pos(&a);
-    assert!(on, "play: the click again");
-    assert_eq!(pos, ((f64::from(at) - 1.0) * RATE).round() as i64, "from the playhead's place in the count");
-    // Its beat lines are the clock's: the playhead's beat is the click's.
+    let b = a.room.click.expect("play: the click again");
+    // The count carries on from where it stopped: 4.74 beats in, the next line 0.13 s on.
     let beats = a.room.music().beats_at(a.room.head());
-    assert!((beats - pos as f64 / RATE / 0.5).abs() < 1e-6, "{beats}");
+    assert!((beats - (f64::from(place) - 1.0) / 0.5).abs() < 1e-4, "{beats}");
+    let next = (beats.ceil() - beats) * 0.5;
+    assert!(b.origin_ns.abs_diff(ns(9.0 + next)) < 1_000 && b.phase == 1, "its beat lines are the clock's: {b:?}");
+    assert_eq!(a.room.regions.all().len(), 1, "nothing played: one region, moved with the count");
 }
 
 #[test]
@@ -69,20 +85,18 @@ fn scrubbing_clicks_at_beat_lines_either_way_damped_the_bars_accented() {
         a.room.roll.strike(60, 90, f64::from(k) * 0.5 + 0.1);
         a.room.roll.off(60, f64::from(k) * 0.5 + 0.3);
     }
-    a.room.time = 8.2;
+    at(&mut a, 8.2);
     let _ = a.update(Message::Room(RoomMsg::RollPlay));
     a.room.view = Some(1.8);
     let _ = room_blocks(&mut a, 0.2);
     let t = Instant::now();
     let zoom = f64::from(a.room.zoom);
     a.room_roll(RollInput::Grab(500.0), t);
-    let db = Scoped::alt(&a.studio).unwrap().engine.session().edit.value("click.volume_db", -6.0);
-    assert!((db - super::metronome::level_db(a.room.click_level * a.room.scrub_vel)).abs() < 1e-3, "the damper on the click: {db}");
+    let p = Scoped::alt(&a.player).unwrap();
+    let before = (p.clicks(), p.resets());
     // Forward over bar 2's line (2.0 s).
     a.room_roll(RollInput::Move((500.0 - 0.3 * zoom) as f32), t + Duration::from_millis(100));
     assert_eq!(a.room.click_shots, 1);
-    let (_, pos) = click_pos(&a);
-    assert!((pos - (2.0 * RATE) as i64).abs() < 64, "struck on bar 2's line: {pos}");
     let bar = room_blocks(&mut a, 0.06).into_iter().fold(0.0f32, f32::max);
     // On over 2.5 (a beat), then back over it.
     a.room_roll(RollInput::Move((500.0 - 0.8 * zoom) as f32), t + Duration::from_millis(200));
@@ -90,7 +104,9 @@ fn scrubbing_clicks_at_beat_lines_either_way_damped_the_bars_accented() {
     assert_eq!(a.room.click_shots, 2);
     a.room_roll(RollInput::Move((500.0 - 0.6 * zoom) as f32), t + Duration::from_millis(300));
     assert_eq!(a.room.click_shots, 3, "back over 2.5: once more");
-    assert!(click_pos(&a).1 - (2.5 * RATE) as i64 >= 0, "struck at 2.5");
+    let _ = room_blocks(&mut a, 0.06);
+    let p = Scoped::alt(&a.player).unwrap();
+    assert_eq!((p.clicks() - before.0, p.resets() - before.1), (3, 0), "three clicks struck, nothing silenced");
     assert!(beat > 0.0 && bar > beat * 1.1, "the bar's line accented: {bar} against {beat}");
 }
 
@@ -134,17 +150,27 @@ fn after_a_scrub_what_was_playing_plays_on_and_what_was_paused_stays_paused() {
 }
 
 #[test]
-fn the_click_loops_the_bars_chosen_with_the_roll() {
+fn the_click_goes_round_a_loop_of_whole_bars_on_the_beat_and_ends_with_any_other() {
     let mut a = entered();
     metronome_at(&mut a, 1.0);
+    for k in 0..16 {
+        a.room.roll.strike(60, 90, 1.0 + f64::from(k) * 0.5);
+        a.room.roll.off(60, 1.2 + f64::from(k) * 0.5);
+    }
+    at(&mut a, 9.0);
+    a.room_click_sync();
+    // A bar of the grid (120 bpm in 4/4 from 1 s: 3 … 5 s) looped: the beats run on round it.
     a.room.band = Some((3.0, 5.0));
-    assert_eq!(
-        a.room_click_span(),
-        Some(soundcraft_time::Range::new((2.0 * RATE) as i64, (4.0 * RATE) as i64)),
-        "the same bars on the click's clock"
-    );
-    // The roll wraps to the band's start: the click is put back on the playhead.
-    assert_eq!(super::sync::plan(true, 2.0, true, 4.0), super::sync::Plan::Locate(2.0));
+    a.room_replay(3.0);
+    a.room_click_sync();
+    let b = a.room.click.expect("the capture plays again: the click on its beats");
+    assert!(b.until_ns.is_none() && b.period_ns == 500_000_000, "{b:?}");
+    // A span that is no whole bar: the beats end at its end (and are given again from its start).
+    a.room.band = Some((3.0, 4.25));
+    a.room_apply_loop();
+    let b = a.room.click.expect("still clicking");
+    assert!(b.until_ns.is_some(), "{b:?}");
+    assert_eq!(Scoped::alt(&a.player).unwrap().resets(), 0, "nothing of the piano silenced by any of it");
 }
 
 /// A steady 4/4 played by hand into the roll (100 bpm from 1 s).
@@ -219,10 +245,12 @@ fn bars_are_found_a_second_after_the_last_note_drawn_corrected_and_kept_with_the
     assert_eq!(a.room.found.fix.level, 0, "this visit's own again");
     let _ = a.update(Message::Room(RoomMsg::CaptureLoad(path)));
     assert_eq!(a.room.found.fix.level, -1, "loaded again: its corrections");
-    // The metronome rules: no found lines while it is on; the switch hides them.
+    // What was played off the grid keeps its found lines whatever the metronome's switch says
+    // (only its sound is switched while a capture shows); the found bars' own switch hides them.
+    a.room_found_tick();
     a.room_found_tick();
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
-    assert!(a.room.found_map().is_none());
+    assert!(a.room.found_map().is_some() && a.room.click.is_none(), "off the grid: found lines, no click");
     let _ = a.update(Message::Room(RoomMsg::Metronome(true)));
     let _ = a.update(Message::Room(RoomMsg::Found(super::found::FoundMsg::Switch(true))));
     assert!(a.room.found_map().is_none() && a.room.prefs().found_bars_off);

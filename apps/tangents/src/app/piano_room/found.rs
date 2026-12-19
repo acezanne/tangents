@@ -1,6 +1,6 @@
-//! The bars found in free playing, in the app (the finding itself is `beats`): with the
-//! metronome off and no file shown, the roll's timeline is read for its tempo map off the UI
-//! thread, a second after the last note once there are enough, and again when corrected. The
+//! The bars found in free playing, in the app (the finding itself is `beats`): the parts of the
+//! roll's timeline played with the metronome off (see `grid`; no file shown) are read for their
+//! tempo map off the UI thread, a second after the last note once there are enough, and again when corrected. The
 //! roll draws its faint bar and beat lines where they were found (none ahead of the last note,
 //! none while unsure), its strip chooses bars to loop on them, and a bar line dragged in the
 //! strip pins it there (the others fit around it).
@@ -66,9 +66,10 @@ impl Found {
 }
 
 impl super::RoomState {
-    /// The found map shown now: the metronome off, no file, the switch on, sure enough.
+    /// The found map shown now: some part of the timeline off the grid, no file, the switch on,
+    /// sure enough.
     pub fn found_map(&self) -> Option<&TempoMap> {
-        if self.metronome || self.shows_file() || self.found.off {
+        if !self.any_free() || self.shows_file() || self.found.off {
             return None;
         }
         // Corrected by the player: shown however sure (they said how it goes).
@@ -76,10 +77,10 @@ impl super::RoomState {
         self.found.map.as_ref().filter(|m| (corrected || m.confidence >= beats::SHOWN) && m.beats.len() >= 2)
     }
 
-    /// The roll's timeline as notes for the finder.
+    /// The roll's timeline as notes for the finder: those played off the grid.
     fn found_notes(&self) -> Vec<beats::Note> {
         let now = f64::from(self.time);
-        self.roll.bars.iter().map(|b| (b.pitch, b.start, b.end.unwrap_or(now), b.vel)).collect()
+        self.roll.bars.iter().filter(|b| self.grid_at(b.start).is_none()).map(|b| (b.pitch, b.start, b.end.unwrap_or(now), b.vel)).collect()
     }
 
     /// The found bar and beat lines from `a` to `b` (the beats only where `min` seconds apart or
@@ -98,7 +99,8 @@ impl super::RoomState {
                 Some((from, to)) if is_bar && (t - from).abs() < 1e-6 => to,
                 _ => t,
             };
-            if t >= a && t <= b && (is_bar || !dense) && out.len() < 2000 {
+            // (Only where the timeline is off the grid: a part played to the metronome has its.)
+            if t >= a && t <= b && (is_bar || !dense) && out.len() < 2000 && self.grid_at(t).is_none() {
                 out.push(GridLine { t, bar: is_bar, number: u32::try_from(bar).unwrap_or(0) });
             }
         }
@@ -140,7 +142,7 @@ impl Tangents {
                 None => return,
             }
         }
-        if r.metronome || r.shows_file() || r.found.off {
+        if !r.any_free() || r.shows_file() || r.found.off {
             return;
         }
         let seen = (r.roll.bars.len(), r.roll.bars.iter().map(|b| b.start).fold(f64::MIN, f64::max));
@@ -270,7 +272,7 @@ impl Tangents {
         if r.found.off {
             return "hidden".into();
         }
-        if r.metronome {
+        if !r.any_free() {
             return "the metronome's".into();
         }
         match r.found_map() {
@@ -308,6 +310,7 @@ impl Tangents {
         (r.roll.lo, r.roll.hi) = (33.0, 86.0);
         r.time = (t + 1.5) as f32;
         r.metronome = false;
+        r.regions = super::grid::Regions::whole(None);
         r.found.map = beats::analyse(&notes, &r.found.fix);
         r.found.seen = (r.roll.bars.len(), r.roll.bars.iter().map(|b| b.start).fold(f64::MIN, f64::max));
         r.zoom = 46.0;
