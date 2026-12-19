@@ -44,6 +44,11 @@ fn lane(a: &mut Tangents, i: LaneInput) {
     let _ = a.update(Message::Events(EventsMsg::Lane(i)));
 }
 
+/// The playhead the lane draws (none: it draws none).
+fn beam(a: &Tangents) -> Option<f64> {
+    a.events_lane(Body::Trace, String::new(), theme::accent()).head
+}
+
 #[test]
 fn the_lane_shows_by_default_folded_at_the_auto_automate_lanes_height() {
     let a = app();
@@ -69,7 +74,7 @@ fn chords_played_are_kept_shown_and_a_loop_of_them_makes_a_part_in_one_undo_step
     // The lane draws them, named.
     let names: Vec<&str> = a.events.body.chords.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, vec!["V", "IV", "I"], "{names:?}");
-    assert!(a.events.head.is_some(), "playing: the beam at the song");
+    assert!(beam(&a).is_none(), "playing: no playhead on the lane, the shapes just appear");
     // A loop of bars from the second bar to the third's end (capture beats from the window).
     let o = a.events.cap.origin;
     let (s, e) = (a.events.mem.chords.ring.iter().next().unwrap().at, a.events.mem.chords.ring.iter().nth(2).unwrap().at);
@@ -111,7 +116,7 @@ fn stopped_chords_and_key_changes_lie_on_the_tempo_grid() {
         a.events.mem.chords.ring.iter().map(|s| (s.at, s.v.pick.as_ref().map(|p| p.degree), s.v.root)).collect();
     assert_eq!(ring.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(), vec![(Some(1), 0), (Some(1), 2)], "{ring:?}");
     assert!((ring[1].0 - ring[0].0 - 4.0).abs() < 1e-6, "{ring:?}");
-    assert!(a.events.head.is_none(), "stopped: no beam");
+    assert!(beam(&a).is_none(), "stopped: no beam");
     // Stopped, nothing new: what the lane shows is not made again.
     let shown = a.events.shown;
     a.events.fake_secs = Some(130.0);
@@ -180,7 +185,7 @@ fn idle_capture_makes_nothing_new_to_show_and_asks_for_no_frames() {
             std::mem::size_of::<crate::model::events::Stamped<Sounding>>() * ev::CHORDS_CAP / 1024
         );
         assert_eq!(refreshed, 0, "nothing new: nothing made again");
-        assert!(a.events.head.is_none());
+        assert!(beam(&a).is_none());
         reasons.push((a.frame_reasons(), a.busy_reasons()));
     }
     assert_eq!(reasons[0], reasons[1], "capture on asks for nothing capture off does not");
@@ -238,14 +243,13 @@ fn notes_played_in_are_kept_shown_and_a_loop_of_them_makes_a_new_track_in_one_un
     assert_eq!(a.events.body.notes.len(), 3, "shown");
     assert!(a.studio.roll_tracks().is_empty());
     pick_loop(&mut a, 4.0, 8.0);
-    let undo = a.studio.engine.undo_history().len();
-    let _ = a.update(Message::Events(EventsMsg::Apply));
-    assert!(a.events.menu, "notes in the loop: ✓ opens the menu");
     let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
     assert_eq!(words, vec!["notes → new track".to_string()], "no chords, no piano roll instrument yet");
-    assert_eq!(a.studio.engine.undo_history().len(), undo, "the menu is no undo step");
-    let _ = a.update(Message::Events(EventsMsg::NotesNew));
-    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "one undo step");
+    assert!(a.events_hint().ends_with("✓ notes → new track"), "{}", a.events_hint());
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert!(!a.events.menu, "one way to apply it: no menu");
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "applied at once, one undo step");
     assert!(a.events.region.is_none() && !a.events.menu, "applied: the loop let go");
     let t = a.studio.roll_tracks().first().expect("a new piano roll instrument").track;
     let want = vec![(0, Q, 60, 100), (2 * Q, 3 * Q / 2, 64, 90)];
@@ -311,7 +315,7 @@ fn notes_played_while_stopped_lie_on_the_tempo_grid_and_the_pedal_holds_them() {
     assert_eq!(kept.len(), 2);
     assert!((kept[1].0 - kept[0].0 - 4.0).abs() < 1e-2, "{kept:?}");
     assert!((kept[0].1 - 6.0).abs() < 1e-2 && (kept[1].1 - 2.0).abs() < 1e-2, "held by the pedal: {kept:?}");
-    assert!(a.events.head.is_none(), "stopped: no beam");
+    assert!(beam(&a).is_none(), "stopped: no beam");
     // Stopped, nothing new: nothing made again.
     let shown = a.events.shown;
     a.events.fake_secs = Some(130.0);
@@ -351,7 +355,6 @@ fn a_track_made_from_notes_in_survives_a_save_and_a_reopen() {
     play_three(&mut a);
     pick_loop(&mut a, 4.0, 8.0);
     let _ = a.update(Message::Events(EventsMsg::Apply));
-    let _ = a.update(Message::Events(EventsMsg::NotesNew));
     let t = a.studio.roll_tracks().first().expect("made").track;
     let notes = hand(&a, t);
     assert_eq!(notes.len(), 2);
@@ -399,13 +402,12 @@ fn a_bound_slider_moved_while_playing_is_kept_and_a_loop_of_it_becomes_its_autom
     assert!(c.value_at(4.5).unwrap() < 0.01 && c.value_at(5.5).unwrap() > 0.99, "{:?}", c.ring.iter().map(|s| (s.at, s.v.v)).collect::<Vec<_>>());
     assert!(a.events.body.curves.iter().any(|l| l.0 == Cat::Controls.index() && !l.1), "shown");
     pick_loop(&mut a, 4.0, 8.0);
-    let _ = a.update(Message::Events(EventsMsg::Apply));
-    assert!(a.events.menu);
     let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
     assert_eq!(words, vec!["controls → automation · 1".to_string()]);
     let undo = a.studio.engine.undo_history().len();
-    let _ = a.update(Message::Events(EventsMsg::Curves(Cat::Controls.index())));
-    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "one undo step");
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert!(!a.events.menu, "one way to apply it: no menu");
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "applied at once, one undo step");
     assert_eq!(takes(&a), vec![(4.0, vec![t])]);
     let _ = a.update(Message::Undo);
     assert!(takes(&a).is_empty(), "undone");
@@ -456,11 +458,11 @@ fn controller_data_a_row_reads_is_applied_to_its_targets_and_unmapped_data_is_on
     let quiet: Vec<bool> = a.events.body.curves.iter().filter(|l| l.0 == Cat::Controllers.index()).map(|l| l.1).collect();
     assert_eq!(quiet, vec![false, true], "both shown, the unmapped one quietly");
     pick_loop(&mut a, 4.0, 8.0);
-    let _ = a.update(Message::Events(EventsMsg::Apply));
     let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
     assert_eq!(words, vec!["controllers → automation · 1 (1 not mapped, left out)".to_string()]);
     let undo = a.studio.engine.undo_history().len();
-    let _ = a.update(Message::Events(EventsMsg::Curves(Cat::Controllers.index())));
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert!(!a.events.menu, "one way to apply it: no menu");
     assert_eq!(a.studio.engine.undo_history().len(), undo + 1);
     assert_eq!(takes(&a), vec![(4.0, vec![t])], "only the mapped one");
     let _ = a.update(Message::Undo);
@@ -526,4 +528,89 @@ fn the_wheel_over_the_drawn_lane_scrolls_it_back() {
     }
     eprintln!("wheel hits at y {hit:?}");
     assert!(!hit.is_empty(), "the wheel never reached the lane");
+}
+
+// ---- drawn, heard (the owner's notes) ------------------------------------------------------------
+
+/// The level knob moved while playing: down at beat 4, up at 5.
+fn swing_level(a: &mut Tangents) {
+    at(a, 4.0);
+    knob(a, KnobInput::Begin);
+    knob(a, KnobInput::Drag { dy: 2000.0, fine: false });
+    at(a, 5.0);
+    knob(a, KnobInput::Drag { dy: -4000.0, fine: false });
+    knob(a, KnobInput::End);
+}
+
+#[test]
+fn a_control_draws_only_where_it_moved_and_nothing_once_its_movement_is_out_of_the_window() {
+    let mut a = rig();
+    swing_level(&mut a);
+    at(&mut a, 10.0);
+    let o = a.events.cap.origin;
+    let lines: Vec<&Vec<(f64, f32)>> = a.events.body.curves.iter().filter(|l| l.0 == Cat::Controls.index()).map(|l| &l.2).collect();
+    assert!(!lines.is_empty(), "shown where it moved");
+    let last = lines.iter().flat_map(|l| l.iter()).map(|p| p.0 + o).fold(f64::MIN, f64::max);
+    assert!(last <= 5.0 + 1e-6, "no flat line on to now (to {last})");
+    // Played on until the movement is out of the window: at rest, nothing.
+    for b in 3..40 {
+        at(&mut a, f64::from(b) * 4.0);
+    }
+    assert!(a.events.cap.origin > 5.0);
+    assert!(a.events.body.curves.is_empty(), "a control at rest draws nothing: {:?}", a.events.body.curves);
+}
+
+#[test]
+fn a_picked_loop_of_curves_is_heard_at_once_with_no_undo_step_and_let_go_with_x() {
+    let mut a = rig();
+    let t = level_target(&a);
+    swing_level(&mut a);
+    at(&mut a, 10.0);
+    let undo = a.studio.engine.undo_history().len();
+    let rows = a.projects.meta.matrix.rows.len();
+    pick_loop(&mut a, 4.0, 8.0);
+    let cell = a.matrix.preview.iter().find(|(x, _)| *x == t).map(|(_, c)| Arc::clone(c)).expect("the loop heard on the level");
+    // A four-beat loop from song beat 4: song beat 12.5 is its beat 4.5 (down), 13.5 its 5.5 (up).
+    at(&mut a, 12.5);
+    assert!(soundcraft_mix::live_value(&cell) < 0.01, "{}", soundcraft_mix::live_value(&cell));
+    at(&mut a, 13.5);
+    assert!(soundcraft_mix::live_value(&cell) > 0.99, "{}", soundcraft_mix::live_value(&cell));
+    assert_eq!(a.studio.engine.undo_history().len(), undo, "no undo step");
+    assert_eq!(a.projects.meta.matrix.rows.len(), rows, "the document as it was");
+    assert!(takes(&a).is_empty());
+    let _ = a.update(Message::Events(EventsMsg::Clear));
+    assert!(a.matrix.preview.is_empty(), "let go: no longer heard");
+    assert_eq!(a.studio.engine.undo_history().len(), undo);
+}
+
+#[test]
+fn a_picked_loop_of_chords_is_heard_at_once_and_let_go_with_x() {
+    let mut a = rig();
+    at(&mut a, 1.0);
+    pick(&mut a, Some(4));
+    at(&mut a, 5.0);
+    pick(&mut a, Some(3));
+    at(&mut a, 9.0);
+    pick(&mut a, Some(0));
+    at(&mut a, 12.0);
+    let (s, e) = (a.events.mem.chords.ring.iter().next().unwrap().at, a.events.mem.chords.ring.iter().nth(2).unwrap().at);
+    let undo = a.studio.engine.undo_history().len();
+    pick_loop(&mut a, s, e);
+    assert!(a.sections.play.as_ref().is_some_and(|p| p.preview), "heard as a part would play it");
+    // Where the loop's second chord is: IV.
+    at(&mut a, s + 4.5 + (e - s));
+    let degree = a.sections.sounding.as_ref().and_then(|x| x.pick.as_ref()).map(|p| p.degree);
+    assert_eq!(degree, Some(3), "the loop's chord there");
+    assert_eq!(a.studio.engine.undo_history().len(), undo, "no undo step");
+    assert!(a.projects.meta.sections.is_empty(), "no part made");
+    let _ = a.update(Message::Events(EventsMsg::Clear));
+    assert!(a.sections.play.is_none() && a.sections.sounding.is_none(), "let go: the hand's chord again");
+}
+
+#[test]
+fn the_lane_draws_no_playhead_while_the_song_plays() {
+    let mut a = rig();
+    at(&mut a, 6.0);
+    assert!(a.sec_playing());
+    assert_eq!(beam(&a), None);
 }

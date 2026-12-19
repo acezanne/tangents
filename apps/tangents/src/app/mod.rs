@@ -2485,7 +2485,7 @@ impl Tangents {
             Message::CanvasFlag(i, f) => self.canvas_flag(i, f),
             Message::CanvasListHover(i) => self.view.list_hover = i,
             Message::GroupsOpen(on) => self.view.groups_open = on,
-            Message::TrackHeight(t, m) => self.height_msg(t, m),
+            Message::TrackHeight(t, m) => return self.height_msg(t, m),
             Message::CanvasListLeave(i) => {
                 if self.view.list_hover == Some(i) {
                     self.view.list_hover = None;
@@ -2580,6 +2580,7 @@ impl Tangents {
             ("session", self.sess.busy()),
             ("add hover", self.add_hover.busy()),
             ("peek", self.peek_waiting()),
+            ("events preview", self.events_preview_live()),
         ]
         .into_iter()
         .filter_map(|(n, on)| on.then_some(n))

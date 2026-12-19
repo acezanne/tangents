@@ -93,6 +93,33 @@ fn notes_are_drawn_given_a_velocity_deleted_and_undone_in_the_lane() {
     assert_eq!(notes_of(&a, t).len(), 1);
 }
 
+/// On the canvas's screen the canvas tool is the lanes' too: the brush draws, select drags a
+/// marquee that selects (and never draws), whatever the piano roll editor's own tool was.
+#[test]
+fn on_the_canvas_screen_the_select_tool_marquees_in_a_lane_and_draws_nothing() {
+    let (mut a, t) = with_roll();
+    a.set_editor(crate::state::Editor::Canvas);
+    a.view.tool = crate::state::Tool::Draw;
+    let _ = a.update(Message::SetCanvasTool(crate::state::CanvasTool::Brush));
+    let p = at(&a, t, 45, 0);
+    lane(&mut a, t, RollInput::Press { at: p, shift: false });
+    lane(&mut a, t, RollInput::Release { at: p });
+    let drawn = notes_of(&a, t);
+    assert_eq!(drawn.len(), 1, "the brush draws");
+    let _ = a.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
+    a.view.selection.clear();
+    // From empty space above and after the note, across it.
+    let bar = a.studio.ticks_per_bar();
+    let from = at(&a, t, 48, bar);
+    let to = Point::new(p.x - 1.0, at(&a, t, 43, 0).y);
+    lane(&mut a, t, RollInput::Press { at: from, shift: false });
+    assert!(a.drag.as_ref().and_then(crate::app::roll::Drag::marquee).is_some(), "a marquee");
+    lane(&mut a, t, RollInput::Drag { at: to, shift: false });
+    lane(&mut a, t, RollInput::Release { at: to });
+    assert_eq!(notes_of(&a, t), drawn, "nothing drawn");
+    assert_eq!(a.view.selection, drawn, "the note selected");
+}
+
 #[test]
 fn the_lanes_controls_and_wheel_move_its_rows_not_the_document() {
     let (mut a, t) = with_roll();

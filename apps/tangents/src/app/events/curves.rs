@@ -15,7 +15,7 @@ use super::super::{Message, Tangents};
 use super::Cat;
 use crate::controls::{Control, MidiWhat};
 use crate::model::autoauto::{self as aa, Capture, Region};
-use crate::model::events::{Curve, CurvePoint};
+use crate::model::events::{Curve, CurvePoint, VALUE_EPS};
 use crate::model::matrix::{Cycle, Target, What};
 
 /// A press after a pause keeps the value held up to it this long before (beats).
@@ -84,34 +84,41 @@ impl Tangents {
         out
     }
 
-    /// The curves in the window, from its start: (category, quiet: not applied, points), each
-    /// drawn on to `end`.
-    pub(in crate::app) fn event_curve_lines(&self, win: (f64, f64), end: f64) -> Vec<(usize, bool, Vec<(f64, f32)>)> {
-        fn line<K>(c: &Curve<K>, win: (f64, f64), end: f64) -> Option<Vec<(f64, f32)>> {
-            let last = c.ring.last()?;
-            if last.at < win.0 && c.ring.range(win.0, win.1).next().is_none() && c.value_at(win.0).is_none() {
-                return None;
+    /// The curves in the window, from its start: (category, quiet: not applied, points), only
+    /// where they moved: a stretch at rest (two points of one value) ends a stroke, so a
+    /// control left alone draws nothing.
+    pub(in crate::app) fn event_curve_lines(&self, win: (f64, f64)) -> Vec<(usize, bool, Vec<(f64, f32)>)> {
+        fn strokes<K>(c: &Curve<K>, win: (f64, f64)) -> Vec<Vec<(f64, f32)>> {
+            // The point before the window too: a movement across its start begins at its edge.
+            let before = c.ring.at_or_before(win.0).filter(|s| s.at < win.0);
+            let pts: Vec<(f64, f32)> = before.into_iter().chain(c.ring.range(win.0, win.1)).map(|s| (s.at, s.v.v)).collect();
+            let mut out: Vec<Vec<(f64, f32)>> = Vec::new();
+            let mut open = false;
+            for w in pts.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                if (a.1 - b.1).abs() < VALUE_EPS {
+                    open = false;
+                    continue;
+                }
+                if !open {
+                    let a = if a.0 < win.0 { (win.0, c.value_at(win.0).unwrap_or(a.1)) } else { a };
+                    out.push(vec![(a.0 - win.0, a.1)]);
+                    open = true;
+                }
+                if let Some(s) = out.last_mut() {
+                    s.push((b.0 - win.0, b.1));
+                }
             }
-            let mut pts: Vec<(f64, f32)> = Vec::new();
-            if let Some(v) = c.value_at(win.0).filter(|_| c.ring.at_or_before(win.0).is_some()) {
-                pts.push((0.0, v));
-            }
-            pts.extend(c.ring.range(win.0, win.1).map(|s| (s.at - win.0, s.v.v)));
-            let tail = end.min(win.1) - win.0;
-            if pts.last().is_some_and(|p| p.0 < tail) {
-                pts.push((tail, last.v.v));
-            }
-            (pts.len() >= 2).then_some(pts)
+            out
         }
         let mut out = Vec::new();
         if self.events.mem.is_on(Cat::Controls) {
-            out.extend(self.events.mem.controls.curves.iter().filter_map(|c| line(c, win, end)).map(|p| (Cat::Controls.index(), false, p)));
+            out.extend(self.events.mem.controls.curves.iter().flat_map(|c| strokes(c, win)).map(|p| (Cat::Controls.index(), false, p)));
         }
         if self.events.mem.is_on(Cat::Controllers) {
             for c in &self.events.mem.controllers.curves {
-                if let Some(p) = line(c, win, end) {
-                    out.push((Cat::Controllers.index(), self.controller_targets(&c.key).is_empty(), p));
-                }
+                let quiet = self.controller_targets(&c.key).is_empty();
+                out.extend(strokes(c, win).into_iter().map(|p| (Cat::Controllers.index(), quiet, p)));
             }
         }
         out

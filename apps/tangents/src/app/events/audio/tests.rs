@@ -128,11 +128,11 @@ fn a_loop_of_audio_becomes_a_new_track_at_its_place_and_length_in_one_undo_step(
     r.pick(from, from + 8.0);
     let tracks = r.a.studio.audio_tracks().len();
     let undo = r.undo_len();
-    let _ = r.a.update(Message::Events(EventsMsg::Apply));
-    assert!(r.a.events.menu);
     let words: Vec<String> = r.a.events_menu_items().into_iter().map(|i| i.label).collect();
-    assert_eq!(words.first().map(String::as_str), Some("audio → new track"), "{words:?}");
-    let _ = r.a.update(Message::Events(EventsMsg::AudioNew));
+    assert_eq!(words, vec!["audio → new track".to_string()], "no audio track to replace in yet");
+    // One way to apply it: ✓ applies it at once, no menu.
+    let _ = r.a.update(Message::Events(EventsMsg::Apply));
+    assert!(!r.a.events.menu);
     assert_eq!(r.undo_len(), undo + 1, "one undo step: {:?}", r.a.status);
     let all = r.a.studio.audio_tracks();
     assert_eq!(all.len(), tracks + 1);

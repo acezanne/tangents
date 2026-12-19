@@ -56,7 +56,9 @@ impl Tangents {
     pub(super) fn margin_of(&self, o: Owner) -> Margin {
         let selecting = match o {
             Owner::Canvas => self.view.editor == Editor::Canvas && self.view.canvas_tool == CanvasTool::Select,
-            Owner::Roll | Owner::Lane(_) => self.view.editor == Editor::Roll && self.view.tool == Tool::Select,
+            Owner::Roll => self.view.editor == Editor::Roll && self.roll_tool() == Tool::Select,
+            // The piano roll lanes (on the canvas's screen too: see `roll_tool`).
+            Owner::Lane(_) => self.roll_tool() == Tool::Select,
             Owner::Drums(_) => self.drum_selecting(),
         };
         Margin { armed: selecting && self.margin.owner.is_none(), owner: self.margin.owner == Some(o), carry: self.carrying() }

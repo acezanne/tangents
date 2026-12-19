@@ -429,7 +429,7 @@ impl Tangents {
             scale: scales::pitch_classes(root, &mode),
             root,
             head: self.head(),
-            tool: self.view.tool,
+            tool: self.roll_tool(),
             marquee: self.drag.as_ref().and_then(super::roll::Drag::marquee),
             sounding: self.held_key,
             muted: self.quiet().get(self.studio.active).copied().unwrap_or(false),

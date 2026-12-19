@@ -235,7 +235,9 @@ impl Tangents {
 
     /// A chord chosen by hand is about to be told: a part playing stops (the hand takes over).
     pub(super) fn sections_hand(&mut self) {
-        if self.sections.play.as_ref().is_some_and(|p| !p.preview) {
+        // So does the events lane's loop heard (a preview with no take: see `events::preview`).
+        let take = self.sections.take.is_some();
+        if self.sections.play.as_ref().is_some_and(|p| !p.preview || !take) {
             self.sections.play = None;
             self.sections.sounding = None;
         }
@@ -393,6 +395,37 @@ impl Tangents {
             was_playing: playing,
         });
         self.play_tick();
+    }
+
+    /// The events lane's loop's chords heard (see `events::preview`): `(steps, beats, at)` loop
+    /// from song beat `at` on, as a take's pick does; None stops them (the hand's chord again).
+    /// Never over a chord take or a part playing. Whether they play.
+    pub(super) fn events_chords_heard(&mut self, run: Option<(Vec<Step>, f64, f64)>) -> bool {
+        if self.sections.take.is_some() || self.sections.play.as_ref().is_some_and(|p| !p.preview) {
+            return false;
+        }
+        let Some((steps, beats, anchor)) = run else {
+            if self.sections.play.take().is_some() {
+                self.sections.sounding = None;
+                self.apply_chords(false);
+            }
+            return false;
+        };
+        let playing = self.sec_playing();
+        let run = Run { steps, beats: beats.max(1e-9), anchor };
+        self.sections.play = Some(Play {
+            now: Cued { id: None, run },
+            next: None,
+            preview: true,
+            song: Unwrap::new(self.loop_beats()),
+            told: None,
+            pending: None,
+            came: 0.0,
+            beat: 0.0,
+            was_playing: playing,
+        });
+        self.play_tick();
+        true
     }
 
     /// ✓: the pick becomes the next part (one undo step) and plays on as it.

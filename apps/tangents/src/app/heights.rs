@@ -1,7 +1,8 @@
 //! Tracks' heights by hand: the handle in a track's header (its fold chevron, colour dot and
-//! name) dragged up or down resizes the track's lane or grid under it; a click there still
-//! folds or unfolds it, a double click gives the track back its own height. Drum, audio and
-//! piano roll tracks alike.
+//! name) dragged up or down resizes the track's lane or grid under it, its bottom held where it
+//! is and the header following the pointer (up: taller; the tracks' area scrolls along when it
+//! scrolls); a click there still folds or unfolds it, a double click gives the track back its
+//! own height. Drum, audio and piano roll tracks alike.
 //!
 //! What scales: a drum track's rows (a drum track with a height of its own keeps it whatever
 //! the vertical zoom; the others follow the zoom's drum factor, `View::drum_v`), an audio
@@ -162,11 +163,13 @@ impl Tangents {
         self.projects.set_height(t, h.map(|h| h.clamp(lo, hi)));
     }
 
-    pub(super) fn height_msg(&mut self, t: u64, m: HeightMsg) {
+    /// A handle's message; a drag returns the scroll that keeps the track's bottom in place.
+    pub(super) fn height_msg(&mut self, t: u64, m: HeightMsg) -> iced::Task<Message> {
         let track = TrackId(t);
-        let Some(kind) = self.lane_kind(track) else { return };
+        let Some(kind) = self.lane_kind(track) else { return iced::Task::none() };
         match m {
             HeightMsg::Drag(dy) => {
+                let shown = self.track_h(track);
                 let r = match self.view.resizing.filter(|r| r.track == t) {
                     Some(r) => r,
                     None => {
@@ -189,9 +192,17 @@ impl Tangents {
                         Resize { track: t, from, moved: 0.0, scrolls: self.lanes_scroll.get() }
                     }
                 };
-                let r = Resize { moved: r.moved + dy, ..r };
+                // The header follows the pointer, the bottom stays: up is taller.
+                let r = Resize { moved: r.moved - dy, ..r };
                 self.view.resizing = Some(r);
                 self.set_track_height(track, Some(r.from + r.moved));
+                // Laid out from the top, a scrolling area moves by what the track grew (one
+                // that does not scroll sits on the window's bottom: its tracks' bottoms stay).
+                let grew = self.track_h(track) - shown;
+                if r.scrolls && grew.abs() > f32::EPSILON {
+                    let by = iced::widget::operation::AbsoluteOffset { x: 0.0, y: grew };
+                    return iced::widget::operation::scroll_by(iced::advanced::widget::Id::new(super::pad_keys::LANES), by);
+                }
             }
             HeightMsg::End => self.view.resizing = None,
             HeightMsg::Reset => {
@@ -199,6 +210,7 @@ impl Tangents {
                 self.projects.set_height(track, None);
             }
         }
+        iced::Task::none()
     }
 }
 

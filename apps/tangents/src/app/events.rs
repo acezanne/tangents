@@ -15,11 +15,15 @@
 //! newest thing; while playing it scrolls with the song (frames are drawn then anyway); stopped,
 //! it only moves when something new comes in.
 //!
+//! **Drawn.** Only what happened: a curve shows where it moved (a control at rest draws
+//! nothing); no playhead runs across the lane.
+//!
 //! **Apply.** Press or drag on the lane to pick a loop (the upper half beats, the lower bars; its
-//! handles and body move it, as in a chord take); the window then holds still. ✓ applies it:
+//! handles and body move it, as in a chord take); the window then holds still, and the loop is
+//! heard as it would be applied (see `preview`) as soon as the pointer lets go. ✓ applies it:
 //! the chords in it become the next part (one undo step), as a chord take's pick does; a loop
-//! holding notes played in opens a small menu of what it holds instead (see `notes`). ✕ (esc)
-//! lets the loop go.
+//! holding more than chords opens a small menu of what it holds instead (see `notes`), unless
+//! there is only one way to apply it: then ✓ applies that at once. ✕ (esc) lets the loop go.
 //!
 //! **Notes in** (`notes`, `tap`): the devices' notes, kept whether a track is armed or not.
 //! **Curves** (`curves`): bound controls' changes and the devices' controller data.
@@ -47,6 +51,7 @@ pub mod audio;
 pub mod curves;
 pub mod look;
 pub mod notes;
+pub mod preview;
 pub mod tap;
 
 /// The folded lane's height: the auto-automate lane's.
@@ -103,7 +108,8 @@ pub struct EventsState {
     /// What the lane shows: its raster (capture beats from the window's start), what it draws.
     pub cap: Capture,
     pub body: EventsBody,
-    pub head: Option<f64>,
+    /// What was last made while the song played (made again once when it stops).
+    was_playing: bool,
     shown: Option<(u64, (f64, f64))>,
     drag_from: Option<Region>,
     boot: Instant,
@@ -120,6 +126,8 @@ pub struct EventsState {
     pub menu: bool,
     /// Audio in (see `audio`).
     pub audio: audio::AudioIn,
+    /// The loop picked, heard (see `preview`).
+    preview: Option<preview::Heard>,
 }
 
 impl Default for EventsState {
@@ -132,7 +140,7 @@ impl Default for EventsState {
             back: None,
             cap: Capture::new(1, [0.0; 2], 0.0, false, 1.0, 4.0, 1.0),
             body: EventsBody::default(),
-            head: None,
+            was_playing: false,
             shown: None,
             drag_from: None,
             boot: Instant::now(),
@@ -143,6 +151,7 @@ impl Default for EventsState {
             pedal: Vec::new(),
             menu: false,
             audio: audio::AudioIn::default(),
+            preview: None,
         }
     }
 }
@@ -250,12 +259,14 @@ impl Tangents {
         }
         if self.sec_playing() && !self.events.prefs.hidden {
             self.events_beat();
+            self.events.was_playing = true;
             self.events_refresh();
-        } else if self.events.head.is_some() {
-            self.events.head = None;
+        } else if self.events.was_playing {
+            self.events.was_playing = false;
             self.events.shown = None;
             self.events_refresh();
         }
+        self.events_preview_tick();
     }
 
     // ---- what the lane shows --------------------------------------------------------------
@@ -307,10 +318,9 @@ impl Tangents {
         cap.push(win.1 - win.0, [0.0; 2]);
         let clock = self.events.mem.clock.last();
         let end = if playing { clock } else { self.events.mem.newest().unwrap_or(clock).max(clock) };
-        self.events.head = (playing && clock <= win.1).then_some(clock - win.0);
         let chords = self.event_chord_spans(win, end);
         let notes = self.event_note_bars(win, end);
-        let curves = self.event_curve_lines(win, end);
+        let curves = self.event_curve_lines(win);
         let audio = if self.events.mem.is_on(Cat::Audio) { self.event_audio_shapes(win) } else { Vec::new() };
         self.events.cap = cap;
         let curve_inks = [cat_ink(Cat::Controls), cat_ink(Cat::Controllers)];
@@ -481,7 +491,13 @@ impl Tangents {
             LaneInput::Now => {
                 self.events.back = None;
             }
-            LaneInput::Release => self.events.drag_from = None,
+            LaneInput::Release => {
+                self.events.drag_from = None;
+                // The loop as it is now heard, once the pointer lets go.
+                if self.events.region != self.events_heard() {
+                    self.events_preview();
+                }
+            }
             LaneInput::Pick { a, b, bars } => {
                 let w = self.events_window();
                 self.events.pinned = Some(w);
@@ -501,6 +517,7 @@ impl Tangents {
 
     /// ✕ or escape: the loop let go, the window follows again.
     fn events_clear(&mut self) {
+        self.events_unpreview();
         self.events.region = None;
         self.events.pinned = None;
         self.events.drag_from = None;
@@ -526,15 +543,34 @@ impl Tangents {
         if self.events.mem.is_on(Cat::Chords) { self.events.mem.chords.part(r) } else { Vec::new() }
     }
 
-    /// ✓: the loop applied. Only chords in it: they become the next part (one undo step); notes
-    /// in it: a menu of what it holds (see `notes`).
+    /// ✓: the loop applied. Only chords in it: they become the next part (one undo step); more
+    /// in it: a menu of what it holds (see `notes`), unless it offers one way only, which is
+    /// then taken at once.
     pub(super) fn events_apply(&mut self) {
         let Some(r) = self.events.region else { return };
         if self.events_loop_more(r) {
+            if let Some(e) = self.events_only_way() {
+                self.events_msg(e);
+                return;
+            }
             self.events.menu = !self.events.menu;
             return;
         }
         self.events_apply_chords();
+    }
+
+    /// The menu's one way to apply the loop, when it offers just one (a word only, such as
+    /// controller data no row reads, is no way).
+    fn events_only_way(&self) -> Option<EventsMsg> {
+        let mut items = self.events_menu_items();
+        if items.len() != 1 {
+            return None;
+        }
+        match items.pop()?.on {
+            Message::Events(EventsMsg::Menu(_)) => None,
+            Message::Events(e) => Some(e),
+            _ => None,
+        }
     }
 
     /// Whether loop `r` holds more than chords (✓ then opens a menu).
@@ -619,6 +655,11 @@ impl Tangents {
         match self.events.region {
             Some(r) => {
                 if self.events_loop_more(r) {
+                    if self.events_only_way().is_some()
+                        && let Some(i) = self.events_menu_items().pop()
+                    {
+                        return format!("{} · ✓ {}", aa::beats_text(r.beats()), i.label);
+                    }
                     return format!("{} · ✓ a menu of what it holds", aa::beats_text(r.beats()));
                 }
                 let names: Vec<&str> = self.projects.meta.sections.iter().map(|s| s.name.as_str()).collect();
@@ -629,13 +670,18 @@ impl Tangents {
     }
 
     fn events_scope<'a>(&'a self, body: Body<'a>, h: f32, hint: String, ink: iced::Color) -> Element<'a, Message> {
+        scope_lane::view(self.events_lane(body, hint, ink), h, |i| Message::Events(EventsMsg::Lane(i)))
+    }
+
+    /// What the lane shows: no playhead (the shapes just appear).
+    fn events_lane<'a>(&'a self, body: Body<'a>, hint: String, ink: iced::Color) -> Lane<'a> {
         let e = &self.events;
-        let lane = Lane {
+        Lane {
             cap: &e.cap,
             body,
             span: e.cap.span(),
             region: e.region.map(|r| Region { from: r.from - e.cap.origin, to: r.to - e.cap.origin, unit: r.unit }),
-            head: e.head,
+            head: None,
             ink,
             hint: Some(hint),
             legend: None,
@@ -643,15 +689,19 @@ impl Tangents {
             pick: true,
             rolling: None,
             scroll: Some(self.events.back.is_some() && e.region.is_none()),
-        };
-        scope_lane::view(lane, h, |i| Message::Events(EventsMsg::Lane(i)))
+        }
     }
 
     /// ✓ ✕ and the chevron.
     fn events_buttons(&self) -> Element<'_, Message> {
         let picked = self.events.region.is_some();
         let open = self.events.prefs.open;
-        let check = small_button(Icon::Check, picked, EventsMsg::Apply, "apply the loop: its chords make the next part; notes or curves in it, a menu (controller data no matrix row reads is shown, not applied)");
+        let check = small_button(
+            Icon::Check,
+            picked,
+            EventsMsg::Apply,
+            "apply the loop: its chords make the next part; notes or curves in it, a menu (one way only: applied at once; controller data no matrix row reads is shown, not applied)",
+        );
         // Made only while the menu is open (it reads the loop's contents).
         let items = if self.events.menu { self.events_menu_items() } else { Vec::new() };
         let menu = (!items.is_empty()).then(|| crate::ui::menu::panel(crate::ui::menu::list(items, None, 320.0, 200.0)));

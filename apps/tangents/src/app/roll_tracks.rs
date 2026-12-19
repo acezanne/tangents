@@ -956,7 +956,7 @@ impl Tangents {
             scale: scales::pitch_classes(e.root, &e.mode),
             root: e.root,
             head: self.head(),
-            tool: self.view.tool,
+            tool: self.roll_tool(),
             marquee: if editing { self.drag.as_ref().and_then(super::roll::Drag::marquee) } else { None },
             sounding: if editing { self.held_key } else { None },
             muted: self.studio.muted(t),

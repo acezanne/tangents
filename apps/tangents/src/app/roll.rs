@@ -73,6 +73,17 @@ impl Tangents {
         self.grid_of_active().steps_in(self.studio.ticks_per_bar())
     }
 
+    /// The tool the piano rolls act with: on the canvas's screen (its lanes), the canvas tool's
+    /// (select selects, the others draw, as the drum grids: see `drum_selecting`); in the
+    /// piano roll editor, its own.
+    pub(super) fn roll_tool(&self) -> Tool {
+        match self.view.editor {
+            crate::state::Editor::Canvas if self.view.canvas_tool == crate::state::CanvasTool::Select => Tool::Select,
+            crate::state::Editor::Canvas => Tool::Draw,
+            crate::state::Editor::Roll => self.view.tool,
+        }
+    }
+
     pub(super) fn roll_input(&mut self, input: RollInput) {
         match input {
             RollInput::Press { at, shift } => self.press(at, shift),
@@ -163,7 +174,7 @@ impl Tangents {
         if self.knife_on() {
             return;
         }
-        match self.view.tool {
+        match self.roll_tool() {
             Tool::Select => {
                 let base = if shift { self.view.selection.clone() } else { Vec::new() };
                 self.drag = Some(Drag::Marquee { from: at, to: at, base, shift });
@@ -201,7 +212,7 @@ impl Tangents {
     fn press_note(&mut self, n: NoteKey, zone: Zone, at: Point, shift: bool) {
         let selected = self.view.selection.contains(&n);
         let mut remove_on_click = false;
-        if self.view.tool == Tool::Draw {
+        if self.roll_tool() == Tool::Draw {
             if !selected {
                 self.view.selection = vec![n];
             }
