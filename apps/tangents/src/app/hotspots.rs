@@ -89,7 +89,7 @@ impl RowKind {
             RowKind::SynthPads => "pads",
             RowKind::Osc => "oscillators",
             RowKind::Envs => "envelopes",
-            RowKind::Output => "output",
+            RowKind::Output => "voice",
             RowKind::PianoPads => "pads",
             RowKind::Touch => "touch",
             RowKind::MidSound => "sound",
@@ -179,7 +179,7 @@ impl Tangents {
         let id = self.studio.instrument(t);
         match ch {
             Channel::Inst(_) | Channel::Roll(_) => match id.as_deref() {
-                Some(crate::studio::SYNTH) => vec![RowKind::SynthPads, RowKind::Osc, RowKind::Envs, RowKind::Output],
+                Some(crate::studio::SYNTH) => vec![RowKind::SynthPads, RowKind::Output, RowKind::Osc, RowKind::Envs],
                 Some(soundcraft_dsp::plugins::piano::PIANO_ID) => vec![RowKind::PianoPads, RowKind::Touch],
                 Some(soundcraft_dsp::plugins::mid::MID_ID) => vec![RowKind::MidSound, RowKind::MidPads, RowKind::MidShape],
                 Some(soundcraft_dsp::plugins::noise::NOISE_ID) => vec![RowKind::NoiseDeck, RowKind::NoiseUnder],

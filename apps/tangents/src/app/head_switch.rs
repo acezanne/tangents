@@ -152,8 +152,20 @@ impl Tangents {
         column![slot(&o, self.overrides_body()), slot(&v, self.variance_body()), slot(&p, self.pattern_body())].into()
     }
 
-    /// The inspected instrument or drum track's rows under the head (see the module's doc).
-    pub(super) fn track_head(&self) -> Option<Element<'_, Message>> {
+    /// The inspected track's three-way switch alone, the content's width (for the head's right
+    /// column in two columns: see `panel::two_column_inspector`); none but for instrument and
+    /// drum tracks.
+    pub(super) fn head_switch_alone(&self) -> Option<Element<'_, Message>> {
+        let drums = matches!(self.tab(), Channel::Drums | Channel::DrumTrack(_));
+        let segments = self.head_segments()?;
+        let capsule = self.head_switch(segments, drums);
+        // (Its padding brings it back from a row's edge; here it is on the content's own.)
+        Some(container(capsule).padding(Padding { left: -TO_CONTENT.left, right: -TO_CONTENT.right, ..Padding::ZERO }).into())
+    }
+
+    /// The inspected instrument or drum track's rows under the head (see the module's doc); the
+    /// switch's slot empty where it is in the head (`switch` false: two columns).
+    pub(super) fn track_head(&self, switch: bool) -> Option<Element<'_, Message>> {
         let ch = self.tab();
         if !matches!(ch, Channel::Inst(_) | Channel::Roll(_) | Channel::Drums | Channel::DrumTrack(_)) {
             return None;
@@ -163,7 +175,8 @@ impl Tangents {
         let segments = self.head_segments()?;
         // (Given back the room the inspector's rows are pulled up by, `panel::row_edge`: the
         // first of them, the switch's capsule or the midi out row, whole under the list's top.)
-        let top = column![self.midi_out_detail(t), self.head_switch(segments, drums), self.head_panels(segments)]
+        let switch = if switch { self.head_switch(segments, drums) } else { container(space()).height(0).width(Length::Fill).into() };
+        let top = column![self.midi_out_detail(t), switch, self.head_panels(segments)]
             .padding(Padding { top: ROW_LIFT, ..Padding::ZERO });
         Some(top.into())
     }

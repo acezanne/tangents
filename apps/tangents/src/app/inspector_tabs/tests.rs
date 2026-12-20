@@ -133,6 +133,9 @@ fn the_peek_shows_only_in_full_screen_folded_after_a_rest_and_hides_after_a_leav
 struct Seen {
     texts: Vec<(String, Rectangle)>,
     scrolls: Vec<(String, Rectangle)>,
+    /// The crossfader's band across both columns, the head's three-way switch.
+    bands: Vec<Rectangle>,
+    capsules: Vec<Rectangle>,
 }
 
 impl Operation for Seen {
@@ -141,6 +144,14 @@ impl Operation for Seen {
     }
     fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
         self.texts.push((text.to_string(), bounds));
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(crate::ui::crossfader::BAND_ID)) {
+            self.bands.push(bounds);
+        }
+        if id == Some(&Id::new(crate::app::head_switch::SWITCH_ID)) {
+            self.capsules.push(bounds);
+        }
     }
     fn scrollable(
         &mut self,
@@ -543,4 +554,173 @@ fn the_add_fx_row_ends_every_chain_empty_or_not_and_opens_the_list() {
         assert!(count(&s, "tg-space") >= 1, "{setup}: the list open");
         let _ = look.app.update(Message::Dismiss);
     }
+}
+
+// ---- two columns: the head across both, the switch across both; main; the synth's rows -----
+
+fn scroll_of(s: &Seen, name: &str) -> Rectangle {
+    s.scrolls.iter().find(|(n, _)| n == name).map(|(_, r)| *r).unwrap_or_else(|| panic!("{name}: {:?}", s.scrolls))
+}
+
+#[test]
+fn in_two_columns_the_switch_spans_both_and_each_word_is_centred_over_its_column() {
+    use crate::app::panel::INSPECTOR_RIGHT as R;
+    let Some(mut look) = window("1440x900") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let s = seen(&mut look);
+    assert!(s.bands.is_empty(), "one column: the switch in its thirds, as before");
+    step(&mut look, "msg=insp:two");
+    let s = seen(&mut look);
+    assert!(look.app.two_cols());
+    let (left, right) = (scroll_of(&s, crate::app::autoauto::INSPECTOR_SCROLL), scroll_of(&s, super::FX_SCROLL));
+    let [band] = s.bands[..] else { panic!("one band: {:?}", s.bands) };
+    assert!((band.x - left.x).abs() < 1.5, "from the left column's edge: {band:?} {left:?}");
+    assert!((band.x + band.width - (right.x + right.width - R)).abs() < 1.5, "to the right column's content edge: {band:?} {right:?}");
+    let word = |w: &str| *find(&s, w).unwrap_or_else(|| panic!("{w}"));
+    let centre = |c: Rectangle| c.x + (c.width - R) / 2.0;
+    assert!((word("SOUND").center_x() - centre(left)).abs() < 1.5, "SOUND over the sound column: {} vs {}", word("SOUND").center_x(), centre(left));
+    assert!((word("FX").center_x() - centre(right)).abs() < 1.5, "FX over the fx column: {} vs {}", word("FX").center_x(), centre(right));
+    assert_eq!(count(&s, "fx"), 1, "no heading over the fx column: only the chain's own caption");
+}
+
+#[test]
+fn in_two_columns_the_toggles_and_the_three_way_switch_are_at_the_heads_top_right() {
+    for setup in ["msg=inspect:i0", "msg=inspect:drums"] {
+        let Some(mut look) = window("1440x900") else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        step(&mut look, setup);
+        step(&mut look, "msg=insp:two");
+        let s = seen(&mut look);
+        let right = scroll_of(&s, super::FX_SCROLL);
+        let [band] = s.bands[..] else { panic!("{setup}: the band") };
+        let [capsule] = s.capsules[..] else { panic!("{setup}: one three-way switch: {:?}", s.capsules) };
+        assert!(capsule.x >= right.x - 1.0 && capsule.y + capsule.height <= band.y, "{setup}: the switch over the right column, above the band");
+        // (The mixer's main strip says "mute" and "solo" too, up in the mixer.)
+        let head = |w: &str| s.texts.iter().filter(|(t, r)| t == w && r.y > capsule.y - 60.0).map(|(_, r)| *r).collect::<Vec<_>>();
+        for w in ["mute", "solo", "midi out"] {
+            let [r] = head(w)[..] else { panic!("{setup}: {w} once in the head: {:?}", head(w)) };
+            assert!(r.x >= right.x && r.y + r.height <= capsule.y, "{setup}: {w} at the top right, over the switch: {r:?}");
+        }
+        assert!(count(&s, "overrides") == 1, "{setup}");
+        // One column: as before (the switch under the head, the toggles on its lines).
+        step(&mut look, "msg=insp:two");
+        let s = seen(&mut look);
+        let [capsule] = s.capsules[..] else { panic!("{setup}: one column: the switch") };
+        let mute = s.texts.iter().filter(|(t, r)| t == "mute" && r.y > capsule.y - 80.0).map(|(_, r)| *r).next().unwrap_or_else(|| panic!("{setup}"));
+        assert!(mute.y + mute.height < capsule.y && count(&s, "midi out") == 1, "{setup}: one column unchanged");
+    }
+}
+
+#[test]
+fn main_has_no_switch_its_inserts_show_and_its_aux_sends_stay_reachable() {
+    for two in [false, true] {
+        let Some(mut look) = window("1440x900") else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        if two {
+            step(&mut look, "msg=insp:two");
+        }
+        let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Sound)));
+        step(&mut look, "msg=tab:main");
+        let s = seen(&mut look);
+        assert_eq!(look.app.tab(), Channel::Main);
+        assert!(count(&s, "SOUND") == 0 && count(&s, "FX") == 0 && s.bands.is_empty(), "two {two}: no switch");
+        for w in ["main inserts", "add fx", "aux sends", "aux 1", "aux 2"] {
+            assert_eq!(count(&s, w), 1, "two {two}: {w}");
+        }
+        if two {
+            let ins = *find(&s, "main inserts").unwrap_or_else(|| panic!("inserts"));
+            assert!(ins.x < find(&s, "aux sends").map_or(0.0, |r| r.x), "the inserts left, the aux sends right");
+        }
+    }
+}
+
+/// The synth's parameter a press at `(x, y)` takes hold of, if any of `ids`.
+fn pressed(look: &mut Look, x: f32, y: f32, ids: &[&'static str]) -> Option<&'static str> {
+    let m = format!("{:?}", look.press_messages(iced::Point::new(x, y)));
+    look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+    ids.iter().copied().find(|id| m.contains(&format!("\"{id}\"")))
+}
+
+#[test]
+fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_oscillators_level_by_mix() {
+    let Some(mut look) = window("1440x1100") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    step(&mut look, "msg=inspect:i0");
+    let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Sound)));
+    let s = seen(&mut look);
+    let top = |w: &str| s.texts.iter().filter(|(t, _)| t == w).map(|(_, r)| *r).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("{w}"));
+    let (filter, env) = (top("filter"), top("filter env"));
+    let side = look.app.pad_side(true);
+    let pad_mid = filter.y + crate::ui::pads::CAPTION_H + crate::ui::pads::CELL_GAP + side / 2.0;
+    // Left of the filter pad: glide; right of the envelope's: velocity (as tg-basics' row).
+    let all = ["glide", "velocity", "osc_mix", "level", "osc2_detune", "osc2_semitones"];
+    let left = (1..40).find_map(|k| pressed(&mut look, filter.x - 2.0 * k as f32, pad_mid, &all));
+    let right = (1..40).find_map(|k| pressed(&mut look, env.x + side + 2.0 * k as f32, pad_mid, &all));
+    assert_eq!((left, right), (Some("glide"), Some("velocity")), "glide · filter · filter env · vel");
+    // The voice switch above the oscillators.
+    let (voice, poly, osc) = (top("voice"), top("poly"), top("oscillators"));
+    assert!(filter.y < voice.y && voice.y < poly.y && poly.y < osc.y, "the voice switch above the oscillators");
+    // Along the oscillators' faders: pitch, detune, mix, then level.
+    let x0 = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
+    let order = [40.0, 60.0, 80.0].map(|d| osc.y + d).into_iter().find_map(|y| {
+        let mut seen: Vec<&str> = Vec::new();
+        for k in 0..((look.app.view.pane_w / 4.0) as usize) {
+            if let Some(id) = pressed(&mut look, x0 + 4.0 * k as f32, y, &all)
+                && seen.last() != Some(&id)
+            {
+                seen.push(id);
+            }
+        }
+        (seen.len() >= 4).then_some(seen)
+    });
+    assert_eq!(order, Some(vec!["osc2_semitones", "osc2_detune", "osc_mix", "level"]), "level next to mix");
+}
+
+#[test]
+fn each_third_of_the_switch_is_a_target_over_its_whole_area() {
+    use crate::ui::crossfader::{HEIGHT, Rest};
+    let Some(mut look) = window("1440x900") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
+    let s = seen(&mut look);
+    let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
+    let y = l.center_y();
+    // Settled: the cap's slide done (the ticks drive it).
+    let settle = |look: &mut Look| {
+        let t = Instant::now();
+        look.app.insp_slide_tick(t);
+        look.app.insp_slide_tick(t + super::SWITCH_SLIDE);
+        look.settle(&[]);
+    };
+    // The left third, well off its word, near the row's foot: sound.
+    step(&mut look, &format!("click={},{}", l.x - 20.0, y + HEIGHT / 2.0 - 2.0));
+    settle(&mut look);
+    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Left, InspTab::Sound), "the left third");
+    // The right third, off its word, near the row's top: fx.
+    step(&mut look, &format!("click={},{}", r.x + r.width + 25.0, y - HEIGHT / 2.0 + 2.0));
+    settle(&mut look);
+    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Right, InspTab::Fx), "the right third");
+    // The middle third, away from the cap (at the right end now): both side by side.
+    let mid = (l.center_x() + r.center_x()) / 2.0;
+    step(&mut look, &format!("click={},{}", mid - 20.0, y + 4.0));
+    settle(&mut look);
+    assert!(look.app.two_cols() && look.app.insp_rest() == Rest::Middle, "the middle third");
+    // The cap still drags: from the middle to the left end.
+    let s = seen(&mut look);
+    let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
+    let [band] = s.bands[..] else { panic!("the band") };
+    let mid = band.x + band.width / 2.0;
+    step(&mut look, &format!("drag={mid},{},{},{}", l.center_y(), l.x + l.width + 30.0, l.center_y()));
+    settle(&mut look);
+    assert_eq!(look.app.insp_rest(), Rest::Left, "dragged to the left end: {l:?} {r:?}");
 }

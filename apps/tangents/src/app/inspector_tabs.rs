@@ -6,9 +6,11 @@
 //! shape). Where the cap rests is one choice for every channel, kept in the prefs (as the tab
 //! and the two columns always were: `fx` is the right end, `two_columns` the middle).
 //!
-//! **The middle: two columns**: the panel twice as wide, sound in the left column under the
-//! head (the switch where it was), fx in the right one under its heading, each scrolling on its
-//! own. Where the editors would keep less than
+//! **The middle: two columns**: the panel twice as wide, the head across both (the track's
+//! toggles and its three-way switch at the top right), the switch across both under it (each
+//! word over its own column), sound in the left column, fx in the right one, each scrolling on
+//! its own. Main has no switch: its inserts, and its aux sends (its sound side) beside or under
+//! them (see `panel`). Where the editors would keep less than
 //! [`panel::MIN_CENTRAL_W`](super::panel::MIN_CENTRAL_W), the middle is not there (a cap let
 //! go near it goes to the nearer end) and a wish for it shows as sound or fx. The mixer above
 //! spans the wide panel (its strips centred, as in one column).
@@ -108,8 +110,6 @@ pub const PEEK_LEAVE: Duration = Duration::from_millis(300);
 pub const PEEK_SLIDE: Duration = Duration::from_millis(140);
 /// The edge's watched strip.
 pub const EDGE_W: f32 = 2.0;
-/// The fx column's heading's words' size (the settings panel's tabs').
-const TAB: f32 = super::settings_panel::TAB;
 /// The second column's scrollable, and the hotspots' column's.
 pub const FX_SCROLL: &str = "tangents-inspector-fx";
 pub const HOT_SCROLL: &str = "tangents-inspector-hot";
@@ -292,36 +292,45 @@ impl Tangents {
 
     // ---- the tabs ---------------------------------------------------------------------------
 
-    /// The switch, full width (its thirds: sound, the line, fx), and in two columns the
-    /// hotspots' column's flame after it (its cell empty otherwise: the row keeps its shape).
-    pub(super) fn insp_switch_row(&self) -> Element<'_, Message> {
-        let f = Fader { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), shown: self.insp_shown(), middle: self.insp_middle() };
-        let says = if f.middle {
+    /// The switch as drawn now.
+    fn insp_fader(&self) -> Fader<'static> {
+        Fader { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), shown: self.insp_shown(), middle: self.insp_middle() }
+    }
+
+    /// The switch's tip.
+    fn insp_says(&self) -> &'static str {
+        if self.insp_middle() {
             "sound or fx; the middle: both side by side, the panel twice as wide (drag the cap, or click a word)"
         } else {
             "sound or fx (drag the cap, or click a word); the window is too narrow for both side by side"
-        };
-        let switch = crate::ui::audio_header::tip(crossfader::switch(f, |i| Message::Insp(InspMsg::Fader(i))), says);
-        let hot: Element<'_, Message> = if self.two_cols() {
-            let on = self.view.hot_col;
-            let b = button(container(flame(if on { Flame::Fire } else { Flame::Off(theme::text_dim()) }, 13.0)).center(TOGGLE))
-                .width(TOGGLE)
-                .height(TOGGLE)
-                .padding(0)
-                .style(theme::icon_button(on))
-                .on_press(Message::Insp(InspMsg::HotColumn));
-            let b = crate::ui::audio_header::tip(b.into(), if on { "hotspots: back to sound beside fx" } else { "hotspots: in the left column, for good" });
-            row![space().width(6), b].align_y(Alignment::Center).into()
-        } else {
-            space().width(0).into()
-        };
+        }
+    }
+
+    /// The switch, full width (its thirds: sound, the line, fx), and in two columns the
+    /// hotspots' column's flame after it (its cell empty otherwise: the row keeps its shape).
+    pub(super) fn insp_switch_row(&self) -> Element<'_, Message> {
+        let switch = crate::ui::audio_header::tip(crossfader::switch(self.insp_fader(), |i| Message::Insp(InspMsg::Fader(i))), self.insp_says());
+        let hot: Element<'_, Message> = if self.two_cols() { row![space().width(6), self.hot_toggle()].align_y(Alignment::Center).into() } else { space().width(0).into() };
         Row::new().push(container(switch).width(Length::Fill)).push(hot).align_y(Alignment::Center).into()
     }
 
-    /// The fx column's heading in two columns, in the settings tabs' style (lit, not a switch).
-    pub(super) fn fx_heading(&self) -> Element<'_, Message> {
-        let words = text(InspTab::Fx.label()).type_size(TAB).wrapping(text::Wrapping::None);
-        super::settings_panel::word_tab(words.into(), true, None)
+    /// Sound beside fx: the switch across both columns (`left` and `right` their contents'
+    /// widths), each word over its own column.
+    pub(super) fn insp_switch_wide(&self, left: f32, right: f32) -> Element<'_, Message> {
+        let switch = crossfader::switch_over(self.insp_fader(), left, right, |i| Message::Insp(InspMsg::Fader(i)));
+        crate::ui::audio_header::tip(switch, self.insp_says())
+    }
+
+    /// The hotspots' column's toggle (two columns only): its flame.
+    pub(super) fn hot_toggle(&self) -> Element<'_, Message> {
+        let on = self.view.hot_col;
+        let b = button(container(flame(if on { Flame::Fire } else { Flame::Off(theme::text_dim()) }, 13.0)).center(TOGGLE))
+            .width(TOGGLE)
+            .height(TOGGLE)
+            .padding(0)
+            .style(theme::icon_button(on))
+            .on_press(Message::Insp(InspMsg::HotColumn));
+        crate::ui::audio_header::tip(b.into(), if on { "hotspots: back to sound beside fx" } else { "hotspots: in the left column, for good" })
     }
 
     /// A description behind an info icon (see `ui::info`), by `key`: the icon for its row's end,

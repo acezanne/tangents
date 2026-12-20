@@ -109,7 +109,9 @@ fn the_margin_right_of_the_panel_folds_it_and_shows_it_again_and_spares_the_scro
         assert_eq!(look.interaction(), Some(mouse::Interaction::Pointer), "{size}");
         // The inspector's scrollbar is the panel's, not the margin's: a drag on its rail scrolls.
         let (list, t0) = where_(&mut look).list.expect("the inspector's list");
-        let rail = Point::new(list.x + list.width - 2.0, list.y + 12.0);
+        // (On the thumb, at the list's middle: a press on the rail off the thumb grabs it by its
+        // middle, and a big thumb (a short list) then only moves once past the list's top.)
+        let rail = Point::new(list.x + list.width - 2.0, list.y + list.height / 2.0);
         assert!(rail.x < w - crate::ui::theme::OUTER, "{size}: the rail inside the panel");
         assert!(!toggles(&mut look, rail), "{size}: a press on the rail does not fold");
         look.step(&format!("drag={},{},{},{}", rail.x, rail.y, rail.x, rail.y + 120.0)).unwrap();

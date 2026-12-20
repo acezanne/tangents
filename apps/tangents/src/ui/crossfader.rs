@@ -10,9 +10,12 @@
 //! the cap to the rest (see [`ease`]) and gives its place back as [`Fader::shown`].
 //!
 //! Its own kind of control, apart from the app's ring sliders (see `ring`): it switches what is
-//! shown, it does not set a value. The row sits on the secondary background (a rounded band
-//! behind word, line and word), and its two words are in capitals, a little smaller: the one
-//! place the app's labels are not lowercase, as a mixer's own lettering.
+//! shown, it does not set a value. The row sits on the base background (a rounded band of the
+//! window's darkest ground behind word, line and word), and its two words are in capitals, a
+//! little smaller: the one place the app's labels are not lowercase, as a mixer's own lettering.
+//! The other end's word is dim, not faint (a choice, not disabled). Each part is a target over
+//! its whole area and the row's height: a word's selects its end, a click on the line the
+//! middle (a drag moves the cap).
 
 use crate::ui::key_panel::text as draw_text;
 use crate::ui::theme::{self, Typeset as _, fade};
@@ -101,22 +104,44 @@ pub fn ease(t: f32) -> f32 {
 }
 
 /// The switch in thirds of its row: the left word centred in the first, the line with its cap
-/// the second, the right word centred in the last.
+/// the second, the right word centred in the last. Each third is a target over its whole area:
+/// a word's selects its end, the line's (a click, not a drag) the middle.
 pub fn switch<'a, M: Clone + 'a>(f: Fader<'a>, on: impl Fn(FaderInput) -> M + 'a) -> Element<'a, M> {
+    let (left, line, right) = parts(f, [(Length::FillPortion(1), 0.0); 2], on);
+    container(row![left, line, right].align_y(Alignment::Center)).padding(BAND_PAD).style(band).into()
+}
+
+/// The id of [`switch_over`]'s band (what the window's geometry tests measure).
+pub const BAND_ID: &str = "crossfader.band";
+/// A word's cell in [`switch_over`] (its word centred in it).
+const WORD_CELL: f32 = 72.0;
+
+/// The switch across two columns, `left` and `right` wide with the room between them the
+/// line's: the band spans both, each word centred over its own column, the line between them.
+/// A word's target runs from the band's end to the line.
+pub fn switch_over<'a, M: Clone + 'a>(f: Fader<'a>, left: f32, right: f32, on: impl Fn(FaderInput) -> M + 'a) -> Element<'a, M> {
+    let lead = |col: f32| (col / 2.0 - WORD_CELL / 2.0).max(0.0);
+    let cell = |col: f32| (Length::Fixed(lead(col) + WORD_CELL), lead(col));
+    let (l, line, r) = parts(f, [cell(left), cell(right)], on);
+    let r = row![l, line, r].align_y(Alignment::Center);
+    container(r).padding([BAND_PAD[0], 0]).width(Length::Fill).style(band).id(iced::advanced::widget::Id::new(BAND_ID)).into()
+}
+
+/// The words (each a target `cells[i].0` wide, the row's height, its word centred in what is
+/// left after `cells[i].1` at the band's end) and the line between them.
+fn parts<'a, M: Clone + 'a>(f: Fader<'a>, cells: [(Length, f32); 2], on: impl Fn(FaderInput) -> M + 'a) -> (Element<'a, M>, Element<'a, M>, Element<'a, M>) {
     let lit = |r: Rest| f.rest == r || f.rest == Rest::Middle;
-    let word = |w: &'a str, r: Rest| -> Element<'a, M> {
-        let ink = if lit(r) { theme::text() } else { theme::text_faint() };
-        let b = button(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None))
-            .padding([2, 0])
-            .style(theme::icon_button(false))
-            .on_press(on(FaderInput::Jump(r)));
-        container(b).width(Length::FillPortion(1)).center_x(Length::FillPortion(1)).clip(true).into()
+    let word = |w: &'a str, r: Rest, (width, lead): (Length, f32)| -> Element<'a, M> {
+        // The other end's word dim (readable, not faint: it is a choice, not disabled).
+        let ink = if lit(r) { theme::text() } else { theme::text_dim() };
+        let words = container(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None)).center(Length::Fill);
+        let pad = if r == Rest::Left { iced::Padding { left: lead, ..iced::Padding::ZERO } } else { iced::Padding { right: lead, ..iced::Padding::ZERO } };
+        button(words).padding(pad).width(width).height(HEIGHT).style(theme::icon_button(false)).on_press(on(FaderInput::Jump(r))).into()
     };
     let line: Element<'a, FaderInput> =
         canvas::Canvas::new(Line { rest: f.rest, shown: f.shown.clamp(0.0, 1.0), middle: f.middle }).width(Length::FillPortion(1)).height(HEIGHT).into();
-    let (left, right) = (word(f.left, Rest::Left), word(f.right, Rest::Right));
-    let line = line.map(on);
-    container(row![left, line, right].align_y(Alignment::Center)).padding(BAND_PAD).style(band).into()
+    let (left, right) = (word(f.left, Rest::Left, cells[0]), word(f.right, Rest::Right, cells[1]));
+    (left, line.map(on), right)
 }
 
 /// An end's word as shown: in capitals.
@@ -124,10 +149,11 @@ pub fn label(w: &str) -> String {
     w.to_uppercase()
 }
 
-/// The band behind the row: the secondary background, rounded.
+/// The band behind the row: the base background (the window's darkest ground; light: its
+/// paper), rounded.
 pub fn band(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(iced::Background::Color(theme::secondary_bg())),
+        background: Some(iced::Background::Color(theme::background())),
         border: iced::Border { radius: theme::RADIUS_SM.into(), ..iced::Border::default() },
         ..container::Style::default()
     }
@@ -143,8 +169,13 @@ struct Line {
 pub struct State {
     /// The cap held: where it is (0 … 1) and the pointer's offset from its centre.
     held: Option<(f32, f32)>,
+    /// Where the press was (canvas points) and whether it has moved since (a drag, not a click).
+    pressed: Option<(f32, bool)>,
     hover: bool,
 }
+
+/// How far the pointer moves before a press on the line is a drag (not a click).
+const CLICK_SLOP: f32 = 3.0;
 
 /// The line's ends in a canvas `w` wide.
 fn ends(w: f32) -> (f32, f32) {
@@ -183,11 +214,15 @@ impl canvas::Program<FaderInput> for Line {
                 // On the cap: picked up where it is; elsewhere on the line: brought there.
                 let grip = if self.on_cap(state, p, bounds.width) { p.x - cap_x(self.place(state), bounds.width) } else { 0.0 };
                 state.held = Some((share(p.x - grip, bounds.width), grip));
+                state.pressed = Some((p.x, false));
                 Some(Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 if let Some((_, grip)) = state.held {
                     let p = cursor.position()?;
+                    if let Some((at, moved)) = &mut state.pressed {
+                        *moved |= (p.x - bounds.x - *at).abs() > CLICK_SLOP;
+                    }
                     state.held = Some((share(p.x - bounds.x - grip, bounds.width), grip));
                     return Some(Action::request_redraw().and_capture());
                 }
@@ -199,7 +234,13 @@ impl canvas::Program<FaderInput> for Line {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 let (from, _) = state.held.take()?;
-                Some(Action::publish(FaderInput::Release { from, to: Rest::nearest(from, self.middle) }).and_capture())
+                let dragged = state.pressed.take().is_some_and(|(_, moved)| moved);
+                // A click on the line: the middle (where there is none, nothing: the cap stays).
+                let to = if dragged { Rest::nearest(from, self.middle) } else { Rest::Middle };
+                if !dragged && !self.middle {
+                    return Some(Action::request_redraw().and_capture());
+                }
+                Some(Action::publish(FaderInput::Release { from, to }).and_capture())
             }
             _ => None,
         }
@@ -212,9 +253,9 @@ impl canvas::Program<FaderInput> for Line {
         let (a, b) = ends(w);
         // The crossfade curves: the left's falling, the right's rising, crossing on the line.
         let (ka, kb) = match self.rest {
-            Rest::Left => (0.2, 0.09),
-            Rest::Right => (0.09, 0.2),
-            Rest::Middle => (0.14, 0.14),
+            Rest::Left => (0.3, 0.15),
+            Rest::Right => (0.15, 0.3),
+            Rest::Middle => (0.22, 0.22),
         };
         let curve = |sign: f32| {
             Path::new(|p| {
@@ -230,7 +271,7 @@ impl canvas::Program<FaderInput> for Line {
         f.stroke(&curve(1.0), thin(fade(theme::text(), ka * 0.6)));
         f.stroke(&curve(-1.0), thin(fade(theme::text(), kb * 0.6)));
         // The line, plain: no ticks.
-        f.stroke(&Path::line(Point::new(a, y), Point::new(b, y)), thin(theme::line_strong()));
+        f.stroke(&Path::line(Point::new(a, y), Point::new(b, y)), thin(fade(theme::text(), 0.3)));
         // The helper marks by the ends.
         let mark = fade(theme::text_faint(), 0.7);
         draw_text(&mut f, "a", Point::new(a - INSET + 1.0, y + SWING + 3.0), theme::CAPTION - 1.5, mark, Align::Left);
@@ -275,15 +316,15 @@ mod tests {
     use iced::{Point, Rectangle, Size, mouse};
 
     #[test]
-    fn the_words_are_capitals_on_the_secondary_band_in_both_modes() {
+    fn the_words_are_capitals_on_the_base_background_band_in_both_modes() {
         assert_eq!(super::label("sound"), "SOUND");
         assert_eq!(super::label("look & feel"), "LOOK & FEEL");
-        use crate::ui::theme::{Palette, scoped, secondary_bg};
+        use crate::ui::theme::{Palette, background, scoped};
         for p in [Palette::DARK, Palette::LIGHT] {
-            let (bg, want) = scoped(p, || (super::band(&iced::Theme::Dark).background, secondary_bg()));
+            let (bg, want) = scoped(p, || (super::band(&iced::Theme::Dark).background, background()));
             assert_eq!(bg, Some(iced::Background::Color(want)));
         }
-        assert_ne!(scoped(Palette::DARK, secondary_bg), scoped(Palette::LIGHT, secondary_bg), "the mode's own tone");
+        assert_ne!(scoped(Palette::DARK, background), scoped(Palette::LIGHT, background), "the mode's own tone");
     }
 
     #[test]
@@ -322,5 +363,8 @@ mod tests {
         let narrow = Line { middle: false, ..line };
         assert!(drag(&narrow, cap, 105.0).contains("to: Right"), "no middle: the nearer end");
         assert!(drag(&narrow, cap, 90.0).contains("to: Left"));
+        // A click on the line (no drag), wherever on it: the middle; without one, nothing.
+        assert!(drag(&line, 30.0, 31.0).contains("to: Middle") && drag(&line, 190.0, 190.0).contains("to: Middle"));
+        assert!(!drag(&narrow, 190.0, 190.0).contains("Release"), "no middle: a click moves nothing");
     }
 }

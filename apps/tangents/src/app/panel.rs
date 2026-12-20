@@ -189,6 +189,19 @@ fn hang<'a>(e: impl Into<Element<'a, Message>>, left: f32, right: f32) -> Elemen
     container(e).padding(Padding { left: -left, right: -right, ..Padding::ZERO }).into()
 }
 
+/// The "add fx" row's look: a chord block's (its edge, its ink, lit while its list is open) on
+/// the secondary background (the crossfader's band's).
+fn add_fx_style(open: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    let block = theme::chord_block(open, 0.6, None);
+    move |t, status| {
+        let mut s = block(t, status);
+        if !open {
+            s.background = Some(iced::Background::Color(theme::secondary_bg()));
+        }
+        s
+    }
+}
+
 /// A pad's footer of toggles (see `pads::footed`): `items` in a row wrapped onto more lines
 /// where the pad is narrow, the toggles' LEDs on the pad's edges (their grounds hang out by
 /// their inset).
@@ -264,6 +277,11 @@ impl Tangents {
         self.col_w() - 2.0 - (theme::PANEL_PAD - 1.0) - INSPECTOR_EDGE
     }
 
+    /// The inspector's whole width inside the panel's margins (both columns and their gutter).
+    fn insp_inner_w(&self) -> f32 {
+        self.view.pane_w - 2.0 - (theme::PANEL_PAD - 1.0) - INSPECTOR_EDGE
+    }
+
     /// The hotspots' head over their list, the list scrolling (its scrollable `id`).
     fn hot_list(&self, id: &'static str) -> Element<'_, Message> {
         let head = container(self.hotspots_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
@@ -272,24 +290,25 @@ impl Tangents {
     }
 
     /// The inspector's head, fixed over its list: its name, actions and sends pad, and the sends
-    /// pad's auto-automate lane under it (no height at rest).
-    fn head_block(&self) -> Element<'_, Message> {
+    /// pad's auto-automate lane under it (no height at rest). `split`: its toggles in the head's
+    /// right column instead (two columns: see [`Self::head_right`]).
+    fn head_block(&self, split: bool) -> Element<'_, Message> {
         column![
-            container(self.inspector_head()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),
+            container(self.inspector_head(split)).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }),
             container(self.auto_slot(&self.sends_host(self.tab()))).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO })
         ]
         .into()
     }
 
-    /// The rows under the head, over the tabs: an audio track's line, the three-way switch and
-    /// its open panel.
-    fn head_rows(&self) -> Column<'_, Message> {
+    /// The rows under the head, over the tabs: an audio track's line, the three-way switch (its
+    /// slot empty where it is in the head: `switch` false) and its open panel.
+    fn head_rows(&self, switch: bool) -> Column<'_, Message> {
         let mut list = Column::new().spacing(theme::CARD_GAP);
         // An audio track's line is words, not a button: on the inspector's own edge.
         if let Some(r) = self.audio_row() {
             list = list.push(container(r).padding(Padding { top: -4.0, ..Padding::ZERO }));
         }
-        if let Some(r) = self.track_head() {
+        if let Some(r) = self.track_head(switch) {
             list = list.push(row_edge(r, -4.0));
         }
         list
@@ -320,35 +339,65 @@ impl Tangents {
 
     /// One column: the head, then (scrolling together, so a short window leaves a control's
     /// auto-automate lane room: see `autoauto::reveal_offset`) its rows, the tabs and the shown
-    /// tab's content; the other tab's slot is empty (the tree keeps its shape).
+    /// tab's content; the other tab's slot is empty (the tree keeps its shape). Main has no
+    /// switch: its inserts, then its aux sends (its sound side) under them.
     fn tabbed_inspector(&self) -> Element<'_, Message> {
         use super::inspector_tabs::InspTab;
         let empty = || -> Element<'_, Message> { container(space()).height(0).width(Length::Fill).into() };
+        let main = self.tab() == Channel::Main;
         let (sound, fx) = match self.view.insp_tab {
+            _ if main => (self.fx_content(), column![rule(), self.sound_content()].spacing(theme::CARD_GAP).into()),
             InspTab::Sound => (self.sound_content(), empty()),
             InspTab::Fx => (empty(), self.fx_content()),
         };
-        let switch = container(self.insp_switch_row()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
-        let list = self.head_rows().push(switch).push(sound).push(fx);
-        column![self.head_block(), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
+        let switch: Element<'_, Message> = if main { empty() } else { container(self.insp_switch_row()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }).into() };
+        let list = self.head_rows(true).push(switch).push(sound).push(fx);
+        column![self.head_block(false), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
             .spacing(theme::CARD_GAP)
             .into()
     }
 
-    /// Two columns: on the left the head, its rows, the switch (where it is in one column) and
-    /// the sound (one list), on the right the fx under its heading, each scrolling on its own.
+    /// Two columns: the head across both (its name, actions and sends pad over the left column,
+    /// its toggles and three-way switch over the right: see [`Self::head_right`]), the switch
+    /// across both under it (each word over its column), then the sound on the left and the fx
+    /// on the right, each scrolling on its own. Main has no switch: its inserts on the left, its
+    /// aux sends (its sound side) on the right.
     fn two_column_inspector(&self) -> Element<'_, Message> {
         use super::inspector_tabs::FX_SCROLL;
-        let switch = container(self.insp_switch_row()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
-        let list = self.head_rows().push(switch).push(self.sound_content());
-        let left = column![self.head_block(), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
-            .spacing(theme::CARD_GAP)
-            .width(self.col_inner_w());
-        let heading = container(self.fx_heading()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
-        let right = column![heading, theme::scroll(self.fx_content()).style(theme::inspector_scroller).id(FX_SCROLL).height(Length::Fill)]
-            .spacing(theme::CARD_GAP)
-            .width(Length::Fill);
-        row![left, right].spacing(theme::PANEL_PAD - 1.0).into()
+        let main = self.tab() == Channel::Main;
+        let gutter = theme::PANEL_PAD - 1.0;
+        let (lw, rw) = (self.col_inner_w(), self.insp_inner_w() - self.col_inner_w() - gutter);
+        let right_pad = Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO };
+        let head = row![container(self.head_block(true)).width(lw), container(self.head_right()).padding(right_pad).width(Length::Fill)].spacing(gutter);
+        let switch: Element<'_, Message> = if main {
+            container(space()).height(0).width(Length::Fill).into()
+        } else {
+            container(self.insp_switch_wide(lw - INSPECTOR_RIGHT, rw - INSPECTOR_RIGHT)).padding(right_pad).into()
+        };
+        let (sound, fx) = if main { (self.fx_content(), self.sound_content()) } else { (self.sound_content(), self.fx_content()) };
+        let left = theme::scroll(self.head_rows(false).push(sound)).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).width(lw).height(Length::Fill);
+        let right = theme::scroll(fx).style(theme::inspector_scroller).id(FX_SCROLL).width(Length::Fill).height(Length::Fill);
+        column![head, switch, row![left, right].spacing(gutter).height(Length::Fill)].spacing(theme::CARD_GAP).into()
+    }
+
+    /// Two columns: the head's right column, as tall as the head: on the name's line the track's
+    /// mute and solo, its "midi out" and the hotspots' column's flame, at the right; on the icon
+    /// strip's line the three-way switch (overrides, variance, code pattern), the column's width.
+    /// Each where the channel has none: an empty slot (the tree keeps its shape).
+    fn head_right(&self) -> Element<'_, Message> {
+        let ch = self.tab();
+        let none = || -> Element<'_, Message> { space().width(0).into() };
+        let midi = self.inspected_track().map_or_else(none, |t| hang(self.midi_out_toggle(t), 0.0, TOGGLE_INSET));
+        let flame = if ch == Channel::Main { none() } else { self.hot_toggle() };
+        let line = row![space().width(Length::Fill), self.mute_solo(ch).unwrap_or_else(none), midi, flame].spacing(8).align_y(Alignment::Center);
+        let switch = self.head_switch_alone().unwrap_or_else(none);
+        column![
+            container(line).height(HEAD_NAME_H).align_y(Alignment::Center),
+            container(switch).width(Length::Fill).height(HEAD_STRIP_H).align_y(Alignment::Center)
+        ]
+        .spacing(HEAD_LINE_GAP)
+        .height(HEAD_H)
+        .into()
     }
 
     /// The panel and the window's margin right of it: the margin (and, folded, the panel's
@@ -776,12 +825,13 @@ impl Tangents {
     /// moves nothing): its name on the first line, its action strip under it (see
     /// [`Self::action_strip`]), and at the right a track's xy pad of aux sends (its colour dot the
     /// puck; main and the auxes: its room kept empty). Always [`HEAD_H`] tall.
-    pub(super) fn inspector_head(&self) -> Element<'_, Message> {
+    pub(super) fn inspector_head(&self, split: bool) -> Element<'_, Message> {
         let ch = self.tab();
         let color = self.channel_color(ch);
         // A track's mute and solo at the name line's right end, over "midi out" (see
-        // [`Self::mute_solo`]); a long name gives way to them, cut short with "…".
-        let toggles = self.mute_solo(ch);
+        // [`Self::mute_solo`]); a long name gives way to them, cut short with "…". Split (two
+        // columns): they are in the head's right column (see [`Self::head_right`]).
+        let toggles = if split { None } else { self.mute_solo(ch) };
         let words_w = pads::inner(self.pane_w()) - xy::WIDTH - 12.0;
         let room = words_w - if toggles.is_some() { MUTE_SOLO_W + 8.0 } else { 0.0 };
         let shown = crate::ui::toolbar::cut_to(&self.channel_name(ch), (room / HEAD_NAME_CH).floor().max(1.0) as usize);
@@ -801,7 +851,7 @@ impl Tangents {
             Some(t) => row![name, t].spacing(8).height(HEAD_NAME_H).align_y(Alignment::Center).into(),
             None => name.into(),
         };
-        let strip = container(self.action_strip(ch, color)).height(HEAD_STRIP_H).align_y(Alignment::Center);
+        let strip = container(self.action_strip(ch, color, !split)).height(HEAD_STRIP_H).align_y(Alignment::Center);
         let words = column![name, strip].spacing(HEAD_LINE_GAP).width(Length::Fill);
         let pad: Element<'_, Message> = if matches!(ch, Channel::Main | Channel::Aux(_)) {
             space().width(xy::WIDTH).height(xy::HEIGHT).into()
@@ -835,7 +885,7 @@ impl Tangents {
     /// picker), duplicate, delete (one undo step each). Main has its colour only; the auxes
     /// none; the default drums and the last instrument cannot go. The first glyph's edge on the
     /// name's (the buttons' grounds hang into the margin).
-    fn action_strip(&self, ch: Channel, color: Color) -> Element<'_, Message> {
+    fn action_strip(&self, ch: Channel, color: Color, midi: bool) -> Element<'_, Message> {
         let tip = |e: Element<'static, Message>, s: &'static str| -> Element<'static, Message> {
             iced::widget::tooltip(
                 e,
@@ -861,7 +911,7 @@ impl Tangents {
         }
         // A track's "midi out" toggle at the strip's right end, beside the sends pad; its
         // channel and port show under the head while it is on (see `head_switch`).
-        let Some(t) = self.inspected_track() else { return hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0) };
+        let Some(t) = self.inspected_track().filter(|_| midi) else { return hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0) };
         let r = r.push(space().width(Length::Fill)).push(self.midi_out_toggle(t)).width(Length::Fill);
         hang(r, (HEAD_STRIP_H - 13.0) / 2.0, TOGGLE_INSET)
     }
@@ -1112,7 +1162,7 @@ impl Tangents {
             .width(Length::Fill)
             .height(super::sections::BLOCK_H)
             .padding(0)
-            .style(theme::chord_block(open, 0.6, None))
+            .style(add_fx_style(open))
             .on_press(Message::Toggle(Popup::Fx));
         anchored(add, open.then(|| self.fx_list(|id| mix(MixMsg::AddFx(id)))), Align::End, Message::Dismiss).into()
     }

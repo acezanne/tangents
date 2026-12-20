@@ -312,9 +312,9 @@ impl Tangents {
     }
 
     /// The built-in synth's rows: its two pads (the filter: cutoff across, resonance up; its
-    /// envelope: amount across, attack up), the oscillators (the waves, pitch, detune, mix), the
-    /// two envelopes side by side (each its shape over a, d, s, r), the output (glide, velocity,
-    /// level). Every fader on one column grid.
+    /// envelope: amount across, attack up) between glide and velocity, the voice (poly or mono),
+    /// the oscillators (the waves; pitch, detune, mix, level), the two envelopes side by side
+    /// (each its shape over a, d, s, r). The grid's faders on one column grid.
     fn synth_row(&self, info: &'static PluginInfo, s: &Scope, kind: &RowKind) -> Element<'_, Message> {
         use crate::ui::synth_pads::{self, Which};
         let head = self.player.position();
@@ -331,22 +331,30 @@ impl Tangents {
         let inner = self.pane_w() - PANE_CHROME - 10.0;
         let cw = ((inner - pads::PAD_GAP) / 8.0).floor();
         let in_lane = |id: &str| s.track == self.studio.synth && self.view.lane_param == id;
-        let fader = |id: &'static str, label: &str| -> Element<'_, Message> {
+        // A fader on the grid (`beside`: none), or beside pads that side (see `pads::flanked`).
+        let fader_at = |id: &'static str, label: &str, beside: Option<f32>| -> Element<'_, Message> {
             let Some(p) = info.param(id) else { return space().width(cw).into() };
             let v = value(id).unwrap_or(p.default);
             let mut f = param_fader(p, v, label);
             f.automated = automated(id);
             f.in_lane = in_lane(id);
-            f.width = cw;
-            f.height = SYNTH_FADER_H;
+            match beside {
+                Some(side) => {
+                    f.width = super::CHOP_FADER_W;
+                    pads::fit_beside(&mut f, side);
+                }
+                None => (f.width, f.height) = (cw, SYNTH_FADER_H),
+            }
             self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |input| Message::Knob(KnobEvent { id, input }))
         };
+        let fader = |id: &'static str, label: &str| fader_at(id, label, None);
         let faders = |ids: &[(&'static str, &str)]| ids.iter().fold(Row::new(), |r, (id, label)| r.push(fader(id, label)));
         fn halves<'a>(a: Element<'a, Message>, b: Element<'a, Message>) -> Element<'a, Message> {
             row![container(a).width(Length::FillPortion(1)), container(b).width(Length::FillPortion(1))].spacing(pads::PAD_GAP).into()
         }
         match kind {
             RowKind::SynthPads => {
+                let side = self.pad_side(true);
                 let pad = |which: Which| {
                     let axes = self.inst_axes(s.ch, &which.ids());
                     let press = pad_press(axes.clone());
@@ -367,12 +375,16 @@ impl Tangents {
                     let say = |id: &str| info.param(id).map(|p| readout(p, p.from_normalized(if id == a { x } else { y }))).unwrap_or_default();
                     let values = (say(a), say(b));
                     let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
-                    pads::cell(Some(which.name()), pad, values, self.pad_side(false))
+                    pads::cell(Some(which.name()), pad, values, side)
                 };
-                pads::pair(pad(Which::Filter), pad(Which::Env))
+                // Glide left of the pads, velocity right of them (as tg-basics' compress and
+                // modulate row: `pads::flanked`).
+                let glide = tip(fader_at("glide", "glide", Some(side)), "glide: each note slides\nfrom the pitch before it");
+                let vel = fader_at("velocity", "vel", Some(side));
+                pads::flanked(pads::inner(self.pane_w()), side, glide, pad(Which::Filter), pad(Which::Env), vel)
             }
             RowKind::Osc => {
-                // The waves at the left, pitch, detune and mix at the right.
+                // The waves at the left, pitch, detune, mix and level at the right.
                 let mut waves = Column::new().spacing(4);
                 for (id, label) in WAVES {
                     if let Some(p) = info.param(id) {
@@ -381,7 +393,7 @@ impl Tangents {
                 }
                 halves(
                     container(waves).height(SYNTH_FADER_H).center_y(SYNTH_FADER_H).into(),
-                    faders(&[("osc2_semitones", "pitch"), ("osc2_detune", "detune"), ("osc_mix", "mix")]).into(),
+                    faders(&[("osc2_semitones", "pitch"), ("osc2_detune", "detune"), ("osc_mix", "mix"), ("level", "level")]).into(),
                 )
             }
             RowKind::Envs => {
@@ -401,15 +413,10 @@ impl Tangents {
                 )
             }
             _ => {
-                // The voice switch at the left (as the waves over the oscillators), glide,
-                // velocity and level at the right.
+                // The voice row (above the oscillators; its key still the old output row's,
+                // `synth.out`, as saved projects know it): the voice switch alone.
                 let own = value("voice").unwrap_or(0.0).round() as usize;
-                let voice = self.voice_switch(s, own);
-                let glide = tip(fader("glide", "glide"), "glide: each note slides\nfrom the pitch before it");
-                halves(
-                    container(voice).height(SYNTH_FADER_H).center_y(SYNTH_FADER_H).into(),
-                    row![glide, faders(&[("velocity", "vel"), ("level", "level")])].into(),
-                )
+                self.voice_switch(s, own)
             }
         }
     }
@@ -435,7 +442,7 @@ impl Tangents {
             move |i| Message::Choice("voice", i as f32),
         );
         let words = "poly: chords, a voice a note\nmono: one note at a time; a note\nplayed while one is held slides\nto it with no new attack, and\nletting it go returns to the held one";
-        row![caption("voice"), tip(seg, words)].spacing(6).align_y(Alignment::Center).into()
+        tip(seg, words)
     }
 
     /// The drum sampler's levels: a level fader per pad under its mute.
