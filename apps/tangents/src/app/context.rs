@@ -14,7 +14,8 @@
 //! variance pad, the sends pad, a chord block or a part block: the chord or the part as a
 //! selector, see `chord_drive`) connects the shape to it instead of moving it: a new matrix row
 //! (the standard transformer at its defaults, the full range), one undo step; the matrix window
-//! opens on it. An xy pad asks which axis (x, y or both) in the hint. Escape or a right click cancels; no
+//! opens on it. An xy pad shows two boxes over itself meanwhile, "x · name" and "y · name" (see
+//! `bind::pad_target_boxes`): a click on one connects that axis; a press on a pad without them asks which axis (x, y or both) in the hint. Escape or a right click cancels; no
 //! other key acts meanwhile. Which control is which target is [`Tangents::control_targets`]:
 //! the matrix's own targets (`matrix_offers`), so a control the matrix cannot reach is not
 //! taken.

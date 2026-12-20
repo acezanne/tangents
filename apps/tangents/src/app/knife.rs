@@ -1,12 +1,33 @@
-//! The knife (`k`): on the canvas a click cuts the shape under it there, a stroke cuts every
-//! shape it crosses wherever it crosses (see `model::cut`), each cut gesture one undo step; with
-//! snap on, each cut lands on the grid line nearest in time. On a drum grid a click halves a hit
-//! (it stays, half as long, and a second one follows half its length later, down to a 64th); in
-//! a piano roll lane it halves a note at its middle. Locked and hidden instruments' shapes are
-//! not cut.
+//! The knife (`k`) on the canvas.
+//!
+//! **A stroke.** A press and a drag draw a thin dashed line from where the knife was put down
+//! to the pointer. Let go, every shape the line crossed loses, at each crossing, the stretch
+//! between the two landmarks either side of it (see `model::knife`), and what is left either
+//! side stays as shapes of their own, with their notes and their notes' marks. The landmarks
+//! are the shapes' **note handles** (`model::note_grips`), which show on every shape that can
+//! be cut while the knife is the tool (as marks only: the knife does not drag them): a crossing
+//! takes out one note, from where it begins to where the next one does. With **ctrl** held
+//! (when the knife is let go) the landmarks are the finer **curve points** (the anchors),
+//! which then show instead: a crossing takes out one segment between two of them. A shape
+//! whose notes are not its own path's (a wave, a distorted shape, a modulation curve, one a
+//! physics ball or a code pattern plays) has no note handles: it shows its curve points and is
+//! cut at them either way. Steps are cut like any shape (a level's handle to the next one's);
+//! what is left of them stays as drawn, no longer "steps" to be turned back into the curve
+//! they were. A shape that goes round the arrangement's end is crossed where it shows (at the
+//! end and at the start); its pieces go round only where they still cross the end. A block
+//! chord is not cut.
+//!
+//! **A click** (no drag) cuts the shape under it in two there and takes nothing away, as the
+//! knife always did; with snap on the cut lands on the grid line nearest in time.
+//!
+//! Each cut gesture is one undo step. Locked and hidden instruments' shapes are not cut. On a
+//! drum grid a click halves a hit (it stays, half as long, and a second one follows half its
+//! length later, down to a 64th); in a piano roll lane it halves a note at its middle.
 
 use super::Tangents;
 use crate::model::cut;
+use crate::model::knife;
+use crate::model::note_grips;
 use crate::model::notes::{DRAG_THRESHOLD, NoteKey};
 use crate::model::shapes::{self, Pt, Shape};
 use crate::state::{CanvasTool, Editor};
@@ -29,48 +50,127 @@ impl Tangents {
         self.view.editor == Editor::Canvas && self.view.canvas_tool == CanvasTool::Knife
     }
 
-    /// The knife let go: a click at `from` (it barely moved) or a stroke from `from` to `to`.
-    pub(super) fn knife_cut(&mut self, from: Point, to: Point) {
+    /// The knife let go: a click at `from` (it barely moved) or a stroke from `from` to `to`
+    /// (`fine`: ctrl held, the curve points are the landmarks). See the module notes.
+    pub(super) fn knife_cut(&mut self, from: Point, to: Point, fine: bool) {
+        let all = if from.distance(to) < DRAG_THRESHOLD { self.knife_click(from) } else { self.knife_stroke(from, to, fine) };
+        let Some(all) = all else { return };
+        self.view.shape_sel.clear();
+        self.view.point_sel.clear();
+        self.view.anchor_sel = None;
+        self.edit_shapes("cut", all);
+    }
+
+    /// The shapes after a click of the knife at `at`: the topmost shape under it cut in two
+    /// there. None: nothing under it to cut.
+    fn knife_click(&self, at: Point) -> Option<Vec<Shape>> {
         let v = self.canvas_view();
         let screen = move |q: Pt| v.to_screen(q);
         let n = self.canvas.shapes.len();
         // Cut where they show (see `model::shape_xf`); the pieces carried back.
         let shown = self.shown_shapes().into_owned();
+        let tol = crate::model::canvas::HIT_TOL;
+        let i = (0..n).rev().filter(|i| self.cuttable(*i)).find(|i| shapes::hits(&shown[*i], (at.x, at.y), tol, screen))?;
+        let o = shapes::nearest(&shown[i], (at.x, at.y), screen)?;
+        let pieces = cut::cut(&shown[i], &[self.snapped_cut(&shown[i], (o.seg, o.u), at)]);
+        if pieces.len() < 2 {
+            return None;
+        }
         let k = self.per_semitone();
-        let mut at: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        if from.distance(to) < DRAG_THRESHOLD {
-            let tol = crate::model::canvas::HIT_TOL;
-            let hit = (0..n).rev().filter(|i| self.cuttable(*i)).find(|i| shapes::hits(&shown[*i], (from.x, from.y), tol, screen));
-            let Some(i) = hit else { return };
-            if let Some(o) = shapes::nearest(&shown[i], (from.x, from.y), screen) {
-                at[i].push(self.snapped_cut(&shown[i], (o.seg, o.u), from));
-            }
-        } else {
-            for (i, places) in at.iter_mut().enumerate().filter(|(i, _)| self.cuttable(*i)) {
-                let s = &shown[i];
-                for c in cut::crossings(s, (from.x, from.y), (to.x, to.y), screen) {
-                    let p = cut::point_on(s, c).map_or(from, |p| {
-                        let (x, y) = screen(p);
-                        Point::new(x, y)
-                    });
-                    places.push(self.snapped_cut(s, c, p));
+        let mut all = self.canvas.shapes.clone();
+        let s = all[i].clone();
+        all.splice(i..=i, pieces.iter().map(|p| crate::model::shape_xf::back(p, &s, k)));
+        Some(all)
+    }
+
+    /// The shapes after a stroke of the knife from `from` to `to`: every shape it crosses
+    /// without the stretches crossed (see the module notes). None: it crossed nothing.
+    fn knife_stroke(&self, from: Point, to: Point, fine: bool) -> Option<Vec<Shape>> {
+        let v = self.canvas_view();
+        let shown = self.shown_shapes().into_owned();
+        let k = self.per_semitone();
+        let len = self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        // A shape that goes round shows again an arrangement earlier: crossed there too.
+        let echo = (len * f64::from(v.vp.px_per_beat)) as f32;
+        let mut all: Vec<Shape> = Vec::with_capacity(self.canvas.shapes.len() + 2);
+        let mut changed = false;
+        for (i, (s, sh)) in self.canvas.shapes.iter().zip(&shown).enumerate() {
+            let mut at = Vec::new();
+            if self.cuttable(i) {
+                at = cut::crossings(sh, (from.x, from.y), (to.x, to.y), move |q: Pt| v.to_screen(q));
+                if sh.wrap && echo > 0.0 {
+                    at.extend(cut::crossings(sh, (from.x + echo, from.y), (to.x + echo, to.y), move |q: Pt| v.to_screen(q)));
                 }
             }
+            let marks = if at.is_empty() { Vec::new() } else { self.knife_marks_of(i, sh, fine) };
+            let gone: Vec<(f64, f64)> = at.iter().filter_map(|c| knife::stretch(&marks, c.0 as f64 + c.1)).collect();
+            match knife::without(sh, &gone) {
+                Some(pieces) => {
+                    changed = true;
+                    all.extend(pieces.iter().map(|p| {
+                        // What is left of steps stays as drawn (see the module notes).
+                        let p = Shape { stairs: None, ..crate::model::shape_xf::back(p, s, k) };
+                        match p.bounds() {
+                            Some((t0, t1, ..)) if s.wrap => crate::model::wrap::round(&Shape { wrap: false, ..p }, (t0, t1), len),
+                            _ => p,
+                        }
+                    }));
+                }
+                None => all.push(s.clone()),
+            }
         }
-        let mut all: Vec<Shape> = Vec::with_capacity(n + 2);
-        let mut cuts = 0;
-        for ((s, sh), places) in self.canvas.shapes.iter().zip(&shown).zip(&at) {
-            let pieces = if places.is_empty() { vec![s.clone()] } else { cut::cut(sh, places).iter().map(|p| crate::model::shape_xf::back(p, s, k)).collect() };
-            cuts += pieces.len() - 1;
-            all.extend(pieces);
+        changed.then_some(all)
+    }
+
+    /// Shape `i`'s landmarks for the knife (global places on `shown`, the shape as it shows):
+    /// its note handles, or (`fine`, or a shape without note handles) its curve points.
+    fn knife_marks_of(&self, i: usize, shown: &Shape, fine: bool) -> Vec<knife::Mark> {
+        let n = if shown.is_made() { shown.plain().anchors.len() } else { shown.anchors.len() };
+        match self.note_grips_of(i).filter(|_| !fine) {
+            Some((s, notes)) => {
+                let starts: Vec<knife::Mark> = notes.iter().filter_map(|x| knife::place_at(&s, note_grips::spot(&s, x))).map(|g| (knife::lead_in(&s, g), g)).collect();
+                knife::note_marks(&starts, n)
+            }
+            None => knife::point_marks(n),
         }
-        if cuts == 0 {
-            return;
+    }
+
+    /// The knife's landmarks as the canvas shows them (none: the knife is not the tool): the
+    /// note handles' places of every shape that can be cut and has them, and the shapes that
+    /// are cut at their curve points whatever ctrl says (they have no note handles).
+    pub(super) fn knife_view(&self) -> Option<crate::ui::canvas::KnifeMarks> {
+        if !self.knife_on() {
+            return None;
         }
-        self.view.shape_sel.clear();
-        self.view.point_sel.clear();
-        self.view.anchor_sel = None;
-        self.edit_shapes("cut", all);
+        use std::hash::{Hash as _, Hasher as _};
+        let key = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            crate::ui::canvas::hash_shapes(&self.canvas.shapes, &mut h);
+            (self.studio.total_ticks(), self.head_ticks() * i64::from(!self.shown_auto().is_empty()), self.inst_flags(), self.curve_flags(), self.group_view_flags()).hash(&mut h);
+            for s in &self.canvas.shapes {
+                (s.id, s.wrap, s.is_made(), s.mod_curve, s.block.is_some(), s.tangents.len(), &s.group).hash(&mut h);
+                format!("{:?}", self.xf_now(s)).hash(&mut h);
+            }
+            for (i, x) in self.studio.instruments().iter().enumerate() {
+                (self.inst_scale(i), self.inst_steps(i).beats().to_bits(), super::pattern::follows_shapes(&self.projects.meta.tracks, x.track)).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((k, marks)) = &*self.canvas.knife_marks.borrow()
+            && *k == key
+        {
+            return Some(marks.clone());
+        }
+        let mut marks = crate::ui::canvas::KnifeMarks::default();
+        for i in (0..self.canvas.shapes.len()).filter(|i| self.cuttable(*i)) {
+            marks.shapes.push(i);
+            match self.note_grips_of(i) {
+                Some((s, notes)) => marks.notes.extend(notes.iter().map(|n| note_grips::handle(&s, n).at)),
+                None => marks.points.push(i),
+            }
+        }
+        *self.canvas.knife_marks.borrow_mut() = Some((key, marks.clone()));
+        Some(marks)
     }
 
     /// Whether shape `i` may be cut (its layer neither locked nor hidden; not a block chord).

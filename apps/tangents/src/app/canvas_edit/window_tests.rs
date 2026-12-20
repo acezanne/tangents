@@ -384,7 +384,7 @@ fn the_panel_left_of_a_shape_takes_its_slider_at_the_first_press() {
     look.settle(&[]);
     let p = look.app.tips.spot.get().expect("the panel placed");
     assert!(p.x < 0.0, "left of the canvas");
-    let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
+    let (x0, x1, y) = look.app.panel_slider_in(p, "velocity");
     // A bound slider (see `bind`): the app's lying fader, its track inset from its ends.
     let (x0, x1) = (x0 + crate::ui::fader::PAD, x1 - crate::ui::fader::PAD);
     // From the slider's own value (100), pressed and dragged to its lower third.
@@ -409,9 +409,7 @@ fn a_physics_slider_in_the_panel_takes_the_first_press_and_is_one_undo_step() {
     let _ = look.app.update(Message::Phys(crate::app::physics::PhysMsg::Add));
     look.settle(&[]);
     let p = look.app.tips.spot.get().expect("the panel placed");
-    // Rows: velocity, smooth, simplify, the tangents' chips, gravity, inertia: inertia is 5 down.
-    let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
-    let y = y + 5.0 * (crate::app::tips::ROW_H + 4.0);
+    let (x0, x1, y) = look.app.panel_slider_in(p, "inertia");
     let at = |f: f32| Point::new(x0 + (x1 - x0) * f + off.x, y + off.y);
     let knob = at(0.0);
     to(&mut look, knob);

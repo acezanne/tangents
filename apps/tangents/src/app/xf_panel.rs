@@ -12,18 +12,15 @@
 //!   centre (the chosen one filled); the scales work about it. A click is one undo step.
 
 use crate::ui::theme::Typeset as _;
-use super::bind::SliderLook;
-use super::tips::{COL_GAP, ROW_H, TipMsg};
+use super::tips::{ROW_H, TipMsg};
 use super::{Message, Tangents};
 use crate::model::shape_xf::{Field, Xf};
 use crate::model::shapes::Shape;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element};
 
-/// The section's readouts' width ("+0.25 beats").
-pub(super) const XF_VALUE_W: f32 = 60.0;
 /// The anchor picker's cell.
 const DOT_CELL: f32 = 8.0;
 
@@ -51,13 +48,14 @@ impl Tangents {
         }
     }
 
-    /// The section's rows: its line, then (open) the four sliders and the anchor; and how many
-    /// panel rows they take.
-    pub(super) fn xf_rows(&self) -> (Vec<Element<'_, Message>>, usize) {
+    /// The section's rows (none while folded): its line, the two offsets, the scale's anchor,
+    /// the two scales. Each with its name and height (see `shape_panel`).
+    pub(super) fn xf_rows(&self) -> Vec<super::tips::Row<'_>> {
+        use super::shape_panel::{STACK_H, line_row, stacked};
         let shapes = self.xf_selected();
-        let Some(first) = shapes.first() else { return (Vec::new(), 0) };
+        let Some(first) = shapes.first() else { return Vec::new() };
         if !self.xf_open() {
-            return (Vec::new(), 0);
+            return Vec::new();
         }
         let chevron = icon(Icon::ChevronDown, 10.0, theme::text_faint());
         let head = row![chevron, text("transform").type_size(theme::CAPTION).color(theme::text_dim())].spacing(3).align_y(Alignment::Center);
@@ -66,29 +64,21 @@ impl Tangents {
             .height(ROW_H)
             .align_y(Alignment::Center)
             .into();
-        // Each a bound slider on the selected shapes (see `bind`): its name, the app's lying
-        // fader, its readout; the panel's auto-automate lane under the panel.
+        // Each a bound slider on the selected shapes (see `bind`): its name and readout, under
+        // them the app's lying fader; the panel's auto-automate lane under the panel.
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
         let host = self.shape_panel_host();
-        let line = |f: Field, lead: f32| -> Element<'_, Message> {
-            let look = SliderLook { label_w: super::tips::LABEL_W, lead, value_w: XF_VALUE_W, height: ROW_H, gap: COL_GAP, cut: false };
-            match self.shape_binding(&ids, f) {
-                Some(b) => self.bound_hslider(&b, Some(host.clone()), look),
-                None => iced::widget::Space::new().height(ROW_H).into(),
-            }
+        let line = |f: Field| -> super::tips::Row<'_> {
+            let e = match self.shape_binding(&ids, f) {
+                Some(b) => self.bound_hslider(&b, Some(host.clone()), stacked()),
+                None => iced::widget::Space::new().height(STACK_H).into(),
+            };
+            (f.label(), e, STACK_H)
         };
-        // The scales' sliders start after the anchor picker (between their names and them).
-        let lead = anchor_w() + COL_GAP;
-        let label_w = super::tips::LABEL_W;
-        let mut out = vec![head, line(Field::Dx, 0.0), line(Field::Dy, 0.0)];
-        // The scales: their names, the anchor between them and the sliders, spanning both.
-        let scales = column![line(Field::Sx, lead), line(Field::Sy, lead)].spacing(super::tips::ROW_GAP);
-        let picker = container(self.anchor_picker(first.xf.anchor, shapes.iter().all(|s| s.xf.anchor == first.xf.anchor)))
-            .height(2.0 * ROW_H + super::tips::ROW_GAP)
-            .align_y(Alignment::Center);
-        // The picker sits in the label column: the scales' names, then it, then the sliders.
-        out.push(iced::widget::stack![scales, container(picker).padding(iced::Padding { left: label_w + COL_GAP, ..iced::Padding::ZERO })].into());
-        (out, 5)
+        // The scales' anchor on a line of its own, above them.
+        let picker = self.anchor_picker(first.xf.anchor, shapes.iter().all(|s| s.xf.anchor == first.xf.anchor));
+        let anchor_h = anchor_w() + 4.0;
+        vec![("transform", head, ROW_H), line(Field::Dx), line(Field::Dy), ("anchor", line_row("scale from", picker, anchor_h), anchor_h), line(Field::Sx), line(Field::Sy)]
     }
 
     /// The section folded: "transform" and a chevron, quiet, for the panel's title line (a

@@ -30,6 +30,8 @@ use std::collections::HashMap;
 
 /// A lane's height.
 pub const LANE_H: f32 = 190.0;
+/// The id of a lane's box (what the window's geometry tests measure).
+pub const LANE_ID: &str = "roll.lane";
 /// The strip over a lane: what is played live (over the keys) and what the notes spell (over
 /// the grid).
 pub const STRIP_H: f32 = 20.0;
@@ -606,7 +608,7 @@ impl Tangents {
         let name = self.studio.engine.session().track(t).map_or_else(|| "keys".into(), |x| x.name.to_lowercase());
         let chevron = button(
             row![
-                icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
+                theme::fold_chevron(folded),
                 theme::dot(crate::ui::theme::track_ink(self.roll_color(t)), 6.0),
                 text(name).type_size(theme::TEXT_MD).font(theme::name()).wrapping(text::Wrapping::None)
             ]
@@ -916,7 +918,9 @@ impl Tangents {
         let program = self.lane_program(t, clip);
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, RollInput> = canvas(program).width(w).height(self.roll_body_h(t)).into();
-        self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w)
+        let e = self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w);
+        // (In a box with an id: what the window's geometry tests measure.)
+        container(e).id(iced::advanced::widget::Id::new(LANE_ID)).into()
     }
 
     /// Lane `t`'s canvas as it is drawn now.

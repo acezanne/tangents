@@ -274,6 +274,19 @@ pub struct Canvas<'a> {
     /// The highlighted shapes' note handles (see `model::note_grips`), shown instead of a lone
     /// shape's anchors while ctrl is not held. None: a lone shape shows its anchors.
     pub note_grips: Option<Vec<Handle>>,
+    /// The knife's landmarks, while it is the tool (see [`KnifeMarks`]).
+    pub knife: Option<KnifeMarks>,
+}
+
+/// What the knife cuts between (see `app::knife`), shown while it is the tool: the note
+/// handles' places (`notes`) of the shapes that can be cut (`shapes`, places in the list); with
+/// ctrl held their curve points instead. The shapes in `points` have no note handles: theirs
+/// are their curve points either way.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KnifeMarks {
+    pub notes: Vec<Pt>,
+    pub points: Vec<usize>,
+    pub shapes: Vec<usize>,
 }
 
 /// The temporary grid extension while a stroke is drawn on past the end.
@@ -930,7 +943,7 @@ impl Canvas<'_> {
         ruler(f, &self.time, self.bars, size);
     }
 
-    fn draw_shapes(&self, f: &mut Frame, size: Size, notes: Option<&[Handle]>) {
+    fn draw_shapes(&self, f: &mut Frame, size: Size, notes: Option<&[Handle]>, ctrl: bool) {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
             // A shape that is only a curve for its pattern's x is drawn thinner and fainter.
@@ -999,6 +1012,7 @@ impl Canvas<'_> {
             for h in notes.into_iter().flatten() {
                 self.draw_note_handle(f, h, 0, false);
             }
+            self.draw_knife_marks(f, ctrl);
             // The other shapes with subselected points: theirs too (not under note handles).
             let mut others: Vec<usize> = self.points.iter().map(|p| p.0).filter(|i| notes.is_none() && Some(*i) != lone && self.selected.contains(i)).collect();
             others.sort_unstable();
@@ -1070,12 +1084,45 @@ impl Canvas<'_> {
         box_marks(f, r, hot, f64::from(KNOB_TOP));
     }
 
-    /// The knife's stroke: a thin bright line, short ticks at its ends.
+    /// The knife's stroke: a thin dashed line from where it was put down to the pointer, a
+    /// small dot at each end.
     fn draw_cut(&self, f: &mut Frame) {
         let Some((a, b)) = self.cut else { return };
-        f.stroke(&Path::line(a, b), Stroke::default().with_width(1.0).with_color(ink(85)));
+        let dash = canvas::LineDash { segments: &[5.0, 4.0], offset: 0 };
+        // Over a ground of its own, so it reads on the strokes it crosses.
+        f.stroke(&Path::line(a, b), Stroke::default().with_width(3.0).with_color(fade(theme::background(), 0.5)));
+        f.stroke(&Path::line(a, b), Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(ink(85)) });
         for p in [a, b] {
             f.fill(&Path::circle(p, 2.0), ink(85));
+        }
+    }
+
+    /// The knife's landmarks (see [`KnifeMarks`]): the note handles as quiet rings with their
+    /// dots (marks only, nothing to take hold of), or (`ctrl`) the curve points.
+    fn draw_knife_marks(&self, f: &mut Frame, ctrl: bool) {
+        let Some(k) = &self.knife else { return };
+        let echo = self.view.wrap;
+        for i in if ctrl { &k.shapes } else { &k.points } {
+            let Some(s) = self.shapes.get(*i) else { continue };
+            for a in &s.anchors {
+                // (A shape that goes round shows an arrangement earlier too.)
+                let again = (s.wrap && echo > 0.0).then(|| Pt::new(a.at.t - echo, a.at.d));
+                for at in [Some(a.at), again].into_iter().flatten() {
+                    let p = self.at(at);
+                    let r = 2.4;
+                    let mark = if a.has_handles() { Path::circle(p, r) } else { Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r)) };
+                    f.fill(&mark, theme::background());
+                    f.stroke(&mark, Stroke::default().with_width(1.0).with_color(fade(theme::text(), 0.8)));
+                }
+            }
+        }
+        if ctrl {
+            return;
+        }
+        for at in &k.notes {
+            let p = self.at(*at);
+            crate::ui::ring::draw(f, p, crate::ui::ring::R - 1.0, crate::ui::ring::Ring { hot: false, held: false, dim: false });
+            f.fill(&Path::circle(p, NOTE_DOT), fade(theme::text(), 0.8));
         }
     }
 
@@ -1298,6 +1345,8 @@ impl Canvas<'_> {
         }
         self.draw_lit_notes(f, state);
         if self.tool != CanvasTool::Select {
+            // (The knife's stroke while it is dragged.)
+            self.draw_cut(f);
             return;
         }
         if let Some(r) = self.view.sel_rect(&self.shapes, self.selected) {
@@ -1329,7 +1378,6 @@ impl Canvas<'_> {
             }
         }
         self.draw_marquee(f);
-        self.draw_cut(f);
     }
 
     /// The pitch line under the pointer, its name in the gutter.
@@ -1577,6 +1625,14 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                     state.hover = state.at.map_or(Hover::None, |p| self.hover_at(p, state.size, state.mods.ctrl));
                     return Some(Action::request_redraw());
                 }
+                // And the knife's landmarks, note handles for curve points; a stroke held
+                // hears of it at once (it cuts by what is held when it is let go).
+                if was != state.mods.ctrl && self.knife.is_some() {
+                    return Some(match state.at.filter(|_| state.pressed) {
+                        Some(at) => Action::publish(CanvasInput::Drag { at, mods: state.mods }),
+                        None => Action::request_redraw(),
+                    });
+                }
                 None
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
@@ -1711,6 +1767,10 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             let notes = self.notes_shown(state.mods.ctrl);
             notes.is_some().hash(h);
             notes.into_iter().flatten().for_each(|n| (n.at.t.to_bits(), n.at.d.to_bits(), n.end.to_bits()).hash(h));
+            if let Some(k) = &self.knife {
+                (state.mods.ctrl, &k.points, &k.shapes).hash(h);
+                k.notes.iter().for_each(|p| (p.t.to_bits(), p.d.to_bits()).hash(h));
+            }
             for c in self.colors.iter().chain([&self.curve_color]) {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
@@ -1734,7 +1794,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         let notes = self.caches.notes.draw(renderer, size, notes_key, |f| self.draw_notes(f, size));
         let mut under = Frame::new(renderer, size);
         self.draw_sounding(&mut under, size);
-        let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size, self.notes_shown(state.mods.ctrl)));
+        let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size, self.notes_shown(state.mods.ctrl), state.mods.ctrl));
         let mut over = Frame::new(renderer, size);
         self.draw_over(&mut over, size, state);
         self.draw_strip(&mut over, size, state);

@@ -507,10 +507,10 @@ impl Default for View {
     }
 }
 
-/// The room left of the canvas for its selection's panel: the widest panel (a shape's, its
-/// transform rows open), its gaps, and the tool rail's option strip beside the rail (see
-/// `app::tips::pinned_spot`, which a test holds to it).
-pub const PANEL_ROOM: f32 = crate::ui::theme::RAIL_W + 262.0;
+/// The room left of the canvas for its selection's panel: the panel (narrow, its sliders'
+/// width: `app::shape_panel::PANEL_W`), its gaps, and the tool rail's option strip beside the
+/// rail (see `app::tips::pinned_spot`, which a test holds to it).
+pub const PANEL_ROOM: f32 = crate::ui::theme::RAIL_W + 160.0;
 /// The least the editors keep of their room when the panel's room is taken from it.
 pub const LEAST_EDITORS: f32 = 300.0;
 

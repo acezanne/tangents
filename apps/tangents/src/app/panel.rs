@@ -1588,7 +1588,7 @@ impl Tangents {
         // The level: shown before the fader only; its room kept (the row keeps its shape).
         let level: Element<'_, Message> = match self.binding(self.mix_axes(target, "send.level", ch), "level", Some("the sends' feed before the fader: it scales both sends")) {
             Some(b) if pre => {
-                let look = crate::app::bind::SliderLook { label_w: 30.0, lead: 0.0, value_w: 52.0, height: 22.0, gap: 6.0, cut: false };
+                let look = crate::app::bind::SliderLook { label_w: 30.0, lead: 0.0, value_w: 52.0, height: 22.0, gap: 6.0, cut: false, stacked: false };
                 self.bound_hslider(&b, None, look)
             }
             _ => space().into(),

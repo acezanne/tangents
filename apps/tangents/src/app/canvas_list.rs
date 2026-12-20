@@ -6,10 +6,13 @@
 //! Neither the click nor the fit is an undo step.
 //!
 //! The list is text on the canvas, no panel behind it: only the row under the pointer gets a
-//! faint backing (and the active one its name's pill). Each row starts with a minimal grid of
-//! fixed columns, always shown, so they line up down the list: the colour dot (a click as on the
-//! name), mute and solo (rings in the mixer's mute and solo colours, a filled dot while on: the
-//! mixer's own, an undo step each), the eye (hide: its shapes and note marks are not drawn nor
+//! faint backing (and the active one its name's pill). Each row is a minimal grid of fixed
+//! columns, always shown, so they line up down the list. In the canvas' left margin, mute and
+//! solo (rings in the mixer's mute and solo colours, a filled dot while on: the mixer's own, an
+//! undo step each): mute on the track headers' fold chevrons' axis (`theme::CHEVRON_X` from the
+//! canvas' left), solo beside it, the rest of the margin's keyboard (`ui::play_strip`) left
+//! free to play ([`MARGIN_END`]). Then, on the canvas, where the grid begins: the colour dot (a
+//! click as on the name), the eye (hide: its shapes and note marks are not drawn nor
 //! picked, it still sounds; hidden, the eye struck through in the accent) and the lock (its
 //! shapes cannot be selected, moved, cut or erased, drawn receded; locked, the shackle closed
 //! and the padlock in the accent), both view settings kept per instrument in the tangents
@@ -67,6 +70,15 @@ const GLYPH: f32 = 15.0;
 /// A mute or solo column's ring: its colour's, faint, while off; a filled dot, lit, while on.
 const RING: f32 = 9.0;
 
+/// A margin column (mute, solo): narrower than the others, so the margin's keyboard keeps room.
+pub const MARGIN_TOGGLE: f32 = 16.0;
+/// Where the margin columns begin, from the canvas' left: mute centred on the chevrons' axis.
+pub const MARGIN_X: f32 = theme::CHEVRON_X - MARGIN_TOGGLE / 2.0;
+/// Where they end: right of it the margin's keyboard is free.
+pub const MARGIN_END: f32 = MARGIN_X + 2.0 * MARGIN_TOGGLE;
+/// Where the columns on the canvas begin (just inside the grid).
+const INSIDE_X: f32 = GUTTER + 4.0;
+
 /// One of a row's toggles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
@@ -79,23 +91,42 @@ pub enum Flag {
 /// The id of a grid column's cell (what the window's geometry test measures).
 pub const CELL_ID: &str = "canvas-list.cell";
 
-/// A row's grid (see the module notes): `lead` (the dot's column), mute, solo, eye and lock
-/// (`toggles`: each (flag, on, tip); None leaves its column empty), then `pick` (the name).
-fn grid<'a>(i: usize, lead: Element<'a, Message>, toggles: [Option<(Flag, bool, &'static str)>; 4], pick: Element<'a, Message>) -> iced::widget::Row<'a, Message> {
-    let column = |e: Element<'a, Message>| container(e).width(TOGGLE).id(iced::advanced::widget::Id::new(CELL_ID));
-    let mut r = row![column(lead)].spacing(0).align_y(Alignment::Center);
-    for t in toggles {
-        r = r.push(column(match t {
-            Some((f, on, tip)) => cell(glyph(f, on), Message::CanvasFlag(i, f), tip),
-            None => iced::widget::space().width(TOGGLE).height(TOGGLE).into(),
-        }));
-    }
-    r.push(iced::widget::space().width(2)).push(pick)
+/// A row's grid (see the module notes): mute and solo in the margin, then on the canvas `lead`
+/// (the dot's column), eye and lock, then `pick` (the name). `toggles`: mute, solo, eye, lock,
+/// each (flag, on, tip); None leaves its column empty. The part on the canvas is `indent`ed
+/// and, under the pointer (`hover`), on a faint backing, so its toggles read over the shapes
+/// (the active one has its own, the name's pill).
+fn grid<'a>(
+    i: usize,
+    lead: Element<'a, Message>,
+    toggles: [Option<(Flag, bool, &'static str)>; 4],
+    pick: Element<'a, Message>,
+    hover: bool,
+    indent: f32,
+) -> Element<'a, Message> {
+    let column = |e: Element<'a, Message>, w: f32| container(e).width(w).id(iced::advanced::widget::Id::new(CELL_ID));
+    let toggle = |t: Option<(Flag, bool, &'static str)>, w: f32| {
+        column(
+            match t {
+                Some((f, on, tip)) => cell(glyph(f, on), Message::CanvasFlag(i, f), tip, w),
+                None => iced::widget::space().width(w).height(TOGGLE).into(),
+            },
+            w,
+        )
+    };
+    let [mute, solo, hide, lock] = toggles;
+    let inside = row![column(lead, TOGGLE), toggle(hide, TOGGLE), toggle(lock, TOGGLE), iced::widget::space().width(2), pick].spacing(0).align_y(Alignment::Center);
+    let inside = container(inside).padding(Padding { left: indent, ..Padding::ZERO }).style(move |_: &iced::Theme| container::Style {
+        background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
+        border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    });
+    row![toggle(mute, MARGIN_TOGGLE), toggle(solo, MARGIN_TOGGLE), iced::widget::space().width(INSIDE_X - MARGIN_END), inside].spacing(0).align_y(Alignment::Center).into()
 }
 
-/// A grid cell: `g` in the middle of a [`TOGGLE`] square button (the hit), its tip over it.
-fn cell<'a>(g: Element<'a, Message>, m: Message, tip: &'static str) -> Element<'a, Message> {
-    let b = button(container(g).center(Length::Fill)).width(TOGGLE).height(TOGGLE).padding(0).style(theme::icon_button(false)).on_press(m);
+/// A grid cell: `g` in the middle of a `w` by [`TOGGLE`] button (the hit), its tip over it.
+fn cell<'a>(g: Element<'a, Message>, m: Message, tip: &'static str, w: f32) -> Element<'a, Message> {
+    let b = button(container(g).center(Length::Fill)).width(w).height(TOGGLE).padding(0).style(theme::icon_button(false)).on_press(m);
     let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4).into()
 }
@@ -233,28 +264,21 @@ impl Tangents {
             let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
             let (muted, soloed) = (self.studio.muted(inst.track), self.studio.soloed(inst.track));
-            let lead = cell(dot.into(), Message::CanvasInst(i), "its shapes selected, the canvas fitted to them");
+            let lead = cell(dot.into(), Message::CanvasInst(i), "its shapes selected, the canvas fitted to them", TOGGLE);
             let toggles = [
                 Some((Flag::Mute, muted, "mute")),
                 Some((Flag::Solo, soloed, "solo")),
                 Some((Flag::Hide, hidden, if hidden { "show shapes" } else { "hide shapes" })),
                 Some((Flag::Lock, locked, if locked { "unlock shapes" } else { "lock shapes" })),
             ];
-            let r = grid(i, lead, toggles, pick.into());
-            // Text on the canvas; only the row under the pointer gets a faint backing, so its
-            // toggles read over the shapes (the active one has its own, the name's pill).
-            let r = container(r).style(move |_: &iced::Theme| container::Style {
-                background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
-                border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
-                ..container::Style::default()
-            });
+            let r = grid(i, lead, toggles, pick.into(), hover, 0.0);
             let r = mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i));
             col = col.push(r);
         }
         if insts.len() > MOST {
             col = col.push(
                 container(text(format!("+{} more", insts.len() - MOST)).type_size(theme::TEXT_SM).color(theme::text_faint()))
-                    .padding(Padding { left: 18.0, ..Padding::ZERO }),
+                    .padding(Padding { left: INSIDE_X - MARGIN_X + 18.0, ..Padding::ZERO }),
             );
         }
         for r in self.group_rows() {
@@ -263,7 +287,8 @@ impl Tangents {
         if let Some(r) = self.curves_row() {
             col = col.push(r);
         }
-        let pad = Padding { left: GUTTER + 4.0, bottom: 6.0, ..Padding::ZERO };
+        // From the margin's columns on (see the module notes).
+        let pad = Padding { left: MARGIN_X, bottom: 6.0, ..Padding::ZERO };
         Some(container(col).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
     }
 
@@ -284,19 +309,14 @@ impl Tangents {
         let line = row![name, count].spacing(6).align_y(Alignment::Center);
         let pick = button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
         // Their wave in the dot's column; they play nothing: no mute nor solo.
-        let lead = cell(glyph, Message::CanvasInst(CURVES), "the curves selected, the canvas fitted to them");
+        let lead = cell(glyph, Message::CanvasInst(CURVES), "the curves selected, the canvas fitted to them", TOGGLE);
         let toggles = [
             None,
             None,
             Some((Flag::Hide, hidden, if hidden { "show curves" } else { "hide curves" })),
             Some((Flag::Lock, locked, if locked { "unlock curves" } else { "lock curves" })),
         ];
-        let r = grid(CURVES, lead, toggles, pick.into());
-        let r = container(r).style(move |_: &iced::Theme| container::Style {
-            background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
-            border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
-            ..container::Style::default()
-        });
+        let r = grid(CURVES, lead, toggles, pick.into(), hover, 0.0);
         Some(mouse_area(r).on_enter(Message::CanvasListHover(Some(CURVES))).on_exit(Message::CanvasListLeave(CURVES)).into())
     }
 
@@ -319,7 +339,8 @@ impl Tangents {
             ]
             .spacing(5)
             .align_y(Alignment::Center);
-            out.push(button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::GroupsOpen(!open)).into());
+            let fold = button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::GroupsOpen(!open));
+            out.push(container(fold).padding(Padding { left: INSIDE_X - MARGIN_X, ..Padding::ZERO }).into());
             if !open {
                 return out;
             }
@@ -362,16 +383,11 @@ impl Tangents {
                 Some((Flag::Hide, hidden, if hidden { "show group" } else { "hide group" })),
                 Some((Flag::Lock, locked, if locked { "unlock group" } else { "lock group" })),
             ];
-            let r = grid(i, lead, toggles, pick.into());
-            let r = container(r).padding(Padding { left: if folded { 10.0 } else { 0.0 }, ..Padding::ZERO }).style(move |_: &iced::Theme| container::Style {
-                background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
-                border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
-                ..container::Style::default()
-            });
+            let r = grid(i, lead, toggles, pick.into(), hover, if folded { 10.0 } else { 0.0 });
             out.push(mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i)).into());
         }
         if more > 0 {
-            out.push(container(text(format!("+{more} more")).type_size(theme::TEXT_SM).color(theme::text_faint())).padding(Padding { left: 28.0, ..Padding::ZERO }).into());
+            out.push(container(text(format!("+{more} more")).type_size(theme::TEXT_SM).color(theme::text_faint())).padding(Padding { left: INSIDE_X - MARGIN_X + 28.0, ..Padding::ZERO }).into());
         }
         out
     }
@@ -609,7 +625,95 @@ mod tests {
             for row in &rows {
                 assert_eq!(row.len(), 5, "{size}: five columns in every row");
                 for (k, (a, b)) in row.iter().zip(&rows[0]).enumerate() {
-                    assert!((a.x - b.x).abs() <= 0.5 && (a.width - TOGGLE).abs() <= 0.5, "{size}: column {k} at {} in one row, {} in the first", a.x, b.x);
+                    // Mute and solo in the margin (narrower), then the dot, the eye, the lock.
+                    let w = if k < 2 { MARGIN_TOGGLE } else { TOGGLE };
+                    assert!((a.x - b.x).abs() <= 0.5 && (a.width - w).abs() <= 0.5, "{size}: column {k} at {} in one row, {} in the first", a.x, b.x);
+                }
+            }
+        }
+    }
+
+    /// Mute and solo stand in the canvas' margin on the track headers' fold chevrons' axis, as
+    /// a piano roll track's buttons do; the margin's keyboard right of them still plays; the
+    /// dot, the eye, the lock and the name are on the canvas.
+    #[test]
+    fn mute_and_solo_and_a_rolls_buttons_stand_on_the_chevrons_axis_clear_of_the_margins_keyboard() {
+        use crate::ui::canvas::CanvasInput;
+        use crate::ui::play_strip::StripInput;
+        use iced::advanced::widget::{Id, Operation};
+        #[derive(Default)]
+        struct Boxes(Vec<iced::Rectangle>, Vec<iced::Rectangle>, Vec<iced::Rectangle>);
+        impl Operation for Boxes {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                if id == Some(&Id::new(CELL_ID)) {
+                    self.0.push(bounds);
+                } else if id == Some(&Id::new(theme::CHEVRON_ID)) {
+                    self.1.push(bounds);
+                } else if id == Some(&Id::new(crate::app::roll_tracks::LANE_ID)) {
+                    self.2.push(bounds);
+                }
+            }
+        }
+        for size in ["1440x900", "960x640"] {
+            for inspector in [true, false] {
+                let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+                    eprintln!("no GPU: skipped");
+                    return;
+                };
+                let what = format!("{size}, inspector {inspector}");
+                look.step(&format!("size={size}")).unwrap();
+                let _ = look.app.update(Message::SetEditor(crate::state::Editor::Canvas));
+                if look.app.view.synth_open != inspector {
+                    let _ = look.app.update(Message::ToggleSynthPane);
+                }
+                // Three canvas instruments, and a piano roll track under the canvas.
+                let _ = look.app.update(Message::AddInstrument);
+                let _ = look.app.update(Message::AddInstrument);
+                let _ = look.app.update(Message::AddRollTrack);
+                let _ = look.app.update(Message::SetEditor(crate::state::Editor::Canvas));
+                look.app.view.list_hover = None;
+                look.settle(&[]);
+                let mut b = Boxes::default();
+                look.operate(&mut b);
+                let Boxes(cells, chevrons, lanes) = b;
+                assert!(cells.len() >= 15 && !chevrons.is_empty() && !lanes.is_empty(), "{what}: {} cells, {} chevrons, {} lanes", cells.len(), chevrons.len(), lanes.len());
+                // Every header's chevron on one axis.
+                let axis = chevrons[0].center_x();
+                assert!(chevrons.iter().all(|c| (c.center_x() - axis).abs() <= 0.01), "{what}: {chevrons:?}");
+                // The roll's buttons on it: the lane's column is drawn at `CONTROLS_X` in it.
+                for lane in &lanes {
+                    let (slots, _) = crate::ui::piano_roll::control_layout(lane.height);
+                    for (_, r) in slots {
+                        assert!((lane.x + r.center_x() - axis).abs() <= 0.01, "{what}: a button centred at {}, the chevrons at {axis}", lane.x + r.center_x());
+                    }
+                }
+                // The canvas' own left edge: the headers begin there too.
+                let (ox, oy) = look.app.canvas_origin();
+                assert!((ox + theme::CHEVRON_X - axis).abs() <= 0.01, "{what}: the canvas from {ox}, the chevrons at {axis}");
+                let (strip, gutter) = (crate::ui::play_strip::W, GUTTER);
+                for row in cells.chunks(5) {
+                    let [mute, solo, dot, _, lock] = row else { panic!("{what}: five columns a row") };
+                    assert!((mute.center_x() - axis).abs() <= 0.01, "{what}: mute centred at {}, the chevrons at {axis}", mute.center_x());
+                    assert!((solo.x - (mute.x + mute.width)).abs() <= 0.01, "{what}: solo beside it");
+                    // In the margin, and the keyboard right of them free: at least a third of it.
+                    let end = solo.x + solo.width - ox;
+                    assert!((end - MARGIN_END).abs() <= 0.01 && end <= gutter - strip / 3.0, "{what}: the margin's columns end at {end}");
+                    // The rest on the canvas, right of the margin.
+                    assert!(dot.x - ox >= gutter && lock.x > dot.x, "{what}: the dot from {}", dot.x - ox);
+                    // A press on the keyboard beside the row plays it; one on mute is mute's.
+                    let y = mute.center_y();
+                    if y - oy > crate::model::notes::RULER_H {
+                        let free = iced::Point::new(ox + (MARGIN_END + gutter) / 2.0, y);
+                        let got = look.press_messages(free);
+                        assert!(got.iter().any(|m| matches!(m, Message::Canvas(CanvasInput::Strip(StripInput::Press { .. })))), "{what}: the keyboard at {free:?}: {got:?}");
+                        look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+                        let got = look.press_messages(mute.center());
+                        assert!(!got.iter().any(|m| matches!(m, Message::Canvas(_))), "{what}: mute's press is not the canvas': {got:?}");
+                        look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+                    }
                 }
             }
         }

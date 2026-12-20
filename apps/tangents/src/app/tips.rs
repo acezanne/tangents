@@ -50,6 +50,9 @@ pub(super) const COL_GAP: f32 = 8.0;
 /// The most characters of the panel's title (a caption's are about 4 to 5 px wide).
 const TITLE_CHARS: usize = 44;
 
+/// A row of the canvas selection's panel: its name, the row, its height (see `shape_panel`).
+pub(super) type Row<'a> = (&'static str, Element<'a, Message>, f32);
+
 /// What is under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
@@ -308,7 +311,7 @@ impl Tangents {
                 if owner == Owner::Canvas {
                     return none();
                 }
-                let Some((at, (w, h), p)) = self.tip_panel(owner, size.height, false) else { return none() };
+                let Some((at, (w, h), p)) = self.tip_panel(owner) else { return none() };
                 return placed(p, spot(at, size, w, h));
             }
             let Some((_, item, _)) = self.tips.hover else { return none() };
@@ -356,13 +359,12 @@ impl Tangents {
         }
     }
 
-    /// The panel for editor `owner`'s selection, and where it goes (the selection's box).
-    /// The panel for `owner`'s selection: where the selection is, the panel's size, the panel.
-    /// A lone shape's open physics tangent goes in a second column when one would be taller
-    /// than `room` (the editor's height), unless `one_col` (everything in one column, for the
-    /// canvas' margin).
-    pub(super) fn tip_panel(&self, owner: Owner, room: f32, one_col: bool) -> Option<(Rectangle, (f32, f32), Element<'_, Message>)> {
-        let room = if one_col { f32::INFINITY } else { room };
+    /// The panel for a roll's or a drum grid's selection: where the selection is, the panel's
+    /// size, the panel. (The canvas' is its own, pinned left of the canvas: see `shape_panel`.)
+    pub(super) fn tip_panel(&self, owner: Owner) -> Option<(Rectangle, (f32, f32), Element<'_, Message>)> {
+        if owner == Owner::Canvas {
+            return None;
+        }
         let items: Vec<Item> = match owner {
             Owner::Canvas => self.view.shape_sel.iter().map(|i| Item::Shape(*i)).collect(),
             Owner::Drums(_) => self.view.drum_sel.iter().map(|h| Item::Hit(h.0, h.1)).collect(),
@@ -383,145 +385,39 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::thin_slider);
         let mut lines = 1usize;
-        let mut extra = 0.0;
-        let mut pw = PANEL_W;
         let title = text(panel_title(&title)).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
         let title = container(title).width(Length::Fill).height(TITLE_H).align_y(Alignment::Center).clip(true);
-        // A lone shape with no physics tangents: their quiet "+" in the title line.
-        let plus = match (owner, self.view.shape_sel.as_slice()) {
-            (Owner::Canvas, [i]) => self.physics_title_plus(*i),
-            _ => None,
-        };
-        // The transform section folded: its quiet "transform" in the title line (see `xf_panel`).
-        let chip = if owner == Owner::Canvas { self.xf_title_chip() } else { None };
-        // Steps on or off (see `stairs`), quiet in the title line too.
-        let steps = if owner == Owner::Canvas { self.steps_chip() } else { None };
-        let title: Element<'_, Message> = match (chip, plus, steps) {
-            (None, None, None) => title.into(),
-            (chip, plus, steps) => {
-                let mut r = row![title].spacing(6).height(TITLE_H).align_y(Alignment::Center);
-                for e in [steps, chip, plus].into_iter().flatten() {
-                    r = r.push(e);
-                }
-                r.into()
-            }
-        };
-        // A canvas shape's velocity is a bound slider (see `bind`), the others' the panel's own.
-        let ids: Vec<u64> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).map(|s| s.id).collect();
-        let vel = match owner {
-            Owner::Canvas => self.shape_row(&ids, Field::Velocity).unwrap_or_else(|| panel_row("velocity", vel.into(), Some(velocity_words(&vels)))),
-            _ => panel_row("velocity", vel.into(), Some(velocity_words(&vels))),
-        };
+        let vel = panel_row("velocity", vel.into(), Some(velocity_words(&vels)));
         let mut body = column![title, vel].spacing(ROW_GAP);
-        match owner {
-            Owner::Drums(t) => {
-                let t = TrackId(t);
-                let rows: Vec<usize> = self.view.drum_sel.iter().map(|h| h.0).collect();
-                if let (Some(kit), Some(&r)) = (self.custom_kit_of(t), rows.first())
-                    && rows.iter().all(|x| *x == r)
-                    && kit.variations(r) > 1
-                {
-                    let full = self.studio.drum_hits_full(t);
-                    let now: Vec<u8> = full.iter().filter(|h| self.view.drum_sel.contains(&(h.0, h.1))).map(|h| h.4).collect();
-                    let picks = kit.variation_names(r).into_iter().enumerate().map(|(v, name)| {
-                        let v = u8::try_from(v).unwrap_or(0);
-                        let on = !now.is_empty() && now.iter().all(|x| *x == v);
-                        (name, on, Some(Message::Tip(TipMsg::Variation(v))))
-                    });
-                    lines += 1;
-                    body = body.push(panel_row("variation", crate::ui::controls::group(picks.collect()), None));
-                }
+        if let Owner::Drums(t) = owner {
+            let t = TrackId(t);
+            let rows: Vec<usize> = self.view.drum_sel.iter().map(|h| h.0).collect();
+            if let (Some(kit), Some(&r)) = (self.custom_kit_of(t), rows.first())
+                && rows.iter().all(|x| *x == r)
+                && kit.variations(r) > 1
+            {
+                let full = self.studio.drum_hits_full(t);
+                let now: Vec<u8> = full.iter().filter(|h| self.view.drum_sel.contains(&(h.0, h.1))).map(|h| h.4).collect();
+                let picks = kit.variation_names(r).into_iter().enumerate().map(|(v, name)| {
+                    let v = u8::try_from(v).unwrap_or(0);
+                    let on = !now.is_empty() && now.iter().all(|x| *x == v);
+                    (name, on, Some(Message::Tip(TipMsg::Variation(v))))
+                });
+                lines += 1;
+                body = body.push(panel_row("variation", crate::ui::controls::group(picks.collect()), None));
             }
-            Owner::Canvas => {
-                let shapes: Vec<&Shape> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).collect();
-                // Auto-automate's lane for the panel's sliders opens at its foot (see `bind`):
-                // always there, no height while closed.
-                let host = self.shape_panel_host();
-                let slot_h = self.auto_slot_h(&host);
-                // Offset and scale (see `xf_panel`): a folded line, or four rows open.
-                let (xf, n) = self.xf_rows();
-                if self.xf_open() {
-                    pw = PANEL_W + super::xf_panel::XF_VALUE_W - VALUE_W;
-                }
-                let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
-                for r in [Field::Smooth, Field::Simplify].into_iter().filter_map(|f| self.shape_row(&ids, f)) {
-                    lines += 1;
-                    body = body.push(r);
-                }
-                let blocks = self.block_rows(&shapes);
-                if !blocks.is_empty() {
-                    lines += blocks.len();
-                    for r in blocks {
-                        body = body.push(r);
-                    }
-                } else if shapes.iter().all(|s| s.is_made()) {
-                    // One line, as tall as a row (a wave's or a distorted shape's points).
-                    lines += 1;
-                    let note = text("points are made: nothing to smooth").type_size(theme::CAPTION).color(theme::text_faint());
-                    body = body.push(container(note).height(ROW_H).align_y(Alignment::Center));
-                }
-                for r in self.ink_rows(&shapes) {
-                    lines += 1;
-                    body = body.push(r);
-                }
-                // The transform section, open, last: beside, in a column of its own, where the
-                // editor is too short for one.
-                let phys = match self.view.shape_sel.as_slice() {
-                    [i] => self.physics_rows(*i),
-                    _ => Vec::new(),
-                };
-                if n > 0 && panel_height(lines + n + phys.len()) + slot_h > room {
-                    let xf_w = PANEL_W + super::xf_panel::XF_VALUE_W - VALUE_W;
-                    for r in phys {
-                        lines += 1;
-                        body = body.push(r);
-                    }
-                    body = body.push(self.auto_slot(&host));
-                    let side = container(iced::widget::Column::with_children(xf).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(xf_w - 2.0 * PANEL_PAD);
-                    let both = row![body.width(PANEL_W - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
-                    let w = PANEL_W + xf_w;
-                    let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
-                    return Some((at, (w, (panel_height(lines) + slot_h).max(panel_height(n))), el));
-                }
-                // A lone shape's physics tangents (see `physics`): below, or beside where the
-                // editor is too short for one column.
-                if !phys.is_empty() {
-                    let rows = phys;
-                    if rows.len() > 1 && panel_height(lines + rows.len()) + slot_h > room {
-                        let n = rows.len();
-                        body = body.push(self.auto_slot(&host));
-                        let side = container(iced::widget::Column::with_children(rows).spacing(ROW_GAP)).padding(Padding { top: TITLE_H + ROW_GAP, ..Padding::ZERO }).width(PANEL_W - 2.0 * PANEL_PAD);
-                        let both = row![body.width(pw - 2.0 * PANEL_PAD), side].spacing(2.0 * PANEL_PAD);
-                        let w = pw + PANEL_W;
-                        let el = container(both).padding(PANEL_PAD).width(w).style(theme::popover).into();
-                        return Some((at, (w, (panel_height(lines) + slot_h).max(panel_height(n))), el));
-                    }
-                    for r in rows {
-                        lines += 1;
-                        body = body.push(r);
-                    }
-                }
-                lines += n;
-                for r in xf {
-                    body = body.push(r);
-                }
-                body = body.push(self.auto_slot(&host));
-                extra = slot_h;
-            }
-            _ => {}
         }
-        Some((at, (pw, panel_height(lines) + extra), container(body).padding(PANEL_PAD).width(pw).style(theme::popover).into()))
+        Some((at, (PANEL_W, panel_height(lines)), container(body).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into()))
     }
 
-    /// The canvas selection's panel in one column and where it is pinned (canvas coordinates;
+    /// The canvas selection's panel (see `shape_panel`) and where it is pinned (canvas coordinates;
     /// see [`pinned_spot`]): left of the canvas, always, in the room the layout keeps for it
     /// (`View::reserve`).
     fn margin_panel(&self) -> Option<(Point, Element<'_, Message>)> {
         if self.panel_owner() != Some(Owner::Canvas) || self.sess.arr.is_some() || self.sess.page.is_some() {
             return None;
         }
-        let size = self.view.roll_size;
-        let (_, (w, h), panel) = self.tip_panel(Owner::Canvas, size.height, true)?;
+        let ((w, h), panel, _) = self.shape_panel()?;
         let p = pinned_spot(w, h, &self.tools_in_canvas());
         self.tips.spot.set(Some(p));
         // Taller than the window has room under it: it scrolls.
@@ -597,8 +493,9 @@ impl Tangents {
     }
 
     /// The panel's rows for the brush strokes among `shapes`: their expression and tip (the
-    /// first one's); none without brush strokes.
-    fn ink_rows(&self, shapes: &[&Shape]) -> Vec<Element<'_, Message>> {
+    /// first one's); none without brush strokes. Each with its name and height.
+    pub(super) fn ink_rows(&self, shapes: &[&Shape]) -> Vec<Row<'_>> {
+        use super::shape_panel::{HEAD_H, STACK_H, stack_row};
         let Some(ink) = shapes.iter().find_map(|s| s.ink.as_deref()) else { return Vec::new() };
         let v = ink.amount;
         let s = slider(0.0..=1.0, v, |v| Message::Tip(TipMsg::Expression(v)))
@@ -607,27 +504,28 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::thin_slider);
         let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, false, |n| Message::Tip(TipMsg::Nib(n)));
-        vec![panel_row("expression", s.into(), Some(percent(v))), panel_row("tip", tip, None)]
+        let tip_h = HEAD_H + ROW_H;
+        vec![("expression", stack_row("expression", s.into(), Some(percent(v)), STACK_H), STACK_H), ("tip", stack_row("tip", tip, None, tip_h), tip_h)]
     }
 
     /// The panel's rows for the block chords among `shapes` (see `model::block`): their steps
     /// and roll (the first one's), and the chord the first plays: a chord block to drag to the
     /// scratchpad (a click sounds it), its notes' names, faint, when the chord field has no
     /// name for them. None without blocks.
-    fn block_rows(&self, shapes: &[&Shape]) -> Vec<Element<'_, Message>> {
+    pub(super) fn block_rows(&self, shapes: &[&Shape]) -> Vec<Row<'_>> {
+        use super::shape_panel::{STACK_H, line_row};
         let Some(first) = shapes.iter().find(|s| s.block.is_some()) else { return Vec::new() };
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
-        let mut out: Vec<Element<'_, Message>> = [Field::Steps, Field::Roll].into_iter().filter_map(|f| self.shape_row(&ids, f)).collect();
-        out.push(panel_row("chord", self.block_chord_chip(first), None));
+        let mut out: Vec<Row<'_>> = [Field::Steps, Field::Roll].into_iter().filter_map(|f| Some((f.label(), self.shape_row(&ids, f)?, STACK_H))).collect();
+        out.push(("chord", line_row("chord", self.block_chord_chip(first), ROW_H), ROW_H));
         out
     }
 
-    /// The panel's bound slider for field `f` of the selected shapes `ids` (see `bind`): None
-    /// when none has it.
-    fn shape_row(&self, ids: &[u64], f: Field) -> Option<Element<'_, Message>> {
+    /// The panel's bound slider for field `f` of the selected shapes `ids` (see `bind`), its
+    /// name above it: None when none has it.
+    pub(super) fn shape_row(&self, ids: &[u64], f: Field) -> Option<Element<'_, Message>> {
         let b = self.shape_binding(ids, f)?;
-        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP, cut: false };
-        Some(self.bound_hslider(&b, Some(self.shape_panel_host()), look))
+        Some(self.bound_hslider(&b, Some(self.shape_panel_host()), super::shape_panel::stacked()))
     }
 
     /// The canvas panel as the host of its bound sliders (auto-automate's lane opens in it).
@@ -640,7 +538,7 @@ impl Tangents {
     /// the lane; a click sounds it); its notes' names, faint, when it has no name.
     fn block_chord_chip(&self, s: &Shape) -> Element<'_, Message> {
         let i = self.canvas.shapes.iter().position(|x| std::ptr::eq(x, s)).unwrap_or(usize::MAX);
-        let chip_w = PANEL_W - 2.0 * PANEL_PAD - LABEL_W - COL_GAP;
+        let chip_w = super::shape_panel::SLIDER_W - 40.0;
         let (Some(a), Some(scale)) = (self.block_chord(s), self.chord_scale()) else {
             let names: Vec<String> = s
                 .block
@@ -799,15 +697,6 @@ fn placed(e: Element<'_, Message>, p: Point) -> Element<'_, Message> {
     container(e).padding(Padding { top: p.y, left: p.x, right: 0.0, bottom: 0.0 }).into()
 }
 
-/// The canvas panel's velocity slider placed at `p` (its top left): its left and right ends
-/// and its middle's height, for tests that drag it through the window.
-#[cfg(test)]
-pub(super) fn velocity_slider_in(p: Point) -> (f32, f32, f32) {
-    let x0 = p.x + PANEL_PAD + LABEL_W + COL_GAP;
-    let x1 = p.x + PANEL_W - PANEL_PAD - VALUE_W - COL_GAP;
-    (x0, x1, p.y + PANEL_PAD + TITLE_H + ROW_GAP + ROW_H / 2.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,15 +738,14 @@ mod tests {
     #[test]
     fn a_shapes_panel_is_pinned_left_of_the_canvas_whatever_is_selected() {
         let r = |x, y, w, h| Rectangle::new(Point::new(x, y), Size::new(w, h));
-        let (w, h) = (PANEL_W, panel_height(8));
+        let (w, h) = (crate::app::shape_panel::PANEL_W, 300.0);
         let p = pinned_spot(w, h, &[]);
         assert_eq!((p.x + w, p.y), (-GAP, 0.0), "its right edge a gap short of the canvas, level with its top");
         // The rail and its option strip, where the layout's room has them: clear of it.
         let rail = r(-crate::state::PANEL_ROOM - theme::GAP - theme::RAIL_W, -60.0, theme::RAIL_W, 420.0);
         let strip = r(rail.x + theme::RAIL_W + 6.0, 40.0, theme::RAIL_W, 320.0);
-        let wide = PANEL_W + super::super::xf_panel::XF_VALUE_W - VALUE_W;
-        assert_eq!(pinned_spot(wide, h, &[rail, strip]), Point::new(-GAP - wide, 0.0), "the room kept is enough for the widest");
-        assert!(strip.x + strip.width + TOOLS_CLEAR <= -GAP - wide);
+        assert_eq!(pinned_spot(w, h, &[rail, strip]), Point::new(-GAP - w, 0.0), "the room kept is enough");
+        assert!(strip.x + strip.width + TOOLS_CLEAR <= -GAP - w);
         // A strip laid over the canvas' top edge: under it.
         let over = r(-300.0, -2.0, 400.0, 44.0);
         assert_eq!(pinned_spot(w, h, &[over]).y, 42.0 + TOOLS_CLEAR);
@@ -865,6 +753,7 @@ mod tests {
 
     #[test]
     fn the_canvas_keeps_room_on_its_left_for_the_panel_selected_or_not_and_the_panel_stays_put() {
+        const PW: f32 = crate::app::shape_panel::PANEL_W;
         let mut a = app();
         let _ = a.update(Message::SetEditor(Editor::Canvas));
         for (ww, wh, open) in [(1440.0, 900.0, false), (1440.0, 900.0, true), (960.0, 640.0, false), (960.0, 640.0, true)] {
@@ -891,13 +780,15 @@ mod tests {
                     a.view.shape_sel = sel;
                     assert_eq!(a.view.block(a.studio.total_ticks()), before, "{what}: nothing moves when a shape is selected");
                     let (p, _) = a.margin_panel().expect("the panel, pinned");
+                    let ((w, _), _, _) = a.shape_panel().unwrap();
+                    assert_eq!(w, PW, "{what}: one width whatever is selected or open");
                     spots.push(p);
                 }
-                assert!(spots.iter().all(|p| p.y == spots[0].y && p.x <= -GAP - PANEL_W), "{what}: one place for every selection: {spots:?}");
+                assert!(spots.iter().all(|p| p.y == spots[0].y && p.x == -GAP - PW), "{what}: one place for every selection: {spots:?}");
                 // Where the room is whole, clear of the rail and its option strip.
                 if room >= crate::state::PANEL_ROOM {
                     let (ox, _) = a.canvas_origin();
-                    let left = ox - GAP - (PANEL_W + super::super::xf_panel::XF_VALUE_W - VALUE_W);
+                    let left = ox - GAP - PW;
                     let strip = a.submenu_at().0 + theme::RAIL_W;
                     assert!(left >= strip + TOOLS_CLEAR - 0.5, "{what}, {bars} bars: the panel from {left}, the strip to {strip}");
                 }
@@ -907,22 +798,6 @@ mod tests {
                 a.canvas.drag = None;
             }
         }
-    }
-
-    #[test]
-    fn a_lone_shapes_panel_in_one_column_stacks_every_row() {
-        let mut a = app();
-        let _ = a.update(Message::SetEditor(Editor::Canvas));
-        let _ = a.update(Message::Canvas(crate::ui::canvas::CanvasInput::Resized(Size::new(1000.0, 600.0))));
-        let s = Shape::new(0, crate::model::shapes::smooth(&[Pt::new(4.0, 0.0), Pt::new(5.0, 3.0), Pt::new(6.0, 0.0)]));
-        a.edit_shapes("setup", vec![s]);
-        a.view.shape_sel = vec![0];
-        let single = PANEL_W + super::super::xf_panel::XF_VALUE_W - VALUE_W;
-        // Too short a canvas for one column: two as before, but one when asked.
-        let (_, (w1, h1), _) = a.tip_panel(Owner::Canvas, 40.0, true).unwrap();
-        assert!(w1 <= single + 0.01, "one column: {w1}");
-        let (_, (w2, h2), _) = a.tip_panel(Owner::Canvas, 40.0, false).unwrap();
-        assert!(w2 >= w1 && h1 >= h2);
     }
 
     #[test]

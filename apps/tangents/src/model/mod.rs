@@ -15,6 +15,7 @@ pub mod capture;
 pub mod chords;
 pub mod events;
 pub mod cut;
+pub mod knife;
 pub mod drum_select;
 pub mod drum_take;
 pub mod drums;

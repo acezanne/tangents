@@ -209,6 +209,10 @@ pub struct SliderLook {
     pub height: f32,
     pub gap: f32,
     pub cut: bool,
+    /// Its name above it, the readout on the name's line (right-aligned), the slider under them
+    /// across the whole width (a narrow panel's: the canvas selection's, see `shape_panel`);
+    /// `height` is both lines', and the widths are not used.
+    pub stacked: bool,
 }
 
 /// A caption's letters, a little generous (what a cut readout is cut to).
@@ -478,18 +482,29 @@ impl Tangents {
         let mut f = Fader::new(a.travel(), a.readout());
         f.horizontal = true;
         f.fill = true;
-        f.height = (look.height - 6.0).max(12.0);
+        f.height = if look.stacked { look.height - super::shape_panel::HEAD_H } else { (look.height - 6.0).max(12.0) };
         f.set_mark = a.set_mark();
         f.origin = a.spec.norm(a.spec.default).min(a.spec.norm(a.spec.value(0.0)));
         let slider = self.pickable(fader::view(f, msg));
         let name = text(b.label.clone()).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
-        let name: Element<'a, Message> = mouse_area(container(name).width(look.label_w)).on_double_click(reset.clone()).into();
+        let name: Element<'a, Message> = if look.stacked {
+            mouse_area(name).on_double_click(reset.clone()).into()
+        } else {
+            mouse_area(container(name).width(look.label_w)).on_double_click(reset.clone()).into()
+        };
         let name = match b.tip {
             Some(t) => crate::ui::audio_header::tip(name, t),
             None => name,
         };
         let colour = if a.driven.is_some() { theme::accent() } else { theme::text() };
         let readout = if look.cut { crate::ui::toolbar::cut_to(&a.readout(), (look.value_w / CAPTION_CH).floor() as usize) } else { a.readout() };
+        if look.stacked {
+            // (The name's box is the line's rest: a double-click anywhere on it resets.)
+            let head = super::shape_panel::HEAD_H;
+            let value = mouse_area(text(readout).type_size(theme::CAPTION).color(colour).wrapping(text::Wrapping::None)).on_double_click(reset);
+            let top = row![container(name).width(Length::Fill).clip(true), value].spacing(6).align_y(Alignment::Center).height(head);
+            return iced::widget::column![top, container(slider).width(Length::Fill).height(look.height - head).align_y(Alignment::Center)].height(look.height).into();
+        }
         let value = mouse_area(container(text(readout).type_size(theme::CAPTION).color(colour).wrapping(text::Wrapping::None)).align_right(look.value_w)).on_double_click(reset);
         let mut r = row![name];
         if look.lead > 0.0 {
@@ -594,10 +609,38 @@ impl Tangents {
         draw: impl FnOnce(PadOn<'a>) -> Element<'a, Message>,
         apply: impl Fn(XyInput) -> Message + 'a,
     ) -> Element<'a, Message> {
+        let over = self.pad_target_boxes(&axes);
         let msg = move |input: XyInput| {
             Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Xy(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
         };
-        self.pickable(draw(Box::new(msg)))
+        // Always a stack, the pad its first layer and as big as it: the pad keeps its state
+        // when pick mode comes and goes.
+        let pad = self.pickable(draw(Box::new(msg)));
+        let size = pad.as_widget().size();
+        iced::widget::stack![pad, over].width(size.width).height(size.height).into()
+    }
+
+    /// In pick mode, over a pad on `axes`: a box for its x parameter and one for its y, each
+    /// with the parameter's name, a click connecting the shape (or the physics tangent) picked
+    /// for to that parameter alone, as a click on a slider does. Only the axes the matrix
+    /// reaches get a box. Outside pick mode (and while a pad pressed beside the boxes asks for
+    /// its axis in the hint): nothing.
+    fn pad_target_boxes<'a>(&self, axes: &[Vec<Target>]) -> Element<'a, Message> {
+        let Some(shape) = self.ctx.picking.filter(|_| self.ctx.axes.is_empty()) else { return iced::widget::Space::new().into() };
+        let offers = self.matrix_offers();
+        let mut col = iced::widget::Column::new().spacing(PAD_BOX_GAP).padding(PAD_BOX_GAP).width(Length::Fill).height(Length::Fill);
+        for (axis, word) in axes.iter().zip(["x", "y"]) {
+            let Some(o) = axis.first().and_then(|t| offers.iter().find(|o| &o.target == t)) else { continue };
+            let words = text(format!("{word} · {}", o.param.to_lowercase())).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None);
+            let b = iced::widget::button(container(words).center(Length::Fill).clip(true))
+                .width(Length::Fill)
+                .height(Length::FillPortion(1))
+                .padding([0, 2])
+                .style(pad_box)
+                .on_press(Message::Ctx(super::context::CtxMsg::Connect(shape, axis.clone())));
+            col = col.push(b);
+        }
+        col.into()
     }
 
     /// A slider of several heads (`ui::range`, tg-piano's dynamic range) as bound controls: head
@@ -709,6 +752,23 @@ impl Tangents {
             return None;
         }
         self.binding(vec![targets], f.label(), None)
+    }
+}
+
+/// The room round and between a pad's target boxes (see [`Tangents::pad_target_boxes`]).
+const PAD_BOX_GAP: f32 = 3.0;
+
+/// A pad's target box in pick mode: the pad dimmed behind it, outlined in the accent (pick
+/// mode's outline), lit under the pointer.
+fn pad_box(_: &iced::Theme, status: iced::widget::button::Status) -> iced::widget::button::Style {
+    use iced::widget::button::{Status, Style};
+    let hot = matches!(status, Status::Hovered | Status::Pressed);
+    let back = theme::fade(theme::background(), 0.8);
+    Style {
+        background: Some(iced::Background::Color(if hot { theme::over(theme::fade(theme::accent(), 0.3), back) } else { back })),
+        text_color: theme::text(),
+        border: iced::Border { color: theme::fade(theme::accent(), if hot { 1.0 } else { 0.7 }), width: 1.0, radius: 4.0.into() },
+        ..Style::default()
     }
 }
 
@@ -902,6 +962,8 @@ pub(crate) fn selected_axes(a: &Tangents, f: Field) -> Vec<Vec<Target>> {
 
 #[cfg(test)]
 mod census;
+#[cfg(test)]
+mod pad_target_tests;
 #[cfg(test)]
 mod strip_tests;
 #[cfg(test)]

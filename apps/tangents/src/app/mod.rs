@@ -86,6 +86,8 @@ pub mod mixer;
 pub mod movement;
 mod multitrack;
 mod note_clip;
+mod shape_clip;
+mod shape_panel;
 mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
@@ -732,6 +734,8 @@ pub struct Tangents {
     pub(crate) sess: sessions::SessState,
     /// Copied notes or hits (see `note_clip`): the app's own clipboard, kept across projects.
     pub(crate) note_clip: Option<note_clip::NoteClip>,
+    /// Copied canvas shapes, beside the notes they render (see `shape_clip`).
+    pub(crate) shape_clip: Option<shape_clip::ShapeClip>,
     /// Notes or hits dragged to another editor (see `carry`).
     carry: carry::CarryState,
     /// System dialogs may open (never in tests).
@@ -906,7 +910,13 @@ fn look_cut(app: &mut Tangents) {
     let v = app.canvas_view();
     let (x, y0) = v.to_screen(crate::model::shapes::Pt::new((t0 + t1) / 2.0, hi + 2.0));
     let (_, y1) = v.to_screen(crate::model::shapes::Pt::new((t0 + t1) / 2.0, lo - 2.0));
-    app.knife_cut(iced::Point::new(x, y0), iced::Point::new(x, y1));
+    // A click of the knife where the shape passes the middle of its span.
+    let shown = app.shown_shapes().into_owned();
+    let screen = move |q: crate::model::shapes::Pt| v.to_screen(q);
+    let Some(p) = crate::model::cut::crossings(&shown[i], (x, y0), (x, y1), screen).first().and_then(|c| crate::model::cut::point_on(&shown[i], *c)) else { return };
+    let (px, py) = v.to_screen(p);
+    app.view.snap = false;
+    app.knife_cut(iced::Point::new(px, py), iced::Point::new(px, py), false);
     let _ = app.update(Message::SetCanvasTool(crate::state::CanvasTool::Select));
     app.view.shape_sel = vec![i + 1];
 }
@@ -2103,6 +2113,7 @@ impl Tangents {
             lane_fit: fit_lanes::LaneFit::default(),
             sess,
             note_clip: None,
+            shape_clip: None,
             carry: carry::CarryState::default(),
             dialogs: true,
             drop_hover: false,

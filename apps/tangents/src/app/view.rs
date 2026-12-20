@@ -476,7 +476,7 @@ impl Tangents {
                 _ => None,
             },
             cut: match &self.canvas.drag {
-                Some(super::canvas::CanvasDrag::Knife { from, to }) => Some((*from, *to)),
+                Some(super::canvas::CanvasDrag::Knife { from, to, .. }) => Some((*from, *to)),
                 _ => None,
             },
             draft: self.draft(),
@@ -521,6 +521,7 @@ impl Tangents {
             played,
             played_past,
             note_grips: self.shown_note_grips(false),
+            knife: self.knife_view(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(c).width(w).height(Length::Fill).into();

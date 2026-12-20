@@ -794,6 +794,14 @@ pub const CHEVRON_PAD_X: f32 = 8.0;
 pub const CHEVRON: f32 = 13.0;
 /// Where a track header's fold chevron is centred, from the header's left.
 pub const CHEVRON_X: f32 = HEADER_PAD_X + CHEVRON_PAD_X + CHEVRON / 2.0;
+/// The id of a fold chevron's box (what the window's geometry tests measure).
+pub const CHEVRON_ID: &str = "track.chevron";
+
+/// A track header's fold chevron, `folded` or open, in its box ([`CHEVRON_ID`]).
+pub fn fold_chevron<'a, M: 'a>(folded: bool) -> iced::Element<'a, M> {
+    use crate::ui::icons::{Icon, icon};
+    iced::widget::container(icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown }, CHEVRON, text_dim())).id(iced::advanced::widget::Id::new(CHEVRON_ID)).into()
+}
 
 /// A colour's relative luminance (WCAG, from its sRGB channels).
 pub fn luminance(c: Color) -> f32 {

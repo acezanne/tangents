@@ -216,6 +216,15 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         app.view.shape_sel.clear();
         return Some(true);
     }
+    if let Some(i) = name.strip_prefix("pick-target:") {
+        let Ok(i) = i.parse::<usize>() else { return Some(false) };
+        let _ = app.update(super::Message::Ctx(super::context::CtxMsg::AddTarget(i)));
+        return Some(app.ctx.picking.is_some());
+    }
+    if name == "add-inst" {
+        let _ = app.update(super::Message::AddInstrument);
+        return Some(true);
+    }
     if let Some(c) = name.strip_prefix("curve-colour:") {
         let c = crate::model::theme::CurveColour::ALL.into_iter().find(|x| x.name(true) == c || x.name(false) == c)?;
         app.look_msg(super::look_feel::LookMsg::CurveColour(c));

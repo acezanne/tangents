@@ -41,8 +41,8 @@ use iced::widget::{button, container, row, text};
 use iced::{Alignment, Color, Element, Length};
 use soundcraft_mix::physics::{Param, Physics};
 
-/// The panel's physics rows (see `tips`): their height, the label column's width and the gap.
-pub const LABEL_W: f32 = 62.0;
+/// How many of a shape's tangents' chips stand on a line of the panel (see `shape_panel`).
+const CHIPS_A_LINE: usize = 4;
 
 #[derive(Default)]
 pub struct PhysState {
@@ -385,32 +385,41 @@ impl Tangents {
 
     /// The physics row of the lone selected shape's panel, and the open tangent's rows (each a
     /// panel row's height; see `tips`).
-    pub(super) fn physics_rows(&self, shape: usize) -> Vec<Element<'_, Message>> {
+    pub(super) fn physics_rows(&self, shape: usize) -> Vec<super::tips::Row<'_>> {
+        use super::shape_panel::STACK_H;
+        use super::tips::ROW_H;
         let Some(s) = self.canvas.shapes.get(shape).filter(|s| !s.tangents.is_empty()) else { return Vec::new() };
         let msg = |m: PhysMsg| Message::Phys(m);
         let open = s.tangents.iter().enumerate().find(|(_, t)| self.phys.open == Some(t.id));
-        let mut chips = row![physics_header(open)].spacing(4).align_y(Alignment::Center);
+        // Its head: the word, and the way to add one at the line's end.
+        let mut head = row![container(physics_header(open)).width(Length::Fill)].spacing(4).align_y(Alignment::Center).height(ROW_H);
+        if s.tangents.len() < phys::MAX_TANGENTS {
+            let plus = button(icon(Icon::Plus, 12.0, theme::text_dim())).padding([2, 4]).style(theme::icon_button(false)).on_press(msg(PhysMsg::Add));
+            head = head.push(crate::ui::audio_header::tip(plus.into(), "a new physics tangent: a ball following this shape"));
+        }
+        let mut out: Vec<super::tips::Row<'_>> = vec![("physics", head.into(), ROW_H)];
+        // The tangents' chips, four to a line (two with their targets' names).
         let many = s.tangents.len() > 2;
-        for (k, t) in s.tangents.iter().enumerate() {
+        let chip = |k: usize, t: &Tangent| -> Element<'_, Message> {
             let open = self.phys.open == Some(t.id);
             let mut body = row![dot(tangent_color(k), 6.0), text(format!("{}", k + 1)).type_size(theme::CAPTION).color(theme::text())]
                 .spacing(3)
                 .align_y(Alignment::Center);
             if !many {
-                body = body.push(text(short(&self.tangent_target_word(t), 7)).type_size(theme::CAPTION).color(theme::text_dim()));
+                body = body.push(text(short(&self.tangent_target_word(t), 6)).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
             }
-            chips = chips.push(button(body).padding([1, 5]).style(crate::ui::controls::option_style(open)).on_press(msg(PhysMsg::Open(t.id))));
+            button(body).padding([1, 5]).style(crate::ui::controls::option_style(open)).on_press(msg(PhysMsg::Open(t.id))).into()
+        };
+        let all: Vec<(usize, &Tangent)> = s.tangents.iter().enumerate().collect();
+        for (n, line) in all.chunks(CHIPS_A_LINE).enumerate() {
+            let chips = iced::widget::Row::with_children(line.iter().map(|(k, t)| chip(*k, t))).spacing(4).align_y(Alignment::Center).height(ROW_H);
+            out.push((if n == 0 { "tangents" } else { "more tangents" }, chips.into(), ROW_H));
         }
-        if s.tangents.len() < phys::MAX_TANGENTS {
-            let plus = button(icon(Icon::Plus, 12.0, theme::text_dim())).padding([2, 4]).style(theme::icon_button(false)).on_press(msg(PhysMsg::Add));
-            chips = chips.push(crate::ui::audio_header::tip(plus.into(), "a new physics tangent: a ball following this shape"));
-        }
-        let mut out: Vec<Element<'_, Message>> = vec![container(chips).height(super::tips::ROW_H).align_y(Alignment::Center).into()];
-        let Some((k, t)) = s.tangents.iter().enumerate().find(|(_, t)| self.phys.open == Some(t.id)) else { return out };
+        let Some((k, t)) = open else { return out };
         for p in Param::ALL {
-            out.push(self.physics_slider(t.id, p));
+            out.push((p.name(), self.physics_slider(t.id, p), STACK_H));
         }
-        out.push(self.tangent_target_row(k, t));
+        out.push(("target", self.tangent_target_row(k, t), STACK_H + 4.0));
         out
     }
 
@@ -430,13 +439,12 @@ impl Tangents {
     /// A bound slider (see `bind`): the app's lying fader, its readout, the driven value while
     /// rows (or a loop tried) move it; its lane under the shape's panel.
     pub(super) fn physics_slider(&self, owner: u64, p: Param) -> Element<'_, Message> {
-        use super::tips::{COL_GAP, ROW_H, VALUE_W};
-        let look = super::bind::SliderLook { label_w: LABEL_W, lead: 0.0, value_w: VALUE_W, height: ROW_H, gap: COL_GAP, cut: false };
+        let look = super::shape_panel::stacked();
         // Where it does nothing now, its tip says why (always a tip: the tree keeps its shape).
         let tip = Some(self.physics_settings(owner).and_then(|s| phys::inert(&s, p)).unwrap_or(phys::about(p)));
         match self.binding(Self::physics_axes(owner, p), p.name(), tip) {
             Some(b) => self.bound_hslider(&b, Some(self.shape_panel_host()), look),
-            None => iced::widget::Space::new().height(ROW_H).into(),
+            None => iced::widget::Space::new().height(look.height).into(),
         }
     }
 
@@ -461,14 +469,20 @@ impl Tangents {
             .style(theme::icon_button(picking))
             .on_press(Message::Phys(PhysMsg::Pick(id)));
         let aim = crate::ui::audio_header::tip(aim.into(), "target: click this, then any control the matrix reaches");
+        // Its name with what it is aimed at on one line; under them the ways to aim it, and
+        // (at the line's end) the tangent's removal.
         let word = if t.notes { String::new() } else { self.tangent_target_word(t) };
-        let word = container(text(short(&word, 12)).type_size(theme::CAPTION).color(tangent_color(k)).wrapping(text::Wrapping::None)).width(Length::Fill);
+        let word = text(short(&word, 14)).type_size(theme::CAPTION).color(tangent_color(k)).wrapping(text::Wrapping::None);
         let remove = button(icon(Icon::Reset, 12.0, theme::text_dim()))
             .padding([2, 3])
             .style(theme::icon_button(false))
             .on_press(Message::Phys(PhysMsg::Remove(id)));
-        let name = container(text("target").type_size(theme::CAPTION).color(theme::text_dim())).width(LABEL_W);
-        row![name, notes, aim, word, remove].spacing(4).align_y(Alignment::Center).height(super::tips::ROW_H).into()
+        let name = container(text("target").type_size(theme::CAPTION).color(theme::text_dim())).width(Length::Fill);
+        let head = super::shape_panel::HEAD_H;
+        let top = row![name, word].spacing(6).align_y(Alignment::Center).height(head);
+        let h = super::shape_panel::STACK_H + 4.0;
+        let controls = row![notes, aim, iced::widget::Space::new().width(Length::Fill), remove].spacing(4).align_y(Alignment::Center).height(h - head);
+        iced::widget::column![top, controls].height(h).into()
     }
 
     /// The shapes and the matrix changed together by `f` (tangent ids come from the matrix):
@@ -748,7 +762,7 @@ fn physics_header<'a>(open: Option<(usize, &Tangent)>) -> Element<'a, Message> {
     } else {
         "a ball's path solved from its settings.\nopen a tangent and drag its points on the canvas to draw your own"
     };
-    container(crate::ui::audio_header::tip(b.into(), tip)).width(LABEL_W).into()
+    crate::ui::audio_header::tip(b.into(), tip)
 }
 
 /// A filled dot `d` across.

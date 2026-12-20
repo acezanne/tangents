@@ -153,7 +153,7 @@ impl Tangents {
         // families', then the kits), one step a sound; a bound control of the same parameter.
         if let Some(b) = self.binding(self.inst_axes(s.ch, &["sound"]), "patch", Some(PATCH_TIP)) {
             let value_w = (pads::inner(self.pane_w()) * 0.45).floor();
-            let look = crate::app::bind::SliderLook { label_w: 34.0, lead: 0.0, value_w, height: 22.0, gap: 6.0, cut: true };
+            let look = crate::app::bind::SliderLook { label_w: 34.0, lead: 0.0, value_w, height: 22.0, gap: 6.0, cut: true, stacked: false };
             col = col.push(self.bound_hslider(&b, None, look));
         }
         if let crate::gm_bank::Status::Missing(_) = crate::gm_bank::status() {

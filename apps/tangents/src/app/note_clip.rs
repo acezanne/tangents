@@ -23,7 +23,8 @@
 //! - hits to another drum track keep their variation where its kit has that many, else play
 //!   the first.
 //! - into the canvas: as drawn notes of the instrument the inspector shows (it becomes the
-//!   active one), else of the active one; no shapes are made from notes.
+//!   active one), else of the active one; no shapes are made from notes. Shapes copied on the
+//!   canvas go back onto it as the shapes they are (see `shape_clip`), not as their notes.
 //!
 //! Manual timing offsets (see `timing`) go with what is copied (a canvas shape's with the notes
 //! it renders) and come back with a paste of the same kind (notes into notes, hits onto the
@@ -251,23 +252,36 @@ impl Tangents {
 
     /// Cmd c: the selection to the clipboard.
     pub(super) fn copy_notes(&mut self) -> bool {
+        // The canvas' shapes go as shapes too (see `shape_clip`).
+        if self.copy_shapes() {
+            return true;
+        }
         let Some(clip) = self.selection_clip() else { return false };
         let n = clip.pieces.len();
         let what = if clip.from_drums.is_some() { "hit" } else { "note" };
         self.status = Some((format!("copied {n} {what}{}", if n == 1 { "" } else { "s" }), Instant::now()));
         self.note_clip = Some(clip);
+        self.shape_clip = None;
         true
     }
 
     /// Cmd x: copied, then deleted.
     pub(super) fn cut_notes(&mut self) {
         if self.copy_notes() {
+            // Shapes were copied whole: they go whole (not just a selected anchor of one).
+            if self.shape_clip.is_some() {
+                self.view.anchor_sel = None;
+            }
             let _ = self.dispatch(super::Message::DeleteSelection);
         }
     }
 
     /// Cmd v: the clipboard into the bar the playhead is in (see the module notes).
     pub(super) fn paste_notes(&mut self) {
+        // Shapes copied on the canvas go back onto it as shapes (see `shape_clip`).
+        if self.paste_shapes() {
+            return;
+        }
         let (Some(clip), Some(into)) = (self.note_clip.clone(), self.paste_target()) else { return };
         let at = self.studio.ticks_at(self.player.position());
         self.put_clip(&clip, into, bar_line(at, self.studio.ticks_per_bar()), "paste");

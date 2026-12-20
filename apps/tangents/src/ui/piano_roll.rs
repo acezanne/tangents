@@ -135,9 +135,13 @@ impl LaneControl {
 /// A lane's controls: their strip's width (the keys take the rest of the gutter).
 pub const STRIP_W: f32 = GUTTER / 2.0;
 /// A control's button: its height and width, the room between two of a pair and between
-/// groups (zoom in/out, octave up/down, fit), roomy and compact.
+/// groups (zoom in/out, octave up/down, fit), roomy and compact. The column stands on the
+/// track headers' fold chevrons' axis ([`CONTROLS_X`]), so it is as wide as still ends on the
+/// strip's edge.
 pub const BUTTON_H: f32 = 16.0;
-pub const BUTTON_W: f32 = 22.0;
+pub const BUTTON_W: f32 = 2.0 * (STRIP_W - CONTROLS_X);
+/// The controls' centre line, from the lane's left: the track headers' fold chevron's.
+pub const CONTROLS_X: f32 = theme::CHEVRON_X;
 const PAIR_GAP: f32 = 2.0;
 const GROUP_GAP: f32 = 7.0;
 const GROUP_GAP_TIGHT: f32 = 3.0;
@@ -151,7 +155,7 @@ pub enum Slot {
     More,
 }
 
-/// The controls laid out in a lane `h` tall: one column on the strip's centre line, the pairs
+/// The controls laid out in a lane `h` tall: one column on the chevrons' axis ([`CONTROLS_X`]), the pairs
 /// together and the groups apart, centred top to bottom. Where they do not all fit (the lane
 /// at its least), the zoom pair and fit fold into "more" (the octave pair stays out: the most
 /// used), which opens them beside it (see [`popout`]). Each slot's box, top to bottom, and the
@@ -168,7 +172,7 @@ pub fn control_layout(h: f32) -> (Vec<(Slot, Rectangle)>, Vec<LaneControl>) {
     let n: usize = groups.iter().map(Vec::len).sum();
     let total = n as f32 * BUTTON_H + groups.iter().map(|g| g.len().saturating_sub(1) as f32 * PAIR_GAP).sum::<f32>() + (groups.len() - 1) as f32 * gap;
     let mut y = ((h - total) / 2.0).max(EDGE).round();
-    let x = ((STRIP_W - BUTTON_W) / 2.0).round();
+    let x = CONTROLS_X - BUTTON_W / 2.0;
     let mut out = Vec::with_capacity(n);
     for (gi, g) in groups.iter().enumerate() {
         if gi > 0 {
@@ -711,7 +715,8 @@ impl PianoRoll<'_> {
 /// One control's button at `r`: its glyph (every one about 9 points across, 1.3 thick, centred
 /// on the box), a plate when `hot`.
 fn draw_button(f: &mut Frame, slot: Slot, r: Rectangle, hot: bool) {
-    let (cx, cy) = (r.center_x().round(), r.center_y().round());
+    // (Across on the half point, so the column keeps the chevrons' axis exactly.)
+    let (cx, cy) = ((r.center_x() * 2.0).round() / 2.0, r.center_y().round());
     let ink = if hot { theme::text() } else { theme::text_dim() };
     if hot {
         rounded(f, r, 3.0, theme::ink(20));

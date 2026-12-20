@@ -115,10 +115,12 @@ pub enum CanvasDrag {
         to: Pt,
     },
     /// Knife: a press at `from`, the pointer at `to` (screen points); a click cuts there, a
-    /// stroke wherever it crosses shapes (see `knife`).
+    /// stroke takes out what it crosses, between note handles or (`fine`: ctrl held) between
+    /// curve points (see `knife`).
     Knife {
         from: Point,
         to: Point,
+        fine: bool,
     },
 }
 
@@ -153,6 +155,8 @@ pub struct CanvasState {
     /// The note handles last worked out, and what they were worked out for (see
     /// `note_handles`).
     pub grips: std::cell::RefCell<Option<(u64, Option<super::note_handles::Shown>)>>,
+    /// The knife's landmarks last worked out, and what for (see `knife`).
+    pub knife_marks: std::cell::RefCell<Option<(u64, crate::ui::canvas::KnifeMarks)>>,
 }
 
 /// A new project's canvas shows c1 to c2 (MIDI 24 and 36), with this share of the visible height
@@ -649,7 +653,7 @@ impl Tangents {
                 self.canvas.curve.get_or_insert_with(Vec::new).push(a);
                 self.canvas.drag = Some(CanvasDrag::Pull { at });
             }
-            CanvasTool::Knife => self.canvas.drag = Some(CanvasDrag::Knife { from: at, to: at }),
+            CanvasTool::Knife => self.canvas.drag = Some(CanvasDrag::Knife { from: at, to: at, fine: mods.ctrl }),
             CanvasTool::Block => {
                 let p = self.snap(pt);
                 self.canvas.drag = Some(CanvasDrag::Block { from: p, to: p });
@@ -672,7 +676,7 @@ impl Tangents {
                 self.seek(at.x);
                 self.canvas.drag = Some(CanvasDrag::Ruler);
             }
-            Some(CanvasDrag::Knife { from, .. }) => self.canvas.drag = Some(CanvasDrag::Knife { from, to: at }),
+            Some(CanvasDrag::Knife { from, .. }) => self.canvas.drag = Some(CanvasDrag::Knife { from, to: at, fine: mods.ctrl }),
             Some(CanvasDrag::Brush { mut pts, mut times, from }) => {
                 if pts.last().is_none_or(|l| l.distance(at) >= 1.0) {
                     pts.push(at);
@@ -711,7 +715,7 @@ impl Tangents {
     fn canvas_release(&mut self, _at: Point) {
         match self.canvas.drag.take() {
             Some(CanvasDrag::Brush { pts, times, .. }) => self.finish_brush(&pts, &times),
-            Some(CanvasDrag::Knife { from, to }) => self.knife_cut(from, to),
+            Some(CanvasDrag::Knife { from, to, fine }) => self.knife_cut(from, to, fine),
             Some(CanvasDrag::Line { from, to }) => {
                 let v = self.canvas_view();
                 let (a, b) = (v.to_screen(from), v.to_screen(to));

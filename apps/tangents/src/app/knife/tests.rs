@@ -75,26 +75,144 @@ fn a_click_cuts_a_shape_in_two_on_the_grid_and_the_notes_stay() {
     assert_eq!(a.canvas.shapes, shapes(), "one undo step");
 }
 
+/// A stroke of the knife with `mods` held.
+fn stroke(a: &mut Tangents, from: Point, to: Point, mods: Mods) {
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: from, mods, double: false }));
+    for k in 1..=4 {
+        let f = k as f32 / 4.0;
+        let p = Point::new(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        let _ = a.update(Message::Canvas(CanvasInput::Drag { at: p, mods }));
+    }
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: to }));
+}
+
+fn ctrl() -> Mods {
+    Mods { ctrl: true, ..Mods::default() }
+}
+
 #[test]
-fn a_stroke_cuts_every_shape_it_crosses_and_a_held_note_becomes_two() {
+fn a_stroke_takes_out_the_notes_it_crosses_between_their_handles_and_the_rest_stays_as_shapes() {
     let mut a = canvas_app();
     a.edit_shapes("setup", shapes());
+    a.studio.reset_history();
     let before = rendered(&a);
     let _ = a.update(Message::SetCanvasTool(CanvasTool::Knife));
-    let (p, q) = (at(&a, 2.0, -1.0), at(&a, 2.0, 7.0));
-    gesture(&mut a, p, q);
-    assert_eq!(a.canvas.shapes.len(), 4);
-    let after = rendered(&a);
-    // Held notes across the cut (beat 2) are two now, meeting there; joined again, the notes
-    // are the same as before.
-    let cut = 2 * soundcraft_time::TICKS_PER_QUARTER;
-    let split = after.iter().filter(|n| n.end() == cut && after.iter().any(|m| m.pitch == n.pitch && m.start == cut)).count();
-    assert!(split >= 1, "the held line's note: {after:?}");
-    assert_eq!(joined(&after, cut), before);
+    // The run's notes, where each begins on it; the held line is one note.
+    let (_, run) = a.note_grips_of(0).unwrap();
+    assert!(run.len() >= 4 && a.note_grips_of(1).unwrap().1.len() == 1, "{run:?}");
+    let k = 2;
+    let (from, next) = (run[k].from, run[k + 1].from);
+    // While it is dragged the stroke shows (dashed, from the press to the pointer).
+    let (p, q) = (at(&a, (from + next) / 2.0, -1.0), at(&a, (from + next) / 2.0, 7.0));
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: false }));
+    let _ = a.update(Message::Canvas(CanvasInput::Drag { at: q, mods: Mods::default() }));
+    assert!(matches!(a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Knife { from, to, fine: false }) if from == p && to == q));
+    assert_eq!(a.canvas.shapes, shapes(), "nothing is cut before it is let go");
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: q }));
+    // The run in two pieces, the stretch between the two handles gone; the line (one note)
+    // all gone.
+    assert_eq!(a.canvas.shapes.len(), 2, "{:?}", a.canvas.shapes);
+    let (l, r) = (&a.canvas.shapes[0], &a.canvas.shapes[1]);
+    assert!((l.anchors.last().unwrap().at.t - from).abs() < 1e-3 && (r.anchors[0].at.t - next).abs() < 1e-3, "from {from} to {next}: {:?} {:?}", l.anchors, r.anchors);
+    assert!((l.anchors[0].at.t, r.anchors.last().unwrap().at.t) == (0.0, 4.0), "the ends where they were");
+    // The notes: that one of the run and the line's gone, every other as it was.
+    let line = before.iter().copied().max_by_key(|n| n.length).unwrap();
+    let want: Vec<NoteKey> = before.iter().copied().filter(|n| *n != run[k].key && *n != line).collect();
+    assert_eq!(rendered(&a), want, "without {:?} and {line:?}", run[k].key);
+    assert!(a.view.shape_sel.is_empty());
     let _ = a.update(Message::Undo);
-    assert_eq!(a.canvas.shapes.len(), 2, "the whole stroke one undo step");
+    assert_eq!(a.canvas.shapes, shapes(), "the whole stroke one undo step");
+    assert!(!a.studio.engine.can_undo());
     let _ = a.update(Message::Redo);
-    assert_eq!(a.canvas.shapes.len(), 4);
+    assert_eq!(a.canvas.shapes.len(), 2);
+    // Across the first note: its stretch begins with the shape; across the last: to its end.
+    let _ = a.update(Message::Undo);
+    let (p, q) = (at(&a, run[1].from / 2.0, -1.0), at(&a, run[1].from / 2.0, 5.0));
+    stroke(&mut a, p, q, Mods::default());
+    assert!((a.canvas.shapes[0].anchors[0].at.t - run[1].from).abs() < 1e-3, "{:?}", a.canvas.shapes[0].anchors);
+    let n = run.len();
+    let (p, q) = (at(&a, 3.99, 2.0), at(&a, 3.99, 5.0));
+    stroke(&mut a, p, q, Mods::default());
+    assert!((a.canvas.shapes[0].anchors.last().unwrap().at.t - run[n - 1].from).abs() < 1e-3, "{:?}", a.canvas.shapes[0].anchors);
+}
+
+#[test]
+fn with_ctrl_a_stroke_takes_out_only_the_stretch_between_two_curve_points() {
+    let mut a = canvas_app();
+    let pts = [(0.0, 0.1), (1.0, 2.1), (2.0, 0.1), (3.0, 2.1), (4.0, 0.1)];
+    let mut zig = Shape::new(0, pts.iter().map(|p| Anchor::corner(Pt::new(p.0, p.1))).collect());
+    zig.anchors[3].note = Some(crate::model::shapes::NoteMark { nudge_ms: Some(6.0), ..Default::default() });
+    a.edit_shapes("setup", vec![zig.clone()]);
+    a.studio.reset_history();
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Knife));
+    // Across the second segment, a little way along it.
+    let (p, q) = (at(&a, 1.2, 0.0), at(&a, 1.2, 3.0));
+    stroke(&mut a, p, q, ctrl());
+    assert_eq!(a.canvas.shapes.len(), 2);
+    assert_eq!(a.canvas.shapes[0].anchors, zig.anchors[..2].to_vec(), "up to the point before the crossing");
+    assert_eq!(a.canvas.shapes[1].anchors, zig.anchors[2..].to_vec(), "from the point after it, its notes' marks with it");
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes, vec![zig.clone()], "one undo step");
+    // Ctrl taken up while the stroke is held counts: it cuts by what is held when let go.
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double: false }));
+    let _ = a.update(Message::Canvas(CanvasInput::Drag { at: q, mods: Mods::default() }));
+    let _ = a.update(Message::Canvas(CanvasInput::Drag { at: q, mods: ctrl() }));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: q }));
+    assert_eq!(a.canvas.shapes[1].anchors, zig.anchors[2..].to_vec());
+    // Without ctrl the same stroke takes the whole note (to the next handle), more than that.
+    let _ = a.update(Message::Undo);
+    stroke(&mut a, p, q, Mods::default());
+    let left: usize = a.canvas.shapes.iter().map(|s| s.anchors.len()).sum();
+    let ends: Vec<f64> = a.canvas.shapes.iter().flat_map(|s| [s.anchors[0].at.t, s.anchors.last().unwrap().at.t]).collect();
+    assert!(!ends.contains(&1.0) || !ends.contains(&2.0), "not the curve points' stretch: {ends:?} ({left} points left)");
+}
+
+#[test]
+fn the_knife_shows_its_landmarks_and_steps_curves_and_shapes_going_round_are_cut_as_they_show() {
+    let mut a = canvas_app();
+    a.studio.action("bars", |s, k| s.set_bars(k, 1)).unwrap();
+    a.sync();
+    // Steps (two levels), a modulation curve, and a rise that goes round the end of the bar.
+    let steps = Shape::new(0, [(0.0, 1.0), (1.0, 1.0), (1.0, 3.0), (2.0, 3.0)].iter().map(|p| Anchor::corner(Pt::new(p.0, p.1))).collect());
+    let curve = Shape::new(0, vec![Anchor::corner(Pt::new(0.0, 8.0)), Anchor::corner(Pt::new(1.0, 9.0)), Anchor::corner(Pt::new(2.0, 8.0))]).on_layer(0, true);
+    let round = Shape { wrap: true, ..Shape::new(0, vec![Anchor::corner(Pt::new(3.0, -4.9)), Anchor::corner(Pt::new(5.0, -2.9))]) };
+    a.edit_shapes("setup", vec![steps.clone(), curve.clone(), round.clone()]);
+    a.set_steps(&[0], true);
+    assert!(a.canvas.shapes[0].stairs.is_some());
+    a.studio.reset_history();
+    assert_eq!(a.knife_view(), None, "only while the knife is the tool");
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Knife));
+    let marks = a.knife_view().expect("the knife's landmarks");
+    let notes: usize = [0, 2].iter().map(|i| a.note_grips_of(*i).unwrap().1.len()).sum();
+    assert_eq!((marks.shapes.clone(), marks.points.clone(), marks.notes.len()), (vec![0, 1, 2], vec![1], notes), "a handle a note; the curve by its points");
+    assert!(a.note_handles(false).is_none(), "marks only: no handle to drag with the knife");
+    // A locked instrument's shapes are out of it.
+    let t = a.studio.instruments()[0].track;
+    a.projects.toggle_view_flag(t, false);
+    assert_eq!(a.knife_view().unwrap().shapes, vec![1]);
+    a.projects.toggle_view_flag(t, false);
+    // The curve: across its second segment, that segment goes (no ctrl needed).
+    let (p, q) = (at(&a, 1.5, 7.0), at(&a, 1.5, 10.0));
+    stroke(&mut a, p, q, Mods::default());
+    assert_eq!(a.canvas.shapes.len(), 3);
+    assert!(a.canvas.shapes[1].mod_curve && a.canvas.shapes[1].anchors == curve.anchors[..2].to_vec());
+    // The steps: across the second level, it goes with its upright; the first stays, drawn
+    // as it is, no longer "steps".
+    let (p, q) = (at(&a, 1.5, 2.0), at(&a, 1.5, 4.0));
+    stroke(&mut a, p, q, Mods::default());
+    assert_eq!(a.canvas.shapes.len(), 3);
+    let first = &a.canvas.shapes[0];
+    assert!(first.stairs.is_none() && first.bounds().map(|b| (b.0, b.1, b.2, b.3)) == Some((0.0, 1.0, 1.0, 1.0)), "{first:?}");
+    // The shape that goes round, crossed where it shows at the start (its part past the end):
+    // the note that begins there (at the start, as it sounds) goes. What is left before the
+    // end lies inside; what is left past it now lies at the start; neither goes round any more.
+    let before = a.note_grips_of(2).unwrap().1.len();
+    let (p, q) = (at(&a, 0.2, -5.0), at(&a, 0.2, -2.0));
+    stroke(&mut a, p, q, Mods::default());
+    let left: Vec<(f64, f64, bool)> = a.canvas.shapes[2..].iter().map(|s| s.bounds().map(|b| (b.0, b.1, s.wrap)).unwrap()).collect();
+    assert_eq!(left, vec![(3.0, 4.0, false), (0.5, 1.0, false)], "up to the end, and from the next note on, at the start");
+    let now: usize = (2..a.canvas.shapes.len()).filter_map(|i| a.note_grips_of(i)).map(|g| g.1.len()).sum();
+    assert_eq!(now, before - 1, "one note gone");
 }
 
 #[test]
@@ -114,7 +232,12 @@ fn a_brush_strokes_ink_and_smoothing_survive_the_cut_and_a_reopen() {
     let before = rendered(&a).len();
     let _ = a.update(Message::SetCanvasTool(CanvasTool::Knife));
     a.view.snap = false;
-    gesture(&mut a, Point::new(420.0, 100.0), Point::new(420.0, 320.0));
+    // A click on the stroke where it passes x 420: cut in two there, nothing taken away.
+    let v = a.canvas_view();
+    let shown = a.shown_shape(0).unwrap();
+    let c = cut::crossings(&shown, (420.0, 100.0), (420.0, 320.0), move |q| v.to_screen(q))[0];
+    let (x, y) = v.to_screen(cut::point_on(&shown, c).unwrap());
+    gesture(&mut a, Point::new(x, y), Point::new(x, y));
     assert_eq!(a.canvas.shapes.len(), 2);
     for p in &a.canvas.shapes {
         let ink = p.ink.as_deref().expect("each piece keeps its ink");

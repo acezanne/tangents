@@ -49,7 +49,7 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
+                theme::fold_chevron(self.collapsed),
                 theme::dot(self.color, 6.0),
                 text(self.name.clone()).type_size(theme::TEXT_MD).font(theme::name())
             ]

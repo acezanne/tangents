@@ -68,13 +68,16 @@
 //!   `msg=chord-ghost:<degree>` (that degree's seventh dragged from the chord panel over the
 //!   canvas: its ghost notes), `msg=shape-menu:<i>` (shape i's right-click menu),
 //!   `msg=make-curve:<i>` (shape i a modulation curve on the synth's pan),
+//!   `msg=pick-target:<i>` (shape i picking a target: every control offers itself, a pad its x
+//!   and y), `msg=add-inst` (one more canvas instrument),
 //!   `msg=curve-colour:<white|ink|accent|cyan|mint|amber|pink|violet>`;
 //! - `msg=group-demo` (a line on the synth, one on a second instrument and a modulation curve,
 //!   grouped and selected), `msg=group-enter` (inside that group, a member picked),
 //!   `msg=group-two` (a second group of two lines; the layers list then shows both groups); `msg=lock:<i>`, `hide:<i>`,
 //!   `mute:<i>`, `solo:<i>` (canvas instrument i's toggles in its list), `list-hover:<i>` (the
-//!   pointer on its row); `msg=subselect` (part of a shape's points subselected), `msg=cut` (the
-//!   knife across a shape: two pieces, the right one selected), `msg=full-width` (a line across
+//!   pointer on its row); `msg=subselect` (part of a shape's points subselected), `msg=cut` (a
+//!   click of the knife on a shape: two pieces, the right one selected; `msg=tool:knife` and
+//!   `hold=` show its dashed stroke and the shapes' landmarks, `drag=` cuts), `msg=full-width` (a line across
 //!   the whole arrangement, selected; `msg=fit` first shows it all); `msg=height:<i>:<px>` (track i of the lanes under the
 //!   editor, top to bottom, that tall by hand);
 //! - `msg=fullscreen` (the app's full screen flag toggled: there is no real window),
