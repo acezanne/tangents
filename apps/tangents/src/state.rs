@@ -121,6 +121,9 @@ pub enum Popup {
     RoomMeterDen,
     /// The piano room's holographic notes' colour system chooser.
     RoomNoteColours,
+    /// The piano room's preset choosers: the sound's, the look & feel's.
+    RoomSoundPresets,
+    RoomLookPresets,
     Projects,
     Settings,
     Grid,

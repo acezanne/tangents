@@ -291,7 +291,14 @@ impl Tangents {
         }
         let last = self.last_rev;
         let Some(task) = self.in_room(|a| a.handle(m)) else { return Task::none() };
-        // What the project's side derived from its document, as it was.
+        self.room_doc_after(last, structural);
+        task.map(|m| Message::Room(super::RoomMsg::Inner(Box::new(m))))
+    }
+
+    /// After an edit of the room's document (the project's revision was `last` before it): what
+    /// the project's side derived from its document as it was, the routing again after a
+    /// `structural` one, the room's player on the document now (and its saving due).
+    pub(super) fn room_doc_after(&mut self, last: u64, structural: bool) {
         if self.last_rev != last {
             // (Something read the room's document as the project's: read the project again.)
             self.last_rev = Scoped::main(&self.studio).engine.revision.wrapping_add(1);
@@ -302,7 +309,6 @@ impl Tangents {
             self.apply_matrix();
         }
         self.room_doc_heard();
-        task.map(|m| Message::Room(super::RoomMsg::Inner(Box::new(m))))
     }
 
     /// The room's player has its document as it is now; a change is noted (to be kept).

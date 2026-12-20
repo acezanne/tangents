@@ -128,16 +128,17 @@ impl Tangents {
     }
 
     /// The card: name, level, key, time, sources (over two columns: the level and the key
-    /// left, the time and the sources right).
+    /// left, the time and the sources right), the presets' choosers at its foot (see
+    /// `presets_view`).
     fn room_card(&self) -> Element<'_, Message> {
         let gap = theme::ITEM_GAP;
         if self.room.panel.two(self.room_win()) {
             let col = self.room_col();
             let left = column![self.room_level(), self.room_key_row()].spacing(gap).width(col);
             let right = column![self.room_time_row(), self.room_sources()].spacing(gap).width(col);
-            return column![self.room_name_row(), row![left, right].spacing(place::GAP)].spacing(gap).into();
+            return column![self.room_name_row(), row![left, right].spacing(place::GAP), self.room_presets_row()].spacing(gap).into();
         }
-        column![self.room_name_row(), self.room_level(), self.room_key_row(), self.room_time_row(), self.room_sources()].spacing(gap).into()
+        column![self.room_name_row(), self.room_level(), self.room_key_row(), self.room_time_row(), self.room_sources(), self.room_presets_row()].spacing(gap).into()
     }
 
     /// The instrument's name (a click: the panel open on sound), its voices, the chevron.

@@ -51,6 +51,8 @@ mod metronome;
 pub mod midi_play;
 mod panel;
 pub mod place;
+pub mod presets;
+mod presets_view;
 pub mod roll;
 mod rest;
 mod scrub;
@@ -75,6 +77,8 @@ mod grid_tests;
 mod made_tests;
 #[cfg(test)]
 mod handover_tests;
+#[cfg(test)]
+mod presets_tests;
 
 use super::{Message, Tangents};
 use crate::model::project::{PianoRoomPrefs, Prefs, RoomColors};
@@ -213,6 +217,8 @@ pub enum RoomMsg {
     RollColours(bool),
     /// "make project" by the roll: a project from the bars chosen (see `made`).
     Make,
+    /// The presets' choosers (see `presets`).
+    Preset(presets::PresetMsg),
 }
 
 /// The room's own sliders (the panel's): the piano's lines, textures and gloss.
@@ -507,6 +513,8 @@ pub struct RoomState {
     pub making: Option<handover::Making>,
     /// The project's player is left playing while the editor opens the project (see `handover`).
     pub handing: bool,
+    /// The sound and look & feel presets (see `presets`).
+    pub presets: presets::Presets,
 }
 
 impl RoomState {
@@ -633,6 +641,7 @@ impl RoomState {
             to_main: false,
             making: None,
             handing: false,
+            presets: presets::Presets::default(),
         }
     }
 
@@ -949,6 +958,7 @@ impl Tangents {
             }
             RoomMsg::RollColours(false) => {}
             RoomMsg::Make => self.room_make(),
+            RoomMsg::Preset(m) => return self.preset_msg(m),
             RoomMsg::Floor(i) => self.room_floor(i),
             RoomMsg::Root(r) => {
                 self.view.popup = None;
@@ -1084,6 +1094,7 @@ impl Tangents {
         (r.regions, r.live_regions, r.count_due, r.click, r.click_until) = (grid::Regions::default(), None, false, None, None);
         r.aside.clear();
         self.room_capture_list();
+        self.room_presets_read();
         self.room.stepped = None;
         self.room.view = None;
         self.room.link.set_tapping(true);
@@ -1863,6 +1874,7 @@ impl Tangents {
     /// `piano-room:found`, `piano-room:found-loop` (free playing, its bars found; two chosen),
     /// `piano-room:make` (a tune on the metronome's bars, two chosen: "make project"),
     /// `piano-room:making` (the project on its way), `piano-room:made` (it took over: the editor).
+    /// The presets' choosers: see `presets::look_room_presets`.
     pub(super) fn look_room(&mut self, what: &str) -> bool {
         if !self.room.open {
             self.room_enter();
@@ -2031,6 +2043,7 @@ impl Tangents {
                 self.room_colour_open(RoomColour::Background);
                 return true;
             }
+            _ if what.starts_with("piano-room:preset") => return self.look_room_presets(what),
             _ => return false,
         };
         self.room.preset = (self.room.preset.0 + 1, p);
