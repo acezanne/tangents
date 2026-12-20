@@ -87,3 +87,38 @@ fn the_panel_stays_on_screen_moves_by_its_bar_and_resizes_by_its_edge_at_both_si
         assert!(on_screen(look.app.room_panel_rect(), 900.0, 600.0), "{size}: {:?}", look.app.room_panel_rect());
     }
 }
+
+/// The texts of the window with where they are.
+#[derive(Default)]
+struct Texts(Vec<(String, Rectangle)>);
+
+impl iced::advanced::widget::Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+        self.0.push((text.to_string(), bounds));
+    }
+}
+
+#[test]
+fn the_section_switch_is_laid_out_in_thirds() {
+    for size in ["960x640", "1440x900"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        card(&mut look, PanelMsg::Expand);
+        let mut t = Texts::default();
+        look.operate(&mut t);
+        let at = |w: &str| t.0.iter().find(|(s, _)| s == w).map(|(_, r)| *r).unwrap_or_else(|| panic!("{size}: {w:?}"));
+        let (l, r) = (at("sound"), at("look & feel"));
+        assert!((l.center_y() - r.center_y()).abs() < 1.0, "{size}: one row");
+        // Each word centred in its third of the row.
+        let w = 1.5 * (r.center_x() - l.center_x());
+        let x0 = l.center_x() - w / 6.0;
+        let p = look.app.room_panel_rect();
+        assert!(x0 >= p.x && x0 + w <= p.x + p.width, "{size}: the row inside the panel: {x0}, {w} in {p:?}");
+        assert!(w > p.width - place::CHROME - 20.0, "{size}: the row across the column: {w} in {}", p.width);
+    }
+}

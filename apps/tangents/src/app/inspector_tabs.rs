@@ -1,18 +1,21 @@
-//! The inspector's sound and fx: under the head's three-way switch two tabs in the settings
-//! panel's style, "sound" (the sound chooser, the instrument's or drum sampler's panels, an
-//! audio track's playback, a group's submixer, main's aux returns) and "fx" (the channel's
-//! effects); only the shown tab's content is built (the other's slot an empty one, so the
-//! widget tree keeps its shape). The tab shown is one choice for every channel, kept in the
-//! prefs.
+//! The inspector's sound and fx: under the head's three-way switch a crossfader (the piano
+//! room's section switch, `ui::crossfader`, in thirds of the row) between "sound" (the sound
+//! chooser, the instrument's or drum sampler's panels, an audio track's playback, a group's
+//! submixer, main's aux returns) and "fx" (the channel's effects); at either end only that
+//! side's content is built (the other's slot an empty one, so the widget tree keeps its
+//! shape). Where the cap rests is one choice for every channel, kept in the prefs (as the tab
+//! and the two columns always were: `fx` is the right end, `two_columns` the middle).
 //!
-//! **Two columns** (its toggle at the tabs' right end): the panel twice as wide, sound in the
-//! left column under the head, fx in the right one, each scrolling on its own, each with a
-//! heading in the tabs' style. Where the editors would keep less than
-//! [`panel::MIN_CENTRAL_W`](super::panel::MIN_CENTRAL_W), the toggle is disabled and the tabs
-//! show. The mixer above spans the wide panel (its strips centred, as in one column).
+//! **The middle: two columns**: the panel twice as wide, sound in the left column under the
+//! head (the switch where it was), fx in the right one under its heading, each scrolling on its
+//! own. Where the editors would keep less than
+//! [`panel::MIN_CENTRAL_W`](super::panel::MIN_CENTRAL_W), the middle is not there (a cap let
+//! go near it goes to the nearer end) and a wish for it shows as sound or fx. The mixer above
+//! spans the wide panel (its strips centred, as in one column).
 //!
-//! **The hotspots' column** (two columns only, its flame beside the toggle): the hotspots in the
-//! left column for good, the head and the tabs in the right one.
+//! **The hotspots' column** (two columns only, its flame beside the switch): the hotspots in the
+//! left column for good, the head and the switch in the right one (its ends switch sound and
+//! fx there; its middle: back to sound beside fx).
 //!
 //! **Peek**: in full screen with the panel folded, the pointer resting at the window's right
 //! edge slides the panel in over the editors (not pushing them), in its layout, fully usable;
@@ -22,8 +25,8 @@
 
 use super::panel::MIN_CENTRAL_W;
 use super::{Message, Tangents};
+use crate::ui::crossfader::{self, Fader, FaderInput, Rest};
 use crate::ui::flame::{Flame, flame};
-use crate::ui::icons::{Icon, icon_thin as icon};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::{Row, button, container, mouse_area, row, space, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -62,10 +65,24 @@ pub struct Peek {
     pub pressed: bool,
 }
 
+/// The switch's cap sliding to its rest: from where, since when (the first tick's), where it
+/// is now (see `ui::crossfader`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InspSlide {
+    pub from: f32,
+    pub since: Option<Instant>,
+    pub shown: f32,
+}
+
+/// The switch's slide.
+pub const SWITCH_SLIDE: Duration = Duration::from_millis(220);
+
 #[derive(Clone, Debug)]
 pub enum InspMsg {
     Tab(InspTab),
     TwoColumns,
+    /// The crossfader: an end (sound, fx) or the middle (both side by side).
+    Fader(FaderInput),
     HotColumn,
     /// The pointer on the window's right edge (true) or off it.
     Edge(bool),
@@ -91,12 +108,12 @@ pub const PEEK_LEAVE: Duration = Duration::from_millis(300);
 pub const PEEK_SLIDE: Duration = Duration::from_millis(140);
 /// The edge's watched strip.
 pub const EDGE_W: f32 = 2.0;
-/// The tabs' words' size (the settings panel's).
+/// The fx column's heading's words' size (the settings panel's tabs').
 const TAB: f32 = super::settings_panel::TAB;
 /// The second column's scrollable, and the hotspots' column's.
 pub const FX_SCROLL: &str = "tangents-inspector-fx";
 pub const HOT_SCROLL: &str = "tangents-inspector-hot";
-/// The toggles' cells.
+/// The hotspots' column's toggle's cell.
 const TOGGLE: f32 = 24.0;
 
 /// The panel's width for one column `col_w` wide, in two columns: twice it (each column keeps
@@ -156,6 +173,8 @@ impl Tangents {
                 self.fit_pane();
                 self.save_inspector_prefs();
             }
+            InspMsg::Fader(FaderInput::Jump(to)) => return self.insp_switch(to, None),
+            InspMsg::Fader(FaderInput::Release { from, to }) => return self.insp_switch(to, Some(from)),
             InspMsg::HotColumn => {
                 self.view.hot_col = !self.view.hot_col;
                 self.save_inspector_prefs();
@@ -175,6 +194,68 @@ impl Tangents {
             InspMsg::Button(down) => self.peek_button(down),
         }
         Task::none()
+    }
+
+    /// Where the switch's cap rests: the middle while sound and fx show side by side, else the
+    /// tab's end.
+    pub(in crate::app) fn insp_rest(&self) -> Rest {
+        if self.two_cols() && !self.view.hot_col {
+            Rest::Middle
+        } else if self.view.insp_tab == InspTab::Fx {
+            Rest::Right
+        } else {
+            Rest::Left
+        }
+    }
+
+    /// The switch's middle is there (two columns fit, or show).
+    pub(in crate::app) fn insp_middle(&self) -> bool {
+        self.two_fits() || self.two_cols()
+    }
+
+    /// The cap's place now (0 … 1; between rests while it slides).
+    pub(in crate::app) fn insp_shown(&self) -> f32 {
+        self.view.insp_slide.map_or_else(|| self.insp_rest().at(), |s| s.shown)
+    }
+
+    /// The switch to `to`, the cap sliding from `from` (its place now when `None`): an end shows
+    /// that side alone (the hotspots' column kept), the middle both side by side; where the
+    /// middle is not there, the nearer end.
+    fn insp_switch(&mut self, to: Rest, from: Option<f32>) -> Task<Message> {
+        let from = from.unwrap_or_else(|| self.insp_shown());
+        let to = if to == Rest::Middle && !self.insp_middle() { Rest::nearest(from, false) } else { to };
+        let tab = self.view.insp_tab;
+        match to {
+            Rest::Middle => (self.view.two_col, self.view.hot_col) = (true, false),
+            Rest::Left | Rest::Right => {
+                self.view.insp_tab = if to == Rest::Left { InspTab::Sound } else { InspTab::Fx };
+                if !self.hot_column() {
+                    self.view.two_col = false;
+                }
+            }
+        }
+        self.view.popup = None;
+        self.fit_pane();
+        self.save_inspector_prefs();
+        let target = self.insp_rest().at();
+        self.view.insp_slide = ((from - target).abs() > 1e-4).then_some(InspSlide { from, since: None, shown: from });
+        if self.view.insp_tab != tab {
+            // The new side's content from its top.
+            return iced::widget::operation::snap_to(super::autoauto::INSPECTOR_SCROLL, iced::widget::operation::RelativeOffset { x: 0.0, y: 0.0 });
+        }
+        Task::none()
+    }
+
+    /// Moves the switch's cap on at `now` (a frame while it slides).
+    pub(super) fn insp_slide_tick(&mut self, now: Instant) {
+        let target = self.insp_rest().at();
+        let Some(s) = &mut self.view.insp_slide else { return };
+        let since = *s.since.get_or_insert(now);
+        let t = now.saturating_duration_since(since).as_secs_f32() / SWITCH_SLIDE.as_secs_f32();
+        s.shown = s.from + (target - s.from) * crossfader::ease(t);
+        if t >= 1.0 {
+            self.view.insp_slide = None;
+        }
     }
 
     /// The fx tab shown (an effect was added: it shows there).
@@ -211,45 +292,17 @@ impl Tangents {
 
     // ---- the tabs ---------------------------------------------------------------------------
 
-    /// The tabs, full width, the layout's toggles at their right end.
-    pub(super) fn insp_tabs(&self) -> Element<'_, Message> {
-        let tab = |t: InspTab| {
-            let on = self.view.insp_tab == t;
-            let words = text(t.label()).type_size(TAB).wrapping(text::Wrapping::None);
-            super::settings_panel::word_tab(words.into(), on, Some(Message::Insp(InspMsg::Tab(t))))
-        };
-        row![tab(InspTab::Sound), tab(InspTab::Fx), self.layout_toggles()].align_y(Alignment::Start).into()
-    }
-
-    /// A column's heading in the tabs' style (lit, not a switch), the toggles after the fx one.
-    pub(super) fn col_heading(&self, t: InspTab, toggles: bool) -> Element<'_, Message> {
-        let words = text(t.label()).type_size(TAB).wrapping(text::Wrapping::None);
-        let h = super::settings_panel::word_tab(words.into(), true, None);
-        if toggles { row![h, self.layout_toggles()].align_y(Alignment::Start).into() } else { h }
-    }
-
-    /// Two columns (disabled where the window is too narrow), and in two columns the hotspots'
-    /// column.
-    fn layout_toggles(&self) -> Element<'_, Message> {
-        let two = self.two_cols();
-        let fits = self.two_fits();
-        let ink = if two { theme::text() } else { theme::text_dim() };
-        let cols = button(container(icon(Icon::Columns, 16.0, if fits { ink } else { theme::text_faint() })).center(TOGGLE))
-            .width(TOGGLE)
-            .height(TOGGLE)
-            .padding(0)
-            .style(theme::icon_button(two))
-            .on_press_maybe((fits || two).then_some(Message::Insp(InspMsg::TwoColumns)));
-        let says = if two {
-            "one column: sound and fx as tabs"
-        } else if fits {
-            "two columns: sound beside fx (the panel twice as wide)"
+    /// The switch, full width (its thirds: sound, the line, fx), and in two columns the
+    /// hotspots' column's flame after it (its cell empty otherwise: the row keeps its shape).
+    pub(super) fn insp_switch_row(&self) -> Element<'_, Message> {
+        let f = Fader { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), shown: self.insp_shown(), middle: self.insp_middle() };
+        let says = if f.middle {
+            "sound or fx; the middle: both side by side, the panel twice as wide (drag the cap, or click a word)"
         } else {
-            "two columns: the window is too narrow for them"
+            "sound or fx (drag the cap, or click a word); the window is too narrow for both side by side"
         };
-        let mut r = Row::new().align_y(Alignment::Center).push(space().width(6)).push(crate::ui::audio_header::tip(cols.into(), says));
-        // Always there (its cell empty in one column): the row keeps its shape.
-        let hot: Element<'_, Message> = if two {
+        let switch = crate::ui::audio_header::tip(crossfader::switch(f, |i| Message::Insp(InspMsg::Fader(i))), says);
+        let hot: Element<'_, Message> = if self.two_cols() {
             let on = self.view.hot_col;
             let b = button(container(flame(if on { Flame::Fire } else { Flame::Off(theme::text_dim()) }, 13.0)).center(TOGGLE))
                 .width(TOGGLE)
@@ -257,12 +310,18 @@ impl Tangents {
                 .padding(0)
                 .style(theme::icon_button(on))
                 .on_press(Message::Insp(InspMsg::HotColumn));
-            crate::ui::audio_header::tip(b.into(), if on { "hotspots: back to sound beside fx" } else { "hotspots: in the left column, for good" })
+            let b = crate::ui::audio_header::tip(b.into(), if on { "hotspots: back to sound beside fx" } else { "hotspots: in the left column, for good" });
+            row![space().width(6), b].align_y(Alignment::Center).into()
         } else {
             space().width(0).into()
         };
-        r = r.push(hot);
-        r.into()
+        Row::new().push(container(switch).width(Length::Fill)).push(hot).align_y(Alignment::Center).into()
+    }
+
+    /// The fx column's heading in two columns, in the settings tabs' style (lit, not a switch).
+    pub(super) fn fx_heading(&self) -> Element<'_, Message> {
+        let words = text(InspTab::Fx.label()).type_size(TAB).wrapping(text::Wrapping::None);
+        super::settings_panel::word_tab(words.into(), true, None)
     }
 
     /// A description behind an info icon (see `ui::info`), by `key`: the icon for its row's end,
@@ -403,13 +462,16 @@ impl Tangents {
 }
 
 /// The look's steps (see `look`): `insp:sound`, `insp:fx` (the tab shown), `insp:two` (two
-/// columns toggled), `insp:hot` (the hotspots' column toggled), `peek` (the panel folded, full
+/// columns toggled), `insp:hot` (the hotspots' column toggled), `status:<words>` (an action's
+/// message, see `events`), `peek` (the panel folded, full
 /// screen, peeking as after a rest at the edge).
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     let m = match name {
         "insp:sound" => InspMsg::Tab(InspTab::Sound),
         "insp:fx" => InspMsg::Tab(InspTab::Fx),
         "insp:two" => InspMsg::TwoColumns,
+        // (An action's message over the events lane, beside the inspector's: see `events`.)
+        st if st.starts_with("status:") => return Some(super::events::look::status(app, st)),
         "insp:hot" => InspMsg::HotColumn,
         // The inspected audio track played as a one-shot (see `audio_view::playback`).
         "oneshot" => {

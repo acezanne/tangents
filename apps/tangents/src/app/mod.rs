@@ -68,6 +68,7 @@ pub mod heights;
 mod fit_lanes;
 pub mod history;
 pub mod keys;
+pub mod nav;
 pub mod key_panel;
 pub mod kits;
 mod kits_view;
@@ -219,7 +220,7 @@ const AMBIENT_TICK: Duration = Duration::from_millis(100);
 /// displays still get every frame (a stop's meters falling, a key's spectrum).
 const LIVELY_FOR: Duration = Duration::from_secs(3);
 /// How long an error stays in the toast.
-const STATUS_FOR: Duration = Duration::from_secs(6);
+pub(crate) const STATUS_FOR: Duration = Duration::from_secs(6);
 /// A change waiting this long is saved even while a gesture goes on.
 const GESTURE_SAVE_AFTER: Duration = Duration::from_secs(30);
 
@@ -313,6 +314,8 @@ pub enum Message {
     Hot(hotspots::HotMsg),
     /// The inspector's tabs, columns and peek (see `inspector_tabs`).
     Insp(inspector_tabs::InspMsg),
+    /// A key between the screens (see `nav`), once no text field has focus.
+    Nav(nav::NavMsg),
     /// A description's info icon: its text unfolded under its row, or folded (by key; see
     /// `ui::info`).
     Info(&'static str),
@@ -576,6 +579,8 @@ pub struct Tangents {
     canvas: canvas::CanvasState,
     hits: Vec<(usize, i64)>,
     pub status: Option<(String, Instant)>,
+    /// The keys between the screens' memory (see `nav`).
+    pub(crate) nav: nav::Nav,
     drag: Option<roll::Drag>,
     paint: Option<drums::Paint>,
     /// The select tool's drag on the drum grid: moving hits, or a marquee.
@@ -2026,6 +2031,7 @@ impl Tangents {
             view,
             projects: scoped::Scoped::new(projects, &scope_on),
             status: None,
+            nav: nav::Nav::default(),
             drag: None,
             paint: None,
             drum_drag: None,
@@ -2195,6 +2201,13 @@ impl Tangents {
         }
         let welcomed = self.gallery.welcome.is_some();
         let roomed = self.room.open;
+        let screen_before = self.screen();
+        // The left button held anywhere in the window: a drag may be under way (see `nav`).
+        match &message {
+            Message::Insp(inspector_tabs::InspMsg::Button(true)) => self.nav.held = true,
+            Message::Chords(chords::ChordMsg::Panel(chord_panel::PanelMsg::Release)) => self.nav.held = false,
+            _ => {}
+        }
         // Notes typed in the project panel are written before anything else happens (a
         // project left or copied keeps them; see `project_panel`).
         if self.pp.notes_typed.is_some() && !matches!(message, Message::Project(_) | Message::Tick(_) | Message::Backstop(_) | Message::In(..) | Message::Scrolled) {
@@ -2202,6 +2215,7 @@ impl Tangents {
         }
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
+        self.nav_after(screen_before);
         if let Some(m) = &control {
             self.movement_after(m);
         }
@@ -2285,6 +2299,7 @@ impl Tangents {
             Message::Mid(m) => return self.mid_msg(m),
             Message::Hot(m) => return self.hot_msg(m),
             Message::Insp(m) => return self.insp_msg(m),
+            Message::Nav(n) => self.nav_msg(n),
             Message::Info(key) => {
                 if !self.view.info_open.remove(key) {
                     self.view.info_open.insert(key);
@@ -2329,6 +2344,10 @@ impl Tangents {
                 return self.dispatch(*m);
             }
             Message::Key(event) => {
+                // The keys between the screens, on every screen (see `nav`).
+                if let Some(n) = nav::nav_key(&event) {
+                    return self.nav_pressed(n);
+                }
                 // A key let go ends its note wherever focus went meanwhile.
                 // The piano room takes every key while it shows (see `piano_room`).
                 if self.room.open {
@@ -2554,6 +2573,7 @@ impl Tangents {
             ("scroll fade", self.scroll_fading()),
             ("slide", self.sliding()),
             ("peek slide", self.peek_sliding()),
+            ("inspector switch", self.view.insp_slide.is_some()),
             ("piano room", self.room_frames()),
         ]
         .into_iter()
@@ -2955,7 +2975,9 @@ impl Tangents {
         self.zoom_tick(now);
         self.scroll_fade_tick();
         self.slide_tick();
+        self.nav_tick();
         self.peek_tick(now);
+        self.insp_slide_tick(now);
         self.room_tick(now);
         self.project_panel_tick(now);
         self.gallery_poll();

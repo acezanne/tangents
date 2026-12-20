@@ -16,7 +16,7 @@ use crate::ui::key_panel::text as draw_text;
 use crate::ui::theme::{self, Typeset as _, fade};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
 use iced::widget::text::Alignment as Align;
-use iced::widget::{button, row, text};
+use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 
 /// The line's band (the canvas' height).
@@ -96,21 +96,23 @@ pub fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-/// The switch: the left word, the line with its cap, the right word.
+/// The switch in thirds of its row: the left word centred in the first, the line with its cap
+/// the second, the right word centred in the last.
 pub fn switch<'a, M: Clone + 'a>(f: Fader<'a>, on: impl Fn(FaderInput) -> M + 'a) -> Element<'a, M> {
     let lit = |r: Rest| f.rest == r || f.rest == Rest::Middle;
-    let word = |w: &'a str, r: Rest| {
+    let word = |w: &'a str, r: Rest| -> Element<'a, M> {
         let ink = if lit(r) { theme::text() } else { theme::text_faint() };
-        button(text(w).type_size(WORDS).color(ink).wrapping(text::Wrapping::None))
+        let b = button(text(w).type_size(WORDS).color(ink).wrapping(text::Wrapping::None))
             .padding([2, 0])
             .style(theme::icon_button(false))
-            .on_press(on(FaderInput::Jump(r)))
+            .on_press(on(FaderInput::Jump(r)));
+        container(b).width(Length::FillPortion(1)).center_x(Length::FillPortion(1)).clip(true).into()
     };
     let line: Element<'a, FaderInput> =
-        canvas::Canvas::new(Line { rest: f.rest, shown: f.shown.clamp(0.0, 1.0), middle: f.middle }).width(Length::Fill).height(HEIGHT).into();
+        canvas::Canvas::new(Line { rest: f.rest, shown: f.shown.clamp(0.0, 1.0), middle: f.middle }).width(Length::FillPortion(1)).height(HEIGHT).into();
     let (left, right) = (word(f.left, Rest::Left), word(f.right, Rest::Right));
     let line = line.map(on);
-    row![left, line, right].spacing(8).align_y(Alignment::Center).into()
+    row![left, line, right].align_y(Alignment::Center).into()
 }
 
 struct Line {

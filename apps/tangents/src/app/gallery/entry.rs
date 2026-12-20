@@ -45,7 +45,7 @@ impl Entry {
 
     pub fn tip(self) -> &'static str {
         match self {
-            Entry::Room => "the piano room",
+            Entry::Room => crate::app::nav::ROOM_TIP,
             Entry::Tutorial | Entry::Manual => "coming soon",
         }
     }

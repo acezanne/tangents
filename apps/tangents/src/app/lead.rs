@@ -484,7 +484,7 @@ impl<M: Clone> canvas::Program<M> for HomeDot<'_, M> {
 
 /// The dot as an element filling its slot, with its tip.
 pub fn home_dot(dot: HomeDot<'_, Message>) -> iced::Element<'_, Message> {
-    let tip = iced::widget::container(iced::widget::text("back to welcome").size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    let tip = iced::widget::container(iced::widget::text(super::nav::HOME_TIP).size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     iced::widget::tooltip(iced::widget::canvas(dot).width(iced::Length::Fill).height(iced::Length::Fill), tip, iced::widget::tooltip::Position::Bottom)
         .gap(4)
         .into()

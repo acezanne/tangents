@@ -290,6 +290,9 @@ impl Tangents {
             ("⌃tab  ⇧⌃tab", "next / previous channel"),
             ("⇧⌘t", "create a to-do (drag or click)"),
             (SETTINGS_KEY, "settings (again: close)"),
+            (super::nav::BACK_KEY, "back toward the welcome screen"),
+            (super::nav::FORWARD_KEY, "forward to the screen just left"),
+            (super::nav::SCREEN_KEYS, "welcome / piano room / main screen"),
         ];
         let keys = keys.iter().fold(Column::new().spacing(3), |c, (k, what)| {
             c.push(inset(row![

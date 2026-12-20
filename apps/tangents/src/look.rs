@@ -37,7 +37,8 @@
 //!   newest session's page), `paste-setup` (the first bar's hits copied, four bars, the
 //!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track),
 //!   `autorepeat:<drums|canvas|roll|tab>` (autorepeat's ghosts after a hi-hat, a line or a
-//!   roll note; tab: filled, the next stage's ghosts));
+//!   roll note; tab: filled, the next stage's ghosts)), `status:<words>` (an action's message,
+//!   `_` for spaces);
 //! - `msg=note-colours:<fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
@@ -366,9 +367,10 @@ impl Look {
                 match s.as_mut().poll_next(&mut cx) {
                     std::task::Poll::Pending if waits < 2 => waits += 1,
                     std::task::Poll::Ready(Some(iced_runtime::Action::Widget(op))) => ops.push(op),
-                    // Only creating a to-do's answers (the element found, the capture): what
-                    // other tasks output stays unheard here, as it always was.
-                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ Message::Todo(_)))) => outputs.push(m),
+                    // Only creating a to-do's answers (the element found, the capture) and a
+                    // screen key's (once no text field has focus): what other tasks output
+                    // stays unheard here, as it always was.
+                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ (Message::Todo(_) | Message::Nav(_))))) => outputs.push(m),
                     std::task::Poll::Ready(Some(iced_runtime::Action::Window(iced_runtime::window::Action::Screenshot(_, channel)))) => {
                         let (w, h, rgba) = self.pixels();
                         let _ = channel.send(window::Screenshot::new(rgba, Size::new(w, h), self.scale));
@@ -675,7 +677,7 @@ impl Look {
     }
 }
 
-mod keys {
+pub(crate) mod keys {
     use iced::Event;
     use iced::keyboard::{self, Key, Location, Modifiers, key};
     use iced_runtime::core::SmolStr;

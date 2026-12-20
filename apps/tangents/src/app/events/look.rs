@@ -34,6 +34,14 @@ pub fn look(app: &mut Tangents, name: &str) -> bool {
     true
 }
 
+/// `status:<words>` (`_` for spaces): an action's message, as after an action (see
+/// `status_pill`).
+pub fn status(app: &mut Tangents, name: &str) -> bool {
+    let Some(words) = name.strip_prefix("status:") else { return false };
+    app.status = Some((words.replace('_', " "), std::time::Instant::now()));
+    true
+}
+
 /// Twelve bars of made-up playing, stopped, ending near capture beat 96; ten bars before them a
 /// few older notes (the wheel scrolls back to them).
 fn fill(app: &mut Tangents) {

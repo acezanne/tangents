@@ -400,3 +400,147 @@ fn the_playback_section_is_compact_its_waveform_first_its_controls_all_there_and
     let s = seen(&mut look);
     assert!(s.texts.iter().any(|(t, _)| t.starts_with("plays once")), "unfolded");
 }
+
+// ---- the switch (a crossfader: sound, both, fx) --------------------------------------------
+
+fn fader(a: &mut Tangents, i: crate::ui::crossfader::FaderInput) {
+    insp(a, InspMsg::Fader(i));
+}
+
+#[test]
+fn the_switch_has_three_rests_sound_both_fx_and_slides_between_them() {
+    use crate::ui::crossfader::{FaderInput::*, Rest};
+    let mut a = laid_out(1600.0);
+    let one = a.view.pane_w;
+    assert_eq!((a.insp_rest(), a.insp_shown()), (Rest::Left, 0.0), "sound first");
+    assert!(a.insp_middle(), "two columns fit 1600 points: the middle is there");
+    fader(&mut a, Jump(Rest::Right));
+    assert_eq!((a.view.insp_tab, a.insp_rest()), (InspTab::Fx, Rest::Right));
+    // The cap slides there on the ticks (frames while it does), then rests.
+    assert!(a.frame_reasons().contains(&"inspector switch"));
+    let t0 = Instant::now();
+    a.insp_slide_tick(t0);
+    assert_eq!(a.insp_shown(), 0.0, "from where it was");
+    a.insp_slide_tick(t0 + super::SWITCH_SLIDE / 2);
+    assert!(a.insp_shown() > 0.5 && a.insp_shown() < 1.0, "on its way: {}", a.insp_shown());
+    a.insp_slide_tick(t0 + super::SWITCH_SLIDE);
+    assert_eq!(a.insp_shown(), 1.0);
+    assert!(!a.frame_reasons().contains(&"inspector switch"), "at rest: no frames");
+    // The middle: both side by side, the panel twice as wide.
+    fader(&mut a, Release { from: 0.55, to: Rest::Middle });
+    assert!(a.two_cols() && a.insp_rest() == Rest::Middle);
+    assert_eq!(a.view.pane_w, two_width(one));
+    assert_eq!(a.insp_shown(), 0.55, "from where it was let go");
+    // An end: one column again, that side.
+    fader(&mut a, Jump(Rest::Left));
+    assert!(!a.two_cols() && a.view.insp_tab == InspTab::Sound && a.view.pane_w == one);
+    // With the hotspots' column the ends switch sound and fx in it; the middle: back beside.
+    fader(&mut a, Jump(Rest::Middle));
+    insp(&mut a, InspMsg::HotColumn);
+    assert!(a.hot_column());
+    fader(&mut a, Jump(Rest::Right));
+    assert!(a.hot_column() && a.view.insp_tab == InspTab::Fx && a.insp_rest() == Rest::Right, "the hotspots kept");
+    fader(&mut a, Jump(Rest::Middle));
+    assert!(a.two_cols() && !a.hot_column() && a.insp_rest() == Rest::Middle);
+}
+
+#[test]
+fn where_two_columns_do_not_fit_the_middle_is_not_there() {
+    use crate::ui::crossfader::{FaderInput::*, Rest};
+    let mut a = laid_out(1000.0);
+    assert!(!a.insp_middle());
+    fader(&mut a, Release { from: 0.6, to: Rest::Middle });
+    assert!(!a.two_cols() && !a.view.two_col, "no middle: not two columns");
+    assert_eq!(a.insp_rest(), Rest::Right, "the nearer end");
+    fader(&mut a, Jump(Rest::Middle));
+    assert_eq!(a.insp_rest(), Rest::Right, "a jump to the middle: the nearer end of where the cap is");
+}
+
+#[test]
+fn the_prefs_as_they_were_written_map_onto_the_rests() {
+    use crate::model::project::{InspectorPrefs, Store};
+    use crate::ui::crossfader::Rest;
+    let root = crate::tempdir::TempDir::new("insp-rests");
+    let store = || Store::new(root.to_path_buf());
+    for (p, wide, narrow) in [
+        (InspectorPrefs::default(), Rest::Left, Rest::Left),
+        (InspectorPrefs { fx: true, ..InspectorPrefs::default() }, Rest::Right, Rest::Right),
+        (InspectorPrefs { two_columns: true, ..InspectorPrefs::default() }, Rest::Middle, Rest::Left),
+        (InspectorPrefs { fx: true, two_columns: true, hotspots_column: false }, Rest::Middle, Rest::Right),
+        (InspectorPrefs { fx: true, two_columns: true, hotspots_column: true }, Rest::Right, Rest::Right),
+    ] {
+        let s = store();
+        let mut prefs = s.prefs();
+        prefs.inspector = Some(p);
+        s.write_prefs(&prefs).unwrap();
+        let mut a = Tangents::boot(Some(store()));
+        for (room, want) in [(1600.0, wide), (1000.0, narrow)] {
+            a.view.room = room;
+            a.view.avail_w = room - a.view.pane_w;
+            a.fit_pane();
+            assert_eq!(a.insp_rest(), want, "{p:?} in {room}");
+            assert_eq!(a.insp_shown(), want.at(), "{p:?}: the cap at its rest");
+        }
+    }
+}
+
+/// The texts in one row: their centres.
+fn row_centres(s: &Seen, left: &str, right: &str) -> Option<(f32, f32)> {
+    let l = s.texts.iter().find(|(t, _)| t == left)?.1;
+    let r = s.texts.iter().filter(|(t, _)| t == right).find(|(_, r)| (r.center_y() - l.center_y()).abs() < 1.0)?.1;
+    Some((l.center_x(), r.center_x()))
+}
+
+#[test]
+fn the_switch_is_laid_out_in_thirds_at_both_sizes() {
+    for size in ["960x640", "1440x900"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let s = seen(&mut look);
+        let Some((l, r)) = row_centres(&s, "sound", "fx") else { panic!("{size}: the switch's words in one row") };
+        // Each word centred in its third: a row 1.5 times their distance wide, starting a
+        // sixth of it before the left word's centre.
+        let w = 1.5 * (r - l);
+        let x0 = l - w / 6.0;
+        let left = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
+        assert!(x0 >= left && x0 < left + 40.0, "{size}: the row from the panel's left edge: {x0} vs {left}");
+        assert!(w > look.app.view.pane_w - 90.0 && w < look.app.view.pane_w, "{size}: the row across the panel: {w} of {}", look.app.view.pane_w);
+    }
+}
+
+// ---- the add-fx row at the chain's end ------------------------------------------------------
+
+#[test]
+fn the_add_fx_row_ends_every_chain_empty_or_not_and_opens_the_list() {
+    let Some(mut look) = window("1440x1400") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for (setup, name, ch) in [("msg=inspect:drums", "drums", Channel::Drums), ("msg=tab:main", "main", Channel::Main), ("msg=inspect:i0", "i0", Channel::Inst(0))] {
+        step(&mut look, setup);
+        let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
+        step(&mut look, &format!("msg=add-fx:{name}:tg-space"));
+        let _ = look.app.update(Message::Mix(MixMsg::Tab(ch)));
+        let s = seen(&mut look);
+        let add = *find(&s, "add fx").unwrap_or_else(|| panic!("{setup}: the row"));
+        let fx = *find(&s, "tg-space").unwrap_or_else(|| panic!("{setup}: the effect added"));
+        assert!(fx.y < add.y, "{setup}: the row after the chain's last effect");
+        assert!(add.height >= 10.0);
+        // Empty: the row alone, no sentence.
+        while let Some(fx) = look.app.studio.effects(ch).first().map(|f| f.slot) {
+            let _ = look.app.update(Message::Mix(MixMsg::RemoveFx(fx)));
+        }
+        let s = seen(&mut look);
+        assert_eq!(count(&s, "add fx"), 1, "{setup}: empty chain: the row");
+        assert!(!s.texts.iter().any(|(t, _)| t.starts_with("no effects")), "{setup}: no sentence");
+        // A press on it opens the list of effects, as the chooser did.
+        let r = *find(&s, "add fx").unwrap_or_else(|| panic!("{setup}"));
+        step(&mut look, &format!("click={},{}", r.center_x(), r.center_y()));
+        assert_eq!(look.app.view.popup, Some(crate::state::Popup::Fx), "{setup}: a click opens the list");
+        let s = seen(&mut look);
+        assert!(count(&s, "tg-space") >= 1, "{setup}: the list open");
+        let _ = look.app.update(Message::Dismiss);
+    }
+}

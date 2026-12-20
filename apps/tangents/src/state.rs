@@ -380,6 +380,8 @@ pub struct View {
     pub insp_tab: crate::app::inspector_tabs::InspTab,
     pub two_col: bool,
     pub hot_col: bool,
+    /// The sound / fx switch's cap sliding to its rest (none at rest).
+    pub insp_slide: Option<crate::app::inspector_tabs::InspSlide>,
     pub col_w: f32,
     pub peek: crate::app::inspector_tabs::Peek,
     /// The descriptions unfolded under their info icons (see `ui::info`), by key. Not saved.
@@ -484,6 +486,7 @@ impl Default for View {
             insp_tab: crate::app::inspector_tabs::InspTab::Sound,
             two_col: false,
             hot_col: false,
+            insp_slide: None,
             col_w: 0.0,
             peek: crate::app::inspector_tabs::Peek::default(),
             info_open: std::collections::BTreeSet::new(),

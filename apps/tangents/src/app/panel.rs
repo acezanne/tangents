@@ -328,23 +328,24 @@ impl Tangents {
             InspTab::Sound => (self.sound_content(), empty()),
             InspTab::Fx => (empty(), self.fx_content()),
         };
-        let tabs = container(self.insp_tabs()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
-        let list = self.head_rows().push(tabs).push(sound).push(fx);
+        let switch = container(self.insp_switch_row()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
+        let list = self.head_rows().push(switch).push(sound).push(fx);
         column![self.head_block(), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
             .spacing(theme::CARD_GAP)
             .into()
     }
 
-    /// Two columns: on the left the head, its rows and the sound (one list), on the right the fx,
-    /// each under its heading, each scrolling on its own.
+    /// Two columns: on the left the head, its rows, the switch (where it is in one column) and
+    /// the sound (one list), on the right the fx under its heading, each scrolling on its own.
     fn two_column_inspector(&self) -> Element<'_, Message> {
-        use super::inspector_tabs::{FX_SCROLL, InspTab};
-        let heading = |t: InspTab, toggles: bool| container(self.col_heading(t, toggles)).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
-        let list = self.head_rows().push(heading(InspTab::Sound, false)).push(self.sound_content());
+        use super::inspector_tabs::FX_SCROLL;
+        let switch = container(self.insp_switch_row()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
+        let list = self.head_rows().push(switch).push(self.sound_content());
         let left = column![self.head_block(), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
             .spacing(theme::CARD_GAP)
             .width(self.col_inner_w());
-        let right = column![heading(InspTab::Fx, true), theme::scroll(self.fx_content()).style(theme::inspector_scroller).id(FX_SCROLL).height(Length::Fill)]
+        let heading = container(self.fx_heading()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO });
+        let right = column![heading, theme::scroll(self.fx_content()).style(theme::inspector_scroller).id(FX_SCROLL).height(Length::Fill)]
             .spacing(theme::CARD_GAP)
             .width(Length::Fill);
         row![left, right].spacing(theme::PANEL_PAD - 1.0).into()
@@ -1082,24 +1083,10 @@ impl Tangents {
 
     pub(in crate::app) fn effects(&self) -> Element<'_, Message> {
         let ch = self.tab();
-        let open = self.view.popup == Some(Popup::Fx);
-        // A chooser: it opens the list of effects to add.
-        let add = button(controls::with_caret(
-            row![icon(Icon::Plus, 11.0, theme::text_dim()), text("fx").type_size(TEXT_SM)].spacing(4).align_y(Alignment::Center),
-            open,
-        ))
-        .padding([3, 8])
-        .style(theme::trigger(open))
-        .on_press(Message::Toggle(Popup::Fx));
-        let add = anchored(add, open.then(|| self.fx_list(|id| mix(MixMsg::AddFx(id)))), Align::End, Message::Dismiss);
         let mut col = Column::new().spacing(6);
         let title = if ch == Channel::Main { "main inserts" } else { "fx" };
-        // The chooser's caret on the right edge (its ground hangs out).
-        col = col.push(hang(row![caption(title), space().width(Length::Fill), add].align_y(Alignment::Center), 0.0, 8.0));
+        col = col.push(caption(title));
         let chain = self.studio.effects(ch);
-        if chain.is_empty() {
-            col = col.push(text("no effects. add one to shape this channel's sound.").type_size(theme::CAPTION).color(theme::text_faint()));
-        }
         // Each effect a row (see `rows`): its header (its switch, gamepad, bin, flame and
         // chevron) over its controls while open.
         let s = self.scope(ch, false);
@@ -1109,7 +1096,25 @@ impl Tangents {
         let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &rows), move |from, to| mix(MixMsg::MoveFx(ch, from, to)), move |k, at| {
             Message::Ctx(super::context::CtxMsg::FxMenu(ch, slots.get(k).copied().unwrap_or(usize::MAX), at))
         });
-        col.push(container(rows).padding(Padding { top: 4.0, ..Padding::ZERO })).into()
+        col.push(container(rows).padding(Padding { top: 4.0, ..Padding::ZERO })).push(self.add_fx_row()).into()
+    }
+
+    /// The chain's last row, also when it is empty: a whole row as tall as the chord lane's
+    /// blocks, in their style (a plus and a puzzle piece, "add fx"); it opens the list of effects
+    /// to add.
+    fn add_fx_row(&self) -> Element<'_, Message> {
+        let open = self.view.popup == Some(Popup::Fx);
+        let ink = if open { theme::text() } else { theme::text_dim() };
+        let words = row![icon(Icon::Plus, 12.0, ink), icon(Icon::Puzzle, 15.0, ink), text("add fx").type_size(TEXT_SM).color(ink).wrapping(text::Wrapping::None)]
+            .spacing(6)
+            .align_y(Alignment::Center);
+        let add = button(container(words).center(Length::Fill))
+            .width(Length::Fill)
+            .height(super::sections::BLOCK_H)
+            .padding(0)
+            .style(theme::chord_block(open, 0.6, None))
+            .on_press(Message::Toggle(Popup::Fx));
+        anchored(add, open.then(|| self.fx_list(|id| mix(MixMsg::AddFx(id)))), Align::End, Message::Dismiss).into()
     }
 
     /// An effect's controls: a tg- effect's own panel, a built-in's faders, or a scanned

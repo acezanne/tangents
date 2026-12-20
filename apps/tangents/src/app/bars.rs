@@ -1,5 +1,5 @@
-//! The bar buttons right of the canvas and the piano roll (see `model::bars`): "+1", "×2", "/2"
-//! and "−1", each one undo step.
+//! The bar buttons right of the canvas and the piano roll (see `model::bars`): "+4", "+1", "×2",
+//! "/2", "−1" and "−4", each one undo step ("+4" is "+1" four times over, "−4" cuts as "−1").
 //!
 //! **×2** copies everything in the first half into the second, so the doubled arrangement plays
 //! as the old one twice:
@@ -48,23 +48,32 @@ impl Tangents {
             return;
         }
         match step {
-            BarStep::Add => self.add_bar(),
+            BarStep::Add => self.add_bars(1),
+            BarStep::Add4 => self.add_bars(4),
             BarStep::Double => self.double_bars(),
-            BarStep::Halve | BarStep::Remove => self.cut_bars(step.bars_after(bars), step == BarStep::Halve),
+            BarStep::Halve | BarStep::Remove | BarStep::Remove4 => self.cut_bars(step.bars_after(bars), step == BarStep::Halve),
         }
     }
 
-    /// "+1": a bar that copies the last one (see `Studio::duplicate_last_bar`; the canvas shapes
-    /// starting in the last bar are copied too, whole).
-    fn add_bar(&mut self) {
+    /// "+1" (`n` 1) and "+4": `n` bars, each a copy of the last one (see
+    /// `Studio::duplicate_last_bar`; the canvas shapes starting in the last bar are copied too,
+    /// whole), in one gesture: one undo step.
+    fn add_bars(&mut self, n: usize) {
         let key = self.studio.gesture("duplicate-bar");
-        let r = self.studio.duplicate_last_bar(&key).and_then(|end| {
-            let q = soundcraft_time::TICKS_PER_QUARTER as f64;
-            let shapes = crate::model::shapes::with_last_bar_copied(&self.canvas.shapes, end as f64 / q, self.studio.ticks_per_bar() as f64 / q);
-            // A fresh mark: undo takes the copied shapes away with the bar.
-            let mark = self.new_mark();
-            self.commit(&key, mark, shapes)
-        });
+        let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let bar = self.studio.ticks_per_bar() as f64 / q;
+        let mut shapes = self.canvas.shapes.clone();
+        let r = (0..n)
+            .try_for_each(|_| {
+                let end = self.studio.duplicate_last_bar(&key)?;
+                shapes = crate::model::shapes::with_last_bar_copied(&shapes, end as f64 / q, bar);
+                Ok(())
+            })
+            .and_then(|()| {
+                // A fresh mark: undo takes the copied shapes away with the bars.
+                let mark = self.new_mark();
+                self.commit(&key, mark, shapes)
+            });
         self.studio.end_gesture();
         self.report(r);
     }
@@ -101,7 +110,7 @@ impl Tangents {
         self.commit(key, mark, shapes)
     }
 
-    /// "−1" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
+    /// "−1", "−4" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
     /// curves keep their first half (an auto-automate loop stays whole).
     fn cut_bars(&mut self, bars: i64, halve: bool) {
         let key = self.studio.gesture("bars");
@@ -457,5 +466,63 @@ mod tests {
         assert_eq!(a.studio.bars(), 998);
         press(&mut a, BarStep::Halve);
         assert_eq!(a.studio.bars(), 499);
+        // Four more would pass 999; four fewer would leave none.
+        a.studio.action("bars", |s, k| s.set_bars(k, 996)).unwrap();
+        press(&mut a, BarStep::Add4);
+        assert_eq!(a.studio.bars(), 996, "+4 at 996");
+        assert!(a.status.take().is_some(), "it says why");
+        a.studio.action("bars", |s, k| s.set_bars(k, 4)).unwrap();
+        press(&mut a, BarStep::Remove4);
+        assert_eq!(a.studio.bars(), 4, "−4 at four bars");
+        assert!(a.status.take().is_some(), "it says why");
+    }
+
+    /// "+4" is "+1" four times over in one undo step; "−4" cuts four bars as "−1" cuts one.
+    #[test]
+    fn four_bars_on_and_off_each_one_undo_step() {
+        let (mut a, _wav) = filled();
+        let one = content(&a);
+        press(&mut a, BarStep::Add4);
+        assert!(a.status.is_none(), "{:?}", a.status);
+        let four = content(&a);
+        assert_eq!(four.bars, one.bars + 4);
+        let (mut b, _wav2) = filled();
+        for _ in 0..4 {
+            press(&mut b, BarStep::Add);
+        }
+        assert_eq!(content(&b), four, "as four +1s");
+        let _ = a.update(Message::Undo);
+        assert_eq!(content(&a), one, "one undo step");
+        let _ = a.update(Message::Redo);
+        assert_eq!(content(&a), four, "and redo");
+        press(&mut a, BarStep::Remove4);
+        assert_eq!(content(&a).bars, one.bars);
+        let _ = a.update(Message::Undo);
+        assert_eq!(content(&a), four, "−4 undone in one step");
+    }
+
+    /// The six buttons in the tail beside the grid: one column where the editor has room,
+    /// else two by two; each whole in the tail and on the editor, none touching another.
+    #[test]
+    fn the_six_buttons_fit_the_tail() {
+        use crate::model::viewport::TAIL;
+        use crate::ui::piano_roll::tail_buttons;
+        for h in [200.0, 240.0, 300.0, 400.0, 700.0] {
+            let (label, b) = tail_buttons(iced::Size::new(900.0, h));
+            let column = b.iter().all(|(_, c)| (c.x - label.x).abs() < 0.01);
+            assert_eq!(column, h >= 300.0, "{h}: one column where there is room");
+            if column {
+                assert!(b.windows(2).all(|w| w[0].1.y < w[1].1.y), "{h}: top to bottom: +4 +1 ×2 /2 −1 −4");
+            }
+            for (s, c) in b {
+                assert!((c.x - label.x).abs() + 14.0 <= TAIL / 2.0 + 0.01, "{h}: {s:?} in the tail");
+                assert!(c.y - 14.0 > label.y && c.y + 14.0 <= h, "{h}: {s:?} under the label, on the editor");
+            }
+            for (i, (s, c)) in b.iter().enumerate() {
+                for (t, d) in &b[i + 1..] {
+                    assert!(c.distance(*d) >= 29.0, "{h}: {s:?} and {t:?} apart");
+                }
+            }
+        }
     }
 }

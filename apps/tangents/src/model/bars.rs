@@ -1,14 +1,15 @@
-//! The arrangement's length controls, right of the canvas and the piano roll: "+1", "×2", "/2"
-//! and "−1" under a small "bars" label, and the pure side of what they do to the shapes, the
+//! The arrangement's length controls, right of the canvas and the piano roll: "+4", "+1", "×2",
+//! "/2", "−1" and "−4" under a small "bars" label, and the pure side of what they do to the shapes, the
 //! matrix's curves and the rendered notes' details (the app does the rest, `app::bars`).
 //!
-//! - **+1** adds a bar that copies the last one.
+//! - **+1** adds a bar that copies the last one; **+4** four of them (one undo step).
 //! - **×2** doubles the length and copies everything in the first half into the second, so the
 //!   doubled arrangement plays as the old one twice. Disabled when it would pass [`MAX_BARS`].
 //! - **/2** halves the length and keeps the first half; what starts in the second half is
 //!   removed, as "−1" removes what starts in the bar it takes away. Disabled at one bar and at
 //!   odd counts (half of an odd count is not a whole number of bars).
-//! - **−1** takes the last bar away. Disabled at one bar.
+//! - **−1** takes the last bar away. Disabled at one bar. **−4** the last four: disabled at four
+//!   bars or fewer.
 
 use crate::model::matrix::{Curve, Matrix, Row, Source, Strokes, value_at};
 use crate::model::settings::Detail;
@@ -17,36 +18,42 @@ use crate::model::shapes::{Anchor, Pt, Shape};
 /// The longest arrangement, in bars.
 pub const MAX_BARS: i64 = 999;
 
-/// One of the four length buttons.
+/// One of the six length buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BarStep {
+    Add4,
     Add,
     Double,
     Halve,
     Remove,
+    Remove4,
 }
 
 impl BarStep {
     /// Top to bottom.
-    pub const ALL: [BarStep; 4] = [BarStep::Add, BarStep::Double, BarStep::Halve, BarStep::Remove];
+    pub const ALL: [BarStep; 6] = [BarStep::Add4, BarStep::Add, BarStep::Double, BarStep::Halve, BarStep::Remove, BarStep::Remove4];
 
     /// The button's text.
     pub fn glyph(self) -> &'static str {
         match self {
+            BarStep::Add4 => "+4",
             BarStep::Add => "+1",
             BarStep::Double => "×2",
             BarStep::Halve => "/2",
             BarStep::Remove => "−1",
+            BarStep::Remove4 => "−4",
         }
     }
 
     /// What it does, in plain words (its tooltip).
     pub fn hint(self) -> &'static str {
         match self {
+            BarStep::Add4 => "add four bars, copies of the last",
             BarStep::Add => "add a bar, a copy of the last",
             BarStep::Double => "double the length, everything copied",
             BarStep::Halve => "halve the length, keep the first half",
             BarStep::Remove => "remove the last bar",
+            BarStep::Remove4 => "remove the last four bars",
         }
     }
 
@@ -54,10 +61,12 @@ impl BarStep {
     pub fn refusal(self, bars: i64) -> Option<&'static str> {
         match self {
             BarStep::Add if bars >= MAX_BARS => Some("999 bars is the most"),
+            BarStep::Add4 if bars + 4 > MAX_BARS => Some("four more would pass 999 bars"),
             BarStep::Double if bars * 2 > MAX_BARS => Some("doubled it would pass 999 bars"),
             BarStep::Halve if bars <= 1 => Some("one bar is the least"),
             BarStep::Halve if bars % 2 != 0 => Some("an odd number of bars does not halve"),
             BarStep::Remove if bars <= 1 => Some("one bar is the least"),
+            BarStep::Remove4 if bars <= 4 => Some("one bar is the least: four would leave none"),
             _ => None,
         }
     }
@@ -65,10 +74,12 @@ impl BarStep {
     /// The bar count after it (unchecked).
     pub fn bars_after(self, bars: i64) -> i64 {
         match self {
+            BarStep::Add4 => bars + 4,
             BarStep::Add => bars + 1,
             BarStep::Double => bars * 2,
             BarStep::Halve => bars / 2,
             BarStep::Remove => bars - 1,
+            BarStep::Remove4 => bars - 4,
         }
     }
 }
@@ -240,8 +251,12 @@ mod tests {
         assert_eq!(BarStep::Double.refusal(499), None);
         assert!(BarStep::Double.refusal(500).is_some());
         assert!(BarStep::Add.refusal(MAX_BARS).is_some());
-        assert_eq!(BarStep::ALL.map(|s| s.bars_after(8)), [9, 16, 4, 7]);
-        assert_eq!(BarStep::ALL.map(BarStep::glyph), ["+1", "×2", "/2", "−1"]);
+        assert_eq!(BarStep::Add4.refusal(MAX_BARS - 4), None);
+        assert!(BarStep::Add4.refusal(MAX_BARS - 3).is_some(), "four more would pass the most");
+        assert!(BarStep::Remove4.refusal(4).is_some() && BarStep::Remove4.refusal(1).is_some(), "four or fewer: none would be left");
+        assert_eq!(BarStep::Remove4.refusal(5), None);
+        assert_eq!(BarStep::ALL.map(|s| s.bars_after(8)), [12, 9, 16, 4, 7, 4]);
+        assert_eq!(BarStep::ALL.map(BarStep::glyph), ["+4", "+1", "×2", "/2", "−1", "−4"]);
     }
 
     #[test]

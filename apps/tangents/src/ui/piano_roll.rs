@@ -1,7 +1,8 @@
 //! The piano roll canvas: a bar ruler on top, a piano-key gutter with note names on the left,
 //! scale-aware pitch lanes, the shared time grid, the notes (in the active instrument's colour;
 //! the notes its canvas shapes render shown as dim read-only ghosts), the playhead, and the bar
-//! buttons right of the grid ("+1", "×2", "/2", "−1" under "bars", see `model::bars`).
+//! buttons right of the grid ("+4", "+1", "×2", "/2", "−1", "−4" under "bars", see
+//! `model::bars`; in a column, or two by two where the editor is short).
 //!
 //! The canvas only draws and reports the pointer ([`RollInput`]); what a press or drag does is
 //! decided by the app (`app::roll`), so it can be tested without a window. Hover is the canvas's
@@ -24,10 +25,14 @@ use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// The bar buttons' size and spacing, and the height of the "bars" label's line above them.
+/// The bar buttons' size and spacing, and the height of the "bars" label's line above them; the
+/// least gap in one column (else two by two); the two columns' centres either side of the
+/// tail's middle.
 const BAR_D: f32 = 28.0;
 const BAR_GAP: f32 = 8.0;
 const BAR_LABEL: f32 = 22.0;
+const COLUMN_GAP: f32 = 4.0;
+const PAIR_DX: f32 = 15.0;
 const BLACK: [bool; 12] = [false, true, false, true, false, false, true, false, true, false, true, false];
 
 /// What the pointer did; positions are canvas-local.
@@ -341,18 +346,36 @@ fn hash_of(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
     h.finish()
 }
 
-/// The bar buttons' column (see `model::bars`): the "bars" label's centre and the buttons'
-/// centres top to bottom, just right of the visible grid, in the middle of an editor with a
-/// ruler. A short editor packs them closer.
-pub fn tail_buttons(size: Size) -> (Point, [(BarStep, Point); 4]) {
+/// The bar buttons (see `model::bars`): the "bars" label's centre and the buttons' centres,
+/// just right of the visible grid, in the middle of an editor with a ruler. In one column top
+/// to bottom where the editor has room for all six and one more step (autorepeat's toggle
+/// under them); else two by two in three rows (+1 +4, ×2 /2, −1 −4), the tail just wide
+/// enough. A short editor packs them closer.
+pub fn tail_buttons(size: Size) -> (Point, [(BarStep, Point); 6]) {
     let x = timeline::right(size.width) + TAIL / 2.0;
     let room = size.height - RULER_H;
-    let gap = ((room - BAR_LABEL - 4.0 * BAR_D - 8.0) / 3.0).clamp(2.0, BAR_GAP);
-    let total = BAR_LABEL + 4.0 * BAR_D + 3.0 * gap;
+    let one_column = room >= BAR_LABEL + 7.0 * BAR_D + 6.0 * COLUMN_GAP + 8.0;
+    let rows = if one_column { 6.0 } else { 3.0 };
+    let gap = ((room - BAR_LABEL - rows * BAR_D - 8.0) / (rows - 1.0)).clamp(2.0, BAR_GAP);
+    let total = BAR_LABEL + rows * BAR_D + (rows - 1.0) * gap;
     let top = RULER_H + ((room - total) / 2.0).max(2.0);
+    let row_y = |i: f32| top + BAR_LABEL + BAR_D / 2.0 + i * (BAR_D + gap);
     let mut i = 0.0;
     let at = BarStep::ALL.map(|s| {
-        let c = Point::new(x, top + BAR_LABEL + BAR_D / 2.0 + i * (BAR_D + gap));
+        let c = if one_column {
+            Point::new(x, row_y(i))
+        } else {
+            // (row, side): the small steps on the left, the big ones on the right.
+            let (r, side) = match s {
+                BarStep::Add => (0.0, -1.0),
+                BarStep::Add4 => (0.0, 1.0),
+                BarStep::Double => (1.0, -1.0),
+                BarStep::Halve => (1.0, 1.0),
+                BarStep::Remove => (2.0, -1.0),
+                BarStep::Remove4 => (2.0, 1.0),
+            };
+            Point::new(x + side * PAIR_DX, row_y(r))
+        };
         i += 1.0;
         (s, c)
     });
@@ -376,16 +399,19 @@ pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<BarSt
     let Some((step, c)) = buttons.into_iter().find(|(s, _)| hot == Some(*s)) else { return };
     let words = step.refusal(bars).unwrap_or(step.hint());
     let w = 6.0 * words.chars().count() as f32 + 16.0;
-    let r = Rectangle { x: (c.x - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
+    // Left of the buttons (of the left ones, two by two).
+    let left = buttons.iter().map(|(_, c)| c.x).fold(f32::MAX, f32::min);
+    let r = Rectangle { x: (left - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
     rounded(f, r, 10.0, fade(theme::background(), 0.94));
     label(f, words, Point::new(r.x + w / 2.0, c.y), 10.5, theme::text_dim(), Alignment::Center);
 }
 
 /// Autorepeat's toggle: under the bar buttons, a step below the last.
 pub fn repeat_button(size: Size) -> Point {
-    let (_, b) = tail_buttons(size);
-    let (c3, c4) = (b[2].1, b[3].1);
-    Point::new(c4.x, c4.y + (c4.y - c3.y) + 6.0)
+    let (label, b) = tail_buttons(size);
+    let last = b.iter().map(|(_, c)| c.y).fold(f32::MIN, f32::max);
+    let before = b.iter().map(|(_, c)| c.y).filter(|y| *y < last - 0.5).fold(f32::MIN, f32::max);
+    Point::new(label.x, last + (last - before) + 6.0)
 }
 
 /// Autorepeat's toggle: a button as the bar buttons are, its icon a note and its dashed

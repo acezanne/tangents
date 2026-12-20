@@ -281,6 +281,11 @@ impl Panel {
         }
     }
 
+    /// Its top bar or an edge held (a drag under way).
+    pub fn held(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     /// Whether the switch is sliding.
     #[cfg(test)]
     pub fn sliding(&self) -> bool {

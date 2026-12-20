@@ -15,6 +15,10 @@
 //!
 //! cmd , (ctrl , off macOS: `command()` is ctrl there) opens the settings, again closes them.
 //!
+//! cmd ⌫ back toward the welcome screen, shift cmd ⌫ forward to the screen just left, cmd 1 / 2
+//! / 3 the welcome screen, the piano room, the main screen (on every screen, taken before the
+//! rest: see `nav`; plain ⌫ deletes as before).
+//!
 //! The key left of 1 (and the key left of Z on ISO keyboards), held: main's aux returns alone
 //! while held (see `aux_solo`; it takes its press and release before these shortcuts).
 //!
@@ -186,9 +190,18 @@ pub fn unless_typing(m: Message) -> Task<Message> {
     iced::advanced::widget::operate(count).then(move |c| if c.focused.is_none() { Task::done(m.clone()) } else { Task::none() })
 }
 
+/// `m`, once it is clear that no text field has focus within the container `root` (see
+/// [`unless_typing`]).
+pub fn unless_typing_in(root: &'static str, m: Message) -> Task<Message> {
+    let count = iced::advanced::widget::operation::scope(root.into(), focusable::count());
+    iced::advanced::widget::operate(count).then(move |c| if c.focused.is_none() { Task::done(m.clone()) } else { Task::none() })
+}
+
 /// The main window's root container, and the matrix window's: operations on focus are scoped
-/// to one window by them.
+/// to one window by them. Around every screen of the main window (the welcome screen's, the
+/// piano room's, the main one's): [`SCREENS_ROOT`].
 pub const MAIN_ROOT: &str = "tangents-main-root";
+pub const SCREENS_ROOT: &str = "tangents-screens-root";
 pub const MATRIX_ROOT: &str = "tangents-matrix-root";
 
 /// Focuses field `id` within the window whose root is `root`, leaving the other window's focus

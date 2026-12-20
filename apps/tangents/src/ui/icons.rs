@@ -89,8 +89,8 @@ pub enum Icon {
     Perf,
     /// A wave tool mode: two cycles of that wave (see `model::wave`).
     Shape(crate::model::wave::WaveKind),
-    /// The inspector's two columns (sound beside fx).
-    Columns,
+    /// An effect to add: a puzzle piece, a knob out of its top and one out of its right side.
+    Puzzle,
     /// A description behind it: a circled "i" (see `ui::info`).
     Info,
     /// A new version: a stem with a branch off it, a dot at each end.
@@ -371,9 +371,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.rectangle(p(4.0, 5.0), Size::new(16.0, 14.0));
             poly(b, &[(4.0, 9.0), (20.0, 9.0)]);
         }
-        Icon::Columns => {
-            b.rectangle(p(4.0, 5.0), Size::new(7.0, 14.0));
-            b.rectangle(p(13.0, 5.0), Size::new(7.0, 14.0));
+        Icon::Puzzle => {
+            // A square body (x and y 3.5 … 20.5 with its knobs), each knob a round on a neck.
+            poly(b, &[(3.5, 8.5), (7.77, 8.5)]);
+            arc(b, (9.5, 6.3), 2.8, 128.2, 411.8);
+            poly(b, &[(11.23, 8.5), (15.5, 8.5), (15.5, 12.77)]);
+            arc(b, (17.7, 14.5), 2.8, 218.2, 501.8);
+            poly(b, &[(15.5, 16.23), (15.5, 20.5), (3.5, 20.5), (3.5, 8.5)]);
         }
         Icon::Info => {
             b.circle(p(12.0, 12.0), 9.0);

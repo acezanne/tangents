@@ -438,7 +438,10 @@ impl Tangents {
         })
         .width(Length::Fill)
         .height(Length::Fill);
-        stack![main, welcome, room, corner, lead].width(Length::Fill).height(Length::Fill).into()
+        // An id round every screen: a check for a focused text field keeps to this window (see
+        // `nav`).
+        let screens = stack![main, welcome, room, corner, lead].width(Length::Fill).height(Length::Fill);
+        iced::widget::container(screens).id(super::keys::SCREENS_ROOT).width(Length::Fill).height(Length::Fill).into()
     }
 }
 

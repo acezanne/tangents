@@ -61,6 +61,12 @@ pub const SUB_H: f32 = 44.0;
 /// Room above the lane, and between the open lanes.
 const PAD: f32 = 4.0;
 const GAP: f32 = 2.0;
+/// The message pill's fade in and out (seconds), its words' side padding and their estimated
+/// width each (`TEXT_SM`).
+const STATUS_FADE_IN: f32 = 0.18;
+const STATUS_FADE_OUT: f32 = 0.5;
+const PILL_PAD_X: f32 = 14.0;
+const PILL_CH: f32 = 5.8;
 /// How often what is too old is let go (seconds).
 const EXPIRE_EVERY: f64 = 1.0;
 
@@ -645,7 +651,45 @@ impl Tangents {
             let side = column![self.events_buttons(), dots].spacing(6).align_x(Alignment::Center);
             row![container(lane).width(room), container(side).center_x(tail).center_y(LANE_H).width(tail)].align_y(Alignment::Center).into()
         };
+        // The latest action's message over the lanes (see `status_pill`).
+        let body = iced::widget::stack![body, container(self.status_pill(room)).center_x(room).center_y(Length::Fill)].width(Length::Fill);
         container(body).padding(iced::Padding { top: PAD, ..iced::Padding::ZERO }).width(Length::Fill).height(h).clip(true).into()
+    }
+
+    /// The actions' messages show over the lane (else at the window's foot, as before): while
+    /// the lane itself shows on the main screen (not hidden, no chord take in its place).
+    pub(super) fn status_in_lane(&self) -> bool {
+        !self.events.prefs.hidden && self.sections.take.is_none() && self.sess.arr.is_none() && self.sess.page.is_none() && self.chord_scale().is_some()
+    }
+
+    /// How much the message shows (0 … 1) at the last tick: fading in as it comes, out before
+    /// it goes (see `STATUS_FOR`; the busy tick runs while there is one).
+    pub(super) fn status_alpha(&self) -> f32 {
+        let Some((_, at)) = &self.status else { return 0.0 };
+        let age = self.last_tick.map_or(0.0, |t| t.saturating_duration_since(*at).as_secs_f32());
+        let rise = (age / STATUS_FADE_IN).clamp(0.0, 1.0);
+        let fall = ((super::STATUS_FOR.as_secs_f32() - age) / STATUS_FADE_OUT).clamp(0.0, 1.0);
+        rise.min(fall)
+    }
+
+    /// The message as a small pill over the lane, centred in `room`: the ground's colour under
+    /// it (the lane dimmed only there), a thin edge; a long one cut short. Nothing takes the
+    /// pointer (text and containers only). An empty slot while there is none.
+    fn status_pill(&self, room: f32) -> Element<'_, Message> {
+        let Some((words, _)) = &self.status else { return space().width(0).height(0).into() };
+        let a = self.status_alpha();
+        let fits = ((room - 2.0 * PILL_PAD_X - 12.0) / PILL_CH).max(8.0) as usize;
+        let words = crate::ui::toolbar::cut_to(words, fits);
+        let pill = text(words).type_size(theme::TEXT_SM).color(theme::fade(theme::text(), a)).wrapping(text::Wrapping::None);
+        container(pill)
+            .padding([5.0, PILL_PAD_X])
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(theme::fade(theme::popover_fill(), 0.94 * a))),
+                border: iced::Border { color: theme::fade(theme::accent(), 0.55 * a), width: 1.0, radius: 999.0.into() },
+                shadow: iced::Shadow { color: theme::fade(theme::background(), 0.7 * a), offset: iced::Vector::ZERO, blur_radius: 14.0 },
+                ..container::Style::default()
+            })
+            .into()
     }
 
     fn events_hint(&self) -> String {

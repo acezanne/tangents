@@ -1,6 +1,7 @@
 //! Lays the window out: toolbar on top; under it the tool rail (editor switch, tools, snap, the
 //! instruments' swatches), the editors (piano roll or canvas, automation lane, drum header, drum
-//! grid) sharing one time axis, and the synth pane; the status toast floats at the bottom.
+//! grid) sharing one time axis, and the synth pane; an action's message shows over the events
+//! lane (see `events`), or, where that lane is not, floats at the bottom.
 //!
 //! The editors form one block that does not stretch: as wide as the arrangement (see
 //! [`Viewport::block`](crate::model::viewport::Viewport::block)), centred in the space between
@@ -152,10 +153,16 @@ impl Tangents {
         if let Some(m) = self.context_layer() {
             layers = layers.push(m);
         }
-        if let Some((s, _)) = &self.status {
-            let toast = container(text(s.clone()).type_size(TEXT_SM)).padding([8, 16]).style(theme::toast);
-            layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
-        }
+        // An action's message: over the events lane while it shows (see `events::status_pill`),
+        // else at the foot as before. The layer is always there (the tree keeps its shape).
+        let toast: Element<'_, Message> = match &self.status {
+            Some((s, _)) if !self.status_in_lane() => {
+                let toast = container(text(s.clone()).type_size(TEXT_SM)).padding([8, 16]).style(theme::toast);
+                container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22).into()
+            }
+            _ => space().width(0).height(0).into(),
+        };
+        layers = layers.push(toast);
         // Over everything, open panels too: the top layer (ripples, an outline; creating a
         // to-do: its veil, hint and popup), which also guards the window's input while a to-do
         // is picked or named; and a right click nothing took: "create to-do" (see `todo_pick`).

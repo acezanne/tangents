@@ -614,3 +614,75 @@ fn the_lane_draws_no_playhead_while_the_song_plays() {
     assert!(a.sec_playing());
     assert_eq!(beam(&a), None);
 }
+
+// ---- an action's message over the lane (see `status_pill`) ---------------------------------
+
+/// The texts of the window with where they are.
+#[derive(Default)]
+struct Texts(Vec<(String, iced::Rectangle)>);
+
+impl iced::advanced::widget::Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+        self.0.push((text.to_string(), bounds));
+    }
+}
+
+#[test]
+fn a_message_fades_in_and_out_over_its_time() {
+    let mut a = app();
+    let t0 = Instant::now();
+    a.status = Some(("kept as part b".into(), t0));
+    a.last_tick = Some(t0);
+    assert_eq!(a.status_alpha(), 0.0, "comes in from nothing");
+    let _ = a.update(Message::Tick(t0 + std::time::Duration::from_millis(90)));
+    assert!(a.status_alpha() > 0.3 && a.status_alpha() < 0.7, "fading in: {}", a.status_alpha());
+    let _ = a.update(Message::Tick(t0 + std::time::Duration::from_secs(2)));
+    assert_eq!(a.status_alpha(), 1.0);
+    assert!(a.busy_reasons().contains(&"status"), "the busy tick runs while it shows (no subscription of its own)");
+    let _ = a.update(Message::Tick(t0 + crate::app::STATUS_FOR - std::time::Duration::from_millis(250)));
+    assert!(a.status_alpha() < 0.6, "fading out: {}", a.status_alpha());
+    let _ = a.update(Message::Tick(t0 + crate::app::STATUS_FOR + std::time::Duration::from_millis(10)));
+    assert!(a.status.is_none() && a.status_alpha() == 0.0, "gone after as long as before");
+    assert!(!a.busy_reasons().contains(&"status"));
+}
+
+#[test]
+fn the_message_shows_in_the_lane_not_at_the_foot_and_takes_no_pointer() {
+    let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for size in ["960x640", "1440x900"] {
+        look.step(&format!("size={size}")).unwrap();
+        let words = "several files dropped: only the first is imported, not a rather long file name.mid";
+        look.app.status = Some((words.into(), Instant::now()));
+        look.settle(&[]);
+        assert!(look.app.status_in_lane());
+        let mut t = Texts::default();
+        look.operate(&mut t);
+        let (shown, r) = t.0.iter().find(|(s, _)| s.starts_with("several files")).cloned().unwrap_or_else(|| panic!("{size}: the message"));
+        // Under the chord row, within the lane's height.
+        use crate::ui::theme;
+        let lane = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP + look.app.key_panel_h() + crate::app::chords::ROW_H;
+        assert!(r.y > lane && r.y + r.height < lane + look.app.events_h(), "{size}: over the lane: {r:?} from {lane}");
+        assert_eq!(t.0.iter().filter(|(s, _)| s.starts_with("several files")).count(), 1, "{size}: shown once");
+        if size == "960x640" {
+            assert!(shown.ends_with('…') && shown.len() < words.len(), "{size}: cut short: {shown}");
+        }
+        // A press on it is the lane's (it picks a loop there), not the message's.
+        let at = iced::Point::new(r.center_x(), r.center_y());
+        let presses = look.press_messages(at);
+        assert!(presses.iter().any(|m| matches!(m, Message::Events(EventsMsg::Lane(_)))), "{size}: the lane takes the press: {presses:?}");
+    }
+    // Lane hidden (settings): at the foot as before.
+    let _ = look.app.update(Message::Events(EventsMsg::Shown(false)));
+    look.app.status = Some(("kept as part c".into(), Instant::now()));
+    look.settle(&[]);
+    let mut t = Texts::default();
+    look.operate(&mut t);
+    let r = t.0.iter().find(|(s, _)| s == "kept as part c").map(|(_, r)| *r).expect("the message");
+    assert!(r.y > look.app.view.window_h - 80.0, "at the foot: {r:?}");
+}

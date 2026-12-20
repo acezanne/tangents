@@ -969,7 +969,8 @@ impl Tangents {
         };
         foot = foot.push(text(keys).type_size(CAPTION).color(theme::text_faint()));
         if w.back {
-            foot = foot.push(crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close))));
+            let back = crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close)));
+            foot = foot.push(crate::ui::audio_header::tip(back, super::nav::MAIN_TIP));
         }
         // The wordmark and the quote in the upper third, the tiles under them. Two layers with
         // the same bands: the wordmark (and its glow) behind, the tiles, the heading and the
