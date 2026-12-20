@@ -23,13 +23,21 @@
 //! lowpass (see `shape.rs`): a hit's samples, times its attack and decay, summed with the pad's
 //! other hits, through its highpass then its lowpass, then its level and pan. All three at 0
 //! (their defaults) leave the output bit for bit as before them.
+//!
+//! Appended last, a variation per pad (`<pad>_var`, a choice of [`MAX_VARIATIONS`]): which of
+//! the bundled kit's takes of the pad its next hit plays (see [`variation_names`]); 0, the
+//! default, is the pad's own sound, as before it, and one the pad lacks in the kit playing is 0
+//! too. Hits already sounding keep theirs. The custom kit ignores it (its notes name their own).
 
 mod custom;
 mod kits;
 mod shape;
+mod table;
 
 pub use custom::{CustomKit, is_published as custom_kit_published, publish as publish_custom_kit};
+pub use kits::variation_names;
 pub use shape::{ATTACK_MAX_MS, attack_ms};
+pub use table::MAX_VARIATIONS;
 
 use super::sampler::hermite;
 use super::synth::{Event, EventKind, EventQueue, MAX_EVENTS};
@@ -100,6 +108,12 @@ const PER_SHAPE: usize = 3;
 const S_ATTACK: usize = 0;
 const S_HP: usize = 1;
 const S_LP: usize = 2;
+/// Index of pad `pad`'s variation (after every pad's shape).
+const fn var_param(pad: usize) -> usize {
+    CUSTOM + 1 + PAD_COUNT * PER_SHAPE + pad
+}
+/// The `<pad>_var` choices: variation numbers (each kit's names for them: [`variation_names`]).
+const VARIATIONS: [&str; MAX_VARIATIONS] = ["1", "2", "3", "4", "5", "6"];
 
 macro_rules! drum_params {
     ($($id:literal $name:literal),*) => {
@@ -118,11 +132,14 @@ macro_rules! drum_params {
                 lin(concat!($id, "_hp"), concat!($name, " Highpass"), 0.0, 1.0, 0.0, Unit::None),
                 lin(concat!($id, "_lp"), concat!($name, " Lowpass"), 0.0, 1.0, 0.0, Unit::None),
             )*
+            $(
+                choice(concat!($id, "_var"), concat!($name, " Variation"), &VARIATIONS, 0),
+            )*
         ]
     };
 }
 
-static DRUM_SAMPLER_PARAMS: [ParamInfo; 3 + PAD_COUNT * (PER_PAD + PER_SHAPE)] = drum_params!(
+static DRUM_SAMPLER_PARAMS: [ParamInfo; 3 + PAD_COUNT * (PER_PAD + PER_SHAPE + 1)] = drum_params!(
     "bd" "Bass Drum", "sd" "Snare", "rim" "Rim Shot", "cp" "Clap", "lt" "Low Tom", "mt" "Mid Tom",
     "ht" "High Tom", "hh" "Closed Hat", "oh" "Open Hat", "rd" "Ride", "cr" "Crash",
     "tb" "Tambourine", "sh" "Shaker", "cb" "Cowbell"
@@ -322,8 +339,9 @@ impl DrumSampler {
             if let Some(f) = self.filters.get_mut(pad) {
                 f.set(hp, lp);
             }
-            for kit in self.kits.iter() {
-                if let Some(hit) = kit.get(pad) {
+            let var = self.p.choice(var_param(pad));
+            for kit in 0..KIT_COUNT {
+                if let Some(hit) = self.kits.hit(kit, pad, var) {
                     tail = tail.max(hit.data.len() as f64 / self.step(hit, pad));
                 }
             }
@@ -359,7 +377,7 @@ impl DrumSampler {
             let Some((rate, len)) = k.hit(pad, var).map(|h| (h.rate, h.data.len())) else { return };
             (Src::Custom(k, pad, var), rate, len)
         } else {
-            let Some(hit) = self.kits.get(kit).and_then(|k| k.get(pad)) else { return };
+            let Some(hit) = self.kits.hit(kit, pad, self.p.choice(var_param(pad))) else { return };
             (Src::Stock(hit.data.as_slice()), hit.rate, hit.data.len())
         };
         if len == 0 {

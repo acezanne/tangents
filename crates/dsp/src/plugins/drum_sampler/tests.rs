@@ -87,16 +87,19 @@ fn name(kit: usize) -> &'static str {
 }
 
 fn hit(kit: usize, pad: usize) -> &'static [f32] {
-    &kits()[kit][pad].data
+    &kits().hit(kit, pad, 0).expect("every pad").data
 }
 
 #[test]
 fn every_kit_has_every_pad_at_48k() {
-    for (k, kit) in kits().iter().enumerate() {
-        for (p, h) in kit.iter().enumerate() {
-            assert_eq!(h.rate, 48_000.0, "{} {}", name(k), PADS[p]);
-            assert!(h.data.len() > 480, "{} {} is too short", name(k), PADS[p]);
-            assert!(peak(&h.data) > 0.5 && peak(&h.data) <= 1.0, "{} {}", name(k), PADS[p]);
+    for k in 0..KIT_COUNT {
+        for (p, pad) in PADS.iter().enumerate() {
+            for (v, var) in variation_names(k, p).enumerate() {
+                let h = kits().hit(k, p, v).expect("every variation");
+                assert_eq!(h.rate, 48_000.0, "{} {pad} {var}", name(k));
+                assert!(h.data.len() > 480, "{} {pad} {var} is too short", name(k));
+                assert!(peak(&h.data) > 0.5 && peak(&h.data) <= 1.0, "{} {pad} {var}", name(k));
+            }
         }
     }
 }
@@ -442,3 +445,116 @@ fn a_hit_never_misses_its_kit_while_another_thread_publishes() {
 }
 
 mod shape;
+
+/// FNV-1a of `b`.
+fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Per kit and pad, the FNV-1a of the file it played before variations (`tg_808/bd.wav` ...).
+const BEFORE: [[u64; PAD_COUNT]; KIT_COUNT] = [
+    [
+        0xee7c_dfa9_21ed_a1f2, 0xcd40_ecf1_d256_348f, 0xc946_1237_1227_a8f8, 0x7998_64d1_cdb8_323f, 0x946d_9203_e038_6d15, 0x5787_a668_16ab_048e,
+        0xe827_9f4a_6acf_25ca, 0x491d_babe_928f_9406, 0xea76_a61a_5286_6330, 0x6ee0_bcb9_3659_29e0, 0xb6ab_9278_a1a4_3d68, 0xbd16_d2d4_6d48_66d7,
+        0xd3f2_70f4_b8c5_e7b2, 0xf6d5_b08f_ea83_314a,
+    ],
+    [
+        0x9ef1_dc17_ad35_0c60, 0x23f5_5e0c_a7fa_9cdb, 0xf4ea_0eff_378e_1bab, 0x255d_609b_2e88_e621, 0x328d_9621_719b_225b, 0xb965_08a5_c624_bb97,
+        0x5c2f_d276_f5d5_2973, 0x61e8_a321_39a5_a0ae, 0x8cf7_8709_fe16_235d, 0x6ee0_bcb9_3659_29e0, 0x0cab_efb7_fc41_704e, 0xbd16_d2d4_6d48_66d7,
+        0xd3f2_70f4_b8c5_e7b2, 0xf6d5_b08f_ea83_314a,
+    ],
+    [
+        0xa975_eeb0_e685_d70f, 0xf4c2_9095_8ac5_d436, 0xf4f9_fcc7_9485_284b, 0xbf6d_f68e_49cb_0da2, 0xb741_09b9_3372_66a9, 0x7a0c_b434_f71b_dfa7,
+        0x2b33_9769_d348_7dea, 0xbe8c_fd3d_97d5_dded, 0x03ff_fb41_cc9a_7772, 0x2d9f_17f3_2b0f_b22d, 0xbc52_3d23_069e_4bf7, 0xbd16_d2d4_6d48_66d7,
+        0x5acc_e9e1_fe84_b78a, 0xf6d5_b08f_ea83_314a,
+    ],
+    [
+        0xb99f_09f4_4f87_b343, 0xcd7e_e652_24b8_c3e4, 0xc946_1237_1227_a8f8, 0x7998_64d1_cdb8_323f, 0xdb97_489d_f74a_7909, 0x0920_70ad_9b49_a845,
+        0xe61c_70ee_8527_bc85, 0x1af4_7cf0_eed7_32d7, 0xe415_44cb_db42_3b8a, 0x6ee0_bcb9_3659_29e0, 0x9148_9d50_1e86_724b, 0xbd16_d2d4_6d48_66d7,
+        0xd3f2_70f4_b8c5_e7b2, 0xf6d5_b08f_ea83_314a,
+    ],
+];
+
+/// The first note of pad `pad` in [`MAP`].
+fn note_of(pad: usize) -> u8 {
+    MAP.iter().find(|(_, p)| *p == pad).map(|(n, _)| *n).expect("a note")
+}
+
+#[test]
+fn variation_0_is_every_pads_sound_as_before() {
+    for (k, before) in BEFORE.iter().enumerate() {
+        for ((p, pad), want) in PADS.iter().enumerate().zip(before) {
+            // The bytes it played before, and the same render whether the parameter is untouched
+            // or set to 0.
+            assert_eq!(fnv(kits::file(k, p, 0).expect("a file")), *want, "{} {pad}", name(k));
+            let hits = [(0, note_of(p), 100)];
+            let plain = run(&mut drums(SR, k), &hits, 4_096);
+            let mut d = drums(SR, k);
+            assert!(d.set_param(&format!("{pad}_var"), 0.0));
+            assert!(run(&mut d, &hits, 4_096) == plain, "{} {pad}", name(k));
+            assert!(peak(&plain[0]) > 0.01, "{} {pad} heard", name(k));
+        }
+    }
+}
+
+#[test]
+fn every_variation_sounds_different_from_the_pads_own() {
+    let mut count = 0;
+    for k in 0..KIT_COUNT {
+        for (p, pad) in PADS.iter().enumerate() {
+            let hits = [(0, note_of(p), 100)];
+            let own = run(&mut drums(SR, k), &hits, 24_000);
+            for (v, var) in variation_names(k, p).enumerate().skip(1) {
+                let mut d = drums(SR, k);
+                assert!(d.set_param(&format!("{pad}_var"), v as f32));
+                let other = run(&mut d, &hits, 24_000);
+                assert!(peak(&other[0]) > 0.01, "{} {pad} {var} heard", name(k));
+                assert!(other != own, "{} {pad} {var}", name(k));
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 80, "{count} variations");
+}
+
+#[test]
+fn a_variation_the_pad_lacks_is_its_own_sound_and_the_next_hit_takes_a_change() {
+    // tg-909's rim has none of its own: any value plays its sound.
+    let rim = [(0, 37, 100)];
+    let own = run(&mut drums(SR, 1), &rim, 8_192);
+    for v in [1.0, 5.0, 9.0, -3.0, f32::NAN] {
+        let mut d = drums(SR, 1);
+        let _ = d.set_param("rim_var", v);
+        assert!(run(&mut d, &rim, 8_192) == own, "{v}");
+    }
+    let mut d = drums(SR, 1);
+    let _ = d.set_param("bd_var", 99.0);
+    assert_eq!(d.param("bd_var"), Some(MAX_VARIATIONS as f32 - 1.0), "clamped to the last choice");
+    // tg-808's kick has five: the sixth plays its own.
+    let kick = [(0, 36, 100)];
+    let own = run(&mut drums(SR, 0), &kick, 8_192);
+    let mut d = drums(SR, 0);
+    assert!(d.set_param("bd_var", 5.0));
+    assert!(run(&mut d, &kick, 8_192) == own);
+    // Changed while a hit sounds: that hit keeps its take, the next plays the new one.
+    let mut d = drums(SR, 0);
+    let both = run_with(&mut d, &[(0, 36, 100), (4_096, 36, 100)], 8_192, |d, at| {
+        if at == 1_024 {
+            assert!(d.set_param("bd_var", 3.0));
+        }
+    });
+    assert!(both[0][..4_096] == own[0][..4_096], "the sounding hit unchanged");
+    assert!(both[0][4_096 + 256..4_096 + 512] != own[0][256..512], "the next hit another take");
+}
+
+#[test]
+fn the_custom_kit_ignores_the_variation_parameter() {
+    let number = 9_401;
+    publish_custom_kit(number, Some(Arc::new(CustomKit::new(vec![vec![(SR, ramp(2_000, 0.5)), (SR, ramp(2_000, 0.25))]]))));
+    let mut a = custom(number);
+    let plain = run(&mut a, &[(0, 36, 100)], 4_096);
+    let mut b = custom(number);
+    assert!(b.set_param("bd_var", 1.0));
+    assert!(run(&mut b, &[(0, 36, 100)], 4_096) == plain);
+    publish_custom_kit(number, None);
+}

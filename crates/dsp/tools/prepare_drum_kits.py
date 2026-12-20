@@ -11,10 +11,14 @@ The samples are the TR8 folder of https://github.com/MckAudio/MckSamplePacks
 fetched with curl (into `--cache`, reused when already there), together with the
 upstream LICENSE and TR8/README.md for provenance.
 
-`KITS` is the one place the pads are chosen: to re-pick a sound by ear, change
-its file there (the alternates column lists the other takes the set has) and
-run the script again. It rewrites every `<kit>/<pad>.wav`, the copied LICENSE
-and README.md (the provenance and pad tables, generated from `KITS`).
+`KITS` is the one place the pads and their variations are chosen: to re-pick a
+sound by ear, change its file there and run the script again. Each upstream file
+used is prepared once into `<GROUP>/<file>.wav` (the upstream path under TR8/),
+however many pads or kits use it. The script rewrites those files, the copied
+LICENSE, README.md (the provenance and pad tables) and the drum sampler's
+generated table `crates/dsp/src/plugins/drum_sampler/table.rs` (the files it
+embeds and, per kit and pad, its variations' names and files); a prepared file
+no longer used is deleted.
 
 Processing, per file (no per-hit normalisation: a kit keeps its balance):
   1. decode the upstream WAV (PCM 16/24/32-bit int or 32/64-bit float), mix to
@@ -45,6 +49,7 @@ REPO = "MckAudio/MckSamplePacks"
 COMMIT = "5db40e8fe26785c256845a5bb38921b2654a887f"
 RAW = f"https://raw.githubusercontent.com/{REPO}/{COMMIT}/"
 OUT = Path(__file__).resolve().parent.parent / "assets" / "drum_kits"
+TABLE = Path(__file__).resolve().parent.parent / "src" / "plugins" / "drum_sampler" / "table.rs"
 
 RATE = 48_000
 ONSET_DB = -30.0
@@ -55,71 +60,266 @@ FADE_MS = 20.0
 
 PADS = ["bd", "sd", "rim", "cp", "lt", "mt", "ht", "hh", "oh", "rd", "cr", "tb", "sh", "cb"]
 
-# kit -> pad -> (upstream path under TR8/, borrowed-from note or "", alternates in the set)
-KITS: dict[str, dict[str, tuple[str, str, str]]] = {
+# kit -> pad -> (upstream path under TR8/, borrowed-from note or "", its variations).
+# The variations are the pad's other takes in the set, (short name, upstream path), after its own
+# sound (variation 0, named "1"): the drum sampler's per-pad `<pad>_var` parameter picks one.
+# Names are short and lowercase (the app shows them); a file several pads or kits use is stored once.
+KITS: dict[str, dict[str, tuple[str, str, list[tuple[str, str]]]]] = {
     "tg_808": {
-        "bd": ("BD/001_808_Bass_Drum_1.wav", "", "BD/002, 003; long: BD/007, 008"),
-        "sd": ("SD/001_808_Snare_Drum_1.wav", "", "SD/002, 003, 004"),
-        "rim": ("PERC/008_808_Rim_Shot.wav", "", "claves: PERC/010, 011"),
-        "cp": ("PERC/017_808_Hand_Clap.wav", "", "long: PERC/018; noise clap: PERC/022, 023"),
-        "lt": ("TOMS/001_808_Low_Tom.wav", "", "short: TOMS/004; long: TOMS/007; conga: TOMS/019; noise tom: TOMS/031"),
-        "mt": ("TOMS/002_808_Mid_Tom.wav", "", "short: TOMS/005; long: TOMS/008; conga: TOMS/020; noise tom: TOMS/032"),
-        "ht": ("TOMS/003_808_High_Tom.wav", "", "short: TOMS/006; long: TOMS/009; conga: TOMS/021; noise tom: TOMS/033"),
-        "hh": ("HATS/002_808_Closed_HiHat.wav", "", "short: HATS/004"),
-        "oh": ("HATS/001_808_Open_HiHat.wav", "", "short: HATS/003; long: HATS/005, 006"),
-        "rd": ("HATS/026_909_Ride_Cymbal.wav", "909 (no 808 ride in the set)", "short: HATS/027; 707: HATS/028"),
-        "cr": ("HATS/017_808_Crash_Cymbal.wav", "", "short: HATS/018; long: HATS/019"),
-        "tb": ("PERC/036_707_Tambourine.wav", "707 (no 808 tambourine)", "-"),
-        "sh": ("PERC/026_808_Maracas.wav", "", "long: PERC/027; 727 cabasa: PERC/028"),
-        "cb": ("PERC/033_808_Cowbell.wav", "", "long: PERC/034"),
+        "bd": (
+            "BD/001_808_Bass_Drum_1.wav",
+            "",
+            [("2", "BD/002_808_Bass_Drum_2.wav"), ("3", "BD/003_808_Bass_Drum_3.wav"), ("long", "BD/007_808_Bass_Drum_Long_1.wav"), ("long 2", "BD/008_808_Bass_Drum_Long_2.wav")],
+        ),
+        "sd": (
+            "SD/001_808_Snare_Drum_1.wav",
+            "",
+            [("2", "SD/002_808_Snare_Drum_2.wav"), ("3", "SD/003_808_Snare_Drum_3.wav"), ("4", "SD/004_808_Snare_Drum_4.wav")],
+        ),
+        "rim": (
+            "PERC/008_808_Rim_Shot.wav",
+            "",
+            [("claves", "PERC/010_808_Claves_1.wav"), ("claves 2", "PERC/011_808_Claves_2.wav")],
+        ),
+        "cp": (
+            "PERC/017_808_Hand_Clap.wav",
+            "",
+            [("long", "PERC/018_808_Hand_Clap_Long.wav"), ("noise", "PERC/022_808_Noise_Clap.wav"), ("noise long", "PERC/023_808_Noise_Clap_Long.wav")],
+        ),
+        "lt": (
+            "TOMS/001_808_Low_Tom.wav",
+            "",
+            [("short", "TOMS/004_808_Low_Tom_Short.wav"), ("long", "TOMS/007_808_Low_Tom_Long.wav"), ("conga", "TOMS/019_808_Low_Conga.wav"), ("noise", "TOMS/031_808_NoiseTom_Low.wav")],
+        ),
+        "mt": (
+            "TOMS/002_808_Mid_Tom.wav",
+            "",
+            [("short", "TOMS/005_808_Mid_Tom_Short.wav"), ("long", "TOMS/008_808_Mid_Tom_Long.wav"), ("conga", "TOMS/020_808_Mid_Conga.wav"), ("noise", "TOMS/032_808_NoiseTom_Mid.wav")],
+        ),
+        "ht": (
+            "TOMS/003_808_High_Tom.wav",
+            "",
+            [("short", "TOMS/006_808_High_Tom_Short.wav"), ("long", "TOMS/009_808_High_Tom_Long.wav"), ("conga", "TOMS/021_808_High_Conga.wav"), ("noise", "TOMS/033_808_NoiseTom_High.wav")],
+        ),
+        "hh": (
+            "HATS/002_808_Closed_HiHat.wav",
+            "",
+            [("short", "HATS/004_808_Closed_HiHat_Short.wav")],
+        ),
+        "oh": (
+            "HATS/001_808_Open_HiHat.wav",
+            "",
+            [("short", "HATS/003_808_Open_HiHat_Short.wav"), ("long", "HATS/005_808_Open_HiHat_Long.wav"), ("long 2", "HATS/006_808_Open_HiHat_Long.wav")],
+        ),
+        "rd": (
+            "HATS/026_909_Ride_Cymbal.wav",
+            "909 (no 808 ride in the set)",
+            [("short", "HATS/027_909_Ride_Cymbal_Short.wav"), ("2", "HATS/028_707_Ride_Cymbal.wav")],
+        ),
+        "cr": (
+            "HATS/017_808_Crash_Cymbal.wav",
+            "",
+            [("short", "HATS/018_808_Crash_Cymbal_Short.wav"), ("long", "HATS/019_808_Crash_Cymbal_Long.wav")],
+        ),
+        "tb": ("PERC/036_707_Tambourine.wav", "707 (no 808 tambourine)", []),
+        "sh": (
+            "PERC/026_808_Maracas.wav",
+            "",
+            [("long", "PERC/027_808_Maracas_Long.wav"), ("cabasa", "PERC/028_727_Cabasa.wav")],
+        ),
+        "cb": (
+            "PERC/033_808_Cowbell.wav",
+            "",
+            [("long", "PERC/034_808_Cowbell_Long.wav")],
+        ),
     },
     "tg_909": {
-        "bd": ("BD/004_909_Bass_Drum_1.wav", "", "BD/005, 006; attack: BD/012, 013, 014"),
-        "sd": ("SD/005_909_Snare_Drum_1.wav", "", "SD/006, 007; attack: SD/011, 012"),
-        "rim": ("PERC/009_909_Rim_Shot.wav", "", "-"),
-        "cp": ("PERC/019_909_Hand_Clap.wav", "", "long: PERC/020"),
-        "lt": ("TOMS/010_909_Low_Tom.wav", "", "short: TOMS/013; long: TOMS/016"),
-        "mt": ("TOMS/011_909_Mid_Tom.wav", "", "short: TOMS/014; long: TOMS/017"),
-        "ht": ("TOMS/012_909_High_Tom.wav", "", "short: TOMS/015; long: TOMS/018"),
-        "hh": ("HATS/008_909_Closed_HiHat.wav", "", "short: HATS/010"),
-        "oh": ("HATS/007_909_Open_HiHat.wav", "", "short: HATS/009"),
-        "rd": ("HATS/026_909_Ride_Cymbal.wav", "", "short: HATS/027"),
-        "cr": ("HATS/020_909_Crash_Cymbal.wav", "", "short: HATS/021"),
-        "tb": ("PERC/036_707_Tambourine.wav", "707 (no 909 tambourine)", "-"),
-        "sh": ("PERC/026_808_Maracas.wav", "808 maracas (no 909 shaker)", "long: PERC/027; 727 cabasa: PERC/028"),
-        "cb": ("PERC/033_808_Cowbell.wav", "808 (no 909 cowbell)", "long: PERC/034"),
+        "bd": (
+            "BD/004_909_Bass_Drum_1.wav",
+            "",
+            [("2", "BD/005_909_Bass_Drum_2.wav"), ("3", "BD/006_909_Bass_Drum_3.wav"), ("attack", "BD/012_909_AttackBD_1.wav"), ("attack 2", "BD/013_909_AttackBD_2.wav"), ("attack 3", "BD/014_909_AttackBD_3.wav")],
+        ),
+        "sd": (
+            "SD/005_909_Snare_Drum_1.wav",
+            "",
+            [("2", "SD/006_909_Snare_Drum_2.wav"), ("3", "SD/007_909_Snare_Drum_3.wav"), ("attack", "SD/011_909_AttackSD_1.wav"), ("attack 2", "SD/012_909_AttackSD_2.wav")],
+        ),
+        "rim": ("PERC/009_909_Rim_Shot.wav", "", []),
+        "cp": (
+            "PERC/019_909_Hand_Clap.wav",
+            "",
+            [("long", "PERC/020_909_Hand_Clap_Long.wav")],
+        ),
+        "lt": (
+            "TOMS/010_909_Low_Tom.wav",
+            "",
+            [("short", "TOMS/013_909_Low_Tom_Short.wav"), ("long", "TOMS/016_909_Low_Tom_Long.wav")],
+        ),
+        "mt": (
+            "TOMS/011_909_Mid_Tom.wav",
+            "",
+            [("short", "TOMS/014_909_Mid_Tom_Short.wav"), ("long", "TOMS/017_909_Mid_Tom_Long.wav")],
+        ),
+        "ht": (
+            "TOMS/012_909_High_Tom.wav",
+            "",
+            [("short", "TOMS/015_909_High_Tom_Short.wav"), ("long", "TOMS/018_909_High_Tom_Long.wav")],
+        ),
+        "hh": (
+            "HATS/008_909_Closed_HiHat.wav",
+            "",
+            [("short", "HATS/010_909_Closed_HiHat_Short.wav")],
+        ),
+        "oh": (
+            "HATS/007_909_Open_HiHat.wav",
+            "",
+            [("short", "HATS/009_909_Open_HiHat_Short.wav")],
+        ),
+        "rd": (
+            "HATS/026_909_Ride_Cymbal.wav",
+            "",
+            [("short", "HATS/027_909_Ride_Cymbal_Short.wav")],
+        ),
+        "cr": (
+            "HATS/020_909_Crash_Cymbal.wav",
+            "",
+            [("short", "HATS/021_909_Crash_Cymbal_Short.wav")],
+        ),
+        "tb": ("PERC/036_707_Tambourine.wav", "707 (no 909 tambourine)", []),
+        "sh": (
+            "PERC/026_808_Maracas.wav",
+            "808 maracas (no 909 shaker)",
+            [("long", "PERC/027_808_Maracas_Long.wav"), ("cabasa", "PERC/028_727_Cabasa.wav")],
+        ),
+        "cb": (
+            "PERC/033_808_Cowbell.wav",
+            "808 (no 909 cowbell)",
+            [("long", "PERC/034_808_Cowbell_Long.wav")],
+        ),
     },
     "tg_707": {
-        "bd": ("BD/009_707_Bass_Drum_1.wav", "", "BD/010, 011"),
-        "sd": ("SD/008_707_Snare_Dum_1.wav", "", "SD/009, 010"),
-        "rim": ("PERC/012_707_Rim_Shot.wav", "", "short: PERC/013"),
-        "cp": ("PERC/021_707_Hand_Clap.wav", "", "-"),
-        "lt": ("TOMS/025_707_Low_Tom.wav", "", "short: TOMS/028"),
-        "mt": ("TOMS/026_707_Mid_Tom.wav", "", "short: TOMS/029"),
-        "ht": ("TOMS/027_707_High_Tom.wav", "", "short: TOMS/030"),
-        "hh": ("HATS/012_707_Closed_HiHat.wav", "", "-"),
-        "oh": ("HATS/011_707_Open_HiHat.wav", "", "-"),
-        "rd": ("HATS/028_707_Ride_Cymbal.wav", "", "short: HATS/029"),
-        "cr": ("HATS/022_707_Crash_Cymbal.wav", "", "short: HATS/023"),
-        "tb": ("PERC/036_707_Tambourine.wav", "", "-"),
-        "sh": ("PERC/028_727_Cabasa.wav", "727 cabasa (no 707 shaker)", "808 maracas: PERC/026, 027"),
-        "cb": ("PERC/033_808_Cowbell.wav", "808 (no 707 cowbell in the set)", "long: PERC/034"),
+        "bd": (
+            "BD/009_707_Bass_Drum_1.wav",
+            "",
+            [("2", "BD/010_707_Bass_Drum_2.wav"), ("3", "BD/011_707_Bass_Drum_3.wav")],
+        ),
+        "sd": (
+            "SD/008_707_Snare_Dum_1.wav",
+            "",
+            [("2", "SD/009_707_Snare_Dum_2.wav"), ("3", "SD/010_707_Snare_Dum_3.wav")],
+        ),
+        "rim": (
+            "PERC/012_707_Rim_Shot.wav",
+            "",
+            [("short", "PERC/013_707_Rim_Shot_Short.wav")],
+        ),
+        "cp": ("PERC/021_707_Hand_Clap.wav", "", []),
+        "lt": (
+            "TOMS/025_707_Low_Tom.wav",
+            "",
+            [("short", "TOMS/028_707_Low_Tom_Short.wav")],
+        ),
+        "mt": (
+            "TOMS/026_707_Mid_Tom.wav",
+            "",
+            [("short", "TOMS/029_707_Mid_Tom_Short.wav")],
+        ),
+        "ht": (
+            "TOMS/027_707_High_Tom.wav",
+            "",
+            [("short", "TOMS/030_707_High_Tom_Short.wav")],
+        ),
+        "hh": ("HATS/012_707_Closed_HiHat.wav", "", []),
+        "oh": ("HATS/011_707_Open_HiHat.wav", "", []),
+        "rd": (
+            "HATS/028_707_Ride_Cymbal.wav",
+            "",
+            [("short", "HATS/029_707_Ride_Cymbal_Short.wav")],
+        ),
+        "cr": (
+            "HATS/022_707_Crash_Cymbal.wav",
+            "",
+            [("short", "HATS/023_707_Crash_Cymbal_Short.wav")],
+        ),
+        "tb": ("PERC/036_707_Tambourine.wav", "", []),
+        "sh": (
+            "PERC/028_727_Cabasa.wav",
+            "727 cabasa (no 707 shaker)",
+            [("maracas", "PERC/026_808_Maracas.wav"), ("maracas long", "PERC/027_808_Maracas_Long.wav")],
+        ),
+        "cb": (
+            "PERC/033_808_Cowbell.wav",
+            "808 (no 707 cowbell in the set)",
+            [("long", "PERC/034_808_Cowbell_Long.wav")],
+        ),
     },
     "tg_606": {
-        "bd": ("BD/015_606_Bass_Drum_1.wav", "", "BD/016, 017"),
-        "sd": ("SD/013_606_Snare_Drum_1.wav", "", "SD/014, 015, 016"),
-        "rim": ("PERC/008_808_Rim_Shot.wav", "808 (no 606 rim)", "909: PERC/009; 707: PERC/012"),
-        "cp": ("PERC/017_808_Hand_Clap.wav", "808 (no 606 clap)", "808 long: PERC/018; 909: PERC/019"),
-        "lt": ("TOMS/034_606_Floor_Tom.wav", "", "long: TOMS/037"),
-        "mt": ("TOMS/035_606_Low_Tom.wav", "", "long: TOMS/038"),
-        "ht": ("TOMS/036_606_High_Tom.wav", "", "long: TOMS/039"),
-        "hh": ("HATS/014_606_Closed_HiHat.wav", "", "long: HATS/016"),
-        "oh": ("HATS/013_606_Open_HiHat.wav", "", "long: HATS/015"),
-        "rd": ("HATS/026_909_Ride_Cymbal.wav", "909 (no 606 ride)", "909 short: HATS/027; 707: HATS/028; 606 cymbal short: HATS/025"),
-        "cr": ("HATS/024_606_Cymbal.wav", "", "short: HATS/025"),
-        "tb": ("PERC/036_707_Tambourine.wav", "707 (no 606 tambourine)", "-"),
-        "sh": ("PERC/026_808_Maracas.wav", "808 maracas (no 606 shaker)", "long: PERC/027; 727 cabasa: PERC/028"),
-        "cb": ("PERC/033_808_Cowbell.wav", "808 (no 606 cowbell)", "long: PERC/034"),
+        "bd": (
+            "BD/015_606_Bass_Drum_1.wav",
+            "",
+            [("2", "BD/016_606_Bass_Drum_2.wav"), ("3", "BD/017_606_Bass_Drum_3.wav")],
+        ),
+        "sd": (
+            "SD/013_606_Snare_Drum_1.wav",
+            "",
+            [("2", "SD/014_606_Snare_Drum_2.wav"), ("3", "SD/015_606_Snare_Drum_3.wav"), ("4", "SD/016_606_Snare_Drum_4.wav")],
+        ),
+        "rim": (
+            "PERC/008_808_Rim_Shot.wav",
+            "808 (no 606 rim)",
+            [("2", "PERC/009_909_Rim_Shot.wav"), ("3", "PERC/012_707_Rim_Shot.wav"), ("claves", "PERC/010_808_Claves_1.wav"), ("claves 2", "PERC/011_808_Claves_2.wav")],
+        ),
+        "cp": (
+            "PERC/017_808_Hand_Clap.wav",
+            "808 (no 606 clap)",
+            [("long", "PERC/018_808_Hand_Clap_Long.wav"), ("2", "PERC/019_909_Hand_Clap.wav"), ("noise", "PERC/022_808_Noise_Clap.wav"), ("noise long", "PERC/023_808_Noise_Clap_Long.wav")],
+        ),
+        "lt": (
+            "TOMS/034_606_Floor_Tom.wav",
+            "",
+            [("long", "TOMS/037_606_Floor_Tom_Long.wav")],
+        ),
+        "mt": (
+            "TOMS/035_606_Low_Tom.wav",
+            "",
+            [("long", "TOMS/038_606_Low_Tom_Long.wav")],
+        ),
+        "ht": (
+            "TOMS/036_606_High_Tom.wav",
+            "",
+            [("long", "TOMS/039_606_High_Tom_Long.wav")],
+        ),
+        "hh": (
+            "HATS/014_606_Closed_HiHat.wav",
+            "",
+            [("long", "HATS/016_606_Closed_HiHat_Long.wav")],
+        ),
+        "oh": (
+            "HATS/013_606_Open_HiHat.wav",
+            "",
+            [("long", "HATS/015_606_Open_HiHat_Long.wav")],
+        ),
+        "rd": (
+            "HATS/026_909_Ride_Cymbal.wav",
+            "909 (no 606 ride)",
+            [("short", "HATS/027_909_Ride_Cymbal_Short.wav"), ("2", "HATS/028_707_Ride_Cymbal.wav"), ("3", "HATS/025_606_Cymbal_Short.wav")],
+        ),
+        "cr": (
+            "HATS/024_606_Cymbal.wav",
+            "",
+            [("short", "HATS/025_606_Cymbal_Short.wav")],
+        ),
+        "tb": ("PERC/036_707_Tambourine.wav", "707 (no 606 tambourine)", []),
+        "sh": (
+            "PERC/026_808_Maracas.wav",
+            "808 maracas (no 606 shaker)",
+            [("long", "PERC/027_808_Maracas_Long.wav"), ("cabasa", "PERC/028_727_Cabasa.wav")],
+        ),
+        "cb": (
+            "PERC/033_808_Cowbell.wav",
+            "808 (no 606 cowbell)",
+            [("long", "PERC/034_808_Cowbell_Long.wav")],
+        ),
     },
 }
 
@@ -262,7 +462,56 @@ def stats(y: list[float]) -> tuple[float, float]:
     return db(max(abs(v) for v in y)), db(math.sqrt(sum(v * v for v in y) / len(y)))
 
 
-def readme(rows: dict[str, list[tuple[str, float, float, float]]], total: int) -> str:
+def variations(kit: str, pad: str) -> list[tuple[str, str]]:
+    """Pad `pad` of `kit`'s variations, its own sound first (named "1")."""
+    src, _, vs = KITS[kit][pad]
+    return [("1", src)] + vs
+
+
+def files() -> list[str]:
+    """Every upstream file used, once, in the order first used (kit, pad, variation)."""
+    out: list[str] = []
+    for kit in KITS:
+        for pad in PADS:
+            for _, src in variations(kit, pad):
+                if src not in out:
+                    out.append(src)
+    return out
+
+
+def table() -> str:
+    """The drum sampler's generated table (see `crates/dsp/src/plugins/drum_sampler/kits.rs`)."""
+    used = files()
+    most = max(len(variations(k, p)) for k in KITS for p in PADS)
+    out = [
+        "//! The bundled kits' files and variations. Generated by `crates/dsp/tools/prepare_drum_kits.py`",
+        "//! from its `KITS` table: do not edit by hand.",
+        "",
+        "/// The most variations a pad has (its own sound included).",
+        f"pub const MAX_VARIATIONS: usize = {most};",
+        "",
+        "/// Every prepared file, each once (`crates/dsp/assets/drum_kits/<path>`).",
+        f"pub(super) static FILES: [&[u8]; {len(used)}] = [",
+    ]
+    out += [f'    include_bytes!("../../../assets/drum_kits/{src}"),' for src in used]
+    out += [
+        "];",
+        "",
+        "/// Per kit and pad (in `PADS` order): its variations, (name, index in [`FILES`]), its own",
+        "/// sound first.",
+        f"pub(super) static VARIATIONS: [[&[(&str, usize)]; {len(PADS)}]; {len(KITS)}] = [",
+    ]
+    for kit in KITS:
+        out.append("    [")
+        for pad in PADS:
+            items = ", ".join(f'("{n}", {used.index(src)})' for n, src in variations(kit, pad))
+            out.append(f"        &[{items}],")
+        out.append("    ],")
+    out.append("];")
+    return "\n".join(out) + "\n"
+
+
+def readme(rows: dict[str, list[tuple[str, float, float, float]]], total: int, count: int) -> str:
     out = [
         "# Drum Sampler kits",
         "",
@@ -294,17 +543,23 @@ def readme(rows: dict[str, list[tuple[str, float, float, float]]], total: int) -
         "Gain: " + ", ".join(f"{LABELS[k]} {g:+.1f} dB" for k, g in KIT_GAIN_DB.items()) + ".",
         "Per-pad trims: " + (", ".join(f"{LABELS[k]} {p} {g:+.1f} dB" for (k, p), g in PAD_TRIM_DB.items()) or "none") + ".",
         "",
-        f"Total size of the WAV files: {total / 1e6:.2f} MB.",
+        "Each file is stored once, as `<GROUP>/<file>.wav` (its upstream path under `TR8/`), however",
+        "many pads or kits use it.",
+        "",
+        f"Total size of the WAV files: {total / 1e6:.2f} MB ({count} files).",
         "",
         "## Kits",
         "",
         "Files are `TR8/<path>` upstream. Peak and RMS are measured on the prepared file (RMS over the",
-        "whole kept hit, so long tails read lower). Alternates are other takes in the set, by number.",
+        "whole kept hit, so long tails read lower). Variations are the pad's other takes in the set,",
+        "by short name and file, after its own sound (variation \"1\"); the drum sampler's per-pad",
+        "variation parameter (`<pad>_var`) picks one.",
     ]
     for kit, pads in KITS.items():
-        out += ["", f"### {LABELS[kit]}", "", "| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | alternates |", "|---|---|---|---|---|---|---|---|"]
+        out += ["", f"### {LABELS[kit]}", "", "| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | variations |", "|---|---|---|---|---|---|---|---|"]
         for pad, (pk, rms, secs) in zip(PADS, [(r[1], r[2], r[3]) for r in rows[kit]]):
-            src, borrowed, alts = pads[pad]
+            src, borrowed, vs = pads[pad]
+            alts = "; ".join(f"{n}: `{v}`" for n, v in vs) or "-"
             out.append(f"| {pad} ({PAD_NAMES[pad]}) | {NOTES[pad]} | `{src}` | {borrowed or '-'} | {pk:.1f} | {rms:.1f} | {secs:.2f} | {alts} |")
     return "\n".join(out) + "\n"
 
@@ -316,33 +571,43 @@ def main() -> int:
     a = ap.parse_args()
     for kit, pads in KITS.items():
         assert list(pads) == PADS, kit
-    meta = {rel: fetch(a.cache, rel) for rel in ("LICENSE", "TR8/README.md")}
-    rows: dict[str, list[tuple[str, float, float, float]]] = {}
-    total = 0
-    for kit, pads in KITS.items():
-        rows[kit] = []
-        if not a.measure:
-            (OUT / kit).mkdir(parents=True, exist_ok=True)
         for pad in PADS:
-            src = pads[pad][0]
-            rate, x = read_wav(fetch(a.cache, "TR8/" + src))
-            if rate != RATE:
-                raise ValueError(f"{src}: {rate} Hz, expected {RATE}")
-            raw_pk, _ = stats(x)
-            y = trim(x, rate)
-            g = 10 ** ((KIT_GAIN_DB[kit] + PAD_TRIM_DB.get((kit, pad), 0.0)) / 20)
-            y = [v * g for v in y]
-            pk, rms = stats(y)
-            rows[kit].append((pad, pk, rms, len(y) / rate))
-            print(f"{LABELS[kit]:7} {pad:4} {src:36} raw {len(x) / rate:5.2f}s pk {raw_pk:6.1f} -> {len(y) / rate:5.2f}s pk {pk:6.1f} rms {rms:6.1f}")
-            if not a.measure:
-                dst = OUT / kit / f"{pad}.wav"
-                write_wav24(dst, rate, y)
-                total += dst.stat().st_size
+            names = [n for n, _ in variations(kit, pad)]
+            assert len(set(names)) == len(names), (kit, pad)
+            assert all(n == n.lower() and 0 < len(n) <= 12 for n in names), (kit, pad)
+    # One gain for every file: a file shared by kits is stored once, so kit gains must agree.
+    assert len(set(KIT_GAIN_DB.values())) == 1 and not PAD_TRIM_DB, "a shared file has one gain"
+    meta = {rel: fetch(a.cache, rel) for rel in ("LICENSE", "TR8/README.md")}
+    g = 10 ** (next(iter(KIT_GAIN_DB.values())) / 20)
+    prepared: dict[str, tuple[float, float, float]] = {}
+    total = 0
+    for src in files():
+        rate, x = read_wav(fetch(a.cache, "TR8/" + src))
+        if rate != RATE:
+            raise ValueError(f"{src}: {rate} Hz, expected {RATE}")
+        raw_pk, _ = stats(x)
+        y = [v * g for v in trim(x, rate)]
+        pk, rms = stats(y)
+        prepared[src] = (pk, rms, len(y) / rate)
+        print(f"{src:40} raw {len(x) / rate:5.2f}s pk {raw_pk:6.1f} -> {len(y) / rate:5.2f}s pk {pk:6.1f} rms {rms:6.1f}")
+        if not a.measure:
+            dst = OUT / src
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            write_wav24(dst, rate, y)
+            total += dst.stat().st_size
+    rows = {kit: [(pad, *prepared[pads[pad][0]]) for pad in PADS] for kit, pads in KITS.items()}
     if not a.measure:
+        keep = {OUT / src for src in prepared}
+        for old in OUT.rglob("*.wav"):
+            if old not in keep:
+                old.unlink()
+        for d in sorted((p for p in OUT.rglob("*") if p.is_dir()), reverse=True):
+            if not any(d.iterdir()):
+                d.rmdir()
         shutil.copyfile(meta["LICENSE"], OUT / "LICENSE")
-        (OUT / "README.md").write_text(readme(rows, total))
-        print(f"wrote {OUT} ({total / 1e6:.2f} MB of WAV)")
+        (OUT / "README.md").write_text(readme(rows, total, len(prepared)))
+        TABLE.write_text(table())
+        print(f"wrote {OUT} ({total / 1e6:.2f} MB of WAV in {len(prepared)} files) and {TABLE}")
     return 0
 
 

@@ -28,85 +28,90 @@ window above max(peak -60 dB, -72 dBFS) with a raised-cosine fade-out of
 Gain: tg-808 +0.0 dB, tg-909 +0.0 dB, tg-707 +0.0 dB, tg-606 +0.0 dB.
 Per-pad trims: none.
 
-Total size of the WAV files: 3.84 MB.
+Each file is stored once, as `<GROUP>/<file>.wav` (its upstream path under `TR8/`), however
+many pads or kits use it.
+
+Total size of the WAV files: 9.67 MB (117 files).
 
 ## Kits
 
 Files are `TR8/<path>` upstream. Peak and RMS are measured on the prepared file (RMS over the
-whole kept hit, so long tails read lower). Alternates are other takes in the set, by number.
+whole kept hit, so long tails read lower). Variations are the pad's other takes in the set,
+by short name and file, after its own sound (variation "1"); the drum sampler's per-pad
+variation parameter (`<pad>_var`) picks one.
 
 ### tg-808
 
-| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | alternates |
+| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | variations |
 |---|---|---|---|---|---|---|---|
-| bd (bass drum) | 36, 35 | `BD/001_808_Bass_Drum_1.wav` | - | -1.0 | -15.0 | 0.51 | BD/002, 003; long: BD/007, 008 |
-| sd (snare) | 38, 40 | `SD/001_808_Snare_Drum_1.wav` | - | -1.0 | -20.1 | 0.20 | SD/002, 003, 004 |
-| rim (rim shot) | 37 | `PERC/008_808_Rim_Shot.wav` | - | -1.0 | -14.1 | 0.02 | claves: PERC/010, 011 |
-| cp (clap) | 39 | `PERC/017_808_Hand_Clap.wav` | - | -1.0 | -21.9 | 0.33 | long: PERC/018; noise clap: PERC/022, 023 |
-| lt (low tom) | 41, 43, 45 | `TOMS/001_808_Low_Tom.wav` | - | -1.0 | -15.8 | 0.52 | short: TOMS/004; long: TOMS/007; conga: TOMS/019; noise tom: TOMS/031 |
-| mt (mid tom) | 47, 48 | `TOMS/002_808_Mid_Tom.wav` | - | -1.0 | -16.2 | 0.45 | short: TOMS/005; long: TOMS/008; conga: TOMS/020; noise tom: TOMS/032 |
-| ht (high tom) | 50 | `TOMS/003_808_High_Tom.wav` | - | -1.0 | -16.6 | 0.44 | short: TOMS/006; long: TOMS/009; conga: TOMS/021; noise tom: TOMS/033 |
-| hh (closed hat) | 42, 44 | `HATS/002_808_Closed_HiHat.wav` | - | -1.0 | -20.9 | 0.10 | short: HATS/004 |
-| oh (open hat) | 46 | `HATS/001_808_Open_HiHat.wav` | - | -1.0 | -13.7 | 0.40 | short: HATS/003; long: HATS/005, 006 |
-| rd (ride) | 51, 59 | `HATS/026_909_Ride_Cymbal.wav` | 909 (no 808 ride in the set) | -1.0 | -18.5 | 0.93 | short: HATS/027; 707: HATS/028 |
-| cr (crash) | 49, 57 | `HATS/017_808_Crash_Cymbal.wav` | - | -1.0 | -27.1 | 1.94 | short: HATS/018; long: HATS/019 |
+| bd (bass drum) | 36, 35 | `BD/001_808_Bass_Drum_1.wav` | - | -1.0 | -15.0 | 0.51 | 2: `BD/002_808_Bass_Drum_2.wav`; 3: `BD/003_808_Bass_Drum_3.wav`; long: `BD/007_808_Bass_Drum_Long_1.wav`; long 2: `BD/008_808_Bass_Drum_Long_2.wav` |
+| sd (snare) | 38, 40 | `SD/001_808_Snare_Drum_1.wav` | - | -1.0 | -20.1 | 0.20 | 2: `SD/002_808_Snare_Drum_2.wav`; 3: `SD/003_808_Snare_Drum_3.wav`; 4: `SD/004_808_Snare_Drum_4.wav` |
+| rim (rim shot) | 37 | `PERC/008_808_Rim_Shot.wav` | - | -1.0 | -14.1 | 0.02 | claves: `PERC/010_808_Claves_1.wav`; claves 2: `PERC/011_808_Claves_2.wav` |
+| cp (clap) | 39 | `PERC/017_808_Hand_Clap.wav` | - | -1.0 | -21.9 | 0.33 | long: `PERC/018_808_Hand_Clap_Long.wav`; noise: `PERC/022_808_Noise_Clap.wav`; noise long: `PERC/023_808_Noise_Clap_Long.wav` |
+| lt (low tom) | 41, 43, 45 | `TOMS/001_808_Low_Tom.wav` | - | -1.0 | -15.8 | 0.52 | short: `TOMS/004_808_Low_Tom_Short.wav`; long: `TOMS/007_808_Low_Tom_Long.wav`; conga: `TOMS/019_808_Low_Conga.wav`; noise: `TOMS/031_808_NoiseTom_Low.wav` |
+| mt (mid tom) | 47, 48 | `TOMS/002_808_Mid_Tom.wav` | - | -1.0 | -16.2 | 0.45 | short: `TOMS/005_808_Mid_Tom_Short.wav`; long: `TOMS/008_808_Mid_Tom_Long.wav`; conga: `TOMS/020_808_Mid_Conga.wav`; noise: `TOMS/032_808_NoiseTom_Mid.wav` |
+| ht (high tom) | 50 | `TOMS/003_808_High_Tom.wav` | - | -1.0 | -16.6 | 0.44 | short: `TOMS/006_808_High_Tom_Short.wav`; long: `TOMS/009_808_High_Tom_Long.wav`; conga: `TOMS/021_808_High_Conga.wav`; noise: `TOMS/033_808_NoiseTom_High.wav` |
+| hh (closed hat) | 42, 44 | `HATS/002_808_Closed_HiHat.wav` | - | -1.0 | -20.9 | 0.10 | short: `HATS/004_808_Closed_HiHat_Short.wav` |
+| oh (open hat) | 46 | `HATS/001_808_Open_HiHat.wav` | - | -1.0 | -13.7 | 0.40 | short: `HATS/003_808_Open_HiHat_Short.wav`; long: `HATS/005_808_Open_HiHat_Long.wav`; long 2: `HATS/006_808_Open_HiHat_Long.wav` |
+| rd (ride) | 51, 59 | `HATS/026_909_Ride_Cymbal.wav` | 909 (no 808 ride in the set) | -1.0 | -18.5 | 0.93 | short: `HATS/027_909_Ride_Cymbal_Short.wav`; 2: `HATS/028_707_Ride_Cymbal.wav` |
+| cr (crash) | 49, 57 | `HATS/017_808_Crash_Cymbal.wav` | - | -1.0 | -27.1 | 1.94 | short: `HATS/018_808_Crash_Cymbal_Short.wav`; long: `HATS/019_808_Crash_Cymbal_Long.wav` |
 | tb (tambourine) | 54 | `PERC/036_707_Tambourine.wav` | 707 (no 808 tambourine) | -1.0 | -18.6 | 0.17 | - |
-| sh (shaker) | 70, 82 | `PERC/026_808_Maracas.wav` | - | -1.0 | -16.0 | 0.03 | long: PERC/027; 727 cabasa: PERC/028 |
-| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | - | -1.0 | -24.6 | 0.97 | long: PERC/034 |
+| sh (shaker) | 70, 82 | `PERC/026_808_Maracas.wav` | - | -1.0 | -16.0 | 0.03 | long: `PERC/027_808_Maracas_Long.wav`; cabasa: `PERC/028_727_Cabasa.wav` |
+| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | - | -1.0 | -24.6 | 0.97 | long: `PERC/034_808_Cowbell_Long.wav` |
 
 ### tg-909
 
-| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | alternates |
+| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | variations |
 |---|---|---|---|---|---|---|---|
-| bd (bass drum) | 36, 35 | `BD/004_909_Bass_Drum_1.wav` | - | -1.0 | -13.4 | 0.43 | BD/005, 006; attack: BD/012, 013, 014 |
-| sd (snare) | 38, 40 | `SD/005_909_Snare_Drum_1.wav` | - | -1.0 | -20.4 | 0.28 | SD/006, 007; attack: SD/011, 012 |
+| bd (bass drum) | 36, 35 | `BD/004_909_Bass_Drum_1.wav` | - | -1.0 | -13.4 | 0.43 | 2: `BD/005_909_Bass_Drum_2.wav`; 3: `BD/006_909_Bass_Drum_3.wav`; attack: `BD/012_909_AttackBD_1.wav`; attack 2: `BD/013_909_AttackBD_2.wav`; attack 3: `BD/014_909_AttackBD_3.wav` |
+| sd (snare) | 38, 40 | `SD/005_909_Snare_Drum_1.wav` | - | -1.0 | -20.4 | 0.28 | 2: `SD/006_909_Snare_Drum_2.wav`; 3: `SD/007_909_Snare_Drum_3.wav`; attack: `SD/011_909_AttackSD_1.wav`; attack 2: `SD/012_909_AttackSD_2.wav` |
 | rim (rim shot) | 37 | `PERC/009_909_Rim_Shot.wav` | - | -1.0 | -15.4 | 0.13 | - |
-| cp (clap) | 39 | `PERC/019_909_Hand_Clap.wav` | - | -1.0 | -21.9 | 0.21 | long: PERC/020 |
-| lt (low tom) | 41, 43, 45 | `TOMS/010_909_Low_Tom.wav` | - | -1.0 | -15.3 | 0.66 | short: TOMS/013; long: TOMS/016 |
-| mt (mid tom) | 47, 48 | `TOMS/011_909_Mid_Tom.wav` | - | -1.0 | -14.2 | 0.41 | short: TOMS/014; long: TOMS/017 |
-| ht (high tom) | 50 | `TOMS/012_909_High_Tom.wav` | - | -1.0 | -17.0 | 0.49 | short: TOMS/015; long: TOMS/018 |
-| hh (closed hat) | 42, 44 | `HATS/008_909_Closed_HiHat.wav` | - | -1.0 | -18.8 | 0.17 | short: HATS/010 |
-| oh (open hat) | 46 | `HATS/007_909_Open_HiHat.wav` | - | -1.0 | -21.0 | 0.51 | short: HATS/009 |
-| rd (ride) | 51, 59 | `HATS/026_909_Ride_Cymbal.wav` | - | -1.0 | -18.5 | 0.93 | short: HATS/027 |
-| cr (crash) | 49, 57 | `HATS/020_909_Crash_Cymbal.wav` | - | -1.0 | -17.0 | 0.91 | short: HATS/021 |
+| cp (clap) | 39 | `PERC/019_909_Hand_Clap.wav` | - | -1.0 | -21.9 | 0.21 | long: `PERC/020_909_Hand_Clap_Long.wav` |
+| lt (low tom) | 41, 43, 45 | `TOMS/010_909_Low_Tom.wav` | - | -1.0 | -15.3 | 0.66 | short: `TOMS/013_909_Low_Tom_Short.wav`; long: `TOMS/016_909_Low_Tom_Long.wav` |
+| mt (mid tom) | 47, 48 | `TOMS/011_909_Mid_Tom.wav` | - | -1.0 | -14.2 | 0.41 | short: `TOMS/014_909_Mid_Tom_Short.wav`; long: `TOMS/017_909_Mid_Tom_Long.wav` |
+| ht (high tom) | 50 | `TOMS/012_909_High_Tom.wav` | - | -1.0 | -17.0 | 0.49 | short: `TOMS/015_909_High_Tom_Short.wav`; long: `TOMS/018_909_High_Tom_Long.wav` |
+| hh (closed hat) | 42, 44 | `HATS/008_909_Closed_HiHat.wav` | - | -1.0 | -18.8 | 0.17 | short: `HATS/010_909_Closed_HiHat_Short.wav` |
+| oh (open hat) | 46 | `HATS/007_909_Open_HiHat.wav` | - | -1.0 | -21.0 | 0.51 | short: `HATS/009_909_Open_HiHat_Short.wav` |
+| rd (ride) | 51, 59 | `HATS/026_909_Ride_Cymbal.wav` | - | -1.0 | -18.5 | 0.93 | short: `HATS/027_909_Ride_Cymbal_Short.wav` |
+| cr (crash) | 49, 57 | `HATS/020_909_Crash_Cymbal.wav` | - | -1.0 | -17.0 | 0.91 | short: `HATS/021_909_Crash_Cymbal_Short.wav` |
 | tb (tambourine) | 54 | `PERC/036_707_Tambourine.wav` | 707 (no 909 tambourine) | -1.0 | -18.6 | 0.17 | - |
-| sh (shaker) | 70, 82 | `PERC/026_808_Maracas.wav` | 808 maracas (no 909 shaker) | -1.0 | -16.0 | 0.03 | long: PERC/027; 727 cabasa: PERC/028 |
-| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | 808 (no 909 cowbell) | -1.0 | -24.6 | 0.97 | long: PERC/034 |
+| sh (shaker) | 70, 82 | `PERC/026_808_Maracas.wav` | 808 maracas (no 909 shaker) | -1.0 | -16.0 | 0.03 | long: `PERC/027_808_Maracas_Long.wav`; cabasa: `PERC/028_727_Cabasa.wav` |
+| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | 808 (no 909 cowbell) | -1.0 | -24.6 | 0.97 | long: `PERC/034_808_Cowbell_Long.wav` |
 
 ### tg-707
 
-| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | alternates |
+| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | variations |
 |---|---|---|---|---|---|---|---|
-| bd (bass drum) | 36, 35 | `BD/009_707_Bass_Drum_1.wav` | - | -1.0 | -9.7 | 0.12 | BD/010, 011 |
-| sd (snare) | 38, 40 | `SD/008_707_Snare_Dum_1.wav` | - | -1.0 | -12.0 | 0.15 | SD/009, 010 |
-| rim (rim shot) | 37 | `PERC/012_707_Rim_Shot.wav` | - | -1.0 | -17.9 | 0.09 | short: PERC/013 |
+| bd (bass drum) | 36, 35 | `BD/009_707_Bass_Drum_1.wav` | - | -1.0 | -9.7 | 0.12 | 2: `BD/010_707_Bass_Drum_2.wav`; 3: `BD/011_707_Bass_Drum_3.wav` |
+| sd (snare) | 38, 40 | `SD/008_707_Snare_Dum_1.wav` | - | -1.0 | -12.0 | 0.15 | 2: `SD/009_707_Snare_Dum_2.wav`; 3: `SD/010_707_Snare_Dum_3.wav` |
+| rim (rim shot) | 37 | `PERC/012_707_Rim_Shot.wav` | - | -1.0 | -17.9 | 0.09 | short: `PERC/013_707_Rim_Shot_Short.wav` |
 | cp (clap) | 39 | `PERC/021_707_Hand_Clap.wav` | - | -1.0 | -18.7 | 0.15 | - |
-| lt (low tom) | 41, 43, 45 | `TOMS/025_707_Low_Tom.wav` | - | -1.0 | -14.8 | 0.73 | short: TOMS/028 |
-| mt (mid tom) | 47, 48 | `TOMS/026_707_Mid_Tom.wav` | - | -1.0 | -15.5 | 0.66 | short: TOMS/029 |
-| ht (high tom) | 50 | `TOMS/027_707_High_Tom.wav` | - | -1.0 | -16.5 | 0.63 | short: TOMS/030 |
+| lt (low tom) | 41, 43, 45 | `TOMS/025_707_Low_Tom.wav` | - | -1.0 | -14.8 | 0.73 | short: `TOMS/028_707_Low_Tom_Short.wav` |
+| mt (mid tom) | 47, 48 | `TOMS/026_707_Mid_Tom.wav` | - | -1.0 | -15.5 | 0.66 | short: `TOMS/029_707_Mid_Tom_Short.wav` |
+| ht (high tom) | 50 | `TOMS/027_707_High_Tom.wav` | - | -1.0 | -16.5 | 0.63 | short: `TOMS/030_707_High_Tom_Short.wav` |
 | hh (closed hat) | 42, 44 | `HATS/012_707_Closed_HiHat.wav` | - | -1.0 | -16.2 | 0.05 | - |
 | oh (open hat) | 46 | `HATS/011_707_Open_HiHat.wav` | - | -1.0 | -17.6 | 0.36 | - |
-| rd (ride) | 51, 59 | `HATS/028_707_Ride_Cymbal.wav` | - | -1.0 | -22.3 | 1.26 | short: HATS/029 |
-| cr (crash) | 49, 57 | `HATS/022_707_Crash_Cymbal.wav` | - | -1.0 | -16.8 | 1.29 | short: HATS/023 |
+| rd (ride) | 51, 59 | `HATS/028_707_Ride_Cymbal.wav` | - | -1.0 | -22.3 | 1.26 | short: `HATS/029_707_Ride_Cymbal_Short.wav` |
+| cr (crash) | 49, 57 | `HATS/022_707_Crash_Cymbal.wav` | - | -1.0 | -16.8 | 1.29 | short: `HATS/023_707_Crash_Cymbal_Short.wav` |
 | tb (tambourine) | 54 | `PERC/036_707_Tambourine.wav` | - | -1.0 | -18.6 | 0.17 | - |
-| sh (shaker) | 70, 82 | `PERC/028_727_Cabasa.wav` | 727 cabasa (no 707 shaker) | -1.0 | -17.4 | 0.14 | 808 maracas: PERC/026, 027 |
-| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | 808 (no 707 cowbell in the set) | -1.0 | -24.6 | 0.97 | long: PERC/034 |
+| sh (shaker) | 70, 82 | `PERC/028_727_Cabasa.wav` | 727 cabasa (no 707 shaker) | -1.0 | -17.4 | 0.14 | maracas: `PERC/026_808_Maracas.wav`; maracas long: `PERC/027_808_Maracas_Long.wav` |
+| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | 808 (no 707 cowbell in the set) | -1.0 | -24.6 | 0.97 | long: `PERC/034_808_Cowbell_Long.wav` |
 
 ### tg-606
 
-| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | alternates |
+| pad | notes | file | borrowed from | peak dBFS | RMS dBFS | length s | variations |
 |---|---|---|---|---|---|---|---|
-| bd (bass drum) | 36, 35 | `BD/015_606_Bass_Drum_1.wav` | - | -1.0 | -18.3 | 0.89 | BD/016, 017 |
-| sd (snare) | 38, 40 | `SD/013_606_Snare_Drum_1.wav` | - | -1.0 | -20.4 | 0.32 | SD/014, 015, 016 |
-| rim (rim shot) | 37 | `PERC/008_808_Rim_Shot.wav` | 808 (no 606 rim) | -1.0 | -14.1 | 0.02 | 909: PERC/009; 707: PERC/012 |
-| cp (clap) | 39 | `PERC/017_808_Hand_Clap.wav` | 808 (no 606 clap) | -1.0 | -21.9 | 0.33 | 808 long: PERC/018; 909: PERC/019 |
-| lt (low tom) | 41, 43, 45 | `TOMS/034_606_Floor_Tom.wav` | - | -1.0 | -17.9 | 0.49 | long: TOMS/037 |
-| mt (mid tom) | 47, 48 | `TOMS/035_606_Low_Tom.wav` | - | -1.0 | -16.5 | 0.39 | long: TOMS/038 |
-| ht (high tom) | 50 | `TOMS/036_606_High_Tom.wav` | - | -1.0 | -16.9 | 0.36 | long: TOMS/039 |
-| hh (closed hat) | 42, 44 | `HATS/014_606_Closed_HiHat.wav` | - | -1.0 | -17.6 | 0.09 | long: HATS/016 |
-| oh (open hat) | 46 | `HATS/013_606_Open_HiHat.wav` | - | -1.0 | -15.1 | 0.43 | long: HATS/015 |
-| rd (ride) | 51, 59 | `HATS/026_909_Ride_Cymbal.wav` | 909 (no 606 ride) | -1.0 | -18.5 | 0.93 | 909 short: HATS/027; 707: HATS/028; 606 cymbal short: HATS/025 |
-| cr (crash) | 49, 57 | `HATS/024_606_Cymbal.wav` | - | -1.0 | -25.4 | 1.26 | short: HATS/025 |
+| bd (bass drum) | 36, 35 | `BD/015_606_Bass_Drum_1.wav` | - | -1.0 | -18.3 | 0.89 | 2: `BD/016_606_Bass_Drum_2.wav`; 3: `BD/017_606_Bass_Drum_3.wav` |
+| sd (snare) | 38, 40 | `SD/013_606_Snare_Drum_1.wav` | - | -1.0 | -20.4 | 0.32 | 2: `SD/014_606_Snare_Drum_2.wav`; 3: `SD/015_606_Snare_Drum_3.wav`; 4: `SD/016_606_Snare_Drum_4.wav` |
+| rim (rim shot) | 37 | `PERC/008_808_Rim_Shot.wav` | 808 (no 606 rim) | -1.0 | -14.1 | 0.02 | 2: `PERC/009_909_Rim_Shot.wav`; 3: `PERC/012_707_Rim_Shot.wav`; claves: `PERC/010_808_Claves_1.wav`; claves 2: `PERC/011_808_Claves_2.wav` |
+| cp (clap) | 39 | `PERC/017_808_Hand_Clap.wav` | 808 (no 606 clap) | -1.0 | -21.9 | 0.33 | long: `PERC/018_808_Hand_Clap_Long.wav`; 2: `PERC/019_909_Hand_Clap.wav`; noise: `PERC/022_808_Noise_Clap.wav`; noise long: `PERC/023_808_Noise_Clap_Long.wav` |
+| lt (low tom) | 41, 43, 45 | `TOMS/034_606_Floor_Tom.wav` | - | -1.0 | -17.9 | 0.49 | long: `TOMS/037_606_Floor_Tom_Long.wav` |
+| mt (mid tom) | 47, 48 | `TOMS/035_606_Low_Tom.wav` | - | -1.0 | -16.5 | 0.39 | long: `TOMS/038_606_Low_Tom_Long.wav` |
+| ht (high tom) | 50 | `TOMS/036_606_High_Tom.wav` | - | -1.0 | -16.9 | 0.36 | long: `TOMS/039_606_High_Tom_Long.wav` |
+| hh (closed hat) | 42, 44 | `HATS/014_606_Closed_HiHat.wav` | - | -1.0 | -17.6 | 0.09 | long: `HATS/016_606_Closed_HiHat_Long.wav` |
+| oh (open hat) | 46 | `HATS/013_606_Open_HiHat.wav` | - | -1.0 | -15.1 | 0.43 | long: `HATS/015_606_Open_HiHat_Long.wav` |
+| rd (ride) | 51, 59 | `HATS/026_909_Ride_Cymbal.wav` | 909 (no 606 ride) | -1.0 | -18.5 | 0.93 | short: `HATS/027_909_Ride_Cymbal_Short.wav`; 2: `HATS/028_707_Ride_Cymbal.wav`; 3: `HATS/025_606_Cymbal_Short.wav` |
+| cr (crash) | 49, 57 | `HATS/024_606_Cymbal.wav` | - | -1.0 | -25.4 | 1.26 | short: `HATS/025_606_Cymbal_Short.wav` |
 | tb (tambourine) | 54 | `PERC/036_707_Tambourine.wav` | 707 (no 606 tambourine) | -1.0 | -18.6 | 0.17 | - |
-| sh (shaker) | 70, 82 | `PERC/026_808_Maracas.wav` | 808 maracas (no 606 shaker) | -1.0 | -16.0 | 0.03 | long: PERC/027; 727 cabasa: PERC/028 |
-| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | 808 (no 606 cowbell) | -1.0 | -24.6 | 0.97 | long: PERC/034 |
+| sh (shaker) | 70, 82 | `PERC/026_808_Maracas.wav` | 808 maracas (no 606 shaker) | -1.0 | -16.0 | 0.03 | long: `PERC/027_808_Maracas_Long.wav`; cabasa: `PERC/028_727_Cabasa.wav` |
+| cb (cowbell) | 56 | `PERC/033_808_Cowbell.wav` | 808 (no 606 cowbell) | -1.0 | -24.6 | 0.97 | long: `PERC/034_808_Cowbell_Long.wav` |

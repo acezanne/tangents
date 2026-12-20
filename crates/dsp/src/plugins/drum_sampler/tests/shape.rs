@@ -45,8 +45,10 @@ fn the_parameters_before_keep_their_places_the_new_ones_follow() {
         assert_eq!(ids[shape_param(pad) + S_ATTACK], format!("{name}_attack"));
         assert_eq!(ids[shape_param(pad) + S_HP], format!("{name}_hp"));
         assert_eq!(ids[shape_param(pad) + S_LP], format!("{name}_lp"));
+        assert_eq!(ids[var_param(pad)], format!("{name}_var"), "the variations after the shapes");
     }
-    assert_eq!(ids.len(), shape_param(PAD_COUNT));
+    assert_eq!(var_param(0), shape_param(PAD_COUNT));
+    assert_eq!(ids.len(), var_param(PAD_COUNT));
     for p in &DRUM_SAMPLER_PARAMS[CUSTOM + 1..] {
         assert_eq!(p.default, 0.0, "{}: off", p.id);
     }

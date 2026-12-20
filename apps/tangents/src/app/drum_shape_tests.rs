@@ -1,7 +1,7 @@
 //! A drum pad's attack, highpass and lowpass (the drum sampler's, see
 //! `soundcraft_dsp::plugins::drum_sampler`) in the app: bound sliders in the pad's panel, one undo
 //! step a gesture, kept through a save, heard from an automation lane, and a project from before
-//! them plays as it did.
+//! them plays as it did. So too a bundled kit's pad variation (`<pad>_var`), a bound choice.
 
 use super::Tangents;
 use crate::model::drums::ROWS;
@@ -33,7 +33,7 @@ fn energy(x: &[Vec<f32>]) -> f64 {
 
 /// One of the new parameters' ids ("bd_attack", "sd_hp", "cb_lp"...).
 fn is_new(id: &str) -> bool {
-    ["_attack", "_hp", "_lp"].iter().any(|s| id.strip_suffix(s).is_some_and(|row| ROWS.contains(&row)))
+    ["_attack", "_hp", "_lp", "_var"].iter().any(|s| id.strip_suffix(s).is_some_and(|row| ROWS.contains(&row)))
 }
 
 /// `v` as a project from before them: every one of the new parameters taken out.
@@ -100,7 +100,7 @@ fn they_are_kept_through_a_save_and_a_project_from_before_them_plays_as_it_did()
     let mut o = crate::studio::Studio::open(&old).unwrap();
     let drums = o.drums;
     for row in ROWS {
-        for s in ["attack", "hp", "lp"] {
+        for s in ["attack", "hp", "lp", "var"] {
             assert_eq!(o.param_of(drums, &format!("{row}_{s}")), Some(0.0));
         }
     }
@@ -137,4 +137,65 @@ fn an_automation_lane_on_a_pads_highpass_is_heard() {
     let lane = bounce(&mut a);
     // The kick through a 2 kHz highpass: its body gone.
     assert!(energy(&lane) < 0.5 * energy(&plain), "{} vs {}", energy(&lane), energy(&plain));
+}
+
+/// The chooser's pick of option `i` of pad `id` (`bd_var` ...), as the panel sends it.
+fn pick_variation(a: &Tangents, id: &'static str, i: usize) -> super::Message {
+    use crate::app::bind::{BoundEvent, BoundInput};
+    let axes = a.inst_axes(Channel::Drums, &[id]);
+    let apply = Some(Box::new(super::Message::Mix(crate::app::mixer::MixMsg::DrumChoice(a.studio.drums.0, id, i as f32))));
+    super::Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Pick(i), host: None, apply }))
+}
+
+#[test]
+fn a_kit_pads_variation_is_a_bound_choice_shown_only_where_it_has_some() {
+    let mut a = crate::app::roll::tests_support::app();
+    let drums = a.studio.drums;
+    assert_eq!(a.studio.param_of(drums, "kit"), Some(0.0), "tg-808");
+    let s = a.scope(Channel::Drums, false);
+    assert!(a.kit_variations(&s, "bd").is_some(), "the kick has takes");
+    assert!(a.kit_variations(&s, "tb").is_none(), "the tambourine has one");
+    let t = a.inst_target(Channel::Drums, "bd_var");
+    assert_eq!(a.target_steps(&t), 5, "a stepped target of six options");
+    a.studio.reset_history();
+    let plain = bounce(&mut a);
+    let m = pick_variation(&a, "bd_var", 3);
+    let _ = a.update(m);
+    assert_eq!(a.studio.param_of(drums, "bd_var"), Some(3.0), "the long kick");
+    assert_eq!(a.studio.engine.undo_history().len(), 1, "one step");
+    let long = bounce(&mut a);
+    assert!(long != plain, "heard in the bounce");
+    let _ = a.update(super::Message::Undo);
+    assert_eq!(a.studio.param_of(drums, "bd_var"), Some(0.0));
+    assert!(bounce(&mut a) == plain, "back as it was");
+    // The custom kit: none of these.
+    a.studio.action("kit", |s, k| s.set_drum_param(k, "kit", soundcraft_dsp::plugins::drum_sampler::CUSTOM_KIT as f32)).unwrap();
+    let s = a.scope(Channel::Drums, false);
+    assert!(a.kit_variations(&s, "bd").is_none());
+}
+
+#[test]
+fn pick_mode_connects_a_shape_to_a_pads_variation() {
+    let mut a = crate::app::xf_tests::canvas_app(vec![crate::app::xf_tests::line(&[(0.0, 0.0), (4.0, 2.0)])]);
+    let _ = a.update(super::Message::Ctx(crate::app::context::CtxMsg::AddTarget(0)));
+    let m = pick_variation(&a, "sd_var", 2);
+    let _ = a.update(m);
+    assert_eq!(a.studio.param_of(a.studio.drums, "sd_var"), Some(0.0), "picked, not switched");
+    assert_eq!(a.projects.meta.matrix.rows[0].targets[0].target, a.inst_target(Channel::Drums, "sd_var"));
+}
+
+#[test]
+fn an_automation_lane_on_a_pads_variation_is_heard_in_the_bounce() {
+    let (store, _dir) = store();
+    let mut a = app_in(&store);
+    let plain = bounce(&mut a);
+    let drums = a.studio.drums;
+    let kit = a.studio.param_of(drums, "kit").unwrap_or(0.0) as usize;
+    let takes = soundcraft_dsp::plugins::drum_sampler::variation_names(kit, 0).count();
+    assert!(takes > 1, "the kick has takes in this kit");
+    let v = a.studio.action("lane", |s, k| s.write_point_of(k, drums, "bd_var", 0, 1.0, None)).unwrap();
+    assert_eq!(v, 1.0);
+    assert!(a.studio.automated(drums).iter().any(|p| p == "bd_var"));
+    assert_eq!(a.studio.param_of(drums, "bd_var"), Some(0.0), "its own setting as it was");
+    assert!(bounce(&mut a) != plain, "the lane's take heard");
 }

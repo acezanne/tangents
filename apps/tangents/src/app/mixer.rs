@@ -56,6 +56,9 @@ pub enum MixMsg {
     PickPad(usize),
     /// A drum sound's variation chosen in its panel (sound row, variation).
     Variation(usize, u8),
+    /// A choice parameter of drum track `t`'s drum sampler set (a bundled kit's pad variation,
+    /// `<pad>_var`): one undo step.
+    DrumChoice(u64, &'static str, f32),
     AddFx(String),
     RemoveFx(usize),
     /// `ch`'s effect at chain place `from` to place `to` (a drag of its header, alt ↑ / ↓; see
@@ -328,6 +331,10 @@ impl Tangents {
             MixMsg::DuplicateTrack(ch) => self.duplicate_channel(ch),
             MixMsg::Param(target, id, input) => self.param_input(target, id, input),
             MixMsg::Variation(row, v) => self.choose_variation(row, v),
+            MixMsg::DrumChoice(t, id, v) => {
+                let r = self.studio.action("param", |s, k| s.set_drum_param_of(k, soundcraft_engine::model::TrackId(t), id, v));
+                self.report(r);
+            }
             MixMsg::PickPad(row) => self.view.pad = row,
             MixMsg::ToggleList(key) => {
                 if !self.view.lists_open.remove(&key) {

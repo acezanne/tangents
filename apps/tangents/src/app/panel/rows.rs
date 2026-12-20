@@ -521,11 +521,62 @@ impl Tangents {
             sel = sel.push(fader(suffix, label, Length::FillPortion(1)));
         }
         let sel = sel.push(space().width(pads::PAD_GAP)).push(fader("hp", "hp", Length::Shrink)).width(Length::Fill);
-        // Its variations, when it has more than one: a switch on top (see `drum_variations`).
-        match self.variation_switch_of(s.track, self.view.pad) {
-            Some(switch) => column![switch, sel].spacing(10).into(),
-            None => sel.into(),
+        // Its variations, when it has more than one: a switch on top (a custom kit's, see
+        // `drum_variations`; a bundled kit's, see `kit_variations`). Always the same two rows,
+        // the top one empty and of no height when the pad has none.
+        let top = self.variation_switch_of(s.track, self.view.pad).or_else(|| self.kit_variations(s, pad));
+        let shown = top.is_some();
+        let top = container(top.unwrap_or_else(|| space().into()))
+            .padding(Padding { bottom: if shown { 10.0 } else { 0.0 }, ..Padding::ZERO })
+            .height(if shown { Length::Shrink } else { Length::Fixed(0.0) })
+            .clip(!shown);
+        column![top, sel].into()
+    }
+
+    /// Pad `pad`'s variations in the bundled kit playing (see
+    /// `soundcraft_dsp::plugins::drum_sampler::variation_names`), as a bound choice on its
+    /// `<pad>_var` (the move menu, pick mode, a stepped lane, controllers, its driven mark; a
+    /// change is heard from the next hit). None for a pad with one sound, or the custom kit.
+    pub(in crate::app) fn kit_variations(&self, s: &Scope, pad: &str) -> Option<Element<'_, Message>> {
+        use soundcraft_dsp::plugins::drum_sampler::{CUSTOM_KIT, PADS, variation_names};
+        let kit = self.studio.param_of(s.track, "kit").unwrap_or(0.0).round().max(0.0) as usize;
+        let at = PADS.iter().position(|p| *p == pad)?;
+        let names: Vec<&'static str> = variation_names(kit, at).collect();
+        if kit >= CUSTOM_KIT || names.len() < 2 {
+            return None;
         }
+        let id = soundcraft_dsp::plugin_info(DRUM_SAMPLER)?.param(&format!("{pad}_var"))?.id;
+        // One the pad lacks plays its own sound, the first.
+        let count = names.len();
+        let first_if_none = move |v: usize| if v < count { v } else { 0 };
+        let own = first_if_none(self.studio.param_of(s.track, id).unwrap_or(0.0).round().max(0.0) as usize);
+        let rows = controls::group_rows(&names, 8.0, self.pane_w() - super::INSPECTOR_CHROME);
+        let track = s.track.0;
+        let seg = self.bound_segments(
+            self.inst_axes(s.ch, &[id]),
+            None,
+            move |driven, pick| {
+                let driven = driven.map(first_if_none);
+                let options = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let tip = if i == 0 { format!("{n}: the pad's own sound") } else { format!("{n}: another take of it, from the next hit") };
+                        ((*n).to_string(), i == driven.unwrap_or(own), Some(pick(i)), tip)
+                    })
+                    .collect();
+                let marks: Vec<controls::Mark> = (0..count)
+                    .map(|i| match driven {
+                        Some(d) if d == i => controls::Mark::Driven,
+                        Some(_) if i == own => controls::Mark::Own,
+                        _ => controls::Mark::None,
+                    })
+                    .collect();
+                controls::group_tipped_marked(options, [2.0, 8.0], &rows, &marks)
+            },
+            move |i| Message::Mix(MixMsg::DrumChoice(track, id, i as f32)),
+        );
+        Some(seg)
     }
 
     /// The hotspots panel's head: its name.

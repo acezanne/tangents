@@ -1,41 +1,20 @@
 //! The Drum Sampler's four bundled kits: WAV files compiled into the binary and decoded once.
 //!
 //! The files live in `crates/dsp/assets/drum_kits/` (provenance, licence and pad tables in its
-//! README; regenerate them with `crates/dsp/tools/prepare_drum_kits.py`). They are embedded with
-//! `include_bytes!` so every host of this crate (live playback, offline bounce, the headless CLI,
-//! the web build) has them without install paths or a sample hand-over. The first instance decodes
-//! all four kits into a process-wide table; later instances share it, so switching kits never
-//! allocates or touches a file.
+//! README; regenerate them with `crates/dsp/tools/prepare_drum_kits.py`, which also writes
+//! `table.rs`: the files and, per kit and pad, its variations). Each file is embedded once with
+//! `include_bytes!`, however many pads or kits use it, so every host of this crate (live playback,
+//! offline bounce, the headless CLI, the web build) has them without install paths or a sample
+//! hand-over. The first instance decodes every file into a process-wide table; later instances
+//! share it, so switching kits or variations never allocates or touches a file.
 
+use super::table::{FILES, VARIATIONS};
 use std::sync::OnceLock;
 
 /// Pads per kit, in [`super::PADS`] order.
 pub(crate) const PAD_COUNT: usize = 14;
 /// Kits, in the order of the `kit` parameter's choices.
 pub(crate) const KIT_COUNT: usize = 4;
-
-macro_rules! kit {
-    ($dir:literal) => {
-        [
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/bd.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/sd.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/rim.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/cp.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/lt.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/mt.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/ht.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/hh.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/oh.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/rd.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/cr.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/tb.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/sh.wav")).as_slice(),
-            include_bytes!(concat!("../../../assets/drum_kits/", $dir, "/cb.wav")).as_slice(),
-        ]
-    };
-}
-
-static FILES: [[&[u8]; PAD_COUNT]; KIT_COUNT] = [kit!("tg_808"), kit!("tg_909"), kit!("tg_707"), kit!("tg_606")];
 
 /// One decoded hit: mono frames at their own rate.
 #[derive(Debug, Default)]
@@ -44,13 +23,40 @@ pub(crate) struct Hit {
     pub(crate) data: Vec<f32>,
 }
 
-pub(crate) type Kits = [[Hit; PAD_COUNT]; KIT_COUNT];
+/// Every bundled file, decoded.
+#[derive(Debug)]
+pub(crate) struct Kits {
+    hits: Vec<Hit>,
+}
+
+impl Kits {
+    /// Kit `kit`'s pad `pad` as variation `var` plays it: a variation the pad lacks is its own
+    /// sound (variation 0).
+    pub(crate) fn hit(&self, kit: usize, pad: usize, var: usize) -> Option<&Hit> {
+        let vars = VARIATIONS.get(kit)?.get(pad)?;
+        let (_, file) = vars.get(var).or(vars.first())?;
+        self.hits.get(*file)
+    }
+}
+
+/// The names of kit `kit`'s pad `pad`'s variations, its own sound ("1") first; empty for a kit
+/// or pad there is not.
+pub fn variation_names(kit: usize, pad: usize) -> impl Iterator<Item = &'static str> {
+    VARIATIONS.get(kit).and_then(|k| k.get(pad)).into_iter().flat_map(|v| v.iter()).map(|(n, _)| *n)
+}
 
 /// The decoded kits, shared by every instance (decoded on first use, off the audio thread: the
 /// plugin calls this from its constructor).
 pub(crate) fn kits() -> &'static Kits {
     static KITS: OnceLock<Kits> = OnceLock::new();
-    KITS.get_or_init(|| FILES.map(|kit| kit.map(|bytes| decode_wav(bytes).unwrap_or_default())))
+    KITS.get_or_init(|| Kits { hits: FILES.iter().map(|bytes| decode_wav(bytes).unwrap_or_default()).collect() })
+}
+
+/// The bytes of kit `kit`'s pad `pad`'s variation `var` (tests).
+#[cfg(test)]
+pub(crate) fn file(kit: usize, pad: usize, var: usize) -> Option<&'static [u8]> {
+    let (_, f) = VARIATIONS.get(kit)?.get(pad)?.get(var)?;
+    FILES.get(*f).copied()
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
