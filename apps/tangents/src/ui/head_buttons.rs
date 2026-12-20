@@ -1,0 +1,117 @@
+//! The track headers' record, mute and solo (the piano roll's, the drums', the audio tracks'):
+//! record is the toolbar's record button, smaller (`toolbar::rec_button`: idle, armed while its
+//! recording helper is open, recording while a take is on its way); mute and solo are the
+//! rings the canvas list's margin uses ([`controls::ring`]), mute then solo, the mixer's own.
+
+use crate::app::Message;
+use crate::ui::controls;
+use crate::ui::theme::{self, Typeset as _};
+use crate::ui::toolbar::{Lamp, rec_button};
+use iced::widget::{button, container, row, text, tooltip};
+use iced::{Alignment, Element, Length};
+
+/// The header record button's side.
+pub const REC_D: f32 = 18.0;
+/// A mute or solo cell: its width and height (the hit), the ring centred in it.
+pub const CELL_W: f32 = 16.0;
+pub const CELL_H: f32 = 20.0;
+/// The id of a header's mute or solo cell (what the tests measure).
+pub const CELL_ID: &str = "head.cell";
+
+/// The lamp of a header's record button: recording while a take is on its way, armed while its
+/// helper is open.
+pub fn lamp(open: bool, recording: bool) -> Lamp {
+    if recording {
+        Lamp::Recording
+    } else if open {
+        Lamp::Armed
+    } else {
+        Lamp::Off
+    }
+}
+
+fn tipped<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message> {
+    let tip = container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    tooltip(e, tip, tooltip::Position::Top).gap(4).into()
+}
+
+/// A header's record button (its helper `open`, `recording`), its tip over it. Steady: the
+/// header has no frames of its own to blink with.
+pub fn rec<'a>(open: bool, recording: bool, press: Message, tip: &'static str) -> Element<'a, Message> {
+    tipped(rec_button(lamp(open, recording), 1.0, press, REC_D), tip)
+}
+
+fn cell<'a>(on: bool, color: iced::Color, press: Message, tip: &'static str) -> Element<'a, Message> {
+    let b = button(container(controls::ring(on, color)).center(Length::Fill))
+        .width(CELL_W)
+        .height(CELL_H)
+        .padding(0)
+        .style(theme::icon_button(false))
+        .on_press(press);
+    tipped(container(b).id(iced::advanced::widget::Id::new(CELL_ID)).into(), tip)
+}
+
+/// Mute then solo.
+pub fn mute_solo<'a>(muted: bool, soloed: bool, mute: Message, solo: Message) -> Element<'a, Message> {
+    row![cell(muted, theme::mute(), mute, "mute"), cell(soloed, theme::solo(), solo, "solo")].spacing(0).align_y(Alignment::Center).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Tangents;
+    use crate::app::mixer::MixMsg;
+    use crate::model::mix::Channel;
+    use iced::advanced::widget::{Id, Operation};
+
+    #[test]
+    fn the_lamp_is_idle_armed_while_the_helper_is_open_and_recording_while_a_take_runs() {
+        assert_eq!(lamp(false, false), Lamp::Off);
+        assert_eq!(lamp(true, false), Lamp::Armed);
+        assert_eq!(lamp(true, true), Lamp::Recording);
+        assert_eq!(lamp(false, true), Lamp::Recording);
+    }
+
+    /// The headers' mute and solo cells, in the window: each press is the mixer's own (solo on
+    /// the channel the mixer and the inspector solo), and its state is theirs.
+    #[test]
+    fn in_the_window_the_headers_mute_and_solo_are_the_mixers() {
+        struct Cells(Vec<iced::Rectangle>);
+        impl Operation for Cells {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                if id == Some(&Id::new(CELL_ID)) {
+                    self.0.push(bounds);
+                }
+            }
+        }
+        let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        l.step("size=1440x900").unwrap();
+        let _ = l.app.update(Message::AddRollTrack);
+        l.settle(&[]);
+        let mut c = Cells(Vec::new());
+        l.operate(&mut c);
+        // A piano roll's header and the drums': mute then solo each, side by side.
+        assert!(c.0.len() >= 4 && c.0.len().is_multiple_of(2), "{:?}", c.0);
+        // Top to bottom: the piano roll's header, then the drums'.
+        let channels = [l.app.studio.roll_channels()[0], Channel::Drums];
+        for (pair, ch) in c.0.chunks(2).zip(channels) {
+            let [mute, solo] = pair else { panic!("{ch:?}: mute and solo, a pair") };
+            assert!((solo.x - (mute.x + mute.width)).abs() <= 0.01 && (solo.y - mute.y).abs() <= 0.01, "{ch:?}: solo beside mute");
+            let t = l.app.studio.channel_track(ch).expect("its track");
+            assert!(!l.app.studio.soloed(t) && !l.app.studio.muted(t));
+            l.step(&format!("click={},{}", solo.center_x(), solo.center_y())).unwrap();
+            assert!(l.app.studio.soloed(t), "{ch:?}: soloed, the mixer's solo");
+            // The mixer's own solo turns it off again: one state.
+            let _ = l.app.update(Message::Mix(MixMsg::Solo(ch)));
+            assert!(!l.app.studio.soloed(t), "{ch:?}: the mixer's press undoes the header's");
+            l.step(&format!("click={},{}", mute.center_x(), mute.center_y())).unwrap();
+            assert!(l.app.studio.muted(t), "{ch:?}: muted");
+        }
+    }
+}

@@ -67,9 +67,6 @@ const GROUPS_SHOWN: usize = 3;
 const TOGGLE: f32 = 20.0;
 const GLYPH: f32 = 15.0;
 
-/// A mute or solo column's ring: its colour's, faint, while off; a filled dot, lit, while on.
-const RING: f32 = 9.0;
-
 /// A margin column (mute, solo): narrower than the others, so the margin's keyboard keeps room.
 pub const MARGIN_TOGGLE: f32 = 16.0;
 /// Where the margin columns begin, from the canvas' left: mute centred on the chevrons' axis.
@@ -134,17 +131,7 @@ fn cell<'a>(g: Element<'a, Message>, m: Message, tip: &'static str, w: f32) -> E
 /// Toggle `f`'s glyph, `on` or off (see the module notes).
 fn glyph<'a>(f: Flag, on: bool) -> Element<'a, Message> {
     match f {
-        Flag::Mute | Flag::Solo => {
-            let c = if f == Flag::Mute { theme::mute() } else { theme::solo() };
-            container(iced::widget::space().width(RING).height(RING))
-                .style(move |_: &iced::Theme| container::Style {
-                    background: on.then_some(iced::Background::Color(c)),
-                    border: iced::Border { color: if on { c } else { theme::fade(c, 0.6) }, width: 1.0, radius: (RING / 2.0).into() },
-                    shadow: if on { iced::Shadow { color: theme::fade(c, 0.6), offset: iced::Vector::ZERO, blur_radius: 5.0 } } else { iced::Shadow::default() },
-                    ..container::Style::default()
-                })
-                .into()
-        }
+        Flag::Mute | Flag::Solo => crate::ui::controls::ring(on, if f == Flag::Mute { theme::mute() } else { theme::solo() }),
         Flag::Hide => {
             // (The strike always there, unseen while shown: the tree keeps its shape.)
             let strike = if on { theme::accent() } else { iced::Color::TRANSPARENT };

@@ -104,14 +104,13 @@ fn the_handles_keep_clear_of_the_pitch_labels_the_bar_buttons_and_each_other() {
             iced::Rectangle { x: x - hw / 2.0, y: y - hh / 2.0, width: hw, height: hh }
         };
         let (left, canvas, right) = (rect(s.left, Lie::Upright), rect(s.canvas, Lie::Lying), rect(s.right, Lie::Upright));
-        // In the gutter, the grid's to their right untouched; left of the gutter's 40 points the
-        // rail's submenu lies over it (it would hide them). The ‖'s lines between the pitch
-        // labels (right-aligned at GUTTER - 10) and the grid.
+        // In the gutter, the grid's to their right untouched, centred on the chevrons' axis (the
+        // lines are drawn on their hit area's centre), left of the pitch labels (right-aligned at
+        // GUTTER - 10, two letters at the least).
         for r in [left, canvas] {
-            assert!(r.x >= 30.0 && r.x + r.width <= GUTTER + 0.01, "{r:?}");
+            assert!(r.x >= 0.0 && r.x + r.width <= GUTTER - 10.0 - 12.0, "{r:?}");
+            assert!((r.center_x() - crate::ui::theme::CHEVRON_X).abs() <= 0.01, "{r:?}");
         }
-        let lines = s.left.0 + LEFT_LEAN;
-        assert!(lines - 2.0 > GUTTER - 10.0 + 1.0 && lines + 2.0 < GUTTER - 1.0, "{lines}");
         assert!(left.intersection(&canvas).is_none(), "{h}: the ‖ and the = apart");
         for r in [left, canvas, right] {
             assert!(r.y >= top - 0.01 && r.y + r.height <= top + h + 0.01, "{h}: on the canvas' height: {r:?}");
@@ -125,5 +124,43 @@ fn the_handles_keep_clear_of_the_pitch_labels_the_bar_buttons_and_each_other() {
         }
         assert!(right.x >= block.unit() && right.x + right.width <= block.width(), "in the tail");
         assert_eq!(s.right_low.is_some(), lanes > 0.0, "the low one only beside lanes");
+    }
+}
+
+#[test]
+fn in_the_window_the_left_handles_stand_on_the_chevrons_axis_at_both_sizes() {
+    use iced::advanced::widget::{Id, Operation};
+    struct B(Vec<iced::Rectangle>, Vec<(Which, iced::Rectangle)>);
+    impl Operation for B {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+            if id == Some(&Id::new(crate::ui::theme::CHEVRON_ID)) {
+                self.0.push(bounds);
+            }
+            for w in [Which::Left, Which::Canvas] {
+                if id == Some(&Id::new(handle_id(w))) {
+                    self.1.push((w, bounds));
+                }
+            }
+        }
+    }
+    for size in ["1440x900", "960x640"] {
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        let _ = look.app.update(Message::SetEditor(crate::state::Editor::Canvas));
+        look.settle(&[]);
+        let mut b = B(Vec::new(), Vec::new());
+        look.operate(&mut b);
+        let B(chevrons, handles) = b;
+        assert!(!chevrons.is_empty() && handles.len() == 2, "{size}: {} chevrons, {handles:?}", chevrons.len());
+        let axis = chevrons[0].center_x();
+        for (w, r) in handles {
+            assert!((r.center_x() - axis).abs() <= 0.01, "{size}: {w:?} centred at {}, the chevrons at {axis}", r.center_x());
+        }
     }
 }

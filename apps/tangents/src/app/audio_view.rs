@@ -58,6 +58,7 @@ impl Tangents {
                 what: self.audio_what(a),
                 missing: a.missing,
                 muted: self.studio.muted(t),
+                soloed: self.studio.soloed(t),
                 empty: a.source.is_none(),
                 rec_open: self.rec.open == Some(t),
                 recording: self.rec.lane.as_ref().is_some_and(|l| l.track == t),

@@ -382,6 +382,8 @@ pub struct View {
     pub hot_col: bool,
     /// The sound / fx switch's cap sliding to its rest (none at rest).
     pub insp_slide: Option<crate::app::inspector_tabs::InspSlide>,
+    /// The settings panel's place at the main screen's right (see `app::settings_side`).
+    pub settings_side: crate::app::settings_side::Side,
     pub col_w: f32,
     pub peek: crate::app::inspector_tabs::Peek,
     /// The descriptions unfolded under their info icons (see `ui::info`), by key. Not saved.
@@ -401,9 +403,6 @@ pub struct View {
     /// The grid menu's number field; the colour picker's hex field.
     pub grid_text: String,
     pub color_text: String,
-    /// The look tool only: draw the toolbar as if the window's own controls (macOS, windowed)
-    /// were over its left end (`msg=traffic-lights`).
-    pub look_lights: bool,
     /// The key panel is open (see `app::key_panel`): the first row of its mode list in view
     /// (and a wheel's fraction of a row), the key it last showed.
     pub key_panel: bool,
@@ -487,6 +486,7 @@ impl Default for View {
             two_col: false,
             hot_col: false,
             insp_slide: None,
+            settings_side: crate::app::settings_side::Side::default(),
             col_w: 0.0,
             peek: crate::app::inspector_tabs::Peek::default(),
             info_open: std::collections::BTreeSet::new(),
@@ -499,7 +499,6 @@ impl Default for View {
             head_open: None,
             grid_text: String::new(),
             color_text: String::new(),
-            look_lights: false,
             key_panel: false,
             key_list_top: 0,
             key_list_frac: 0.0,

@@ -45,12 +45,13 @@ fn texts(l: &mut Look) -> Vec<(String, Rectangle)> {
     found.0
 }
 
-/// The panel's texts: those from its first tab's label on (the panel is an overlay, laid out
-/// after the window under it).
+/// The panel's texts: those from its first tab's label on, inside the panel's room at the
+/// main screen's right (see `settings_side`; the layers over the window come after it).
 fn panel(l: &mut Look) -> Vec<(String, Rectangle)> {
     let all = texts(l);
     let at = all.iter().position(|(t, _)| t == SettingsTab::AudioMidi.label()).unwrap_or_else(|| panic!("the tabs in {all:?}"));
-    all[at..].to_vec()
+    let left = l.app.view.window_size().width - crate::app::settings_side::ROOM_W;
+    all[at..].iter().filter(|(_, b)| b.x >= left).cloned().collect()
 }
 
 fn find(all: &[(String, Rectangle)], s: &str) -> Rectangle {

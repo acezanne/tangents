@@ -77,6 +77,21 @@ pub fn bead<'a, M: 'a>(on: bool, color: Color, dim: bool) -> Element<'a, M> {
         .into()
 }
 
+/// A mute or solo ring's side (the canvas list's margin, the track headers').
+pub const RING: f32 = 9.0;
+
+/// A mute or solo ring in `color`: faint while off; a filled dot, lit, while on.
+pub fn ring<'a, M: 'a>(on: bool, color: Color) -> Element<'a, M> {
+    container(space().width(RING).height(RING))
+        .style(move |_| container::Style {
+            background: on.then_some(Background::Color(color)),
+            border: edge(if on { color } else { fade(color, 0.6) }, 1.0, RING / 2.0),
+            shadow: if on { Shadow { color: fade(color, 0.6), offset: Vector::ZERO, blur_radius: 5.0 } } else { Shadow::default() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// A toggle's button: no frame; the label dim off, bright on, brighter on hover.
 pub fn toggle_style(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {

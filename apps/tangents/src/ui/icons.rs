@@ -1,4 +1,4 @@
-//! Simple line icons drawn in code, on the web prototype's 24×24 grid with 1.5 px strokes and
+//! Simple line icons drawn in code, on the web prototype's 24×24 grid with 1.25 point strokes and
 //! round caps, in one colour. `icon(Icon::Play, 18, color)` is an element of that size.
 
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke, path::Builder};
@@ -26,7 +26,6 @@ pub enum Icon {
     ChevronRight,
     ChevronLeft,
     Speaker,
-    SpeakerOff,
     /// A small plain speaker with one wave: "play this sound" (the drum rows' audition).
     Audition,
     Window,
@@ -156,7 +155,7 @@ struct Glyph {
 }
 
 /// The icons' stroke, and the thin one (see [`icon_thin`]).
-const WEIGHT: f32 = 1.5;
+const WEIGHT: f32 = 1.25;
 const THIN: f32 = 1.0;
 
 /// An icon `size` pixels square drawn in a thin (1 point) stroke: the canvas list's minimal
@@ -351,16 +350,11 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::ChevronUp => poly(b, &[(7.0, 14.0), (12.0, 9.0), (17.0, 14.0)]),
         Icon::ChevronRight => poly(b, &[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
         Icon::ChevronLeft => poly(b, &[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)]),
-        Icon::Speaker | Icon::SpeakerOff => {
+        Icon::Speaker => {
             poly(b, &[(4.0, 9.5), (7.5, 9.5), (12.0, 5.5), (12.0, 18.5), (7.5, 14.5), (4.0, 14.5)]);
             b.close();
-            if icon == Icon::Speaker {
-                arc(b, (13.0, 12.0), 3.5, -55.0, 55.0);
-                arc(b, (13.0, 12.0), 6.5, -55.0, 55.0);
-            } else {
-                poly(b, &[(16.0, 9.5), (21.0, 14.5)]);
-                poly(b, &[(21.0, 9.5), (16.0, 14.5)]);
-            }
+            arc(b, (13.0, 12.0), 3.5, -55.0, 55.0);
+            arc(b, (13.0, 12.0), 6.5, -55.0, 55.0);
         }
         Icon::Audition => {
             poly(b, &[(5.0, 10.0), (8.0, 10.0), (11.5, 7.0), (11.5, 17.0), (8.0, 14.0), (5.0, 14.0)]);

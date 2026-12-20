@@ -34,6 +34,9 @@ pub struct Header<'a> {
     /// Some rows of the current kit make no sound.
     pub missing: bool,
     pub muted: bool,
+    pub soloed: bool,
+    /// Its mixer channel (solo is the mixer's).
+    pub channel: crate::model::mix::Channel,
     pub choices: Option<Element<'a, Message>>,
     /// With the kit group on "custom": the chosen kit's name (none chosen: `None`), and the
     /// chooser's panel while it is open.
@@ -114,16 +117,14 @@ impl<'a> Header<'a> {
             menu::icon_button(Icon::Rows, 14.0, Some(Message::ToggleHideUnused), self.hide_unused),
             if self.hide_unused { "show every row" } else { "hide unused rows" },
         ));
-        r = r.push(tip(
-            menu::icon_button(Icon::Record, 13.0, Some(crate::app::drum_record::toggle(self.track)), self.rec_open || self.recording),
+        r = r.push(crate::ui::head_buttons::rec(
+            self.rec_open,
+            self.recording,
+            crate::app::drum_record::toggle(self.track),
             "record from the midi inputs and the home row keys: at once; again stops, then keeps the piece picked",
         ));
-        r = r.push(menu::icon_button(
-            if self.muted { Icon::SpeakerOff } else { Icon::Speaker },
-            14.0,
-            Some(Message::ToggleMute(Part::Drums)),
-            self.muted,
-        ));
+        let solo = Message::Mix(crate::app::mixer::MixMsg::Solo(self.channel));
+        r = r.push(crate::ui::head_buttons::mute_solo(self.muted, self.soloed, Message::ToggleMute(Part::Drums), solo));
         r = r.push(tip(menu::icon_button(Icon::Duplicate, 13.0, Some(Message::DuplicateDrumTrack), false), "duplicate track"));
         if self.removable {
             r = r.push(tip(

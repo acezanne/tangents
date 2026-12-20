@@ -607,20 +607,11 @@ pub const TRAFFIC_LIGHTS_H: f32 = 28.0;
 /// How far down the window's own controls reach: on macOS the title bar's; elsewhere the system
 /// draws its title bar above the content and nothing overlaps.
 pub const TITLEBAR_CLEAR: f32 = if cfg!(target_os = "macos") { TRAFFIC_LIGHTS_H } else { 0.0 };
-/// The toolbar's left end's controls keep this much room under the traffic lights.
-pub const UNDER_TITLEBAR: f32 = 4.0;
 /// The toolbar row's top: its play button (at its compact size; the full one's metal within a
 /// point or two) starts `OUTER` from the window's top, as the rail does from its left, windowed
-/// or full screen, on every system. Where the traffic lights are over the row's left end
-/// (macOS, windowed: [`traffic_lights`]), that end alone drops under them (see
-/// `toolbar::left_drop`).
+/// or full screen, on every system; the left end too (the traffic lights, windowed on macOS,
+/// end above its controls).
 pub const TOOLBAR_TOP: f32 = OUTER - (TOOLBAR_H - 42.0) / 2.0;
-
-/// Whether the window's own controls (the traffic lights) are over the toolbar's left end:
-/// macOS, not full screen.
-pub fn traffic_lights(fullscreen: bool) -> bool {
-    cfg!(target_os = "macos") && !fullscreen
-}
 /// The project trigger's own padding left of its folder icon.
 pub const PROJECT_PAD_X: f32 = 10.0;
 /// The folder icon's box (in the project trigger), points.
@@ -1227,6 +1218,12 @@ pub fn field(_theme: &Theme, status: text_input::Status) -> text_input::Style {
         value: text(),
         selection: fade(accent(), 0.45),
     }
+}
+
+/// A field with no box (the toolbar's tempo): its value alone, a line under it drawn by its
+/// owner.
+pub fn underlined_field(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style { background: Background::Color(Color::TRANSPARENT), border: border(Color::TRANSPARENT, 0.0, 0.0), ..field(theme, status) }
 }
 
 /// A multi-line text box (the project's notes), as a field: quiet until focused.

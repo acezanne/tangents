@@ -94,6 +94,8 @@ impl Tangents {
                 container(main).padding(Padding { top: 0.0, right: 0.0, ..Padding::new(theme::OUTER) }).into()
             }
         };
+        // The settings, while open, at the right (see `settings_side`), the rest squeezed.
+        let main = row![main, self.settings_side_view()].height(Length::Fill);
         let content = column![toolbar, main].spacing(theme::GAP).padding(Padding { top: theme::TOOLBAR_TOP, ..Padding::ZERO });
         // The window's own title bar is transparent, its title hidden, and the toolbar sits in it
         // (macOS). Under the content, the whole toolbar band drags the window: a press where no
@@ -237,7 +239,9 @@ impl Tangents {
             look_mode: self.look.prefs.mode,
             corner_hidden: self.sliding(),
             projects: (self.view.popup == Some(Popup::Projects)).then(|| self.project_panel()),
-            settings: (self.view.popup == Some(Popup::Settings)).then(|| self.settings_panel()),
+            // On the main screen the settings are a panel of their own (see `settings_side`).
+            settings: (self.view.popup == Some(Popup::Settings) && self.screen() != super::nav::Screen::Main).then(|| self.settings_panel()),
+            settings_open: self.view.popup == Some(Popup::Settings),
             export: self.export_open().then(|| self.export_panel()),
             add: (self.view.popup == Some(Popup::Add)).then(|| self.add_menu()),
             session: self.session_readout(),
@@ -252,7 +256,6 @@ impl Tangents {
                 .iter()
                 .map(|r| crate::ui::hero_buttons::Cable { id: r.id, color: self.row_color(&r.source), enabled: r.enabled })
                 .collect(),
-            lights: theme::traffic_lights(self.fullscreen) || (self.view.look_lights && !self.fullscreen),
             perf: self.perf_button(),
             home: Some(self.home_dot(super::lead::Side::Right)),
             corner_dot: None,
@@ -786,6 +789,8 @@ impl Tangents {
             has_editor: !builtin && self.player.has_editor(t, INSTRUMENT_SLOT),
             missing: (0..crate::model::drums::ROWS.len()).any(|r| !map_for(id.as_deref().unwrap_or(DRUM_SYNTH)).sounds(r)),
             muted: self.studio.muted(t),
+            soloed: self.studio.soloed(t),
+            channel: if t == self.studio.base_drums { crate::model::mix::Channel::Drums } else { crate::model::mix::Channel::DrumTrack(t.0) },
             choices: (mine && self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
             custom: self.on_custom(t).then(|| {
                 let name = self.kit_ref(t).map(|r| r.name);

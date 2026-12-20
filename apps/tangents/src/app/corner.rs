@@ -31,8 +31,10 @@ pub struct Corner<'a> {
     /// `ui::toolbar::fit`).
     pub full_button: bool,
     pub light_button: bool,
-    /// The settings panel, while open.
+    /// The settings panel hanging from the gear, while open there.
     pub settings: Option<Element<'a, Message>>,
+    /// The settings are open (hanging here, or as the main screen's panel): the gear lit.
+    pub settings_open: bool,
     /// Drawn invisible (during a slide, where the fixed corner stands in for it).
     pub hidden: bool,
 }
@@ -74,7 +76,7 @@ pub fn items(c: Corner<'_>) -> Vec<Element<'_, Message>> {
         let (which, tip) = if c.fullscreen { (Icon::Shrink, "leave full screen") } else { (Icon::Expand, "full screen") };
         v.push(corner_button(which, 16.0, Message::Fullscreen, false, tip, c.hidden));
     }
-    let open = c.settings.is_some();
+    let open = c.settings_open || c.settings.is_some();
     let gear = corner_button(Icon::Gear, 17.0, Message::Toggle(Popup::Settings), open && !c.hidden, "settings", c.hidden);
     v.push(anchored(gear, if c.hidden { None } else { c.settings }, Align::End, Message::Dismiss).into());
     v
@@ -99,7 +101,7 @@ mod tests {
 
     #[test]
     fn three_buttons_fewer_where_they_give_way() {
-        let c = |full_button, light_button| Corner { mode: Mode::Dark, fullscreen: false, full_button, light_button, settings: None, hidden: false };
+        let c = |full_button, light_button| Corner { mode: Mode::Dark, fullscreen: false, full_button, light_button, settings: None, settings_open: false, hidden: false };
         assert_eq!(items(c(true, true)).len(), 3);
         assert_eq!(items(c(false, true)).len(), 2);
         assert_eq!(items(c(false, false)).len(), 1);

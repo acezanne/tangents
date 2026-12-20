@@ -61,12 +61,11 @@ pub struct Toolbar<'a> {
     pub look_mode: crate::model::theme::Mode,
     /// The corner drawn invisible (a slide's fixed corner stands in for it, see `app::slide`).
     pub corner_hidden: bool,
-    /// The window's own controls (macOS traffic lights) are over the left end: it drops under
-    /// them (see [`left_drop`]).
-    pub lights: bool,
     /// The projects, settings, export and add panels (built by the app, while open).
     pub projects: Option<Element<'a, Message>>,
     pub settings: Option<Element<'a, Message>>,
+    /// The settings are open (here or as the main screen's own panel): the gear lit.
+    pub settings_open: bool,
     pub export: Option<Element<'a, Message>>,
     pub add: Option<Element<'a, Message>>,
     /// While a session is armed or recording: what its readout says.
@@ -178,19 +177,10 @@ const READOUT_W: f32 = 62.0;
 const CANCEL_D: f32 = 18.0;
 const SESSION_W: f32 = CANCEL_D + 8.0 + READOUT_W + 8.0;
 
-/// The left end's controls' height (the project trigger's).
-const LEFT_H: f32 = 30.0;
-
-/// How far the left end's controls drop from the row's centre line: under the traffic lights
-/// (`lights`), their bottom on the play button's, and at the least [`theme::UNDER_TITLEBAR`]
-/// under the lights; elsewhere none (centred like the rest).
-pub fn left_drop(lights: bool, c: Centre) -> f32 {
-    if !lights {
-        return 0.0;
-    }
-    let centred_top = theme::TOOLBAR_TOP + (theme::TOOLBAR_H - LEFT_H) / 2.0;
-    ((c.play - LEFT_H) / 2.0).max(theme::TRAFFIC_LIGHTS_H + theme::UNDER_TITLEBAR - centred_top)
-}
+/// The id of the left end's group (the project's name and the buttons after it), and of the
+/// play button's box: what the window's geometry test measures (one centre line).
+pub const LEFT_ID: &str = "toolbar.left";
+pub const PLAY_ID: &str = "toolbar.play";
 
 fn text_w(s: &str, ch: f32) -> f32 {
     s.chars().count() as f32 * ch
@@ -244,7 +234,7 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
     let cap = |c: &str| if f.captions { text_w(c, CH_CAP) + 6.0 } else { 0.0 };
     let key = 16.0 + text_w(key, CH_MD) + cap("key") + CARET_W;
     let mode = 16.0 + text_w(mode, CH_MODE).min(f.mode_w) + CARET_W;
-    let tempo = 54.0 + cap("bpm");
+    let tempo = TEMPO_W + 6.0 + if f.captions { text_w("bpm", CH_CAP) } else { STEP_W };
     let grid = 16.0 + text_w(grid, CH_MD) + cap("grid") + CARET_W;
     let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", CH_CAP) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
     // The corner: light/dark, fullscreen (where it fits), settings.
@@ -354,13 +344,14 @@ impl<'a> Toolbar<'a> {
         let key = NOTE_NAMES[usize::from(self.root % 12)].to_lowercase();
         let f = fit(self.width, self.name, &key, self.mode, &self.grid.label(), self.session.is_some());
         let c = f.centre();
-        // Under the traffic lights, the left end drops (its room above is padding).
-        let left = container(self.left(&f)).padding(Padding { top: 2.0 * left_drop(self.lights, c), ..Padding::ZERO });
+        // On the row's centre line like the rest (the traffic lights, windowed on macOS, end
+        // above it).
+        let left = container(self.left(&f)).id(LEFT_ID);
         let make = self.making(c);
         let rec = self.record(c);
         let right = self.right(&f, key);
         let to_start = to_start_button(self.can_jump, c.round);
-        let play = hero_buttons::play(self.playing, c.play, Message::TogglePlay);
+        let play = container(hero_buttons::play(self.playing, c.play, Message::TogglePlay)).id(PLAY_ID);
         let west = row![left, space().width(Length::Fill), make, space().width(Length::Fill), rec]
             .align_y(Alignment::Center)
             .width(Length::Fill)
@@ -397,9 +388,9 @@ impl<'a> Toolbar<'a> {
             Some(s) => {
                 r = r.push(readout(&s));
                 let (lamp, tip) = if s.recording { (Lamp::Recording, "end the session") } else { (Lamp::Armed, "disarm") };
-                tipped(session_button(lamp, s.pulse, toggle, c.round), tip, iced::widget::tooltip::Position::Bottom)
+                tipped(rec_button(lamp, s.pulse, toggle, c.round), tip, iced::widget::tooltip::Position::Bottom)
             }
-            None => tipped(session_button(Lamp::Off, 0.0, toggle, c.round), "record a session", iced::widget::tooltip::Position::Bottom),
+            None => tipped(rec_button(Lamp::Off, 0.0, toggle, c.round), "record a session", iced::widget::tooltip::Position::Bottom),
         };
         r.push(rec).into()
     }
@@ -409,12 +400,9 @@ impl<'a> Toolbar<'a> {
         let open = self.open(Popup::Projects);
         let name = button(
             row![
-                // At the least widths the folder gives way (the same shape: an empty box).
-                if f.folder {
-                    icon(Icon::Folder, theme::FOLDER_BOX, if open { theme::text() } else { theme::text_dim() })
-                } else {
-                    space().width(0).into()
-                },
+                // The folder's room, kept empty (the name where it was); at the least widths
+                // it gives way.
+                space().width(if f.folder { theme::FOLDER_BOX } else { 0.0 }),
                 space().width(if f.folder { 8.0 } else { 0.0 }),
                 clipped(text(self.name.to_string()).type_size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
                 space().width(8),
@@ -498,6 +486,7 @@ impl<'a> Toolbar<'a> {
             full_button: f.fullscreen,
             light_button: f.light,
             settings: self.settings.take(),
+            settings_open: self.settings_open,
             hidden: self.corner_hidden,
         })
     }
@@ -536,14 +525,15 @@ impl<'a> Toolbar<'a> {
             .on_input(Message::TempoInput)
             .on_submit(Message::TempoDone)
             .type_size(theme::TEXT_MD)
-            .width(54)
-            .padding([5, 8])
-            .style(theme::field);
-        // Drag up or down on the tempo to change it (shift: finely); a click types.
-        let mut tempo_row = row![tempo_field].spacing(6).align_y(Alignment::Center);
-        if f.captions {
-            tempo_row = tempo_row.push(caption("bpm"));
-        }
+            .width(TEMPO_W)
+            .padding([3, 2])
+            .style(theme::underlined_field);
+        // No box: a line under the number.
+        let underline = container(space()).width(TEMPO_W).height(1).style(theme::hairline(theme::line_strong()));
+        let tempo_field = iced::widget::column![tempo_field, underline].spacing(1);
+        // Drag up or down on the tempo to change it (shift: finely); a click types; the small
+        // chevrons over and under "bpm" step it by one.
+        let tempo_row = row![tempo_field, tempo_steps(f.captions)].spacing(6).align_y(Alignment::Center);
         let tempo_drag = drag_value(tempo_row, Message::TempoDrag, Message::TempoDragEnd);
         let tempo = mouse_area(tempo_drag)
             .on_scroll(|d| Message::TempoStep(if scroll_y(d) > 0.0 { 1.0 } else { -1.0 }))
@@ -581,6 +571,35 @@ impl<'a> Toolbar<'a> {
             .align_y(Alignment::Center)
             .into()
     }
+}
+
+/// The tempo field's width (the number and its underline).
+const TEMPO_W: f32 = 40.0;
+/// A tempo chevron's hit (as wide as the least "bpm"), and its glyph's box (thin, the
+/// chevron itself a third of it).
+const STEP_W: f32 = 14.0;
+const STEP_H: f32 = 12.0;
+const STEP_GLYPH: f32 = 12.0;
+/// The ids of the tempo's up and down chevrons (what the tests press).
+pub const TEMPO_UP_ID: &str = "toolbar.tempo-up";
+pub const TEMPO_DOWN_ID: &str = "toolbar.tempo-down";
+
+/// The tempo's chevrons, up over "bpm" (where the captions show) and down under it: each a
+/// press steps the tempo by one (as the wheel does).
+fn tempo_steps<'a>(caption_shown: bool) -> Element<'a, Message> {
+    let step = |which: Icon, d: f64, id: &'static str| -> Element<'a, Message> {
+        let b = button(container(crate::ui::icons::icon_thin(which, STEP_GLYPH, theme::text_dim())).center(Length::Fill))
+            .width(STEP_W)
+            .height(STEP_H)
+            .padding(0)
+            .style(theme::icon_button(false))
+            .on_press(Message::TempoStep(d));
+        container(b).id(id).into()
+    };
+    let mid: Element<'a, Message> = if caption_shown { caption("bpm") } else { space().height(0).into() };
+    iced::widget::column![step(Icon::ChevronUp, 1.0, TEMPO_UP_ID), mid, step(Icon::ChevronDown, -1.0, TEMPO_DOWN_ID)]
+        .align_x(Alignment::Center)
+        .into()
 }
 
 fn scroll_y(d: mouse::ScrollDelta) -> f32 {
@@ -651,8 +670,8 @@ fn matrix_button<'a>(open: bool, cables: Vec<hero_buttons::Cable>, d: f32) -> El
 }
 
 /// The record button's lamp.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lamp {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lamp {
     Off,
     /// Waiting for the loop or the first move: a red ring, the dot blinking.
     Armed,
@@ -691,10 +710,18 @@ fn readout<'a>(r: &crate::app::sessions::Readout) -> Element<'a, Message> {
     row![cancel, words].spacing(8).align_y(Alignment::Center).into()
 }
 
-/// The session record's button: the classic one, a red dot in a white ring. Armed, the ring
+/// The record button's least size in the toolbar (the session record's, compact), and its
+/// ring's width there and above; a smaller one's ring and glow narrow with it (the ring to a
+/// point at the least).
+const REC_FULL_D: f32 = CENTRE_COMPACT.round;
+const REC_RING_W: f32 = 1.5;
+
+/// The record button, `d` across: the classic one, a red dot in a white ring. Armed, the ring
 /// turns red and the dot blinks with `pulse`; recording, the dot fills more of the ring and
-/// glows, the glow breathing with `pulse`.
-fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element<'a, Message> {
+/// glows, the glow breathing with `pulse`. The session record's (the toolbar's), and smaller
+/// the track headers' (see `app::rec_lane`).
+pub fn rec_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element<'a, Message> {
+    let k = (d / REC_FULL_D).min(1.0);
     let on = lamp == Lamp::Recording;
     let dot_d = d * if on { 0.66 } else { 0.5 };
     let dot_color = if lamp == Lamp::Armed { theme::fade(theme::rec_lamp(), 0.35 + 0.65 * pulse) } else { theme::rec_lamp() };
@@ -702,7 +729,7 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element
         background: Some(iced::Background::Color(dot_color)),
         border: iced::Border { radius: (dot_d / 2.0).into(), ..iced::Border::default() },
         shadow: if on {
-            iced::Shadow { color: theme::fade(theme::rec_lamp(), 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: 6.0 + 8.0 * pulse }
+            iced::Shadow { color: theme::fade(theme::rec_lamp(), 0.35 + 0.45 * pulse), offset: iced::Vector::ZERO, blur_radius: k * (6.0 + 8.0 * pulse) }
         } else {
             iced::Shadow::default()
         },
@@ -721,7 +748,7 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element
             };
             button::Style {
                 background: hot.then_some(iced::Background::Color(theme::surface())),
-                border: iced::Border { color: ring, width: 1.5, radius: (d / 2.0).into() },
+                border: iced::Border { color: ring, width: (REC_RING_W * k).max(1.0), radius: (d / 2.0).into() },
                 ..button::Style::default()
             }
         })
@@ -732,7 +759,7 @@ fn session_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element
 #[cfg(test)]
 mod tests {
     use super::{
-        CENTRE_COMPACT, CENTRE_FULL, CH_MD, CH_MODE, MIN_GAP, MIN_WINDOW_W, MODE_MAX_W, TOOLBAR_RIGHT, centre_reach, ellipsized, fit, left_drop, left_fixed,
+        CENTRE_COMPACT, CENTRE_FULL, CH_MD, CH_MODE, MIN_GAP, MIN_WINDOW_W, MODE_MAX_W, TOOLBAR_RIGHT, centre_reach, ellipsized, fit, left_fixed,
         right_at, text_w,
     };
     use crate::model::scales;
@@ -815,23 +842,83 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_lines_up_with_the_rail_and_clears_the_window_controls() {
-        // The folder icon's centre on the rail's centre line, the trigger 30 high centred in
-        // the row.
+    fn the_folders_room_lines_up_with_the_rail_and_the_left_end_clears_the_window_controls() {
+        // The folder's (empty) room centred on the rail's centre line, the trigger 30 high
+        // centred in the row, under the traffic lights' circles (12 points, centred in their
+        // band) where they are.
         let folder_mid = theme::TOOLBAR_LEFT + theme::PROJECT_PAD_X + theme::FOLDER_BOX / 2.0;
         assert!((folder_mid - (theme::OUTER + theme::RAIL_W / 2.0)).abs() < 0.01, "{folder_mid}");
         let trigger_top = theme::TOOLBAR_TOP + (theme::TOOLBAR_H - 30.0) / 2.0;
+        assert!(trigger_top >= theme::TRAFFIC_LIGHTS_H / 2.0 + 6.0 + 2.0, "{trigger_top}");
         let row_mid = theme::TOOLBAR_TOP + theme::TOOLBAR_H / 2.0;
         for c in [CENTRE_FULL, CENTRE_COMPACT] {
             // The top margin is the side margin: the play button's top `OUTER` down (the full
             // size's metal within two points of it).
             assert!((row_mid - c.play / 2.0 - theme::OUTER).abs() <= 2.0, "{c:?}");
-            // Without the window's controls over it the left end is centred like the rest; under
-            // them (macOS, windowed) it drops below them, still inside the row.
-            assert_eq!(left_drop(false, c), 0.0);
-            let drop = left_drop(true, c);
-            assert!(trigger_top + drop >= theme::TRAFFIC_LIGHTS_H + theme::UNDER_TITLEBAR - 0.01, "{c:?}");
-            assert!(trigger_top + drop + 30.0 <= theme::TOOLBAR_TOP + theme::TOOLBAR_H + 0.01, "{c:?}");
+        }
+    }
+
+    /// The boxes of the containers with `ids` in the main window, as laid out now.
+    fn boxes(l: &mut crate::look::Look, ids: &[&'static str]) -> Vec<(&'static str, iced::Rectangle)> {
+        use iced::advanced::widget::{Id, Operation};
+        struct B(Vec<&'static str>, Vec<(&'static str, iced::Rectangle)>);
+        impl Operation for B {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                if let Some(n) = self.0.iter().find(|n| id == Some(&Id::new(n))) {
+                    self.1.push((*n, bounds));
+                }
+            }
+        }
+        let mut b = B(ids.to_vec(), Vec::new());
+        l.operate(&mut b);
+        b.1
+    }
+
+    fn window(size: &str) -> Option<crate::look::Look> {
+        let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return None;
+        };
+        l.step(&format!("size={size}")).ok()?;
+        Some(l)
+    }
+
+    #[test]
+    fn in_the_window_the_left_end_shares_the_play_buttons_centre_line_at_both_sizes() {
+        for size in ["1440x900", "960x640"] {
+            let Some(mut l) = window(size) else { return };
+            let b = boxes(&mut l, &[super::LEFT_ID, super::PLAY_ID]);
+            let (left, play) = (b.iter().find(|x| x.0 == super::LEFT_ID).unwrap().1, b.iter().find(|x| x.0 == super::PLAY_ID).unwrap().1);
+            assert!((left.center_y() - play.center_y()).abs() <= 0.5, "{size}: the left end centred at {}, the play button at {}", left.center_y(), play.center_y());
+        }
+    }
+
+    #[test]
+    fn in_the_window_the_tempos_chevrons_step_it_and_it_still_takes_typing() {
+        for size in ["1440x900", "960x640"] {
+            let Some(mut l) = window(size) else { return };
+            let b = boxes(&mut l, &[super::TEMPO_UP_ID, super::TEMPO_DOWN_ID]);
+            let at = |id: &str| b.iter().find(|x| x.0 == id).map(|x| x.1.center()).unwrap();
+            let (up, down) = (at(super::TEMPO_UP_ID), at(super::TEMPO_DOWN_ID));
+            assert!(up.y < down.y, "{size}: up over down");
+            let bpm = l.app.studio.bpm();
+            l.step(&format!("click={},{}", up.x, up.y)).unwrap();
+            assert_eq!(l.app.studio.bpm(), bpm + 1.0, "{size}: up one");
+            l.step(&format!("click={},{}", down.x, down.y)).unwrap();
+            l.step(&format!("click={},{}", down.x, down.y)).unwrap();
+            assert_eq!(l.app.studio.bpm(), bpm - 1.0, "{size}: down two");
+            // The number still takes typing (a click focuses it, as before).
+            let mut focus = iced::advanced::widget::operation::focusable::focus::<()>(iced::advanced::widget::Id::new(super::TEMPO_ID));
+            l.operate(&mut focus);
+            for _ in 0..3 {
+                l.step("key=backspace").unwrap();
+            }
+            l.step("type=97").unwrap();
+            l.step("key=enter").unwrap();
+            assert_eq!(l.app.studio.bpm(), 97.0, "{size}: typed");
         }
     }
 }

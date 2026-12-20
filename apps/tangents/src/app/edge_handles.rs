@@ -9,6 +9,9 @@
 //!   the zoom). While held, an arrangement that fits keeps its left edge where the drag put it
 //!   instead of centring; let go, it glides back to its place ([`SETTLE`]). Double-click: fit
 //!   across (as "fit" does, the heights left alone).
+//!   The left one, like the = below, sits on the track headers' fold chevrons' axis
+//!   (`theme::CHEVRON_X` from the canvas' left), as the roll's buttons and the canvas list's
+//!   mute do.
 //! - **= left of the canvas, half way down**: dragging it up zooms the canvas in (taller line
 //!   spacing), down out, as the vertical slider in the corner does, but for the canvas alone: its
 //!   own factor on top of the slider's (`View::canvas_v`), the drums' and piano roll lanes' rows
@@ -20,7 +23,7 @@ use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::edge_zoom::{self, Grab, Side};
 use crate::model::notes::RULER_H;
-use crate::model::viewport::{Block, GUTTER, TAIL, Viewport};
+use crate::model::viewport::{Block, TAIL, Viewport};
 use crate::ui::edge_handle::{self, HandleInput, Lie};
 use crate::ui::theme;
 use iced::widget::{container, pin, stack, text, tooltip};
@@ -34,17 +37,22 @@ pub const SETTLE: Duration = Duration::from_millis(220);
 pub const CANVAS_V_MIN: f32 = 0.35;
 pub const CANVAS_V_MAX: f32 = 4.0;
 const CANVAS_V_PX: f32 = 160.0;
-/// The left handles: their hit areas end at the grid (the gutter's right edge), their lines
-/// `LEFT_LEAN` right of the hit area's centre: between the pitch labels (right-aligned 10 points
-/// short of the grid) and the grid. The gutter's left is the rail's submenu's (it lies over it).
+/// The left handles (the ‖ and the =): centred, lines and hit areas, on the chevrons' axis.
+const LEFT_X: f32 = theme::CHEVRON_X;
 /// How far down the canvas the upper ones sit.
-pub const LEFT_LEAN: f32 = 5.0;
-/// The = likewise: its lines' right end 2 points short of the grid.
-pub const CANVAS_LEAN: f32 = edge_handle::HIT_H / 2.0 - 2.0 - 8.0;
-const LEFT_X: f32 = GUTTER - edge_handle::HIT_W / 2.0;
 const HIGH: f32 = 0.24;
 /// How far round an edge handle's hit area a selected shape's box handle sends it aside.
 const BOX_CLEAR: f32 = 10.0;
+
+/// The id of a handle's box (what the window's geometry test measures).
+pub fn handle_id(w: Which) -> &'static str {
+    match w {
+        Which::Left => "edge.left",
+        Which::Right => "edge.right",
+        Which::RightLow => "edge.right-low",
+        Which::Canvas => "edge.canvas",
+    }
+}
 
 /// Which handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,8 +110,7 @@ pub fn spots(block: Block, top: f32, h: f32, lanes_h: f32) -> Spots {
     let room = top + label.y - 7.0 - half;
     let right_y = high.min(room).max(top + half);
     let right_low = (lanes_h >= edge_handle::HIT_H + 12.0).then(|| (right_x, top + h + lanes_h / 2.0));
-    let canvas_x = GUTTER - edge_handle::HIT_H / 2.0;
-    Spots { left: (LEFT_X, high), right: (right_x, right_y), right_low, canvas: (canvas_x, mid) }
+    Spots { left: (LEFT_X, high), right: (right_x, right_y), right_low, canvas: (LEFT_X, mid) }
 }
 
 impl Tangents {
@@ -245,14 +252,9 @@ impl Tangents {
         let one = |w: Which, at: Option<(f32, f32)>, lie: Lie, tip: &'static str, place: tooltip::Position| -> Element<'_, Message> {
             let (cx, cy) = at.unwrap_or((0.0, 0.0));
             let (hw, hh) = lie.size();
-            let lean = match w {
-                Which::Left => LEFT_LEAN,
-                Which::Canvas => CANVAS_LEAN,
-                _ => 0.0,
-            };
-            let handle = edge_handle::view(lie, at.is_some(), held(w), lean).map(move |i| Message::Edge(EdgeMsg(w, i)));
+            let handle = edge_handle::view(lie, at.is_some(), held(w)).map(move |i| Message::Edge(EdgeMsg(w, i)));
             let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-            let e = tooltip(handle, tip, place).gap(4);
+            let e = container(tooltip(handle, tip, place).gap(4)).id(iced::advanced::widget::Id::new(handle_id(w)));
             pin(e).x(cx - hw / 2.0).y(cy - hh / 2.0).into()
         };
         use tooltip::Position::{Left, Right};

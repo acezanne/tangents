@@ -164,6 +164,7 @@ pub mod arrangement;
 mod arrange_view;
 mod settings;
 pub mod settings_panel;
+pub mod settings_side;
 mod settings_view;
 mod shots;
 mod space;
@@ -1003,6 +1004,26 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
     None
 }
 
+/// The look steps the modules answer themselves (`None`: none of theirs): the hotspots, note
+/// handles, inspector tabs, block chords (a chord dragged onto the canvas, a shape's menu,
+/// modulation curves), groups, a physics tangent's curve edited by hand (`bend`), creating a
+/// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
+/// scale (`xf_panel`).
+fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 9] = [
+        hotspots::look_step,
+        note_handles::look_step,
+        inspector_tabs::look_step,
+        block_chords::look_step,
+        groups::look_step,
+        bend::look_step,
+        todo_pick::look_step,
+        inst_switch::look_step,
+        xf_panel::look_step,
+    ];
+    steps.into_iter().find_map(|step| step(app, name))
+}
+
 pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::controls::{Axis, Control, PadInput, Side, StickMode};
     use crate::model::mix::Channel;
@@ -1010,37 +1031,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     if name.starts_with("part") {
         return app.look_part(name);
     }
-    if let Some(done) = hotspots::look_step(app, name) {
-        return done;
-    }
-    if let Some(done) = note_handles::look_step(app, name) {
-        return done;
-    }
-    if let Some(done) = inspector_tabs::look_step(app, name) {
-        return done;
-    }
-    // Block chords, a chord dragged onto the canvas, a shape's menu, modulation curves (see
-    // `block_chords::look_step`).
-    if let Some(done) = block_chords::look_step(app, name) {
-        return done;
-    }
-    if let Some(done) = groups::look_step(app, name) {
-        return done;
-    }
-    // A physics tangent's curve edited by hand (see `bend::look_step`).
-    if let Some(done) = bend::look_step(app, name) {
-        return done;
-    }
-    // Creating a to-do and the ripples (see `todo_pick::look_step`).
-    if let Some(done) = todo_pick::look_step(app, name) {
-        return done;
-    }
-    // The instrument switch's positions (see `inst_switch::look_step`).
-    if let Some(done) = inst_switch::look_step(app, name) {
-        return done;
-    }
-    // Shapes' offset and scale (see `xf_panel::look_step`).
-    if let Some(done) = xf_panel::look_step(app, name) {
+    if let Some(done) = modules_look_step(app, name) {
         return done;
     }
     // Manual micro-timing (`nudge:<hit|note|shape|audio>:<i>:<ms>`) and its marks
@@ -1398,13 +1389,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "escape" => Message::Dismiss,
-        // Full screen (the app's flag; the look has no real window), and the toolbar drawn as
-        // under macOS's traffic lights (windowed) whatever the system.
+        // Full screen (the app's flag; the look has no real window).
         "fullscreen" => Message::Fullscreen,
-        "traffic-lights" => {
-            app.view.look_lights = true;
-            return true;
-        }
         "play" => Message::TogglePlay,
         // Sessions: armed; recording 1:23 (made up) on its third pass; a made-up finished one
         // in the project; the toolbar's list; the newest one's page.
@@ -2221,6 +2207,7 @@ impl Tangents {
         }
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
+        self.settings_side_follow();
         self.nav_after(screen_before);
         if let Some(m) = &control {
             self.movement_after(m);
@@ -2592,6 +2579,7 @@ impl Tangents {
             ("slide", self.sliding()),
             ("peek slide", self.peek_sliding()),
             ("inspector switch", self.view.insp_slide.is_some()),
+            ("settings slide", self.settings_side_sliding()),
             ("piano room", self.room_frames()),
         ]
         .into_iter()
@@ -2999,6 +2987,7 @@ impl Tangents {
         self.quick_tick();
         self.peek_tick(now);
         self.insp_slide_tick(now);
+        self.settings_side_tick(now);
         self.room_tick(now);
         self.project_panel_tick(now);
         self.gallery_poll();

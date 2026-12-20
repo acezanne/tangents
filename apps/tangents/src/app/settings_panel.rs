@@ -230,7 +230,22 @@ impl Tangents {
 
     /// The panel: the header, the tabs, the shown tab's groups (scrolling where the window is
     /// short).
+    /// The panel hanging from the corner's gear (the welcome screen's, the piano room's).
     pub(super) fn settings_panel(&self) -> Element<'_, Message> {
+        container(self.settings_ground()).width(PANEL_W).style(theme::popover).into()
+    }
+
+    /// The panel off the main screen's right edge (see `settings_side`): as tall as its room.
+    pub(super) fn settings_panel_side(&self) -> Element<'_, Message> {
+        container(self.settings_ground()).width(PANEL_W).height(Length::Fill).style(theme::popover).into()
+    }
+
+    /// The panel's content over its pinstriped ground.
+    fn settings_ground(&self) -> Element<'_, Message> {
+        iced::widget::stack![self.settings_content()].push_under(super::settings_side::pinstripes()).into()
+    }
+
+    fn settings_content(&self) -> Element<'_, Message> {
         let body = match self.look.tab {
             SettingsTab::AudioMidi => self.audio_midi_tab(),
             SettingsTab::LookFeel => self.look_section(),
@@ -238,11 +253,7 @@ impl Tangents {
         };
         let body = theme::scroll(container(body).padding(Padding { top: 6.0, bottom: 8.0, left: 0.0, right: theme::SCROLL_GUTTER + 4.0 }));
         let content = column![self.settings_header(), self.settings_tabs(), body].spacing(14).width(Length::Fill);
-        container(content)
-            .padding(Padding { top: 10.0, bottom: PAD - 4.0, left: PAD, right: PAD - 4.0 })
-            .width(PANEL_W)
-            .style(theme::popover)
-            .into()
+        container(content).padding(Padding { top: 10.0, bottom: PAD - 4.0, left: PAD, right: PAD - 4.0 }).width(Length::Fill).into()
     }
 
     /// The header: the neon word, the close button at the right.

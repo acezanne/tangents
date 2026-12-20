@@ -82,9 +82,7 @@
 //!   `hold=` show its dashed stroke and the shapes' landmarks, `drag=` cuts), `msg=full-width` (a line across
 //!   the whole arrangement, selected; `msg=fit` first shows it all); `msg=height:<i>:<px>` (track i of the lanes under the
 //!   editor, top to bottom, that tall by hand);
-//! - `msg=fullscreen` (the app's full screen flag toggled: there is no real window),
-//!   `msg=traffic-lights` (the toolbar laid out as under macOS's traffic lights, windowed, on
-//!   any system; full screen still has none);
+//! - `msg=fullscreen` (the app's full screen flag toggled: there is no real window);
 //! - `msg=matrix-rows:<n>`: n made-up matrix rows (a new curve each, on the synth's pan), so
 //!   the toolbar's matrix button shows its connections;
 //! - `msg=matrix-shapes:<n>`: n made-up matrix rows from the canvas's shapes (each in its
@@ -537,6 +535,12 @@ impl Look {
         // A zoom glide lands (the picture shows where it goes, not a frame on the way).
         if self.app.view.glide.is_some() {
             self.app.finish_glide();
+            self.frame(&[]);
+        }
+        // And the settings panel's slide.
+        if self.app.settings_side_sliding() {
+            self.app.finish_settings_slide();
+            self.frame(&[]);
             self.frame(&[]);
         }
         // So does a slide between the screens (unless held part way: `msg=slide:...`).

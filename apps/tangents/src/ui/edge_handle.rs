@@ -48,8 +48,6 @@ struct Handle {
     shown: bool,
     /// Held by the app (a drag under way): drawn lit.
     held: bool,
-    /// The lines this far right of the hit area's centre (points; negative: left).
-    lean: f32,
 }
 
 #[derive(Default)]
@@ -59,12 +57,11 @@ pub struct State {
     last: Option<Instant>,
 }
 
-/// The handle; `shown` false: nothing drawn and no presses taken (its place kept). `lean`: its
-/// lines this far right of its hit area's centre (where the room to draw is narrower than the
-/// room to take a press).
-pub fn view<'a>(lie: Lie, shown: bool, held: bool, lean: f32) -> Element<'a, HandleInput> {
+/// The handle, its lines centred in its hit area; `shown` false: nothing drawn and no presses
+/// taken (its place kept).
+pub fn view<'a>(lie: Lie, shown: bool, held: bool) -> Element<'a, HandleInput> {
     let (w, h) = if shown { lie.size() } else { (0.0, 0.0) };
-    canvas::Canvas::new(Handle { lie, shown, held, lean }).width(Length::Fixed(w)).height(Length::Fixed(h)).into()
+    canvas::Canvas::new(Handle { lie, shown, held }).width(Length::Fixed(w)).height(Length::Fixed(h)).into()
 }
 
 impl canvas::Program<HandleInput> for Handle {
@@ -114,7 +111,7 @@ impl canvas::Program<HandleInput> for Handle {
         let mut f = Frame::new(renderer, bounds.size());
         if self.shown && bounds.width >= 1.0 {
             let lit = state.hover || state.press.is_some() || self.held;
-            draw(&mut f, bounds.center() - Vector::new(bounds.x - self.lean, bounds.y), self.lie, lit);
+            draw(&mut f, bounds.center() - Vector::new(bounds.x, bounds.y), self.lie, lit);
         }
         vec![f.into_geometry()]
     }
