@@ -110,11 +110,10 @@ fn every_store_turns_and_one_undo_brings_it_back() {
     let q = Q as f64;
     // Shapes: moved whole, the one across the cut kept twice.
     let (ob, lb) = (off as f64 / q, len as f64 / q);
-    assert_eq!(after.shapes.len(), 4);
+    assert_eq!(after.shapes.len(), 3, "the one across the cut stays one shape, going round the end");
     assert_eq!(after.shapes[0].anchors, before.shapes[0].shifted(lb - ob, 0.0).anchors);
-    assert_eq!(after.shapes[1].anchors, before.shapes[1].shifted(-ob, 0.0).anchors);
-    assert_eq!(after.shapes[3].anchors, before.shapes[1].shifted(lb - ob, 0.0).anchors);
-    assert_ne!(after.shapes[3].id, after.shapes[1].id, "the copy is a shape of its own");
+    assert_eq!(after.shapes[1].anchors, before.shapes[1].shifted(lb - ob, 0.0).anchors);
+    assert!(after.shapes[1].wrap && !after.shapes[0].wrap && !after.shapes[2].wrap);
     // Rendered notes: the old ones turned (none held across this cut).
     let mut want: Vec<NoteKey> = before.rendered.iter().map(|n| NoteKey { start: crate::model::rotate::turned(n.start, off, len), ..*n }).collect();
     want.sort_by_key(|n| (n.start, n.pitch, n.length));
@@ -269,7 +268,7 @@ fn the_handle_has_the_menu_and_the_rest_of_the_ruler_not() {
     let mut found = None;
     // (Lower by the events lane under the chord row, see `events`.)
     'find: for y in (90..220).step_by(4) {
-        for x in (100..200).step_by(4) {
+        for x in (100 + l.app.view.reserve() as i32..200 + l.app.view.reserve() as i32).step_by(4) {
             l.step(&format!("rclick={x},{y}")).unwrap();
             if head(&l) {
                 found = Some((x as f32, y));
@@ -330,6 +329,10 @@ fn but_physics(a: &Tangents) -> Content {
         s.tangents.clear();
         s.id = 0;
     });
+    // A shape across the cut goes round the end as one shape; one a physics tangent plays is
+    // kept twice (see `model::wrap`): the shapes that lie inside are compared.
+    let len = a.studio.total_ticks() as f64 / Q as f64;
+    c.shapes.retain(|s| s.bounds().is_some_and(|b| b.0 >= 0.0 && b.1 <= len));
     c.matrix.rows.retain(|r| !matches!(r.source, Source::Tangent { .. }) && !r.targets.is_empty());
     c.matrix = crate::model::matrix::Matrix { rows: c.matrix.rows, curves: c.matrix.curves, ..Default::default() };
     c

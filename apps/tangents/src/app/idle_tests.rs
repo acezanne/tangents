@@ -551,7 +551,7 @@ fn wrap_around_drawing_rests_once_let_go() {
     msg(&mut l, "wrap:draw");
     assert!(l.app.view.wrap_ext.is_some(), "the extension open while drawing");
     msg(&mut l, "wrap:done");
-    assert!(l.app.view.wrap_ext.is_none() && l.app.canvas.shapes.len() == 2, "wrapped");
+    assert!(l.app.view.wrap_ext.is_none() && l.app.canvas.shapes.len() == 1 && l.app.canvas.shapes[0].wrap, "wrapped");
     let now = settle(&mut l, None);
     // A shape drawn is auditioned (any shape is): the meters' and spectrum's slow ambient tick
     // after it is the audition's, as for any stroke, not the extension's.

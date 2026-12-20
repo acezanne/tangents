@@ -52,6 +52,7 @@ pub mod oklch;
 pub mod midi_overview;
 pub mod pads;
 pub mod palette;
+pub mod note_len;
 pub mod pan;
 pub mod pane_edge;
 pub mod puck;

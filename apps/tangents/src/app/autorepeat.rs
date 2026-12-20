@@ -435,7 +435,12 @@ impl Tangents {
             && self.canvas.curve.is_none()
         {
             self.ar.pending = None;
-            self.suggest_shape(id);
+            // (A shape that goes round the end has no room for repeats.)
+            if self.canvas.shapes.iter().any(|s| s.id == id && s.wrap) {
+                self.ar.suggest = None;
+            } else {
+                self.suggest_shape(id);
+            }
             return;
         }
         // A curve begun is a new drawing: the last one's ghosts go (and escape is the curve's).

@@ -97,9 +97,14 @@ pub enum Grip {
         handle: BoxHandle,
         rect: Rect,
     },
-    /// A note handle of the one selected curve: its note's place in time order (see
-    /// `note_handles`).
+    /// A note handle of a highlighted shape: the shape, and its note's place among its notes
+    /// (see `note_handles`); and the grip at the end of its length line.
     Note {
+        shape: usize,
+        index: usize,
+    },
+    NoteEnd {
+        shape: usize,
         index: usize,
     },
 }
@@ -114,8 +119,11 @@ impl Tangents {
         if self.bend_press(at, double) {
             return;
         }
-        // A subselected point: the whole subselection moves with it.
-        if !double && let Some(grab) = self.point_under(at) {
+        // A highlighted curve's note handles instead of its anchors, but with ctrl.
+        let notes = self.shown_note_grips(mods.ctrl);
+        // A subselected point: the whole subselection moves with it (not under note handles:
+        // the points are not drawn then).
+        if !double && notes.is_none() && let Some(grab) = self.point_under(at) {
             let mut idx: Vec<usize> = self.points().iter().map(|p| p.0).collect();
             idx.sort_unstable();
             idx.dedup();
@@ -125,8 +133,6 @@ impl Tangents {
         let usable = self.editable_mask();
         // Picked as they show (their offsets and scales applied, see `model::shape_xf`).
         let shown = self.shown_shapes().into_owned();
-        // A highlighted curve's note handles instead of its anchors, but with ctrl.
-        let notes = self.shown_note_grips(mods.ctrl);
         let picked = pick_notes(v, &shown, &sel, self.view.anchor_sel, p, |s| usable(s), notes.as_deref());
         // A block chord's inner note (the selection's handles first): its voice (see
         // `block_voices`). Not inside a group being edited from outside it.
@@ -138,11 +144,10 @@ impl Tangents {
             return;
         }
         match picked {
-            Pick::Note(index) => {
-                // Its anchors may be split: the anchor and point picks go.
-                self.view.anchor_sel = None;
-                self.view.point_sel.clear();
-                self.begin_edit(Grip::Note { index }, &[sel[0]], at, "move-note");
+            Pick::Note(_) | Pick::NoteEnd(_) => {
+                if let Some(g) = self.note_grip_of(picked, mods.ctrl) {
+                    self.note_press(g, at);
+                }
             }
             Pick::Handle(anchor, side) => {
                 let shape = sel[0];
@@ -173,7 +178,7 @@ impl Tangents {
             Pick::Shape(i) if double && crate::model::group::unit(&self.canvas.shapes[i], &self.view.group_iso).is_some_and(|u| !u.is_empty()) => {
                 self.enter_group(i);
             }
-            Pick::Shape(i) if double && notes.is_some() && sel == [i] && self.insert_note(i, p) => {}
+            Pick::Shape(i) if double && notes.is_some() && sel.contains(&i) && self.insert_note(i, p) => {}
             Pick::Shape(i) if double => self.insert_anchor(i, p),
             Pick::Shape(i) if mods.cmd => {
                 self.view.shape_sel = vec![i];
@@ -224,6 +229,20 @@ impl Tangents {
         self.canvas.drag = Some(CanvasDrag::Marquee { from: at, to: at, base });
     }
 
+    /// A press on a note handle (its ring or its end grip): the drag that moves its note or
+    /// sets its length.
+    pub(super) fn note_press(&mut self, g: Grip, at: Point) {
+        let (shape, name) = match g {
+            Grip::Note { shape, .. } => (shape, "move-note"),
+            Grip::NoteEnd { shape, .. } => (shape, "note-length"),
+            _ => return,
+        };
+        // Its anchors are made anew: the anchor and point picks go.
+        self.view.anchor_sel = None;
+        self.view.point_sel.clear();
+        self.begin_edit(g, &[shape], at, name);
+    }
+
     fn begin_edit(&mut self, what: Grip, indices: &[usize], from: Point, name: &'static str) {
         let orig = indices.iter().filter_map(|i| self.canvas.shapes.get(*i).map(|s| (*i, s.clone()))).collect();
         self.canvas.drag = Some(CanvasDrag::Edit(EditDrag { what, orig, from, name, gesture: None, heard: None }));
@@ -244,10 +263,10 @@ impl Tangents {
         let k = self.per_semitone();
         let base = std::mem::take(&mut d.orig);
         d.orig = base.iter().map(|(i, s)| (*i, crate::model::shape_xf::applied(s, k).into_owned())).collect();
-        let changed = self.edit_changed(&d, v, at, mods);
-        let heard = match d.what {
-            Grip::Note { index } => self.note_target(&d, index, at),
-            _ => None,
+        let (changed, heard) = match d.what {
+            Grip::Note { index, .. } => (self.edit_changed(&d, v, at, mods), self.note_target(&d, index, at)),
+            Grip::NoteEnd { index, .. } => self.note_end_dragged(&d, index, at, mods),
+            _ => (self.edit_changed(&d, v, at, mods), None),
         };
         d.orig = base;
         let changed = self.backed(&d.orig, changed);
@@ -263,7 +282,8 @@ impl Tangents {
         if let Some((_, _, pitch)) = heard
             && heard != d.heard
         {
-            if d.heard.is_some() || heard.is_some_and(|h| (h.0, h.1) != (0, 0)) {
+            // (A length's drag begins silent: it sounds once the length changes.)
+            if d.heard.is_some() || (matches!(d.what, Grip::Note { .. }) && heard.is_some_and(|h| (h.0, h.1) != (0, 0))) {
                 let inst = d.orig.first().map_or(0, |o| o.1.inst);
                 self.hear_note(inst, pitch);
             }
@@ -278,7 +298,8 @@ impl Tangents {
             Grip::Move { grab } => self.moved(d, grab, at),
             Grip::Anchor { anchor } => self.anchor_moved(d, anchor, at),
             Grip::Points { grab } => self.points_dragged(d, grab, at),
-            Grip::Note { index } => self.note_dragged(d, index, at, mods.alt),
+            Grip::Note { index, .. } => self.note_dragged(d, index, at, mods.alt),
+            Grip::NoteEnd { index, .. } => self.note_end_dragged(d, index, at, mods).0,
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
             Grip::Box { handle: BoxHandle::Scale { x, y }, .. }
                 if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 && d.orig.iter().all(|(_, s)| s.block.is_none()) =>

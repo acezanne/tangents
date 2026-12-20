@@ -50,8 +50,9 @@ fn a_time_handle_drags_its_edge_one_to_one_the_other_stays_and_it_settles_after(
         a.view.edge_settle = a.view.edge_settle.map(|(f, t)| (f, t - SETTLE));
         a.edge_tick();
         assert!(a.view.edge_settle.is_none() && a.frame_reasons().is_empty());
-        let natural = a.view.vp.block(a.studio.total_ticks(), a.view.avail(), a.view.centre_shift());
-        assert_eq!(a.view.block(a.studio.total_ticks()), natural);
+        let r = a.view.reserve();
+        let natural = a.view.vp.block(a.studio.total_ticks(), a.view.avail(), a.view.centre_shift() - r / 2.0);
+        assert_eq!(a.view.block(a.studio.total_ticks()), crate::model::viewport::Block { left: natural.left + r, ..natural });
     }
 }
 
@@ -62,7 +63,7 @@ fn a_double_click_on_a_time_handle_fits_across_and_leaves_the_heights() {
     send(&mut a, Which::Right, HandleInput::Reset);
     a.finish_glide();
     let b = a.view.block(a.studio.total_ticks());
-    assert!(b.grid_w > crate::model::viewport::grid_room(1100.0) - 20.0, "the arrangement across the room: {b:?}");
+    assert!(b.grid_w > crate::model::viewport::grid_room(a.view.avail()) - 20.0, "the arrangement across the room: {b:?}");
     assert_eq!((a.view.v_zoom, a.view.canvas_v, a.view.drum_v), v);
     assert!(!a.studio.engine.can_undo());
 }

@@ -134,6 +134,8 @@ impl Tangents {
                 let total = self.studio.total_ticks();
                 let block = self.view.block(total);
                 let side = if which == Which::Left { Side::Left } else { Side::Right };
+                // In the room right of what is kept for the canvas' panel (see `View::reserve`).
+                let block = crate::model::viewport::Block { left: block.left - self.view.reserve(), ..block };
                 self.view.edge_drag = Some(EdgeDrag::Time(edge_zoom::grab(side, self.view.vp, block, self.total_beats(), self.view.avail())));
                 self.view.edge_pin = Some(block.left);
             }

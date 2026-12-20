@@ -127,11 +127,15 @@ pub struct Rendered {
 /// The played cells of one shape and the degree it has in each (rules 1 and 2), for cells
 /// `0..cells`; `step` is the cell width in beats.
 pub fn cells_of(shape: &Shape, step: f64, cells: i64) -> Vec<(i64, f64)> {
+    cells_at(&shape.flatten(), step, cells)
+}
+
+/// [`cells_of`] for a path given as its points (beats, degrees).
+pub fn cells_at(path: &[Pt], step: f64, cells: i64) -> Vec<(i64, f64)> {
     let step = if step > 0.0 { step } else { 1.0 };
     // In cell units, with grid-line positions made exact (snapped points must not slip a cell).
-    let pts: Vec<Pt> = shape
-        .flatten()
-        .into_iter()
+    let pts: Vec<Pt> = path
+        .iter()
         .map(|p| {
             let u = p.t / step;
             Pt::new(if (u - u.round()).abs() < 1e-6 { u.round() } else { u }, p.d)
@@ -207,26 +211,73 @@ pub fn render_with(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks
 /// One note a shape renders, and where on the shape it is read: `from` the time (beats) its
 /// pitch is read at (its first cell's grid line, where the path starts if later, or the time a
 /// note was begun by hand off the grid), `last` its last cell's, `line` the pitch line it is on.
+///
+/// `from` and `last` are places on the shape. A shape that goes round the arrangement's end
+/// (`Shape::wrap`) plays what lies past the end from the start on: `turn` is how far (beats)
+/// the note's part of the shape lies from where it sounds and shows (0, or a whole number of
+/// arrangements), so it shows at `from - turn`. `natural` is its length (ticks) as the curve
+/// holds it; `key.length` is that unless the note has a length of its own
+/// (`shapes::NoteMark::len`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapeNote {
     pub key: NoteKey,
     pub from: f64,
     pub last: f64,
     pub line: i64,
+    pub turn: f64,
+    pub natural: i64,
 }
 
-/// The notes of shape `si` (the rule in the module notes), in time order, with where each is
-/// read on the path. Anchors marked as a note's start (see `shapes::NoteMark::start`) begin a
-/// fresh note there: on a grid line in that cell, between grid lines part way into the cell
-/// (its pitch read there).
+/// How many times round a shape may go.
+const TURNS: usize = 4;
+
+/// The notes of shape `si` (the rule in the module notes), in the order they lie along the
+/// shape's time, with where each is read on the path. Anchors marked as a note's start (see
+/// `shapes::NoteMark::start`) begin a fresh note there: on a grid line in that cell, between
+/// grid lines part way into the cell (its pitch read there). A note with a length of its own
+/// sounds that long (never over the shape's next note on its pitch, nor past the end).
 pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, total_ticks: i64, mask: &impl Mask) -> Vec<ShapeNote> {
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let path = shape.flatten();
+    let len = total_ticks as f64 / q;
+    let mut out = Vec::new();
+    for turn in turns_of(&path, shape.wrap, len) {
+        let local: Vec<Pt> = if turn == 0.0 { path.clone() } else { path.iter().map(|p| Pt::new(p.t - turn, p.d)).collect() };
+        out.extend(piece_notes(shape, &local, turn, si, scale, steps, total_ticks, mask));
+    }
+    // Lengths of their own.
+    for a in &shape.anchors {
+        let Some(len) = a.note.and_then(|m| m.len) else { continue };
+        let Some(i) = out.iter().rposition(|n| (n.from - a.at.t).abs() < 1e-6) else { continue };
+        let (start, pitch) = (out[i].key.start, out[i].key.pitch);
+        let next = out.iter().filter(|n| n.key.pitch == pitch && n.key.start > start).map(|n| n.key.start).min().unwrap_or(total_ticks);
+        out[i].key.length = ((len * q).round() as i64).min(next.min(total_ticks) - start).max(1);
+    }
+    out
+}
+
+/// Where the parts of a path that goes round lie (beats; see [`ShapeNote::turn`]): only 0 for
+/// one that does not.
+pub fn turns_of(path: &[Pt], wrap: bool, len: f64) -> Vec<f64> {
+    if !wrap || len <= 0.0 || path.is_empty() {
+        return vec![0.0];
+    }
+    let (t0, t1) = path.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.t), b.max(p.t)));
+    let (k0, k1) = ((t0 / len + 1e-9).floor() as i64, ((t1 / len - 1e-9).floor() as i64).max((t0 / len + 1e-9).floor() as i64));
+    (k0..=k1).take(TURNS).map(|k| k as f64 * len).collect()
+}
+
+/// The notes of the part of `shape` that lies `turn` beats on (`path`: its points moved back
+/// by that).
+#[allow(clippy::too_many_arguments)]
+fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMap, steps: Steps, total_ticks: i64, mask: &impl Mask) -> Vec<ShapeNote> {
     // Cells are the grid's steps: found in beats (an exact fraction of a cycle), placed in ticks
     // exactly (see `grid`), so an odd grid neither drifts nor gaps.
     let cells = if total_ticks > 0 { steps.index(total_ticks - 1) + 1 } else { 0 };
     let step = steps.beats();
     let step = if step > 0.0 { step } else { 1.0 };
-    let starts: Vec<f64> = shape.anchors.iter().filter(|a| a.note.is_some_and(|m| m.start)).map(|a| a.at.t).collect();
-    let t_min = shape.flatten().iter().map(|p| p.t).fold(f64::INFINITY, f64::min);
+    let starts: Vec<f64> = shape.anchors.iter().filter(|a| a.note.is_some_and(|m| m.start)).map(|a| a.at.t - turn).collect();
+    let t_min = path.iter().map(|p| p.t).fold(f64::INFINITY, f64::min);
     let tau = |k: i64| (k as f64 * step).max(t_min);
     let on_grid = |t: f64, k: i64| (t - tau(k)).abs() < 1e-6;
     let mut out: Vec<ShapeNote> = Vec::new();
@@ -237,11 +288,12 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
             let start = steps.at(a);
             let end = steps.at(b).min(total_ticks);
             if end > start {
-                out.push(ShapeNote { key: NoteKey { pitch, start, length: end - start }, from: tau(a), last: tau(b - 1), line });
+                let key = NoteKey { pitch, start, length: end - start };
+                out.push(ShapeNote { key, from: tau(a) + turn, last: tau(b - 1) + turn, line, turn, natural: key.length });
             }
         }
     };
-    for (k, d) in cells_of(shape, step, cells) {
+    for (k, d) in cells_at(path, step, cells) {
         let gate = mask.gate(si, shape.inst, k);
         let line = line_of(d);
         let Some(pitch) = scale.pitch(line).filter(|_| gate != Gate::Rest) else {
@@ -267,11 +319,13 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
         }
         let at = (t * q).round() as i64;
         let Some(i) = out.iter().position(|n| n.key.start < at && at < n.key.end()) else { continue };
-        let Some(line) = degree_on(shape, t).map(line_of) else { continue };
+        let Some(line) = degree_on(shape, t + turn).map(line_of) else { continue };
         let Some(pitch) = scale.pitch(line) else { continue };
         let n = out[i];
-        let before = ShapeNote { key: NoteKey { length: at - n.key.start, ..n.key }, last: tau(k).max(n.from), ..n };
-        let after = ShapeNote { key: NoteKey { pitch, start: at, length: n.key.end() - at }, from: t, last: n.last.max(t), line };
+        let head = NoteKey { length: at - n.key.start, ..n.key };
+        let tail = NoteKey { pitch, start: at, length: n.key.end() - at };
+        let before = ShapeNote { key: head, natural: head.length, last: (tau(k) + turn).max(n.from), ..n };
+        let after = ShapeNote { key: tail, natural: tail.length, from: t + turn, last: n.last.max(t + turn), line, turn };
         out[i] = before;
         out.insert(i + 1, after);
     }

@@ -13,10 +13,12 @@
 //! at it). Drawing leftwards past the start does not wrap (the pointer stays on the grid, as
 //! before).
 //!
-//! On release the shape is wrapped in the one form "make this the 1" keeps a shape across the
-//! loop's cut (see `model::wrap`): the shape as drawn and a copy one arrangement earlier, each
-//! playing its own side; the two are put in a group of their own, so they select, move and go
-//! together. One undo step. A shape drawn wholly past the end just moves to the start.
+//! On release the shape is wrapped in the form "make this the 1" keeps a shape across the
+//! loop's cut (see `model::wrap`): a shape drawn by hand stays one shape that goes round the
+//! end (what lies past it plays and shows from the start on; its note handles are on both
+//! parts); a wave or a block chord becomes the shape as drawn and a copy one arrangement
+//! earlier, each playing its own side, in a group of their own. One undo step. A shape drawn
+//! wholly past the end just moves to the start.
 //!
 //! The extension is drawing time only: never saved, not part of the arrangement's length, not
 //! hit, gone on release (the view scrolls back inside the arrangement). Off in the settings
@@ -147,13 +149,18 @@ impl Tangents {
         self.canvas_drag(at, mods);
     }
 
-    /// `shape` just drawn, wrapped round (wrapping on): itself, or itself and its copy at the
-    /// start in a group of their own, or only the copy (see the module notes).
+    /// `shape` just drawn, wrapped round (wrapping on): the one shape going round; a made
+    /// shape itself, or itself and its copy at the start in a group of their own, or only the
+    /// copy (see `model::wrap`).
     pub(super) fn wrap_drawn(&self, shape: Shape, all: &[Shape]) -> Vec<Shape> {
         if !self.wraps() {
             return vec![shape];
         }
         let Some((t0, t1, ..)) = shape.bounds() else { return vec![shape] };
+        // Drawn by hand: the one shape, going round.
+        if crate::model::wrap::goes_round(&shape) {
+            return vec![crate::model::wrap::round(&shape, (t0, t1), self.len_beats())];
+        }
         let mut made = crate::model::wrap::wrapped(&shape, (t0, t1), self.len_beats());
         if made.len() == 2 {
             let id = crate::model::group::next_id(all);

@@ -10,6 +10,13 @@ use crate::ui::canvas::CanvasInput;
 use iced::Point;
 
 fn canvas_app(a: &mut Tangents, shapes: Vec<Shape>) {
+    // Room for the longest of them.
+    let end = shapes.iter().filter_map(|s| s.bounds()).map(|b| b.1).fold(4.0, f64::max);
+    let bars = (end / 4.0).ceil() as i64;
+    if a.studio.bars() < bars {
+        a.studio.action("bars", |s, k| s.set_bars(k, bars)).unwrap();
+        a.sync();
+    }
     let _ = a.update(Message::SetEditor(Editor::Canvas));
     let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
     let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
@@ -64,7 +71,7 @@ fn a_highlighted_curve_shows_note_handles_and_ctrl_its_anchors() {
     // Without, a press on a note handle holds its note.
     let (_, h) = handle(&a, 2);
     let _ = a.update(Message::Canvas(CanvasInput::Press { at: h, mods: Mods::default(), double: false }));
-    assert!(matches!(&a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Edit(d)) if matches!(d.what, crate::app::canvas_edit::Grip::Note { index: 2 })));
+    assert!(matches!(&a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Edit(d)) if matches!(d.what, crate::app::canvas_edit::Grip::Note { index: 2, shape: 0 })));
     let _ = a.update(Message::Canvas(CanvasInput::Release { at: h }));
 }
 
@@ -191,4 +198,181 @@ fn alt_scroll_on_a_note_handle_gives_that_note_an_offset_kept_with_the_project()
     let clip = b.studio.instruments()[0].clip;
     assert!(b.studio.nudges_of(clip).iter().any(|(id, v)| id.1 == start && *v == 5.0));
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Steps: two beats, one beat, three beats, two beats.
+fn stairs() -> Shape {
+    use crate::model::shapes::Anchor;
+    let runs = [(0.0, 2.0, 0.0), (2.0, 3.0, 2.0), (3.0, 6.0, 4.0), (6.0, 8.0, 1.0)];
+    Shape::new(0, runs.iter().flat_map(|&(a, b, d)| [Anchor::corner(Pt::new(a, d)), Anchor::corner(Pt::new(b, d))]).collect())
+}
+
+fn end_of(a: &Tangents, k: usize) -> Point {
+    let h = a.shown_note_grips(false).unwrap()[k];
+    let (x, y) = crate::model::canvas::note_end(a.canvas_view(), &h);
+    Point::new(x, y)
+}
+
+fn lengths(a: &Tangents) -> Vec<(i64, i64)> {
+    a.note_grips_of(0).unwrap().1.iter().map(|n| (n.key.start, n.key.length)).collect()
+}
+
+const Q: i64 = soundcraft_time::TICKS_PER_QUARTER;
+
+// What kept a selected shape from showing handles (item by item, see `note_handles`).
+
+#[test]
+fn several_selected_shapes_all_show_their_note_handles() {
+    // A phrase played on the margin keyboard comes as a group of shapes; a shape drawn across
+    // the end used to be two.
+    let mut a = app();
+    canvas_app(&mut a, vec![rise(), rise().shifted(5.0, 0.0), stairs().shifted(10.0, 0.0)]);
+    a.view.shape_sel = vec![0, 1, 2];
+    let shown = a.note_handles(false).expect("handles for all of them");
+    for i in 0..3 {
+        assert!(shown.iter().any(|h| h.0 == i), "shape {i}");
+    }
+    // A press on one of the second shape's holds that note.
+    let k = shown.iter().position(|h| h.0 == 1).unwrap() + 1;
+    let (x, y) = a.canvas_view().to_screen(shown[k].2.at);
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: Point::new(x, y), mods: Mods::default(), double: false }));
+    assert!(matches!(&a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Edit(d)) if matches!(d.what, crate::app::canvas_edit::Grip::Note { shape: 1, index: 1 })));
+}
+
+#[test]
+fn a_shape_that_plays_no_note_shows_its_anchors() {
+    let mut a = app();
+    // Wholly past the arrangement's end: nothing to put a note handle on.
+    canvas_app(&mut a, vec![rise()]);
+    let total = a.studio.total_ticks() as f64 / Q as f64;
+    a.edit_shapes("setup", vec![rise().shifted(total + 4.0, 0.0)]);
+    assert!(a.shown_note_grips(false).is_none(), "its anchors, not nothing");
+    // A modulation curve plays none either.
+    canvas_app(&mut a, vec![Shape { mod_curve: true, ..rise() }]);
+    assert!(a.shown_note_grips(false).is_none());
+}
+
+#[test]
+fn a_marquee_over_the_whole_shape_keeps_its_note_handles_some_of_its_points_show_anchors() {
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    a.view.point_sel = vec![(0, 0), (0, 1), (0, 2)];
+    assert!(a.shown_note_grips(false).is_some(), "all of its points: the shape is what is selected");
+    // A press on a handle that lies on an anchor takes the note, not the point.
+    let (_, h) = handle(&a, 0);
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: h, mods: Mods::default(), double: false }));
+    assert!(matches!(&a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Edit(d)) if matches!(d.what, crate::app::canvas_edit::Grip::Note { .. })));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: h }));
+    a.view.point_sel = vec![(0, 1)];
+    assert!(a.shown_note_grips(false).is_none(), "one point picked: the anchors");
+}
+
+#[test]
+fn steps_and_straight_lines_show_note_handles_and_a_handle_moves_its_step() {
+    let mut a = app();
+    canvas_app(&mut a, vec![stairs()]);
+    assert_eq!(a.shown_note_grips(false).map(|g| g.len()), Some(4));
+    let (p, h) = handle(&a, 2);
+    let to = at(&a, Pt::new(p.t, p.d + 2.0));
+    drag(&mut a, &[h, Point::new(h.x, h.y - 10.0), to], Mods::default());
+    let s = &a.canvas.shapes[0];
+    assert_eq!(s.anchors.iter().map(|x| x.at.d).collect::<Vec<_>>(), vec![0.0, 0.0, 2.0, 2.0, 6.0, 6.0, 1.0, 1.0], "the step itself, still steps");
+    assert_eq!(s.anchors.iter().map(|x| x.at.t).collect::<Vec<_>>(), stairs().anchors.iter().map(|x| x.at.t).collect::<Vec<_>>());
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes[0], stairs(), "one undo step");
+    // A straight line and a flat one.
+    use crate::model::shapes::Anchor;
+    for line in [vec![Pt::new(0.0, 0.0), Pt::new(4.0, 4.0)], vec![Pt::new(1.0, 2.0), Pt::new(3.0, 2.0)]] {
+        canvas_app(&mut a, vec![Shape::new(0, line.into_iter().map(Anchor::corner).collect())]);
+        assert!(a.shown_note_grips(false).is_some_and(|g| !g.is_empty()));
+    }
+}
+
+#[test]
+fn a_notes_end_dragged_sets_its_length_on_the_grid_squeezing_the_rest_alt_alone_shift_free() {
+    let mut a = app();
+    canvas_app(&mut a, vec![stairs()]);
+    let step = a.steps().beats();
+    assert_eq!(step, 0.25, "sixteenths");
+    assert_eq!(lengths(&a), vec![(0, 2 * Q), (2 * Q, Q), (3 * Q, 3 * Q), (6 * Q, 2 * Q)]);
+    let px = a.canvas_view().vp.px_per_beat;
+    // The second note's end a beat and a bit to the right: a beat longer, on the grid; the
+    // notes after it squeezed, the shape's end where it was.
+    let e = end_of(&a, 1);
+    drag(&mut a, &[e, Point::new(e.x + 6.0, e.y), Point::new(e.x + 1.04 * px, e.y)], Mods::default());
+    let now = lengths(&a);
+    assert_eq!(now[..2], [(0, 2 * Q), (2 * Q, 2 * Q)], "{now:?}");
+    assert_eq!(now[2].0, 4 * Q);
+    assert_eq!(now.last().map(|n| n.0 + n.1), Some(8 * Q), "the end stays");
+    assert!(a.canvas.shapes[0].anchors.iter().all(|x| x.note.is_none()));
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes[0], stairs(), "one undo step");
+    // Alt: that note alone, in place.
+    let e = end_of(&a, 2);
+    drag(&mut a, &[e, Point::new(e.x - 6.0, e.y), Point::new(e.x - 2.0 * px, e.y)], Mods { alt: true, ..Mods::default() });
+    assert_eq!(lengths(&a), vec![(0, 2 * Q), (2 * Q, Q), (3 * Q, Q), (6 * Q, 2 * Q)]);
+    assert_eq!(a.canvas.shapes[0].flatten(), stairs().flatten());
+    let _ = a.update(Message::Undo);
+    // Alt + shift: off the grid, and kept with the project.
+    use crate::model::project::Store;
+    let root = crate::tempdir::TempDir::new("tangents-note-length");
+    let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let mut a = Tangents::with(studio, projects);
+    a.dialogs = false;
+    canvas_app(&mut a, vec![stairs()]);
+    let px = a.canvas_view().vp.px_per_beat;
+    let e = end_of(&a, 2);
+    drag(&mut a, &[e, Point::new(e.x - 6.0, e.y), Point::new(e.x - 1.63 * px, e.y)], Mods { alt: true, shift: true, ..Mods::default() });
+    let len = crate::model::note_grips::len_at(&a.canvas.shapes[0], 3.0).expect("a length of its own");
+    assert!((len - 1.37).abs() < 0.02 && (len / step).fract().abs() > 0.05, "off the grid: {len}");
+    assert_eq!(lengths(&a)[2], (3 * Q, (len * Q as f64).round() as i64));
+    a.projects.save(&mut a.studio).unwrap();
+    let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let b = Tangents::with(again, p2);
+    assert_eq!(crate::model::note_grips::len_at(&b.canvas.shapes[0], 3.0), Some(len), "kept with the project");
+    assert_eq!(lengths(&b)[2], (3 * Q, (len * Q as f64).round() as i64), "and it plays that long");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn with_a_drawing_tool_a_selected_shapes_note_handle_is_dragged_not_drawn_over() {
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    for tool in [CanvasTool::Brush, CanvasTool::Line, CanvasTool::Curve] {
+        let _ = a.update(Message::SetCanvasTool(tool));
+        a.view.shape_sel = vec![0];
+        assert!(a.shown_note_grips(false).is_some(), "{tool:?}");
+        let (p, h) = handle(&a, 2);
+        let to = at(&a, Pt::new(p.t, p.d + 2.0));
+    drag(&mut a, &[h, Point::new(h.x, h.y - 10.0), to], Mods::default());
+        assert_eq!(a.canvas.shapes.len(), 1, "{tool:?}: nothing drawn");
+        assert_ne!(a.canvas.shapes[0], rise(), "{tool:?}: the note moved");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.canvas.shapes[0], rise());
+        // Ctrl draws as ever; so does a press away from the handles.
+        let away = Point::new(h.x + 3.0, h.y + 90.0);
+        if tool == CanvasTool::Brush {
+            drag(&mut a, &[away, Point::new(away.x + 30.0, away.y), Point::new(away.x + 80.0, away.y + 4.0)], Mods::default());
+            assert_eq!(a.canvas.shapes.len(), 2, "a stroke beside it");
+            let _ = a.update(Message::Undo);
+        }
+    }
+    // The knife cuts: no handles.
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Knife));
+    a.view.shape_sel = vec![0];
+    assert!(a.shown_note_grips(false).is_none());
+}
+
+#[test]
+fn a_note_handles_dot_is_lit_only_while_its_note_sounds() {
+    use crate::ui::canvas::lit;
+    assert_eq!(lit(99, (100, 200)), 0.0);
+    assert_eq!(lit(100, (100, 200)), 1.0, "full as it begins");
+    assert!(lit(150, (100, 2000)) < 1.0 && lit(1900, (100, 2000)) >= 0.5, "settling, lit while held");
+    assert_eq!(lit(200, (100, 200)), 0.0, "over");
+    // The handles carry their notes' times.
+    let mut a = app();
+    canvas_app(&mut a, vec![stairs()]);
+    let on: Vec<(i64, i64)> = a.shown_note_grips(false).unwrap().iter().map(|h| h.on).collect();
+    assert_eq!(on, vec![(0, 2 * Q), (2 * Q, 3 * Q), (3 * Q, 6 * Q), (6 * Q, 8 * Q)]);
 }

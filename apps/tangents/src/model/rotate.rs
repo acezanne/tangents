@@ -30,8 +30,10 @@ pub fn turned_note(start: i64, length: i64, off: i64, len: i64, split: bool) -> 
 
 /// Canvas shapes (beats; the arrangement `len` beats long) turned by `off` beats. A shape plays
 /// only inside the arrangement, so each is moved whole: a shape after the cut by `-off`, one
-/// before it by `len - off`, and one across it both ways (itself, then a copy at the end of the
-/// list): each copy plays its own side of the cut, and the part of it standing out past the
+/// before it by `len - off`. One across it that is drawn by hand and lies inside the
+/// arrangement stays one shape that goes round the end (`Shape::wrap`), as does one that goes
+/// round already; any other across it is moved both ways (itself, then a copy at the end of
+/// the list): each copy plays its own side of the cut, and the part of it standing out past the
 /// arrangement's start or end is silent, as it was. `span` is a shape's time span as it plays
 /// (its transform applied). The copies keep everything of the shape (the app gives them ids).
 pub fn turned_shapes(shapes: &[Shape], off: f64, len: f64, span: impl Fn(&Shape) -> Option<(f64, f64)>) -> Vec<Shape> {
@@ -43,6 +45,12 @@ pub fn turned_shapes(shapes: &[Shape], off: f64, len: f64, span: impl Fn(&Shape)
             out.push(s.clone());
             continue;
         };
+        // A shape that goes round, or one drawn by hand across the cut: the one shape, going
+        // round where it then crosses the end (see `model::wrap`).
+        if s.wrap || (crate::model::wrap::goes_round(s) && t0 < off - EPS && t1 > off + EPS && t0 >= -EPS && t1 <= len + EPS) {
+            out.push(crate::model::wrap::round(&s.shifted(-off, 0.0), (t0 - off, t1 - off), len));
+            continue;
+        }
         let after = t1 > off + EPS;
         let before = t0 < off - EPS;
         match (before, after) {
@@ -192,7 +200,12 @@ mod tests {
         let b = line(&[(2.0, 0.0), (3.0, 1.0)]);
         let c = line(&[(0.5, 2.0), (3.5, 2.0)]);
         let got = turned_shapes(&[a.clone(), b.clone(), c.clone()], 2.0, 4.0, span);
-        assert_eq!(got, vec![a.shifted(2.0, 0.0), b.shifted(-2.0, 0.0), c.shifted(-2.0, 0.0), c.shifted(2.0, 0.0)]);
+        let round = Shape { wrap: true, ..c.shifted(2.0, 0.0) };
+        assert_eq!(got, vec![a.shifted(2.0, 0.0), b.shifted(-2.0, 0.0), round.clone()], "the one across the cut goes round");
+        // Turned back, it lies inside again; a wave across the cut is kept twice, as before.
+        assert_eq!(turned_shapes(&[round], 2.0, 4.0, |s: &Shape| s.bounds().map(|b| (b.0, b.1))), vec![c.clone()]);
+        let m = Shape { mod_curve: true, ..c.clone() };
+        assert_eq!(turned_shapes(std::slice::from_ref(&m), 2.0, 4.0, span), vec![m.shifted(-2.0, 0.0), m.shifted(2.0, 0.0)]);
     }
 
     #[test]

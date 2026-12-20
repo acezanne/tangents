@@ -1,63 +1,84 @@
-//! Note handles: the simplified top layer for editing a curve by its notes.
+//! Note handles: the simplified top layer for editing a shape by its notes.
 //!
-//! A highlighted curve shows one handle per note it renders, on the curve where the renderer
+//! A highlighted shape shows one handle per note it renders, on the path where the renderer
 //! reads that note's pitch (its first cell's grid line, see `model::render`): the point that
-//! decides the note. Dragging a handle moves its note, and the curve with it:
+//! decides the note. From it a thin line runs to where the note ends, with a small grip there.
+//!
+//! Dragging a **handle** moves its note, and the shape with it:
 //!
 //! - **Pitch** in whole pitch lines (the note lands on the line nearest the pointer), **time**
 //!   in whole grid steps (on the step nearest the pointer).
-//! - The note itself (its cells, from its first to its last) moves rigidly: anchors are put
-//!   (exactly, the curve unchanged: a de Casteljau split) where its first and last cells are
-//!   read, and everything between them moves by exactly the lines and steps asked for, so the
-//!   note lands where the handle is dropped (no iterating needed: the renderer reads the moved
-//!   anchors themselves).
-//! - Around it the curve is **pulled** along: anchors within [`PULL_BEATS`] (at least two grid
-//!   steps) move by a raised-cosine falloff of their distance in time (1 at the note, 0 at the
-//!   reach), so neighbouring notes may follow part way (rounded to their lines). Time is pulled
-//!   by a piecewise-linear warp that is 1:1 at the reach and translates the note, so time never
-//!   folds back (the move is held short of that).
-//! - **Alt** moves only this note: the falloff runs from the neighbours' own reading points
-//!   (anchors put there too), so every other note keeps its pitch and its start.
-//! - The curve's two **end points** never move with the pull; only when they are part of the
-//!   note dragged (a note read at the curve's start).
+//! - On a curve the note itself (its cells, from its first to its last) moves as it is, so it
+//!   lands where the handle is dropped, and the curve round it is **pulled** along: within
+//!   [`PULL_BEATS`] (at least two grid steps) by a bell of its distance in time (1 at the note,
+//!   0 at the reach), so neighbouring notes may follow part way (rounded to their lines). In
+//!   time, what lies either side is stretched or squeezed by a map that never folds back. The
+//!   curve stays smooth through all of it (see [`pull`]).
+//! - **Alt** moves only this note: the bell runs from the neighbours' own reading points, so
+//!   every other note keeps its pitch and its start.
+//! - The shape's two **end points** never move with the pull; only when they are part of the
+//!   note dragged (a note read at the shape's start).
+//! - On steps (a flat line, or level runs joined by uprights) the handle moves the run itself
+//!   (see [`steps`]).
 //!
-//! A double-click on the curve between two handles begins a note there ([`insert_time`]): on
+//! Dragging the **end grip** changes the note's length, on the grid (`free`: off it):
+//!
+//! - In a connected shape the notes after it are squeezed or pulled along in proportion, the
+//!   shape's start and end staying: the place where the next note begins moves, the note's
+//!   turn into it kept as it is.
+//! - **Alone** (alt), for a shape's last note on a curve, or off the grid, the note is given a
+//!   length of its own (`shapes::NoteMark::len`): it sounds that long whatever the path holds
+//!   it for, and nothing else changes. Back at the length the path gives it, that goes again.
+//!
+//! A double-click on the path between two handles begins a note there ([`insert_time`]): on
 //! the nearest free grid step inside the note before, or, where that note is a single step,
-//! half way to the next one (off the grid). Such a start, and a note's manual timing offset,
-//! are kept on the anchor where the note starts (`shapes::NoteMark`).
+//! half way to the next one (off the grid). Such a start, a note's manual timing offset and a
+//! length of its own are kept on the anchor where the note starts (`shapes::NoteMark`).
+
+pub mod pull;
+pub mod steps;
 
 use crate::model::grid::Steps;
 use crate::model::render::{Open, ScaleMap, ShapeNote, degree_on, shape_notes};
-use crate::model::shapes::{CURVE_STEPS, NoteMark, Pt, Shape};
+use crate::model::shapes::{Anchor, CURVE_STEPS, NoteMark, Pt, Shape};
 
 /// How far (beats) the pull reaches either side of the note dragged.
 pub const PULL_BEATS: f64 = 1.0;
 /// Times this close (beats) are the same.
-const EPS: f64 = 1e-6;
+pub(crate) const EPS: f64 = 1e-6;
+const Q: f64 = soundcraft_time::TICKS_PER_QUARTER as f64;
 
 /// The notes shape `s` renders (as it plays: in `scale`, on `steps`, `total` ticks long), in
-/// time order, with where each is read.
+/// the order they lie along it, with where each is read.
 pub fn grips(s: &Shape, scale: &ScaleMap, steps: Steps, total: i64) -> Vec<ShapeNote> {
     shape_notes(s, 0, scale, steps, total, &Open)
 }
 
-/// Where note `n`'s handle sits: on the curve, where its pitch is read.
+/// Where note `n` is read on the shape: on its path.
 pub fn spot(s: &Shape, n: &ShapeNote) -> Pt {
     Pt::new(n.from, degree_on(s, n.from).unwrap_or(n.line as f64))
 }
 
-/// Whether shape `s` takes note handles: a hand-edited curve that plays notes (not a wave, a
-/// distorted shape, a block chord, a modulation curve, steps, or a straight two-point line,
-/// whose two anchors are handles enough).
-pub fn takes(s: &Shape) -> bool {
-    let curved = s.anchors.len() > 2 || s.anchors.iter().any(|a| a.has_handles());
-    !s.is_made() && !s.mod_curve && s.stairs.is_none() && curved && crate::model::physics::notes_tangent(s).is_none()
+/// A note's handle as it shows: its ring's place, the time its length line runs to at that
+/// height, and when it sounds (ticks, from and to).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Handle {
+    pub at: Pt,
+    pub end: f64,
+    pub on: (i64, i64),
 }
 
-/// Rises smoothly from 0 at `x` = 0 to 1 at `x` = 1.
-fn rise(x: f64) -> f64 {
-    let x = x.clamp(0.0, 1.0);
-    0.5 - 0.5 * (std::f64::consts::PI * x).cos()
+/// Note `n`'s handle (where its part of the shape shows, see `ShapeNote::turn`).
+pub fn handle(s: &Shape, n: &ShapeNote) -> Handle {
+    let p = spot(s, n);
+    Handle { at: Pt::new(p.t - n.turn, p.d), end: n.key.end() as f64 / Q, on: (n.key.start, n.key.end()) }
+}
+
+/// Whether shape `s` takes note handles: one whose own path plays its notes and is edited by
+/// hand. Not a wave, a distorted shape or a block chord (their points are made: they show their
+/// own handles), a modulation curve (it plays no notes), or a shape a physics ball plays.
+pub fn takes(s: &Shape) -> bool {
+    !s.is_made() && !s.mod_curve && !s.anchors.is_empty() && crate::model::physics::notes_tangent(s).is_none()
 }
 
 /// Segment and parameter where the path is at time `t`, reached latest along it.
@@ -104,85 +125,56 @@ pub fn with_anchor_at(s: &Shape, t: f64) -> (Shape, Option<usize>) {
 }
 
 /// Shape `s` with note `i` of `notes` (its [`grips`]) moved by `lines` pitch lines and `moves`
-/// grid steps of `step` beats, pulling the curve round it along (`alone`: only this note).
+/// grid steps of `step` beats, pulling the shape round it along (`alone`: only this note).
 pub fn pulled(s: &Shape, notes: &[ShapeNote], i: usize, lines: i64, moves: i64, alone: bool, step: f64) -> Shape {
+    let Some(g) = notes.get(i) else { return s.clone() };
+    match steps::runs(s) {
+        Some(runs) => match steps::index(&runs, g.from) {
+            Some(k) => steps::pulled(s, &runs, k, lines, moves, alone, step),
+            None => s.clone(),
+        },
+        None => pull::pulled(s, notes, i, lines, moves, alone, step),
+    }
+}
+
+/// How a note's length is set (see the module notes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Sizing {
+    /// Only this note: nothing else of the shape changes.
+    pub alone: bool,
+    /// Off the grid: as long as asked.
+    pub free: bool,
+}
+
+/// Shape `s` with note `i` of `notes` (its [`grips`]) ending at `end` (beats, where it shows),
+/// on a grid of `step` beats (see the module notes and [`Sizing`]); `render` gives a shape's
+/// notes (its [`grips`]).
+pub fn resized(s: &Shape, notes: &[ShapeNote], i: usize, end: f64, how: Sizing, step: f64, render: &dyn Fn(&Shape) -> Vec<ShapeNote>) -> Shape {
     let Some(g) = notes.get(i).copied() else { return s.clone() };
-    let prev = i.checked_sub(1).and_then(|j| notes.get(j)).copied();
-    let next = notes.get(i + 1).copied();
-    let mut s = s.clone();
-    let reach = PULL_BEATS.max(2.0 * step);
-    // Anchors where the note is read and where the pull ends (alone: at the neighbours' own
-    // reading points), so the move is exact there and stays local.
-    let mut keys = vec![g.from, g.last];
-    if alone {
-        keys.push(prev.map_or(g.from - step, |n| n.last));
-        keys.push(next.map_or(g.last + step, |n| n.from));
-    } else if lines != 0 {
-        keys.extend([g.from - reach, g.last + reach]);
-    }
-    for t in keys {
-        s = with_anchor_at(&s, t).0;
-    }
-    let inside = |t: f64| t >= g.from - EPS && t <= g.last + EPS;
-    // Pitch: 1 on the note, falling off round it.
-    let left = if alone { prev.map_or(g.from - step, |n| n.last) } else { g.from - reach };
-    let right = if alone { next.map_or(g.last + step, |n| n.from) } else { g.last + reach };
-    let weight = |t: f64| {
-        if inside(t) {
-            1.0
-        } else if t < g.from {
-            rise((t - left) / (g.from - left).max(EPS))
-        } else {
-            rise((right - t) / (right - g.last).max(EPS))
-        }
+    // In the shape's own time: its start (the grid line its first cell begins on), the end
+    // asked for, and the end the path gives it.
+    let start = g.key.start as f64 / Q + g.turn;
+    let least = if how.free { step / 8.0 } else { step };
+    let want = if how.free { end + g.turn } else { ((end + g.turn) / step).round() * step }.max(start + least);
+    let natural = start + g.natural as f64 / Q;
+    // The path first, unless only this note is to change: the next note begins on the grid
+    // line nearest the end asked for (the last run of steps ends where it is asked).
+    let to = ((want / step).round() * step).max(start + step);
+    let moved = match (how.alone, steps::runs(s)) {
+        (true, _) => s.clone(),
+        (false, Some(runs)) => match steps::index(&runs, g.from) {
+            Some(k) if k + 1 == runs.len() => steps::resized(s, &runs, k, want, how.free, step),
+            Some(k) => steps::resized(s, &runs, k, to, false, step),
+            None => s.clone(),
+        },
+        (false, None) => match notes.get(i + 1).filter(|n| (n.key.start as f64 / Q + n.turn - natural).abs() < EPS) {
+            Some(_) => pull::boundary_moved(s, &g, natural, to, step),
+            None => s.clone(),
+        },
     };
-    let last = s.anchors.len().saturating_sub(1);
-    let pinned = |k: usize, t: f64| (k == 0 || k == last) && !inside(t);
-    let n = lines as f64;
-    for (k, a) in s.anchors.iter_mut().enumerate() {
-        if !pinned(k, a.at.t) {
-            a.at.d += n * weight(a.at.t);
-        }
-    }
-    if moves == 0 {
-        return s;
-    }
-    // Time: a warp fixed at the knots, the note translated, the ends held.
-    let (t0, t1) = (s.anchors.first().map_or(0.0, |a| a.at.t), s.anchors.last().map_or(0.0, |a| a.at.t));
-    let pad = (moves.unsigned_abs() as f64 * step * 2.0).max(reach);
-    let (lk, rk) = if alone {
-        (prev.map_or(t0, |n| n.from), next.map_or(t1, |n| n.last))
-    } else {
-        (g.from - pad, g.last + pad)
-    };
-    let any_left = s.anchors.iter().any(|a| a.at.t < g.from - EPS);
-    let any_right = s.anchors.iter().any(|a| a.at.t > g.last + EPS);
-    let lk = lk.max(t0.min(g.from));
-    let rk = rk.min(t1.max(g.last));
-    let lo = if any_left { ((lk - g.from) / step).floor() as i64 + 1 } else { i64::MIN };
-    let hi = if any_right { ((rk - g.last) / step).ceil() as i64 - 1 } else { i64::MAX };
-    let moves = moves.clamp(lo.min(0), hi.max(0));
-    let dt = moves as f64 * step;
-    let slope_l = if g.from - lk > EPS { (g.from + dt - lk) / (g.from - lk) } else { 1.0 };
-    let slope_r = if rk - g.last > EPS { (rk - g.last - dt) / (rk - g.last) } else { 1.0 };
-    let warp = |t: f64| -> (f64, f64) {
-        if inside(t) {
-            (t + dt, 1.0)
-        } else if t < g.from {
-            if t <= lk { (t, 1.0) } else { (lk + (t - lk) * slope_l, slope_l) }
-        } else if t >= rk {
-            (t, 1.0)
-        } else {
-            (rk - (rk - t) * slope_r, slope_r)
-        }
-    };
-    for a in &mut s.anchors {
-        let (t, k) = warp(a.at.t);
-        a.at.t = t;
-        a.h_in = a.h_in.map(|h| Pt::new(h.t * k, h.d));
-        a.h_out = a.h_out.map(|h| Pt::new(h.t * k, h.d));
-    }
-    s
+    // Then a length of its own, where the path does not give it the one asked for.
+    let given = render(&moved).iter().find(|n| (n.from - g.from).abs() < EPS).map_or(g.natural, |n| n.natural) as f64 / Q;
+    with_len(&moved, g.from, ((want - start - given).abs() > EPS).then_some(want - start))
 }
 
 /// Where a double-click at time `t` on the curve between two of its handles begins a note
@@ -212,10 +204,25 @@ pub fn with_nudge(s: &Shape, t: f64, ms: Option<f32>) -> Shape {
 
 /// The manual offset of the note read at time `t`, if it has its own.
 pub fn nudge_at(s: &Shape, t: f64) -> Option<f32> {
-    s.anchors.iter().rev().find(|a| (a.at.t - t).abs() < EPS).and_then(|a| a.note).and_then(|m| m.nudge_ms)
+    mark_at(s, t).and_then(|m| m.nudge_ms)
 }
 
-fn marked(s: &Shape, t: f64, f: impl FnOnce(&mut NoteMark)) -> Shape {
+/// The same shape with the note read at time `t` given length `len` (beats) of its own (none:
+/// as long as the path holds it).
+pub fn with_len(s: &Shape, t: f64, len: Option<f64>) -> Shape {
+    marked(s, t, |m| m.len = len)
+}
+
+/// The length (beats) of its own the note read at time `t` has, if any.
+pub fn len_at(s: &Shape, t: f64) -> Option<f64> {
+    mark_at(s, t).and_then(|m| m.len)
+}
+
+fn mark_at(s: &Shape, t: f64) -> Option<NoteMark> {
+    s.anchors.iter().rev().find(|a| (a.at.t - t).abs() < EPS).and_then(|a| a.note)
+}
+
+pub(crate) fn marked(s: &Shape, t: f64, f: impl FnOnce(&mut NoteMark)) -> Shape {
     let (mut s, at) = with_anchor_at(s, t);
     if let Some(a) = at.and_then(|i| s.anchors.get_mut(i)) {
         let mut m = a.note.unwrap_or_default();
@@ -223,6 +230,27 @@ fn marked(s: &Shape, t: f64, f: impl FnOnce(&mut NoteMark)) -> Shape {
         a.note = (!m.is_empty()).then_some(m);
     }
     s
+}
+
+/// The same shape with nothing of their own on its notes.
+pub(crate) fn stripped(s: &Shape) -> Shape {
+    Shape { anchors: s.anchors.iter().map(|a| Anchor { note: None, ..*a }).collect(), ..s.clone() }
+}
+
+/// The anchors `made` (from `base`, by smoothing or the like) with what `base`'s notes were
+/// given of their own: each mark at its time again, on an anchor put there (the curve
+/// unchanged); dropped where the new path does not reach that time.
+pub fn carry_marks(base: &[Anchor], made: Vec<Anchor>) -> Vec<Anchor> {
+    if !base.iter().any(|a| a.note.is_some()) {
+        return made;
+    }
+    let mut s = stripped(&Shape::new(0, made));
+    for a in base {
+        if let Some(m) = a.note {
+            s = marked(&s, a.at.t, |x| *x = m);
+        }
+    }
+    s.anchors
 }
 
 #[cfg(test)]

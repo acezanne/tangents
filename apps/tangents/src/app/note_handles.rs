@@ -1,27 +1,54 @@
-//! Note handles on the canvas (see `model::note_grips`): a highlighted curve (the one selected
-//! shape, with the select tool) shows a ring on the curve for each note it renders instead of
-//! its anchors; ctrl held shows the anchors again (and they are edited as ever).
+//! Note handles on the canvas (see `model::note_grips`): the highlighted shapes (the selected
+//! ones) show a ring on the path for each note they render, an inner dot in it, a thin line
+//! from it to where the note ends and a small grip there, instead of a lone shape's anchors;
+//! ctrl held shows the anchors again (and they are edited as ever).
 //!
 //! - Dragging a ring moves its note: up and down by pitch lines, along by grid steps, pulling
 //!   the curve round it along (alt: only this note), one undo step, the note heard as it moves.
-//! - A double-click on the curve between two rings begins a note there (see
+//! - Dragging the grip at the end of its line sets its length, on the grid (shift: off it, as
+//!   shift frees the canvas' other handles): the notes after it are squeezed or pulled along,
+//!   the shape's ends staying (alt: this note alone, in place). One undo step.
+//! - While the arrangement plays, the dot of the note sounding grows and lights up.
+//! - A double-click on the path between two rings begins a note there (see
 //!   `note_grips::insert_time`), one undo step.
 //! - Alt + scroll over a ring gives its note a manual timing offset of its own (alt + shift +
 //!   scroll moves it by grid steps, alt + double-click clears it), as alt + scroll gives a whole
 //!   shape one (see `timing`).
+//!
+//! # Which shapes show them
+//!
+//! Every selected shape whose own path plays its notes and is edited by hand: curves, brush
+//! strokes, lines, dots, steps. Not waves, distorted shapes and block chords (their points are
+//! made: a lone one shows its own handles), modulation curves and shapes that only feed a code
+//! pattern (they play no notes: a lone one shows its anchors), shapes a physics ball plays, and
+//! shapes that render no note at all (off the arrangement or off the range: a lone one shows
+//! its anchors). A lone shape with only some of its points picked by a marquee shows its
+//! anchors (the points are what is selected). They show with every tool but the knife, so a
+//! shape just drawn can be put right without leaving the drawing tool; over [`MOST`] shapes
+//! selected, none (the box is for those).
 
 use super::Tangents;
-use super::canvas_edit::EditDrag;
+use super::canvas_edit::{EditDrag, Grip};
+use crate::model::canvas::Pick;
 use crate::model::grid::Steps;
-use crate::model::note_grips::{self, grips, pulled, spot};
+use crate::model::note_grips::{self, Handle, Sizing, grips, pulled, spot};
 use crate::model::render::{ShapeNote, line_of};
-use crate::model::shapes::{Pt, Shape};
+use crate::model::shapes::Shape;
+use crate::model::transform::Mods;
 use crate::state::CanvasTool;
 use iced::Point;
+use std::hash::{Hash, Hasher};
+
+/// The most selected shapes that show their note handles.
+pub const MOST: usize = 16;
+
+/// The handles shown: each one's shape, its note's place among that shape's notes, and how it
+/// shows.
+pub type Shown = Vec<(usize, usize, Handle)>;
 
 impl Tangents {
     /// The grid instrument `inst`'s shapes render on.
-    fn inst_steps(&self, inst: usize) -> Steps {
+    pub(super) fn inst_steps(&self, inst: usize) -> Steps {
         match self.studio.instruments().get(inst) {
             Some(x) => self.steps_of(self.grid_of(x.track)),
             None => self.steps(),
@@ -29,7 +56,7 @@ impl Tangents {
     }
 
     /// The notes shape `s` (as it shows) renders, as its instrument has them.
-    fn notes_of(&self, s: &Shape) -> Vec<ShapeNote> {
+    pub(super) fn notes_of(&self, s: &Shape) -> Vec<ShapeNote> {
         grips(s, &self.inst_scale(s.inst), self.inst_steps(s.inst), self.studio.total_ticks())
     }
 
@@ -46,27 +73,77 @@ impl Tangents {
         Some((shown, notes))
     }
 
-    /// The highlighted curve's note handles (canvas space), while they show: the select tool,
-    /// one shape selected (none of its points subselected), ctrl not held.
-    pub(super) fn shown_note_grips(&self, ctrl: bool) -> Option<Vec<Pt>> {
-        if ctrl || self.view.canvas_tool != CanvasTool::Select {
-            return None;
-        }
-        let [i] = self.view.shape_sel.as_slice() else { return None };
-        if self.points().iter().any(|p| p.0 == *i) {
-            return None;
-        }
-        let (s, notes) = self.note_grips_of(*i)?;
-        Some(notes.iter().map(|n| spot(&s, n)).collect())
+    /// Whether shape `i` has only some of its points picked (see `points`).
+    fn partly_picked(&self, i: usize) -> bool {
+        let n = self.points().iter().filter(|p| p.0 == i).count();
+        n > 0 && self.canvas.shapes.get(i).is_some_and(|s| n < s.anchors.len())
     }
 
-    /// The note handle under `at` (ctrl not held): its shape and its note's reading time.
+    /// The highlighted shapes' note handles, while they show (see the module notes): none with
+    /// ctrl held, the knife, a shape with only some of its points picked, or no note to show.
+    pub(super) fn note_handles(&self, ctrl: bool) -> Option<Shown> {
+        let sel = &self.view.shape_sel;
+        if ctrl || self.view.canvas_tool == CanvasTool::Knife || sel.is_empty() || sel.len() > MOST || sel.iter().any(|i| self.partly_picked(*i)) {
+            return None;
+        }
+        // Worked out once for the shapes as they show (the view asks at every frame).
+        let key = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (sel, self.studio.total_ticks(), self.head_ticks() * i64::from(!self.shown_auto().is_empty())).hash(&mut h);
+            for s in sel.iter().filter_map(|i| self.canvas.shapes.get(*i)) {
+                crate::ui::canvas::hash_shapes(std::slice::from_ref(s), &mut h);
+                (s.id, s.wrap, s.stairs.is_some(), s.is_made(), s.tangents.len(), self.inst_scale(s.inst), self.inst_steps(s.inst).beats().to_bits()).hash(&mut h);
+                let x = self.xf_now(s);
+                format!("{x:?}").hash(&mut h);
+                self.studio.instruments().get(s.inst).map(|x| super::pattern::follows_shapes(&self.projects.meta.tracks, x.track)).hash(&mut h);
+            }
+            h.finish()
+        };
+        if let Some((k, shown)) = &*self.canvas.grips.borrow()
+            && *k == key
+        {
+            return shown.clone();
+        }
+        let mut out = Shown::new();
+        for &i in sel {
+            if let Some((s, notes)) = self.note_grips_of(i) {
+                out.extend(notes.iter().enumerate().map(|(k, n)| (i, k, note_grips::handle(&s, n))));
+            }
+        }
+        let shown = (!out.is_empty()).then_some(out);
+        *self.canvas.grips.borrow_mut() = Some((key, shown.clone()));
+        shown
+    }
+
+    /// [`Tangents::note_handles`] as the canvas draws and picks them.
+    pub(super) fn shown_note_grips(&self, ctrl: bool) -> Option<Vec<Handle>> {
+        self.note_handles(ctrl).map(|v| v.into_iter().map(|x| x.2).collect())
+    }
+
+    /// What of the note handles is under `at` (ctrl not held): a ring or an end grip, as the
+    /// drag that takes it.
+    pub(super) fn note_pick(&self, at: Point, ctrl: bool) -> Option<Grip> {
+        let shown = self.note_handles(ctrl)?;
+        let handles: Vec<Handle> = shown.iter().map(|x| x.2).collect();
+        self.note_grip_of(crate::model::canvas::note_under(self.canvas_view(), &handles, (at.x, at.y))?, ctrl)
+    }
+
+    /// The drag that takes pick `p` of the note handles.
+    pub(super) fn note_grip_of(&self, p: Pick, ctrl: bool) -> Option<Grip> {
+        let shown = self.note_handles(ctrl)?;
+        match p {
+            Pick::Note(k) => shown.get(k).map(|x| Grip::Note { shape: x.0, index: x.1 }),
+            Pick::NoteEnd(k) => shown.get(k).map(|x| Grip::NoteEnd { shape: x.0, index: x.1 }),
+            _ => None,
+        }
+    }
+
+    /// The note handle (its ring) under `at` (ctrl not held): its shape and its note's reading
+    /// time.
     pub(super) fn note_grip_under(&self, at: Point, ctrl: bool) -> Option<(usize, f64)> {
-        let pts = self.shown_note_grips(ctrl)?;
-        let k = crate::model::canvas::note_under(self.canvas_view(), &pts, (at.x, at.y))?;
-        let i = *self.view.shape_sel.first()?;
-        let (_, notes) = self.note_grips_of(i)?;
-        notes.get(k).map(|n| (i, n.from))
+        let Some(Grip::Note { shape, index }) = self.note_pick(at, ctrl) else { return None };
+        let (_, notes) = self.note_grips_of(shape)?;
+        notes.get(index).map(|n| (shape, n.from))
     }
 
     /// Where the drag of note handle `index` has its note (on `d.orig`, the shape as it shows):
@@ -93,6 +170,26 @@ impl Tangents {
         vec![(*i, pulled(s, &notes, index, lines, moves, alone, self.inst_steps(s.inst).beats()))]
     }
 
+    /// Shape `s` (as it shows) with its note `index` ending at `end` (beats, where it shows).
+    pub(super) fn note_sized(&self, s: &Shape, index: usize, end: f64, how: Sizing) -> Shape {
+        let notes = self.notes_of(s);
+        note_grips::resized(s, &notes, index, end, how, self.inst_steps(s.inst).beats(), &|x| self.notes_of(x))
+    }
+
+    /// One step of the drag of a note handle's end grip: its note as long as the pointer has
+    /// it (alt: this note alone; shift: off the grid), and what to hear of it (its length in
+    /// ticks, its pitch).
+    pub(super) fn note_end_dragged(&self, d: &EditDrag, index: usize, at: Point, mods: Mods) -> (Vec<(usize, Shape)>, Option<(i64, i64, u8)>) {
+        let Some((i, s)) = d.orig.first() else { return (Vec::new(), None) };
+        let notes = self.notes_of(s);
+        let Some(g) = notes.get(index) else { return (d.orig.clone(), None) };
+        let v = self.canvas_view();
+        let end = note_grips::handle(s, g).end + v.to_pt(at.x, at.y).t - v.to_pt(d.from.x, d.from.y).t;
+        let out = self.note_sized(s, index, end, Sizing { alone: mods.alt, free: mods.shift });
+        let now = self.notes_of(&out).iter().find(|n| (n.from - g.from).abs() < 1e-6).map(|n| (n.key.length, 0, n.key.pitch));
+        (vec![(*i, out)], now)
+    }
+
     /// The note a drag holds sounds when it lands somewhere new.
     pub(super) fn hear_note(&mut self, inst: usize, pitch: u8) {
         if let Some(x) = self.studio.instruments().get(inst) {
@@ -112,6 +209,7 @@ impl Tangents {
         let mut all = self.canvas.shapes.clone();
         all[i] = crate::model::shape_xf::back(&note_grips::with_note_start(&shown, at), &all[i], self.per_semitone());
         self.view.anchor_sel = None;
+        self.view.point_sel.clear();
         self.edit_shapes("add-note", all);
         true
     }
@@ -140,6 +238,75 @@ impl Tangents {
         let now = self.notes_of(&moved);
         now.iter().map(|n| n.from).min_by(|a, b| (a - (t + notches as f64 * step)).abs().total_cmp(&(b - (t + notches as f64 * step)).abs())).unwrap_or(t)
     }
+}
+
+/// Screenshots (see `look_step`): `handles:curve` (a curve on the canvas, selected: its note
+/// handles), `handles:steps` (steps), `handles:alt` (the curve after an alt-drag of one note),
+/// `handles:wrap` (a shape that goes round the arrangement's end), `handles:tool:<n>` (canvas
+/// tool `n` of the rail), `handles:play:<ticks>` (the playhead there, playing),
+/// `handles:menu:<k>` (note `k`'s length menu, a dotted quarter chosen).
+pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
+    use crate::model::shapes::{Anchor, Pt, smooth};
+    let what = name.strip_prefix("handles:")?;
+    let curve = || Shape::new(0, smooth(&[Pt::new(0.25, 1.0), Pt::new(1.5, 6.0), Pt::new(3.0, 2.0), Pt::new(4.75, 8.0), Pt::new(6.5, 3.0), Pt::new(7.75, 5.0)]));
+    let put = |app: &mut Tangents, shapes: Vec<Shape>| {
+        app.set_editor(crate::state::Editor::Canvas);
+        app.set_canvas_tool(CanvasTool::Select);
+        if app.studio.bars() != 2 {
+            let r = app.studio.action("bars", |s, k| s.set_bars(k, 2));
+            app.report(r);
+            app.sync();
+        }
+        app.edit_shapes("look", shapes);
+        app.view.shape_sel = vec![0];
+        app.view.point_sel.clear();
+    };
+    match what {
+        "curve" => put(app, vec![curve()]),
+        "steps" => {
+            let runs = [(0.0, 1.0, 2.0), (1.0, 1.5, 4.0), (1.5, 3.0, 5.0), (3.0, 4.0, 1.0), (4.0, 5.5, 6.0), (5.5, 6.0, 4.0), (6.0, 8.0, 3.0)];
+            let anchors = runs.iter().flat_map(|&(a, b, d)| [Anchor::corner(Pt::new(a, d)), Anchor::corner(Pt::new(b, d))]).collect();
+            put(app, vec![Shape { stairs: Some(Box::default()), ..Shape::new(0, anchors) }]);
+        }
+        "alt" => {
+            put(app, vec![curve()]);
+            let Some((s, notes)) = app.note_grips_of(0) else { return Some(false) };
+            let i = notes.len() / 2;
+            let out = pulled(&s, &notes, i, 4, 0, true, app.inst_steps(s.inst).beats());
+            app.edit_shapes("look", vec![out]);
+            app.view.shape_sel = vec![0];
+        }
+        "wrap" => {
+            put(app, Vec::new());
+            let len = app.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+            let s = Shape::new(0, smooth(&[Pt::new(len - 3.0, 2.0), Pt::new(len - 1.5, 7.0), Pt::new(len + 0.5, 3.0), Pt::new(len + 2.5, 6.0)]));
+            put(app, vec![Shape { wrap: true, ..s }]);
+            let _ = app.update(super::Message::ZoomFit);
+            app.finish_glide();
+        }
+        _ => {
+            if let Some(t) = what.strip_prefix("play:").and_then(|t| t.parse::<i64>().ok()) {
+                app.shot_play = Some(t);
+            } else if let Some(k) = what.strip_prefix("menu:").and_then(|k| k.parse::<usize>().ok()) {
+                let Some(h) = app.shown_note_grips(false).and_then(|g| g.get(k).copied()) else { return Some(false) };
+                let (x, y) = app.canvas_view().to_screen(h.at);
+                let (ox, oy) = app.canvas_origin();
+                if !app.open_note_len(Point::new(x, y), Point::new(ox + x + 14.0, oy + y + 22.0)) {
+                    return Some(false);
+                }
+                app.note_len_set(4);
+                app.note_len_end();
+            } else if let Some(n) = what.strip_prefix("tool:").and_then(|n| n.parse::<usize>().ok()) {
+                let Some(t) = crate::state::CANVAS_TOOLS.get(n) else { return Some(false) };
+                let sel = app.view.shape_sel.clone();
+                app.set_canvas_tool(t.0);
+                app.view.shape_sel = sel;
+            } else {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
 }
 
 #[cfg(test)]

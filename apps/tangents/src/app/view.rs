@@ -481,7 +481,7 @@ impl Tangents {
             },
             draft: self.draft(),
             curve_open: self.canvas.curve.is_some(),
-            view: self.view.canvas(scale.len()),
+            view: self.view.canvas(scale.len(), self.studio.total_ticks()),
             time: self.time_of(self.studio.synth),
             bars: self.studio.bars(),
             scale,

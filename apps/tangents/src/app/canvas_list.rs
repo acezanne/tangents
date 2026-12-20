@@ -199,17 +199,6 @@ impl Tangents {
 
     /// The list, for the canvas's lower left corner (None: no instruments). Each row's grid
     /// (dot, mute, solo, eye, lock) shows always, in fixed columns (see the module notes).
-    /// About where the list is in a canvas `size` big (its rows with their toggles), so a
-    /// selection's panel can keep off it (see `tips`).
-    pub(super) fn canvas_list_reach(&self, size: iced::Size) -> Option<iced::Rectangle> {
-        let insts = self.studio.instruments();
-        let rows = insts.len().min(MOST) + usize::from(insts.len() > MOST) + usize::from(self.curve_count() > 0) + self.group_rows_shown();
-        let longest = (0..insts.len().min(MOST)).map(|i| self.channel_name(Channel::Inst(i)).chars().count()).max()?.max(6);
-        let (row_h, w) = (22.0, 40.0 + longest as f32 * 7.5 + 4.0 * (TOGGLE + 2.0));
-        let h = rows as f32 * row_h + 6.0;
-        Some(iced::Rectangle::new(iced::Point::new(0.0, size.height - h), iced::Size::new(GUTTER + 4.0 + w, h)))
-    }
-
     pub(super) fn canvas_list(&self) -> Option<Element<'_, Message>> {
         let insts = self.studio.instruments();
         if insts.is_empty() {
@@ -309,16 +298,6 @@ impl Tangents {
             ..container::Style::default()
         });
         Some(mouse_area(r).on_enter(Message::CanvasListHover(Some(CURVES))).on_exit(Message::CanvasListLeave(CURVES)).into())
-    }
-
-    /// How many rows the groups take in the list.
-    fn group_rows_shown(&self) -> usize {
-        let n = crate::model::group::ids(&self.canvas.shapes).len();
-        match n {
-            0 => 0,
-            n if n <= GROUPS_SHOWN => n,
-            n => 1 + if self.view.groups_open { n.min(MOST) } else { 0 },
-        }
     }
 
     /// The groups' rows (see `groups`): each "group n", dots of its instruments' colours (a

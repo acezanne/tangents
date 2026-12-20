@@ -10,6 +10,7 @@
 //! presses, so both always agree.
 
 use crate::model::notes::RULER_H;
+use crate::model::note_grips::Handle;
 use crate::model::shapes::{self, Pt, Shape, Side};
 use crate::model::transform::{self, Affine, BoxHandle, Rect};
 use crate::model::viewport::{GUTTER, Viewport};
@@ -22,8 +23,13 @@ pub const PAD: f32 = 10.0;
 pub const HIT_TOL: f32 = 6.0;
 /// How near to an anchor, a handle or a box handle.
 pub const GRIP_TOL: f32 = 7.0;
-/// How near to a note handle (its ring, a little larger than an anchor's mark).
+/// How near to a note handle (its ring, a little larger than an anchor's mark), and to the
+/// grip at the end of its length line.
 pub const NOTE_TOL: f32 = 8.0;
+pub const NOTE_END_TOL: f32 = 6.0;
+/// The grip at the end of a note handle's length line is never nearer its ring than this (a
+/// short note at a far zoom still has an end to take hold of).
+pub const NOTE_END_MIN: f32 = 14.0;
 /// The rotate knob stays below this (clear of the ruler), else it goes under the box.
 pub const KNOB_TOP: f32 = RULER_H + 6.0;
 
@@ -35,6 +41,18 @@ pub struct CanvasView {
     pub row_h: f32,
     /// Degrees per octave of the current scale.
     pub degrees: i64,
+    /// The arrangement's length (beats; 0: not known): a shape that goes round its end
+    /// (`Shape::wrap`) shows again that much earlier.
+    pub wrap: f64,
+}
+
+/// The shape of `shapes` under `p` that `usable` allows, the topmost: a shape that goes round
+/// the arrangement's end is also taken by its part that shows at the start.
+pub fn hit(v: CanvasView, shapes: &[Shape], p: (f32, f32), usable: impl Fn(&Shape) -> bool) -> Option<usize> {
+    let to = move |q: Pt| v.to_screen(q);
+    let echo = (v.wrap * f64::from(v.vp.px_per_beat)) as f32;
+    let round = |s: &Shape| s.wrap && echo > 0.0 && shapes::hits(s, (p.0 + echo, p.1), HIT_TOL, to);
+    shapes.iter().enumerate().rev().find(|(_, s)| usable(s) && (shapes::hits(s, p, HIT_TOL, to) || round(s))).map(|(i, _)| i)
 }
 
 impl CanvasView {
@@ -77,8 +95,13 @@ impl CanvasView {
         Affine { a: f64::from(self.vp.px_per_beat), b: 0.0, c: 0.0, d: -f64::from(self.row_h), e: x0, f: y0 }
     }
 
-    /// The screen box around the paths of the selected shapes.
+    /// The screen box around the paths of the selected shapes. None with a shape among them
+    /// that goes round the arrangement's end (it shows in two parts: no one box holds it; it
+    /// is moved by its path and edited by its note handles).
     pub fn sel_rect(self, shapes: &[Shape], sel: &[usize]) -> Option<Rect> {
+        if self.wrap > 0.0 && sel.iter().filter_map(|i| shapes.get(*i)).any(|s| s.wrap) {
+            return None;
+        }
         let (t0, t1, d0, d1) = transform::bounds(sel.iter().filter_map(|i| shapes.get(*i)))?;
         let (x0, y1) = self.to_screen(Pt::new(t0, d0));
         let (x1, y0) = self.to_screen(Pt::new(t1, d1));
@@ -128,9 +151,10 @@ pub enum Pick {
     /// An anchor of the open physics tangent's curve, or one of its handles (see
     /// `model::bend`).
     Bend(usize, Option<Side>),
-    /// A note handle of the one selected curve (its note's place in time order; see
-    /// `model::note_grips`).
+    /// A note handle of the highlighted shapes (its place among those shown; see
+    /// `model::note_grips`), and the grip at the end of its length line.
     Note(usize),
+    NoteEnd(usize),
     #[default]
     Empty,
 }
@@ -140,7 +164,7 @@ impl Pick {
     /// are taken wherever they are drawn, over the ruler, the pitch gutter and the bar buttons
     /// too (a shape across the whole arrangement has its box's handles there).
     pub fn is_grip(self) -> bool {
-        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..) | Pick::Note(_))
+        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..) | Pick::Note(_) | Pick::NoteEnd(_))
     }
 }
 
@@ -155,16 +179,16 @@ pub fn pick_masked(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Optio
     pick_notes(v, shapes, sel, anchor, p, usable, None)
 }
 
-/// [`pick_masked`] with the lone selected curve's note handles shown (`notes`, their places in
-/// canvas space; see `model::note_grips`): they come first, and its anchors and their handles
-/// are not taken (they are not drawn).
-pub fn pick_notes(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32), usable: impl Fn(&Shape) -> bool, notes: Option<&[Pt]>) -> Pick {
+/// [`pick_masked`] with the highlighted shapes' note handles shown (`notes`; see
+/// `model::note_grips`): they come first, and a lone shape's anchors and their handles are not
+/// taken (they are not drawn).
+pub fn pick_notes(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32), usable: impl Fn(&Shape) -> bool, notes: Option<&[Handle]>) -> Pick {
     if let Some(k) = notes.and_then(|n| note_under(v, n, p)) {
-        return Pick::Note(k);
+        return k;
     }
     let anchors = notes.is_none();
     match pick_inner(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p, anchors) {
-        Pick::Shape(_) => shapes::hit_test_where(shapes, p, HIT_TOL, move |q: Pt| v.to_screen(q), usable).map_or(Pick::Empty, Pick::Shape),
+        Pick::Shape(_) | Pick::Empty => hit(v, shapes, p, usable).map_or(Pick::Empty, Pick::Shape),
         other => other,
     }
 }
@@ -183,18 +207,27 @@ pub fn pick_with(
     pick_inner(to, rect, top, shapes, sel, anchor, p, true)
 }
 
-/// The note handle (of `notes`, canvas space) under `p`, the nearest.
-pub fn note_under(v: CanvasView, notes: &[Pt], p: (f32, f32)) -> Option<usize> {
-    notes
-        .iter()
-        .enumerate()
-        .map(|(k, q)| {
-            let (x, y) = v.to_screen(*q);
-            (k, (x - p.0).hypot(y - p.1))
-        })
-        .filter(|(_, d)| *d <= NOTE_TOL)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(k, _)| k)
+/// Where the grip at the end of note handle `h`'s length line is on the screen.
+pub fn note_end(v: CanvasView, h: &Handle) -> (f32, f32) {
+    let (x, y) = v.to_screen(h.at);
+    (v.x_of(h.end).max(x + NOTE_END_MIN), y)
+}
+
+/// The note handle (of `notes`) under `p`: the nearest ring, else the nearest end grip.
+pub fn note_under(v: CanvasView, notes: &[Handle], p: (f32, f32)) -> Option<Pick> {
+    let nearest = |at: &dyn Fn(&Handle) -> (f32, f32), tol: f32| {
+        notes
+            .iter()
+            .enumerate()
+            .map(|(k, h)| {
+                let (x, y) = at(h);
+                (k, (x - p.0).hypot(y - p.1))
+            })
+            .filter(|(_, d)| *d <= tol)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    };
+    nearest(&|h| v.to_screen(h.at), NOTE_TOL).map(Pick::Note).or_else(|| nearest(&|h| note_end(v, h), NOTE_END_TOL).map(Pick::NoteEnd))
 }
 
 /// [`pick_with`]; `anchors`: the lone shape's anchors and handles may be taken.
@@ -303,7 +336,7 @@ mod tests {
     use crate::model::viewport::Viewport;
 
     fn view() -> CanvasView {
-        CanvasView { vp: Viewport { px_per_beat: 128.0, scroll_x: 10.0 }, scroll_y: 40.0, row_h: 12.0, degrees: 7 }
+        CanvasView { vp: Viewport { px_per_beat: 128.0, scroll_x: 10.0 }, scroll_y: 40.0, row_h: 12.0, degrees: 7, wrap: 0.0 }
     }
 
     #[test]

@@ -42,9 +42,13 @@ fn one_handle_for_each_note_the_curve_renders_each_on_the_curve() {
         let p = spot(&s, n);
         assert!((p.d - degree_on(&s, n.from).unwrap()).abs() < 1e-12 && (p.t - r.key.start as f64 / Q as f64).abs() < 1e-9, "on the curve at its start");
     }
-    // A straight two-point line keeps its two anchors; a modulation curve has no notes.
-    assert!(!takes(&Shape::new(0, vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(2.0, 2.0))])));
+    // A straight two-point line and a dot take them too; a modulation curve has no notes, a
+    // wave's points are made.
+    assert!(takes(&Shape::new(0, vec![Anchor::corner(Pt::new(0.0, 0.0)), Anchor::corner(Pt::new(2.0, 2.0))])));
+    assert!(takes(&Shape::new(0, vec![Anchor::corner(Pt::new(1.0, 0.0))])));
     assert!(!takes(&Shape { mod_curve: true, ..rise() }));
+    let wave = crate::model::wave::Wave::in_box(crate::model::wave::WaveKind::Sine, Pt::new(0.0, 0.0), Pt::new(4.0, 4.0), 1.0, 0);
+    assert!(!takes(&Shape::of_wave(0, wave)));
 }
 
 #[test]
@@ -140,4 +144,243 @@ fn a_notes_mark_is_kept_in_the_file_and_an_old_file_has_none() {
     let old: Shape = serde_json::from_str(old).unwrap();
     assert!(old.anchors.iter().all(|a| a.note.is_none()));
     assert!(!serde_json::to_string(&rise()).unwrap().contains("note"), "nothing new written without marks");
+}
+
+/// The sharpest turn along the path as the renderer reads it: the least cosine between one
+/// stretch of it and the next (1: straight on).
+fn sharpest(s: &Shape) -> f64 {
+    let pts: Vec<Pt> = s.flatten().into_iter().map(|p| Pt::new(p.t, p.d / crate::model::refit::ASPECT)).collect();
+    let dirs: Vec<Pt> = pts.windows(2).map(|w| w[1].sub(w[0])).filter(|d| d.len() > 1e-6).map(|d| d.scale(1.0 / d.len())).collect();
+    dirs.windows(2).map(|w| w[0].t * w[1].t + w[0].d * w[1].d).fold(1.0, f64::min)
+}
+
+fn notes_of(s: &Shape) -> Vec<crate::model::render::ShapeNote> {
+    grips(s, &scale(), beats(), TOTAL)
+}
+
+#[test]
+fn a_pulled_curve_stays_smooth_with_alt_too() {
+    // Sixteenths, as on the canvas: alt keeps the pull between the two grid lines either side.
+    let steps = Steps::per_cycle(CYCLE / (Q / 4));
+    let s = Shape::new(0, smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0), Pt::new(4.0, 0.5), Pt::new(6.0, 3.0), Pt::new(8.0, 1.0)]));
+    let before = sharpest(&s);
+    let g = grips(&s, &scale(), steps, TOTAL);
+    for (alone, lines) in [(true, 5), (true, -4), (false, 5), (false, -3)] {
+        for i in [g.len() / 3, g.len() / 2, 2 * g.len() / 3] {
+            let out = pulled(&s, &g, i, lines, 0, alone, 0.25);
+            // No kink: nowhere a turn sharper than 25 degrees between two stretches of the path
+            // (the curve as drawn has none either).
+            assert!(sharpest(&out) > 0.9 && before > 0.9, "alone {alone}, {lines} lines, note {i}: {} ({before} before)", sharpest(&out));
+            let after = grips(&out, &scale(), steps, TOTAL);
+            let near: Vec<_> = after.iter().filter(|n| (n.from - g[i].from).abs() < 0.6).map(|n| (n.from, n.line)).collect();
+            assert!(after.iter().any(|n| n.from <= g[i].from && n.last >= g[i].from - 1e-9 && n.line == g[i].line + lines), "alone {alone}, {lines} lines, note {i} at {} on {}: {near:?}", g[i].from, g[i].line);
+            if alone {
+                let others = |v: &[crate::model::render::ShapeNote]| v.iter().filter(|n| n.from != g[i].from).map(|n| (n.key.start, n.key.pitch)).collect::<Vec<_>>();
+                assert_eq!(others(&after), others(&g), "alt: the others stay");
+            }
+        }
+    }
+}
+
+#[test]
+fn pulling_again_and_again_does_not_pile_up_anchors() {
+    let mut s = rise();
+    let mut most = 0;
+    for k in 0..40 {
+        let g = notes_of(&s);
+        // (Whichever note holds that beat: neighbours on one line are one held note.)
+        let at = 4.0 + f64::from(k % 2);
+        let i = g.iter().rposition(|n| n.from <= at).unwrap();
+        s = pulled(&s, &g, i, if k % 4 < 2 { 2 } else { -2 }, 0, k % 3 == 0, 1.0);
+        most = most.max(s.anchors.len());
+    }
+    assert!(most <= 24, "{most} anchors");
+    assert!(sharpest(&s) > 0.85, "{}", sharpest(&s));
+    // Outside what a pull reaches the anchors are not touched at all.
+    let g = notes_of(&rise());
+    let far = pulled(&rise(), &g, 6, 2, 0, true, 1.0);
+    assert_eq!(far.anchors[0], rise().anchors[0]);
+    assert_eq!((far.anchors[1].at, far.anchors[1].h_in), (rise().anchors[1].at, rise().anchors[1].h_in), "before the middle anchor at beat 4 nothing of an alt pull at beat 6");
+}
+
+#[test]
+fn a_notes_marks_go_with_it_through_pulls_and_smoothing() {
+    let s = with_len(&with_nudge(&with_note_start(&rise(), 6.5), 2.0, Some(7.0)), 5.0, Some(0.5));
+    let g = notes_of(&s);
+    // A pull right through the marked notes (not alone: its bell reaches them).
+    let i = g.iter().position(|n| n.from == 4.0).unwrap();
+    let out = pulled(&s, &g, i, 1, 0, false, 1.0);
+    assert_eq!((nudge_at(&out, 2.0), len_at(&out, 5.0)), (Some(7.0), Some(0.5)), "{:?}", out.anchors);
+    assert!(out.anchors.iter().any(|a| (a.at.t - 6.5).abs() < 1e-9 && a.note.is_some_and(|m| m.start)), "the note begun by hand");
+    // Moved along, the note's own go with it.
+    let i = g.iter().position(|n| n.from == 2.0).unwrap();
+    let on = pulled(&s, &g, i, 0, 1, false, 1.0);
+    assert_eq!((nudge_at(&on, 3.0), nudge_at(&on, 2.0)), (Some(7.0), None));
+    // Smoothed and simplified, they stay at their times.
+    for (smooth, simplify) in [(Some(0.5), None), (Some(1.0), None), (None, Some(0.6)), (Some(0.3), Some(0.3))] {
+        let t = crate::model::tidy::tidy(&s, smooth, simplify);
+        assert_eq!((nudge_at(&t, 2.0), len_at(&t, 5.0)), (Some(7.0), Some(0.5)), "{smooth:?} {simplify:?}");
+        assert!(t.anchors.iter().any(|a| (a.at.t - 6.5).abs() < 1e-9 && a.note.is_some_and(|m| m.start)));
+        assert_eq!(crate::model::tidy::tidy(&t, Some(0.0), Some(0.0)).anchors, s.anchors, "and back at 0: the drawing, marks and all");
+    }
+}
+
+/// Steps of sixteenth-free whole beats: c for two beats, e for one, g for three, d for two.
+fn stairs() -> Shape {
+    let runs = [(0.0, 2.0, 0.0), (2.0, 3.0, 2.0), (3.0, 6.0, 4.0), (6.0, 8.0, 1.0)];
+    let anchors = runs.iter().flat_map(|&(a, b, d)| [Anchor::corner(Pt::new(a, d)), Anchor::corner(Pt::new(b, d))]).collect();
+    Shape { stairs: Some(Box::default()), ..Shape::new(0, anchors) }
+}
+
+fn spans(s: &Shape) -> Vec<(f64, f64, f64)> {
+    steps::runs(s).unwrap().iter().map(|r| (r.from, r.to, r.d)).collect()
+}
+
+#[test]
+fn steps_take_handles_a_handle_moves_its_step_and_time_squeezes_the_others() {
+    let s = stairs();
+    assert!(takes(&s));
+    let g = notes_of(&s);
+    assert_eq!(g.iter().map(|n| (n.from, n.line)).collect::<Vec<_>>(), vec![(0.0, 0), (2.0, 2), (3.0, 4), (6.0, 1)]);
+    // Pitch: the step itself, nothing else (alt or not).
+    for alone in [false, true] {
+        let up = pulled(&s, &g, 2, 3, 0, alone, 1.0);
+        assert_eq!(spans(&up), vec![(0.0, 2.0, 0.0), (2.0, 3.0, 2.0), (3.0, 6.0, 7.0), (6.0, 8.0, 1.0)]);
+        assert!(up.stairs.is_some() && up.anchors.iter().all(|a| !a.has_handles()), "still steps");
+    }
+    // Time: the step moves as long as it is; the others are squeezed and pulled, the ends stay.
+    let on = pulled(&s, &g, 2, 0, 1, false, 1.0);
+    assert_eq!(spans(&on), vec![(0.0, 3.0, 0.0), (3.0, 4.0, 2.0), (4.0, 7.0, 4.0), (7.0, 8.0, 1.0)]);
+    // As far as every other step keeps a grid step.
+    let far = pulled(&s, &g, 2, 0, 5, false, 1.0);
+    assert_eq!(spans(&far)[2..], [(4.0, 7.0, 4.0), (7.0, 8.0, 1.0)]);
+    let back = pulled(&s, &g, 2, 0, -5, false, 1.0);
+    assert_eq!(spans(&back), vec![(0.0, 1.0, 0.0), (1.0, 2.0, 2.0), (2.0, 5.0, 4.0), (5.0, 8.0, 1.0)]);
+    // Alt: only the steps beside it give and take.
+    let alone = pulled(&s, &g, 2, 0, -1, true, 1.0);
+    assert_eq!(spans(&alone), spans(&s), "no room: the step before it is a single grid step");
+    assert_eq!(spans(&pulled(&s, &g, 2, 0, 1, true, 1.0)), vec![(0.0, 2.0, 0.0), (2.0, 4.0, 2.0), (4.0, 7.0, 4.0), (7.0, 8.0, 1.0)]);
+    // The first step moved takes the shape's start with it.
+    assert_eq!(spans(&pulled(&s, &g, 0, 0, -1, false, 1.0))[0], (-1.0, 1.0, 0.0));
+    // A flat line is one step: its handle moves the line.
+    let flat = Shape::new(0, vec![Anchor::corner(Pt::new(1.0, 2.0)), Anchor::corner(Pt::new(3.0, 2.0))]);
+    let g = notes_of(&flat);
+    assert_eq!(g.len(), 1);
+    assert_eq!(spans(&pulled(&flat, &g, 0, -2, 1, false, 1.0)), vec![(2.0, 4.0, 0.0)]);
+}
+
+#[test]
+fn a_steps_length_squeezes_what_follows_alt_and_shift_keep_it_on_the_note() {
+    let s = stairs();
+    let g = notes_of(&s);
+    let size = |i: usize, end: f64, alone: bool, free: bool| resized(&s, &g, i, end, Sizing { alone, free }, 1.0, &notes_of);
+    // The second step a beat longer: the third and fourth squeezed up to the end, which stays.
+    let longer = size(1, 4.2, false, false);
+    assert_eq!(spans(&longer), vec![(0.0, 2.0, 0.0), (2.0, 4.0, 2.0), (4.0, 6.0, 4.0), (6.0, 8.0, 1.0)], "in proportion, on the grid");
+    assert!(longer.anchors.iter().all(|a| a.note.is_none()), "the path holds it: nothing kept on the note");
+    // The third a beat shorter: the fourth pulled along.
+    assert_eq!(spans(&size(2, 5.0, false, false)), vec![(0.0, 2.0, 0.0), (2.0, 3.0, 2.0), (3.0, 5.0, 4.0), (5.0, 8.0, 1.0)]);
+    // The last step's end is the shape's.
+    assert_eq!(spans(&size(3, 7.0, false, false))[3], (6.0, 7.0, 1.0));
+    // Alt: the path as it is, the length on the note; it plays that long.
+    let alone = size(2, 4.0, true, false);
+    assert_eq!(spans(&alone), spans(&s));
+    assert_eq!(len_at(&alone, 3.0), Some(1.0));
+    let notes: Vec<(i64, i64)> = notes_of(&alone).iter().map(|n| (n.key.start, n.key.length)).collect();
+    assert_eq!(notes, vec![(0, 2 * Q), (2 * Q, Q), (3 * Q, Q), (6 * Q, 2 * Q)], "a rest after it; the others as they were");
+    // Back at the length the path gives it: nothing kept.
+    assert!(resized(&alone, &notes_of(&alone), 2, 6.0, Sizing { alone: true, free: false }, 1.0, &notes_of).anchors.iter().all(|a| a.note.is_none()));
+    // Shift: off the grid. With alt in place; without, the next step begins on the nearest
+    // grid line and the note keeps the exact length.
+    let free = size(2, 4.3, true, true);
+    assert!((len_at(&free, 3.0).unwrap() - 1.3).abs() < 1e-9);
+    assert_eq!(notes_of(&free)[2].key.length, (1.3 * Q as f64).round() as i64);
+    let both = size(1, 3.7, false, true);
+    assert_eq!(spans(&both)[1], (2.0, 4.0, 2.0));
+    assert!((len_at(&both, 2.0).unwrap() - 1.7).abs() < 1e-9);
+    // Kept in the file.
+    let back: Shape = serde_json::from_str(&serde_json::to_string(&free).unwrap()).unwrap();
+    assert_eq!(back, free);
+    assert!((len_at(&back, 3.0).unwrap() - 1.3).abs() < 1e-9);
+}
+
+#[test]
+fn a_curves_note_length_moves_where_the_next_begins_the_ends_staying() {
+    // A note on line 0 for two beats, line 2 for two, line 4 for two, line 6 for two.
+    let s = Shape::new(0, smooth(&[Pt::new(0.0, 0.0), Pt::new(1.6, 0.0), Pt::new(2.0, 2.0), Pt::new(3.6, 2.0), Pt::new(4.0, 4.0), Pt::new(5.6, 4.0), Pt::new(6.0, 6.0), Pt::new(8.0, 6.0)]));
+    let g = notes_of(&s);
+    let lens = |s: &Shape| notes_of(s).iter().map(|n| (n.line, n.key.start / Q, n.key.length / Q)).collect::<Vec<_>>();
+    assert_eq!(lens(&s), vec![(0, 0, 2), (2, 2, 2), (4, 4, 2), (6, 6, 2)]);
+    let size = |i: usize, end: f64, alone: bool, free: bool| resized(&s, &g, i, end, Sizing { alone, free }, 1.0, &notes_of);
+    // The second note a beat longer: the third begins a beat later, the rest squeezed; the
+    // first and the curve's ends as they were.
+    let longer = size(1, 5.0, false, false);
+    let now = lens(&longer);
+    assert_eq!(now[..3], [(0, 0, 2), (2, 2, 3), (4, 5, now[2].2)], "{now:?}");
+    assert_eq!(now.last().map(|n| n.0), Some(6));
+    assert_eq!((longer.anchors.first().unwrap().at, longer.anchors.last().unwrap().at), (s.anchors[0].at, s.anchors[7].at));
+    assert_eq!(longer.anchors[..2], s.anchors[..2], "before the note: untouched");
+    assert!(sharpest(&longer) > 0.5 && longer.anchors.iter().all(|a| a.note.is_none()));
+    // Shorter: the next begins earlier.
+    assert_eq!(lens(&size(1, 3.0, false, false))[..3], [(0, 0, 2), (2, 2, 1), (4, 3, lens(&size(1, 3.0, false, false))[2].2)]);
+    // Alt: the curve as it is, the note alone longer (over the next) or shorter (a rest).
+    let alone = size(1, 3.0, true, false);
+    assert_eq!(alone.flatten(), s.flatten(), "the curve as it is");
+    assert_eq!(lens(&alone), vec![(0, 0, 2), (2, 2, 1), (4, 4, 2), (6, 6, 2)]);
+    assert_eq!(lens(&size(1, 5.0, true, false)), vec![(0, 0, 2), (2, 2, 3), (4, 4, 2), (6, 6, 2)]);
+    // The last note has nothing after it to squeeze: the length is its own.
+    let last = size(3, 7.0, false, false);
+    assert_eq!(lens(&last)[3], (6, 6, 1));
+    assert_eq!(len_at(&last, 6.0), Some(1.0));
+    // Off the grid with shift.
+    let free = size(1, 3.4, true, true);
+    assert_eq!(notes_of(&free)[1].key.length, (1.4 * Q as f64).round() as i64);
+}
+
+#[test]
+fn a_shape_that_goes_round_the_end_plays_as_a_pair_did_with_handles_where_it_plays() {
+    let s = Shape::new(0, smooth(&[Pt::new(5.0, 0.2), Pt::new(8.0, 3.2), Pt::new(11.0, 6.2)]));
+    let round = Shape { wrap: true, ..s.clone() };
+    let keys = |v: &[crate::model::render::ShapeNote]| {
+        let mut k: Vec<_> = v.iter().map(|n| (n.key.start, n.key.length, n.key.pitch)).collect();
+        k.sort_unstable();
+        k
+    };
+    // The older form: the shape and a copy one arrangement earlier, each playing its side.
+    let pair = [notes_of(&s), notes_of(&s.shifted(-8.0, 0.0))].concat();
+    let g = notes_of(&round);
+    assert_eq!(keys(&g), keys(&pair));
+    assert!(g.iter().any(|n| n.turn == 0.0) && g.iter().any(|n| n.turn == 8.0));
+    assert!(g.iter().all(|n| (0.0..8.0).contains(&handle(&round, n).at.t)), "every handle inside the arrangement");
+    assert_eq!(notes_of(&s).len() + 3, g.len(), "three more notes: those past the end, from the start on");
+    // A note of the part at the start pulled: it lands, the shape still one going round.
+    let i = g.iter().position(|n| n.turn > 0.0 && n.key.start == Q).unwrap();
+    for alone in [false, true] {
+        let out = pulled(&round, &g, i, 2, 0, alone, 1.0);
+        assert!(out.wrap);
+        assert!(notes_of(&out).iter().any(|n| n.key.start == Q && n.line == g[i].line + 2), "alone {alone}");
+    }
+    // Its length in place.
+    let out = resized(&round, &g, i, 1.5, Sizing { alone: true, free: true }, 1.0, &notes_of);
+    assert_eq!(notes_of(&out).iter().find(|n| n.key.start == Q).map(|n| n.key.length), Some(Q / 2));
+}
+
+#[test]
+fn a_straight_lines_note_pulled_lands_too() {
+    for wrap in [false, true] {
+        let s = Shape { wrap, ..Shape::new(0, vec![Anchor::corner(Pt::new(5.5, 0.2)), Anchor::corner(Pt::new(10.5, 5.2))]) };
+        let g = notes_of(&s);
+        for (i, n) in g.iter().enumerate() {
+            for alone in [false, true] {
+                let out = pulled(&s, &g, i, 3, 0, alone, 1.0);
+                let after = notes_of(&out);
+                assert!(
+                    after.iter().any(|m| m.key.start == n.key.start && m.line == n.line + 3),
+                    "wrap {wrap}, alone {alone}, note {i} ({n:?}): {:?} of {:?}",
+                    after.iter().map(|m| (m.key.start, m.line)).collect::<Vec<_>>(),
+                    out.anchors
+                );
+            }
+        }
+    }
 }

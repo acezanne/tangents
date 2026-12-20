@@ -87,11 +87,33 @@ fn a_line_drawn_past_the_end_wraps_and_plays_as_a_looped_stroke_in_one_step() {
     let l = len(&a);
     let (from, to) = ((l - 2.5, 0.0), (l + 2.5, 5.0));
     draw(&mut a, from, to);
-    assert_eq!(spans(&a), vec![(l - 2.5, l + 2.5), (-2.5, 2.5)], "the shape and its copy one arrangement earlier");
-    let g = &a.canvas.shapes[0].group;
-    assert!(!g.is_empty() && *g == a.canvas.shapes[1].group, "grouped together");
-    assert_eq!(a.view.shape_sel, vec![0, 1], "both selected");
-    assert_eq!(crate::model::group::closure(&a.canvas.shapes, &[1], &[]), vec![0, 1], "picked as one");
+    assert_eq!(spans(&a), vec![(l - 2.5, l + 2.5)], "one shape, as drawn");
+    assert!(a.canvas.shapes[0].wrap && a.canvas.shapes[0].group.is_empty(), "going round the end");
+    assert_eq!(a.view.shape_sel, vec![0], "selected");
+    // Its note handles are on both parts: those of what lies past the end show at the start.
+    let handles = a.shown_note_grips(false).expect("note handles");
+    assert!(handles.iter().any(|h| h.at.t >= l - 2.5) && handles.iter().any(|h| h.at.t < 2.5), "{handles:?}");
+    assert!(handles.iter().all(|h| (0.0..l).contains(&h.at.t)), "all inside the arrangement");
+    // The part at the start is the shape too: a press on it picks it, and a note handle there
+    // dragged up moves that note (the seam is no end: the notes before it follow).
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+    let on_start = at(&a, 1.0, crate::model::render::degree_on(&a.canvas.shapes[0], l + 1.0).unwrap());
+    a.view.shape_sel.clear();
+    press(&mut a, on_start);
+    release(&mut a, on_start);
+    assert_eq!(a.view.shape_sel, vec![0], "picked by its part at the start");
+    let before = rendered(&a);
+    let h = handles.iter().filter(|h| h.at.t < 2.5).min_by(|x, y| x.at.t.total_cmp(&y.at.t)).unwrap();
+    let (h0, h1) = (at(&a, h.at.t, h.at.d), at(&a, h.at.t, h.at.d + 3.0));
+    press(&mut a, h0);
+    drag(&mut a, Point::new(h0.x, h0.y - 8.0));
+    drag(&mut a, h1);
+    release(&mut a, h1);
+    let after = rendered(&a);
+    assert_ne!(after.iter().find(|n| n.start == 0).map(|n| n.pitch), before.iter().find(|n| n.start == 0).map(|n| n.pitch), "the note at the start moved");
+    assert!(a.canvas.shapes[0].wrap && a.canvas.shapes.len() == 1);
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Line));
     let mut got = rendered(&a);
     got.dedup();
     assert!(!got.is_empty());
@@ -99,7 +121,7 @@ fn a_line_drawn_past_the_end_wraps_and_plays_as_a_looped_stroke_in_one_step() {
     assert_eq!(a.studio.engine.undo_history().len(), 1, "one step");
     assert!(a.view.wrap_ext.is_none(), "the extension gone on release");
     let _ = a.update(Message::Undo);
-    assert!(a.canvas.shapes.is_empty() && rendered(&a).is_empty(), "one undo takes both");
+    assert!(a.canvas.shapes.is_empty() && rendered(&a).is_empty(), "one undo takes it");
 }
 
 #[test]
@@ -136,9 +158,8 @@ fn a_stroke_ends_one_arrangement_past_the_end() {
     let l = len(&a);
     draw(&mut a, (l - 1.0, 0.0), (3.0 * l, 4.0));
     let s = spans(&a);
-    assert_eq!(s.len(), 2);
+    assert_eq!(s.len(), 1);
     assert!((s[0].1 - 2.0 * l).abs() < 1e-6, "held at the extension's end: {s:?}");
-    assert!((s[1].1 - l).abs() < 1e-6, "its copy ends at the arrangement's end: {s:?}");
 }
 
 #[test]
@@ -171,19 +192,20 @@ fn the_extension_opens_near_the_end_widens_the_block_and_goes_on_release() {
     release(&mut a, p);
     assert!(a.view.wrap_ext.is_none() && a.wrap_view().is_none());
     assert_eq!(a.view.block(total), before, "the block as it was");
-    assert_eq!(a.canvas.shapes.len(), 2, "the brush stroke wrapped");
+    assert_eq!(a.canvas.shapes.len(), 1, "the brush stroke goes round");
+    assert!(a.canvas.shapes[0].wrap);
     assert!(a.canvas.shapes.iter().all(|s| s.ink.is_some()));
     // At rest: no edge scroll (the idle audit has the rest), nothing saved of it.
     assert!(!a.frame_reasons().contains(&"draw edge scroll"));
     let json = serde_json::to_string(&a.projects.meta).unwrap();
-    assert!(!json.contains("wrap"), "nothing of the extension saved");
+    assert!(!json.contains("wrap_ext"), "nothing of the extension saved");
 }
 
 #[test]
 fn a_long_arrangement_scrolls_on_at_the_edge_into_the_extension() {
     let mut a = canvas(16, CanvasTool::Line);
     let total = a.studio.total_ticks();
-    let max = a.view.vp.max_scroll(total, a.view.avail_w);
+    let max = a.view.vp.max_scroll(total, a.view.avail());
     assert!(max > 0.0, "it scrolls");
     a.view.vp.scroll_x = max;
     let l = len(&a);
@@ -197,7 +219,7 @@ fn a_long_arrangement_scrolls_on_at_the_edge_into_the_extension() {
     a.wrap_scroll_by(300.0, edge, Mods::default());
     assert!(a.view.vp.scroll_x > max + 299.0, "past the arrangement's end");
     release(&mut a, edge);
-    assert_eq!(a.canvas.shapes.len(), 2, "wrapped: {:?}", spans(&a));
+    assert!(a.canvas.shapes.len() == 1 && a.canvas.shapes[0].wrap, "wrapped: {:?}", spans(&a));
     assert!(a.view.vp.scroll_x <= max + 0.01, "back inside");
     assert!(!a.frame_reasons().contains(&"draw edge scroll"));
 }
@@ -213,7 +235,7 @@ fn a_curve_placed_past_the_end_wraps_when_finished() {
     }
     assert!(a.view.wrap_ext.is_some(), "open while the curve is placed");
     let _ = a.update(Message::Enter);
-    assert_eq!(a.canvas.shapes.len(), 2);
+    assert!(a.canvas.shapes.len() == 1 && a.canvas.shapes[0].wrap);
     assert!(a.view.wrap_ext.is_none());
 }
 

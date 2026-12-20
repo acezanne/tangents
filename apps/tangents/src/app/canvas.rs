@@ -150,6 +150,9 @@ pub struct CanvasState {
     pub live: super::shape_live::LiveState,
     /// The pointer drawing near the arrangement's end (see `wrap_draw`).
     pub wrap: super::wrap_draw::WrapDraw,
+    /// The note handles last worked out, and what they were worked out for (see
+    /// `note_handles`).
+    pub grips: std::cell::RefCell<Option<(u64, Option<super::note_handles::Shown>)>>,
 }
 
 /// A new project's canvas shows c1 to c2 (MIDI 24 and 36), with this share of the visible height
@@ -436,7 +439,7 @@ impl Tangents {
     }
 
     pub(super) fn canvas_view(&self) -> canvas::CanvasView {
-        self.view.canvas(self.scale_map().len())
+        self.view.canvas(self.scale_map().len(), self.studio.total_ticks())
     }
 
     pub(super) fn snap(&self, p: Pt) -> Pt {
@@ -600,6 +603,15 @@ impl Tangents {
         // pitch gutter too, see `Pick::is_grip`).
         if self.view.canvas_tool == CanvasTool::Select && self.grip_under(at, mods.ctrl) {
             self.select_press(at, mods, double);
+            return;
+        }
+        // With a drawing tool too, a highlighted shape's note handles are taken (see
+        // `note_handles`), unless ctrl is held or a curve is being placed.
+        if self.view.canvas_tool != CanvasTool::Select
+            && self.canvas.curve.is_none()
+            && let Some(g) = self.note_pick(at, mods.ctrl)
+        {
+            self.note_press(g, at);
             return;
         }
         if at.y < RULER_H {
@@ -1320,7 +1332,9 @@ mod tests {
         assert_eq!(a.canvas.shapes.len(), 2);
         assert_eq!(a.canvas.shapes[1].anchors.len(), 3);
         assert!(a.canvas.shapes[1].anchors[1].h_out.is_some(), "the drag pulled handles");
-        // Escape drops a curve in progress; enter finishes one.
+        // Escape drops a curve in progress; enter finishes one. (Nothing selected: a press on a
+        // selected shape's note handle would take that, see `note_handles`.)
+        a.view.shape_sel.clear();
         stroke(&mut a, &[c0]);
         let _ = a.update(Message::Escape);
         assert!(a.canvas.curve.is_none() && a.canvas.shapes.len() == 2);

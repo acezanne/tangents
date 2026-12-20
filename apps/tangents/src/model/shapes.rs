@@ -81,12 +81,17 @@ pub struct NoteMark {
     /// Its manual timing offset (ms; see `Shape::nudge_ms`, which it overrides for this note).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nudge_ms: Option<f32>,
+    /// Its length (beats), set by its handle's end for this note alone or off the grid: it
+    /// sounds this long whatever the curve holds it for (shorter: a rest after it; longer: over
+    /// the notes after it). None: as long as the curve holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub len: Option<f64>,
 }
 
 impl NoteMark {
     /// Nothing kept: the mark goes.
     pub fn is_empty(&self) -> bool {
-        !self.start && self.nudge_ms.is_none()
+        !self.start && self.nudge_ms.is_none() && self.len.is_none()
     }
 }
 
@@ -169,6 +174,10 @@ pub struct Shape {
     /// Forced into steps, and the shape it was (see `model::fit_curve`): steps off brings it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stairs: Option<Box<crate::model::fit_curve::Stairs>>,
+    /// It goes round the arrangement's end (see `model::wrap`): what of it lies past the end
+    /// plays, and shows, from the start on (and what lies before the start, at the end).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrap: bool,
 }
 
 impl PartialEq for Shape {
@@ -187,6 +196,7 @@ impl PartialEq for Shape {
             && self.group == o.group
             && self.xf == o.xf
             && self.stairs == o.stairs
+            && self.wrap == o.wrap
     }
 }
 
@@ -256,7 +266,7 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default(), stairs: None }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default(), stairs: None, wrap: false }
     }
 
     /// A block chord shape (see `model::block`).
@@ -290,6 +300,7 @@ impl Shape {
             mod_curve: self.mod_curve, group: self.group.clone(),
             id: self.id,
             xf: self.xf,
+            wrap: self.wrap,
             ..Shape::new(self.inst, self.anchors.clone())
         }
     }
@@ -437,7 +448,7 @@ impl Shape {
         let mut anchors = self.anchors.clone();
         if self.is_straight(seg) {
             anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
-            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) };
+            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) };
         }
         let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
         let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
@@ -446,7 +457,7 @@ impl Shape {
         anchors[seg + 1].h_in = Some(c.sub(p3));
         anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)), note: None });
         // The same curve: its ink stays (the path's length shares do not change).
-        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) }
     }
 
     /// The same path drawn the other way round (anchors reversed, in and out handles swapped;
@@ -457,7 +468,7 @@ impl Shape {
             return self.clone();
         }
         let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in, note: a.note }).collect();
-        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, xf: self.xf, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) }
     }
 
     /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the

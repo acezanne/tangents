@@ -105,7 +105,10 @@ fn the_size_reaches_widget_text_and_canvas_text() {
     // The project's name in the toolbar (a text widget) and the piano roll's pitch labels
     // (drawn on its canvas), at 80 % and at 140 %.
     let name = (80, 30, 160, 62);
-    let pitches = (118, 130, 146, 580);
+    // (Right of the room kept for the canvas' panel.)
+    let ox = look.app.canvas_origin().0 as u32;
+    let g = crate::model::viewport::GUTTER as u32;
+    let pitches = (ox + g - 26, 130, ox + g - 2, 580);
     step(&mut look, "msg=type:size=80");
     let small = look.pixels();
     step(&mut look, "msg=type:size=140");

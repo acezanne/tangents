@@ -28,10 +28,11 @@
 //! drawn per frame.
 
 use crate::model::bars::BarStep;
-use crate::model::canvas::{CanvasView, HIT_TOL, KNOB_TOP, Pick, pick_notes, snapped};
+use crate::model::canvas::{CanvasView, KNOB_TOP, Pick, pick_notes, snapped};
+use crate::model::note_grips::Handle;
 use crate::model::notes::RULER_H;
 use crate::model::render::{ScaleMap, line_of};
-use crate::model::shapes::{self, Pt, Shape, Side};
+use crate::model::shapes::{Pt, Shape, Side};
 use crate::model::transform::{BOX_PAD, BoxHandle, Mods, Rect, box_handles, knob_y};
 use crate::model::viewport::GUTTER;
 use crate::state::CanvasTool;
@@ -270,9 +271,9 @@ pub struct Canvas<'a> {
     /// round's, fainter.
     pub played: Vec<Shape>,
     pub played_past: bool,
-    /// The lone selected curve's note handles (canvas space; see `model::note_grips`), shown
-    /// instead of its anchors while ctrl is not held. None: it shows its anchors.
-    pub note_grips: Option<Vec<Pt>>,
+    /// The highlighted shapes' note handles (see `model::note_grips`), shown instead of a lone
+    /// shape's anchors while ctrl is not held. None: a lone shape shows its anchors.
+    pub note_grips: Option<Vec<Handle>>,
 }
 
 /// The temporary grid extension while a stroke is drawn on past the end.
@@ -314,6 +315,22 @@ pub struct Pointer {
     strip_hover: bool,
 }
 
+/// The dot in a note handle's ring, at rest (points).
+const NOTE_DOT: f32 = 1.5;
+/// How long (ticks) a note handle's dot takes to settle after its note began.
+const LIT_FALL: f64 = 480.0;
+
+/// How brightly a note handle's dot is lit with the playhead at `head` (ticks) and its note
+/// sounding over `on` (from, to): nothing outside the note; full as it begins, settling to
+/// half while it is held (so a long note still shows as sounding). The playhead alone decides
+/// it: nothing is animated at rest.
+pub fn lit(head: i64, on: (i64, i64)) -> f32 {
+    if head < on.0 || head >= on.1 {
+        return 0.0;
+    }
+    0.5 + 0.5 * (-((head - on.0) as f64) / LIT_FALL).exp() as f32
+}
+
 /// How far either side of the playhead a press in the ruler is on its handle (points): wider
 /// than the small triangle, so it is easy to hit.
 pub const HEAD_HIT: f32 = 7.0;
@@ -333,14 +350,14 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
                 (p.t.to_bits(), p.d.to_bits()).hash(h);
             }
             (a.h_in.is_some(), a.h_out.is_some()).hash(h);
-            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits))).hash(h);
+            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits))).hash(h);
         }
         if let Some(i) = &s.ink {
             (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
             i.speed.iter().for_each(|v| v.to_bits().hash(h));
         }
         s.nudge_ms.map(f32::to_bits).hash(h);
-        (s.mod_curve, &s.group).hash(h);
+        (s.mod_curve, s.wrap, &s.group).hash(h);
         if let Some(b) = &s.block {
             (b.steps, b.skew.to_bits(), b.roll.to_bits()).hash(h);
             b.chord.as_ref().map(|c| (&c.pitches, c.at.to_bits())).hash(h);
@@ -528,7 +545,18 @@ impl Canvas<'_> {
             return curve_dots(f, &self.screen(s), self.curve_color, level, alpha);
         }
         let Some(b) = &s.block else {
-            return self.stroke_path(f, s, level, alpha, clip);
+            // A shape that goes round the arrangement's end: each part of it where it plays,
+            // nothing of it outside the arrangement.
+            if s.wrap && self.view.wrap > 0.0 {
+                let (x0, x1) = (self.view.x_of(0.0).max(clip.x), self.view.x_of(self.view.wrap).min(clip.x + clip.width));
+                let inside = Rectangle::new(Point::new(x0, clip.y), Size::new((x1 - x0).max(0.0), clip.height));
+                let px = f64::from(self.view.vp.px_per_beat);
+                for turn in crate::model::render::turns_of(&s.flatten(), true, self.view.wrap) {
+                    self.stroke_path(f, s, level, alpha, inside, Some(-(turn * px) as f32));
+                }
+                return;
+            }
+            return self.stroke_path(f, s, level, alpha, clip, None);
         };
         self.block_container(f, s, level, alpha);
         self.block_rows(f, s.inst, b, level, alpha, false);
@@ -620,8 +648,12 @@ impl Canvas<'_> {
     }
 
     /// A shape's path as a glowing stroke (see [`Canvas::stroke_shape`]).
-    fn stroke_path(&self, f: &mut Frame, s: &Shape, level: f32, alpha: f32, clip: Rectangle) {
-        let pts = self.screen(s);
+    fn stroke_path(&self, f: &mut Frame, s: &Shape, level: f32, alpha: f32, clip: Rectangle, round: Option<f32>) {
+        let mut pts = self.screen(s);
+        // A part of a shape that goes round: moved to where it plays, cut to `clip`.
+        if let Some(dx) = round {
+            pts.iter_mut().for_each(|p| p.x += dx);
+        }
         let thick = crate::model::ink::along(s).filter(|t| t.len() == pts.len());
         let draw = |f: &mut Frame, ink: Ink<'_>| match &thick {
             Some(t) => glow_ink(f, &pts, t, ink, level, alpha),
@@ -629,6 +661,9 @@ impl Canvas<'_> {
         };
         let Some(scale) = self.scales.get(s.inst).filter(|_| self.by_note) else {
             let c = self.color(s.inst);
+            if round.is_some() {
+                return f.with_clip(clip, |f| draw(f, &|a| Style::Solid(fade(c, a))));
+            }
             return draw(f, &|a| Style::Solid(fade(c, a)));
         };
         if pts.is_empty() {
@@ -691,8 +726,12 @@ impl Canvas<'_> {
     /// The selection's handle at `p`, if one is drawn there (see [`Pick::is_grip`]); the open
     /// tangent's first.
     fn grip_at(&self, p: Point, ctrl: bool) -> Option<Pick> {
-        if self.tool != CanvasTool::Select || self.selected.is_empty() {
+        if self.selected.is_empty() {
             return None;
+        }
+        // With a drawing tool only the note handles are taken.
+        if self.tool != CanvasTool::Select {
+            return self.notes_shown(ctrl).and_then(|n| crate::model::canvas::note_under(self.view, n, (p.x, p.y)));
         }
         if let Some(b) = &self.bend
             && let Some((i, side)) = crate::model::bend::grip_under(&b.anchors, b.sel, (p.x, p.y), crate::model::canvas::GRIP_TOL, |q| self.view.to_screen(q))
@@ -703,8 +742,46 @@ impl Canvas<'_> {
     }
 
     /// The note handles while they show (ctrl held: the anchors instead).
-    fn notes_shown(&self, ctrl: bool) -> Option<&[Pt]> {
-        self.note_grips.as_deref().filter(|_| !ctrl && self.tool == CanvasTool::Select)
+    fn notes_shown(&self, ctrl: bool) -> Option<&[Handle]> {
+        self.note_grips.as_deref().filter(|_| !ctrl && self.tool != CanvasTool::Knife)
+    }
+
+    /// Note handle `h`: the line to its note's end with the grip there, its ring and the dot
+    /// in it; `hot` brightens the ring (1) or the end grip (2) under the pointer, `held` the
+    /// one dragged.
+    fn draw_note_handle(&self, f: &mut Frame, h: &Handle, hot: u8, held: bool) {
+        let p = self.at(h.at);
+        let (ex, ey) = crate::model::canvas::note_end(self.view, h);
+        let end = Point::new(ex, ey);
+        let a = if hot == 2 { 0.95 } else { 0.5 };
+        let line = Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
+        // Over a ground of its own, so it reads on the stroke and the notes under it.
+        let under = Stroke::default().with_width(3.0).with_color(fade(theme::background(), 0.6));
+        let from = Point::new(p.x + crate::ui::ring::R, p.y);
+        f.stroke(&Path::line(from, end), under);
+        f.stroke(&Path::line(from, end), line);
+        let (t0, t1) = (Point::new(end.x, end.y - 3.5), Point::new(end.x, end.y + 3.5));
+        f.stroke(&Path::line(t0, t1), Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(if hot == 2 { 3.0 } else { 2.0 }).with_color(fade(theme::text(), if hot == 2 { 1.0 } else { 0.78 })) });
+        crate::ui::ring::draw(f, p, crate::ui::ring::R, crate::ui::ring::Ring { hot: hot == 1, held: held && hot == 1, dim: false });
+        f.fill(&Path::circle(p, NOTE_DOT), fade(theme::text(), if hot == 1 { 1.0 } else { 0.8 }));
+    }
+
+    /// While the arrangement plays: the dot of each note handle whose note sounds now, grown
+    /// and lit (see [`lit`]).
+    fn draw_lit_notes(&self, f: &mut Frame, state: &Pointer) {
+        if !self.head.playing {
+            return;
+        }
+        for h in self.notes_shown(state.mods.ctrl).into_iter().flatten() {
+            let level = lit(self.head.ticks, h.on);
+            if level <= 0.0 {
+                continue;
+            }
+            let p = self.at(h.at);
+            f.fill(&Path::circle(p, NOTE_DOT + 4.6 * level), fade(theme::accent(), 0.3 * level));
+            f.fill(&Path::circle(p, NOTE_DOT + 2.2 * level), fade(theme::accent(), 0.5 + 0.5 * level));
+            f.fill(&Path::circle(p, NOTE_DOT + 0.6 * level), theme::text());
+        }
     }
 
     fn hover_at(&self, p: Point, size: Size, ctrl: bool) -> Hover {
@@ -729,7 +806,7 @@ impl Canvas<'_> {
             }
             return Hover::Grid(pick_notes(v, &self.shapes, self.selected, self.anchor, (p.x, p.y), |s| self.usable(s), self.notes_shown(ctrl)));
         }
-        Hover::Grid(shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
+        Hover::Grid(crate::model::canvas::hit(v, &self.shapes, (p.x, p.y), |s| self.usable(s)).map_or(Pick::Empty, Pick::Shape))
     }
 
     /// The block chord's inner voice under `p` (see `model::canvas::voice_under`).
@@ -853,7 +930,7 @@ impl Canvas<'_> {
         ruler(f, &self.time, self.bars, size);
     }
 
-    fn draw_shapes(&self, f: &mut Frame, size: Size, notes: Option<&[Pt]>) {
+    fn draw_shapes(&self, f: &mut Frame, size: Size, notes: Option<&[Handle]>) {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
             // A shape that is only a curve for its pattern's x is drawn thinner and fainter.
@@ -915,16 +992,15 @@ impl Canvas<'_> {
             if let Some(s) = self.lone() {
                 if s.is_made() {
                     self.draw_made(f, s, None);
-                } else if let Some(n) = notes {
-                    for p in n {
-                        crate::ui::ring::draw(f, self.at(*p), crate::ui::ring::R, crate::ui::ring::Ring::default());
-                    }
-                } else {
+                } else if notes.is_none() {
                     self.draw_anchors(f, s, None, &self.sub_of(lone.unwrap_or(usize::MAX)));
                 }
             }
-            // The other shapes with subselected points: theirs too.
-            let mut others: Vec<usize> = self.points.iter().map(|p| p.0).filter(|i| Some(*i) != lone && self.selected.contains(i)).collect();
+            for h in notes.into_iter().flatten() {
+                self.draw_note_handle(f, h, 0, false);
+            }
+            // The other shapes with subselected points: theirs too (not under note handles).
+            let mut others: Vec<usize> = self.points.iter().map(|p| p.0).filter(|i| notes.is_none() && Some(*i) != lone && self.selected.contains(i)).collect();
             others.sort_unstable();
             others.dedup();
             for i in others {
@@ -1206,9 +1282,6 @@ impl Canvas<'_> {
 
     /// The box, and the anchors and handles again when one is hot (over the cached ones).
     fn draw_selection(&self, f: &mut Frame, state: &Pointer) {
-        if self.tool != CanvasTool::Select {
-            return;
-        }
         let hot = if state.pressed {
             state.grip
         } else if let Hover::Grid(p) = state.hover {
@@ -1216,16 +1289,22 @@ impl Canvas<'_> {
         } else {
             Pick::Empty
         };
+        // The note handle under the pointer or held (with the drawing tools too), and the
+        // sounding notes' dots.
+        if let (Pick::Note(k) | Pick::NoteEnd(k), Some(n)) = (hot, self.notes_shown(state.mods.ctrl))
+            && let Some(h) = n.get(k)
+        {
+            self.draw_note_handle(f, h, if matches!(hot, Pick::Note(_)) { 1 } else { 2 }, state.pressed);
+        }
+        self.draw_lit_notes(f, state);
+        if self.tool != CanvasTool::Select {
+            return;
+        }
         if let Some(r) = self.view.sel_rect(&self.shapes, self.selected) {
             self.draw_box(f, &r, if let Pick::Box(h) = hot { Some(h) } else { None });
             if self.group_box {
                 group_brackets(f, &r);
             }
-        }
-        if let (Pick::Note(k), Some(n)) = (hot, self.notes_shown(state.mods.ctrl))
-            && let Some(p) = n.get(k)
-        {
-            crate::ui::ring::draw(f, self.at(*p), crate::ui::ring::R, crate::ui::ring::Ring { hot: true, held: state.pressed, dim: false });
         }
         if let Some(s) = self.lone()
             && matches!(hot, Pick::Anchor(_) | Pick::Handle(..))
@@ -1434,7 +1513,7 @@ impl Canvas<'_> {
         if let Some(g) = &self.ghost
             && let Some(b) = &g.block
         {
-            self.stroke_path(f, g, 0.8, 0.45, area);
+            self.stroke_path(f, g, 0.8, 0.45, area, None);
             self.block_rows(f, g.inst, b, 1.0, 1.0, true);
         }
         let Some(d) = &self.draft else { return };
@@ -1578,7 +1657,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let tip = match state.hover {
                     Hover::Grid(Pick::Shape(i) | Pick::Voice(i, _)) => Some(i),
                     Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) => None,
-                    Hover::Grid(_) => at.and_then(|p| shapes::hit_test_where(&self.shapes, (p.x, p.y), HIT_TOL, move |q| v.to_screen(q), |s| self.usable(s))),
+                    Hover::Grid(_) => at.and_then(|p| crate::model::canvas::hit(v, &self.shapes, (p.x, p.y), |s| self.usable(s))),
                 };
                 let head = state.hover == Hover::Head;
                 if head != state.head_tip {
@@ -1625,13 +1704,13 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             hash_shapes(&self.shapes, h);
             hash_shapes(&self.ghosts, h);
             hash_shapes(&self.repeats, h);
-            (self.selected, self.anchor, self.tool == CanvasTool::Select, &self.muted, &self.curves).hash(h);
+            (self.selected, self.anchor, self.tool == CanvasTool::Select, self.tool == CanvasTool::Knife, &self.muted, &self.curves).hash(h);
             (&self.locked, &self.hidden, self.points).hash(h);
             (self.by_note, &self.scales, self.curves_locked, self.curves_hidden, &self.dimmed).hash(h);
             (&self.groups_hidden, &self.groups_locked, &self.groups_quiet).hash(h);
             let notes = self.notes_shown(state.mods.ctrl);
             notes.is_some().hash(h);
-            notes.into_iter().flatten().for_each(|p| (p.t.to_bits(), p.d.to_bits()).hash(h));
+            notes.into_iter().flatten().for_each(|n| (n.at.t.to_bits(), n.at.d.to_bits(), n.end.to_bits()).hash(h));
             for c in self.colors.iter().chain([&self.curve_color]) {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
@@ -1684,7 +1763,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             Hover::Bar(_) | Hover::Ruler | Hover::Head => mouse::Interaction::Pointer,
             // The drawing tools (the brush too): the system's crosshair, which follows the pointer
             // at once (a glyph drawn in the canvas lagged a frame or more behind it).
-            Hover::Grid(_) if self.tool != CanvasTool::Select => mouse::Interaction::Crosshair,
+            Hover::Grid(_) if self.tool != CanvasTool::Select && !matches!(grip, Pick::Note(_) | Pick::NoteEnd(_)) => mouse::Interaction::Crosshair,
             Hover::Grid(_) => cursor_for(grip, state.pressed, state.mods),
             _ if state.pressed => cursor_for(grip, true, state.mods),
             _ => mouse::Interaction::default(),
@@ -1736,7 +1815,7 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
             }
         }
         Pick::Anchor(_) | Pick::Handle(..) | Pick::Bend(..) | Pick::Note(_) => I::Move,
-        Pick::Freq(_) | Pick::Width(_) => I::ResizingHorizontally,
+        Pick::Freq(_) | Pick::Width(_) | Pick::NoteEnd(_) => I::ResizingHorizontally,
         // A block chord's inner note: up or down.
         Pick::Voice(..) => I::ResizingVertically,
         Pick::Shape(_) if pressed => I::Grabbing,

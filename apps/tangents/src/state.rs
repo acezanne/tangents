@@ -507,6 +507,13 @@ impl Default for View {
     }
 }
 
+/// The room left of the canvas for its selection's panel: the widest panel (a shape's, its
+/// transform rows open), its gaps, and the tool rail's option strip beside the rail (see
+/// `app::tips::pinned_spot`, which a test holds to it).
+pub const PANEL_ROOM: f32 = crate::ui::theme::RAIL_W + 262.0;
+/// The least the editors keep of their room when the panel's room is taken from it.
+pub const LEAST_EDITORS: f32 = 300.0;
+
 impl View {
     /// The main window's size, as last told (zero before).
     pub fn window_size(&self) -> iced::Size {
@@ -536,11 +543,16 @@ impl View {
 
     /// Where the editor block sits now (see [`Viewport::block`]).
     pub fn block(&self, total_ticks: i64) -> crate::model::viewport::Block {
-        let b = self.vp.block(total_ticks, self.avail(), self.centre_shift());
+        // The room left of the canvas kept for its selection's panel (see [`View::reserve`]):
+        // the block is laid out in what is right of it, under the same centre.
+        let r = self.reserve();
+        let shift = self.centre_shift() - r / 2.0;
+        let in_room = |b: crate::model::viewport::Block| crate::model::viewport::Block { left: b.left + r, ..b };
+        let b = in_room(self.vp.block(total_ticks, self.avail(), shift));
         // An edge handle holds the block's left edge (see `app::edge_handles`), and once let go
         // it glides back to its place.
         let b = match (self.edge_pin, self.edge_settle) {
-            (Some(left), _) => crate::model::edge_zoom::pinned(self.vp, total_ticks, self.avail(), self.centre_shift(), left),
+            (Some(left), _) => in_room(crate::model::edge_zoom::pinned(self.vp, total_ticks, self.avail(), shift, left)),
             (None, Some((from, since))) => {
                 let k = crate::app::edge_handles::settled(since.elapsed());
                 crate::model::viewport::Block { left: (from + (b.left - from) * k).floor(), ..b }
@@ -568,7 +580,18 @@ impl View {
 
     /// The width the block is laid out in; before the first layout, as much as it wants.
     pub fn avail(&self) -> f32 {
-        if self.avail_w > 0.0 { self.avail_w } else { f32::MAX / 4.0 }
+        if self.avail_w > 0.0 { self.avail_w - self.reserve() } else { f32::MAX / 4.0 }
+    }
+
+    /// The room kept left of the editor block for the canvas selection's panel (see
+    /// `app::tips`): [`PANEL_ROOM`] whenever the canvas is the editor, something selected or
+    /// not (the block never jumps when a selection comes or goes); less where the editors
+    /// would be left under [`LEAST_EDITORS`] wide.
+    pub fn reserve(&self) -> f32 {
+        if self.editor != Editor::Canvas || self.avail_w <= 0.0 {
+            return 0.0;
+        }
+        PANEL_ROOM.min((self.avail_w - LEAST_EDITORS).max(0.0))
     }
 
     pub fn roll(&self) -> RollView {
@@ -576,8 +599,9 @@ impl View {
     }
 
     /// Where the canvas is looking, for a scale of `degrees` notes an octave.
-    pub fn canvas(&self, degrees: i64) -> CanvasView {
-        CanvasView { vp: self.vp, scroll_y: self.canvas_scroll_y, row_h: self.canvas_row_h, degrees }
+    pub fn canvas(&self, degrees: i64, total_ticks: i64) -> CanvasView {
+        let wrap = total_ticks as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        CanvasView { vp: self.vp, scroll_y: self.canvas_scroll_y, row_h: self.canvas_row_h, degrees, wrap }
     }
 
     /// Opens `p`, or closes it when it is already open.

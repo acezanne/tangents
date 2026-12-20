@@ -382,8 +382,8 @@ fn the_panel_left_of_a_shape_takes_its_slider_at_the_first_press() {
     let Some((mut look, off)) = window(vec![line(0, (2.5, 0.0), (3.5, 0.0))]) else { return };
     look.app.view.shape_sel = vec![0];
     look.settle(&[]);
-    let (p, side) = look.app.tips.spot.get().expect("the panel placed");
-    assert_eq!(side, crate::app::tips::Side::Margin, "room on the left: in the canvas' margin");
+    let p = look.app.tips.spot.get().expect("the panel placed");
+    assert!(p.x < 0.0, "left of the canvas");
     let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
     // A bound slider (see `bind`): the app's lying fader, its track inset from its ends.
     let (x0, x1) = (x0 + crate::ui::fader::PAD, x1 - crate::ui::fader::PAD);
@@ -408,8 +408,7 @@ fn a_physics_slider_in_the_panel_takes_the_first_press_and_is_one_undo_step() {
     look.settle(&[]);
     let _ = look.app.update(Message::Phys(crate::app::physics::PhysMsg::Add));
     look.settle(&[]);
-    let (p, side) = look.app.tips.spot.get().expect("the panel placed");
-    assert_eq!(side, crate::app::tips::Side::Margin);
+    let p = look.app.tips.spot.get().expect("the panel placed");
     // Rows: velocity, smooth, simplify, the tangents' chips, gravity, inertia: inertia is 5 down.
     let (x0, x1, y) = crate::app::tips::velocity_slider_in(p);
     let y = y + 5.0 * (crate::app::tips::ROW_H + 4.0);
@@ -427,15 +426,11 @@ fn a_physics_slider_in_the_panel_takes_the_first_press_and_is_one_undo_step() {
 }
 
 #[test]
-fn a_full_width_shapes_panel_goes_under_or_over_it_clear_of_its_box() {
+fn a_full_width_shapes_panel_is_left_of_the_canvas_too() {
     let Some((look, _)) = full_width() else { return };
-    let (p, side) = look.app.tips.spot.get().expect("the panel placed");
-    assert!(matches!(side, crate::app::tips::Side::Below | crate::app::tips::Side::Above), "no room on the left: {side:?}");
-    let v = look.app.canvas_view();
-    let r = v.sel_rect(&look.app.canvas.shapes, &look.app.view.shape_sel).expect("a selection");
-    let reach = crate::model::transform::BOX_PAD + crate::model::transform::KNOB_RISE;
-    let (top, bottom) = (r.y0.min(r.y1) - reach, r.y0.max(r.y1) + reach);
-    assert!(f64::from(p.y) >= bottom || f64::from(p.y) < top, "off the box and its knob: {p:?} {top} {bottom}");
+    let p = look.app.tips.spot.get().expect("the panel placed");
+    assert!(p.x < 0.0, "never over the canvas: {p:?}");
+    assert!(look.app.view.block(look.app.studio.total_ticks()).left >= look.app.view.reserve());
 }
 
 #[test]

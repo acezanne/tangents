@@ -132,6 +132,7 @@ pub mod phone;
 mod pad_glow;
 mod playing;
 mod note_handles;
+mod note_len;
 mod points;
 mod projects;
 pub mod rec_lane;
@@ -987,6 +988,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         return app.look_part(name);
     }
     if let Some(done) = hotspots::look_step(app, name) {
+        return done;
+    }
+    if let Some(done) = note_handles::look_step(app, name) {
         return done;
     }
     if let Some(done) = inspector_tabs::look_step(app, name) {
@@ -2785,7 +2789,7 @@ impl Tangents {
             self.view.vp = match self.wrap_max_scroll() {
                 // A stroke drawn on past the end: the view may scroll into the extension.
                 Some(max) => crate::model::viewport::Viewport { scroll_x: self.view.vp.scroll_x.clamp(0.0, max), ..self.view.vp },
-                None => self.view.vp.clamped(self.studio.total_ticks(), self.view.avail_w),
+                None => self.view.vp.clamped(self.studio.total_ticks(), self.view.avail()),
             };
         }
         let h = self.view.roll_size.height;
@@ -2802,7 +2806,7 @@ impl Tangents {
         if self.view.needs_fit && self.view.avail_w > 0.0 {
             self.view.glide = None;
             let top = if self.view.new_home { crate::model::viewport::NEW_PX_PER_BEAT } else { crate::model::viewport::DEFAULT_PX_PER_BEAT };
-            self.view.vp = self.view.vp.fitting_to(self.studio.total_ticks(), self.studio.ticks_per_beat(), self.view.avail_w, top);
+            self.view.vp = self.view.vp.fitting_to(self.studio.total_ticks(), self.studio.ticks_per_beat(), self.view.avail(), top);
             self.view.needs_fit = false;
         }
     }
@@ -2811,7 +2815,7 @@ impl Tangents {
     /// thumb grabs it, one beside it jumps the thumb there (centred), dragging moves it.
     fn scroll_input(&mut self, input: ScrollInput) {
         let total = self.studio.total_ticks();
-        let avail = self.view.avail_w;
+        let avail = self.view.avail();
         let track_x = self.view.block(total).left + crate::model::viewport::GUTTER;
         match input {
             ScrollInput::Resized(size) => {
@@ -3001,7 +3005,7 @@ impl Tangents {
             && self.view.glide.is_none()
             && self.view.avail_w > 0.0
         {
-            self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail_w);
+            self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail());
         }
         // The gamepads' general controls (see `pad_keys`), as if pressed in the window.
         let mut tasks = vec![hover];

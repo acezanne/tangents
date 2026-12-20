@@ -25,7 +25,7 @@ use super::matrix_window::MatrixMsg;
 use super::{Message, Tangents};
 use crate::model::matrix::{Source, Target, What};
 use crate::model::mix::Channel;
-use crate::model::shapes::{self, Shape};
+use crate::model::shapes::Shape;
 use crate::model::wave::WaveKind;
 use crate::state::CANVAS_TOOLS;
 use crate::ui::icons::{Icon, icon};
@@ -48,6 +48,8 @@ pub struct CtxState {
     swallow: bool,
     /// An xy pad pressed in pick mode: its axes (label, target), to choose from in the hint.
     pub axes: Vec<(String, Target)>,
+    /// A press on the note length menu's slider under way (see `note_len`).
+    pub len: Option<super::note_len::LenGesture>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +72,8 @@ pub enum MenuKind {
     Fx { ch: Channel, slot: usize },
     /// "make this the 1" at `off` with physics playing: turn anyway? (see `the_one`).
     OneAsk { off: i64 },
+    /// A note handle's length (see `note_len`): the shape, and its note's reading time.
+    NoteLen { shape: usize, from: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +111,9 @@ pub enum CtxMsg {
     SplitOff(bool),
     /// A right click on the header of `ch`'s effect in `slot`, at this place in the window.
     FxMenu(Channel, usize, Point),
+    /// The note length menu's slider at this stop, and its press over (see `note_len`).
+    NoteLen(usize),
+    NoteLenEnd,
 }
 
 /// The selection menus' entry that splits it off to a new track.
@@ -131,7 +138,12 @@ impl Tangents {
     pub(super) fn ctx_msg(&mut self, m: CtxMsg) -> Task<Message> {
         match m {
             CtxMsg::Open(at) => self.open_context(at, None),
-            CtxMsg::Close => self.ctx.menu = None,
+            CtxMsg::Close => {
+                self.ctx.menu = None;
+                self.ctx.len = None;
+            }
+            CtxMsg::NoteLen(stop) => self.note_len_set(stop),
+            CtxMsg::NoteLenEnd => self.note_len_end(),
             CtxMsg::Do(m) => {
                 self.ctx.menu = None;
                 return self.update(*m);
@@ -257,9 +269,13 @@ impl Tangents {
     /// A right click on the canvas at `at` (canvas) and `window`: the shape under it is
     /// selected (alone, unless it is already selected) and the menu has its sections.
     pub(super) fn canvas_context(&mut self, at: Point, window: Point) {
+        // A note handle has a menu of its own: its note's length (see `note_len`).
+        if self.ctx.picking.is_none() && self.open_note_len(at, window) {
+            return;
+        }
         let v = self.canvas_view();
         let usable = self.editable_mask();
-        let hit = shapes::hit_test_where(&self.shown_shapes(), (at.x, at.y), crate::model::canvas::HIT_TOL, move |q| v.to_screen(q), |s| usable(s));
+        let hit = crate::model::canvas::hit(v, &self.shown_shapes(), (at.x, at.y), |s| usable(s));
         // A block chord's inner note is the block's too.
         let hit = hit.or_else(|| (self.view.canvas_tool == crate::state::CanvasTool::Select).then(|| self.voice_under(at)).flatten().map(|(i, _)| i));
         if self.ctx.picking.is_none()
@@ -276,6 +292,7 @@ impl Tangents {
     pub(super) fn ctx_escape(&mut self) -> bool {
         self.ctx.axes.clear();
         self.phys.picking = None;
+        self.ctx.len = None;
         self.ctx.menu.take().is_some() | self.ctx.picking.take().is_some()
     }
 
@@ -417,6 +434,7 @@ impl Tangents {
             MenuKind::Todo => self.todo_menu(),
             MenuKind::Fx { ch, slot } => self.fx_menu(*ch, *slot),
             MenuKind::OneAsk { off } => self.one_ask(*off),
+            MenuKind::NoteLen { shape, from } => self.note_len_menu(*shape, *from),
         };
         // Never taller than the window: an over-tall menu scrolls (the thin scrollbar).
         let room = (self.view.window_h - 2.0 * theme::OUTER).max(120.0);
