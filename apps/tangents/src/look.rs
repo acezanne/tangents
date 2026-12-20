@@ -63,7 +63,7 @@
 //!   every category (folded; a lane per category; a loop picked, ✓'s menu open);
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
-//! - `msg=tools:<vertical|horizontal>`: the tool switcher's layout; `msg=tool:<name>`: a canvas
+//! - `msg=tool:<name>`: a canvas
 //!   tool (`select`, `knife`, `brush`, `line`, `curve`, `wave`, `block`);
 //! - `msg=blocks` (four block chords: upright, turned, rolled, one from a chord),
 //!   `msg=select-block:<i>` (block i selected: its box, handles and popup),
@@ -541,6 +541,11 @@ impl Look {
         if self.app.settings_side_sliding() {
             self.app.finish_settings_slide();
             self.frame(&[]);
+            self.frame(&[]);
+        }
+        // And the tool switcher's, under the canvas selection's panel.
+        if self.app.rail_drop_sliding() {
+            self.app.finish_rail_drop();
             self.frame(&[]);
         }
         // So does a slide between the screens (unless held part way: `msg=slide:...`).

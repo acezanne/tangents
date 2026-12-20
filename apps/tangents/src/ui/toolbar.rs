@@ -7,7 +7,7 @@
 //! making group: the add "+" (its menu also opens on hover, see `app::add_hover`), the matrix
 //! window's ring of jacks, and the performance panel's button once it exists. A project with
 //! sessions shows their count after export, a list under it. On the right the
-//! musical settings (key, scale; tempo, grid, shuffle) and the window's (fullscreen,
+//! musical settings (key, scale; tempo, grid, snap, shuffle) and the window's (fullscreen,
 //! settings). Every control opens its popover in place, but the key and the scale, which both
 //! open the key panel over the editors (see `app::key_panel`). Narrower windows drop the right end's
 //! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
@@ -54,6 +54,8 @@ pub struct Toolbar<'a> {
     pub grid: Grid,
     /// The grid menu's number field.
     pub grid_text: &'a str,
+    /// Snap to the grid (its toggle between the grid and the shuffle).
+    pub snap: bool,
     /// The shuffle, 0 to 1.
     pub swing: f32,
     pub fullscreen: bool,
@@ -97,6 +99,9 @@ pub struct Fit {
     /// The corner's light/dark button (at the least widths it gives way rather than cut the
     /// scale's name short).
     pub light: bool,
+    /// The snap toggle (at the least widths it gives way, after the light/dark button, rather
+    /// than cut the scale's name short; `s` still switches snap).
+    pub snap: bool,
     /// The most the mode's name and the project's name may take.
     pub mode_w: f32,
     pub name_w: f32,
@@ -236,11 +241,12 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
     let mode = 16.0 + text_w(mode, CH_MODE).min(f.mode_w) + CARET_W;
     let tempo = TEMPO_W + 6.0 + if f.captions { text_w("bpm", CH_CAP) } else { STEP_W };
     let grid = 16.0 + text_w(grid, CH_MD) + cap("grid") + CARET_W;
+    let snap = if f.snap { SNAP_D + item } else { 0.0 };
     let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", CH_CAP) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
     // The corner: light/dark, fullscreen (where it fits), settings.
     let window = 31.0 + if f.light { 30.0 + item } else { 0.0 } + if f.fullscreen { 30.0 + item } else { 0.0 };
     let sep = 1.0 + 2.0 * (theme::GROUP_GAP / 2.0 + 2.0);
-    key + item + mode + sep + tempo + item + grid + item + shuffle + sep + window
+    key + item + mode + sep + tempo + item + grid + item + snap + shuffle + sep + window
 }
 
 /// What fits at window width `width`: the right end gives way first by its captions, then the
@@ -256,6 +262,7 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         shuffle_caption: true,
         fullscreen: true,
         light: true,
+        snap: true,
         mode_w: MODE_MAX_W,
         name_w: 0.0,
         new_button: true,
@@ -276,8 +283,8 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
     // At the last step the scale's name takes what the rest of the right end leaves it.
     let last = steps.len() - 1;
     // (Unclamped, with the light/dark button or without it.)
-    let mode_raw = |c: Centre, light| room_r(c) - right_w(&Fit { mode_w: 0.0, light, ..steps[last] }, key, mode, grid);
-    let mode_room = |c: Centre| mode_raw(c, false).clamp(MODE_MIN_W, MODE_MAX_W);
+    let mode_raw = |c: Centre, light, snap| room_r(c) - right_w(&Fit { mode_w: 0.0, light, snap, ..steps[last] }, key, mode, grid);
+    let mode_room = |c: Centre| mode_raw(c, false, false).clamp(MODE_MIN_W, MODE_MAX_W);
     // Smaller centre buttons when the name has no room, or when they leave the right end more
     // (the scale's name would be cut short beside the full ones).
     let cut = step(CENTRE_FULL) == last && mode_room(CENTRE_FULL) < text_w(mode, CH_MODE);
@@ -290,8 +297,16 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         // way and the name takes the room (no more than it needs, so a wider window is never
         // barer).
         let whole = text_w(mode, CH_MODE).min(MODE_MAX_W);
-        f.light = mode_raw(centre, true) >= whole;
-        f.mode_w = if f.light { mode_raw(centre, true).min(MODE_MAX_W) } else { mode_room(centre).min(whole.max(MODE_MIN_W)) };
+        // So does the snap toggle, after the light/dark button.
+        f.snap = mode_raw(centre, false, true) >= whole;
+        f.light = f.snap && mode_raw(centre, true, true) >= whole;
+        f.mode_w = if f.light {
+            mode_raw(centre, true, true).min(MODE_MAX_W)
+        } else if f.snap {
+            mode_raw(centre, false, true).min(MODE_MAX_W)
+        } else {
+            mode_room(centre).min(whole.max(MODE_MIN_W))
+        };
     }
     f.new_button = recording || room(centre, true, true) >= NAME_MIN_W;
     f.folder = room(centre, f.new_button, true) >= NAME_MIN_W;
@@ -508,7 +523,7 @@ impl<'a> Toolbar<'a> {
             .into()
     }
 
-    /// Key, scale; tempo, grid, shuffle; the corner (light/dark, fullscreen, settings).
+    /// Key, scale; tempo, grid, snap, shuffle; the corner (light/dark, fullscreen, settings).
     fn right(&mut self, f: &Fit, key: String) -> Element<'a, Message> {
         let cap = |c: &'a str| f.captions.then_some(c);
         let toggle = || Message::KeyPanel(crate::app::key_panel::KeyMsg::Toggle);
@@ -562,16 +577,27 @@ impl<'a> Toolbar<'a> {
         } else {
             tipped(shuffle.push(value).into(), "shuffle", iced::widget::tooltip::Position::Bottom)
         };
+        // Snap to the grid, between the grid and the shuffle.
+        let (snap_tip, lit) = if self.snap { ("snap on  s", true) } else { ("snap off  s", false) };
+        let snap = tipped(menu::icon_button(Icon::Magnet, SNAP_D - 14.0, Some(Message::ToggleSnap), lit), snap_tip, iced::widget::tooltip::Position::Bottom);
+        let snap: Element<'a, Message> = if f.snap { container(snap).id(SNAP_ID).into() } else { space().width(0).into() };
         let window = self.window_items(f);
-        // Groups (key, time: tempo, grid and shuffle, the corner) set apart by a hairline with room
+        // Groups (key, time: tempo, grid, snap and shuffle, the corner) set apart by a hairline with room
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root, mode.into()]), sep(), group(vec![tempo.into(), grid.into(), shuffle]), sep(), group(window)]
+        row![group(vec![root, mode.into()]), sep(), group(vec![tempo.into(), container(grid).id(GRID_ID).into(), snap, container(shuffle).id(SHUFFLE_ID).into()]), sep(), group(window)]
             .spacing(theme::GROUP_GAP / 2.0 + 2.0)
             .align_y(Alignment::Center)
             .into()
     }
 }
+
+/// The snap toggle's side, and its id (what the tests measure).
+const SNAP_D: f32 = 30.0;
+pub const SNAP_ID: &str = "toolbar.snap";
+/// The grid's trigger and the shuffle (what the tests measure the snap toggle between).
+pub const GRID_ID: &str = "toolbar.grid";
+pub const SHUFFLE_ID: &str = "toolbar.shuffle";
 
 /// The tempo field's width (the number and its underline).
 const TEMPO_W: f32 = 40.0;
@@ -832,6 +858,7 @@ mod tests {
                     && f.shuffle_slider >= last.shuffle_slider
                     && f.fullscreen >= last.fullscreen
                     && f.light >= last.light
+                    && f.snap >= last.snap
                     && f.mode_w >= last.mode_w
                     && f.compact <= last.compact,
                 "at {w}: {f:?} after {last:?}"
@@ -919,6 +946,22 @@ mod tests {
             l.step("type=97").unwrap();
             l.step("key=enter").unwrap();
             assert_eq!(l.app.studio.bpm(), 97.0, "{size}: typed");
+        }
+    }
+
+    #[test]
+    fn in_the_window_the_snap_toggle_is_between_the_grid_and_the_shuffle_and_switches_snap() {
+        for size in ["1440x900", "960x640"] {
+            let Some(mut l) = window(size) else { return };
+            let b = boxes(&mut l, &[super::GRID_ID, super::SNAP_ID, super::SHUFFLE_ID]);
+            let at = |id: &str| b.iter().find(|x| x.0 == id).map(|x| x.1).unwrap_or_else(|| panic!("{size}: {id}"));
+            let (grid, snap, shuffle) = (at(super::GRID_ID), at(super::SNAP_ID), at(super::SHUFFLE_ID));
+            assert!(grid.x + grid.width <= snap.x && snap.x + snap.width <= shuffle.x, "{size}: {grid:?} {snap:?} {shuffle:?}");
+            assert!((snap.center_y() - grid.center_y()).abs() <= 0.5, "{size}: on the row's line");
+            let was = l.app.view.snap;
+            let c = snap.center();
+            l.step(&format!("click={},{}", c.x, c.y)).unwrap();
+            assert_eq!(l.app.view.snap, !was, "{size}: switched");
         }
     }
 }

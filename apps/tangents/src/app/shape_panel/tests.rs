@@ -24,6 +24,7 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
     let block = Shape::of_block(0, crate::model::block::Block::new(Pt::new(0.0, 0.0), Pt::new(2.0, 4.0)));
     let line = Shape::new(0, vec![Anchor::corner(Pt::new(0.0, 5.0)), Anchor::corner(Pt::new(2.0, 5.0))]);
     a.edit_shapes("setup", vec![curve(0), brush, block, line]);
+    a.view.canvas_tool = CanvasTool::Select;
     assert!(a.shape_panel().is_none(), "nothing selected: none");
     let names = |a: &Tangents| -> Vec<String> { a.shape_panel().unwrap().2.into_iter().map(|m| m.0).collect() };
     let gaps = |a: &Tangents, of: &[&str]| {
@@ -39,7 +40,7 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
     };
     // A curve: the head's two lines, its toggles, three sliders.
     a.view.shape_sel = vec![0];
-    assert_eq!(names(&a), ["title", "place", "toggles", "more toggles", "velocity", "smooth", "simplify"]);
+    assert_eq!(names(&a), ["title", "place", "toggles", "more toggles", "mirror", "velocity", "smooth", "simplify"]);
     let plain = gaps(&a, &["velocity", "smooth", "simplify"]);
     // Its transform open: the section under them, the panel no wider.
     let _ = a.update(Message::Tip(crate::app::tips::TipMsg::XfFold));
@@ -86,10 +87,10 @@ impl Operation for Seen {
     }
 }
 
-/// In the window, small and large, the inspector open and shut, a drawing tool on (its options'
-/// strip beside the rail): the panel stands between the strip and the canvas, over neither;
-/// each slider's name stands at the panel's left with its readout at the right on one line, the
-/// next row a slider's height under it.
+/// In the window, small and large, the inspector open and shut: with a drawing tool on (its
+/// options' strip beside the rail) there is no panel; with the select tool the panel stands
+/// over the rail, short of the canvas, over neither; each slider's name stands at the panel's
+/// left with its readout at the right on one line, the next row a slider's height under it.
 #[test]
 fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canvas() {
     for size in ["960x640", "1440x900"] {
@@ -110,22 +111,25 @@ fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canv
             for tool in [CanvasTool::Brush, CanvasTool::Wave, CanvasTool::Select] {
                 let _ = look.app.update(Message::SetCanvasTool(tool));
                 look.app.view.shape_sel = vec![0];
+                let _ = look.app.update(Message::SetCanvasTool(tool));
                 look.settle(&[]);
                 let mut seen = Seen::default();
                 look.operate(&mut seen);
+                if tool != CanvasTool::Select {
+                    assert!(seen.panel.is_none(), "{what}, {tool:?}: no panel with a drawing tool");
+                    let strip = look.app.submenu_at().0 + theme::RAIL_W;
+                    assert!(strip <= look.app.canvas_origin().0, "{what}, {tool:?}: the strip to {strip}");
+                    continue;
+                }
                 let panel = seen.panel.unwrap_or_else(|| panic!("{what}: the panel"));
+                // (Taller than the column leaves it, it scrolls: what shows of it.)
+                let shown = Rectangle { height: panel.height.min(look.app.column_fit(panel.height).1), ..panel };
                 let (ox, _) = look.app.canvas_origin();
                 assert!((panel.width - PANEL_W).abs() < 0.5, "{what}: {panel:?}");
                 assert!(panel.x + panel.width <= ox + 0.01, "{what}, {tool:?}: the panel to {}, the canvas from {ox}", panel.x + panel.width);
-                // The rail and its options' strip (where they are drawn, see `tools`).
-                let (_, oy) = look.app.canvas_origin();
-                let own = Rectangle { x: panel.x - ox, y: panel.y - oy, ..panel };
-                for t in look.app.tools_in_canvas() {
-                    assert!(!t.intersects(&own), "{what}, {tool:?}: the panel {own:?} over the tools' {t:?}");
-                }
-                if look.app.view.reserve() >= crate::state::PANEL_ROOM {
-                    let strip = look.app.submenu_at().0 + theme::RAIL_W;
-                    assert!(panel.x >= strip, "{what}, {tool:?}: the panel from {}, the strip to {strip}", panel.x);
+                // The rail (where it is drawn, see `tools`): under it, not under the panel.
+                for t in look.app.tools_in_window() {
+                    assert!(!t.intersects(&shown), "{what}, {tool:?}: the panel {shown:?} over the tools' {t:?}");
                 }
                 // The rows: name left, readout right, on one line; the next a row down.
                 let inside: Vec<&(String, Rectangle)> =
@@ -142,4 +146,47 @@ fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canv
             }
         }
     }
+}
+
+/// Mirror and invert are in the panel, under its head: a click there flips the selection (one
+/// undo step); with nothing selected there is no panel and nothing there to press.
+#[test]
+fn mirror_and_invert_in_the_panel_act_on_the_selection() {
+    let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    look.step("size=1440x900").unwrap();
+    let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+    // (Lopsided, so either mirror changes it.)
+    let lop = Shape::new(0, crate::model::shapes::smooth(&[Pt::new(4.0, 0.0), Pt::new(4.5, 3.0), Pt::new(6.0, 1.0)]));
+    look.app.edit_shapes("setup", vec![lop, curve(0)]);
+    look.app.view.shape_sel = vec![0];
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+    look.settle(&[]);
+    let mut seen = Seen::default();
+    look.operate(&mut seen);
+    let panel = seen.panel.expect("the panel");
+    let (_, _, marks) = look.app.shape_panel().unwrap();
+    let names: Vec<&str> = marks.iter().map(|m| m.0.as_str()).collect();
+    let after_head = names.iter().position(|n| *n == "mirror").expect("a mirror row");
+    assert!(names[..after_head].iter().all(|n| ["title", "place", "toggles", "more toggles"].contains(n)), "right under the head: {names:?}");
+    let y = panel.y + marks[after_head].1 + MIRROR_H / 2.0;
+    let (time, pitch) = (iced::Point::new(panel.x + PANEL_PAD + MIRROR_H / 2.0, y), iced::Point::new(panel.x + PANEL_PAD + MIRROR_H * 1.5 + 4.0, y));
+    let before = look.app.canvas.shapes.clone();
+    for (at, axis) in [(time, "time"), (pitch, "pitch")] {
+        look.step(&format!("click={},{}", at.x, at.y)).unwrap();
+        assert_ne!(look.app.canvas.shapes[0], before[0], "the selected shape mirrored in {axis}");
+        assert_eq!(look.app.canvas.shapes[1], before[1], "the other one as it was");
+        assert_eq!(look.app.view.shape_sel, vec![0], "still selected");
+        let _ = look.app.update(Message::Undo);
+        assert_eq!(look.app.canvas.shapes, before, "one undo step");
+        look.settle(&[]);
+    }
+    // Nothing selected: no panel, nothing to press there.
+    look.app.view.shape_sel.clear();
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+    look.settle(&[]);
+    look.step(&format!("click={},{}", time.x, time.y)).unwrap();
+    assert_eq!(look.app.canvas.shapes, before, "no mirror without a selection");
 }

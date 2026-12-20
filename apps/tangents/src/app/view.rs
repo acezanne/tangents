@@ -85,9 +85,7 @@ impl Tangents {
             (Some(v), _) => self.arrange_view(v),
             (None, Some(p)) => self.session_page(p),
             (None, None) => {
-                // The history's timeline, while open, where the rail was (and wider); with the
-                // tools laid across (see `tools`), the rail's room stays empty (the zoom corner
-                // is under it, and the editors keep their place).
+                // The history's timeline, while open, where the rail was (and wider).
                 let side = if self.hist.rewind.is_some() { self.rewind_view() } else { self.rail() };
                 let main = row![side, editors, self.pane_with_edge()].spacing(theme::GAP).height(Length::Fill);
                 // The window's right margin is the panel's fold (see `pane_with_edge`).
@@ -234,6 +232,7 @@ impl Tangents {
             tempo_text: &self.tempo_text,
             grid: self.view.grid,
             grid_text: &self.view.grid_text,
+            snap: self.view.snap,
             swing: self.studio.swing(),
             fullscreen: self.fullscreen,
             look_mode: self.look.prefs.mode,
@@ -676,20 +675,18 @@ impl Tangents {
         let canvas = self.view.editor == Editor::Canvas;
         let top = if canvas { self.canvas_editor() } else { self.roll() };
         // The chord field over the editor, from the bars' left edge.
-        // Its lane toggle in the margin left of it, in line with the lane (the chevron's mirror).
-        let toggle = container(self.lane_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
+        // The note colours' switch in the margin left of it (the lane's toggle is at its right).
+        let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
         let field = row![toggle, container(self.chord_field()).width(Length::Fill)];
         // The chord panel under the field, as wide as the canvas's grid: from the bar-1 line to
         // the grid's right edge, the margins either side left to their icons (an empty slot
         // while closed).
         let gutter = crate::model::viewport::GUTTER;
         let chord_panel = row![space().width(gutter), self.chord_panel()];
-        // The tools laid across: their row under the field (else an empty one).
-        let tools = self.tools_row(block.width() - gutter);
         // The key panel over the chord field, pushing it and the editor down, as wide as the
         // grid too (an empty slot while closed: the column keeps its shape).
         let panel = row![space().width(gutter), self.key_panel(block.grid_w)];
-        let mut editors = column![panel, field, chord_panel, tools, top].width(block.width()).height(Length::Fill);
+        let mut editors = column![panel, field, chord_panel, top].width(block.width()).height(Length::Fill);
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));
             if self.view.lane_open {
@@ -700,7 +697,7 @@ impl Tangents {
         let editors = editors.push(lanes);
         // The edge handles over it all: the canvas runs from under the panels and the chord
         // field to the lanes (see `edge_handles`).
-        let top_h = self.key_panel_h() + self.chords_h() + self.tools_row_h();
+        let top_h = self.key_panel_h() + self.chords_h();
         let canvas_h = (h - top_h - lanes_h).max(0.0);
         // The play strip's rounds by the canvas (see `margin_play`): always a layer.
         let rounds: Element<'_, Message> = if canvas { self.strip_tip_layer(top_h) } else { space().width(Length::Fill).height(Length::Fill).into() };
@@ -717,7 +714,7 @@ impl Tangents {
     /// The room the tracks under the editor have in an editors' column `h` tall (more than
     /// that, their area scrolls).
     pub(super) fn lanes_room(&self, h: f32) -> f32 {
-        let mut used = self.editor_floor(h) + self.key_panel_h() + self.chords_h() + self.tools_row_h();
+        let mut used = self.editor_floor(h) + self.key_panel_h() + self.chords_h();
         if self.view.editor != Editor::Canvas {
             used += crate::model::automation::HEADER_H;
             if self.view.lane_open {

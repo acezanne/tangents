@@ -638,13 +638,20 @@ impl Tangents {
             .width(room)
             .height(ROW_H);
         let tail = crate::model::viewport::TAIL;
-        let top = row![blocks, container(chevron).center_x(tail).center_y(ROW_H).width(tail)].align_y(Alignment::Center).height(ROW_H);
+        // The lane's mode toggle at the tail's left, right of the row; the chevron on its middle.
+        let ends = iced::widget::stack![
+            container(self.lane_toggle()).align_left(tail).center_y(ROW_H),
+            container(chevron).center_x(tail).center_y(ROW_H)
+        ]
+        .width(tail)
+        .height(ROW_H);
+        let top = row![blocks, ends].align_y(Alignment::Center).height(ROW_H);
         // The events lane under the row (a chord take's lane in its place while one runs).
         column![top, self.events_slot(room)].into()
     }
 
-    /// The lane's mode toggle, in the canvas margin left of the lane: the key's chords (a
-    /// staircase of blocks) or the scratchpad's (blocks in a tray).
+    /// The lane's mode toggle, right of the chord row (at the tail's left, beside the chevron):
+    /// the key's chords (a staircase of blocks) or the scratchpad's (blocks in a tray).
     pub(super) fn lane_toggle(&self) -> Element<'_, Message> {
         let scratch = self.projects.meta.lane_scratch;
         let ink = if scratch { theme::text() } else { theme::text_faint() };
@@ -656,6 +663,19 @@ impl Tangents {
             .on_press(Message::Chords(ChordMsg::Panel(super::chord_panel::PanelMsg::LaneMode)));
         let tip = if scratch { "the lane plays the scratchpad's chords · click for the key's chords" } else { "the lane plays the key's chords · click for the scratchpad's" };
         crate::ui::audio_header::tip(b.into(), tip)
+    }
+
+    /// The note colours' switch (by note or by track), in the margin left of the chord row.
+    pub(super) fn note_colours_toggle(&self) -> Element<'_, Message> {
+        let notes = self.look.prefs.note_colours.by_note();
+        let ink = if notes { theme::text() } else { theme::text_faint() };
+        let b = button(container(icon(Icon::NoteColours, 13.0, ink)).center(Length::Fill))
+            .width(CHEVRON)
+            .height(CHEVRON)
+            .padding(0)
+            .style(theme::icon_button(notes))
+            .on_press(Message::ToggleNoteColours);
+        crate::ui::audio_header::tip(b.into(), if notes { "note colours  n" } else { "track colours  n" })
     }
 
     /// The lead-in's options (see `model::chords::lead_window`): off, an eighth, a quarter or a

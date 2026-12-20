@@ -165,6 +165,7 @@ mod arrange_view;
 mod settings;
 pub mod settings_panel;
 pub mod settings_side;
+pub mod rail_drop;
 mod settings_view;
 mod shots;
 mod space;
@@ -396,7 +397,6 @@ pub enum Message {
     BrushExpressionDone,
     BrushTip(Option<f32>),
     /// The tool switcher down the left or across over the editor (its own button), kept.
-    ToolsLayout(crate::state::ToolsLayout),
     /// The wave tool's kind (it becomes the tool); `w` (shift: back): the wave tool, or its
     /// next kind when it is the tool.
     WaveKind(crate::model::wave::WaveKind),
@@ -1154,12 +1154,6 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     if let Some((r, c)) = name.strip_prefix("colour:").and_then(|s| s.split_once(':')) {
         let (Some(role), Some(c)) = (look_role(r), crate::ui::palette::parse_hex(c)) else { return false };
         app.look_msg(look_feel::LookMsg::Swatch(role, c));
-        return true;
-    }
-    // The tool switcher down the left or across (see `tools`).
-    if let Some(l) = name.strip_prefix("tools:") {
-        let Some(l) = crate::state::ToolsLayout::parse(l) else { return false };
-        let _ = app.update(Message::ToolsLayout(l));
         return true;
     }
     // A canvas instrument's toggle in the list (`lock:<i>`, `hide:<i>`, `mute:<i>`, `solo:<i>`),
@@ -1996,7 +1990,7 @@ impl Tangents {
             brush_smooth,
             brush_expression,
             brush_tip,
-            tools_layout: prefs.as_ref().and_then(|p| p.tools_layout).unwrap_or_default(),
+            // (A kept `tools_layout` is read and ignored: the switcher is down the left only.)
             tab_inst: prefs.as_ref().and_then(|p| p.tab_instrument).unwrap_or_default(),
             wrap_off: prefs.as_ref().is_some_and(|p| p.wrap_draw_off),
             ..View::default()
@@ -2208,6 +2202,7 @@ impl Tangents {
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
         self.settings_side_follow();
+        self.rail_drop_follow();
         self.nav_after(screen_before);
         if let Some(m) = &control {
             self.movement_after(m);
@@ -2580,6 +2575,7 @@ impl Tangents {
             ("peek slide", self.peek_sliding()),
             ("inspector switch", self.view.insp_slide.is_some()),
             ("settings slide", self.settings_side_sliding()),
+            ("tools slide", self.rail_drop_sliding()),
             ("piano room", self.room_frames()),
         ]
         .into_iter()
@@ -2988,6 +2984,7 @@ impl Tangents {
         self.peek_tick(now);
         self.insp_slide_tick(now);
         self.settings_side_tick(now);
+        self.rail_drop_tick(now);
         self.room_tick(now);
         self.project_panel_tick(now);
         self.gallery_poll();

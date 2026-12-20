@@ -52,7 +52,7 @@ fn the_least_recently_touched_track_folds_first() {
     assert_eq!(order.last(), Some(&d.0));
     // Room for just less than all of them: one folds, the least recently touched of the others.
     let room = a.lanes_natural_h() - 1.0;
-    let h = room + (a.editor_floor(0.0) + a.key_panel_h() + a.chords_h() + a.tools_row_h());
+    let h = room + (a.editor_floor(0.0) + a.key_panel_h() + a.chords_h());
     a.editors_h.set(h);
     assert!((a.lanes_room(h) - room).abs() < 0.01);
     let _ = a.update(Message::Tick(std::time::Instant::now()));

@@ -106,10 +106,6 @@ pub enum Icon {
     Smooth,
     /// The brush's expression: a stroke swelling thick and drawn thin again.
     Expression,
-    /// The tool switcher laid down the left (an upright pill of three dots) or across over the
-    /// canvas (a level one).
-    ToolsDown,
-    ToolsAcross,
     /// The knife: a blade and its handle.
     Knife,
     /// Locked: a padlock.
@@ -557,16 +553,6 @@ fn shape(icon: Icon) -> (Path, bool) {
             b.bezier_curve_to(p(8.0, 6.0), p(15.0, 5.5), p(21.0, 9.0));
             b.bezier_curve_to(p(15.0, 10.5), p(9.0, 13.0), p(3.0, 17.0));
             b.close();
-        }
-        Icon::ToolsDown | Icon::ToolsAcross => {
-            let down = icon == Icon::ToolsDown;
-            let (o, sz) = if down { (p(8.0, 3.0), Size::new(8.0, 18.0)) } else { (p(3.0, 8.0), Size::new(18.0, 8.0)) };
-            b.rounded_rectangle(o, sz, 4.0.into());
-            for k in [-5.0_f32, 0.0, 5.0] {
-                let c = if down { p(12.0, 12.0 + k) } else { p(12.0 + k, 12.0) };
-                b.move_to(p(c.x + 0.9, c.y));
-                b.circle(c, 0.9);
-            }
         }
         Icon::BlockChord => {
             // A box leaning right (an up-arpeggio), its top and bottom notes the edges, two rows

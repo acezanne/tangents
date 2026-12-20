@@ -21,6 +21,7 @@ fn the_steps_toggle_plays_the_same_notes_and_undo_and_off_give_back_the_curve_ex
     let _ = a.update(Message::SetEditor(Editor::Canvas));
     let drawn = Shape::new(0, smooth(&[Pt::new(0.0, 0.0), Pt::new(1.0, 4.0), Pt::new(2.5, 1.0), Pt::new(4.0, 6.0)]));
     a.edit_shapes("draw", vec![drawn.clone()]);
+    a.view.canvas_tool = crate::state::CanvasTool::Select;
     a.view.shape_sel = vec![0];
     let before = rendered(&a);
     assert!(!before.is_empty());

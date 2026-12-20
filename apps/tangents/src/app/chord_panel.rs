@@ -701,7 +701,7 @@ impl Tangents {
         if editors <= 0.0 {
             return full;
         }
-        let rest = super::chords::ROW_H + self.events_slot_h() + self.key_panel_h() + self.tools_row_h() + DRUMS_LEAST;
+        let rest = super::chords::ROW_H + self.events_slot_h() + self.key_panel_h() + DRUMS_LEAST;
         if editors - rest - full.panel_h() - BELOW < CANVAS_KEEP { self.panel_geo_at(true) } else { full }
     }
 

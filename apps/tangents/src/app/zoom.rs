@@ -40,7 +40,7 @@ pub const V_MAX: f32 = 3.0;
 pub const ROLL_ROW_H: f32 = 18.0;
 /// The sliders' travel.
 const H_SLIDER_W: f32 = 88.0;
-const V_SLIDER_H: f32 = 72.0;
+pub(super) const V_SLIDER_H: f32 = 72.0;
 
 /// `h` and `v` within their ranges.
 pub fn clamp(h: f32, v: f32) -> (f32, f32) {
@@ -287,7 +287,7 @@ impl Tangents {
     /// The canvas or piano roll's height at factor `v` with the drums as they are and all
     /// showing (the editors' column less the chord field, the lane, and the drums).
     fn fitted_editor_h(&self, v: f32) -> f32 {
-        let mut fixed = self.chords_h() + self.tools_row_h();
+        let mut fixed = self.chords_h();
         if self.view.editor != Editor::Canvas {
             fixed += crate::model::automation::HEADER_H + if self.view.lane_open { crate::model::automation::LANE_H } else { 0.0 };
         }

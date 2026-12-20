@@ -99,33 +99,14 @@ impl CanvasTool {
     }
 }
 
-/// Where the tool switcher sits: down the left of the editors (its submenus a strip beside it),
-/// or across in a row of its own between the chord field and the editor (its submenus further
-/// along that row). Kept in the prefs.
+/// Where the tool switcher sat when it could be laid out two ways. It is down the left of the
+/// editors only now: a kept `horizontal` is still read (old prefs files parse) and ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ToolsLayout {
     #[default]
     Vertical,
     Horizontal,
-}
-
-impl ToolsLayout {
-    pub fn parse(s: &str) -> Option<ToolsLayout> {
-        match s {
-            "vertical" => Some(ToolsLayout::Vertical),
-            "horizontal" => Some(ToolsLayout::Horizontal),
-            _ => None,
-        }
-    }
-
-    /// The other one (the switcher's own button).
-    pub fn other(self) -> ToolsLayout {
-        match self {
-            ToolsLayout::Vertical => ToolsLayout::Horizontal,
-            ToolsLayout::Horizontal => ToolsLayout::Vertical,
-        }
-    }
 }
 
 /// The popovers; at most one is open.
@@ -347,8 +328,8 @@ pub struct View {
     /// degrees; none: round); kept in the prefs (see `app::brush`, `model::ink`).
     pub brush_expression: f32,
     pub brush_tip: Option<f32>,
-    /// Where the tool switcher sits (kept in the prefs).
-    pub tools_layout: ToolsLayout,
+    /// The tool switcher's place under the canvas selection's panel (see `app::rail_drop`).
+    pub rail_drop: crate::app::rail_drop::RailDrop,
     /// The canvas instrument list's row under the pointer (its toggles show).
     pub list_hover: Option<usize>,
     /// A track's height being dragged (see `app::heights`).
@@ -467,7 +448,7 @@ impl Default for View {
             brush_smooth: crate::model::tidy::BRUSH_SMOOTH,
             brush_expression: 0.0,
             brush_tip: None,
-            tools_layout: ToolsLayout::Vertical,
+            rail_drop: Default::default(),
             list_hover: None,
             resizing: None,
             snap: true,
@@ -509,10 +490,12 @@ impl Default for View {
     }
 }
 
-/// The room left of the canvas for its selection's panel: the panel (narrow, its sliders'
-/// width: `app::shape_panel::PANEL_W`), its gaps, and the tool rail's option strip beside the
-/// rail (see `app::tips::pinned_spot`, which a test holds to it).
-pub const PANEL_ROOM: f32 = crate::ui::theme::RAIL_W + 160.0;
+/// The room left of the canvas for its selection's panel, past the tool rail's own room (the
+/// panel stands over the rail in the column down the window's left, see `app::rail_drop`): the
+/// panel (narrow, its sliders' width: `app::shape_panel::PANEL_W`) and the small gap after it
+/// (`app::tips::PANEL_GAP`), less the rail and the gap the layout already keeps. It is room
+/// enough for the rail's option strip beside the rail, too (a test holds it to both).
+pub const PANEL_ROOM: f32 = 152.0 + 4.0 - crate::ui::theme::RAIL_W - crate::ui::theme::GAP;
 /// The least the editors keep of their room when the panel's room is taken from it.
 pub const LEAST_EDITORS: f32 = 300.0;
 

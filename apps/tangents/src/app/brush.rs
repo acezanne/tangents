@@ -13,16 +13,14 @@ use super::{Message, Tangents};
 use crate::model::ink::NIBS;
 use crate::model::project::Prefs;
 use crate::model::tidy::BRUSH_SMOOTH;
-use super::tools::{Dir, tipped};
+use super::tools::tipped;
 use crate::state::{CanvasTool, Editor};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme;
-use iced::widget::{column, container, row, slider, space, text, vertical_slider};
+use iced::widget::{column, container, space, text, vertical_slider};
 use iced::{Alignment, Element, Length};
 
-/// The sliders' own length across; in a short row the shorter one. Upright, in the strip.
-const SLIDER_W: f32 = 84.0;
-const SLIDER_NARROW: f32 = 44.0;
+/// The sliders' length, upright in the strip.
 const SLIDER_UP: f32 = 64.0;
 
 /// The brush smoothing the prefs keep (the default without prefs or a value).
@@ -71,61 +69,34 @@ impl Tangents {
 
     /// The brush's submenu (see `tools`): smoothing and expression, each a slider with its
     /// value, and the tip. Down the strip beside the rail: an icon over an upright slider over
-    /// its number (the tooltip says what it is); across: a word or an icon before a slider.
-    pub(super) fn brush_menu(&self, dir: Dir) -> Element<'_, Message> {
+    /// its number (the tooltip says what it is).
+    pub(super) fn brush_menu(&self) -> Element<'_, Message> {
         let (v, x) = (self.view.brush_smooth, self.view.brush_expression);
         // The tip shows only with some expression: faint until then.
         let quiet = x <= 0.0;
-        let across = dir != Dir::Down;
         let tip_words = |w: &str, v: f32| format!("{w}  {}", words(v));
-        if !across {
-            let group = |glyph: Icon, s: Element<'static, Message>, v: f32, name: &str| {
-                let c = column![icon(glyph, 15.0, theme::text_dim()), s, text(short(v)).type_size(theme::CAPTION - 1.0).color(theme::text_dim())]
-                    .spacing(4)
-                    .align_x(Alignment::Center);
-                tipped(c, tip_words(name, v), false)
-            };
-            let upright = |v: f32, on: fn(f32) -> Message, done: Message| -> Element<'static, Message> {
-                vertical_slider(0.0..=1.0, v, on).step(0.01_f32).on_release(done).height(SLIDER_UP).width(16).style(theme::thin_slider).into()
-            };
-            let rule = || container(space()).width(18).height(1).style(theme::hairline(theme::line_strong()));
-            let nibs = tipped(crate::ui::nib::picker(&NIBS, self.view.brush_tip, quiet, true, Message::BrushTip), "tip".into(), false);
-            return column![
-                group(Icon::Smooth, upright(v, Message::BrushSmooth, Message::BrushSmoothDone), v, "smooth"),
-                rule(),
-                group(Icon::Expression, upright(x, Message::BrushExpression, Message::BrushExpressionDone), x, "expression"),
-                rule(),
-                nibs
-            ]
-            .spacing(8)
-            .align_x(Alignment::Center)
-            .width(Length::Fill)
-            .into();
-        }
-        let labels = dir == (Dir::Across { labels: true });
-        let w = if labels { SLIDER_W } else { SLIDER_NARROW };
-        let s = slider(0.0..=1.0, v, Message::BrushSmooth).step(0.01_f32).on_release(Message::BrushSmoothDone).width(w).style(theme::thin_slider);
-        let e =
-            slider(0.0..=1.0, x, Message::BrushExpression).step(0.01_f32).on_release(Message::BrushExpressionDone).width(w).style(theme::thin_slider);
-        let tip = crate::ui::nib::picker(&NIBS, self.view.brush_tip, quiet, false, Message::BrushTip);
-        let rule = || container(space()).width(1).height(12).style(theme::hairline(theme::line_strong()));
-        if !labels {
-            // Short of room: icons for the words, the amounts in the tooltips.
-            let icon_w = |glyph: Icon| icon(glyph, 15.0, theme::text_dim());
-            return row![
-                tipped(row![icon_w(Icon::Smooth), s].spacing(6).align_y(Alignment::Center), tip_words("smooth", v), true),
-                rule(),
-                tipped(row![icon_w(Icon::Expression), e].spacing(6).align_y(Alignment::Center), tip_words("expression", x), true),
-                rule(),
-                tipped(tip, "tip".into(), true)
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center)
-            .into();
-        }
-        let label = |w: &'static str| text(w).type_size(theme::CAPTION).color(theme::text_dim());
-        let value = |v: f32| container(text(words(v)).type_size(theme::CAPTION).color(theme::text())).width(30);
-        row![label("smooth"), s, value(v), rule(), label("expression"), e, value(x), rule(), label("tip"), tip].spacing(8).align_y(Alignment::Center).into()
+        let group = |glyph: Icon, s: Element<'static, Message>, v: f32, name: &str| {
+            let c = column![icon(glyph, 15.0, theme::text_dim()), s, text(short(v)).type_size(theme::CAPTION - 1.0).color(theme::text_dim())]
+                .spacing(4)
+                .align_x(Alignment::Center);
+            tipped(c, tip_words(name, v))
+        };
+        let upright = |v: f32, on: fn(f32) -> Message, done: Message| -> Element<'static, Message> {
+            vertical_slider(0.0..=1.0, v, on).step(0.01_f32).on_release(done).height(SLIDER_UP).width(16).style(theme::thin_slider).into()
+        };
+        let rule = || container(space()).width(18).height(1).style(theme::hairline(theme::line_strong()));
+        let nibs = tipped(crate::ui::nib::picker(&NIBS, self.view.brush_tip, quiet, true, Message::BrushTip), "tip".into());
+        column![
+            group(Icon::Smooth, upright(v, Message::BrushSmooth, Message::BrushSmoothDone), v, "smooth"),
+            rule(),
+            group(Icon::Expression, upright(x, Message::BrushExpression, Message::BrushExpressionDone), x, "expression"),
+            rule(),
+            nibs
+        ]
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .width(Length::Fill)
+        .into()
     }
 }
 
@@ -225,17 +196,16 @@ mod tests {
 
     #[test]
     fn the_submenu_is_there_with_the_brush_and_the_wave_only() {
-        use super::super::tools::Dir;
         let mut a = app();
-        assert!(a.submenu(Dir::Down).is_some());
+        assert!(a.submenu().is_some());
         for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave] {
             let _ = a.update(Message::SetCanvasTool(t));
-            assert_eq!(a.submenu(Dir::Down).is_some(), t == CanvasTool::Wave, "{t:?}");
+            assert_eq!(a.submenu().is_some(), t == CanvasTool::Wave, "{t:?}");
         }
         let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
-        assert!(a.submenu(Dir::Across { labels: true }).is_some());
+        assert!(a.submenu().is_some());
         a.view.editor = Editor::Roll;
-        assert!(a.submenu(Dir::Down).is_none(), "not with the piano roll");
+        assert!(a.submenu().is_none(), "not with the piano roll");
     }
 
     #[test]
@@ -319,6 +289,7 @@ mod tests {
             crate::app::canvas::render_for(&a.studio, &[plain], a.view.grid, &a.projects.meta.tracks),
             "at 0: as without"
         );
+        a.view.canvas_tool = crate::state::CanvasTool::Select;
         a.view.shape_sel = vec![0];
         for v in [0.5, 1.0] {
             let _ = a.update(Message::Tip(super::super::tips::TipMsg::Expression(v)));

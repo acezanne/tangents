@@ -8,6 +8,7 @@
 //! - **The head** stacks to fit: what the shape is and whose (`curve · synth 1`), where and how
 //!   long (`2.1 · 3.75 beats`), then the quiet toggles (steps, transform, physics) on a line or
 //!   two.
+//! - **Under the head**, mirror in time and in pitch (invert), acting on what is selected.
 //! - Every sound parameter in it is the shared bound control (`bind`): the same right-click
 //!   menu, pick mode, auto-automate (its lane opens at the panel's foot) and readout as
 //!   anywhere else.
@@ -35,6 +36,8 @@ pub const STACK_H: f32 = HEAD_H + TRACK_H;
 pub const PANEL_ID: &str = "shape.panel";
 /// A line of the panel's head.
 const TITLE_H: f32 = 15.0;
+/// The mirror buttons' row (and each button's side).
+const MIRROR_H: f32 = 24.0;
 
 /// How a bound slider sits in the panel (see `bind::SliderLook::stacked`).
 pub(super) fn stacked() -> super::bind::SliderLook {
@@ -83,6 +86,23 @@ impl<'a> Rows<'a> {
             self.push(name, e, h);
         }
     }
+}
+
+/// Mirror in time and in pitch (invert) on the selected shapes: the same messages, keys and
+/// tips as they had in the tool switcher.
+fn mirror_row<'a>() -> Element<'a, Message> {
+    use crate::state::Axis;
+    use crate::ui::icons::{Icon, icon};
+    let b = |glyph: Icon, axis: Axis, tip: &str| {
+        let b = iced::widget::button(container(icon(glyph, 15.0, theme::text_dim())).center(Length::Fill))
+            .width(MIRROR_H)
+            .height(MIRROR_H)
+            .padding(0)
+            .style(theme::icon_button(false))
+            .on_press(Message::Mirror(axis));
+        super::tools::tipped(b, tip.to_string())
+    };
+    row![b(Icon::MirrorTime, Axis::Time, "mirror in time  ⇧h"), b(Icon::MirrorPitch, Axis::Pitch, "mirror in pitch  ⇧v")].spacing(4).align_y(Alignment::Center).height(MIRROR_H).into()
 }
 
 /// The head's two lines of words from a shape's tooltip (`kind · instrument · place · length ·
@@ -142,6 +162,7 @@ impl Tangents {
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
         let mut rows = Rows::default();
         self.shape_head(&mut rows);
+        rows.push("mirror", mirror_row(), MIRROR_H);
         for f in [Field::Velocity, Field::Smooth, Field::Simplify] {
             if let Some(r) = self.shape_row(&ids, f) {
                 rows.push(f.label(), r, STACK_H);

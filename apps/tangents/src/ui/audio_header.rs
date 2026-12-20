@@ -1,5 +1,6 @@
 //! An audio track's header: fold chevron, colour dot and name (the file's), what it is ("loop ·
-//! 2 bars", "one-shot"), "file missing" when its audio is not there, then mute and remove. An
+//! 2 bars", "one-shot"), "file missing" when its audio is not there, then record, extract,
+//! mute and solo, and remove. An
 //! empty one (from the add menu) has "choose" (the file dialog; a file dropped on the window
 //! goes into it too).
 
@@ -32,6 +33,10 @@ pub struct Header<'a> {
     /// The extract popup, while open.
     pub extract: Option<Element<'a, Message>>,
 }
+
+/// The record button's and the extract button's ids (what the tests measure).
+pub const REC_ID: &str = "audio.head.rec";
+pub const EXTRACT_ID: &str = "audio.head.extract";
 
 fn msg(m: AudioMsg) -> Message {
     Message::Audio(m)
@@ -78,17 +83,53 @@ impl<'a> Header<'a> {
         if self.empty {
             r = r.push(choose_button(t));
         }
+        // Record, then extract (notes from the audio).
+        let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
+        r = r.push(container(crate::ui::head_buttons::rec(self.rec_open, self.recording, crate::app::record::toggle(t), rec_tip)).id(REC_ID));
         let has_audio = !self.empty && !self.missing;
         let open = self.extract.is_some();
         let trigger = menu::icon_button(Icon::Extract, 14.0, has_audio.then_some(Message::Toggle(crate::state::Popup::Extract(t))), open);
         let trigger = if has_audio { tip(trigger, "notes from this audio: melody to shape, or drums") } else { trigger };
-        r = r.push(anchored(trigger, self.extract, Align::End, Message::Dismiss));
-        let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
-        r = r.push(crate::ui::head_buttons::rec(self.rec_open, self.recording, crate::app::record::toggle(t), rec_tip));
+        r = r.push(container(anchored(trigger, self.extract, Align::End, Message::Dismiss)).id(EXTRACT_ID));
         let solo = Message::Mix(crate::app::mixer::MixMsg::Solo(crate::model::mix::Channel::Audio(t)));
         r = r.push(crate::ui::head_buttons::mute_solo(self.muted, self.soloed, msg(AudioMsg::Mute(t)), solo));
         r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::advanced::widget::{Id, Operation};
+
+    /// In the window, an audio track's header: record first, then extract.
+    #[test]
+    fn in_the_window_record_comes_before_extract() {
+        let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        l.step("size=1440x900").unwrap();
+        l.step("msg=rec").unwrap();
+        struct B(Vec<(&'static str, iced::Rectangle)>);
+        impl Operation for B {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                for n in [super::REC_ID, super::EXTRACT_ID] {
+                    if id == Some(&Id::new(n)) {
+                        self.0.push((n, bounds));
+                    }
+                }
+            }
+        }
+        let mut b = B(Vec::new());
+        l.operate(&mut b);
+        let at = |n: &str| b.0.iter().find(|x| x.0 == n).map(|x| x.1).unwrap_or_else(|| panic!("{n} in the header"));
+        let (rec, extract) = (at(super::REC_ID), at(super::EXTRACT_ID));
+        assert!(rec.x + rec.width <= extract.x, "record {rec:?} before extract {extract:?}");
+        assert!((rec.center_y() - extract.center_y()).abs() <= 1.0, "on one line");
     }
 }
