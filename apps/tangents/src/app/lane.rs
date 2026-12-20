@@ -77,7 +77,8 @@ impl LaneDrag {
 pub enum LaneParams {
     /// A built-in instrument: its descriptors.
     Builtin(&'static PluginInfo),
-    /// A hosted VST3 instrument: its parameters, without the per-controller proxies.
+    /// A hosted instrument (VST3, CLAP, Audio Unit): its parameters, without a VST3's
+    /// per-controller proxies.
     Hosted(String, Vec<&'static ParamInfo>),
     /// No lane: why, in one line.
     Unavailable(String),
@@ -89,8 +90,8 @@ impl LaneParams {
         if let Some(info) = soundcraft_dsp::plugin_info(id) {
             return LaneParams::Builtin(info);
         }
-        if id.starts_with("vst3:")
-            && let Some(info) = soundcraft_vst3_host::plugin_info(id)
+        if soundcraft_mix::is_third_party(id)
+            && let Some(info) = soundcraft_engine::cmd::plugin_info(id)
         {
             let params: Vec<&'static ParamInfo> = info
                 .params
@@ -101,7 +102,12 @@ impl LaneParams {
                 .collect();
             return LaneParams::Hosted(id.to_string(), params);
         }
-        LaneParams::Unavailable("automation reaches built-in and vst3 instruments; this one keeps its parameters to itself".into())
+        let why = if soundcraft_mix::is_third_party(id) {
+            "this plug-in did not load, so its parameters are out of reach"
+        } else {
+            "this instrument keeps its parameters to itself"
+        };
+        LaneParams::Unavailable(why.into())
     }
 
     pub fn all(&self) -> Vec<&'static ParamInfo> {
@@ -664,5 +670,22 @@ mod tests {
         let t = ticks(&a);
         assert!(t.windows(2).any(|w| w[1] - w[0] == 1), "{t:?}");
         assert!(a.status.is_none(), "{:?}", a.status);
+    }
+
+    /// A hosted plug-in that is not a VST3 (here an Audio Unit macOS ships with) offers its
+    /// parameters to the lane and the matrix like a VST3 does.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hosted_audio_unit_offers_its_parameters() {
+        use super::LaneParams;
+        const LOWPASS: &str = "au:aufx:lpas:appl";
+        if soundcraft_engine::cmd::plugin_info(LOWPASS).is_none() {
+            return;
+        }
+        let lane = LaneParams::for_instrument(Some(LOWPASS));
+        assert!(matches!(lane, LaneParams::Hosted(..)), "{lane:?}");
+        let cutoff = lane.all().into_iter().find(|p| p.unit == soundcraft_dsp::Unit::Hz).expect("a cutoff");
+        assert!(crate::app::matrix::find_param(LOWPASS, cutoff.id).is_some(), "a matrix target");
+        assert!(matches!(LaneParams::for_instrument(Some("au:aumu:none:none")), LaneParams::Unavailable(_)));
     }
 }

@@ -1,5 +1,7 @@
 //! Integration tests, built as one test binary: each file is a module.
 
+#[cfg(target_os = "macos")]
+mod au_e2e;
 mod bounce;
 mod clap_e2e;
 mod commit_multichannel;

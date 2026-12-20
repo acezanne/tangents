@@ -56,8 +56,9 @@ pub fn instrument_value(t: &Track, id: &str, at: Samples) -> Option<f32> {
 }
 
 /// Sends the lanes in `order` (indexes into `lanes`, one per parameter, as `apply_params` keeps
-/// them) whose parameter is not in the instrument's stored map, when their value changed. Values
-/// sent are remembered by lane index in `slot.unmapped`, which keeps its allocation.
+/// them) whose parameter is not in the slot's stored map (the instrument's or a hosted insert's), when
+/// their value changed. Values sent are remembered by lane index in `slot.unmapped`, which keeps
+/// its allocation.
 pub(crate) fn apply_unmapped(slot: &mut PluginSlot, ins: &Insert, lanes: &[AutomationLane], order: &[usize], pos: Samples) {
     let mut k = 0usize;
     for &j in order {

@@ -147,7 +147,8 @@ pub fn range_of(p: &ParamInfo) -> ModRange {
 }
 
 /// The parameters plugin `id` offers: a built-in's (but the drum sampler's custom kit number),
-/// a hosted VST3's without its MIDI controller stand-ins. Empty for one that keeps them to itself.
+/// a hosted one's (VST3, CLAP, Audio Unit) without a VST3's MIDI controller stand-ins. Empty for
+/// one that did not load.
 pub fn plugin_params(id: &str) -> Vec<&'static ParamInfo> {
     super::lane::LaneParams::for_instrument(Some(id)).all()
 }
@@ -295,7 +296,7 @@ impl Tangents {
         }
         if let Some(ins) = &t.instrument {
             let drums = self.studio.is_drum_track(t.id);
-            let builtin = !ins.plugin.starts_with("vst3:");
+            let builtin = !soundcraft_mix::is_third_party(&ins.plugin);
             let params = plugin_params(&ins.plugin);
             let thing = if drums { "kit".to_string() } else { plugin_name(&ins.plugin) };
             if drums {
@@ -328,7 +329,7 @@ impl Tangents {
         }
         for (slot, ins) in t.mixer.inserts.iter().enumerate() {
             let (Some(ins), Ok(slot)) = (ins, u8::try_from(slot)) else { continue };
-            let kind = if ins.plugin.starts_with("vst3:") { Kind::Plugin } else { Kind::Effect };
+            let kind = if soundcraft_mix::is_third_party(&ins.plugin) { Kind::Plugin } else { Kind::Effect };
             let thing = plugin_name(&ins.plugin);
             for p in plugin_params(&ins.plugin) {
                 let what = What::Param { slot: Slot::Insert { slot, plugin: ins.plugin.clone() }, param: p.id.to_string() };
@@ -854,7 +855,7 @@ fn plugin_name(id: &str) -> String {
     }
     soundcraft_dsp::plugin_info(id)
         .map(|i| i.short_name.to_lowercase())
-        .or_else(|| soundcraft_vst3_host::plugin_info(id).map(|i| i.name.to_lowercase()))
+        .or_else(|| soundcraft_engine::cmd::plugin_info(id).map(|i| i.name.to_lowercase()))
         .unwrap_or_else(|| id.to_lowercase())
 }
 

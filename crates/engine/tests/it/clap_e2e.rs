@@ -127,3 +127,41 @@ fn clap_state_is_captured_stored_and_restored_before_the_first_block() {
     let half = gain_of(e.session());
     assert!((half - reference / 3.0).abs() < 1e-5, "{half} vs {}", reference / 3.0);
 }
+
+/// The CLAP fixture synth as a track's instrument: a MIDI clip's note sounds in an offline
+/// mixdown exactly while it is held (the synth outputs a constant while a note is down).
+#[test]
+fn clap_instrument_plays_a_midi_clip_in_a_mixdown() {
+    install_fixture();
+    let mut e = Engine::default();
+    let r = e.execute("track.new", &json!({"kind": "instrument", "instrument": "clap:org.soundcraft.test.synth"})).unwrap();
+    let track = r["tracks"][0].as_u64().unwrap();
+    let r = e.execute("midi.new_clip", &json!({"track": track, "start": 0, "length": 96_000})).unwrap();
+    let clip = r["clip"].as_u64().unwrap();
+    // 960 ticks are 24000 samples at 120 bpm: the note is held from 24000 to 48000.
+    e.execute("midi.note_add", &json!({"clip": clip, "pitch": 60, "start_ticks": 960, "length_ticks": 960, "velocity": 100})).unwrap();
+    let out = soundcraft_mix::render_range(e.session(), Range::new(0, 72_000), 512);
+    assert!(out[0][12_000].abs() < 1e-6, "silent before the note: {}", out[0][12_000]);
+    assert!(out[0][36_000] > 0.1, "the note sounds: {}", out[0][36_000]);
+    assert!(out[0][60_000].abs() < 1e-6, "silent after the release: {}", out[0][60_000]);
+}
+
+/// An automation lane on a CLAP insert's parameter (what the app's bound controls write)
+/// drives the plugin in a mixdown: gain 2 at the start, 0.5 from the middle on.
+#[test]
+fn clap_insert_follows_its_automation_lane_in_a_mixdown() {
+    install_fixture();
+    let mut e = Engine::default();
+    let s = e.session_mut();
+    let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
+    s.pool.insert(SourceId(79), Arc::new(SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: vec![vec![0.25; 48_000]] })));
+    let id = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(id, "dc", SourceId(79), 0, 0, 48_000));
+    e.execute("mix.insert", &json!({"track": t.0, "plugin": "clap:org.soundcraft.test.gain"})).unwrap();
+    for (at, value) in [(0, 2.0), (20_000, 2.0), (24_000, 0.5)] {
+        e.execute("automation.set_point", &json!({"track": t.0, "param": "plugin:0:7", "at": at, "value": value})).unwrap();
+    }
+    let out = soundcraft_mix::render_range(e.session(), Range::new(0, 48_000), 512);
+    let (early, late) = (out[0][8_000], out[0][40_000]);
+    assert!(late > 0.0 && early > 3.0 * late, "gain 2 then 0.5: {early} vs {late}");
+}

@@ -2057,19 +2057,19 @@ impl Studio {
 
     // ---- plugins ----------------------------------------------------------------------------
 
-    /// Hosted instrument plugins (VST3 and CLAP), by name.
+    /// Hosted instrument plugins (VST3, CLAP and Audio Units), by name.
     pub fn hosted_instruments(&mut self) -> Vec<Plugin> {
         self.hosted_plugins(true)
     }
 
-    /// The scanned third-party plugins (VST3, CLAP) that are instruments, or effects.
+    /// The scanned third-party plugins (VST3, CLAP, Audio Units) that are instruments, or effects.
     pub fn hosted_plugins(&mut self, instruments: bool) -> Vec<Plugin> {
         let mut out = Vec::new();
         // The look-only instance scans nobody's plugins.
         if crate::isolation::on() {
             return out;
         }
-        for cmd in ["engine.vst3_plugins", "engine.clap_plugins"] {
+        for cmd in ["engine.vst3_plugins", "engine.clap_plugins", "engine.au_plugins"] {
             let Ok(list) = run(&mut self.engine, cmd, &json!({})) else { continue };
             for p in list.as_array().into_iter().flatten() {
                 if p["is_instrument"].as_bool() == Some(instruments)

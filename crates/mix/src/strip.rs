@@ -1046,7 +1046,9 @@ pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
         }
         val
     });
-    if i == INSTRUMENT_SLOT {
+    // A hosted plugin keeps its values in its own state, so its stored map is empty: its lanes
+    // are sent all the same, on an insert as on the instrument.
+    if i == INSTRUMENT_SLOT || is_third_party(&ins.plugin) {
         apply_unmapped(slot, ins, lanes, &order, pos);
     }
     slot.lanes = order;

@@ -386,7 +386,7 @@ impl Studio {
         self.param_of(self.drums, id)
     }
 
-    /// The scanned third-party effects (VST3, CLAP), by name.
+    /// The scanned third-party effects (VST3, CLAP, Audio Units), by name.
     pub fn hosted_effects(&mut self) -> Vec<crate::studio::Plugin> {
         self.hosted_plugins(false)
     }

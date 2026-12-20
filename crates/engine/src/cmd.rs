@@ -67,6 +67,7 @@ mod panic_probe {
     }
 }
 
+pub use clap::plugin_info;
 pub use clip_more::is_looped;
 pub use file::bounce_job;
 
