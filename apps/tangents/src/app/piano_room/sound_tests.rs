@@ -2,7 +2,8 @@
 //! inspector's own controls on the room's own document (see `doc`), kept, and never the open
 //! project's.
 
-use super::{Fold, RoomMsg};
+use super::RoomMsg;
+use super::place::PanelMsg;
 use crate::app::hotspots::HotMsg;
 use crate::app::inst_switch::{InstMsg, Pos};
 use crate::app::mixer::MixMsg;
@@ -126,9 +127,7 @@ fn each_instrument_the_switch_chooses_sounds_and_differs_from_the_piano() {
         peaks.push((name, peak(&x)));
     }
     // The panel builds on each (its tone and effects open).
-    for f in [Fold::Sound, Fold::Instrument, Fold::Tone, Fold::Effects] {
-        let _ = a.update(Message::Room(RoomMsg::Fold(f)));
-    }
+    let _ = a.update(Message::Room(RoomMsg::Card(PanelMsg::Expand)));
     for pos in [Pos::Piano, Pos::Synth, Pos::Mid, Pos::Noise] {
         pick(&mut a, pos);
         let _ = a.room_panel();
@@ -223,9 +222,7 @@ fn an_effect_added_in_the_room_is_heard_and_its_level_too() {
     let after = rms(&strike(&mut a, 24_000));
     assert!(after < before * 0.8, "and is heard ({before:.4} -> {after:.4})");
     // Its effects' section builds, and the level row.
-    for f in [Fold::Sound, Fold::Effects] {
-        let _ = a.update(Message::Room(RoomMsg::Fold(f)));
-    }
+    let _ = a.update(Message::Room(RoomMsg::Card(PanelMsg::Expand)));
     let _ = a.room_panel();
 }
 
@@ -278,9 +275,7 @@ fn nothing_done_in_the_room_touches_the_open_project() {
     let before = project_state(&a);
     let pending = Scoped::main(&a.projects).pending();
     enter(&mut a);
-    for f in [Fold::Sound, Fold::Instrument, Fold::Tone, Fold::Effects] {
-        let _ = a.update(Message::Room(RoomMsg::Fold(f)));
-    }
+    let _ = a.update(Message::Room(RoomMsg::Card(PanelMsg::Expand)));
     let _ = a.room_panel();
     pick(&mut a, Pos::Synth);
     for id in ["cutoff", "resonance"] {
@@ -366,7 +361,6 @@ fn the_hd_switch_answers_on_the_rooms_piano() {
         assert_eq!(now, was, "inert without the samples");
     }
     assert_eq!(Scoped::main(&a.studio).engine.revision, project, "the project's piano untouched");
-    let _ = a.update(Message::Room(RoomMsg::Fold(Fold::Sound)));
-    let _ = a.update(Message::Room(RoomMsg::Fold(Fold::Tone)));
+    let _ = a.update(Message::Room(RoomMsg::Card(PanelMsg::Expand)));
     let _ = a.room_panel();
 }

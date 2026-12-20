@@ -258,8 +258,7 @@ fn the_capture_refers_to_a_library_piece_by_its_id() {
 
 /// The room drawn offscreen, at 960×640, the library given.
 fn window() -> Option<Look> {
-    let mut a = app(true)?;
-    a.room.panel_open = true;
+    let a = app(true)?;
     let mut look = Look::new(a).ok()?;
     look.step("scale=1").ok()?;
     look.step("size=960x640").ok()?;

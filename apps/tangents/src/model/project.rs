@@ -293,10 +293,11 @@ pub struct PianoRoomPrefs {
     pub note_colour: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_scale: Option<String>,
-    /// The control panel's sections and subsections open (by id, see
-    /// `app::piano_room::Fold::id`; none: all folded).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub folds: Vec<String>,
+    /// The control panel: condensed or expanded, its section, its drawer, its place and size
+    /// (`None`: condensed at its default place; see `app::piano_room::place`). The folds kept
+    /// before it (`folds`) are read and ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<RoomPanelPrefs>,
     /// Input › code: the pattern's text (`None`: empty) and its tempo (`None`: 120 bpm). Its
     /// playing is not kept (it starts paused).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -333,6 +334,38 @@ pub struct PianoRoomPrefs {
     /// The bottom roll's notes in the note colours (the holographic pane's).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roll_colours: bool,
+}
+
+/// The piano room panel's remembered state (see `app::piano_room::place`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoomPanelPrefs {
+    /// Expanded (the sections under the header), not condensed to the header.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expanded: bool,
+    /// The section switch's rest: "sound", "both" or "look" (`None`: sound).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// The source whose drawer is open: "midi", "file", "code" or "captures".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawer: Option<String>,
+    /// Its place: from the window's right edge (`right`) or left edge, `dx` points to the
+    /// panel's same edge, its top `y` points down (`None`: the default, top right).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<RoomPanelAt>,
+    /// A column's width, points (`None`: the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w: Option<f32>,
+    /// The expanded height, points (`None`: down to the window's bottom).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<f32>,
+}
+
+/// Where the piano room panel stands (see [`RoomPanelPrefs::at`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RoomPanelAt {
+    pub right: bool,
+    pub dx: f32,
+    pub y: f32,
 }
 
 /// One theme mode's piano room colours ("#rrggbb"; `None`: the theme's main background, the

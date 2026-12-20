@@ -1,0 +1,294 @@
+//! A section switch drawn as a DJ mixer's crossfader: a word at each end of one hairline (the
+//! active one bright, the other dim), a small upright cap with a line down its middle riding
+//! the line, a faint "a" and "b" by the line's ends. No ticks on the line; two faint crossfade
+//! curves cross it instead (one falling from the left, one rising toward the right, crossing in
+//! the middle), the active side's a little brighter.
+//!
+//! Three rests: left, right and (where the host allows it) the middle. The cap is dragged along
+//! the line (a press on the line away from the cap takes it there first) and published where it
+//! is let go, with the rest nearest to it; a click on a word jumps to that end. The host slides
+//! the cap to the rest (see [`ease`]) and gives its place back as [`Fader::shown`].
+//!
+//! Its own kind of control, apart from the app's ring sliders (see `ring`): it switches what is
+//! shown, it does not set a value.
+
+use crate::ui::key_panel::text as draw_text;
+use crate::ui::theme::{self, Typeset as _, fade};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, Path, Stroke};
+use iced::widget::text::Alignment as Align;
+use iced::widget::{button, row, text};
+use iced::{Alignment, Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
+
+/// The line's band (the canvas' height).
+pub const HEIGHT: f32 = 26.0;
+/// The cap: an upright rounded rectangle.
+const CAP_W: f32 = 9.0;
+const CAP_H: f32 = 17.0;
+/// The line's inset at either end (half a cap and a little).
+const INSET: f32 = CAP_W / 2.0 + 3.0;
+/// How far the curves swing above and below the line.
+const SWING: f32 = 7.0;
+/// The words' size.
+const WORDS: f32 = theme::TEXT_MD + 1.0;
+
+/// Where the cap rests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Rest {
+    #[default]
+    Left,
+    Middle,
+    Right,
+}
+
+impl Rest {
+    /// Its place along the line (0 … 1).
+    pub fn at(self) -> f32 {
+        match self {
+            Rest::Left => 0.0,
+            Rest::Middle => 0.5,
+            Rest::Right => 1.0,
+        }
+    }
+
+    /// The rest nearest to `x` (0 … 1); without the middle, the nearer end.
+    pub fn nearest(x: f32, middle: bool) -> Rest {
+        if middle {
+            if x < 0.25 {
+                Rest::Left
+            } else if x > 0.75 {
+                Rest::Right
+            } else {
+                Rest::Middle
+            }
+        } else if x < 0.5 {
+            Rest::Left
+        } else {
+            Rest::Right
+        }
+    }
+}
+
+/// What the switch did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FaderInput {
+    /// A word clicked: to that end.
+    Jump(Rest),
+    /// The cap let go at `from` (0 … 1): to the rest nearest to it.
+    Release { from: f32, to: Rest },
+}
+
+/// The switch as drawn now.
+#[derive(Clone, Copy, Debug)]
+pub struct Fader<'a> {
+    pub left: &'a str,
+    pub right: &'a str,
+    /// The rest chosen (its words lit: both in the middle).
+    pub rest: Rest,
+    /// The cap's place (0 … 1; between rests while it slides).
+    pub shown: f32,
+    /// The middle rest is there.
+    pub middle: bool,
+}
+
+/// The eased share of a slide `t` (0 … 1) of the way: quick away, settling in.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// The switch: the left word, the line with its cap, the right word.
+pub fn switch<'a, M: Clone + 'a>(f: Fader<'a>, on: impl Fn(FaderInput) -> M + 'a) -> Element<'a, M> {
+    let lit = |r: Rest| f.rest == r || f.rest == Rest::Middle;
+    let word = |w: &'a str, r: Rest| {
+        let ink = if lit(r) { theme::text() } else { theme::text_faint() };
+        button(text(w).type_size(WORDS).color(ink).wrapping(text::Wrapping::None))
+            .padding([2, 0])
+            .style(theme::icon_button(false))
+            .on_press(on(FaderInput::Jump(r)))
+    };
+    let line: Element<'a, FaderInput> =
+        canvas::Canvas::new(Line { rest: f.rest, shown: f.shown.clamp(0.0, 1.0), middle: f.middle }).width(Length::Fill).height(HEIGHT).into();
+    let (left, right) = (word(f.left, Rest::Left), word(f.right, Rest::Right));
+    let line = line.map(on);
+    row![left, line, right].spacing(8).align_y(Alignment::Center).into()
+}
+
+struct Line {
+    rest: Rest,
+    shown: f32,
+    middle: bool,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// The cap held: where it is (0 … 1) and the pointer's offset from its centre.
+    held: Option<(f32, f32)>,
+    hover: bool,
+}
+
+/// The line's ends in a canvas `w` wide.
+fn ends(w: f32) -> (f32, f32) {
+    (INSET, (w - INSET).max(INSET + 1.0))
+}
+
+/// The cap's centre at `x` (0 … 1) in a canvas `w` wide.
+fn cap_x(x: f32, w: f32) -> f32 {
+    let (a, b) = ends(w);
+    a + (b - a) * x
+}
+
+/// The share along the line at `px` (canvas points).
+fn share(px: f32, w: f32) -> f32 {
+    let (a, b) = ends(w);
+    ((px - a) / (b - a)).clamp(0.0, 1.0)
+}
+
+impl Line {
+    fn place(&self, state: &State) -> f32 {
+        state.held.map_or(self.shown, |h| h.0)
+    }
+
+    fn on_cap(&self, state: &State, p: Point, w: f32) -> bool {
+        (p.x - cap_x(self.place(state), w)).abs() <= CAP_W / 2.0 + 3.0
+    }
+}
+
+impl canvas::Program<FaderInput> for Line {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<FaderInput>> {
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let p = cursor.position_in(bounds)?;
+                // On the cap: picked up where it is; elsewhere on the line: brought there.
+                let grip = if self.on_cap(state, p, bounds.width) { p.x - cap_x(self.place(state), bounds.width) } else { 0.0 };
+                state.held = Some((share(p.x - grip, bounds.width), grip));
+                Some(Action::request_redraw().and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let Some((_, grip)) = state.held {
+                    let p = cursor.position()?;
+                    state.held = Some((share(p.x - bounds.x - grip, bounds.width), grip));
+                    return Some(Action::request_redraw().and_capture());
+                }
+                let hover = cursor.position_in(bounds).is_some_and(|p| self.on_cap(state, p, bounds.width));
+                (hover != state.hover).then(|| {
+                    state.hover = hover;
+                    Action::request_redraw()
+                })
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                let (from, _) = state.held.take()?;
+                Some(Action::publish(FaderInput::Release { from, to: Rest::nearest(from, self.middle) }).and_capture())
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let y = (HEIGHT / 2.0).round() + 0.5;
+        let (a, b) = ends(w);
+        // The crossfade curves: the left's falling, the right's rising, crossing on the line.
+        let (ka, kb) = match self.rest {
+            Rest::Left => (0.2, 0.09),
+            Rest::Right => (0.09, 0.2),
+            Rest::Middle => (0.14, 0.14),
+        };
+        let curve = |sign: f32| {
+            Path::new(|p| {
+                let n = 32;
+                for i in 0..=n {
+                    let t = i as f32 / n as f32;
+                    let pt = Point::new(a + (b - a) * t, y - sign * SWING * (std::f32::consts::PI * t).cos());
+                    if i == 0 { p.move_to(pt) } else { p.line_to(pt) }
+                }
+            })
+        };
+        let thin = |c: iced::Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(1.0).with_color(c) };
+        f.stroke(&curve(1.0), thin(fade(theme::text(), ka * 0.6)));
+        f.stroke(&curve(-1.0), thin(fade(theme::text(), kb * 0.6)));
+        // The line, plain: no ticks.
+        f.stroke(&Path::line(Point::new(a, y), Point::new(b, y)), thin(theme::line_strong()));
+        // The helper marks by the ends.
+        let mark = fade(theme::text_faint(), 0.7);
+        draw_text(&mut f, "a", Point::new(a - INSET + 1.0, y + SWING + 3.0), theme::CAPTION - 1.5, mark, Align::Left);
+        draw_text(&mut f, "b", Point::new(b + INSET - 1.0, y + SWING + 3.0), theme::CAPTION - 1.5, mark, Align::Right);
+        // The cap: a halo of the ground, a faint glass body, a thin edge, a line down its middle.
+        let held = state.held.is_some();
+        let edge = if held {
+            1.0
+        } else if state.hover {
+            0.8
+        } else {
+            0.62
+        };
+        let cx = cap_x(self.place(state), w).round();
+        let top = Point::new(cx - CAP_W / 2.0, y - CAP_H / 2.0);
+        let size = Size::new(CAP_W, CAP_H);
+        let halo = Path::rounded_rectangle(Point::new(top.x - 2.0, top.y - 2.0), Size::new(CAP_W + 4.0, CAP_H + 4.0), 4.0.into());
+        f.fill(&halo, fade(theme::background(), 0.8));
+        let cap = Path::rounded_rectangle(top, size, 2.5.into());
+        f.fill(&cap, fade(theme::text(), if held || state.hover { 0.16 } else { 0.1 }));
+        f.stroke(&cap, Stroke::default().with_width(1.0).with_color(fade(theme::text(), edge)));
+        f.stroke(&Path::line(Point::new(cx + 0.5, top.y + 3.5), Point::new(cx + 0.5, top.y + CAP_H - 3.5)), thin(fade(theme::text(), edge * 0.9)));
+        vec![f.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        if state.held.is_some() {
+            return mouse::Interaction::Grabbing;
+        }
+        match cursor.position_in(bounds) {
+            Some(p) if self.on_cap(state, p, bounds.width) => mouse::Interaction::Grab,
+            Some(_) => mouse::Interaction::Pointer,
+            None => mouse::Interaction::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Line, Rest, State, ease};
+    use iced::widget::canvas::{Event, Program};
+    use iced::{Point, Rectangle, Size, mouse};
+
+    #[test]
+    fn three_rests_and_without_the_middle_only_the_ends() {
+        assert_eq!([Rest::Left, Rest::Middle, Rest::Right].map(Rest::at), [0.0, 0.5, 1.0]);
+        assert_eq!(Rest::nearest(0.1, true), Rest::Left);
+        assert_eq!(Rest::nearest(0.45, true), Rest::Middle);
+        assert_eq!(Rest::nearest(0.6, true), Rest::Middle);
+        assert_eq!(Rest::nearest(0.9, true), Rest::Right);
+        assert_eq!(Rest::nearest(0.45, false), Rest::Left);
+        assert_eq!(Rest::nearest(0.55, false), Rest::Right);
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert!(ease(0.5) > 0.5, "quick away, settling in");
+    }
+
+    /// The cap pressed at `from` and let go at `to` (canvas points along a 200 pt line): what
+    /// was published, as its debug words.
+    fn drag(line: &Line, from: f32, to: f32) -> String {
+        let bounds = Rectangle::new(Point::new(100.0, 50.0), Size::new(200.0, super::HEIGHT));
+        let at = |x: f32| mouse::Cursor::Available(Point::new(100.0 + x, 50.0 + super::HEIGHT / 2.0));
+        let mut st = State::default();
+        let _ = line.update(&mut st, &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, at(from));
+        let _ = line.update(&mut st, &Event::Mouse(mouse::Event::CursorMoved { position: Point::new(100.0 + to, 60.0) }), bounds, at(to));
+        let out = line.update(&mut st, &Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)), bounds, at(to));
+        format!("{out:?}")
+    }
+
+    #[test]
+    fn the_cap_dragged_snaps_to_the_nearest_rest_on_release() {
+        let line = Line { rest: Rest::Left, shown: 0.0, middle: true };
+        let cap = super::cap_x(0.0, 200.0);
+        assert!(drag(&line, cap, 105.0).contains("to: Middle"), "{}", drag(&line, cap, 105.0));
+        assert!(drag(&line, cap, 190.0).contains("to: Right"));
+        assert!(drag(&line, 150.0, 20.0).contains("to: Left"), "a press on the line away from the cap takes it too");
+        let narrow = Line { middle: false, ..line };
+        assert!(drag(&narrow, cap, 105.0).contains("to: Right"), "no middle: the nearer end");
+        assert!(drag(&narrow, cap, 90.0).contains("to: Left"));
+    }
+}

@@ -33,8 +33,9 @@ use std::time::{Duration, Instant};
 pub(super) const ID: &str = "piano-room";
 /// Quiet time after the last change before the room's document is written.
 const SAVE_AFTER: Duration = Duration::from_millis(1500);
-/// The inspector width the room's panel lays the inspector's controls out for (its content is
-/// as wide as a 316 pt inspector's).
+/// The inspector width the room's panel lays the inspector's controls out for at its default
+/// column width (its content as wide as a 316 pt inspector's); a column resized wider or
+/// narrower takes them with it (see `pane_w`).
 pub const PANE_W: f32 = 316.0;
 
 /// Where the room's document is kept in the data folder of `store`.
@@ -105,7 +106,7 @@ impl Tangents {
 
     /// The inspector's width, as its controls are laid out (the room's panel's, in its scope).
     pub(in crate::app) fn pane_w(&self) -> f32 {
-        if self.room_scoped() { PANE_W } else { self.col_w() }
+        if self.room_scoped() { self.room_col() + PANE_W - super::place::COL_W } else { self.col_w() }
     }
 
     /// The audition that reaches the studio in place: the room's in its scope.

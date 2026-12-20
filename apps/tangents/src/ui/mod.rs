@@ -18,6 +18,7 @@ pub mod color_picker;
 pub mod context_area;
 pub mod fx_chain;
 pub mod controls;
+pub mod crossfader;
 pub mod device_bar;
 pub mod drag_value;
 pub mod drum_header;

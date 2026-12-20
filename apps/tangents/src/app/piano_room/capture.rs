@@ -679,7 +679,7 @@ impl Tangents {
                 border: iced::Border { radius: 3.5.into(), ..Default::default() },
                 ..Default::default()
             });
-        let words = if on { "capturing: everything played here is kept (input › captures)" } else { "not capturing (input › captures)" };
+        let words = if on { "capturing: everything played here is kept (the panel's captures)" } else { "not capturing (the panel's captures)" };
         super::panel::tip(dot, words)
     }
 }

@@ -38,7 +38,7 @@ fn plain() -> PianoRoomPrefs {
         note_scale: None,
         wood: None,
         gloss: None,
-        folds: Vec::new(),
+        panel: None,
         code: None,
         code_bpm: None,
         roll_zoom: None,
@@ -970,36 +970,54 @@ fn the_midi_speed_plays_a_file_faster_or_slower_without_hanging_notes_and_is_kep
     assert!(!defaults.contains("midi_"), "{defaults}");
 }
 
-// ---- the panel: three sections, their subsections; input › file and › code ----------------
+// ---- the panel: the card, the drawers, the sections; input › file and › code ----------------
 
 #[test]
-fn the_panel_has_three_sections_folded_at_first_and_what_is_open_is_kept() {
-    use super::Fold;
+fn the_panel_is_a_card_at_first_expands_and_what_it_is_is_kept() {
+    use super::place::{PanelMsg, Source};
+    use crate::ui::crossfader::{FaderInput, Rest};
+    let card = |a: &mut Tangents, m: PanelMsg| {
+        let _ = a.update(Message::Room(RoomMsg::Card(m)));
+    };
     let mut a = entered();
-    assert!(a.room.folds.is_empty(), "all folded at first");
-    assert_eq!(Fold::SECTIONS.map(|f| f.words().0), ["input", "sound", "look & feel"]);
-    assert_eq!(Fold::Input.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["midi in", "file", "code", "captures"]);
-    assert_eq!(Fold::Sound.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["instrument", "tone", "effects", "time & key"]);
-    assert_eq!(Fold::from_id("sound.scale"), Some(Fold::Scale), "the old name still opens it");
-    assert_eq!(Fold::Look.subs().iter().map(|f| f.words().0).collect::<Vec<_>>(), vec!["piano", "roll", "floor", "light", "background"]);
-    for f in Fold::ALL {
-        assert!(!f.words().1.is_empty() && f.words().1 == f.words().1.to_lowercase(), "{f:?}: one lowercase line");
-        assert_eq!(Fold::from_id(f.id()), Some(f));
-    }
+    a.view.window_w = 1440.0;
+    a.view.window_h = 900.0;
+    assert!(!a.room.panel.expanded && a.room.panel.drawer.is_none(), "a card at first");
     let _ = a.room_panel();
-    // Everything opened: the panel builds, and is kept; reopened, it is as it was.
-    for f in Fold::ALL {
-        let _ = a.update(Message::Room(RoomMsg::Fold(f)));
+    // Each source's drawer, one at a time; again: closed.
+    for s in Source::ALL {
+        card(&mut a, PanelMsg::Drawer(s));
+        assert_eq!(a.room.panel.drawer, Some(s));
+        let _ = a.room_panel();
     }
-    assert!(Fold::ALL.iter().all(|f| a.room.folded_open(*f)));
+    card(&mut a, PanelMsg::Drawer(Source::Captures));
+    assert_eq!(a.room.panel.drawer, None);
+    // Expanded on each rest of the switch, the holographic roll's rows too.
+    card(&mut a, PanelMsg::Expand);
+    assert!(a.room.panel.expanded);
+    for rest in [Rest::Right, Rest::Middle, Rest::Left] {
+        card(&mut a, PanelMsg::Fader(FaderInput::Jump(rest)));
+        assert_eq!(a.room.panel.rest, rest);
+        let _ = a.room_panel();
+    }
+    let _ = a.update(Message::Room(RoomMsg::RollMod(crate::ui::room3d::RollMod::Holographic)));
+    card(&mut a, PanelMsg::Fader(FaderInput::Release { from: 0.6, to: Rest::Middle }));
     let _ = a.room_panel();
-    let _ = a.update(Message::Room(RoomMsg::Fold(Fold::Code)));
+    // The name: open on sound.
+    card(&mut a, PanelMsg::Fader(FaderInput::Jump(Rest::Right)));
+    card(&mut a, PanelMsg::Expand);
+    card(&mut a, PanelMsg::Name);
+    assert!(a.room.panel.expanded && a.room.panel.rest == Rest::Left);
+    card(&mut a, PanelMsg::Fader(FaderInput::Release { from: 0.45, to: Rest::Middle }));
+    card(&mut a, PanelMsg::Drawer(Source::File));
     let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
     let b = RoomState::new(Some(&back), Default::default());
-    assert_eq!(b.folds.len(), 15);
-    assert!(!b.folded_open(Fold::Code) && b.folded_open(Fold::File));
+    assert_eq!((b.panel.expanded, b.panel.rest, b.panel.drawer), (true, Rest::Middle, Some(Source::File)), "kept");
     let defaults = serde_json::to_string(&RoomState::new(None, Default::default()).prefs()).unwrap();
-    assert!(!defaults.contains("folds") && !defaults.contains("code"), "{defaults}");
+    assert!(!defaults.contains("panel") && !defaults.contains("folds") && !defaults.contains("code"), "{defaults}");
+    // The folds kept before are read and let be.
+    let old: PianoRoomPrefs = serde_json::from_str(r#"{"candles":[0.0,0.0],"roll_h":120.0,"folds":["input","sound.time"]}"#).unwrap();
+    assert_eq!(old.panel, None);
 }
 
 /// The panel's source, function by function: (name, body).
@@ -1030,61 +1048,56 @@ fn reaches(fns: &[(String, String)], text: &str, msg: &str, depth: u8) -> bool {
     sends(text, msg) || (depth > 0 && fns.iter().any(|(name, body)| text.contains(&format!("self.{name}(")) && reaches(fns, body, msg, depth - 1)))
 }
 
-/// No control is lost: each of the old panel's controls (and the new file and code ones) is in
-/// its subsection (the subsection's arm of `room_sub` sends its message, itself or through the
-/// helpers it calls), and the header folds the panel.
+/// No control is lost (the proposal's table): each of the old panel's controls is in its new
+/// place: the card (H), a source's drawer (its arm of `room_drawer`), sound (S) or look & feel
+/// (L), sending its message itself or through the helpers it calls; the panel shows them all.
 #[test]
-fn every_control_is_reachable_in_its_subsection() {
-    use super::Fold;
+fn every_control_is_reachable_in_its_new_place() {
     let fns = panel_fns();
-    let sub = &fns.iter().find(|f| f.0 == "room_sub").expect("room_sub").1;
-    let mut arms: Vec<(String, String)> = Vec::new();
-    for line in sub.lines() {
-        let t = line.trim_start();
-        if t.starts_with("Fold::") && t.contains("=>") {
-            arms.push((t.split("=>").next().unwrap_or_default().trim().to_string(), String::new()));
-        }
-        if let Some(last) = arms.last_mut() {
-            last.1.push_str(line);
-            last.1.push('\n');
-        }
-    }
-    let arm = |f: Fold| {
-        let name = format!("Fold::{f:?}");
-        arms.iter().find(|a| a.0 == name).map(|a| a.1.clone()).unwrap_or_else(|| panic!("no arm for {name}"))
+    let body = |name: &str| fns.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("no {name}")).1.clone();
+    let drawer = body("room_drawer");
+    let arm = |s: &str| {
+        let line = drawer.lines().find(|l| l.trim_start().starts_with(&format!("Source::{s} =>"))).unwrap_or_else(|| panic!("no arm for {s}"));
+        line.to_string()
     };
-    let want: &[(Fold, &[&str])] = &[
-        (Fold::MidiIn, &["Input"]),
-        (Fold::File, &["FileChoose", "FilePlay", "FileStop", "MidiSpeed", "MidiFixed", "SnapFile", "ScrubVel"]),
-        (Fold::Code, &["CodeEdit", "CodePlay", "CodeBpm"]),
-        (Fold::Captures, &["Capture", "CaptureLoad", "CaptureReveal"]),
-        (Fold::Scale, &["Root", "Scale", "SnapLive", "Bpm", "Meter", "Metronome", "ClickLevel"]),
-        (Fold::Piano, &["Lines", "Textures", "Gloss", "HatchPiano", "ColourOpen", "ColourPick", "ColourReset"]),
-        (Fold::Roll, &["RollMod", "Holo", "NoteScale", "HoloToward", "HoloExtension", "ColourOpen", "ColourPick", "ColourReset"]),
-        (Fold::Floor, &["Floor", "HatchFloor"]),
-        (Fold::Light, &["Candles", "CandlesShown"]),
-        (Fold::Background, &["Gradient", "ColourOpen", "ColourPick", "ColourReset"]),
+    let want: Vec<(String, &[&str])> = vec![
+        (body("room_card"), &["Root", "Scale", "SnapLive", "Bpm", "Meter", "Metronome", "Card"]),
+        (arm("MidiIn"), &["Input"]),
+        (arm("File"), &["FileChoose", "FilePlay", "FileStop", "MidiSpeed", "MidiFixed", "SnapFile", "ScrubVel", "Find"]),
+        (arm("Code"), &["CodeEdit", "CodePlay", "CodeBpm"]),
+        (arm("Captures"), &["Capture", "CaptureLoad", "CaptureReveal"]),
+        (body("room_sound"), &["ClickLevel", "Found"]),
+        (
+            body("room_look"),
+            &[
+                "Floor", "HatchFloor", "Candles", "CandlesShown", "Gradient", "Lines", "Textures", "Gloss", "HatchPiano", "RollMod", "RollColours", "Holo", "NoteScale",
+                "HoloToward", "HoloExtension", "ColourOpen", "ColourPick", "ColourReset",
+            ],
+        ),
     ];
     let mut n = 0;
-    for (f, msgs) in want {
-        let text = arm(*f);
+    for (text, msgs) in &want {
         for m in *msgs {
-            assert!(reaches(&fns, &text, m, 3), "{m} is not under {f:?}");
+            assert!(reaches(&fns, text, m, 4), "{m} is not in its place");
             n += 1;
         }
     }
-    assert_eq!(n, 44);
+    assert_eq!(n, 42);
+    // The level: the channel's fader, a bound control, in the card.
+    assert!(body("room_card").contains("self.room_level(") && body("room_level").contains("bound_range(") && body("room_level").contains("MixMsg::Volume"));
     // The sound's: the inspector's own controls, their messages handled on the room's document.
-    for (f, builder) in [(Fold::Instrument, "room_instrument"), (Fold::Tone, "room_tone"), (Fold::Effects, "room_effects")] {
-        assert!(arm(f).contains(&format!("self.{builder}(")), "{f:?} builds {builder}");
-        let body = &fns.iter().find(|x| x.0 == builder).unwrap().1;
-        assert!(body.contains("inner(") && body.contains("room_scope()"), "{builder} is scoped and wrapped");
+    for builder in ["room_instrument", "room_tone", "room_effects"] {
+        assert!(body("room_sound").contains(&format!("self.{builder}(")), "sound builds {builder}");
+        let b = body(builder);
+        assert!(b.contains("inner(") && b.contains("room_scope()"), "{builder} is scoped and wrapped");
     }
-    assert!(sends(&fns.iter().find(|x| x.0 == "inner").unwrap().1, "Inner"));
-    // The header's fold, and every section and subsection has its heading.
-    let panel = &fns.iter().find(|f| f.0 == "room_panel").unwrap().1;
-    assert!(sends(panel, "Panel") && panel.contains("room_fold("));
-    assert!(sends(&fns.iter().find(|f| f.0 == "room_fold").unwrap().1, "Fold"));
+    assert!(sends(&body("inner"), "Inner"));
+    // The panel shows the card, the drawer, the switch and both sections; no fold rows left.
+    let panel = body("room_panel");
+    for part in ["room_card", "room_drawer", "room_fader", "room_sound", "room_look"] {
+        assert!(panel.contains(&format!("self.{part}(")), "{part}");
+    }
+    assert!(!include_str!("panel.rs").contains("disclosure"), "no fold rows");
 }
 
 fn file_at(a: &mut Tangents) -> crate::tempdir::TempDir {

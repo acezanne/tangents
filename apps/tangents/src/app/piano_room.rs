@@ -15,8 +15,8 @@
 //! What is played floats along the bottom ([`roll`]). A MIDI file dropped on the room plays on
 //! it ([`midi_play`]): space pauses and plays on, escape stops (and, nothing playing, leaves).
 //!
-//! **The panel** (bottom right, folds away; folded or not is kept for the run): tg-piano's
-//! controls, its hd switch, the MIDI input, the candles' pad (across: how warm and still, up:
+//! **The panel** (top right, a card that expands over the room; see `panel`, `place`; its form,
+//! place and size kept in the prefs): tg-piano's controls, its hd switch, the MIDI input, the candles' pad (across: how warm and still, up:
 //! how bright) and their switch (hidden, their light stays on the keys), and the room's two
 //! colours, its background and its lines (with the settings' colour picker, free here: any
 //! colour; per theme mode, each with a reset to the theme's own). All kept in the prefs with
@@ -32,12 +32,13 @@
 //! lines and its textures (lit, polished wood and brass; its wood colour and gloss set in the
 //! panel, there while the textures show), freely mixed ([`LINES`], [`TEXTURES`] at first).
 //!
-//! **Snap to scale** (the panel's top: the room's own root and scale, C major at first, and two
+//! **Snap to scale** (the panel's card: the room's own root and scale, C major at first, and two
 //! switches, both off at first): notes played live (clicked, typed, the devices') and a file's
 //! notes go to the nearest pitch of the scale, each with its own switch (see `sound::Snap`).
 
 mod beats;
 mod capture;
+mod card;
 mod found;
 mod grid;
 mod trace;
@@ -49,6 +50,7 @@ pub mod doc;
 mod metronome;
 pub mod midi_play;
 mod panel;
+pub mod place;
 pub mod roll;
 mod rest;
 mod scrub;
@@ -61,6 +63,8 @@ mod sound_tests;
 mod tests;
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod panel_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
@@ -125,8 +129,9 @@ pub enum RoomMsg {
     Flame(Instant),
     /// A key pressed or let go with the pointer.
     Pointer(room3d::Input),
-    /// The panel folded or unfolded.
-    Panel,
+    /// The panel's own chrome: its form, the section switch, a source's drawer, its place and
+    /// size (see `place`).
+    Card(place::PanelMsg),
     /// A message of the sound section's controls (the inspector's own, on the room's document:
     /// see `doc`).
     Inner(Box<Message>),
@@ -173,8 +178,6 @@ pub enum RoomMsg {
     /// A midi file's speed slider; its tempo as written (false) or fixed.
     MidiSpeed(crate::ui::range::RangeInput),
     MidiFixed(bool),
-    /// A section or subsection of the panel folded or unfolded.
-    Fold(Fold),
     /// The library's search (see `library_view`).
     Find(library_view::FindMsg),
     /// Input › file: "choose file…" (a dialog), the file chosen; play or pause, stop.
@@ -210,110 +213,6 @@ pub enum RoomMsg {
     RollColours(bool),
     /// "make project" by the roll: a project from the bars chosen (see `made`).
     Make,
-}
-
-/// The panel's three sections and their subsections, each folded to its heading and one line
-/// (all folded at first; those open are kept in the prefs by [`Fold::id`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fold {
-    Input,
-    Sound,
-    Look,
-    MidiIn,
-    File,
-    Code,
-    Captures,
-    Instrument,
-    Tone,
-    Effects,
-    Scale,
-    Piano,
-    Roll,
-    Floor,
-    Light,
-    Background,
-}
-
-impl Fold {
-    pub const SECTIONS: [Fold; 3] = [Fold::Input, Fold::Sound, Fold::Look];
-    pub const ALL: [Fold; 16] = [
-        Fold::Input,
-        Fold::Sound,
-        Fold::Look,
-        Fold::MidiIn,
-        Fold::File,
-        Fold::Code,
-        Fold::Captures,
-        Fold::Instrument,
-        Fold::Tone,
-        Fold::Effects,
-        Fold::Scale,
-        Fold::Piano,
-        Fold::Roll,
-        Fold::Floor,
-        Fold::Light,
-        Fold::Background,
-    ];
-
-    /// A section's subsections (none for a subsection).
-    pub fn subs(self) -> &'static [Fold] {
-        match self {
-            Fold::Input => &[Fold::MidiIn, Fold::File, Fold::Code, Fold::Captures],
-            Fold::Sound => &[Fold::Instrument, Fold::Tone, Fold::Effects, Fold::Scale],
-            Fold::Look => &[Fold::Piano, Fold::Roll, Fold::Floor, Fold::Light, Fold::Background],
-            _ => &[],
-        }
-    }
-
-    /// Its name in the prefs.
-    pub fn id(self) -> &'static str {
-        match self {
-            Fold::Input => "input",
-            Fold::Sound => "sound",
-            Fold::Look => "look",
-            Fold::MidiIn => "input.midi",
-            Fold::Captures => "input.captures",
-            Fold::File => "input.file",
-            Fold::Code => "input.code",
-            Fold::Instrument => "sound.instrument",
-            Fold::Tone => "sound.tone",
-            Fold::Effects => "sound.effects",
-            Fold::Scale => "sound.time",
-            Fold::Piano => "look.piano",
-            Fold::Roll => "look.roll",
-            Fold::Floor => "look.floor",
-            Fold::Light => "look.light",
-            Fold::Background => "look.background",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Fold> {
-        // (Time & key was the scale before.)
-        let id = if id == "sound.scale" { "sound.time" } else { id };
-        Fold::ALL.into_iter().find(|f| f.id() == id)
-    }
-
-    /// Its heading and the line under it.
-    pub fn words(self) -> (&'static str, &'static str) {
-        match self {
-            Fold::Input => ("input", "what plays the piano: devices, files, code"),
-            Fold::Sound => ("sound", "its level, instrument, tone, effects, time and key"),
-            Fold::Look => ("look & feel", "the piano, the roll, the floor, light and colours"),
-            Fold::MidiIn => ("midi in", "which midi devices play the piano"),
-            Fold::Captures => ("captures", "everything played here, kept"),
-            Fold::File => ("file", "a midi file played on the piano: drop one on the room"),
-            Fold::Code => ("code", "a strudel pattern playing the piano, cycle by cycle"),
-            Fold::Instrument => ("instrument", "tg-piano, tg-synth, tg-mid, tg-noise or a plug-in"),
-            Fold::Tone => ("tone", "the instrument's own controls"),
-            Fold::Effects => ("effects", "the channel's effects and plug-ins"),
-            Fold::Scale => ("time & key", "the room's key and tempo, its time signature, the metronome"),
-            Fold::Piano => ("piano", "its lines, textures, wood, gloss and hatching"),
-            Fold::Roll => ("roll", "what shows the notes: a paper roll or a holographic pane"),
-            Fold::Floor => ("floor", "how far the planks reach, and the shadows' hatching"),
-            Fold::Light => ("light", "the candles: shown or not, warm, bright"),
-            Fold::Background => ("background", "the room's colour, its gradient, the lines' colour"),
-        }
-    }
 }
 
 /// The room's own sliders (the panel's): the piano's lines, textures and gloss.
@@ -386,8 +285,6 @@ pub enum RoomColour {
 }
 
 impl RoomColour {
-    pub const ALL: [RoomColour; 2] = [RoomColour::Background, RoomColour::Lines];
-
     pub fn label(self) -> &'static str {
         match self {
             RoomColour::Background => "background",
@@ -443,8 +340,8 @@ pub struct RoomState {
     pub open: bool,
     /// Its first entrance has been seen in this run (see `entrance`).
     pub entered: bool,
-    /// The control panel unfolded (kept for the run).
-    pub panel_open: bool,
+    /// The control panel: its form, section, drawer, place and size (kept in the prefs).
+    pub panel: place::Panel,
     pub candles: (f32, f32),
     /// The candles drawn (hidden: their light stays).
     pub candles_shown: bool,
@@ -571,8 +468,6 @@ pub struct RoomState {
     pub live: Option<FloatRoll>,
     pub gaps: Vec<roll::Gap>,
     pub file_path: Option<std::path::PathBuf>,
-    /// The panel's sections and subsections open (kept in the prefs).
-    pub folds: Vec<Fold>,
     /// The file's name (as dropped or chosen; a library piece's title), while one is loaded.
     pub file_name: Option<String>,
     /// The library's search over the room (see `library_view`).
@@ -627,7 +522,7 @@ impl RoomState {
         RoomState {
             entered: false,
             open: false,
-            panel_open: true,
+            panel: place::Panel::from_prefs(saved.and_then(|s| s.panel.as_ref())),
             candles: saved.map_or(CANDLES, |s| (s.candles.0.clamp(0.0, 1.0), s.candles.1.clamp(0.0, 1.0))),
             candles_shown: saved.is_none_or(|s| !s.candles_hidden),
             dark: saved.map(|s| colours(&s.dark)).unwrap_or_default(),
@@ -717,7 +612,6 @@ impl RoomState {
             live: None,
             gaps: Vec::new(),
             file_path: None,
-            folds: saved.map_or(Vec::new(), |s| s.folds.iter().filter_map(|f| Fold::from_id(f)).collect()),
             file_name: None,
             find: library_view::Find::default(),
             library_override: None,
@@ -776,7 +670,7 @@ impl RoomState {
             holo_colour: self.holo_colour.clone(),
             note_colour: self.note_colour.clone(),
             note_scale: self.note_scale.map(|s| s.label().to_string()),
-            folds: Fold::ALL.into_iter().filter(|f| self.folds.contains(f)).map(|f| f.id().to_string()).collect(),
+            panel: self.panel.prefs(),
             code: (!self.code.text.trim().is_empty()).then(|| self.code.text.clone()),
             code_bpm: None,
             roll_zoom: (self.zoom != timeline::ZOOM).then_some(self.zoom),
@@ -791,11 +685,6 @@ impl RoomState {
             found_bars_off: self.found.off,
             roll_colours: self.roll_colours,
         }
-    }
-
-    /// Whether `f` is open.
-    pub fn folded_open(&self, f: Fold) -> bool {
-        self.folds.contains(&f)
     }
 
     /// What the code plays now (its text, tempo, the room's key).
@@ -1017,11 +906,13 @@ impl Tangents {
             RoomMsg::Enter => self.room_enter(),
             RoomMsg::Leave => self.room_leave(),
             RoomMsg::Flame(now) => {
+                let win = self.room_win();
+                self.room.panel.step(now, win);
                 self.room.clock(now);
                 self.room_tick(now);
             }
             RoomMsg::Pointer(i) => self.room_pointer(i),
-            RoomMsg::Panel => self.room.panel_open = !self.room.panel_open,
+            RoomMsg::Card(m) => self.room_card_msg(m),
             RoomMsg::Inner(m) => return self.room_inner(*m),
             RoomMsg::Input(v) => self.room_input(v),
             RoomMsg::Candles(i) => self.room_candles(i),
@@ -1130,14 +1021,6 @@ impl Tangents {
                 }
             }
             RoomMsg::MidiFixed(fixed) => self.room_midi_fixed(fixed),
-            RoomMsg::Fold(f) => {
-                if let Some(i) = self.room.folds.iter().position(|o| *o == f) {
-                    self.room.folds.remove(i);
-                } else {
-                    self.room.folds.push(f);
-                }
-                self.room_save_prefs();
-            }
             RoomMsg::Find(m) => return self.find_msg(m),
             RoomMsg::FileChoose => {
                 if !self.dialogs {
@@ -1298,6 +1181,47 @@ impl Tangents {
         (self.room.view, self.room.loaded) = (None, None);
         (self.room.regions, self.room.live_regions, self.room.click) = (grid::Regions::default(), None, None);
         self.room_save_prefs();
+    }
+
+    /// The panel's chrome (see `place`): kept once a change is done (a drag or a resize when
+    /// let go).
+    fn room_card_msg(&mut self, m: place::PanelMsg) {
+        use crate::ui::crossfader::{FaderInput, Rest};
+        use place::PanelMsg as P;
+        let win = self.room_win();
+        let at = self.room_panel_rect();
+        let p = &mut self.room.panel;
+        let keep = match m {
+            P::Expand => {
+                p.expanded = !p.expanded;
+                true
+            }
+            P::Name => {
+                p.expanded = true;
+                if p.rest == Rest::Right {
+                    p.switch(Rest::Left, None, win);
+                }
+                true
+            }
+            P::Drawer(s) => {
+                p.toggle_drawer(s);
+                self.view.popup = None;
+                true
+            }
+            P::Fader(FaderInput::Jump(to)) => {
+                p.switch(to, None, win);
+                true
+            }
+            P::Fader(FaderInput::Release { from, to }) => {
+                p.switch(to, Some(from), win);
+                true
+            }
+            P::Move(i) => p.gesture(None, i, at, win),
+            P::Resize(e, i) => p.gesture(Some(e), i, at, win),
+        };
+        if keep {
+            self.room_save_prefs();
+        }
     }
 
     fn room_save_prefs(&mut self) {
@@ -1822,8 +1746,8 @@ impl Tangents {
         }
     }
 
-    /// The room's screen: the room, the floating roll along its bottom, the panel at the bottom
-    /// right, the way back at the top right (after the corner's buttons).
+    /// The room's screen: the room, the floating roll along its bottom, the panel (top right at
+    /// first, see `place`), the way back at the top right (after the corner's buttons).
     pub(super) fn room_view(&self) -> Element<'_, Message> {
         let r = &self.room;
         let scene = self.room_scene();
@@ -1858,11 +1782,9 @@ impl Tangents {
         let panel_h = |s: iced::Size| Message::Room(RoomMsg::Find(library_view::FindMsg::PanelH(s.height)));
         let measured = iced::widget::sensor(opaque(self.room_panel())).on_show(panel_h).on_resize(panel_h);
         let panel = crate::ui::shift::shift(stack![measured, veil], if ui <= 0.0 { -1.0e5 } else { 0.0 }, ui < 1.0);
-        let panel = container(panel)
-            .align_right(Length::Fill)
-            .align_bottom(Length::Fill)
-            // Its top clear of the corner (light/dark, fullscreen, settings, see `corner`).
-            .padding(Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H, right: 16.0, bottom: r.roll_h + 12.0, ..Padding::ZERO });
+        // Where it stands (see `place`): opaque over the roll, which runs on under it.
+        let at = self.room_panel_rect();
+        let panel = iced::widget::pin(panel).x(at.x).y(at.y).width(Length::Fill).height(Length::Fill);
         // The way back: the wordmark's left handle as a dot at the top right, the corner's
         // buttons left of it (see `lead`).
         // Over it all, the library's search while open (see `library_view`): its keys first, a
@@ -1914,7 +1836,7 @@ impl Tangents {
     /// floor pad's corners: a small patch, a hard edge; far out, a long fade), `piano-room:snap`
     /// (snap played notes on, a minor pentatonic),
     /// `piano-room:corner` (the security camera), `piano-room:chord` (a few keys held and notes
-    /// floating), `piano-room:folded` (the panel folded), `piano-room:candles-off` (the candles
+    /// floating), `piano-room:folded` (the panel condensed), `piano-room:candles-off` (the candles
     /// hidden), `piano-room:colours` (a deep blue background, gold lines), `piano-room:picker`
     /// (the background's picker open), `piano-room:mix-<lines>-<textures>` (the piano's two
     /// sliders in percent, e.g. `piano-room:mix-0-100`), `piano-room:gloss0` (the gloss at 0),
@@ -1929,7 +1851,9 @@ impl Tangents {
     /// gradient), `piano-room:inst:<piano|synth|mid|noise>` (the room's instrument),
     /// `piano-room:fx:<plugin id>` (an effect added to the room's channel),
     /// `piano-room:metronome` (on, its pendulum out, bars 2–3 chosen to loop),
-    /// `piano-room:captures` (two made-up captures listed, input › captures open),
+    /// `piano-room:captures` (two made-up captures listed, the captures' drawer open),
+    /// `piano-room:open:<sound|look|both>` (the panel expanded on a section),
+    /// `piano-room:open:<midi|file|code|captures>` (a source's drawer open),
     /// `piano-room:found`, `piano-room:found-loop` (free playing, its bars found; two chosen),
     /// `piano-room:make` (a tune on the metronome's bars, two chosen: "make project"),
     /// `piano-room:making` (the project on its way), `piano-room:made` (it took over: the editor).
@@ -1964,7 +1888,7 @@ impl Tangents {
             "piano-room:corner" => Preset::Corner,
             "piano-room:chord" => return self.look_room_chord(),
             "piano-room:folded" => {
-                self.room.panel_open = false;
+                self.room.panel.expanded = false;
                 return true;
             }
             "piano-room:candles-off" => {
@@ -2033,7 +1957,7 @@ impl Tangents {
             "piano-room:captures" => {
                 let made = |name: &str, secs: f64, notes: usize| capture::Entry { path: std::path::PathBuf::from(format!("/look/{name}.jsonl")), name: format!("{name} · {} · {notes} notes", panel::clock(secs)), secs, notes };
                 self.room.capture.list = vec![made("2026-12-18 21-04-12", 412.0, 1873), made("2026-12-17 09-30-55", 95.0, 214)];
-                self.room.folds.extend([Fold::Input, Fold::Captures]);
+                self.room.panel.drawer = Some(place::Source::Captures);
                 return true;
             }
             // The sound: another instrument (`piano`, `synth`, `mid`, `noise`), an effect added
@@ -2059,14 +1983,10 @@ impl Tangents {
                 let _ = self.room_inner(Message::Mix(crate::app::mixer::MixMsg::AddFx(id)));
                 return true;
             }
-            // The panel: a section or subsection open (by its id, see `Fold::id`).
-            _ if what.starts_with("piano-room:open:") => {
-                let Some(f) = Fold::from_id(&what["piano-room:open:".len()..]) else { return false };
-                if !self.room.folds.contains(&f) {
-                    self.room.folds.push(f);
-                }
-                return true;
-            }
+            // The panel (see `place`): expanded on a section (`sound`, `look`, `both`; the old
+            // folds' ids, `sound.tone` or `look.roll`, open their section), a source's drawer open
+            // (`midi`, `file`, `code`, `captures`; or as `input.file`).
+            _ if what.starts_with("piano-room:open:") => return self.look_room_open(&what["piano-room:open:".len()..]),
             // Input › code: a pattern playing at 132 bpm.
             "piano-room:code" => {
                 let text = "n(\"0 2 4 <5 7>\").fast(2)";
@@ -2109,6 +2029,26 @@ impl Tangents {
         };
         self.room.preset = (self.room.preset.0 + 1, p);
         (self.room.time, self.room.real) = (1.37, 1.37);
+        true
+    }
+
+    /// The panel opened for the look (see `look_room`).
+    fn look_room_open(&mut self, what: &str) -> bool {
+        use crate::ui::crossfader::Rest;
+        let p = &mut self.room.panel;
+        let id = what.strip_prefix("input.").unwrap_or(what);
+        if let Some(s) = place::Source::from_id(id) {
+            p.drawer = Some(s);
+            return true;
+        }
+        let rest = match what.split('.').next().unwrap_or_default() {
+            "sound" => Rest::Left,
+            "both" => Rest::Middle,
+            "look" => Rest::Right,
+            _ => return false,
+        };
+        p.expanded = true;
+        (p.rest, p.shown) = (rest, rest.at());
         true
     }
 

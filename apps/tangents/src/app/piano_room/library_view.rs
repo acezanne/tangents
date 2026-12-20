@@ -130,14 +130,15 @@ impl Tangents {
     /// Where the overlay goes in the window as it is now.
     pub(super) fn find_geo(&self) -> Geo {
         let (ww, wh) = (self.view.window_w, self.view.window_h);
-        let panel_w = self.room_panel_outer_w();
-        let free = (ww - panel_w - 16.0).max(240.0);
+        // Beside the panel, on its wider side; its top level with the panel's.
+        let p = self.room_panel_rect();
+        let (from, to) = if p.x >= ww - p.x - p.width { (0.0, p.x) } else { (p.x + p.width, ww) };
+        let free = (to - from - 16.0).max(240.0);
         let w = (free - 2.0 * MARGIN).clamp(200.0, MAX_W);
-        let left = ((free - w) / 2.0).max(MARGIN.min(free / 8.0));
-        // The panel stands on the roll; its header is its top.
+        let left = from + ((free - w) / 2.0).max(MARGIN.min(free / 8.0));
         let bottom = wh - self.room.roll_h - 12.0;
         let floor = theme::TOOLBAR_TOP + theme::TOOLBAR_H;
-        let top = if self.room.find.panel_h > 0.0 { (bottom - self.room.find.panel_h).max(floor) } else { floor };
+        let top = p.y.clamp(floor, (bottom - 200.0).max(floor));
         let cols = if w >= 560.0 { 3 } else { 2 };
         // The field's panel (and its notes' row) above the tiles; the roll stays clear below.
         let field_h = if self.room.find.notes.is_empty() { 78.0 } else { 104.0 };
@@ -388,16 +389,10 @@ impl Tangents {
         let (ww, wh) = (self.view.window_w, self.view.window_h);
         let tiles = self.room.find.tiles.len().div_ceil(g.cols) as f32;
         let h = 140.0 + (tiles * (TILE_H + GAP)).min(g.results_h);
-        let panel_w = self.room_panel_outer_w();
         let bottom = wh - self.room.roll_h - 12.0;
         vec![
             Rectangle { x: g.left - 8.0, y: g.top - 8.0, width: g.w + 16.0, height: h + 16.0 },
-            Rectangle {
-                x: ww - panel_w - 16.0,
-                y: bottom - self.room.find.panel_h.max(40.0),
-                width: panel_w + 16.0,
-                height: self.room.find.panel_h.max(40.0),
-            },
+            self.room_panel_rect(),
             Rectangle { x: 0.0, y: bottom, width: ww, height: wh - bottom },
             Rectangle { x: 0.0, y: 0.0, width: ww, height: theme::TOOLBAR_TOP + theme::TOOLBAR_H },
         ]

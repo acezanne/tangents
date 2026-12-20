@@ -322,11 +322,9 @@ impl Tangents {
                 r.band_file = false;
             }
         }
-        for f in [super::Fold::Sound, super::Fold::Scale] {
-            if !r.folds.contains(&f) {
-                r.folds.push(f);
-            }
-        }
+        // The panel on sound, where the bars found are (its time group).
+        r.panel.expanded = true;
+        (r.panel.rest, r.panel.shown) = (crate::ui::crossfader::Rest::Left, 0.0);
         true
     }
 }

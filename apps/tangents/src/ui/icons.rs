@@ -22,6 +22,7 @@ pub enum Icon {
     Cursor,
     Trash,
     ChevronDown,
+    ChevronUp,
     ChevronRight,
     ChevronLeft,
     Speaker,
@@ -347,6 +348,7 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(7.0, 7.0), (8.0, 19.0), (16.0, 19.0), (17.0, 7.0)]);
         }
         Icon::ChevronDown => poly(b, &[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]),
+        Icon::ChevronUp => poly(b, &[(7.0, 14.0), (12.0, 9.0), (17.0, 14.0)]),
         Icon::ChevronRight => poly(b, &[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
         Icon::ChevronLeft => poly(b, &[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)]),
         Icon::Speaker | Icon::SpeakerOff => {
