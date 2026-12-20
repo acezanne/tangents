@@ -587,12 +587,13 @@ impl Tangents {
                 let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
                 out.push(row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into());
             }
+            // Folded or not, one widget: a fold mid-drag (see `fit_lanes`) keeps the tracks
+            // below where they were in the column, their handles' presses held.
             if folded {
                 natural += crate::model::drums::OVERVIEW_H;
                 out.push(self.roll_folded(t, inst.clip));
             } else {
-                out.push(self.roll_strip(t, inst.clip));
-                out.push(self.roll_lane(t, inst.clip));
+                out.push(column![self.roll_strip(t, inst.clip), self.roll_lane(t, inst.clip)].into());
             }
         }
         (out, natural)

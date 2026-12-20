@@ -65,6 +65,7 @@ pub mod export;
 pub mod extract;
 pub mod gallery;
 pub mod heights;
+mod fit_lanes;
 pub mod history;
 pub mod keys;
 pub mod key_panel;
@@ -724,6 +725,8 @@ pub struct Tangents {
     editors_h: std::cell::Cell<f32>,
     /// Whether the tracks under the editor scrolled when last laid out (see `heights`).
     lanes_scroll: std::cell::Cell<bool>,
+    /// Room made for the tracks under the canvas (see `fit_lanes`).
+    lane_fit: fit_lanes::LaneFit,
     /// Session recording, the open project's sessions, a session's page (see `sessions`).
     pub(crate) sess: sessions::SessState,
     /// Copied notes or hits (see `note_clip`): the app's own clipboard, kept across projects.
@@ -2093,6 +2096,7 @@ impl Tangents {
             variance,
             editors_h: std::cell::Cell::new(0.0),
             lanes_scroll: std::cell::Cell::new(false),
+            lane_fit: fit_lanes::LaneFit::default(),
             sess,
             note_clip: None,
             carry: carry::CarryState::default(),
@@ -2200,6 +2204,8 @@ impl Tangents {
         self.carry_settle(false);
         self.key_panel_follow();
         self.chord_panel_follow(std::time::Instant::now());
+        // Room for the tracks under the canvas (see `fit_lanes`).
+        self.lane_fit_follow();
         // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
         match self.auto_reveal() {
             Some(reveal) => Task::batch([task, reveal]),

@@ -276,11 +276,15 @@ mod window {
         let Some((mut look, at)) = window() else { return };
         let t = look.app.studio.base_drums;
         let n = look.app.drum_rows(t).len() as f32;
-        // Far up: the tracks outgrow their room on the way.
+        // Far up: the tracks would outgrow their room on the way; with nothing else to fold
+        // and the canvas at its least, the track grows no further than the room (see
+        // `fit_lanes`).
         drag(&mut look, at, -2000.0);
-        assert_eq!(look.app.track_h(t), n * DRUM_ROW_MAX);
+        let room = look.app.lanes_room(look.app.editors_h.get());
+        let most = (n * DRUM_ROW_MAX).min(room - crate::model::drums::HEADER_H);
+        assert!((look.app.track_h(t) - most).abs() <= n, "as tall as there is room for ({} of {most})", look.app.track_h(t));
         assert!(look.app.view.resizing.is_none(), "the release came through");
-        // And back down, at the first try again (the area scrolls now).
+        // And back down, at the first try again.
         look.settle(&[]);
         let at = handle(&mut look).expect("the handle");
         drag(&mut look, at, 2000.0);

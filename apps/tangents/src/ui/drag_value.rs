@@ -14,7 +14,8 @@
 //! click folds it, and a double click publishes `on_double` (the track's own height back). With
 //! `on_double` set, a click is passed on only once the double click's time is over with no
 //! second press: a fold moves the handle, so a second press could otherwise land on whatever
-//! came under the pointer. A double click is never passed on.
+//! came under the pointer. A double click is never passed on. With `on_alt` set, a click with
+//! alt held publishes it at once instead of being passed on.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -34,11 +35,12 @@ pub struct DragValue<'a, M> {
     on_drag: Box<dyn Fn(f32, bool) -> M + 'a>,
     on_end: M,
     on_double: Option<M>,
+    on_alt: Option<M>,
     slop: f32,
 }
 
 pub fn drag_value<'a, M>(content: impl Into<Element<'a, M>>, on_drag: impl Fn(f32, bool) -> M + 'a, on_end: M) -> DragValue<'a, M> {
-    DragValue { content: content.into(), on_drag: Box::new(on_drag), on_end, on_double: None, slop: SLOP }
+    DragValue { content: content.into(), on_drag: Box::new(on_drag), on_end, on_double: None, on_alt: None, slop: SLOP }
 }
 
 impl<M> DragValue<'_, M> {
@@ -64,6 +66,13 @@ impl<M> DragValue<'_, M> {
         self
     }
 
+    /// Published on a click with alt held (in place of the click).
+    #[must_use]
+    pub fn on_alt(mut self, m: M) -> Self {
+        self.on_alt = Some(m);
+        self
+    }
+
     /// Points the pointer moves before a press counts as a drag.
     #[must_use]
     pub fn slop(mut self, slop: f32) -> Self {
@@ -78,6 +87,7 @@ impl<M> DragValue<'_, M> {
 struct State {
     press: Option<(Point, f32, bool)>,
     shift: bool,
+    alt: bool,
     /// A click held back while a second may come (with `on_double`): where, and when.
     pending: Option<(Point, std::time::Instant)>,
     /// The release of a double click's second press is swallowed.
@@ -173,6 +183,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for DragValue<'_, M> {
         let state = tree.state.downcast_mut::<State>();
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(m)) = event {
             state.shift = m.shift();
+            state.alt = m.alt();
         }
         let now = std::time::Instant::now();
         // A click held back whose time is over: passed on now.
@@ -203,6 +214,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for DragValue<'_, M> {
             Event::Mouse(e) => step(&mut state.press, e, over, self.slop),
             _ => Step::Pass,
         };
+        let alt = state.alt;
         match step {
             Step::Pass => self.content.as_widget_mut().update(&mut tree.children[0], event, child, cursor, renderer, clipboard, shell, viewport),
             Step::Swallow => shell.capture_event(),
@@ -212,6 +224,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for DragValue<'_, M> {
             }
             Step::End => {
                 shell.publish(self.on_end.clone());
+                shell.capture_event();
+            }
+            Step::Click(_) if alt && self.on_alt.is_some() => {
+                if let Some(m) = self.on_alt.clone() {
+                    shell.publish(m);
+                }
                 shell.capture_event();
             }
             Step::Click(p) if self.on_double.is_some() => {

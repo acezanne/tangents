@@ -428,7 +428,9 @@ impl Tangents {
                 Message::Resized(s) => {
                     // The main window's width: where the history timeline's track goes.
                     self.view.window_w = s.width;
-                    self.view.window_h = s.height;
+                    let old = std::mem::replace(&mut self.view.window_h, s.height);
+                    // Room for the tracks under the canvas (see `fit_lanes`).
+                    self.lane_fit_window(old, s.height);
                     Task::none()
                 }
                 Message::Moved(_) => Task::none(),

@@ -37,7 +37,8 @@ use soundcraft_mix::INSTRUMENT_SLOT;
 /// The least height the piano roll or canvas keeps above the drums (they scroll instead).
 pub(super) const MIN_EDITOR_H: f32 = 200.0;
 /// ... and at least this share of the editors' height, so tracks added below (piano roll lanes,
-/// audio, drums) scroll before they squeeze it.
+/// audio, drums) scroll before they squeeze it (the piano roll's; the canvas gives way further,
+/// see `fit_lanes`).
 const EDITOR_SHARE: f32 = 0.42;
 
 /// The toolbar's add menu's width.
@@ -676,16 +677,13 @@ impl Tangents {
         // grid too (an empty slot while closed: the column keeps its shape).
         let panel = row![space().width(gutter), self.key_panel(block.grid_w)];
         let mut editors = column![panel, field, chord_panel, tools, top].width(block.width()).height(Length::Fill);
-        let mut used = MIN_EDITOR_H.max(h * EDITOR_SHARE) + self.key_panel_h() + self.chords_h() + self.tools_row_h();
         if !canvas {
             editors = editors.push(self.headed(self.lane_header(), block.unit()));
-            used += crate::model::automation::HEADER_H;
             if self.view.lane_open {
                 editors = editors.push(self.lane());
-                used += LANE_H;
             }
         }
-        let (lanes, lanes_h) = self.drum_area(block.unit(), h - used);
+        let (lanes, lanes_h) = self.drum_area(block.unit(), self.lanes_room(h));
         let editors = editors.push(lanes);
         // The edge handles over it all: the canvas runs from under the panels and the chord
         // field to the lanes (see `edge_handles`).
@@ -696,9 +694,30 @@ impl Tangents {
         iced::widget::stack![editors, self.edge_layer(block, top_h, canvas_h, lanes_h), rounds].width(block.width()).height(Length::Fill).into()
     }
 
+    /// The least height the editor keeps above the tracks in an editors' column `h` tall: the
+    /// canvas its least ([`super::fit_lanes::CANVAS_MIN_H`]: the tracks may take the rest, see
+    /// `fit_lanes`), the piano roll its share.
+    pub(super) fn editor_floor(&self, h: f32) -> f32 {
+        if self.view.editor == Editor::Canvas { super::fit_lanes::CANVAS_MIN_H } else { MIN_EDITOR_H.max(h * EDITOR_SHARE) }
+    }
+
+    /// The room the tracks under the editor have in an editors' column `h` tall (more than
+    /// that, their area scrolls).
+    pub(super) fn lanes_room(&self, h: f32) -> f32 {
+        let mut used = self.editor_floor(h) + self.key_panel_h() + self.chords_h() + self.tools_row_h();
+        if self.view.editor != Editor::Canvas {
+            used += crate::model::automation::HEADER_H;
+            if self.view.lane_open {
+                used += LANE_H;
+            }
+        }
+        // At least a header and a few rows, so a crowded window still shows some drums.
+        (h - used).max(crate::model::drums::HEADER_H + 6.0 * self.drum_row_h())
+    }
+
     /// The audio tracks (newest on top), then the drum tracks, top to bottom (the default last),
     /// each its header over its lane or grid. Taller than `room` (what the editor above leaves),
-    /// the area scrolls. While a track's height is dragged (see `heights`) the area keeps the
+    /// the area scrolls (a last resort: room is made first, see `fit_lanes`). While a track's height is dragged (see `heights`) the area keeps the
     /// shape it had when the drag began: a column swapped for a scrollable would make the
     /// headers' widgets start over and drop the drag.
     fn drum_area(&self, unit: f32, room: f32) -> (Element<'_, Message>, f32) {
@@ -722,9 +741,7 @@ impl Tangents {
             }
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
         }
-        // At least a header and a few rows, so a crowded window still shows some drums.
-        let room = room.max(crate::model::drums::HEADER_H + 6.0 * self.drum_row_h());
-        let scrolls = self.view.resizing.map_or(natural > room, |r| r.scrolls);
+        let scrolls = self.view.resizing.map_or(natural > room + super::fit_lanes::SLACK, |r| r.scrolls);
         self.lanes_scroll.set(scrolls);
         if !scrolls {
             return (col.into(), natural);

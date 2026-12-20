@@ -10,6 +10,9 @@
 //! multitrack group grows to), a piano roll lane's pitch range (its rows keep their height,
 //! more or fewer of them show).
 //!
+//! Room for them is made rather than scrolled for (the canvas gives way, then other tracks fold:
+//! see `fit_lanes`).
+//!
 //! The heights are kept per track in the tangents file (`ProjectFile::heights`): a view
 //! setting, never an undo step; folding keeps them, and "fit" leaves them alone.
 
@@ -27,6 +30,8 @@ pub enum HeightMsg {
     End,
     /// Its own height again (a double click).
     Reset,
+    /// An alt-click: this track open, every other one folded (see `fit_lanes`).
+    Solo,
 }
 
 /// Points the pointer moves before a press on the handle is a drag (not a click).
@@ -61,16 +66,17 @@ pub struct Resize {
 }
 
 /// Track `t`'s handle around `content` (its chevron button): drag to resize, click to fold,
-/// double click for its own height. The cursor says it resizes.
+/// double click for its own height, alt-click to open it alone. The cursor says it resizes.
 pub fn handle<'a>(content: impl Into<Element<'a, Message>>, t: u64) -> Element<'a, Message> {
     drag_value(content, move |dy, _| Message::TrackHeight(t, HeightMsg::Drag(dy)), Message::TrackHeight(t, HeightMsg::End))
         .slop(SLOP)
         .on_double(Message::TrackHeight(t, HeightMsg::Reset))
+        .on_alt(Message::TrackHeight(t, HeightMsg::Solo))
         .into()
 }
 
 impl Tangents {
-    fn lane_kind(&self, t: TrackId) -> Option<Kind> {
+    pub(super) fn lane_kind(&self, t: TrackId) -> Option<Kind> {
         if self.audio.iter().any(|a| a.track == t) {
             Some(Kind::Audio)
         } else if self.studio.roll_tracks().iter().any(|i| i.track == t) {
@@ -196,9 +202,20 @@ impl Tangents {
                 let r = Resize { moved: r.moved - dy, ..r };
                 self.view.resizing = Some(r);
                 self.set_track_height(track, Some(r.from + r.moved));
+                // Room made for it: the canvas gives way, then tracks above it fold (see
+                // `fit_lanes`); what they gave is taken off the scroll below.
+                self.lane_notice();
+                let folded = self.fit_lanes();
+                // Nothing more to fold and the area not scrolling (its shape is kept while
+                // dragged): the track grows no further than the room there is.
+                let over = self.lanes_natural_h() - self.lanes_room(self.editors_h.get());
+                if !r.scrolls && self.editors_h.get() > 0.0 && over > super::fit_lanes::SLACK {
+                    let body = self.body_h(track, kind);
+                    self.set_track_height(track, Some((body - over).max(r.from.min(body))));
+                }
                 // Laid out from the top, a scrolling area moves by what the track grew (one
                 // that does not scroll sits on the window's bottom: its tracks' bottoms stay).
-                let grew = self.track_h(track) - shown;
+                let grew = self.track_h(track) - shown - folded;
                 if r.scrolls && grew.abs() > f32::EPSILON {
                     let by = iced::widget::operation::AbsoluteOffset { x: 0.0, y: grew };
                     return iced::widget::operation::scroll_by(iced::advanced::widget::Id::new(super::pad_keys::LANES), by);
@@ -208,6 +225,10 @@ impl Tangents {
             HeightMsg::Reset => {
                 self.view.resizing = None;
                 self.projects.set_height(track, None);
+            }
+            HeightMsg::Solo => {
+                self.view.resizing = None;
+                self.solo_lane(track);
             }
         }
         iced::Task::none()

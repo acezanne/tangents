@@ -526,12 +526,18 @@ impl Tangents {
             CanvasInput::Strip(i) => self.strip_input(i),
             CanvasInput::ChordOver(at) => self.chord_over(at),
             CanvasInput::Resized(size) => {
+                // Taller or shorter, it shows the pitch range it showed (see `fit_lanes`).
+                let old = std::mem::replace(&mut self.lane_fit.canvas_h, size.height);
+                let keep = (old > RULER_H && (size.height - old).abs() > 0.25).then(|| self.canvas_span(old));
                 self.view.roll_size = size;
                 self.fit_if_needed();
                 if self.view.new_home && size.height > RULER_H {
                     self.home_canvas(size.height);
                 }
                 self.view.canvas_row_h = self.canvas_row_h_now();
+                if let Some(k) = keep.filter(|_| !self.view.new_home && !self.view.canvas_centre && size.height > RULER_H) {
+                    self.keep_canvas_range(k, size.height);
+                }
                 if self.view.new_home && size.height > RULER_H {
                     self.scroll_to_home(size.height);
                 }
