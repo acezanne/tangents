@@ -88,6 +88,8 @@ pub fn make(app: &mut Tangents) -> Result<(), String> {
     let _ = app.update(Message::AddRollTrack);
     if let Some(t) = app.studio.roll_tracks().first().map(|i| i.track) {
         app.studio.focus_roll(t);
+        // Its own colour picked (the tile draws by it where notes are coloured by track).
+        app.projects.meta.colors.insert(t.0.to_string(), "#e0609a".into());
     }
     let chords: [[u8; 4]; 4] = [[52, 56, 59, 64], [49, 52, 56, 61], [45, 49, 52, 57], [47, 51, 54, 59]];
     let mut arp = Vec::new();

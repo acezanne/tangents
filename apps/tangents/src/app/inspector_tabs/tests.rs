@@ -419,7 +419,7 @@ fn fader(a: &mut Tangents, i: crate::ui::crossfader::FaderInput) {
 }
 
 #[test]
-fn the_switch_has_three_rests_sound_both_fx_and_slides_between_them() {
+fn the_switch_has_three_rests_sound_both_fx_a_click_lands_at_once_a_drag_slides_in() {
     use crate::ui::crossfader::{FaderInput::*, Rest};
     let mut a = laid_out(1600.0);
     let one = a.view.pane_w;
@@ -427,15 +427,19 @@ fn the_switch_has_three_rests_sound_both_fx_and_slides_between_them() {
     assert!(a.insp_middle(), "two columns fit 1600 points: the middle is there");
     fader(&mut a, Jump(Rest::Right));
     assert_eq!((a.view.insp_tab, a.insp_rest()), (InspTab::Fx, Rest::Right));
-    // The cap slides there on the ticks (frames while it does), then rests.
+    // A click: the cap there at once, no frames for it.
+    assert_eq!(a.insp_shown(), 1.0, "at once");
+    assert!(!a.frame_reasons().contains(&"inspector switch"), "no slide");
+    // A drag let go between rests: the cap slides on into its rest on the ticks, then rests.
+    fader(&mut a, Release { from: 0.2, to: Rest::Left });
     assert!(a.frame_reasons().contains(&"inspector switch"));
     let t0 = Instant::now();
     a.insp_slide_tick(t0);
-    assert_eq!(a.insp_shown(), 0.0, "from where it was");
+    assert_eq!(a.insp_shown(), 0.2, "from where it was let go");
     a.insp_slide_tick(t0 + super::SWITCH_SLIDE / 2);
-    assert!(a.insp_shown() > 0.5 && a.insp_shown() < 1.0, "on its way: {}", a.insp_shown());
+    assert!(a.insp_shown() > 0.0 && a.insp_shown() < 0.2, "on its way: {}", a.insp_shown());
     a.insp_slide_tick(t0 + super::SWITCH_SLIDE);
-    assert_eq!(a.insp_shown(), 1.0);
+    assert_eq!(a.insp_shown(), 0.0);
     assert!(!a.frame_reasons().contains(&"inspector switch"), "at rest: no frames");
     // The middle: both side by side, the panel twice as wide.
     fader(&mut a, Release { from: 0.55, to: Rest::Middle });
@@ -723,4 +727,29 @@ fn each_third_of_the_switch_is_a_target_over_its_whole_area() {
     step(&mut look, &format!("drag={mid},{},{},{}", l.center_y(), l.x + l.width + 30.0, l.center_y()));
     settle(&mut look);
     assert_eq!(look.app.insp_rest(), Rest::Left, "dragged to the left end: {l:?} {r:?}");
+}
+
+/// In the window: a click on a word or on the line lands the cap at once (no slide, so no frame
+/// shows it between rests), and hovering the switch shows no tip.
+#[test]
+fn in_the_window_a_click_lands_the_cap_at_once_and_the_switch_has_no_tip() {
+    use crate::ui::crossfader::Rest;
+    let Some(mut look) = window("1440x900") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let s = seen(&mut look);
+    let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
+    let y = l.center_y();
+    for (x, rest, at) in [(r.center_x(), Rest::Right, 1.0), (l.center_x(), Rest::Left, 0.0), ((l.center_x() + r.center_x()) / 2.0 - 20.0, Rest::Middle, 0.5)] {
+        step(&mut look, &format!("click={x},{y}"));
+        assert_eq!(look.app.insp_rest(), rest);
+        assert!(look.app.view.insp_slide.is_none() && !look.app.frame_reasons().contains(&"inspector switch"), "{rest:?}: no slide");
+        assert_eq!(look.app.insp_shown(), at, "{rest:?}: there at once");
+    }
+    for x in [l.center_x(), r.center_x(), (l.center_x() + r.center_x()) / 2.0] {
+        step(&mut look, &format!("move={x},{y}"));
+        let texts = look.texts();
+        assert!(!texts.iter().any(|t| t.contains("drag the cap") || t.contains("sound or fx")), "no tip at {x}: {texts:?}");
+    }
 }

@@ -1,0 +1,130 @@
+//! The tool switcher's two forms, and where the canvas selection's panel stands.
+//!
+//! - **The rail**, the full switcher down the window's left (see `tools`), while the panel is
+//!   not shown.
+//! - **The row**: while the panel shows (shapes selected, the select tool on; see
+//!   `shape_panel`), the switcher is a compact row at the top left, on the chord row's line,
+//!   with four tools ([`ROW_TOOLS`]): select, brush, block chord, knife. It may lie over the
+//!   note colours' switch left of the chord row. The other tools are the quick switch's
+//!   (`quick_tool`) or a key away. Picking a drawing tool hides the panel: the rail is back.
+//!   The switch between the forms is instant (nothing ticks).
+//! - **The panel** stands just left of the canvas (`tips::PANEL_GAP` between them), its top
+//!   level with the events lane's (the capture lane under the chord row), and runs down to the
+//!   zoom corner, clear of it; taller than that, it scrolls (see `tips`).
+
+use super::{Message, Tangents};
+use crate::state::{CANVAS_TOOLS, CanvasTool, Editor};
+use crate::ui::icons::icon;
+use crate::ui::theme;
+use crate::ui::theme::Typeset as _;
+use iced::widget::{Row, button, container, opaque, pin, text, tooltip};
+use iced::{Element, Length};
+
+/// The column's top: the rail's, under the toolbar.
+pub const TOP: f32 = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP;
+/// The row's tools, in its order.
+pub const ROW_TOOLS: [CanvasTool; 4] = [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Block, CanvasTool::Knife];
+/// A button of the row, its padding and spacing; the row's size.
+pub const ROW_BUTTON: f32 = 24.0;
+const ROW_PAD: f32 = 3.0;
+const ROW_SPACING: f32 = 3.0;
+pub const ROW_H: f32 = ROW_BUTTON + 2.0 * ROW_PAD;
+pub const ROW_W: f32 = 4.0 * ROW_BUTTON + 3.0 * ROW_SPACING + 2.0 * ROW_PAD;
+/// Between the panel's foot and the zoom corner under it.
+const CLEAR: f32 = 6.0;
+/// The rail's buttons' spacing, its padding, a divider's height (for the tests that find its
+/// buttons in the window).
+#[cfg(test)]
+const SPACING: f32 = 4.0;
+#[cfg(test)]
+const PAD: f32 = 6.0;
+#[cfg(test)]
+const DIVIDER_H: f32 = 9.0;
+
+impl Tangents {
+    /// Whether the canvas selection's panel is shown.
+    pub(super) fn shape_panel_shown(&self) -> bool {
+        self.panel_in_margin() && self.view.shape_sel.iter().any(|i| *i < self.canvas.shapes.len())
+    }
+
+    /// Whether the switcher is the compact row (the panel shows) rather than the rail.
+    pub(super) fn tools_compact(&self) -> bool {
+        self.view.editor == Editor::Canvas && self.tools_shown() && self.hist.rewind.is_none() && self.shape_panel_shown()
+    }
+
+    /// The rail's height as laid out (see `tools::rail`): its buttons, dividers and padding.
+    #[cfg(test)]
+    pub(super) fn rail_h(&self) -> f32 {
+        let canvas = self.view.editor == Editor::Canvas;
+        let (mut buttons, mut dividers) = (if canvas { CANVAS_TOOLS.len() } else { crate::state::TOOLS.len() }, 0usize);
+        if crate::state::ROLL_VIEW {
+            buttons += 2;
+            dividers += 1;
+        }
+        let items = buttons + dividers;
+        buttons as f32 * theme::RAIL_BUTTON + dividers as f32 * DIVIDER_H + (items.saturating_sub(1)) as f32 * SPACING + 2.0 * PAD
+    }
+
+    /// The row's top left in the window: the column's left, centred on the chord row's line.
+    pub(super) fn tool_row_at(&self) -> (f32, f32) {
+        let line = TOP + self.key_panel_h();
+        (theme::OUTER, line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
+    }
+
+    /// The events lane's top in the window (the capture lane under the chord row).
+    pub(super) fn capture_top(&self) -> f32 {
+        let pad = if self.events_slot_h() > 0.0 { super::events::PAD } else { 0.0 };
+        TOP + self.key_panel_h() + super::chords::ROW_H + pad
+    }
+
+    /// The panel's top left in the window: just left of the canvas, level with the events lane.
+    pub(super) fn panel_at(&self) -> (f32, f32) {
+        let (ox, _) = self.canvas_origin();
+        let x = (ox - super::tips::PANEL_GAP - super::shape_panel::PANEL_W).max(theme::OUTER);
+        (x, self.capture_top())
+    }
+
+    /// The most height the panel shows from its top before it scrolls: down to the zoom corner
+    /// (its upright slider over "fit"), clear of it.
+    pub(super) fn panel_room(&self) -> f32 {
+        let wh = self.view.window_h;
+        if wh <= 0.0 {
+            return f32::MAX;
+        }
+        let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::zoom::V_SLIDER_H);
+        (corner - CLEAR - self.capture_top()).max(120.0)
+    }
+
+    /// The compact row: the four tools, the one on lit, each with its tip under it.
+    fn tool_row(&self) -> Element<'_, Message> {
+        let buttons = ROW_TOOLS.map(|t| {
+            let (_, label, key) = CANVAS_TOOLS.iter().copied().find(|c| c.0 == t).unwrap_or((t, "", ' '));
+            let on = self.view.canvas_tool == t;
+            let glyph = icon(t.icon(self.view.wave_kind), 14.0, if on { theme::text() } else { theme::text_dim() });
+            let b = button(container(glyph).center(Length::Fill))
+                .width(ROW_BUTTON)
+                .height(ROW_BUTTON)
+                .padding(0)
+                .style(theme::tool_button(on))
+                .on_press(Message::SetCanvasTool(t));
+            let words = format!("{label}  {key}\n{}", super::quick_tool::TIP);
+            let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            tooltip(b, tip, tooltip::Position::Bottom).gap(theme::GAP).into()
+        });
+        let row = Row::from_iter(buttons).spacing(ROW_SPACING).padding(ROW_PAD);
+        container(row).width(ROW_W).height(ROW_H).style(theme::rail).into()
+    }
+
+    /// The compact row as a layer over the window while it shows (None otherwise).
+    pub(super) fn tool_row_layer(&self) -> Option<Element<'_, Message>> {
+        if !self.tools_compact() {
+            return None;
+        }
+        let (x, y) = self.tool_row_at();
+        // Opaque: a press on the row is its own, never what is under it.
+        Some(pin(opaque(self.tool_row())).x(x).y(y).width(Length::Fill).height(Length::Fill).into())
+    }
+}
+
+#[cfg(test)]
+mod tests;

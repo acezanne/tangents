@@ -57,8 +57,13 @@ pub struct Line {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Notes {
+    /// The track's colour (its own where one is picked, else its place's in the palette).
     pub color: [u8; 3],
     pub notes: Vec<[f32; 3]>,
+    /// Each note's pitch class (0 = c), for the tile drawn by note (see `ui::tile::Thumb`).
+    /// Added later: a preview saved before has none, and its notes keep the track's colour.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pcs: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -209,7 +214,8 @@ pub fn build(s: &Session, meta: &ProjectFile, dir: Option<&Path>) -> Preview {
     let base = mid - range / 2.0;
     for (color, found) in melodic {
         let notes = thin(&found, MAX_NOTES).map(|n| [q(n.0 / total), q(n.1 / total), q((f64::from(n.2) - base) / range)]).collect();
-        p.notes.push(Notes { color, notes });
+        let pcs = thin(&found, MAX_NOTES).map(|n| n.2 % 12).collect();
+        p.notes.push(Notes { color, notes, pcs });
     }
 
     // The canvas shapes, in beats and scale degrees: their own height range.

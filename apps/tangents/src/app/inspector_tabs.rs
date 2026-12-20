@@ -218,12 +218,12 @@ impl Tangents {
         self.view.insp_slide.map_or_else(|| self.insp_rest().at(), |s| s.shown)
     }
 
-    /// The switch to `to`, the cap sliding from `from` (its place now when `None`): an end shows
-    /// that side alone (the hotspots' column kept), the middle both side by side; where the
-    /// middle is not there, the nearer end.
+    /// The switch to `to`: a click (`from` None) lands the cap there at once; a drag let go at
+    /// `from` slides it on into its rest. An end shows that side alone (the hotspots' column
+    /// kept), the middle both side by side; where the middle is not there, the nearer end.
     fn insp_switch(&mut self, to: Rest, from: Option<f32>) -> Task<Message> {
-        let from = from.unwrap_or_else(|| self.insp_shown());
-        let to = if to == Rest::Middle && !self.insp_middle() { Rest::nearest(from, false) } else { to };
+        let now = from.unwrap_or_else(|| self.insp_shown());
+        let to = if to == Rest::Middle && !self.insp_middle() { Rest::nearest(now, false) } else { to };
         let tab = self.view.insp_tab;
         match to {
             Rest::Middle => (self.view.two_col, self.view.hot_col) = (true, false),
@@ -238,6 +238,7 @@ impl Tangents {
         self.fit_pane();
         self.save_inspector_prefs();
         let target = self.insp_rest().at();
+        let from = from.unwrap_or(target);
         self.view.insp_slide = ((from - target).abs() > 1e-4).then_some(InspSlide { from, since: None, shown: from });
         if self.view.insp_tab != tab {
             // The new side's content from its top.
@@ -297,19 +298,10 @@ impl Tangents {
         Fader { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), shown: self.insp_shown(), middle: self.insp_middle() }
     }
 
-    /// The switch's tip.
-    fn insp_says(&self) -> &'static str {
-        if self.insp_middle() {
-            "sound or fx; the middle: both side by side, the panel twice as wide (drag the cap, or click a word)"
-        } else {
-            "sound or fx (drag the cap, or click a word); the window is too narrow for both side by side"
-        }
-    }
-
     /// The switch, full width (its thirds: sound, the line, fx), and in two columns the
     /// hotspots' column's flame after it (its cell empty otherwise: the row keeps its shape).
     pub(super) fn insp_switch_row(&self) -> Element<'_, Message> {
-        let switch = crate::ui::audio_header::tip(crossfader::switch(self.insp_fader(), |i| Message::Insp(InspMsg::Fader(i))), self.insp_says());
+        let switch = crossfader::switch(self.insp_fader(), |i| Message::Insp(InspMsg::Fader(i)));
         let hot: Element<'_, Message> = if self.two_cols() { row![space().width(6), self.hot_toggle()].align_y(Alignment::Center).into() } else { space().width(0).into() };
         Row::new().push(container(switch).width(Length::Fill)).push(hot).align_y(Alignment::Center).into()
     }
@@ -317,8 +309,7 @@ impl Tangents {
     /// Sound beside fx: the switch across both columns (`left` and `right` their contents'
     /// widths), each word over its own column.
     pub(super) fn insp_switch_wide(&self, left: f32, right: f32) -> Element<'_, Message> {
-        let switch = crossfader::switch_over(self.insp_fader(), left, right, |i| Message::Insp(InspMsg::Fader(i)));
-        crate::ui::audio_header::tip(switch, self.insp_says())
+        crossfader::switch_over(self.insp_fader(), left, right, |i| Message::Insp(InspMsg::Fader(i)))
     }
 
     /// The hotspots' column's toggle (two columns only): its flame.

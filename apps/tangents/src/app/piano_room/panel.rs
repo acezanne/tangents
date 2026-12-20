@@ -302,12 +302,8 @@ impl Tangents {
         let p = &self.room.panel;
         let win = self.room_win();
         let f = Fader { left: "sound", right: "look & feel", rest: p.rest_shown(win), shown: p.shown, middle: place::two_fit(win.w) };
-        let words = if f.middle {
-            "sound or look & feel; the middle: both side by side (drag the cap, or click a word)"
-        } else {
-            "sound or look & feel (drag the cap, or click a word)"
-        };
-        tip(crossfader::switch(f, |i| Message::Room(RoomMsg::Card(PanelMsg::Fader(i)))), words)
+        // (No tip: the words and the line say what they do.)
+        crossfader::switch(f, |i| Message::Room(RoomMsg::Card(PanelMsg::Fader(i))))
     }
 
     /// The sound: the instrument switch, its rows, the effects, the time's.

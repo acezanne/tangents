@@ -172,6 +172,9 @@ pub enum Picture<'a> {
     Scope(&'a [f32], f32),
     /// The drifting points.
     Drift(&'a [Particle]),
+    /// The spectrum's levels (0 to 1) as a line across the middle of the bounds (behind the
+    /// welcome wordmark), its glow this strong (0 to 1).
+    Behind(&'a [f32], f32),
 }
 
 /// The spectrum's height at most, its baseline `BASE` above the window's bottom.
@@ -220,6 +223,10 @@ impl<M> canvas::Program<M> for Picture<'_> {
                 }
                 let mid = bounds.height - SCOPE_MID;
                 vec![line(points, &|v| mid - v * gain * SCOPE_SWING, gain.sqrt())]
+            }
+            Picture::Behind(levels, glow) => {
+                let base = bounds.height / 2.0 + HEIGHT / 2.0;
+                vec![line(levels, &|l| base - l * HEIGHT, *glow)]
             }
             Picture::Drift(points) => {
                 if points.is_empty() {

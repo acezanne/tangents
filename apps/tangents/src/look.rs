@@ -543,11 +543,6 @@ impl Look {
             self.frame(&[]);
             self.frame(&[]);
         }
-        // And the tool switcher's, under the canvas selection's panel.
-        if self.app.rail_drop_sliding() {
-            self.app.finish_rail_drop();
-            self.frame(&[]);
-        }
         // So does a slide between the screens (unless held part way: `msg=slide:...`).
         if self.app.slide.is_some_and(|s| s.frozen.is_none()) {
             self.app.finish_slide();

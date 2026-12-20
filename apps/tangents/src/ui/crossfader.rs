@@ -6,8 +6,11 @@
 //!
 //! Three rests: left, right and (where the host allows it) the middle. The cap is dragged along
 //! the line (a press on the line away from the cap takes it there first) and published where it
-//! is let go, with the rest nearest to it; a click on a word jumps to that end. The host slides
-//! the cap to the rest (see [`ease`]) and gives its place back as [`Fader::shown`].
+//! is let go, with the rest nearest to it; a click on a word jumps to that end at once, a click
+//! on the line to the middle at once (the cap does not move while a press on the line is still a
+//! click). Only a drag let go between rests has the host slide the cap on into its rest (see
+//! [`ease`]); the host gives its place back as [`Fader::shown`]. No hover pills on the words, no
+//! tooltip: the words and the line say what they do.
 //!
 //! Its own kind of control, apart from the app's ring sliders (see `ring`): it switches what is
 //! shown, it does not set a value. The row sits on the base background (a rounded band of the
@@ -136,7 +139,8 @@ fn parts<'a, M: Clone + 'a>(f: Fader<'a>, cells: [(Length, f32); 2], on: impl Fn
         let ink = if lit(r) { theme::text() } else { theme::text_dim() };
         let words = container(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None)).center(Length::Fill);
         let pad = if r == Rest::Left { iced::Padding { left: lead, ..iced::Padding::ZERO } } else { iced::Padding { right: lead, ..iced::Padding::ZERO } };
-        button(words).padding(pad).width(width).height(HEIGHT).style(theme::icon_button(false)).on_press(on(FaderInput::Jump(r))).into()
+        // (No hover pill: a word is its own target, plain.)
+        button(words).padding(pad).width(width).height(HEIGHT).style(bare).on_press(on(FaderInput::Jump(r))).into()
     };
     let line: Element<'a, FaderInput> =
         canvas::Canvas::new(Line { rest: f.rest, shown: f.shown.clamp(0.0, 1.0), middle: f.middle }).width(Length::FillPortion(1)).height(HEIGHT).into();
@@ -147,6 +151,11 @@ fn parts<'a, M: Clone + 'a>(f: Fader<'a>, cells: [(Length, f32); 2], on: impl Fn
 /// An end's word as shown: in capitals.
 pub fn label(w: &str) -> String {
     w.to_uppercase()
+}
+
+/// A word's button: no ground in any state.
+fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
+    button::Style::default()
 }
 
 /// The band behind the row: the base background (the window's darkest ground; light: its
@@ -195,8 +204,13 @@ fn share(px: f32, w: f32) -> f32 {
 }
 
 impl Line {
+    /// The cap's place: where it is held once a press has become a drag (a press that may
+    /// still be a click leaves it where it rests: a click lands it at its rest at once).
     fn place(&self, state: &State) -> f32 {
-        state.held.map_or(self.shown, |h| h.0)
+        match (state.held, state.pressed) {
+            (Some(h), Some((_, true))) => h.0,
+            _ => self.shown,
+        }
     }
 
     fn on_cap(&self, state: &State, p: Point, w: f32) -> bool {
@@ -235,12 +249,15 @@ impl canvas::Program<FaderInput> for Line {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 let (from, _) = state.held.take()?;
                 let dragged = state.pressed.take().is_some_and(|(_, moved)| moved);
-                // A click on the line: the middle (where there is none, nothing: the cap stays).
-                let to = if dragged { Rest::nearest(from, self.middle) } else { Rest::Middle };
-                if !dragged && !self.middle {
-                    return Some(Action::request_redraw().and_capture());
+                // A click on the line: the middle, at once (from there: no slide); where there is
+                // none, nothing: the cap stays.
+                if !dragged {
+                    if !self.middle {
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    return Some(Action::publish(FaderInput::Release { from: Rest::Middle.at(), to: Rest::Middle }).and_capture());
                 }
-                Some(Action::publish(FaderInput::Release { from, to }).and_capture())
+                Some(Action::publish(FaderInput::Release { from, to: Rest::nearest(from, self.middle) }).and_capture())
             }
             _ => None,
         }
@@ -366,5 +383,19 @@ mod tests {
         // A click on the line (no drag), wherever on it: the middle; without one, nothing.
         assert!(drag(&line, 30.0, 31.0).contains("to: Middle") && drag(&line, 190.0, 190.0).contains("to: Middle"));
         assert!(!drag(&narrow, 190.0, 190.0).contains("Release"), "no middle: a click moves nothing");
+        // A click lands at once: published from the middle itself (nothing to slide).
+        assert!(drag(&line, 30.0, 31.0).contains("from: 0.5"), "{}", drag(&line, 30.0, 31.0));
+    }
+
+    #[test]
+    fn a_press_on_the_line_leaves_the_cap_at_rest_until_it_becomes_a_drag() {
+        let line = Line { rest: Rest::Left, shown: 0.0, middle: true };
+        let bounds = Rectangle::new(Point::new(100.0, 50.0), Size::new(200.0, super::HEIGHT));
+        let at = |x: f32| mouse::Cursor::Available(Point::new(100.0 + x, 50.0 + super::HEIGHT / 2.0));
+        let mut st = State::default();
+        let _ = line.update(&mut st, &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), bounds, at(150.0));
+        assert_eq!(line.place(&st), 0.0, "pressed: still at rest (no frame half way)");
+        let _ = line.update(&mut st, &Event::Mouse(mouse::Event::CursorMoved { position: Point::new(260.0, 60.0) }), bounds, at(160.0));
+        assert!(line.place(&st) > 0.5, "dragged: under the pointer");
     }
 }

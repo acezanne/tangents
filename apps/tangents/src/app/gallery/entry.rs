@@ -12,7 +12,7 @@ use super::{GalleryMsg, Message, Tangents};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _, fade, ink};
 use crate::ui::tile;
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
-use iced::widget::{Column, button, canvas as canvas_w, column, container, mouse_area, space, text, tooltip};
+use iced::widget::{Column, button, canvas as canvas_w, column, container, mouse_area, text, tooltip};
 use iced::{Background, Border, Element, Length, Point, Rectangle, Renderer, Shadow, Theme, mouse};
 
 /// The entries, top to bottom.
@@ -182,8 +182,9 @@ impl Tangents {
         let pic = canvas_w(Glyph { entry: e, lit: focused }).width(Length::Fill).height(tile::THUMB_H);
         let (name, sub) = if live { (theme::text(), theme::text_dim()) } else { (theme::text_faint(), theme::text_faint()) };
         let words = column![text(e.label()).type_size(TEXT_SM + 1.0).color(name), text(e.caption()).type_size(CAPTION).color(sub)].spacing(3);
-        let body = column![pic, words, space().height(14)].spacing(9);
-        let b = button(body).padding(9).width(tile::TILE_W).style(skin(focused)).on_press_maybe(e.action());
+        let body = column![pic, words].spacing(9);
+        let b = button(body).padding(9).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
+        let b = container(b).id(tile::GRID_ID);
         let b: Element<'_, Message> = if live { mouse_area(b).on_enter(Message::Gallery(GalleryMsg::FocusRoom)).into() } else { b.into() };
         tooltip(b, container(text(e.tip()).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(6).into()
     }

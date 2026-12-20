@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 pub mod entry;
 pub mod fixtures;
 pub mod mark;
+pub mod sway;
 
 /// The rename field on a tile.
 pub const RENAME_ID: &str = "project-rename";
@@ -36,7 +37,7 @@ pub const RENAME_ID: &str = "project-rename";
 pub const RECENT: usize = 12;
 const GAP: f32 = 18.0;
 /// A grid tile's height, about (for placing the grid).
-const TILE_H: f32 = 182.0;
+const TILE_H: f32 = tile::GRID_H;
 
 /// The ground an unfolded family's cells share: a faint fill, rounded only where the family's
 /// run of cells starts and ends in the row.
@@ -129,6 +130,8 @@ pub enum GalleryMsg {
     Home,
     /// The wordmark's gradient moves on (a tick while the welcome screen shows).
     Glow(std::time::Instant),
+    /// The wave behind the wordmark sways on (see `sway`).
+    Sway(std::time::Instant),
 }
 
 /// A cell of the gallery: the new project, or a listed project.
@@ -172,6 +175,8 @@ pub struct Gallery {
     pub expanded: HashSet<String>,
     /// The wordmark as bent by its handles, and its gradient's phase (see `mark`).
     pub mark: mark::Mark,
+    /// The made-up wave behind the wordmark (see `sway`).
+    pub sway: sway::Sway,
     /// Each listed project's sessions (see `model::sessions`), oldest first.
     pub sessions: HashMap<String, Vec<crate::model::sessions::SessionMeta>>,
 }
@@ -465,6 +470,7 @@ impl Tangents {
                 self.show_welcome(back);
             }
             GalleryMsg::Glow(now) => self.gallery.mark.glow(now),
+            GalleryMsg::Sway(now) => self.gallery.sway.tick(now),
         }
         Task::none()
     }
@@ -746,7 +752,7 @@ impl Tangents {
         let face = self.face(l);
         let thumb_w = (w - 18.0).max(40.0);
         let thumb_h = (thumb_w * tile::THUMB_H / (tile::TILE_W - 18.0)).round().min(tile::THUMB_H);
-        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: face.damaged }).width(thumb_w).height(thumb_h))
+        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: face.damaged, by_note: self.look.prefs.note_colours.by_note() }).width(thumb_w).height(thumb_h))
             .style(|_: &iced::Theme| container::Style {
                 background: Some(iced::Background::Color(theme::grid_field())),
                 border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
@@ -794,7 +800,7 @@ impl Tangents {
         let face = self.face(l);
         let damaged = face.damaged;
         let thumb_size = if grid { iced::Size::new(tile::TILE_W - 2.0 * 9.0, tile::THUMB_H) } else { tile::ROW_THUMB };
-        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: damaged }).width(thumb_size.width).height(thumb_size.height))
+        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: damaged, by_note: self.look.prefs.note_colours.by_note() }).width(thumb_size.width).height(thumb_size.height))
             .style(|_: &iced::Theme| container::Style {
                 background: Some(iced::Background::Color(theme::grid_field())),
                 border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
@@ -839,9 +845,10 @@ impl Tangents {
         let open = button(body)
             .padding(if grid { Padding::new(9.0) } else { Padding::new(6.0) })
             .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
+            .height(if grid { Length::Fixed(tile::GRID_H) } else { Length::Shrink })
             .style(tile::skin(grid, focused, face.current))
             .on_press(g(GalleryMsg::Open(id.clone())));
-        let open: Element<'_, Message> = if grid { stack![open, tile::glint()].into() } else { open.into() };
+        let open: Element<'_, Message> = if grid { stack![container(open).id(tile::GRID_ID), tile::glint()].into() } else { open.into() };
         let open = mouse_area(open).on_right_press(g(GalleryMsg::Menu(Some(id.clone())))).on_enter(g(GalleryMsg::Focus(i)));
         let tip = self.tile_tip(l);
         let open = iced::widget::tooltip(
@@ -886,25 +893,27 @@ impl Tangents {
         stack![open, corner.align_right(Length::Fill).align_top(Length::Shrink)].into()
     }
 
+    /// The new project's cell. On the welcome screen: a large plus in the accent over its name,
+    /// centred both ways in a tile as tall as the others; in the dropdown, a row.
     fn new_cell(&self, focused: bool, grid: bool) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
-        let plus =
-            container(icon(Icon::Plus, if grid { 18.0 } else { 14.0 }, if focused { theme::text() } else { theme::text_dim() })).center(Length::Fill);
-        let words = column![
-            text("new project").type_size(TEXT_SM + 1.0).color(theme::text()),
-            text(if grid { "n · an empty one, two bars" } else { "an empty one" }).type_size(CAPTION).color(theme::text_dim())
-        ]
-        .spacing(3);
-        let body: Element<'_, Message> = if grid {
-            column![container(plus).width(Length::Fill).height(tile::THUMB_H), words, space().height(14)].spacing(9).into()
+        let b = if grid {
+            let body = column![icon(Icon::Plus, 40.0, theme::accent()), text("new project").type_size(TEXT_SM + 1.0).color(theme::text())]
+                .spacing(10)
+                .align_x(Alignment::Center);
+            button(container(body).center(Length::Fill)).padding(9).width(tile::TILE_W).height(tile::GRID_H)
         } else {
-            row![container(plus).width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height), words].spacing(10).align_y(Alignment::Center).into()
+            let plus = container(icon(Icon::Plus, 14.0, if focused { theme::text() } else { theme::text_dim() })).center(Length::Fill);
+            let words = column![
+                text("new project").type_size(TEXT_SM + 1.0).color(theme::text()),
+                text("an empty one").type_size(CAPTION).color(theme::text_dim())
+            ]
+            .spacing(3);
+            let body = row![container(plus).width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height), words].spacing(10).align_y(Alignment::Center);
+            button(body).padding(6).width(Length::Fill)
         };
-        let b = button(body)
-            .padding(if grid { 9 } else { 6 })
-            .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
-            .style(tile::skin(grid, focused, false))
-            .on_press(g(GalleryMsg::New));
+        let b = b.style(tile::skin(grid, focused, false)).on_press(g(GalleryMsg::New));
+        let b: Element<'_, Message> = if grid { container(b).id(tile::GRID_ID).into() } else { b.into() };
         mouse_area(b).on_enter(g(GalleryMsg::Focus(0))).into()
     }
 
@@ -981,8 +990,11 @@ impl Tangents {
             .center_x(Length::Fill)
             .height(FOOT_H)
             .padding(Padding { bottom: 22.0, ..Padding::ZERO });
+        // The background's spectrum line behind the wordmark (a made-up wave in silence: see
+        // `sway`).
+        let mark = stack![self.welcome_spectrum(), self.gallery.mark.view(self.look.prefs.glow, self.view.window_size(), self.lead_away())];
         let logo = column![
-            container(self.gallery.mark.view(self.look.prefs.glow, self.view.window_size(), self.lead_away())).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
+            container(mark).height(Length::FillPortion(1)).padding(Padding { top: theme::TITLEBAR_CLEAR, ..Padding::ZERO }),
             space().height(Length::FillPortion(2)),
             space().height(FOOT_H),
         ];

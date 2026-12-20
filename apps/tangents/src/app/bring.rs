@@ -530,7 +530,7 @@ impl Tangents {
                 let fam = self.projects.meta.family();
                 let others: Vec<&Other> = self.bring.others.iter().filter(|o| !*versions || o.family == fam).collect();
                 for o in &others {
-                    let thumb = canvas(crate::ui::tile::Thumb { preview: self.gallery.preview(&o.id), dim: false })
+                    let thumb = canvas(crate::ui::tile::Thumb { preview: self.gallery.preview(&o.id), dim: false, by_note: self.look.prefs.note_colours.by_note() })
                         .width(crate::ui::tile::ROW_THUMB.width)
                         .height(crate::ui::tile::ROW_THUMB.height);
                     let line = row![
@@ -654,7 +654,7 @@ impl Tangents {
             Kind::Audio => Icon::Wave,
         };
         let ink = if p.on { theme::text() } else { theme::text_faint() };
-        let strip = canvas(crate::ui::tile::Thumb { preview: Some(&o.preview), dim: !p.on }).width(Length::Fill).height(STRIP_H);
+        let strip = canvas(crate::ui::tile::Thumb { preview: Some(&o.preview), dim: !p.on, by_note: self.look.prefs.note_colours.by_note() }).width(Length::Fill).height(STRIP_H);
         let pick = button(
             row![
                 bead(p.on, color, false),

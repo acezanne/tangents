@@ -89,7 +89,7 @@ pub mod movement;
 mod multitrack;
 mod note_clip;
 mod shape_clip;
-mod shape_panel;
+pub(crate) mod shape_panel;
 mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
@@ -165,7 +165,7 @@ mod arrange_view;
 mod settings;
 pub mod settings_panel;
 pub mod settings_side;
-pub mod rail_drop;
+pub mod tool_row;
 mod settings_view;
 mod shots;
 mod space;
@@ -326,6 +326,9 @@ pub enum Message {
     AddRollTrack,
     /// The computer keyboard's notes end (the window lost focus).
     KeysRelease,
+    /// One of the app's windows got the focus (true) or lost it: losing it ends the computer
+    /// keyboard's notes too (see `KeysRelease`); the welcome screen's sway waits for it.
+    Focus(bool),
     /// A canvas instrument's hand-drawn notes to a new piano roll instrument (an undo step).
     MoveHandNotes(u64),
     /// A piano roll instrument's message (its header and lane), by track id.
@@ -838,7 +841,8 @@ pub(crate) fn window_event(e: iced::Event, status: iced::event::Status, id: wind
         // A key let go always counts (the computer keyboard's note ends), and so does focus
         // going to another app.
         iced::Event::Keyboard(k @ iced::keyboard::Event::KeyReleased { .. }) => Message::Key(k),
-        iced::Event::Window(window::Event::Unfocused) => return Some(Message::KeysRelease),
+        iced::Event::Window(window::Event::Unfocused) => return Some(Message::Focus(false)),
+        iced::Event::Window(window::Event::Focused) => return Some(Message::Focus(true)),
         iced::Event::Window(window::Event::FileHovered(_)) => Message::Audio(audio::AudioMsg::Hover(true)),
         iced::Event::Window(window::Event::FilesHoveredLeft) => Message::Audio(audio::AudioMsg::Hover(false)),
         iced::Event::Window(window::Event::FileDropped(p)) => Message::Audio(audio::AudioMsg::Dropped(p)),
@@ -2202,7 +2206,6 @@ impl Tangents {
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
         self.settings_side_follow();
-        self.rail_drop_follow();
         self.nav_after(screen_before);
         if let Some(m) = &control {
             self.movement_after(m);
@@ -2460,6 +2463,12 @@ impl Tangents {
             Message::Strip(m) => self.strip_msg(m),
             Message::Tip(m) => self.tip_msg(m),
             Message::Phys(m) => self.physics_msg(m),
+            Message::Focus(on) => {
+                self.view.focused = on;
+                if !on {
+                    return self.update(Message::KeysRelease);
+                }
+            }
             Message::KeysRelease => {
                 self.quick_lost();
                 self.release_computer_keys();
@@ -2575,7 +2584,6 @@ impl Tangents {
             ("peek slide", self.peek_sliding()),
             ("inspector switch", self.view.insp_slide.is_some()),
             ("settings slide", self.settings_side_sliding()),
-            ("tools slide", self.rail_drop_sliding()),
             ("piano room", self.room_frames()),
         ]
         .into_iter()
@@ -2653,7 +2661,14 @@ impl Tangents {
             // The piano room's candles flicker while it shows (and only then).
             time::every(piano_room::FLAME_TICK).map(|t| Message::Room(piano_room::RoomMsg::Flame(t)))
         } else if self.gallery.welcome.is_some() {
-            time::every(gallery::mark::GLOW_TICK).map(|t| Message::Gallery(gallery::GalleryMsg::Glow(t)))
+            let glow = time::every(gallery::mark::GLOW_TICK).map(|t| Message::Gallery(gallery::GalleryMsg::Glow(t)));
+            // The wave behind the wordmark, only while the window has the focus (see `sway`).
+            let sway = if self.welcome_sways() {
+                time::every(gallery::sway::SWAY_TICK).map(|t| Message::Gallery(gallery::GalleryMsg::Sway(t)))
+            } else {
+                Subscription::none()
+            };
+            Subscription::batch([glow, sway])
         } else {
             Subscription::none()
         };
@@ -2984,7 +2999,6 @@ impl Tangents {
         self.peek_tick(now);
         self.insp_slide_tick(now);
         self.settings_side_tick(now);
-        self.rail_drop_tick(now);
         self.room_tick(now);
         self.project_panel_tick(now);
         self.gallery_poll();

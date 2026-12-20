@@ -254,10 +254,11 @@ impl Panel {
         self.drawer = if self.drawer == Some(s) { None } else { Some(s) };
     }
 
-    /// The switch to `to`, sliding from `from` (its place now when `None`).
+    /// The switch to `to`: a click (`from` None) lands the cap there at once; a drag let go at
+    /// `from` slides it on into its rest.
     pub fn switch(&mut self, to: Rest, from: Option<f32>, win: Win) {
         let to = if to == Rest::Middle && !two_fit(win.w) { Rest::nearest(from.unwrap_or(self.shown), false) } else { to };
-        let from = from.unwrap_or(self.shown);
+        let from = from.unwrap_or(to.at());
         self.rest = to;
         self.shown = from;
         self.slide = ((from - to.at()).abs() > 1e-4).then_some((from, None));
@@ -403,17 +404,19 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_slides_eased_to_its_rest_in_time_given() {
+    fn a_click_lands_at_once_and_a_drag_let_go_slides_eased_into_its_rest() {
         let mut p = Panel { expanded: true, ..Panel::default() };
         let t0 = Instant::now();
         p.switch(Rest::Right, None, BIG);
+        assert_eq!((p.shown, p.sliding()), (1.0, false), "a click: there at once, no frames");
+        p.switch(Rest::Left, Some(0.8), BIG);
         assert!(p.sliding());
         p.step(t0, BIG);
-        assert_eq!(p.shown, 0.0, "from where it was");
+        assert_eq!(p.shown, 0.8, "from where it was let go");
         p.step(t0 + Duration::from_millis(60), BIG);
-        assert!(p.shown > 0.3 && p.shown < 1.0, "{}", p.shown);
+        assert!(p.shown > 0.0 && p.shown < 0.8, "{}", p.shown);
         p.step(t0 + Duration::from_millis(400), BIG);
-        assert_eq!((p.shown, p.sliding()), (1.0, false));
+        assert_eq!((p.shown, p.sliding()), (0.0, false));
         // Let go of a drag: from there.
         p.switch(Rest::Middle, Some(0.4), BIG);
         p.step(t0, BIG);

@@ -1,13 +1,12 @@
-//! The tool switcher: the editor's tools, and (with shapes selected on the canvas) duplicate.
-//! It is the rail down the left of the editors; a tool's submenu (the brush's smoothing,
+//! The tool switcher: the editor's tools. It is the rail down the left of the editors; a tool's submenu (the brush's smoothing,
 //! expression and tip; the wave's kinds) opens as a narrow strip of icons beside it, parallel to
 //! the rail, level with the tool's button, on the secondary background. Any tool may have a
 //! submenu ([`Tangents::submenu`]); it shows while that tool is the tool.
 //!
-//! While the canvas selection's panel shows, the rail stands under it in the same column (see
-//! `rail_drop`). Snap is in the toolbar, the note colours' switch left of the chord row, mirror
-//! and invert in the selection's panel. The switcher is hidden while the history's timeline is
-//! open (and on a session's page).
+//! While the canvas selection's panel shows, the switcher is a compact row of four tools on the
+//! chord row's line instead (see `tool_row`). Snap is in the toolbar, the note colours' switch
+//! left of the chord row, mirror, invert and duplicate in the selection's panel. The switcher is
+//! hidden while the history's timeline is open (and on a session's page).
 
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
@@ -16,7 +15,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::theme;
 use iced::widget::tooltip::Position;
 use iced::widget::{Column, button, container, opaque, pin, space, text};
-use iced::{Alignment, Element, Length, Padding};
+use iced::{Alignment, Element, Length};
 
 /// A button's step along the switcher (its side and the spacing).
 const STEP: f32 = theme::RAIL_BUTTON + 4.0;
@@ -34,8 +33,7 @@ impl Tangents {
         self.hist.rewind.is_none() && self.sess.arr.is_none() && self.sess.page.is_none()
     }
 
-    /// The switcher's buttons in order (the tools, then what acts on selected shapes, last so
-    /// nothing before it moves).
+    /// The switcher's buttons in order.
     fn tool_buttons(&self) -> Vec<Element<'static, Message>> {
         let tool = |glyph: Icon, on: bool, msg: Message, tip: String, quiet: bool| {
             let b = button(container(icon(glyph, 17.0, if on { theme::text() } else { theme::text_dim() })).center(Length::Fill))
@@ -74,22 +72,17 @@ impl Tangents {
                 out.push(tool(glyph, self.view.tool == t, Message::SetTool(t), format!("{label}  {key}"), false));
             }
         }
-        // With shapes selected on the canvas: what acts on them (mirror and invert are in their
-        // panel, see `shape_panel`).
-        if canvas && !self.view.shape_sel.is_empty() {
-            out.push(divider());
-            out.push(tool(Icon::Duplicate, false, Message::Duplicate, "duplicate  ⌘d".into(), true));
-        }
         out
     }
 
-    /// The rail: a pill at the top of the column down the left, level with the editor sheet, or
-    /// under the canvas selection's panel while it shows (see `rail_drop`).
+    /// The rail: a pill at the top of the column down the left, level with the editor sheet;
+    /// its room left empty while the compact row stands in for it (see `tool_row`).
     pub(super) fn rail(&self) -> Element<'_, Message> {
+        if self.tools_compact() {
+            return container(space()).width(theme::RAIL_W).height(Length::Fill).into();
+        }
         let col = Column::from_vec(self.tool_buttons()).spacing(4).padding(6);
-        let top = self.rail_offset();
         container(container(col).style(theme::rail))
-            .padding(Padding { top, ..Padding::ZERO })
             .width(theme::RAIL_W)
             .height(Length::Fill)
             .align_top(Length::Fill)
@@ -113,6 +106,10 @@ impl Tangents {
     pub(super) fn submenu_layer(&self) -> Element<'_, Message> {
         // Beside the rail it would lie over the key panel's roots or the chord panel's left
         // edge: it waits while either is open.
+        // The compact row (the panel shown) in its place: there is no submenu then.
+        if let Some(row) = self.tool_row_layer() {
+            return row;
+        }
         if self.submenu_waits() {
             return space().into();
         }
@@ -146,7 +143,11 @@ impl Tangents {
         if !self.tools_shown() {
             return Vec::new();
         }
-        let mut out = vec![Rectangle::new(Point::new(theme::OUTER, super::rail_drop::TOP + self.rail_offset()), Size::new(theme::RAIL_W, self.rail_h()))];
+        if self.tools_compact() {
+            let (x, y) = self.tool_row_at();
+            return vec![Rectangle::new(Point::new(x, y), Size::new(super::tool_row::ROW_W, super::tool_row::ROW_H))];
+        }
+        let mut out = vec![Rectangle::new(Point::new(theme::OUTER, super::tool_row::TOP), Size::new(theme::RAIL_W, self.rail_h()))];
         if !self.submenu_waits() && self.submenu().is_some() {
             let (x, y) = self.submenu_at();
             out.push(Rectangle::new(Point::new(x, y), Size::new(theme::RAIL_W, SUBMENU_DOWN_H)));
@@ -157,7 +158,7 @@ impl Tangents {
     /// Where the submenu goes in the window: just right of the rail, its top level with the
     /// tool's button's (laid out as [`Tangents::rail`] lays the rail out).
     pub(super) fn submenu_at(&self) -> (f32, f32) {
-        let rail_top = super::rail_drop::TOP + self.rail_offset();
+        let rail_top = super::tool_row::TOP;
         // The editor switch and its divider (1 high, 4 above and below) come first when shown.
         let switch = if crate::state::ROLL_VIEW { 2.0 * STEP + 9.0 + 4.0 } else { 0.0 };
         let t = self.view.canvas_tool;

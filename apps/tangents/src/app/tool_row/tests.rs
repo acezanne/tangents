@@ -1,0 +1,168 @@
+use super::*;
+use crate::app::Message;
+use crate::model::shapes::{Pt, Shape};
+use iced::Rectangle;
+use iced::advanced::widget::{Id, Operation};
+
+fn curve() -> Shape {
+    Shape::new(0, crate::model::shapes::smooth(&[Pt::new(4.0, 0.0), Pt::new(5.0, 3.0), Pt::new(6.0, 0.0)]))
+}
+
+/// The app on the canvas with a curve, the select tool on.
+fn on_canvas() -> Tangents {
+    let mut a = crate::app::roll::tests_support::app();
+    let _ = a.update(Message::SetEditor(Editor::Canvas));
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+    a.edit_shapes("setup", vec![curve()]);
+    a
+}
+
+#[test]
+fn the_panel_is_hidden_with_nothing_selected_or_any_tool_but_select() {
+    let mut a = on_canvas();
+    assert!(!a.shape_panel_shown(), "nothing selected");
+    a.view.shape_sel = vec![0];
+    assert!(a.shape_panel_shown(), "selected, the select tool on");
+    for t in CANVAS_TOOLS.map(|t| t.0) {
+        let _ = a.update(Message::SetCanvasTool(t));
+        a.view.shape_sel = vec![0];
+        assert_eq!(a.shape_panel_shown(), t == CanvasTool::Select, "{t:?}");
+    }
+}
+
+#[test]
+fn the_switcher_is_the_row_while_the_panel_shows_the_rail_otherwise_and_nothing_ticks() {
+    let mut a = on_canvas();
+    assert!(!a.tools_compact(), "nothing selected: the rail");
+    let idle = a.frame_reasons();
+    a.view.shape_sel = vec![0];
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+    assert!(a.tools_compact(), "the panel shows: the row");
+    assert_eq!(ROW_TOOLS, [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Block, CanvasTool::Knife], "four tools, in this order");
+    assert_eq!(a.frame_reasons(), idle, "the switch is instant: no frames for it");
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
+    assert!(!a.shape_panel_shown() && !a.tools_compact(), "a drawing tool: no panel, the rail back");
+}
+
+/// The tools not in the row stay a quick switch or a key away while the panel shows.
+#[test]
+fn the_tools_not_in_the_row_are_a_quick_switch_away() {
+    use crate::app::quick_tool::{CELL, QuickMsg};
+    use crate::ui::context_area::ChordEvent;
+    let mut a = on_canvas();
+    a.view.window_w = 1440.0;
+    a.view.window_h = 900.0;
+    let _ = a.update(Message::Canvas(crate::ui::canvas::CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
+    let missing: Vec<CanvasTool> = CANVAS_TOOLS.iter().map(|t| t.0).filter(|t| !ROW_TOOLS.contains(t)).collect();
+    assert_eq!(missing, [CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave]);
+    let q = |a: &mut Tangents, e: ChordEvent| {
+        let _ = a.update(Message::Quick(QuickMsg::Area(e)));
+    };
+    for t in missing {
+        a.view.shape_sel = vec![0];
+        let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
+        assert!(a.tools_compact() && a.quick_ready(), "{t:?}: the quick switch is ready with the row up");
+        let p = iced::Point::new(700.0, 400.0);
+        q(&mut a, ChordEvent::LeftDown);
+        q(&mut a, ChordEvent::RightDown(p));
+        let to = CANVAS_TOOLS.iter().position(|c| c.0 == t).unwrap() as f32;
+        // From the select tool (the strip's first, under the pointer), a cell a tool.
+        q(&mut a, ChordEvent::Move(iced::Point::new(p.x + to * CELL + 2.0, p.y)));
+        q(&mut a, ChordEvent::RightUp);
+        q(&mut a, ChordEvent::LeftUp);
+        assert_eq!(a.view.canvas_tool, t, "picked through the quick switch");
+    }
+}
+
+/// The panel's box, the events lane's slot (in the window).
+#[derive(Default)]
+struct Seen {
+    panel: Option<Rectangle>,
+    slot: Option<Rectangle>,
+}
+
+impl Operation for Seen {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(super::super::shape_panel::PANEL_ID)) {
+            self.panel = Some(bounds);
+        }
+        if id == Some(&Id::new(super::super::events::SLOT_ID)) {
+            self.slot = Some(bounds);
+        }
+    }
+}
+
+/// The curve selected with the select tool, settled: what the window shows.
+fn select(look: &mut crate::look::Look) -> Seen {
+    look.app.view.shape_sel = vec![0];
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+    look.app.view.shape_sel = vec![0];
+    look.settle(&[]);
+    let mut seen = Seen::default();
+    look.operate(&mut seen);
+    seen
+}
+
+/// In the window, small and large: the panel just left of the canvas, its top the events
+/// lane's, clear of the zoom corner; the row on the chord row's line, its four tools picked
+/// where they are drawn; with a drawing tool, the full rail back; keys reach the others.
+#[test]
+fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
+    for size in ["960x640", "1440x900"] {
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+        look.app.edit_shapes("setup", vec![curve()]);
+        let seen = select(&mut look);
+        let panel = seen.panel.unwrap_or_else(|| panic!("{size}: the panel"));
+        let slot = seen.slot.unwrap_or_else(|| panic!("{size}: the events lane"));
+        let lane_top = slot.y + super::super::events::PAD;
+        assert!((panel.y - lane_top).abs() < 0.5, "{size}: the panel's top {} on the events lane's {lane_top}", panel.y);
+        let (ox, _) = look.app.canvas_origin();
+        let gap = ox - (panel.x + panel.width);
+        assert!((0.0..=6.0).contains(&gap), "{size}: {gap} between the panel and the canvas at {ox}");
+        // Down to the zoom corner, clear of it (what shows of it: taller, it scrolls).
+        let wh = look.app.view.window_h;
+        let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::super::zoom::V_SLIDER_H);
+        let shown = panel.height.min(look.app.panel_room());
+        assert!(panel.y + shown <= corner, "{size}: clear of the corner at {corner}: {panel:?}");
+        eprintln!("{size}: panel {panel:?}, shows {shown} of it, canvas from {ox}");
+        // The row: on the chord row's line, above the panel.
+        let [row] = look.app.tools_in_window()[..] else { panic!("{size}: the row alone") };
+        let line = TOP + look.app.key_panel_h();
+        assert!(row.y >= line && row.y + row.height <= line + super::super::chords::ROW_H, "{size}: {row:?} on the line from {line}");
+        assert!(row.y + row.height <= panel.y, "{size}: the row above the panel");
+        assert!((row.width - ROW_W).abs() < 0.01 && row.x == theme::OUTER, "{size}: {row:?}");
+        // Each of its tools picked where it is drawn (a drawing tool hides the panel: select
+        // again before the next).
+        for (i, t) in ROW_TOOLS.iter().enumerate() {
+            let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Line));
+            let _ = select(&mut look);
+            assert!(look.app.tools_compact(), "{size}: the row up");
+            let x = row.x + ROW_PAD + i as f32 * (ROW_BUTTON + ROW_SPACING) + ROW_BUTTON / 2.0;
+            look.step(&format!("click={x},{}", row.y + ROW_H / 2.0)).unwrap();
+            assert_eq!(look.app.view.canvas_tool, *t, "{size}: the row's tool {i}");
+        }
+        // The knife on: no panel, the full rail back at the top; its third tool the line.
+        look.settle(&[]);
+        assert!(!look.app.tools_compact());
+        let rail = look.app.tools_in_window()[0];
+        assert_eq!((rail.x, rail.y, rail.width, rail.height), (theme::OUTER, TOP, theme::RAIL_W, look.app.rail_h()), "{size}: the rail");
+        let at = (rail.x + theme::RAIL_W / 2.0, rail.y + PAD + theme::RAIL_BUTTON * 2.5 + 2.0 * SPACING);
+        look.step(&format!("click={},{}", at.0, at.1)).unwrap();
+        assert_eq!(look.app.view.canvas_tool, CanvasTool::Line, "{size}: the rail picks where it is drawn");
+        // With the row up, the keys still reach the tools it leaves out.
+        for (key, t) in [("c", CanvasTool::Curve), ("w", CanvasTool::Wave), ("l", CanvasTool::Line)] {
+            let _ = select(&mut look);
+            assert!(look.app.tools_compact());
+            look.step(&format!("key={key}")).unwrap();
+            assert_eq!(look.app.view.canvas_tool, t, "{size}: key {key}");
+        }
+    }
+}

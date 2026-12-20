@@ -259,8 +259,42 @@ fn the_entry_column_is_left_of_the_projects_and_only_the_piano_tile_acts() {
     });
     let y = found.expect("the piano room's tile in the first column");
     // The placeholders below it do nothing.
-    l.step(&format!("click=150,{}", y + 210)).unwrap();
+    l.step(&format!("click=150,{}", y as f32 + tile::GRID_H + GAP + 10.0)).unwrap();
     assert!(!l.app.room.open && l.app.gallery.welcome.is_some(), "the tutorial's tile is inert");
     l.step(&format!("click=150,{y}")).unwrap();
     assert!(l.app.room.open, "the piano tile opens the room");
+}
+
+/// Every welcome tile's frame (in the window).
+#[derive(Default)]
+struct Tiles(Vec<iced::Rectangle>);
+
+impl iced::advanced::widget::Operation for Tiles {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&iced::advanced::widget::Id::new(tile::GRID_ID)) {
+            self.0.push(bounds);
+        }
+    }
+}
+
+/// At both sizes the welcome screen's tiles (the entries, the new project, the projects) share
+/// one height.
+#[test]
+fn in_the_window_every_welcome_tile_is_as_tall_as_the_others() {
+    let (a, _dir) = app_with_projects();
+    let Ok(mut l) = crate::look::Look::new(a) else { return };
+    l.app.welcome_as_at_start();
+    for size in ["960x640", "1440x900"] {
+        l.step(&format!("size={size}")).unwrap();
+        l.settle(&[]);
+        let mut tiles = Tiles::default();
+        l.operate(&mut tiles);
+        eprintln!("{size}: {:?}", tiles.0.iter().map(|r| r.height).collect::<Vec<_>>());
+        // The three entries, the new project and the three projects.
+        assert_eq!(tiles.0.len(), 7, "{size}: {:?}", tiles.0);
+        assert!(tiles.0.iter().all(|r| (r.height - tile::GRID_H).abs() < 0.01), "{size}: one height: {:?}", tiles.0);
+    }
 }

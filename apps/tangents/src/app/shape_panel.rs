@@ -1,14 +1,17 @@
 //! The canvas selection's panel (see `tips`), pinned in the room the layout keeps left of the
-//! canvas: narrow, one column, every row a label above its control.
+//! canvas (see `tool_row`): narrow, one column, every row a label above its control.
 //!
-//! - **The sliders set the width.** A row is two lines: its name (a double-click resets) with
-//!   its readout right-aligned on the same line, and under them the slider across the panel's
-//!   whole inner width ([`SLIDER_W`]). The panel is that and its padding wide ([`PANEL_W`]),
-//!   whatever is selected, so the room kept for it (`state::PANEL_ROOM`) is always enough.
+//! - **The toggles set the width.** The head's line of steps and transform is the widest thing
+//!   of fixed width in it; the inner width ([`SLIDER_W`]) is just that. A row is two lines: its
+//!   name (a double-click resets) with its readout right-aligned on the same line, and under
+//!   them the slider across the inner width. The panel is that and its padding wide
+//!   ([`PANEL_W`]), whatever is selected, so the room kept for it (`state::PANEL_ROOM`) is
+//!   always enough.
 //! - **The head** stacks to fit: what the shape is and whose (`curve · synth 1`), where and how
 //!   long (`2.1 · 3.75 beats`), then the quiet toggles (steps, transform, physics) on a line or
 //!   two.
-//! - **Under the head**, mirror in time and in pitch (invert), acting on what is selected.
+//! - **Under the head**, mirror in time and in pitch (invert) and duplicate, acting on what is
+//!   selected.
 //! - Every sound parameter in it is the shared bound control (`bind`): the same right-click
 //!   menu, pick mode, auto-automate (its lane opens at the panel's foot) and readout as
 //!   anywhere else.
@@ -22,9 +25,9 @@ use crate::ui::theme::Typeset as _;
 use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length};
 
-/// A slider's width: the panel's inner width. Compact, and still long enough to drag finely
-/// (a velocity's 126 steps are about a point each).
-pub const SLIDER_W: f32 = 132.0;
+/// The panel's inner width (a slider's): the head's steps and transform line, just (it measures
+/// about 95.6 points; a test holds it to that). Before: 132.
+pub const SLIDER_W: f32 = 96.0;
 /// The panel's inner padding (every side), and its width.
 pub const PANEL_PAD: f32 = 10.0;
 pub const PANEL_W: f32 = SLIDER_W + 2.0 * PANEL_PAD;
@@ -34,6 +37,8 @@ pub const TRACK_H: f32 = 18.0;
 pub const STACK_H: f32 = HEAD_H + TRACK_H;
 /// The panel's container, for the tests that measure it in the window.
 pub const PANEL_ID: &str = "shape.panel";
+/// The head's line of steps and transform (what sets the width), for the tests that measure it.
+pub const TOGGLES_ID: &str = "shape.toggles";
 /// A line of the panel's head.
 const TITLE_H: f32 = 15.0;
 /// The mirror buttons' row (and each button's side).
@@ -88,21 +93,29 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// Mirror in time and in pitch (invert) on the selected shapes: the same messages, keys and
-/// tips as they had in the tool switcher.
+/// Mirror in time and in pitch (invert), then duplicate, on the selected shapes: the same
+/// messages, keys and tips as they had in the tool switcher.
 fn mirror_row<'a>() -> Element<'a, Message> {
     use crate::state::Axis;
     use crate::ui::icons::{Icon, icon};
-    let b = |glyph: Icon, axis: Axis, tip: &str| {
+    let b = |glyph: Icon, msg: Message, tip: &str| {
         let b = iced::widget::button(container(icon(glyph, 15.0, theme::text_dim())).center(Length::Fill))
             .width(MIRROR_H)
             .height(MIRROR_H)
             .padding(0)
             .style(theme::icon_button(false))
-            .on_press(Message::Mirror(axis));
+            .on_press(msg);
         super::tools::tipped(b, tip.to_string())
     };
-    row![b(Icon::MirrorTime, Axis::Time, "mirror in time  ⇧h"), b(Icon::MirrorPitch, Axis::Pitch, "mirror in pitch  ⇧v")].spacing(4).align_y(Alignment::Center).height(MIRROR_H).into()
+    row![
+        b(Icon::MirrorTime, Message::Mirror(Axis::Time), "mirror in time  ⇧h"),
+        b(Icon::MirrorPitch, Message::Mirror(Axis::Pitch), "mirror in pitch  ⇧v"),
+        b(Icon::Duplicate, Message::Duplicate, "duplicate  ⌘d")
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .height(MIRROR_H)
+    .into()
 }
 
 /// The head's two lines of words from a shape's tooltip (`kind · instrument · place · length ·
@@ -148,6 +161,7 @@ impl Tangents {
         for (name, chips) in [("toggles", first), ("more toggles", second)] {
             if !chips.is_empty() {
                 let r = iced::widget::Row::with_children(chips).spacing(8).align_y(Alignment::Center).height(TITLE_H);
+                let r = if name == "toggles" { container(r).id(TOGGLES_ID) } else { container(r) };
                 rows.push(name, r.into(), TITLE_H);
             }
         }

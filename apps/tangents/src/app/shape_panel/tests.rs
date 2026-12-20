@@ -70,6 +70,7 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
 #[derive(Default)]
 struct Seen {
     panel: Option<Rectangle>,
+    toggles: Option<Rectangle>,
     texts: Vec<(String, Rectangle)>,
 }
 
@@ -81,6 +82,9 @@ impl Operation for Seen {
         if id == Some(&Id::new(PANEL_ID)) {
             self.panel = Some(bounds);
         }
+        if id == Some(&Id::new(TOGGLES_ID)) {
+            self.toggles = Some(bounds);
+        }
     }
     fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
         self.texts.push((text.to_string(), bounds));
@@ -89,7 +93,7 @@ impl Operation for Seen {
 
 /// In the window, small and large, the inspector open and shut: with a drawing tool on (its
 /// options' strip beside the rail) there is no panel; with the select tool the panel stands
-/// over the rail, short of the canvas, over neither; each slider's name stands at the panel's
+/// just left of the canvas, over neither it nor the tools' row; each slider's name stands at the panel's
 /// left with its readout at the right on one line, the next row a slider's height under it.
 #[test]
 fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canvas() {
@@ -122,12 +126,12 @@ fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canv
                     continue;
                 }
                 let panel = seen.panel.unwrap_or_else(|| panic!("{what}: the panel"));
-                // (Taller than the column leaves it, it scrolls: what shows of it.)
-                let shown = Rectangle { height: panel.height.min(look.app.column_fit(panel.height).1), ..panel };
+                // (Taller than the room down to the zoom corner, it scrolls: what shows of it.)
+                let shown = Rectangle { height: panel.height.min(look.app.panel_room()), ..panel };
                 let (ox, _) = look.app.canvas_origin();
                 assert!((panel.width - PANEL_W).abs() < 0.5, "{what}: {panel:?}");
                 assert!(panel.x + panel.width <= ox + 0.01, "{what}, {tool:?}: the panel to {}, the canvas from {ox}", panel.x + panel.width);
-                // The rail (where it is drawn, see `tools`): under it, not under the panel.
+                // The row (where it is drawn, see `tool_row`): not under the panel.
                 for t in look.app.tools_in_window() {
                     assert!(!t.intersects(&shown), "{what}, {tool:?}: the panel {shown:?} over the tools' {t:?}");
                 }
@@ -189,4 +193,58 @@ fn mirror_and_invert_in_the_panel_act_on_the_selection() {
     look.settle(&[]);
     look.step(&format!("click={},{}", time.x, time.y)).unwrap();
     assert_eq!(look.app.canvas.shapes, before, "no mirror without a selection");
+}
+
+/// The head's steps and transform fit the inner width just so (they set it), at both sizes.
+#[test]
+fn in_the_window_the_steps_and_transform_line_sets_the_panels_width() {
+    for size in ["960x640", "1440x900"] {
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+        look.app.edit_shapes("setup", vec![curve(0)]);
+        look.app.view.shape_sel = vec![0];
+        let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+        look.settle(&[]);
+        let mut seen = Seen::default();
+        look.operate(&mut seen);
+        let toggles = seen.toggles.unwrap_or_else(|| panic!("{size}: the toggles' line"));
+        let words: Vec<&str> = seen.texts.iter().filter(|t| toggles.contains(t.1.center())).map(|t| t.0.as_str()).collect();
+        assert_eq!(words, ["steps", "transform"], "{size}: both on the line");
+        // (The line shrinks to its content: the chips and the spacing between them.)
+        eprintln!("{size}: the toggles' line {toggles:?}");
+        assert!(toggles.width <= SLIDER_W + 0.01, "{size}: fits: {} of {SLIDER_W}", toggles.width);
+        assert!(toggles.width >= SLIDER_W - 4.0, "{size}: just so: {} of {SLIDER_W}", toggles.width);
+    }
+}
+
+/// Duplicate is in the panel, after mirror and invert: a click there duplicates the selection
+/// as one undo step.
+#[test]
+fn duplicate_in_the_panel_duplicates_the_selection_as_one_undo_step() {
+    let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    look.step("size=1440x900").unwrap();
+    let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+    look.app.edit_shapes("setup", vec![curve(0)]);
+    look.app.view.shape_sel = vec![0];
+    let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+    look.settle(&[]);
+    let mut seen = Seen::default();
+    look.operate(&mut seen);
+    let panel = seen.panel.expect("the panel");
+    let (_, _, marks) = look.app.shape_panel().unwrap();
+    let y = panel.y + marks.iter().find(|m| m.0 == "mirror").unwrap().1 + MIRROR_H / 2.0;
+    let x = panel.x + PANEL_PAD + MIRROR_H * 2.5 + 8.0;
+    let before = look.app.canvas.shapes.clone();
+    look.step(&format!("click={x},{y}")).unwrap();
+    assert_eq!(look.app.canvas.shapes.len(), 2, "duplicated");
+    assert_eq!(look.app.canvas.shapes[0], before[0], "the original kept");
+    let _ = look.app.update(Message::Undo);
+    assert_eq!(look.app.canvas.shapes, before, "one undo step");
 }

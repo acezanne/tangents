@@ -236,6 +236,8 @@ pub enum Axis {
 
 #[derive(Debug, Clone)]
 pub struct View {
+    /// One of the app's windows has the focus (as the windows last told; at first, yes).
+    pub focused: bool,
     pub tool: Tool,
     /// Selected notes of the synth clip (see `model::notes::resolve`).
     pub selection: Vec<NoteKey>,
@@ -331,8 +333,6 @@ pub struct View {
     /// degrees; none: round); kept in the prefs (see `app::brush`, `model::ink`).
     pub brush_expression: f32,
     pub brush_tip: Option<f32>,
-    /// The tool switcher's place under the canvas selection's panel (see `app::rail_drop`).
-    pub rail_drop: crate::app::rail_drop::RailDrop,
     /// The canvas instrument list's row under the pointer (its toggles show).
     pub list_hover: Option<usize>,
     /// A track's height being dragged (see `app::heights`).
@@ -403,6 +403,7 @@ pub struct View {
 impl Default for View {
     fn default() -> Self {
         View {
+            focused: true,
             tool: Tool::Draw,
             selection: Vec::new(),
             vp: Viewport::default(),
@@ -451,7 +452,6 @@ impl Default for View {
             brush_smooth: crate::model::tidy::BRUSH_SMOOTH,
             brush_expression: 0.0,
             brush_tip: None,
-            rail_drop: Default::default(),
             list_hover: None,
             resizing: None,
             snap: true,
@@ -494,11 +494,11 @@ impl Default for View {
 }
 
 /// The room left of the canvas for its selection's panel, past the tool rail's own room (the
-/// panel stands over the rail in the column down the window's left, see `app::rail_drop`): the
-/// panel (narrow, its sliders' width: `app::shape_panel::PANEL_W`) and the small gap after it
-/// (`app::tips::PANEL_GAP`), less the rail and the gap the layout already keeps. It is room
-/// enough for the rail's option strip beside the rail, too (a test holds it to both).
-pub const PANEL_ROOM: f32 = 152.0 + 4.0 - crate::ui::theme::RAIL_W - crate::ui::theme::GAP;
+/// panel stands over the rail's room, just left of the canvas, see `app::tool_row`): the panel
+/// (narrow: `app::shape_panel::PANEL_W`) and the small gap after it (`app::tips::PANEL_GAP`),
+/// less the rail and the gap the layout already keeps. It is room enough for the rail's option
+/// strip beside the rail, too (a test holds it to both).
+pub const PANEL_ROOM: f32 = crate::app::shape_panel::PANEL_W + 4.0 - crate::ui::theme::RAIL_W - crate::ui::theme::GAP;
 /// The least the editors keep of their room when the panel's room is taken from it.
 pub const LEAST_EDITORS: f32 = 300.0;
 

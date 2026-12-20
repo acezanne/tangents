@@ -103,6 +103,11 @@ fn moving(l: &mut Look, now: Instant) -> Vec<String> {
     if l.app.gallery.welcome.is_some() && !l.app.room.open {
         out.push("glow tick: welcome wordmark".into());
     }
+    // The welcome screen's one other allowance: the wave behind the wordmark, while the window
+    // has the focus (see `gallery::sway`), named so it shows wherever else it would run.
+    if l.app.welcome_sways() {
+        out.push("sway tick: welcome spectrum".into());
+    }
     if l.app.room.open {
         out.push("flame tick: piano room".into());
     }
@@ -804,7 +809,30 @@ fn the_welcome_screen_with_its_glow_set_and_the_pointer_on_the_pad_moves_only_it
     l.rest_pointer(pad);
     let now = settle(&mut l, None);
     let m = moving(&mut l, now);
-    assert_eq!(m, vec!["glow tick: welcome wordmark".to_string()], "nothing new moves: the glow is still (only the wordmark's own tick, as before)");
+    assert_eq!(
+        m,
+        vec!["glow tick: welcome wordmark".to_string(), "sway tick: welcome spectrum".to_string()],
+        "nothing new moves: the glow is still (only the welcome screen's own two ticks)"
+    );
+}
+
+/// The wave behind the wordmark sways only while the window has the focus and the welcome
+/// screen shows: unfocused, only the wordmark's glow tick is left; off the welcome screen,
+/// nothing.
+#[test]
+fn the_welcome_sway_stops_without_the_focus_and_off_the_welcome_screen() {
+    let Some(mut l) = look() else { return };
+    msg(&mut l, "welcome");
+    let _ = l.app.update(Message::Focus(false));
+    let now = settle(&mut l, None);
+    assert_eq!(moving(&mut l, now), vec!["glow tick: welcome wordmark".to_string()], "unfocused: no sway");
+    let _ = l.app.update(Message::Focus(true));
+    assert!(l.app.welcome_sways());
+    rests("left the welcome screen", |l| {
+        msg(l, "welcome");
+        let _ = l.app.update(Message::Gallery(crate::app::gallery::GalleryMsg::New));
+        assert!(l.app.gallery.welcome.is_none());
+    });
 }
 
 #[test]

@@ -59,7 +59,9 @@ pub const LANE_H: f32 = scope_lane::HEIGHT;
 /// A category's lane, open (tall enough to take picks).
 pub const SUB_H: f32 = 44.0;
 /// Room above the lane, and between the open lanes.
-const PAD: f32 = 4.0;
+pub(super) const PAD: f32 = 4.0;
+/// The events lane's slot (its lane `PAD` under the slot's top), for the window's tests.
+pub const SLOT_ID: &str = "events.slot";
 const GAP: f32 = 2.0;
 /// The message pill's fade in and out (seconds), its words' side padding and their estimated
 /// width each (`TEXT_SM`).
@@ -667,7 +669,7 @@ impl Tangents {
         };
         // The latest action's message over the lanes (see `status_pill`).
         let body = iced::widget::stack![body, container(self.status_pill(room)).center_x(room).center_y(Length::Fill)].width(Length::Fill);
-        container(body).padding(iced::Padding { top: PAD, ..iced::Padding::ZERO }).width(Length::Fill).height(h).clip(true).into()
+        container(body).padding(iced::Padding { top: PAD, ..iced::Padding::ZERO }).width(Length::Fill).height(h).clip(true).id(SLOT_ID).into()
     }
 
     /// The actions' messages show over the lane (else at the window's foot, as before): while

@@ -7,8 +7,8 @@
 //! instrument, span and velocity. Lowercase and terse.
 //!
 //! While something is selected the tooltip becomes a small panel above the selection (below,
-//! where there is no room; a canvas shape's is pinned at the top of the column down the left,
-//! the tool switcher under it, never over the canvas, see [`pinned_spot`]): a velocity slider for all of it, moving every velocity by the same
+//! where there is no room; a canvas shape's is pinned just left of the canvas, level with the
+//! events lane, never over the canvas, see [`pinned_spot`]): a velocity slider for all of it, moving every velocity by the same
 //! amount, so their differences stay (mixed values show as their range); for drum hits all on
 //! one sound with several variations, the variations to pick; for shapes, the velocity of the
 //! notes they render, "smooth" and "simplify" (see `model::tidy`) and, in the title line, "steps" (see `stairs`); for brush strokes their
@@ -411,25 +411,26 @@ impl Tangents {
         Some((at, (PANEL_W, panel_height(lines)), container(body).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into()))
     }
 
-    /// Whether the canvas selection's panel is shown (see `rail_drop`): something selected on
+    /// Whether the canvas selection's panel is shown (see `tool_row`): something selected on
     /// the canvas, the select tool on, the main screen's editors.
     pub(super) fn panel_in_margin(&self) -> bool {
         self.panel_owner() == Some(Owner::Canvas) && self.sess.arr.is_none() && self.sess.page.is_none()
     }
 
     /// The canvas selection's panel (see `shape_panel`) and where it is pinned (canvas
-    /// coordinates; see [`pinned_spot`]): at the top of the column down the window's left, the
-    /// tool switcher under it (see `rail_drop`), never over the canvas.
+    /// coordinates; see [`pinned_spot`]): just left of the canvas, level with the events lane
+    /// (see `tool_row`), never over the canvas.
     fn margin_panel(&self) -> Option<(Point, Element<'_, Message>)> {
         if !self.panel_in_margin() {
             return None;
         }
         let ((_, h), panel, _) = self.shape_panel()?;
         let (ox, oy) = self.canvas_origin();
-        let p = pinned_spot(self.hist.rewind.is_some(), Point::new(ox, oy));
+        let (x, y) = self.panel_at();
+        let p = pinned_spot(self.hist.rewind.is_some(), Point::new(ox, oy), Point::new(x, y));
         self.tips.spot.set(Some(p));
-        // Taller than the column leaves it: it scrolls.
-        let room = if self.hist.rewind.is_some() { self.view.window_h - oy - p.y - theme::OUTER } else { self.column_fit(h).1 };
+        // Taller than the room down to the zoom corner: it scrolls.
+        let room = if self.hist.rewind.is_some() { self.view.window_h - oy - p.y - theme::OUTER } else { self.panel_room() };
         let room = room.max(120.0);
         let panel = if self.view.window_h > 0.0 && h > room { container(theme::scroll(panel).height(Length::Shrink)).max_height(room).into() } else { panel };
         Some((p, panel))
@@ -629,15 +630,15 @@ fn spot(at: Rectangle, size: Size, w: f32, h: f32) -> Point {
 pub(super) const PANEL_GAP: f32 = 4.0;
 
 /// Where the panel about the canvas' selection is pinned, in the canvas' own coordinates (its
-/// top left at `origin` in the window): at the top of the column down the window's left, where
-/// the tool switcher's top is, the switcher under it (see `rail_drop`). The layout keeps the
-/// room right of it (`View::reserve`), so it never goes over the canvas. While the history's
-/// timeline stands in the switcher's place (`rewind`), left of the canvas, level with its top.
-pub(super) fn pinned_spot(rewind: bool, origin: Point) -> Point {
+/// top left at `origin` in the window): at `at` in the window (just left of the canvas, level
+/// with the events lane, see `tool_row`). The layout keeps the room for it (`View::reserve`),
+/// so it never goes over the canvas. While the history's timeline is open (`rewind`), left of
+/// the canvas, level with its top.
+pub(super) fn pinned_spot(rewind: bool, origin: Point, at: Point) -> Point {
     if rewind {
         return Point::new(-PANEL_GAP - crate::app::shape_panel::PANEL_W, 0.0);
     }
-    Point::new(theme::OUTER - origin.x, super::rail_drop::TOP - origin.y)
+    Point::new(at.x - origin.x, at.y - origin.y)
 }
 
 /// `msg=select-kind:<kind>` (see `look`): the first canvas shape of that kind selected, a wave
@@ -737,12 +738,16 @@ mod tests {
     }
 
     #[test]
-    fn a_shapes_panel_is_pinned_at_the_top_of_the_left_column_whatever_is_selected() {
+    fn a_shapes_panel_is_pinned_just_left_of_the_canvas_level_with_the_events_lane() {
         let origin = Point::new(300.0, 160.0);
-        let p = pinned_spot(false, origin);
-        assert_eq!((origin.x + p.x, origin.y + p.y), (theme::OUTER, crate::app::rail_drop::TOP), "where the switcher's top is");
+        let mut a = app();
+        let _ = a.update(Message::SetEditor(Editor::Canvas));
+        let (x, y) = a.panel_at();
+        let p = pinned_spot(false, origin, Point::new(x, y));
+        assert_eq!((origin.x + p.x, origin.y + p.y), (x, y), "where it is asked to be");
+        assert_eq!(y, a.capture_top(), "level with the events lane");
         let w = crate::app::shape_panel::PANEL_W;
-        assert_eq!(pinned_spot(true, origin), Point::new(-PANEL_GAP - w, 0.0), "beside the history's timeline: left of the canvas");
+        assert_eq!(pinned_spot(true, origin, Point::new(x, y)), Point::new(-PANEL_GAP - w, 0.0), "beside the history's timeline: left of the canvas");
     }
 
     #[test]

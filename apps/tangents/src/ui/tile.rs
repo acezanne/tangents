@@ -13,6 +13,11 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectang
 /// The grid tile's width and its picture's height (2 : 1).
 pub const TILE_W: f32 = 236.0;
 pub const THUMB_H: f32 = 104.0;
+/// Every welcome tile's height (a project's, the new project's, the entries'): a project's
+/// picture, its four lines of words and its padding.
+pub const GRID_H: f32 = 220.0;
+/// Each welcome tile's frame, for the window's tests that measure them.
+pub const GRID_ID: &str = "welcome.tile";
 /// The dropdown row's picture.
 pub const ROW_THUMB: Size = Size::new(112.0, 50.0);
 
@@ -21,10 +26,22 @@ pub struct Thumb<'a> {
     pub preview: Option<&'a Preview>,
     /// Dimmed: a damaged project's picture.
     pub dim: bool,
+    /// Notes coloured by their pitch class (the app's note colours, as the editors colour them
+    /// by note); otherwise, and for a preview saved without pitch classes, by their track.
+    pub by_note: bool,
 }
 
 fn color(c: [u8; 3], a: f32) -> Color {
     Color { a, ..crate::ui::theme::track_ink(Color::from_rgb8(c[0], c[1], c[2])) }
+}
+
+/// Note `i` of a track's notes `n` as drawn, `a` opaque: by its pitch class's colour (the app's
+/// note colours) when `by_note` and the preview has them, else the track's.
+pub fn note_ink(n: &crate::model::preview::Notes, i: usize, by_note: bool, a: f32) -> Color {
+    match n.pcs.get(i).filter(|_| by_note && n.pcs.len() == n.notes.len()) {
+        Some(pc) => Color { a, ..crate::ui::note_colour::of(i32::from(*pc)) },
+        None => color(n.color, a),
+    }
 }
 
 impl<M> canvas::Program<M> for Thumb<'_> {
@@ -82,11 +99,11 @@ impl<M> canvas::Program<M> for Thumb<'_> {
             }
             y0 += lane;
         }
-        // Notes: short bars.
+        // Notes: short bars, by note or by track (see `by_note`).
         for n in &p.notes {
-            for v in &n.notes {
+            for (i, v) in n.notes.iter().enumerate() {
                 let r = Rectangle { x: x(v[0]), y: mel(v[2]) - 0.8, width: (v[1] * (w - 2.0)).max(1.5), height: 1.6 };
-                f.fill_rectangle(r.position(), r.size(), color(n.color, 0.9 * k));
+                f.fill_rectangle(r.position(), r.size(), note_ink(n, i, self.by_note, 0.9 * k));
             }
         }
         // Canvas shapes: thin glowing lines.
