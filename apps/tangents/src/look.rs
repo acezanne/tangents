@@ -13,7 +13,8 @@
 //! - `move=x,y` (the pointer there: hover), `click=x,y`, `rclick=x,y`, `drag=x,y,x2,y2`
 //!   (or on through more points: `drag=x,y,x2,y2,x3,y3...`), `hold=` (a drag that keeps the
 //!   button down: caught under way) and `release=` (lets it go), `wheel=x,y,dy` (lines), in
-//!   points;
+//!   points; `rpress=` and `rrelease=` (the right button down, up, where the pointer is);
+//! - `keydown=q`, `keyup=q` (a key held, let go);
 //! - `key=space`, `key=cmd+z`, `key=a`; `type=some text` (into the focused field);
 //! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
@@ -368,9 +369,9 @@ impl Look {
                     std::task::Poll::Pending if waits < 2 => waits += 1,
                     std::task::Poll::Ready(Some(iced_runtime::Action::Widget(op))) => ops.push(op),
                     // Only creating a to-do's answers (the element found, the capture) and a
-                    // screen key's (once no text field has focus): what other tasks output
+                    // screen key's and the tool switch's key (once no text field has focus): what other tasks output
                     // stays unheard here, as it always was.
-                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ (Message::Todo(_) | Message::Nav(_))))) => outputs.push(m),
+                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ (Message::Todo(_) | Message::Nav(_) | Message::Quick(_))))) => outputs.push(m),
                     std::task::Poll::Ready(Some(iced_runtime::Action::Window(iced_runtime::window::Action::Screenshot(_, channel)))) => {
                         let (w, h, rgba) = self.pixels();
                         let _ = channel.send(window::Screenshot::new(rgba, Size::new(w, h), self.scale));
@@ -594,6 +595,15 @@ impl Look {
                 }
             }
             "release" => self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]),
+            // The right button alone, down or up, where the pointer is (with `hold=`: the tool
+            // switch's chord).
+            "rpress" => self.settle(&[Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))]),
+            "rrelease" => self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right))]),
+            // A key held down, or let go (`key=` does both).
+            "keydown" | "keyup" => {
+                let (down, up) = keys::events(v)?;
+                self.settle(&[if what == "keydown" { down } else { up }]);
+            }
             "wheel" => {
                 let p = Self::at(v)?;
                 let [x, y, dy] = p[..] else { return Err("wheel=x,y,dy".into()) };

@@ -112,7 +112,7 @@ fn the_section_switch_is_laid_out_in_thirds() {
         let mut t = Texts::default();
         look.operate(&mut t);
         let at = |w: &str| t.0.iter().find(|(s, _)| s == w).map(|(_, r)| *r).unwrap_or_else(|| panic!("{size}: {w:?}"));
-        let (l, r) = (at("sound"), at("look & feel"));
+        let (l, r) = (at("SOUND"), at("LOOK & FEEL"));
         assert!((l.center_y() - r.center_y()).abs() < 1.0, "{size}: one row");
         // Each word centred in its third of the row.
         let w = 1.5 * (r.center_x() - l.center_x());
@@ -120,5 +120,28 @@ fn the_section_switch_is_laid_out_in_thirds() {
         let p = look.app.room_panel_rect();
         assert!(x0 >= p.x && x0 + w <= p.x + p.width, "{size}: the row inside the panel: {x0}, {w} in {p:?}");
         assert!(w > p.width - place::CHROME - 20.0, "{size}: the row across the column: {w} in {}", p.width);
+    }
+}
+
+/// In a window the top band drags the window (not the room's orbit), the corner's buttons and
+/// the panel still take their presses, the room below is as it was; fullscreen, no band.
+#[test]
+fn the_top_band_drags_the_window_unless_fullscreen() {
+    let drags = |m: &[Message]| m.iter().any(|m| format!("{m:?}").contains("DragWindow"));
+    for (size, w) in [("960x640", 960.0), ("1440x900", 1440.0)] {
+        let Some(mut look) = window(size) else { return };
+        let band = crate::ui::theme::TOOLBAR_TOP + crate::ui::theme::TOOLBAR_H;
+        let m = look.press_messages(iced::Point::new(w * 0.3, band * 0.5));
+        assert!(drags(&m), "{size}: the band drags the window: {m:?}");
+        let m = look.press_messages(iced::Point::new(w * 0.3, band + 60.0));
+        assert!(!drags(&m), "{size}: below it, the room as ever");
+        // The panel's own top bar (it lies over the band where they meet) keeps its press.
+        let p = look.app.room_panel_rect();
+        let m = look.press_messages(iced::Point::new(p.x + p.width * 0.5, p.y + 8.0));
+        assert!(!drags(&m), "{size}: the panel keeps its press: {m:?}");
+        look.app.fullscreen = true;
+        look.settle(&[]);
+        let m = look.press_messages(iced::Point::new(w * 0.3, band * 0.5));
+        assert!(!drags(&m), "{size}: fullscreen: no band");
     }
 }

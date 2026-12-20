@@ -10,7 +10,9 @@
 //! the cap to the rest (see [`ease`]) and gives its place back as [`Fader::shown`].
 //!
 //! Its own kind of control, apart from the app's ring sliders (see `ring`): it switches what is
-//! shown, it does not set a value.
+//! shown, it does not set a value. The row sits on the secondary background (a rounded band
+//! behind word, line and word), and its two words are in capitals, a little smaller: the one
+//! place the app's labels are not lowercase, as a mixer's own lettering.
 
 use crate::ui::key_panel::text as draw_text;
 use crate::ui::theme::{self, Typeset as _, fade};
@@ -28,8 +30,10 @@ const CAP_H: f32 = 17.0;
 const INSET: f32 = CAP_W / 2.0 + 3.0;
 /// How far the curves swing above and below the line.
 const SWING: f32 = 7.0;
-/// The words' size.
-const WORDS: f32 = theme::TEXT_MD + 1.0;
+/// The words' size (capitals: a little smaller than the text round them).
+const WORDS: f32 = theme::TEXT_SM - 1.0;
+/// The band's padding round the row.
+const BAND_PAD: [u16; 2] = [1, 6];
 
 /// Where the cap rests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -102,7 +106,7 @@ pub fn switch<'a, M: Clone + 'a>(f: Fader<'a>, on: impl Fn(FaderInput) -> M + 'a
     let lit = |r: Rest| f.rest == r || f.rest == Rest::Middle;
     let word = |w: &'a str, r: Rest| -> Element<'a, M> {
         let ink = if lit(r) { theme::text() } else { theme::text_faint() };
-        let b = button(text(w).type_size(WORDS).color(ink).wrapping(text::Wrapping::None))
+        let b = button(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None))
             .padding([2, 0])
             .style(theme::icon_button(false))
             .on_press(on(FaderInput::Jump(r)));
@@ -112,7 +116,21 @@ pub fn switch<'a, M: Clone + 'a>(f: Fader<'a>, on: impl Fn(FaderInput) -> M + 'a
         canvas::Canvas::new(Line { rest: f.rest, shown: f.shown.clamp(0.0, 1.0), middle: f.middle }).width(Length::FillPortion(1)).height(HEIGHT).into();
     let (left, right) = (word(f.left, Rest::Left), word(f.right, Rest::Right));
     let line = line.map(on);
-    row![left, line, right].align_y(Alignment::Center).into()
+    container(row![left, line, right].align_y(Alignment::Center)).padding(BAND_PAD).style(band).into()
+}
+
+/// An end's word as shown: in capitals.
+pub fn label(w: &str) -> String {
+    w.to_uppercase()
+}
+
+/// The band behind the row: the secondary background, rounded.
+pub fn band(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(iced::Background::Color(theme::secondary_bg())),
+        border: iced::Border { radius: theme::RADIUS_SM.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    }
 }
 
 struct Line {
@@ -255,6 +273,18 @@ mod tests {
     use super::{Line, Rest, State, ease};
     use iced::widget::canvas::{Event, Program};
     use iced::{Point, Rectangle, Size, mouse};
+
+    #[test]
+    fn the_words_are_capitals_on_the_secondary_band_in_both_modes() {
+        assert_eq!(super::label("sound"), "SOUND");
+        assert_eq!(super::label("look & feel"), "LOOK & FEEL");
+        use crate::ui::theme::{Palette, scoped, secondary_bg};
+        for p in [Palette::DARK, Palette::LIGHT] {
+            let (bg, want) = scoped(p, || (super::band(&iced::Theme::Dark).background, secondary_bg()));
+            assert_eq!(bg, Some(iced::Background::Color(want)));
+        }
+        assert_ne!(scoped(Palette::DARK, secondary_bg), scoped(Palette::LIGHT, secondary_bg), "the mode's own tone");
+    }
 
     #[test]
     fn three_rests_and_without_the_middle_only_the_ends() {

@@ -45,7 +45,7 @@ pub enum TakeMsg {
 /// A window drag on its way: its track and its gesture.
 #[derive(Default)]
 pub struct TakeDrag {
-    on: Option<(TrackId, String)>,
+    pub(super) on: Option<(TrackId, String)>,
 }
 
 /// The window's notes of take `k` starting on bar `from`, where they sound in the arrangement's

@@ -494,6 +494,19 @@ impl Tangents {
 
     /// The button up: a drag drops where it is (into the scratchpad, or onto the lane in
     /// scratchpad mode); a press that never moved was a click (its cell's own message).
+    /// A press or drag of a chord called off: nothing dropped, nothing moved (see `quick_tool`).
+    pub(super) fn panel_drag_cancel(&mut self) {
+        let p = &mut self.chords.panel;
+        p.press = None;
+        p.dragging = false;
+        p.from = None;
+        p.at = None;
+        p.drop_at = None;
+        p.over_lane = false;
+        p.canvas_at = None;
+        p.canvas_from = None;
+    }
+
     fn panel_release(&mut self) {
         let p = std::mem::take(&mut self.chords.panel.press);
         let dragging = std::mem::take(&mut self.chords.panel.dragging);

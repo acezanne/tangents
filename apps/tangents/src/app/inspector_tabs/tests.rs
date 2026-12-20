@@ -208,12 +208,12 @@ fn the_sound_tab_has_the_sound_and_the_fx_tab_the_effects_for_every_kind_of_trac
         let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Sound)));
         let s = seen(&mut look);
         assert_eq!(count(&s, sound_word), 1, "{setup}: the sound tab shows its {sound_word:?} once");
-        assert_eq!(count(&s, "fx"), 1, "{setup}: only the tab's word, no effects");
+        assert_eq!(count(&s, "FX"), 1, "{setup}: only the tab's word (the switch's, in capitals), no effects");
         assert_eq!(count(&s, "tg-space"), 0, "{setup}: no effect in the sound tab");
         let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
         let s = seen(&mut look);
         assert_eq!(count(&s, sound_word), 0, "{setup}: not in the fx tab");
-        assert!(count(&s, "fx") >= 2, "{setup}: the effects' chooser under the tab");
+        assert!(count(&s, "FX") == 1 && count(&s, "fx") >= 1, "{setup}: the effects' chooser under the tab");
         assert_eq!(count(&s, "tg-space"), usize::from(with_fx), "{setup}: its effect, once");
         // Two columns: both, each once, each in its own scrollable.
         let _ = look.app.update(Message::Insp(InspMsg::TwoColumns));
@@ -263,7 +263,7 @@ fn a_narrow_window_has_the_tabs() {
     step(&mut look, "msg=insp:two");
     let s = seen(&mut look);
     assert!(look.app.view.two_col && !look.app.two_cols(), "wanted, but no room: the tabs");
-    assert_eq!(count(&s, "fx"), 1, "the sound tab shows");
+    assert_eq!(count(&s, "FX"), 1, "the sound tab shows");
     assert_eq!(s.scrolls.len(), 1);
 }
 
@@ -499,7 +499,7 @@ fn the_switch_is_laid_out_in_thirds_at_both_sizes() {
             return;
         };
         let s = seen(&mut look);
-        let Some((l, r)) = row_centres(&s, "sound", "fx") else { panic!("{size}: the switch's words in one row") };
+        let Some((l, r)) = row_centres(&s, "SOUND", "FX") else { panic!("{size}: the switch's words in one row") };
         // Each word centred in its third: a row 1.5 times their distance wide, starting a
         // sixth of it before the left word's centre.
         let w = 1.5 * (r - l);

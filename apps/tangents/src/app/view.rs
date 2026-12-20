@@ -76,7 +76,9 @@ impl Tangents {
         // A right click on the arrangement (that nothing in it took): the context menu.
         // A left press there that nothing took: a marquee on the nearest editor (see `margin`).
         let editors = crate::ui::context_area::context_area(editors, |p| Message::Ctx(super::context::CtxMsg::Open(p)))
-            .on_left(Message::MarginPress, Message::MarginRelease);
+            .on_left(Message::MarginPress, Message::MarginRelease)
+            // The quick tool switch: the chord and its key over the editors (see `quick_tool`).
+            .chord(self.quick_chord());
         // The rail and pane float over space: an outer margin, even gaps between them. A
         // session's page takes their place.
         let main: Element<'_, Message> = match (&self.sess.arr, &self.sess.page) {
@@ -110,7 +112,7 @@ impl Tangents {
         let glow = crate::ui::glow::layer(crate::ui::glow::at(self.look.prefs.glow));
         // The floating 3D object (see `object`): always a layer, nothing while put away.
         let mut layers =
-            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.submenu_layer(), self.shape_margin_layer(), self.object_layer()];
+            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.submenu_layer(), self.shape_margin_layer(), self.object_layer(), self.quick_layer()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }

@@ -103,9 +103,9 @@ impl Tangents {
             for (t, label, key) in CANVAS_TOOLS {
                 let glyph = t.icon(self.view.wave_kind);
                 let tip = if t == CanvasTool::Wave {
-                    format!("wave: {}  w · w again: next kind", self.view.wave_kind.name())
+                    format!("wave: {}  w · w again: next kind\n{}", self.view.wave_kind.name(), super::quick_tool::TIP)
                 } else {
-                    format!("{label}  {key}")
+                    format!("{label}  {key}\n{}", super::quick_tool::TIP)
                 };
                 // (The wave tool's kinds are its submenu, as the brush's options are.)
                 out.push(tool(glyph, self.view.canvas_tool == t, Message::SetCanvasTool(t), tip, false));

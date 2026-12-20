@@ -9,6 +9,9 @@
 //!
 //! n track or note colours (canvas and arrangement).
 //!
+//! q held over the editors: the quick tool switch (a tap toggles select and the last tool; see
+//! `quick_tool`, which takes it before these shortcuts; plain q is none of theirs).
+//!
 //! h the hotspots (the panel's flame tab), again: back to the channel inspected before.
 //!
 //! shift cmd t creates a to-do: pick what it is about, then name it (see `todo_pick`).

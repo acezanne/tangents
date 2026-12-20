@@ -282,6 +282,8 @@ impl Tangents {
             ("⌘ + wheel", "zoom"),
             ("b  l  c  w  r", "brush / line / curve / wave / block chord"),
             ("k", "knife: cut shapes, halve hits and notes"),
+            ("left+right", "click on the editors: select / last tool; held: pick"),
+            ("q", "the same: tap to toggle, hold and move to pick"),
             ("s", "snap"),
             ("n", "track / note colours"),
             ("key left of 1", "hold: aux returns only"),

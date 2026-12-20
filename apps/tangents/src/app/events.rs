@@ -192,6 +192,20 @@ pub fn cat_ink(c: Cat) -> iced::Color {
 }
 
 impl Tangents {
+    /// A loop pick's state, kept at a press (see `quick_tool`).
+    pub(super) fn events_pick(&self) -> super::quick_tool::Pick {
+        (self.events.region, self.events.drag_from, false, self.events.pinned)
+    }
+
+    /// The loop pick as kept: a pick begun since is called off (see `quick_tool`).
+    pub(super) fn events_pick_back(&mut self, (region, drag_from, _, pinned): super::quick_tool::Pick) {
+        if (self.events.region, self.events.drag_from, self.events.pinned) != (region, drag_from, pinned) {
+            (self.events.region, self.events.drag_from, self.events.pinned) = (region, drag_from, pinned);
+            self.events.shown = None;
+            self.events_refresh();
+        }
+    }
+
     // ---- the clock ------------------------------------------------------------------------
 
     fn events_secs(&self) -> f64 {

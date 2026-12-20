@@ -69,6 +69,7 @@ mod fit_lanes;
 pub mod history;
 pub mod keys;
 pub mod nav;
+pub mod quick_tool;
 pub mod key_panel;
 pub mod kits;
 mod kits_view;
@@ -434,6 +435,8 @@ pub enum Message {
     Project(project_panel::PanelMsg),
     /// "Create to-do" with a capture, and the ripples (see `todo_pick`).
     Todo(todo_pick::TodoMsg),
+    /// The quick tool switch (see `quick_tool`).
+    Quick(quick_tool::QuickMsg),
     /// The settings' "open log folder".
     OpenLogFolder,
     /// The credits (see `credits`).
@@ -794,6 +797,8 @@ pub struct Tangents {
     /// The project panel's own state (see `project_panel`).
     pub(crate) pp: project_panel::ProjectPanel,
     pub(crate) todo: todo_pick::TodoPick,
+    /// The quick tool switch (see `quick_tool`).
+    pub(crate) qt: quick_tool::QuickTool,
     /// The last save before quitting failed: the next close quits anyway.
     pub(crate) quit_anyway: bool,
     /// The windowed app locks the project it has open (see `lock`); the lock held now.
@@ -2149,6 +2154,7 @@ impl Tangents {
             dots: lead::Dots::default(),
             pp: project_panel::ProjectPanel::default(),
             todo: todo_pick::TodoPick::default(),
+            qt: quick_tool::QuickTool::default(),
             quit_anyway: false,
             locking: false,
             lock: None,
@@ -2344,6 +2350,16 @@ impl Tangents {
                 return self.dispatch(*m);
             }
             Message::Key(event) => {
+                // The quick tool switch: its key let go ends it, escape puts it away.
+                if self.quick_key_up(&event) {
+                    return Task::none();
+                }
+                if self.qt.phase.is_some()
+                    && let iced::keyboard::Event::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape), .. } = &event
+                {
+                    self.quick_escape();
+                    return Task::none();
+                }
                 // The keys between the screens, on every screen (see `nav`).
                 if let Some(n) = nav::nav_key(&event) {
                     return self.nav_pressed(n);
@@ -2444,6 +2460,7 @@ impl Tangents {
             Message::MarginWheel(d) => return self.margin_wheel(d),
             Message::Project(m) => return self.project_panel_msg(m),
             Message::Todo(m) => return self.todo_msg(m),
+            Message::Quick(m) => return self.quick_msg(m),
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
             Message::RollRec(m) => {
@@ -2462,6 +2479,7 @@ impl Tangents {
             Message::Tip(m) => self.tip_msg(m),
             Message::Phys(m) => self.physics_msg(m),
             Message::KeysRelease => {
+                self.quick_lost();
                 self.release_computer_keys();
                 self.strip_release();
                 self.release_drum_keys();
@@ -2627,6 +2645,8 @@ impl Tangents {
             ("add hover", self.add_hover.busy()),
             ("peek", self.peek_waiting()),
             ("events preview", self.events_preview_live()),
+            // Telling a quick click of the tool switch from a hold.
+            ("tool switch", self.qt.waiting()),
         ]
         .into_iter()
         .filter_map(|(n, on)| on.then_some(n))
@@ -2976,6 +2996,7 @@ impl Tangents {
         self.scroll_fade_tick();
         self.slide_tick();
         self.nav_tick();
+        self.quick_tick();
         self.peek_tick(now);
         self.insp_slide_tick(now);
         self.room_tick(now);

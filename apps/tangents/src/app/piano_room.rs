@@ -1789,8 +1789,14 @@ impl Tangents {
         // buttons left of it (see `lead`).
         // Over it all, the library's search while open (see `library_view`): its keys first, a
         // press on the room beside it closes it.
-        let all =
-            stack![room, roll, panel, self.window_corner_with(false, true), self.find_view()].width(Length::Fill).height(Length::Fill);
+        // In a window (not fullscreen), the band along the top drags the window, as the other
+        // screens' does, over the room's orbit; the corner's buttons and the panel lie over it.
+        let drag: Element<'_, Message> = if self.fullscreen {
+            space().width(0).height(0).into()
+        } else {
+            super::view::window_drag(Length::Fill, theme::TOOLBAR_TOP + theme::TOOLBAR_H)
+        };
+        let all = stack![room, drag, roll, panel, self.window_corner_with(false, true), self.find_view()].width(Length::Fill).height(Length::Fill);
         let outside = self.room.find.open.then(|| (Message::Room(RoomMsg::Find(library_view::FindMsg::Close)), self.find_zones()));
         crate::ui::catch::catch(all, self.find_keys(), outside).into()
     }

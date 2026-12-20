@@ -154,6 +154,18 @@ impl Tangents {
         }
     }
 
+    /// Whichever handle is held let go as its release would (see `quick_tool`).
+    pub(super) fn edge_end(&mut self) {
+        match self.view.edge_drag {
+            Some(EdgeDrag::Canvas { .. }) => {
+                self.view.edge_drag = None;
+                self.save_zoom();
+            }
+            Some(EdgeDrag::Time(_)) => self.edge_let_go(),
+            None => {}
+        }
+    }
+
     /// A time handle let go: the block glides back to its place, the zoom is kept.
     fn edge_let_go(&mut self) {
         self.view.edge_drag = None;

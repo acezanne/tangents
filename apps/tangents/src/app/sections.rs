@@ -192,6 +192,18 @@ pub fn sounding_words(s: &Sounding, voicing: chords::Voicing) -> (Option<u8>, St
 }
 
 impl Tangents {
+    /// The chord take's pick, kept at a press (see `quick_tool`).
+    pub(super) fn take_pick(&self) -> Option<super::quick_tool::Pick> {
+        self.sections.take.as_ref().map(|t| (t.region, t.drag_from, t.dirty, None))
+    }
+
+    /// The chord take's pick as kept (see `quick_tool`).
+    pub(super) fn take_pick_back(&mut self, p: Option<super::quick_tool::Pick>) {
+        if let (Some(t), Some((region, drag_from, dirty, _))) = (self.sections.take.as_mut(), p) {
+            (t.region, t.drag_from, t.dirty) = (region, drag_from, dirty);
+        }
+    }
+
     // ---- the clock ------------------------------------------------------------------------
 
     /// Whether the song plays (tests: a made-up clock).

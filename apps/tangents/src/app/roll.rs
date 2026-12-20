@@ -405,7 +405,7 @@ impl Tangents {
     }
 
     /// Holds a key of the gutter (or lets go).
-    fn hold_key(&mut self, pitch: Option<u8>) {
+    pub(super) fn hold_key(&mut self, pitch: Option<u8>) {
         let ch = self.studio.channel();
         if let Some(p) = self.held_key.take() {
             self.audition.release(ch, p);

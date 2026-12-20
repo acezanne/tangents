@@ -152,6 +152,18 @@ fn length_words(r: Region, bar: f64) -> String {
 }
 
 impl Tangents {
+    /// The recording lane's pick, kept at a press (see `quick_tool`).
+    pub(super) fn rec_lane_pick(&self) -> Option<super::quick_tool::Pick> {
+        self.rec.lane.as_ref().map(|l| (l.region, l.drag_from, l.dirty, None))
+    }
+
+    /// The recording lane's pick as kept (see `quick_tool`).
+    pub(super) fn rec_lane_pick_back(&mut self, p: Option<super::quick_tool::Pick>) {
+        if let (Some(l), Some((region, drag_from, dirty, _))) = (self.rec.lane.as_mut(), p) {
+            (l.region, l.drag_from, l.dirty) = (region, drag_from, dirty);
+        }
+    }
+
     fn top_serial(&self) -> Option<u64> {
         self.studio.engine.stack_serials().0.last().copied()
     }

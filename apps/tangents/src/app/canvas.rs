@@ -1160,6 +1160,10 @@ impl Tangents {
         if t != CanvasTool::Curve {
             self.finish_curve();
         }
+        // The quick switch's toggle goes back to the last tool other than select.
+        if t != CanvasTool::Select {
+            self.qt.last = t;
+        }
         self.view.canvas_tool = t;
         if self.view.editor != Editor::Canvas {
             self.set_editor(Editor::Canvas);
