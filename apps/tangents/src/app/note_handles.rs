@@ -11,6 +11,11 @@
 //! - While the arrangement plays, the dot of the note sounding grows and lights up.
 //! - A double-click on the path between two rings begins a note there (see
 //!   `note_grips::insert_time`), one undo step.
+//! - Shift + scroll over a ring, or shift + a drag of it up or down, gives its note an
+//!   accidental: a pitch off the scale, the curve as it was (see `accidentals`). The ring gets a
+//!   second ring in colour, its dot becomes a small triangle pointing the way it was moved.
+//! - A note's own timing offset shows as its dot (or triangle) off the ring's centre, early
+//!   left, late right (see `ui::note_mark`).
 //! - Alt + scroll over a ring gives its note a manual timing offset of its own (alt + shift +
 //!   scroll moves it by grid steps, alt + double-click clears it), as alt + scroll gives a whole
 //!   shape one (see `timing`).
@@ -157,7 +162,9 @@ impl Tangents {
         let line = line_of(spot(s, g).d + b.d - a.d);
         let step = self.inst_steps(s.inst).beats();
         let moves = if step > 0.0 { ((b.t - a.t) / step).round() as i64 } else { 0 };
+        // (With its accidental, as it sounds.)
         let pitch = self.inst_scale(s.inst).pitch(line)?;
+        let pitch = u8::try_from(i16::from(pitch) + i16::from(g.acc)).ok().filter(|p| *p <= 127).unwrap_or(pitch);
         Some((line - g.line, moves, pitch))
     }
 
@@ -242,7 +249,8 @@ impl Tangents {
 
 /// Screenshots (see `look_step`): `handles:curve` (a curve on the canvas, selected: its note
 /// handles), `handles:steps` (steps), `handles:alt` (the curve after an alt-drag of one note),
-/// `handles:wrap` (a shape that goes round the arrangement's end), `handles:tool:<n>` (canvas
+/// `handles:wrap` (a shape that goes round the arrangement's end), `handles:acc` (the curve with
+/// accidentals and its notes' own timing), `handles:tool:<n>` (canvas
 /// tool `n` of the rail), `handles:play:<ticks>` (the playhead there, playing),
 /// `handles:menu:<k>` (note `k`'s length menu, a dotted quarter chosen).
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
@@ -274,6 +282,23 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
             let i = notes.len() / 2;
             let out = pulled(&s, &notes, i, 4, 0, true, app.inst_steps(s.inst).beats());
             app.edit_shapes("look", vec![out]);
+            app.view.shape_sel = vec![0];
+        }
+        "acc" => {
+            // Accidentals and the notes' own timing: raised and lowered, early and late, the
+            // mark inside its ring, on it, on both rings and clear of them.
+            put(app, vec![curve()]);
+            let Some((mut s, notes)) = app.note_grips_of(0) else { return Some(false) };
+            let scale = app.inst_scale(s.inst);
+            // (note, stops up or down, its own timing in ms)
+            let marks: [(usize, i64, Option<f32>); 8] =
+                [(1, 1, None), (2, -1, None), (3, 0, Some(-6.0)), (4, 0, Some(13.0)), (5, 2, Some(16.0)), (6, -1, Some(-24.0)), (8, 1, Some(-45.0)), (9, 0, Some(40.0))];
+            for (k, stops, ms) in marks {
+                let Some(n) = notes.get(k * notes.len() / 12) else { continue };
+                let acc = scale.pitch(n.line).and_then(|base| note_grips::accidental::stepped(&scale, base, 0, stops)).unwrap_or(0);
+                s = note_grips::with_nudge(&note_grips::accidental::with_accidental(&s, n.from, acc), n.from, ms);
+            }
+            app.edit_shapes("look", vec![s]);
             app.view.shape_sel = vec![0];
         }
         "wrap" => {

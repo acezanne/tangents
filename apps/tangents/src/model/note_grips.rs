@@ -33,8 +33,10 @@
 //! A double-click on the path between two handles begins a note there ([`insert_time`]): on
 //! the nearest free grid step inside the note before, or, where that note is a single step,
 //! half way to the next one (off the grid). Such a start, a note's manual timing offset and a
-//! length of its own are kept on the anchor where the note starts (`shapes::NoteMark`).
+//! length of its own are kept on the anchor where the note starts (`shapes::NoteMark`); so is
+//! its accidental (see [`accidental`]).
 
+pub mod accidental;
 pub mod pull;
 pub mod steps;
 
@@ -60,18 +62,22 @@ pub fn spot(s: &Shape, n: &ShapeNote) -> Pt {
 }
 
 /// A note's handle as it shows: its ring's place, the time its length line runs to at that
-/// height, and when it sounds (ticks, from and to).
+/// height, and when it sounds (ticks, from and to); its note's accidental (`acc` semitones off
+/// its line, `off`: it sounds a pitch outside the scale) and its own manual timing offset (ms).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Handle {
     pub at: Pt,
     pub end: f64,
     pub on: (i64, i64),
+    pub acc: i8,
+    pub off: bool,
+    pub nudge: Option<f32>,
 }
 
 /// Note `n`'s handle (where its part of the shape shows, see `ShapeNote::turn`).
 pub fn handle(s: &Shape, n: &ShapeNote) -> Handle {
     let p = spot(s, n);
-    Handle { at: Pt::new(p.t - n.turn, p.d), end: n.key.end() as f64 / Q, on: (n.key.start, n.key.end()) }
+    Handle { at: Pt::new(p.t - n.turn, p.d), end: n.key.end() as f64 / Q, on: (n.key.start, n.key.end()), acc: n.acc, off: n.off, nudge: nudge_at(s, n.from) }
 }
 
 /// Whether shape `s` takes note handles: one whose own path plays its notes and is edited by

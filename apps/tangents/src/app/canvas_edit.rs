@@ -264,6 +264,8 @@ impl Tangents {
         let base = std::mem::take(&mut d.orig);
         d.orig = base.iter().map(|(i, s)| (*i, crate::model::shape_xf::applied(s, k).into_owned())).collect();
         let (changed, heard) = match d.what {
+            // (Shift: its accidental, the curve as it was; see `accidentals`.)
+            Grip::Note { index, .. } if mods.shift => (self.accidental_dragged(&d, index, at), self.accidental_heard(&d, index, at)),
             Grip::Note { index, .. } => (self.edit_changed(&d, v, at, mods), self.note_target(&d, index, at)),
             Grip::NoteEnd { index, .. } => self.note_end_dragged(&d, index, at, mods),
             _ => (self.edit_changed(&d, v, at, mods), None),
@@ -298,6 +300,7 @@ impl Tangents {
             Grip::Move { grab } => self.moved(d, grab, at),
             Grip::Anchor { anchor } => self.anchor_moved(d, anchor, at),
             Grip::Points { grab } => self.points_dragged(d, grab, at),
+            Grip::Note { index, .. } if mods.shift => self.accidental_dragged(d, index, at),
             Grip::Note { index, .. } => self.note_dragged(d, index, at, mods.alt),
             Grip::NoteEnd { index, .. } => self.note_end_dragged(d, index, at, mods).0,
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),

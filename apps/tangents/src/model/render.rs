@@ -218,6 +218,10 @@ pub fn render_with(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks
 /// arrangements), so it shows at `from - turn`. `natural` is its length (ticks) as the curve
 /// holds it; `key.length` is that unless the note has a length of its own
 /// (`shapes::NoteMark::len`).
+///
+/// `line` is the pitch line the curve gives the note; `key.pitch` is that line's pitch moved by
+/// the note's accidental (`acc` semitones, see `shapes::NoteMark::accidental`); `off`: it
+/// sounds a pitch that is not in the scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapeNote {
     pub key: NoteKey,
@@ -226,6 +230,8 @@ pub struct ShapeNote {
     pub line: i64,
     pub turn: f64,
     pub natural: i64,
+    pub acc: i8,
+    pub off: bool,
 }
 
 /// How many times round a shape may go.
@@ -244,6 +250,16 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
     for turn in turns_of(&path, shape.wrap, len) {
         let local: Vec<Pt> = if turn == 0.0 { path.clone() } else { path.iter().map(|p| Pt::new(p.t - turn, p.d)).collect() };
         out.extend(piece_notes(shape, &local, turn, si, scale, steps, total_ticks, mask));
+    }
+    // Accidentals: the note read at a marked anchor sounds that many semitones off its line.
+    for a in &shape.anchors {
+        let Some(acc) = a.note.and_then(|m| m.accidental).filter(|v| *v != 0) else { continue };
+        for n in out.iter_mut().filter(|n| (n.from - a.at.t).abs() < 1e-6) {
+            let Some(pitch) = u8::try_from(i64::from(n.key.pitch) + i64::from(acc)).ok().filter(|p| *p <= 127) else { continue };
+            n.key.pitch = pitch;
+            n.acc = acc;
+            n.off = scale.degree_of(pitch).is_none();
+        }
     }
     // Lengths of their own.
     for a in &shape.anchors {
@@ -289,7 +305,7 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
             let end = steps.at(b).min(total_ticks);
             if end > start {
                 let key = NoteKey { pitch, start, length: end - start };
-                out.push(ShapeNote { key, from: tau(a) + turn, last: tau(b - 1) + turn, line, turn, natural: key.length });
+                out.push(ShapeNote { key, from: tau(a) + turn, last: tau(b - 1) + turn, line, turn, natural: key.length, acc: 0, off: false });
             }
         }
     };
@@ -325,7 +341,7 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
         let head = NoteKey { length: at - n.key.start, ..n.key };
         let tail = NoteKey { pitch, start: at, length: n.key.end() - at };
         let before = ShapeNote { key: head, natural: head.length, last: (tau(k) + turn).max(n.from), ..n };
-        let after = ShapeNote { key: tail, natural: tail.length, from: t + turn, last: n.last.max(t + turn), line, turn };
+        let after = ShapeNote { key: tail, natural: tail.length, from: t + turn, last: n.last.max(t + turn), line, turn, acc: 0, off: false };
         out[i] = before;
         out.insert(i + 1, after);
     }

@@ -504,6 +504,16 @@ impl Tangents {
                 if self.wave_wheel(at, dy, lines, mods) {
                     return;
                 }
+                // Shift over a note handle: its note's accidental, not the view (see
+                // `accidentals`).
+                if mods.shift
+                    && !mods.alt
+                    && !zoom
+                    && let Some((i, t)) = self.note_grip_under(at, mods.ctrl)
+                {
+                    self.accidental_wheel(i, t, dx, dy, !lines);
+                    return;
+                }
                 // Alt over a note handle: its note's timing; over a shape: its timing, not the
                 // view (see `timing`).
                 if mods.alt

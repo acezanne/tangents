@@ -54,6 +54,7 @@ pub mod midi_overview;
 pub mod pads;
 pub mod palette;
 pub mod note_len;
+pub mod note_mark;
 pub mod pan;
 pub mod pane_edge;
 pub mod puck;

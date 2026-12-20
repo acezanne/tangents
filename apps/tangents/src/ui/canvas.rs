@@ -329,7 +329,7 @@ pub struct Pointer {
 }
 
 /// The dot in a note handle's ring, at rest (points).
-const NOTE_DOT: f32 = 1.5;
+const NOTE_DOT: f32 = crate::ui::note_mark::DOT;
 /// How long (ticks) a note handle's dot takes to settle after its note began.
 const LIT_FALL: f64 = 480.0;
 
@@ -363,7 +363,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
                 (p.t.to_bits(), p.d.to_bits()).hash(h);
             }
             (a.h_in.is_some(), a.h_out.is_some()).hash(h);
-            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits))).hash(h);
+            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits), m.accidental)).hash(h);
         }
         if let Some(i) = &s.ink {
             (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
@@ -776,7 +776,9 @@ impl Canvas<'_> {
         let (t0, t1) = (Point::new(end.x, end.y - 3.5), Point::new(end.x, end.y + 3.5));
         f.stroke(&Path::line(t0, t1), Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(if hot == 2 { 3.0 } else { 2.0 }).with_color(fade(theme::text(), if hot == 2 { 1.0 } else { 0.78 })) });
         crate::ui::ring::draw(f, p, crate::ui::ring::R, crate::ui::ring::Ring { hot: hot == 1, held: held && hot == 1, dim: false });
-        f.fill(&Path::circle(p, NOTE_DOT), fade(theme::text(), if hot == 1 { 1.0 } else { 0.8 }));
+        // In it the dot, or its accidental's triangle, off the centre by its own timing; round
+        // it the colour ring of a note off the scale (see `ui::note_mark`).
+        crate::ui::note_mark::draw(f, p, crate::ui::note_mark::mark(h.acc, h.off, h.nudge), hot == 1);
     }
 
     /// While the arrangement plays: the dot of each note handle whose note sounds now, grown
@@ -790,10 +792,15 @@ impl Canvas<'_> {
             if level <= 0.0 {
                 continue;
             }
-            let p = self.at(h.at);
+            // (Where its mark is: off the centre by its own timing.)
+            let m = crate::ui::note_mark::mark(h.acc, h.off, h.nudge);
+            let p = m.centre(self.at(h.at));
             f.fill(&Path::circle(p, NOTE_DOT + 4.6 * level), fade(theme::accent(), 0.3 * level));
             f.fill(&Path::circle(p, NOTE_DOT + 2.2 * level), fade(theme::accent(), 0.5 + 0.5 * level));
-            f.fill(&Path::circle(p, NOTE_DOT + 0.6 * level), theme::text());
+            match m.glyph {
+                crate::ui::note_mark::Glyph::Dot => f.fill(&Path::circle(p, NOTE_DOT + 0.6 * level), theme::text()),
+                g => crate::ui::note_mark::glyph(f, g, p, theme::text()),
+            }
         }
     }
 
@@ -988,6 +995,10 @@ impl Canvas<'_> {
                 for (i, s) in self.shapes.iter().enumerate().filter(|(_, s)| !self.hides(s) && !s.mod_curve) {
                     if !crate::ui::timing::visible(true, self.marks, spacing) {
                         break;
+                    }
+                    // (Not where its note handles show: there the handle's dot is offset.)
+                    if notes.is_some() && self.selected.contains(&i) {
+                        continue;
                     }
                     for a in &s.anchors {
                         let Some(ms) = a.note.and_then(|m| m.nudge_ms) else { continue };
@@ -1766,7 +1777,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             (&self.groups_hidden, &self.groups_locked, &self.groups_quiet).hash(h);
             let notes = self.notes_shown(state.mods.ctrl);
             notes.is_some().hash(h);
-            notes.into_iter().flatten().for_each(|n| (n.at.t.to_bits(), n.at.d.to_bits(), n.end.to_bits()).hash(h));
+            notes.into_iter().flatten().for_each(|n| (n.at.t.to_bits(), n.at.d.to_bits(), n.end.to_bits(), n.acc, n.off, n.nudge.map(f32::to_bits)).hash(h));
             if let Some(k) = &self.knife {
                 (state.mods.ctrl, &k.points, &k.shapes).hash(h);
                 k.notes.iter().for_each(|p| (p.t.to_bits(), p.d.to_bits()).hash(h));

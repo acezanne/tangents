@@ -86,12 +86,17 @@ pub struct NoteMark {
     /// the notes after it). None: as long as the curve holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub len: Option<f64>,
+    /// Its accidental: semitones above (below: negative) the scale pitch the curve gives it
+    /// (see `model::note_grips::accidental`). The curve is not bent: the note sounds and shows
+    /// that much off its line. None: on its line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accidental: Option<i8>,
 }
 
 impl NoteMark {
     /// Nothing kept: the mark goes.
     pub fn is_empty(&self) -> bool {
-        !self.start && self.nudge_ms.is_none() && self.len.is_none()
+        !self.start && self.nudge_ms.is_none() && self.len.is_none() && self.accidental.is_none()
     }
 }
 

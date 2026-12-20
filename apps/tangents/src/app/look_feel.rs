@@ -521,7 +521,7 @@ impl Tangents {
                 self.tldr(
                     "timing",
                     "alt + scroll nudges a hit, note, shape or audio by milliseconds; add shift for the grid.",
-                    "alt + scroll over a hit, note, shape or audio: its timing in ms (normal: up or right is later); with shift, it moves by the grid. alt + double-click: back to shuffle and autotouch. solid marks are yours, dashed ones automatic.",
+                    "alt + scroll over a hit, note, shape or audio: its timing in ms (normal: up or right is later); with shift, it moves by the grid. alt + double-click: back to shuffle and autotouch. solid marks are yours, dashed ones automatic. a canvas note handle shows its own timing as its dot off-centre: early left, late right. shift + scroll over a note handle, or shift + drag it up or down: an off-scale note (a colour ring, a triangle pointing the way); back on its line it is gone.",
                 ),
             ],
         )

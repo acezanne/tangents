@@ -558,6 +558,11 @@ pub fn mute() -> Color {
 pub fn solo() -> Color {
     by_mode(Color::from_rgb8(0xf2, 0xe0, 0x8a), Color::from_rgb8(0x8a, 0x6a, 0x00))
 }
+/// A canvas note that sounds off the scale (the ring round its handle, see `ui::note_mark`): a
+/// sea green, apart from the accent (selection, the sounding note), the mute and the solo.
+pub fn accidental() -> Color {
+    by_mode(Color::from_rgb8(0x5c, 0xe6, 0xb8), Color::from_rgb8(0x0a, 0x80, 0x5e))
+}
 /// The spectrum's trace: a cold phosphor white (drawn faint, see `spectrum`).
 pub fn spectrum() -> Color {
     by_mode(Color::from_rgb8(0xc8, 0xd4, 0xff), Color::from_rgb8(0x3a, 0x44, 0x80))

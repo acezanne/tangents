@@ -133,6 +133,7 @@ pub mod perf;
 pub mod phone;
 mod pad_glow;
 mod playing;
+mod accidentals;
 mod note_handles;
 mod note_len;
 mod points;
@@ -643,6 +644,8 @@ pub struct Tangents {
     all_hits: std::collections::HashMap<TrackId, Vec<(usize, i64)>>,
     /// Micro-timing: the notes' timings as they play, a nudge under way (see `timing`).
     timing: timing::TimingState,
+    /// A burst of shift + scroll over a note handle (see `accidentals`).
+    accidental: accidentals::AccidentalState,
     /// The audio tracks (read at every revision), each lane's own layers, their files' onsets.
     audio: Vec<crate::audio_tracks::AudioTrack>,
     audio_caches: std::collections::HashMap<TrackId, crate::ui::audio_lane::Caches>,
@@ -2061,6 +2064,7 @@ impl Tangents {
             drum_caches: std::collections::HashMap::new(),
             all_hits: std::collections::HashMap::new(),
             timing: timing::TimingState::default(),
+            accidental: accidentals::AccidentalState::default(),
             audio: Vec::new(),
             audio_caches: std::collections::HashMap::new(),
             onsets: std::collections::HashMap::new(),
