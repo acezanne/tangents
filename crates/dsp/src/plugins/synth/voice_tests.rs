@@ -360,3 +360,71 @@ fn demos() {
         write_wav(&dir.join(format!("{name}.wav")), &x);
     }
 }
+
+/// `len` samples of `s` with a canvas slide of `semis` given at sample `at` (before any note
+/// there, as the host gives it), then `evs`.
+fn render_slid(s: &mut SubtractiveSynth, slide: Option<(usize, f32)>, evs: &[Ev], len: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(len);
+    let mut io = vec![vec![0.0f32; BLOCK]];
+    let mut at = 0;
+    while at < len {
+        let n = BLOCK.min(len - at);
+        if let Some((t, v)) = slide.filter(|(t, _)| *t >= at && *t < at + n) {
+            assert!(s.slide(t - at, v));
+        }
+        for &(t, note, vel) in evs.iter().filter(|e| e.0 >= at && e.0 < at + n) {
+            if vel == 0 {
+                s.note_off(t - at, note);
+            } else {
+                s.note_on(t - at, note, vel);
+            }
+        }
+        io[0].fill(0.0);
+        s.process(&mut io, n);
+        out.extend_from_slice(&io[0][..n]);
+        at += n;
+    }
+    out
+}
+
+#[test]
+fn a_slide_bends_by_its_semitones_apart_from_the_wheel_which_keeps_two() {
+    let mut s = plain(false, 0.0);
+    let _ = render_slid(&mut s, None, &[(0, 60, 100)], 4800);
+    // A slide up an octave: 2:1, smoothed over a few ms.
+    let x = render_slid(&mut s, Some((0, 12.0)), &[], 9600);
+    assert!(near(pitch(&x[4800..]), hz(72)), "{}", pitch(&x[4800..]));
+    // The wheel at its top on top: two more semitones (its range as ever).
+    s.midi(0, [0xE0, 0x7F, 0x7F]);
+    let x = render_slid(&mut s, None, &[], 9600);
+    assert!((pitch(&x[4800..]) / hz(74) - 1.0).abs() < 0.01, "{}", pitch(&x[4800..]));
+    // Wheel alone after the slide is back at 0: two semitones.
+    let x = render_slid(&mut s, Some((0, 0.0)), &[], 9600);
+    assert!((pitch(&x[4800..]) / hz(62) - 1.0).abs() < 0.01, "{}", pitch(&x[4800..]));
+    // The slide is clamped at ±12 (the built-ins' reach).
+    let mut s = plain(false, 0.0);
+    let _ = render_slid(&mut s, Some((0, 40.0)), &[(0, 60, 100)], 4800);
+    let x = render_slid(&mut s, None, &[], 9600);
+    assert!(near(pitch(&x[4800..]), hz(72)));
+}
+
+#[test]
+fn a_note_struck_with_a_slide_does_not_glide() {
+    // Mono, a long glide: a legato move normally glides from the held note.
+    let mut s = plain(true, 400.0);
+    let _ = render_slid(&mut s, None, &[(0, 48, 100)], 24_000);
+    let _ = render_slid(&mut s, None, &[(0, 60, 100)], 960);
+    assert!(mono_voice(&s).freq < hz(60) * 0.95, "gliding without a slide");
+    // The same move struck with a slide (even of 0 semitones: where a slide out begins): there
+    // at once.
+    let mut s = plain(true, 400.0);
+    let _ = render_slid(&mut s, None, &[(0, 48, 100)], 24_000);
+    let x = render_slid(&mut s, Some((0, 0.0)), &[(0, 60, 100)], 4800);
+    assert!(near(mono_voice(&s).freq, hz(60)));
+    assert!(near(pitch(&x[480..]), hz(60)), "{}", pitch(&x[480..]));
+    // Poly with glide: likewise.
+    let mut s = plain(false, 400.0);
+    let _ = render_slid(&mut s, None, &[(0, 48, 100), (4800, 48, 0)], 9600);
+    let x = render_slid(&mut s, Some((0, -5.0)), &[(0, 60, 100)], 9600);
+    assert!((pitch(&x[2400..]) / hz(55) - 1.0).abs() < 0.01, "on the curve's pitch at once: {}", pitch(&x[2400..]));
+}

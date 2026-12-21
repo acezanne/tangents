@@ -157,6 +157,8 @@ pub struct CanvasState {
     pub grips: std::cell::RefCell<Option<(u64, Option<super::note_handles::Shown>)>>,
     /// The knife's landmarks last worked out, and what for (see `knife`).
     pub knife_marks: std::cell::RefCell<Option<(u64, crate::ui::canvas::KnifeMarks)>>,
+    /// The slides' marks last worked out, and what for (see `slides`).
+    pub slide_marks: std::cell::RefCell<Option<(u64, Vec<crate::model::note_grips::slide::SlideMark>)>>,
 }
 
 /// A new project's canvas shows c1 to c2 (MIDI 24 and 36), with this share of the visible height
@@ -1057,6 +1059,7 @@ impl Tangents {
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
         set_shape_velocities(&mut self.studio, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
         set_shape_nudges(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
+        super::slides::set_shape_slides(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
         self.regenerate(key)
     }

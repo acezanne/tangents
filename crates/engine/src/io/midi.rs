@@ -147,7 +147,8 @@ pub fn export_midi(e: &Engine, only: Option<&[TrackId]>) -> Result<Vec<u8>> {
                     seq.notes.push(n);
                 }
                 let mut kept: Vec<soundcraft_midi::CtrlEvent> = Vec::new();
-                for ev in sequence.ctrls.iter().filter(|ev| ev.tick.saturating_add(base) < clip_end) {
+                // (tangents fork: a canvas slide's events are the app's own, never a file's.)
+                for ev in sequence.ctrls.iter().filter(|ev| ev.tick.saturating_add(base) < clip_end && soundcraft_mix::slide_cents(ev).is_none()) {
                     let mut ev = *ev;
                     ev.tick = ev.tick.saturating_add(base);
                     kept.push(ev);

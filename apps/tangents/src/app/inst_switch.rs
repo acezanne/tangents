@@ -355,8 +355,11 @@ impl Tangents {
             }
             _ => {}
         }
-        let h = if matches!(now, Pos::Plugin | Pos::Off) { Length::Shrink } else { Length::Fixed(0.0) };
-        container(r).height(h).clip(true).into()
+        // The track's bend range under it, where its slides go out as a pitch bend (see
+        // `slides`).
+        let shows = matches!(now, Pos::Plugin | Pos::Off) || self.bend_range_applies(t.0);
+        let h = if shows { Length::Shrink } else { Length::Fixed(0.0) };
+        container(column![r, self.bend_line(t)].spacing(4)).height(h).clip(true).into()
     }
 
     /// The plug-in chooser: the built-in instruments with no place of their own on the switch,

@@ -107,6 +107,12 @@ pub enum Grip {
         shape: usize,
         index: usize,
     },
+    /// A note handle's slide handle on `side` (see `slides`).
+    Slide {
+        shape: usize,
+        index: usize,
+        side: crate::model::note_grips::slide::SlideSide,
+    },
 }
 
 impl Tangents {
@@ -144,7 +150,7 @@ impl Tangents {
             return;
         }
         match picked {
-            Pick::Note(_) | Pick::NoteEnd(_) => {
+            Pick::Note(_) | Pick::NoteEnd(_) | Pick::Slide(..) => {
                 if let Some(g) = self.note_grip_of(picked, mods.ctrl) {
                     self.note_press(g, at);
                 }
@@ -235,6 +241,7 @@ impl Tangents {
         let (shape, name) = match g {
             Grip::Note { shape, .. } => (shape, "move-note"),
             Grip::NoteEnd { shape, .. } => (shape, "note-length"),
+            Grip::Slide { shape, .. } => (shape, "slide"),
             _ => return,
         };
         // Its anchors are made anew: the anchor and point picks go.
@@ -268,6 +275,7 @@ impl Tangents {
             Grip::Note { index, .. } if mods.shift => (self.accidental_dragged(&d, index, at), self.accidental_heard(&d, index, at)),
             Grip::Note { index, .. } => (self.edit_changed(&d, v, at, mods), self.note_target(&d, index, at)),
             Grip::NoteEnd { index, .. } => self.note_end_dragged(&d, index, at, mods),
+            Grip::Slide { index, side, .. } => (self.slide_dragged(&d, index, side, at, mods), None),
             _ => (self.edit_changed(&d, v, at, mods), None),
         };
         d.orig = base;
@@ -303,6 +311,7 @@ impl Tangents {
             Grip::Note { index, .. } if mods.shift => self.accidental_dragged(d, index, at),
             Grip::Note { index, .. } => self.note_dragged(d, index, at, mods.alt),
             Grip::NoteEnd { index, .. } => self.note_end_dragged(d, index, at, mods).0,
+            Grip::Slide { index, side, .. } => self.slide_dragged(d, index, side, at, mods),
             Grip::Handle { anchor, side } => d.orig.iter().map(|(i, s)| (*i, bend(v, s, anchor, side, v.to_pt(at.x, at.y), mods.alt))).collect(),
             Grip::Box { handle: BoxHandle::Scale { x, y }, .. }
                 if mods.cmd && x != 0 && y != 0 && d.orig.len() == 1 && d.orig.iter().all(|(_, s)| s.block.is_none()) =>

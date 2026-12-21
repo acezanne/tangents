@@ -591,7 +591,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // Every event the instrument gets in this block, also to the track's MIDI out when it
         // sends (tangents fork, see `midi_out`).
         let out = super::midi_out::OutBlock::of(live.midi_out, t.id, live.out_ns, live.sample_rate);
-        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out };
+        let range = super::slides::bend_range(s, t, Some(live.mods.track(t.id)));
+        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out, range };
         // Whether the clips' controller values were sent to the instrument for this block.
         // A start or seek: notes already sounding are struck again too (not when only a live
         // source went away, below; those notes are still held).

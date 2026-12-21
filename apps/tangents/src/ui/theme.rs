@@ -575,6 +575,15 @@ pub fn solo() -> Color {
 pub fn accidental() -> Color {
     by_mode(Color::from_rgb8(0x5c, 0xe6, 0xb8), Color::from_rgb8(0x0a, 0x80, 0x5e))
 }
+/// A note's slide (its handles and its stretch of the curve, see `app::slides`): a cyan of the
+/// palette's cool column; and the warning tone where another note bends with it (the palette's
+/// amber).
+pub fn slide() -> Color {
+    by_mode(Color::from_rgb8(0x45, 0xcd, 0xf5), Color::from_rgb8(0x0a, 0x78, 0xa6))
+}
+pub fn slide_warn() -> Color {
+    by_mode(Color::from_rgb8(0xff, 0xc4, 0x7a), Color::from_rgb8(0x9a, 0x5c, 0x00))
+}
 /// The spectrum's trace: a cold phosphor white (drawn faint, see `spectrum`).
 pub fn spectrum() -> Color {
     by_mode(Color::from_rgb8(0xc8, 0xd4, 0xff), Color::from_rgb8(0x3a, 0x44, 0x80))

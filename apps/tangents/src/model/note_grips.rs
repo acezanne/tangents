@@ -38,6 +38,7 @@
 
 pub mod accidental;
 pub mod pull;
+pub mod slide;
 pub mod steps;
 
 use crate::model::grid::Steps;
@@ -51,9 +52,12 @@ pub(crate) const EPS: f64 = 1e-6;
 const Q: f64 = soundcraft_time::TICKS_PER_QUARTER as f64;
 
 /// The notes shape `s` renders (as it plays: in `scale`, on `steps`, `total` ticks long), in
-/// the order they lie along it, with where each is read.
+/// the order they lie along it, with where each is read. A note taken into another's slide
+/// (see `render::slid`) has none: the slide plays that stretch.
 pub fn grips(s: &Shape, scale: &ScaleMap, steps: Steps, total: i64) -> Vec<ShapeNote> {
-    shape_notes(s, 0, scale, steps, total, &Open)
+    let mut out = shape_notes(s, 0, scale, steps, total, &Open);
+    out.retain(|n| !n.swallowed);
+    out
 }
 
 /// Where note `n` is read on the shape: on its path.
@@ -72,12 +76,30 @@ pub struct Handle {
     pub acc: i8,
     pub off: bool,
     pub nudge: Option<f32>,
+    /// Its slides (see [`slide`]): their lengths (beats: into it, out of it) and where each
+    /// stretch's far end is on the path (none: no slide that side).
+    pub slide: [f64; 2],
+    pub ends: [Option<Pt>; 2],
 }
 
 /// Note `n`'s handle (where its part of the shape shows, see `ShapeNote::turn`).
 pub fn handle(s: &Shape, n: &ShapeNote) -> Handle {
     let p = spot(s, n);
-    Handle { at: Pt::new(p.t - n.turn, p.d), end: n.key.end() as f64 / Q, on: (n.key.start, n.key.end()), acc: n.acc, off: n.off, nudge: nudge_at(s, n.from) }
+    let end_of = |side: slide::SlideSide| {
+        let (a, b) = slide::stretch(n, side)?;
+        let t = if side == slide::SlideSide::In { a } else { b };
+        degree_on(s, t).map(|d| Pt::new(t - n.turn, d))
+    };
+    Handle {
+        at: Pt::new(p.t - n.turn, p.d),
+        end: n.key.end() as f64 / Q,
+        on: (n.key.start, n.key.end()),
+        acc: n.acc,
+        off: n.off,
+        nudge: nudge_at(s, n.from),
+        slide: n.slide,
+        ends: [end_of(slide::SlideSide::In), end_of(slide::SlideSide::Out)],
+    }
 }
 
 /// Whether shape `s` takes note handles: one whose own path plays its notes and is edited by
@@ -159,7 +181,7 @@ pub fn resized(s: &Shape, notes: &[ShapeNote], i: usize, end: f64, how: Sizing, 
     let Some(g) = notes.get(i).copied() else { return s.clone() };
     // In the shape's own time: its start (the grid line its first cell begins on), the end
     // asked for, and the end the path gives it.
-    let start = g.key.start as f64 / Q + g.turn;
+    let start = g.onset() as f64 / Q + g.turn;
     let least = if how.free { step / 8.0 } else { step };
     let want = if how.free { end + g.turn } else { ((end + g.turn) / step).round() * step }.max(start + least);
     let natural = start + g.natural as f64 / Q;
@@ -173,7 +195,7 @@ pub fn resized(s: &Shape, notes: &[ShapeNote], i: usize, end: f64, how: Sizing, 
             Some(k) => steps::resized(s, &runs, k, to, false, step),
             None => s.clone(),
         },
-        (false, None) => match notes.get(i + 1).filter(|n| (n.key.start as f64 / Q + n.turn - natural).abs() < EPS) {
+        (false, None) => match notes.get(i + 1).filter(|n| (n.onset() as f64 / Q + n.turn - natural).abs() < EPS) {
             Some(_) => pull::boundary_moved(s, &g, natural, to, step),
             None => s.clone(),
         },

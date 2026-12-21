@@ -32,6 +32,7 @@ mod groups;
 mod head_switch;
 mod brick;
 mod brush;
+mod slides;
 pub mod bring;
 mod canvas;
 pub mod canvas_list;
@@ -1016,8 +1017,9 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 9] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 10] = [
         hotspots::look_step,
+        slides::look_step,
         note_handles::look_step,
         inspector_tabs::look_step,
         block_chords::look_step,

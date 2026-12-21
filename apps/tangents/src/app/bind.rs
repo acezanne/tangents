@@ -244,12 +244,13 @@ impl Tangents {
                 super::matrix::find_param(&plugin, param).map(Spec::of_param)
             }
             What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map(Spec::of_physics),
-            What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo => {
+            What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo | What::BendRange => {
                 let range = self.resolve_target(t).ok()?.range;
                 let (default, decimals, unit) = match t.what {
                     What::Volume | What::Send { .. } => (0.0, 1, "db"),
                     What::Pan => (0.0, 2, ""),
                     What::AuxSolo => (0.0, 0, ""),
+                    What::BendRange => (f64::from(soundcraft_mix::BEND_RANGE_DEFAULT), 0, "st"),
                     _ => (1.0, 2, ""),
                 };
                 Some(Spec::of_range(range, default, decimals, unit))
@@ -341,6 +342,7 @@ impl Tangents {
                     }
                 }
                 (IoKind::Engine, What::Param { slot, param }) => self.write_param(t.track, slot, param, *v as f32, key)?,
+                (IoKind::Engine, What::BendRange) => self.studio.set_bend_range(key, soundcraft_engine::model::TrackId(t.track), *v)?,
                 // The others are still written by their controls' own messages.
                 _ => {}
             }

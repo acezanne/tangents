@@ -1216,6 +1216,37 @@ impl Studio {
         Ok(())
     }
 
+    /// Every note of `clip`, any layer, as it sounds: (start, end) ticks.
+    pub fn note_spans(&self, clip: ClipId) -> Vec<(i64, i64)> {
+        self.raw(clip).iter().map(|r| (r.key.start, r.key.end())).collect()
+    }
+
+    /// Whether `clip` holds slide events (see `soundcraft_mix::slides`).
+    pub fn has_slides(&self, clip: ClipId) -> bool {
+        match self.engine.session().find_clip(clip).map(|(_, c)| &c.content) {
+            Some(ClipContent::Midi { sequence }) => sequence.ctrls.iter().any(|c| soundcraft_mix::slide_cents(c).is_some()),
+            _ => false,
+        }
+    }
+
+    /// `clip`'s slide events become `events` (ticks, cents), within gesture `key`.
+    pub fn set_slides(&mut self, key: &str, clip: ClipId, events: &[(i64, i32)]) -> Res<()> {
+        let list: Vec<[i64; 2]> = events.iter().map(|(t, c)| [*t, i64::from(*c)]).collect();
+        self.merged(key, "midi.slides", &json!({"clip": clip.0, "events": list})).map(drop)
+    }
+
+    /// Track `t`'s bend range as set (semitones; see `soundcraft_mix::slides`).
+    pub fn bend_range(&self, t: TrackId) -> f64 {
+        let d = f64::from(soundcraft_mix::BEND_RANGE_DEFAULT);
+        self.engine.session().edit.values.get(&soundcraft_mix::range_key(t)).copied().filter(|v| v.is_finite()).unwrap_or(d)
+    }
+
+    /// Sets track `t`'s bend range (semitones), within gesture `key`.
+    pub fn set_bend_range(&mut self, key: &str, t: TrackId, semis: f64) -> Res<()> {
+        let v = (semis.round() != f64::from(soundcraft_mix::BEND_RANGE_DEFAULT)).then_some(semis);
+        self.merged(key, "midi.bend_range", &json!({"track": t.0, "semitones": v})).map(drop)
+    }
+
     /// Renames track `t`.
     pub fn rename_track(&mut self, key: &str, t: TrackId, name: &str) -> Res<()> {
         if self.engine.session().track(t).is_some_and(|x| x.name == name) {

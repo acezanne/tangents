@@ -288,6 +288,10 @@ impl Tangents {
         } else {
             push("mixer", "aux solo", Kind::Mixer, What::AuxSolo);
         }
+        // Where a slide goes out as a pitch bend (a plug-in, MIDI out): its range.
+        if self.bend_range_applies(id) {
+            push("instrument", "bend range", Kind::Instrument, What::BendRange);
+        }
         // Every track that can send offers both sends, made or not (connecting makes one).
         if sends {
             for (n, aux) in crate::mixer::AUX.iter().enumerate() {
@@ -405,6 +409,7 @@ impl Tangents {
             What::Chord | What::Part => return Err(SELECTOR_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
+            What::BendRange => (ModParam::BendRange, ModRange::Steps { min: soundcraft_mix::BEND_RANGE_MIN, max: soundcraft_mix::BEND_RANGE_MAX }),
         };
         Ok(ModTarget { track: t.id, param, range })
     }
@@ -445,6 +450,7 @@ impl Tangents {
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
             What::AuxSolo => "aux solo".to_string(),
+            What::BendRange => "bend range".to_string(),
             What::Chord => return "chords · chord field · chord".into(),
             What::Part => return "chords · parts · part".into(),
             What::Perf { axis, .. } => return format!("performance · gone · {}", if *axis == 0 { "across" } else { "up" }),
@@ -619,6 +625,7 @@ impl Tangents {
             What::Velocity { pitch } => format!("velocity {pitch}"),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
             What::AuxSolo => "aux solo".into(),
+            What::BendRange => "bend range".into(),
             What::ShapeXf { field, .. } => field.label().into(),
             What::Chord => "chord".into(),
             What::Part => "part".into(),

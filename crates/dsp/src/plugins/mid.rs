@@ -140,6 +140,8 @@ pub struct Mid {
     counter: u64,
     sustain: bool,
     bend: f32,
+    /// A canvas slide (tangents fork, semitones), on top of the bend.
+    slide: f32,
     wheel: f32,
     cutoff: Smoother,
     res: Smoother,
@@ -188,6 +190,7 @@ impl Mid {
             counter: 0,
             sustain: false,
             bend: 0.0,
+            slide: 0.0,
             wheel: 0.0,
             cutoff: Smoother::new(1.0),
             res: Smoother::new(0.0),
@@ -322,7 +325,7 @@ impl Mid {
         }
         let gain = velocity_gain(vel, self.p.v(VELOCITY) / 100.0);
         let shape = self.shape();
-        let ctx = Ctx { sr: self.sr, bend: self.bend, wheel: self.wheel, tune: self.tune(), pad: &[], open: true };
+        let ctx = Ctx { sr: self.sr, bend: self.bend + self.slide, wheel: self.wheel, tune: self.tune(), pad: &[], open: true };
         for (k, r) in regions.iter().enumerate().filter(|(_, r)| r.covers(note, vel)) {
             let i = self.slot();
             self.counter += 1;
@@ -373,9 +376,11 @@ impl Mid {
             }
             EventKind::Sustain(on) => self.set_sustain(on),
             EventKind::Bend(r) => self.bend = 12.0 * r.max(1.0e-6).log2(),
+            EventKind::Slide(semis) => self.slide = semis,
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 0.0;
+                self.slide = 0.0;
                 self.wheel = 0.0;
             }
         }
@@ -420,7 +425,7 @@ impl Mid {
         // The pad passes where every sample of the stretch is open; a stretch that opens or
         // closes inside renders sample by sample on its own flag.
         let tune = self.tune();
-        let (sr, bend, wheel) = (self.sr, self.bend, self.wheel);
+        let (sr, bend, wheel) = (self.sr, self.bend + self.slide, self.wheel);
         let mut s = 0;
         while s < pad.len() {
             let open = pad.get(s).is_some_and(|c| c[3] > 0.5);
@@ -506,6 +511,7 @@ impl Plugin for Mid {
         self.events.clear();
         self.sustain = false;
         self.bend = 0.0;
+        self.slide = 0.0;
         self.wheel = 0.0;
         for s in [&mut self.cutoff, &mut self.res, &mut self.chorus_amt, &mut self.reverb_amt, &mut self.level] {
             s.snap();
@@ -591,6 +597,12 @@ impl Plugin for Mid {
 
     fn note_off(&mut self, offset: usize, note: u8) {
         self.events.push(offset, EventKind::Off(note));
+    }
+
+    fn slide(&mut self, offset: usize, semitones: f32) -> bool {
+        let s = if semitones.is_finite() { semitones.clamp(-crate::SLIDE_SEMIS, crate::SLIDE_SEMIS) } else { 0.0 };
+        self.events.push(offset, EventKind::Slide(s));
+        true
     }
 
     fn midi(&mut self, offset: usize, msg: [u8; 3]) {

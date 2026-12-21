@@ -54,6 +54,8 @@ pub static GATES: [&str; 2] = ["free", "notes"];
 const CTL: usize = 16;
 /// Notes held at once (gate: notes).
 const HELD: usize = 16;
+/// Slides queued in a block at most.
+const SLIDES: usize = 16;
 
 static NOISE_PARAMS: [ParamInfo; 12] = [
     lin("level", "Level", 0.0, 1.0, 0.0, Unit::None),
@@ -213,6 +215,14 @@ pub struct Noise {
     held: [u8; HELD],
     n_held: usize,
     last_note: Option<u8>,
+    /// A canvas slide (tangents fork, semitones): the notes' band centre moves with it (the
+    /// focus' own smoothing glides it).
+    slide: f32,
+    /// Slides given ahead of where they fall in the block (the clock's sample, semitones), taken
+    /// at the control update they fall in (so the band moves alike however the host splits its
+    /// blocks); a full queue takes its oldest at once.
+    slides: [(i64, f32); SLIDES],
+    n_slides: usize,
     velocity: f32,
     focus_ic: [[f32; 2]; 2],
     lift_ic: [[f32; 2]; 2],
@@ -259,6 +269,9 @@ impl Noise {
             held: [0; HELD],
             n_held: 0,
             last_note: None,
+            slide: 0.0,
+            slides: [(0, 0.0); SLIDES],
+            n_slides: 0,
             velocity: 1.0,
             focus_ic: [[0.0; 2]; 2],
             lift_ic: [[0.0; 2]; 2],
@@ -295,6 +308,16 @@ impl Noise {
     /// Drops struck so far (tests and displays).
     pub fn drops_struck(&self) -> u64 {
         self.rain.struck
+    }
+
+    /// The queued slides due by the clock's sample `now`.
+    fn take_slides(&mut self, now: i64) {
+        let due = self.slides[..self.n_slides].iter().take_while(|s| s.0 <= now).count();
+        if due > 0 {
+            self.slide = self.slides[due - 1].1;
+            self.slides.copy_within(due..self.n_slides, 0);
+            self.n_slides -= due;
+        }
     }
 
     fn asleep(&self) -> bool {
@@ -387,7 +410,7 @@ impl Noise {
         if self.notes_mode() {
             t = t.max(0.35);
             if let Some(n) = self.last_note {
-                hz = 440.0 * 2f32.powf((f32::from(n) - 69.0) / 12.0);
+                hz = 440.0 * 2f32.powf((f32::from(n) - 69.0 + self.slide) / 12.0);
             }
         }
         self.fc.set(hz.ln());
@@ -508,6 +531,8 @@ impl Plugin for Noise {
         self.focus_ic = [[0.0; 2]; 2];
         self.lift_ic = [[0.0; 2]; 2];
         self.n_held = 0;
+        self.slide = 0.0;
+        self.n_slides = 0;
         self.gate = self.gate_target();
     }
 
@@ -541,6 +566,27 @@ impl Plugin for Noise {
         self.n_held = 0;
     }
 
+    fn slide(&mut self, offset: usize, semitones: f32) -> bool {
+        let v = if semitones.is_finite() { semitones.clamp(-crate::SLIDE_SEMIS, crate::SLIDE_SEMIS) } else { 0.0 };
+        if self.n_slides == SLIDES {
+            self.slide = self.slides[0].1;
+            self.slides.copy_within(1.., 0);
+            self.n_slides -= 1;
+        }
+        self.slides[self.n_slides] = (self.clock.saturating_add(offset as i64), v);
+        self.n_slides += 1;
+        true
+    }
+
+
+    fn midi(&mut self, _offset: usize, msg: [u8; 3]) {
+        // Reset controllers: the slide goes (the wheel moves nothing here).
+        if msg[0] & 0xF0 == 0xB0 && msg[1] == 121 {
+            self.slide = 0.0;
+        self.n_slides = 0;
+        }
+    }
+
     fn key_on(&mut self, offset: usize, note: u8, velocity: u8) {
         let want = self.p.v(NOTE);
         if velocity == 0 || (want >= 0.0 && want.round() as i32 != i32::from(note)) {
@@ -564,6 +610,7 @@ impl Plugin for Noise {
             self.snap();
             self.rain.clear();
             self.env.reset();
+            self.take_slides(self.clock.saturating_add(n as i64));
             for b in io.iter_mut().take(ch) {
                 b.iter_mut().take(n).for_each(|x| *x = 0.0);
             }
@@ -573,6 +620,7 @@ impl Plugin for Noise {
         let mut i = 0;
         while i < n {
             if self.phase == 0 {
+                self.take_slides(self.clock.saturating_add(i as i64));
                 self.control();
             }
             let run = (CTL - self.phase).min(n - i);

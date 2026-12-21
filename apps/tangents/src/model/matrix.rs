@@ -278,6 +278,9 @@ pub enum What {
     /// A canvas shape's offset or scale (see `model::shape_xf`), by the shape's id (its
     /// target's track is 0): the app moves the shape, the engine never sees it.
     ShapeXf { shape: u64, field: crate::model::shape_xf::Field },
+    /// A track's bend range (semitones): the pitch bend its canvas slides are sent as to a
+    /// plug-in or a MIDI device (see `soundcraft_mix::slides`).
+    BendRange,
 }
 
 impl What {

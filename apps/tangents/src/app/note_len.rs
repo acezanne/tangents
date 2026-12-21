@@ -74,7 +74,7 @@ impl Tangents {
         let out = match stop.checked_sub(1).and_then(|k| VALUES.get(k)) {
             None => note_grips::with_len(&shown, notes[i].from, None),
             Some(v) => {
-                let end = notes[i].key.start as f64 / Q + v.beats;
+                let end = notes[i].onset() as f64 / Q + v.beats;
                 note_grips::resized(&shown, &notes, i, end, Sizing { alone: true, free: true }, self.inst_steps(shown.inst).beats(), &|x| self.notes_of(x))
             }
         };

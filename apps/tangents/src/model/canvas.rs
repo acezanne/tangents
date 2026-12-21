@@ -31,6 +31,14 @@ pub const NOTE_END_TOL: f32 = 6.0;
 /// The grip at the end of a note handle's length line is never nearer its ring than this (a
 /// short note at a far zoom still has an end to take hold of).
 pub const NOTE_END_MIN: f32 = 14.0;
+/// A note handle's slide handles at rest (see `app::slides`): short arcs this far from the
+/// ring's centre (clear of the ring's own reach, [`NOTE_TOL`]), centred this many degrees round
+/// from straight down, either side; and how near to one the pointer must be.
+pub const SLIDE_R: f32 = 12.0;
+pub const SLIDE_DEG: f32 = 32.0;
+pub const SLIDE_TOL: f32 = 4.5;
+/// A slide's handle sits this far under its stretch's end.
+pub const SLIDE_END_DROP: f32 = 14.0;
 /// The rotate knob stays below this (clear of the ruler), else it goes under the box.
 pub const KNOB_TOP: f32 = RULER_H + 6.0;
 
@@ -156,6 +164,8 @@ pub enum Pick {
     /// `model::note_grips`), and the grip at the end of its length line.
     Note(usize),
     NoteEnd(usize),
+    /// A note handle's slide handle (into its note, or out of it; see `app::slides`).
+    Slide(usize, crate::model::note_grips::slide::SlideSide),
     #[default]
     Empty,
 }
@@ -165,7 +175,7 @@ impl Pick {
     /// are taken wherever they are drawn, over the ruler, the pitch gutter and the bar buttons
     /// too (a shape across the whole arrangement has its box's handles there).
     pub fn is_grip(self) -> bool {
-        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..) | Pick::Note(_) | Pick::NoteEnd(_))
+        matches!(self, Pick::Handle(..) | Pick::Anchor(_) | Pick::Box(_) | Pick::Freq(_) | Pick::Width(_) | Pick::Bend(..) | Pick::Note(_) | Pick::NoteEnd(_) | Pick::Slide(..))
     }
 }
 
@@ -184,12 +194,14 @@ pub fn pick_masked(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Optio
 /// `model::note_grips`): they come first, and a lone shape's anchors and their handles are not
 /// taken (they are not drawn).
 pub fn pick_notes(v: CanvasView, shapes: &[Shape], sel: &[usize], anchor: Option<usize>, p: (f32, f32), usable: impl Fn(&Shape) -> bool, notes: Option<&[Handle]>) -> Pick {
-    if let Some(k) = notes.and_then(|n| note_under(v, n, p)) {
+    // A slide handle (see `app::slides`) only where nothing else of the selection's is.
+    let under = notes.and_then(|n| note_under(v, n, p));
+    if let Some(k) = under.filter(|k| !matches!(k, Pick::Slide(..))) {
         return k;
     }
     let anchors = notes.is_none();
     match pick_inner(move |q: Pt| v.to_screen(q), v.sel_rect(shapes, sel), f64::from(KNOB_TOP), shapes, sel, anchor, p, anchors) {
-        Pick::Shape(_) | Pick::Empty => hit(v, shapes, p, usable).map_or(Pick::Empty, Pick::Shape),
+        Pick::Shape(_) | Pick::Empty => under.or_else(|| hit(v, shapes, p, usable).map(Pick::Shape)).unwrap_or(Pick::Empty),
         other => other,
     }
 }
@@ -214,7 +226,23 @@ pub fn note_end(v: CanvasView, h: &Handle) -> (f32, f32) {
     (v.x_of(h.end).max(x + NOTE_END_MIN), y)
 }
 
-/// The note handle (of `notes`) under `p`: the nearest ring, else the nearest end grip.
+/// Where note handle `h`'s slide handle on `side` is on the screen: just under its stretch's
+/// far end on the path (clear of a ring there, another note's), else at rest by its ring (below
+/// it, left before the note, right after).
+pub fn slide_spot(v: CanvasView, h: &Handle, side: crate::model::note_grips::slide::SlideSide) -> (f32, f32) {
+    let k = side.index();
+    if let Some(p) = h.ends[k] {
+        let (x, y) = v.to_screen(p);
+        return (x, y + SLIDE_END_DROP);
+    }
+    let (x, y) = v.to_screen(h.at);
+    let a = SLIDE_DEG.to_radians();
+    let dx = SLIDE_R * a.sin() * if k == 0 { -1.0 } else { 1.0 };
+    (x + dx, y + SLIDE_R * a.cos())
+}
+
+/// The note handle (of `notes`) under `p`: the nearest ring, else the nearest end grip, else
+/// the nearest slide handle (the ring and the grip first where they overlap).
 pub fn note_under(v: CanvasView, notes: &[Handle], p: (f32, f32)) -> Option<Pick> {
     let nearest = |at: &dyn Fn(&Handle) -> (f32, f32), tol: f32| {
         notes
@@ -228,7 +256,23 @@ pub fn note_under(v: CanvasView, notes: &[Handle], p: (f32, f32)) -> Option<Pick
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(k, _)| k)
     };
-    nearest(&|h| v.to_screen(h.at), NOTE_TOL).map(Pick::Note).or_else(|| nearest(&|h| note_end(v, h), NOTE_END_TOL).map(Pick::NoteEnd))
+    use crate::model::note_grips::slide::SlideSide;
+    nearest(&|h| v.to_screen(h.at), NOTE_TOL)
+        .map(Pick::Note)
+        .or_else(|| nearest(&|h| note_end(v, h), NOTE_END_TOL).map(Pick::NoteEnd))
+        .or_else(|| {
+            let a = nearest(&|h| slide_spot(v, h, SlideSide::In), SLIDE_TOL).map(|k| (k, SlideSide::In));
+            let b = nearest(&|h| slide_spot(v, h, SlideSide::Out), SLIDE_TOL).map(|k| (k, SlideSide::Out));
+            let d = |(k, side): (usize, SlideSide)| {
+                let (x, y) = notes.get(k).map_or((f32::MAX, f32::MAX), |h| slide_spot(v, h, side));
+                (x - p.0).hypot(y - p.1)
+            };
+            match (a, b) {
+                (Some(a), Some(b)) => Some(if d(a) <= d(b) { a } else { b }),
+                (a, b) => a.or(b),
+            }
+            .map(|(k, side)| Pick::Slide(k, side))
+        })
 }
 
 /// [`pick_with`]; `anchors`: the lone shape's anchors and handles may be taken.

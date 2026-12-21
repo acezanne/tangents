@@ -81,6 +81,9 @@ pub enum ModParam {
     /// signal leaves main, their sends still feed the returns (see `MixEngine` and
     /// [`AUX_SOLO_RAMP_S`]).
     AuxSolo,
+    /// A track's bend range (semitones): the pitch bend a canvas slide is sent as to a plug-in
+    /// or a MIDI device (tangents fork, see `slides`).
+    BendRange,
 }
 
 /// How long the aux solo takes to take the dry signal out of main or bring it back (a short
@@ -507,6 +510,7 @@ fn kind(p: &ModParam) -> u8 {
         ModParam::Velocity(_) => 4,
         ModParam::Variance(_) => 5,
         ModParam::AuxSolo => 6,
+        ModParam::BendRange => 7,
     }
 }
 

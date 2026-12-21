@@ -33,7 +33,60 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             nudge
         ),
+        // tangents fork: canvas slides (see `soundcraft_mix::slides`).
+        cmd!("midi.slides", "Set Slides", [], None, "{clip, events: [[tick, cents]]} — the clip's slide events become these", always, slides),
+        cmd!("midi.bend_range", "Bend Range", [], None, "{track, semitones|null} — the pitch bend range a slide is sent in (null: ±2)", always, bend_range),
     ]
+}
+
+/// tangents fork: the clip's slide events (see `soundcraft_mix::slides`) become `events`, its
+/// other controllers kept; nothing changes when they are the same.
+fn slides(e: &mut Engine, p: &Value) -> Result<Value> {
+    use soundcraft_mix::{slide_cents, slide_event};
+    let id = clip_id(p, "midi.slides")?;
+    let list = p.get("events").and_then(Value::as_array).ok_or_else(|| bad("midi.slides", "`events` required"))?;
+    let mut want = Vec::with_capacity(list.len());
+    for x in list {
+        let (Some(tick), Some(cents)) = (x.get(0).and_then(Value::as_i64), x.get(1).and_then(Value::as_i64)) else {
+            return Err(bad("midi.slides", "an event is [tick, cents]"));
+        };
+        want.push(slide_event(tick.max(0), i32::try_from(cents).unwrap_or(0)));
+    }
+    want.sort_by_key(|c| c.tick);
+    let have: Vec<_> = match e.session().find_clip(id).map(|(_, c)| &c.content) {
+        Some(ClipContent::Midi { sequence }) => sequence.ctrls.iter().filter(|c| slide_cents(c).is_some()).copied().collect(),
+        Some(_) => return Err(bad("midi.slides", "not a MIDI clip")),
+        None => return Err(bad("midi.slides", "no such clip")),
+    };
+    if have == want {
+        return Ok(json!({"changed": 0}));
+    }
+    let seq = seq_mut(e, id, "midi.slides")?;
+    seq.ctrls.retain(|c| slide_cents(c).is_none());
+    let n = want.len();
+    seq.ctrls.extend(want);
+    seq.ctrls.sort_by_key(|c| c.tick);
+    Ok(json!({"changed": 1, "events": n}))
+}
+
+/// tangents fork: track `track`'s bend range (see `soundcraft_mix::slides`), in the edit values.
+fn bend_range(e: &mut Engine, p: &Value) -> Result<Value> {
+    use soundcraft_mix::{BEND_RANGE_MAX, BEND_RANGE_MIN, range_key};
+    let t = p.get("track").and_then(Value::as_u64).map(soundcraft_model::TrackId).ok_or_else(|| bad("midi.bend_range", "`track` required"))?;
+    if e.session().track(t).is_none() {
+        return Err(bad("midi.bend_range", "no such track"));
+    }
+    let v = p.get("semitones").and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| v.round().clamp(f64::from(BEND_RANGE_MIN), f64::from(BEND_RANGE_MAX)));
+    let k = range_key(t);
+    if e.session().edit.values.get(&k).copied() == v {
+        return Ok(json!({"changed": 0}));
+    }
+    let s = e.session_mut();
+    match v {
+        Some(v) => s.edit.values.insert(k, v),
+        None => s.edit.values.remove(&k),
+    };
+    Ok(json!({"changed": 1}))
 }
 
 fn seq_mut<'a>(e: &'a mut Engine, id: ClipId, cmd: &str) -> Result<&'a mut Sequence> {
@@ -232,6 +285,33 @@ mod tests {
         e.execute("midi.nudge", &json!({"track": t.0, "ms": -12.0})).unwrap();
         assert_eq!(e.session().edit.values.get(&soundcraft_mix::timing::track_key(t)), Some(&-12.0));
         assert!(e.execute("midi.nudge", &json!({"clip": clip, "notes": [{"start": 0}]})).is_err());
+    }
+
+    #[test]
+    fn slides_replace_only_their_own_events_and_undo() {
+        let mut e = Engine::default();
+        let t = e.session_mut().add_track(TrackKind::Instrument, ChannelFormat::Stereo, Some("Keys"));
+        let clip = e.execute("midi.new_clip", &json!({"track": t.0})).unwrap()["clip"].as_u64().unwrap();
+        let wheel = soundcraft_midi::CtrlEvent { tick: 100, channel: 15, kind: soundcraft_midi::CtrlKind::PitchBend, value: 4000 };
+        seq_mut(&mut e, ClipId(clip), "test").unwrap().ctrls.push(wheel);
+        let ctrls = |e: &Engine| match e.session().find_clip(ClipId(clip)).map(|(_, c)| &c.content) {
+            Some(ClipContent::Midi { sequence }) => sequence.ctrls.clone(),
+            _ => Vec::new(),
+        };
+        assert_eq!(e.execute("midi.slides", &json!({"clip": clip, "events": [[0, -200], [30, -100], [60, 0]]})).unwrap()["changed"], 1);
+        let got = ctrls(&e);
+        assert_eq!(got.iter().filter_map(soundcraft_mix::slide_cents).collect::<Vec<_>>(), [-200, -100, 0]);
+        assert!(got.contains(&wheel), "the wheel's own bend stays");
+        assert_eq!(e.execute("midi.slides", &json!({"clip": clip, "events": [[0, -200], [30, -100], [60, 0]]})).unwrap()["changed"], 0);
+        e.execute("midi.slides", &json!({"clip": clip, "events": []})).unwrap();
+        assert_eq!(ctrls(&e), vec![wheel]);
+        assert!(e.undo());
+        assert_eq!(ctrls(&e).len(), 4);
+        // The bend range: set, clamped, cleared.
+        e.execute("midi.bend_range", &json!({"track": t.0, "semitones": 99})).unwrap();
+        assert_eq!(e.session().edit.values.get(&soundcraft_mix::range_key(t)), Some(&48.0));
+        e.execute("midi.bend_range", &json!({"track": t.0, "semitones": null})).unwrap();
+        assert!(!e.session().edit.values.contains_key(&soundcraft_mix::range_key(t)));
     }
 
     #[test]

@@ -201,7 +201,7 @@ pub fn render_with(shapes: &[Shape], scale: &ScaleMap, steps: Steps, total_ticks
     // exactly (see `grid`), so an odd grid neither drifts nor gaps.
     let mut out = Vec::new();
     for (si, shape) in shapes.iter().enumerate() {
-        out.extend(shape_notes(shape, si, scale, steps, total_ticks, mask).into_iter().map(|n| Rendered { inst: shape.inst, key: n.key }));
+        out.extend(shape_notes(shape, si, scale, steps, total_ticks, mask).into_iter().filter(|n| !n.swallowed).map(|n| Rendered { inst: shape.inst, key: n.key }));
     }
     out.sort();
     out.dedup();
@@ -232,6 +232,18 @@ pub struct ShapeNote {
     pub natural: i64,
     pub acc: i8,
     pub off: bool,
+    /// Its slides (beats; see `model::note_grips::slide`): into it (`key.start` is that much
+    /// earlier than where it is on pitch, [`ShapeNote::onset`]) and out of it (from its onset).
+    pub slide: [f64; 2],
+    /// Taken into another note's slide: it keeps its handle, but does not sound.
+    pub swallowed: bool,
+}
+
+impl ShapeNote {
+    /// Where the note is on its own pitch (ticks): its start, but for a slide into it.
+    pub fn onset(&self) -> i64 {
+        self.key.start + (self.slide[0] * soundcraft_time::TICKS_PER_QUARTER as f64).round() as i64
+    }
 }
 
 /// How many times round a shape may go.
@@ -269,7 +281,59 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
         let next = out.iter().filter(|n| n.key.pitch == pitch && n.key.start > start).map(|n| n.key.start).min().unwrap_or(total_ticks);
         out[i].key.length = ((len * q).round() as i64).min(next.min(total_ticks) - start).max(1);
     }
+    if shape.anchors.iter().any(|a| a.note.is_some_and(|m| m.slide_in.is_some() || m.slide_out.is_some())) {
+        let t_min = path.iter().map(|p| p.t).fold(f64::INFINITY, f64::min);
+        slid(shape, &mut out, t_min, total_ticks);
+    }
     out
+}
+
+/// Slides (see `model::note_grips::slide`). A slide into a note starts it that much earlier
+/// (not before the shape): a note before it ends where the slide begins, one wholly inside it
+/// is taken into the slide (it keeps its handle, but does not sound: `swallowed`). A slide out
+/// of a note holds it at least to the stretch's end: the notes starting inside the stretch are
+/// taken into it, one that lasts past the stretch starts afresh at its end. Never past the
+/// arrangement's end.
+fn slid(shape: &Shape, out: &mut [ShapeNote], t_min: f64, total_ticks: i64) {
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    for a in &shape.anchors {
+        let Some(m) = a.note else { continue };
+        let (si, so) = (m.slide_in.unwrap_or(0.0), m.slide_out.unwrap_or(0.0));
+        if si <= 0.0 && so <= 0.0 {
+            continue;
+        }
+        let Some(i) = out.iter().position(|n| (n.from - a.at.t).abs() < 1e-6 && !n.swallowed) else { continue };
+        let n = out[i];
+        let start = n.key.start;
+        let shape_start = if t_min.is_finite() { ((t_min - n.turn) * q - 1e-6).ceil() as i64 } else { start };
+        let take = ((si.max(0.0) * q).round() as i64).min(start - shape_start.max(0)).max(0);
+        let stretch_end = (start + ((so.max(0.0) * q).round() as i64)).min(total_ticks.max(start));
+        let from = start - take;
+        for (k, p) in out.iter_mut().enumerate() {
+            if k == i || p.swallowed {
+                continue;
+            }
+            let (ps, pe) = (p.key.start, p.key.end());
+            if ps < from && pe > from {
+                // Before the slide in: it ends where the slide begins.
+                p.key.length = from - ps;
+            } else if ps >= from && ps < start {
+                p.swallowed = true;
+            } else if ps > start && ps < stretch_end {
+                if pe <= stretch_end {
+                    p.swallowed = true;
+                } else {
+                    // Past the slide out: it starts afresh at its end.
+                    p.key = NoteKey { start: stretch_end, length: pe - stretch_end, ..p.key };
+                }
+            }
+        }
+        let n = &mut out[i];
+        let end = n.key.end().max(stretch_end);
+        n.key.start = from;
+        n.key.length = (end - from).max(1);
+        n.slide = [take as f64 / q, (stretch_end - start) as f64 / q];
+    }
 }
 
 /// Where the parts of a path that goes round lie (beats; see [`ShapeNote::turn`]): only 0 for
@@ -305,7 +369,7 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
             let end = steps.at(b).min(total_ticks);
             if end > start {
                 let key = NoteKey { pitch, start, length: end - start };
-                out.push(ShapeNote { key, from: tau(a) + turn, last: tau(b - 1) + turn, line, turn, natural: key.length, acc: 0, off: false });
+                out.push(ShapeNote { key, from: tau(a) + turn, last: tau(b - 1) + turn, line, turn, natural: key.length, acc: 0, off: false, slide: [0.0; 2], swallowed: false });
             }
         }
     };
@@ -341,7 +405,7 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
         let head = NoteKey { length: at - n.key.start, ..n.key };
         let tail = NoteKey { pitch, start: at, length: n.key.end() - at };
         let before = ShapeNote { key: head, natural: head.length, last: (tau(k) + turn).max(n.from), ..n };
-        let after = ShapeNote { key: tail, natural: tail.length, from: t + turn, last: n.last.max(t + turn), line, turn, acc: 0, off: false };
+        let after = ShapeNote { key: tail, natural: tail.length, from: t + turn, last: n.last.max(t + turn), line, turn, acc: 0, off: false, slide: [0.0; 2], swallowed: false };
         out[i] = before;
         out.insert(i + 1, after);
     }

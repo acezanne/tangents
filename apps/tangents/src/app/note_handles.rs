@@ -139,6 +139,7 @@ impl Tangents {
         match p {
             Pick::Note(k) => shown.get(k).map(|x| Grip::Note { shape: x.0, index: x.1 }),
             Pick::NoteEnd(k) => shown.get(k).map(|x| Grip::NoteEnd { shape: x.0, index: x.1 }),
+            Pick::Slide(k, side) => shown.get(k).map(|x| Grip::Slide { shape: x.0, index: x.1, side }),
             _ => None,
         }
     }

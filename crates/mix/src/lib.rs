@@ -75,6 +75,9 @@ mod midi;
 mod live_targets;
 mod midi_out;
 mod note_mutes;
+// tangents fork: canvas slides (a note's pitch following its curve).
+mod slides;
+pub use slides::{BEND_RANGE_DEFAULT, BEND_RANGE_MAX, BEND_RANGE_MIN, SLIDE_BASE, SLIDE_CHANNEL, SLIDE_MAX_CENTS, bend_message, range_key, slide_cents, slide_event};
 mod pitch_maps;
 // tangents fork: global swing of clip notes.
 mod swing;

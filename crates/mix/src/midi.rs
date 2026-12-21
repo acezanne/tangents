@@ -128,6 +128,7 @@ fn schedule_piece(
     let end = pos.saturating_add(frames as i64);
     // Notes start from frame `from` of the block on (tangents fork: a track coming in on the bar).
     let first = pos.saturating_add(from as i64);
+    let mut range: Option<f32> = None;
     for clip in t.clips() {
         if clip.muted {
             continue;
@@ -139,6 +140,16 @@ fn schedule_piece(
             continue;
         }
         let base = s.tempo.samples_to_ticks(clip.start, sr);
+        // Canvas slides first (tangents fork, see `slides`): a note struck where one begins
+        // starts on it. Not moved by the real-time properties (they belong to the curve).
+        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
+            let Some(cents) = super::slides::slide_cents(c) else { continue };
+            let at = s.tempo.tick_to_samples(base.saturating_add(c.tick), sr);
+            if at >= first && at < end && at < clip.end() {
+                let r = *range.get_or_insert_with(|| super::slides::bend_range(s, t, Some(mods)));
+                super::slides::deliver(inst, usize::try_from(at - pos).unwrap_or(0), cents as f32 / 100.0, r);
+            }
+        }
         // MIDI Real-Time Properties (non-destructive velocity/transpose/duration/delay).
         let rtp = |name: &str, d: f64| Key::new(format_args!("rtp.{}.{name}", t.id.0)).map_or(d, |k| s.edit.value(k.as_str(), d));
         let (dv, dp, dur, delay) = if s.edit.values.is_empty() {
@@ -232,7 +243,7 @@ fn schedule_piece(
             }
         }
         // Events before tick 0 are what a start trim hid: they don't play.
-        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
+        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && super::slides::slide_cents(c).is_none()) {
             let tick = c.tick.saturating_add(delay).max(0);
             if !near.contains(&tick) {
                 continue;
@@ -433,6 +444,8 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
     const BEND: usize = 128;
     const PRESSURE: usize = 129;
     const PROGRAM: usize = 130;
+    // tangents fork: a canvas slide (see `slides`), apart from the wheel.
+    const SLIDE: usize = 131;
     // MIDI Real-Time Properties: the delay moves the track's controllers as it does when they
     // are played (`schedule_notes`), so a value is in the past here when it was already sent.
     let delay = if s.edit.values.is_empty() {
@@ -440,7 +453,7 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
     } else {
         Key::new(format_args!("rtp.{}.delay", t.id.0)).map_or(0.0, |k| s.edit.value(k.as_str(), 0.0)).clamp(-1e7, 1e7) as i64
     };
-    let mut last = [(i64::MIN, 0i32); 131];
+    let mut last = [(i64::MIN, 0i32); 132];
     let mut sent = 0u128;
     let sr = s.sample_rate;
     for clip in t.clips() {
@@ -451,6 +464,16 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
         let base = s.tempo.samples_to_ticks(clip.start, sr);
         let until = pos.min(clip.end());
         for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
+            if let Some(cents) = super::slides::slide_cents(c) {
+                let at = s.tempo.tick_to_samples(base.saturating_add(c.tick), sr);
+                if at < until
+                    && let Some(l) = last.get_mut(SLIDE)
+                    && at >= l.0
+                {
+                    *l = (at, cents);
+                }
+                continue;
+            }
             let slot = match c.kind {
                 CtrlKind::Cc(n) => usize::from(n & 0x7F),
                 CtrlKind::PitchBend => BEND,
@@ -468,6 +491,12 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
         }
     }
     for (slot, &(at, value)) in last.iter().enumerate() {
+        if slot == SLIDE {
+            if at != i64::MIN {
+                super::slides::deliver(inst, 0, value as f32 / 100.0, super::slides::bend_range(s, t, None));
+            }
+            continue;
+        }
         let kind = match slot {
             BEND => CtrlKind::PitchBend,
             PRESSURE => CtrlKind::ChannelPressure,
@@ -548,6 +577,9 @@ impl Plugin for Shifted<'_> {
     }
     fn midi(&mut self, offset: usize, msg: [u8; 3]) {
         self.inner.midi(offset.saturating_add(self.shift), msg);
+    }
+    fn slide(&mut self, offset: usize, semitones: f32) -> bool {
+        self.inner.slide(offset.saturating_add(self.shift), semitones)
     }
     fn all_notes_off(&mut self) {
         self.inner.all_notes_off();

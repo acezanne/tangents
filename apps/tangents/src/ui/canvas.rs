@@ -280,6 +280,8 @@ pub struct Canvas<'a> {
     /// The highlighted shapes' note handles (see `model::note_grips`), shown instead of a lone
     /// shape's anchors while ctrl is not held. None: a lone shape shows its anchors.
     pub note_grips: Option<Vec<Handle>>,
+    /// The slides of those note handles (see `app::slides`): their stretches of the curve.
+    pub slides: Vec<crate::model::note_grips::slide::SlideMark>,
     /// The knife's landmarks, while it is the tool (see [`KnifeMarks`]).
     pub knife: Option<KnifeMarks>,
 }
@@ -373,7 +375,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
                 (p.t.to_bits(), p.d.to_bits()).hash(h);
             }
             (a.h_in.is_some(), a.h_out.is_some()).hash(h);
-            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits), m.accidental)).hash(h);
+            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits), m.accidental, m.slide_in.map(f64::to_bits), m.slide_out.map(f64::to_bits))).hash(h);
         }
         if let Some(i) = &s.ink {
             (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
@@ -774,6 +776,7 @@ impl Canvas<'_> {
     /// one dragged.
     fn draw_note_handle(&self, f: &mut Frame, h: &Handle, hot: u8, held: bool) {
         let p = self.at(h.at);
+        self.draw_slide_handles(f, h, None);
         let (ex, ey) = crate::model::canvas::note_end(self.view, h);
         let end = Point::new(ex, ey);
         let a = if hot == 2 { 0.95 } else { 0.5 };
@@ -792,6 +795,64 @@ impl Canvas<'_> {
         // In it the dot, or its accidental's triangle, off the centre by its own timing; round
         // it the colour ring of a note off the scale (see `ui::note_mark`).
         crate::ui::note_mark::draw(f, p, crate::ui::note_mark::mark(h.acc, h.off, h.nudge), hot == 1);
+    }
+
+    /// The slides' stretches of the curve (see `app::slides`): a thin line over the path in the
+    /// slide's colour (the warning tone where another note bends with it), the parts held at
+    /// the bend range in the error colour.
+    fn draw_slides(&self, f: &mut Frame) {
+        for m in &self.slides {
+            let pts: Vec<Point> = m.pts.iter().map(|p| self.at(*p)).collect();
+            if pts.len() < 2 {
+                continue;
+            }
+            let ink = if m.warn { theme::slide_warn() } else { theme::slide() };
+            // A lit wire over the path: a wide glow in the slide's colour, a thin bright core.
+            f.stroke(&polyline(&pts), Stroke::default().with_width(7.0).with_color(fade(ink, 0.22)));
+            f.stroke(&polyline(&pts), Stroke::default().with_width(2.5).with_color(ink));
+            f.stroke(&polyline(&pts), Stroke::default().with_width(0.8).with_color(fade(theme::text(), 0.85)));
+            for c in &m.clamped {
+                let c: Vec<Point> = c.iter().map(|p| self.at(*p)).collect();
+                if c.len() >= 2 {
+                    f.stroke(&polyline(&c), Stroke::default().with_width(3.0).with_color(theme::error()));
+                }
+            }
+        }
+    }
+
+    /// Note handle `h`'s two slide handles (see `app::slides`): at rest short arcs hugging its
+    /// ring below it, left and right; a slide's at its stretch's far end, a short tick across
+    /// the path. `hot`: the one under the pointer, brighter.
+    fn draw_slide_handles(&self, f: &mut Frame, h: &Handle, hot: Option<crate::model::note_grips::slide::SlideSide>) {
+        use crate::model::canvas::{SLIDE_DEG, SLIDE_R, slide_spot};
+        use crate::model::note_grips::slide::SlideSide;
+        let k = self.note_grips.as_deref().and_then(|n| n.iter().position(|x| x == h));
+        let p = self.at(h.at);
+        for side in [SlideSide::In, SlideSide::Out] {
+            let i = side.index();
+            let warn = k.is_some_and(|k| self.slides.iter().any(|m| m.handle == k && m.side == i && m.warn));
+            let ink = fade(if warn { theme::slide_warn() } else { theme::slide() }, if hot == Some(side) { 1.0 } else { 0.8 });
+            let w = if hot == Some(side) { 2.0 } else { 1.5 };
+            let (x, y) = slide_spot(self.view, h, side);
+            if h.ends[i].is_some() {
+                // A hair from the stretch's end on the path down to a short bar: the handle.
+                let top = y - crate::model::canvas::SLIDE_END_DROP;
+                f.stroke(&Path::line(Point::new(x, top + 2.0), Point::new(x, y - 3.0)), Stroke::default().with_width(1.0).with_color(fade(ink, 0.45)));
+                f.stroke(&Path::line(Point::new(x - 4.0, y), Point::new(x + 4.0, y)), Stroke::default().with_width(w + 0.5).with_color(ink));
+            } else {
+                let mid = std::f32::consts::FRAC_PI_2 + SLIDE_DEG.to_radians() * if i == 0 { 1.0 } else { -1.0 };
+                let half = 0.26;
+                let arc = Path::new(|b| {
+                    b.arc(iced::widget::canvas::path::Arc {
+                        center: p,
+                        radius: SLIDE_R,
+                        start_angle: iced::Radians(mid - half),
+                        end_angle: iced::Radians(mid + half),
+                    });
+                });
+                f.stroke(&arc, Stroke::default().with_width(w).with_color(ink));
+            }
+        }
     }
 
     /// While the arrangement plays: the dot of each note handle whose note sounds now, grown
@@ -1034,6 +1095,9 @@ impl Canvas<'_> {
                 } else if notes.is_none() {
                     self.draw_anchors(f, s, None, &self.sub_of(lone.unwrap_or(usize::MAX)));
                 }
+            }
+            if notes.is_some() {
+                self.draw_slides(f);
             }
             for h in notes.into_iter().flatten() {
                 self.draw_note_handle(f, h, 0, false);
@@ -1372,6 +1436,22 @@ impl Canvas<'_> {
             && let Some(h) = n.get(k)
         {
             self.draw_note_handle(f, h, if matches!(hot, Pick::Note(_)) { 1 } else { 2 }, state.pressed);
+        }
+        // A slide handle under the pointer or held: brighter, and its tip where its slide
+        // bends another note too or goes past the bend range.
+        if let (Pick::Slide(k, side), Some(n)) = (hot, self.notes_shown(state.mods.ctrl))
+            && let Some(h) = n.get(k)
+        {
+            self.draw_slide_handles(f, h, Some(side));
+            let mark = self.slides.iter().find(|m| m.handle == k && m.side == side.index());
+            let words = match mark {
+                Some(m) if m.warn => Some(crate::model::note_grips::slide::OVERLAP_TIP),
+                Some(m) if !m.clamped.is_empty() => Some(crate::model::note_grips::slide::CLAMP_TIP),
+                _ => None,
+            };
+            if let (Some(words), Some(at)) = (words, state.at) {
+                self.draw_label(f, at, words, state.size);
+            }
         }
         self.draw_lit_notes(f, state);
         if self.tool != CanvasTool::Select {
@@ -1805,6 +1885,11 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             let notes = self.notes_shown(state.mods.ctrl);
             notes.is_some().hash(h);
             notes.into_iter().flatten().for_each(|n| (n.at.t.to_bits(), n.at.d.to_bits(), n.end.to_bits(), n.acc, n.off, n.nudge.map(f32::to_bits)).hash(h));
+            // The slides (see `app::slides`): where they reach, their warnings and clamps.
+            for m in &self.slides {
+                (m.handle, m.side, m.warn, m.pts.len(), m.clamped.len()).hash(h);
+                m.pts.iter().chain(m.clamped.iter().flatten()).for_each(|p| (p.t.to_bits(), p.d.to_bits()).hash(h));
+            }
             if let Some(k) = &self.knife {
                 (state.mods.ctrl, &k.points, &k.shapes).hash(h);
                 k.notes.iter().for_each(|p| (p.t.to_bits(), p.d.to_bits()).hash(h));
@@ -1913,7 +1998,7 @@ fn cursor_for(grip: Pick, pressed: bool, mods: Mods) -> mouse::Interaction {
             }
         }
         Pick::Anchor(_) | Pick::Handle(..) | Pick::Bend(..) | Pick::Note(_) => I::Move,
-        Pick::Freq(_) | Pick::Width(_) | Pick::NoteEnd(_) => I::ResizingHorizontally,
+        Pick::Freq(_) | Pick::Width(_) | Pick::NoteEnd(_) | Pick::Slide(..) => I::ResizingHorizontally,
         // A block chord's inner note: up or down.
         Pick::Voice(..) => I::ResizingVertically,
         Pick::Shape(_) if pressed => I::Grabbing,

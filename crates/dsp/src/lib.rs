@@ -302,6 +302,15 @@ pub trait Plugin: Send {
     /// Instruments: any other MIDI 1.0 channel message (control change, pitch bend, pressure,
     /// program change) at a sample offset within the next block.
     fn midi(&mut self, _offset: usize, _msg: [u8; 3]) {}
+    /// tangents fork: a canvas slide's pitch offset (semitones, at most [`SLIDE_SEMIS`] either
+    /// way) from sample `offset` of the next block on, on top of the pitch wheel and apart from
+    /// it (the wheel keeps its own range). `true` where the instrument takes it (the built-in
+    /// tg-synth, tg-mid, tg-piano and tg-noise); every other plugin answers `false` and the host
+    /// sends it as a pitch bend in the track's bend range instead. A note-on at the very offset
+    /// of a slide plays without the instrument's glide (the slide wins).
+    fn slide(&mut self, _offset: usize, _semitones: f32) -> bool {
+        false
+    }
     fn all_notes_off(&mut self) {}
     /// Sample-playing instruments (the Sampler): the recorded audio to play, `None` to clear it.
     /// `false` when the plugin does not play samples. Does not allocate; sounding voices stop.
@@ -446,6 +455,10 @@ pub fn is_generator(id: &str) -> bool {
 
 /// Silence floor used by the dB helpers.
 pub const MIN_DB: f32 = -144.0;
+
+/// tangents fork: how far (semitones, either way) a built-in instrument follows a canvas slide
+/// (see [`Plugin::slide`]); the pitch wheel keeps its own ±2.
+pub const SLIDE_SEMIS: f32 = 12.0;
 
 /// Converts decibels to linear gain. Anything at or below -144 dB (or NaN) is silence.
 pub fn db_to_gain(db: f32) -> f32 {

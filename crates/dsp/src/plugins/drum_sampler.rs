@@ -437,7 +437,7 @@ impl DrumSampler {
                 let step = self.fade_step(ALL_OFF_MS);
                 self.voices.iter_mut().for_each(|v| v.fade_out(step));
             }
-            EventKind::Off(_) | EventKind::Sustain(_) | EventKind::Bend(_) | EventKind::ResetControllers => {}
+            EventKind::Off(_) | EventKind::Sustain(_) | EventKind::Bend(_) | EventKind::Slide(_) | EventKind::ResetControllers => {}
         }
     }
 

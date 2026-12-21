@@ -240,6 +240,9 @@ impl<'a> OutBlock<'a> {
 pub(crate) struct Tap<'a> {
     pub(crate) inner: &'a mut dyn Plugin,
     pub(crate) out: Option<OutBlock<'a>>,
+    /// The track's bend range (semitones): a canvas slide goes out as a pitch bend in it
+    /// (tangents fork, see `slides`).
+    pub(crate) range: f32,
 }
 
 impl Plugin for Tap<'_> {
@@ -287,6 +290,16 @@ impl Plugin for Tap<'_> {
             o.push(offset, [msg[0] & 0xF0, msg[1] & 0x7F, msg[2] & 0x7F]);
         }
         self.inner.midi(offset, msg);
+    }
+    fn slide(&mut self, offset: usize, semitones: f32) -> bool {
+        let bend = super::slides::bend_message(semitones, self.range);
+        if let Some(o) = &self.out {
+            o.push(offset, bend);
+        }
+        if !self.inner.slide(offset, semitones) {
+            self.inner.midi(offset, bend);
+        }
+        true
     }
     fn all_notes_off(&mut self) {
         if let Some(o) = &self.out {

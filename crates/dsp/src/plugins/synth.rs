@@ -20,11 +20,16 @@ pub(crate) enum EventKind {
     Sustain(bool),
     /// Pitch bend as a frequency ratio.
     Bend(f32),
+    /// A canvas slide (tangents fork): semitones on top of the bend (see `Plugin::slide`).
+    Slide(f32),
     ResetControllers,
 }
 
 /// Pitch bend range, semitones each way.
 const BEND_RANGE: f32 = 2.0;
+/// How fast a slide's steps are smoothed into a glide (ms, one pole): its events come a few
+/// milliseconds apart.
+pub(crate) const SLIDE_MS: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Event {
@@ -292,6 +297,13 @@ pub struct SubtractiveSynth {
     cutoff: Smoother,
     sustain: bool,
     bend: f32,
+    /// A canvas slide (semitones): where it goes, where it is (smoothed), the smoothing's
+    /// coefficient, and whether a slide came at the sample being played (a note-on there takes
+    /// no glide).
+    slide_to: f32,
+    slide_now: f32,
+    slide_k: f32,
+    slid: bool,
     /// Mono (the voice switch): one voice, `mono_voice`, sounds the top of `stack`.
     mono: bool,
     mono_voice: usize,
@@ -327,6 +339,10 @@ impl SubtractiveSynth {
             cutoff: Smoother::new(2000.0),
             sustain: false,
             bend: 1.0,
+            slide_to: 0.0,
+            slide_now: 0.0,
+            slide_k: 0.0,
+            slid: false,
             mono: false,
             mono_voice: 0,
             stack: [0; STACK],
@@ -422,6 +438,11 @@ impl SubtractiveSynth {
             self.counter += 1;
             v.note = note;
             v.target = note_hz(f32::from(note.min(127)));
+            // A slide here wins over the glide.
+            if self.slid {
+                v.freq = v.target;
+                self.slide_now = self.slide_to;
+            }
             v.age = self.counter;
             self.last_freq = Some(v.target);
         } else {
@@ -492,7 +513,11 @@ impl SubtractiveSynth {
         self.counter += 1;
         let freq = note_hz(f32::from(note.min(127)));
         let sens = self.p.v(17) / 100.0;
-        let glide = self.glide_coef > 0.0;
+        // A slide here wins over the glide (and starts where it is meant to).
+        let glide = self.glide_coef > 0.0 && !self.slid;
+        if self.slid {
+            self.slide_now = self.slide_to;
+        }
         let start = if glide { self.last_freq.unwrap_or(freq) } else { freq };
         let counter = self.counter;
         if let Some(v) = self.voices.get_mut(idx) {
@@ -558,9 +583,18 @@ impl SubtractiveSynth {
             }
             EventKind::Sustain(on) => self.set_sustain(on),
             EventKind::Bend(ratio) => self.bend = ratio,
+            EventKind::Slide(semis) => {
+                self.slide_to = semis;
+                self.slid = true;
+                if !self.voices.iter().any(Voice::active) {
+                    self.slide_now = semis;
+                }
+            }
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 1.0;
+                self.slide_to = 0.0;
+                self.slide_now = 0.0;
             }
         }
     }
@@ -576,7 +610,15 @@ impl SubtractiveSynth {
         let env_oct = self.p.v(7) / 100.0 * 6.0;
         let cutoff = self.cutoff.next();
         let nyq = sr * 0.45;
-        let bend = self.bend;
+        let bend = if self.slide_now == 0.0 && self.slide_to == 0.0 {
+            self.bend
+        } else {
+            self.slide_now = self.slide_to + (self.slide_now - self.slide_to) * self.slide_k;
+            if (self.slide_now - self.slide_to).abs() < 1e-4 {
+                self.slide_now = self.slide_to;
+            }
+            self.bend * 2f32.powf(self.slide_now / 12.0)
+        };
         let mut out = 0.0;
         for v in &mut self.voices {
             if !v.active() {
@@ -609,6 +651,7 @@ impl Plugin for SubtractiveSynth {
         self.ch = sane_channels(channels);
         self.level.set_time(20.0, self.sr);
         self.cutoff.set_time(20.0, self.sr);
+        self.slide_k = crate::util::time_coef(SLIDE_MS, self.sr);
         self.update();
         self.reset();
     }
@@ -624,6 +667,9 @@ impl Plugin for SubtractiveSynth {
         self.cutoff.snap();
         self.sustain = false;
         self.bend = 1.0;
+        self.slide_to = 0.0;
+        self.slide_now = 0.0;
+        self.slid = false;
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
@@ -640,6 +686,7 @@ impl Plugin for SubtractiveSynth {
         self.events.clear();
         let mut next = 0;
         for n in 0..frames {
+            self.slid = false;
             while let Some(e) = evs.get(next).filter(|_| next < count) {
                 if e.offset > n && n + 1 < frames {
                     break;
@@ -659,10 +706,17 @@ impl Plugin for SubtractiveSynth {
         for e in evs.iter().take(count).skip(next) {
             self.apply(e.kind);
         }
+        self.slid = false;
     }
 
     fn tail_samples(&self) -> usize {
         ms_to_samples(self.p.v(11), self.sr) as usize
+    }
+
+    fn slide(&mut self, offset: usize, semitones: f32) -> bool {
+        let s = if semitones.is_finite() { semitones.clamp(-crate::SLIDE_SEMIS, crate::SLIDE_SEMIS) } else { 0.0 };
+        self.events.push(offset, EventKind::Slide(s));
+        true
     }
 
     fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {

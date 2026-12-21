@@ -91,12 +91,19 @@ pub struct NoteMark {
     /// that much off its line. None: on its line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accidental: Option<i8>,
+    /// Its slides (beats; see `model::note_grips::slide`): a stretch of the curve before its
+    /// start that it slides in along, and one from its start that it slides out along (its
+    /// pitch follows the curve there). None: no slide that side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_in: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_out: Option<f64>,
 }
 
 impl NoteMark {
     /// Nothing kept: the mark goes.
     pub fn is_empty(&self) -> bool {
-        !self.start && self.nudge_ms.is_none() && self.len.is_none() && self.accidental.is_none()
+        !self.start && self.nudge_ms.is_none() && self.len.is_none() && self.accidental.is_none() && self.slide_in.is_none() && self.slide_out.is_none()
     }
 }
 

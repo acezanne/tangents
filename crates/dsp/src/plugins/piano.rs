@@ -374,6 +374,13 @@ pub struct Piano {
     counter: u64,
     sustain: bool,
     bend: f32,
+    /// A canvas slide (tangents fork, semitones): where it goes, where it is (smoothed, the
+    /// sounding voices' playback rate following it), the smoothing's coefficient, and whether
+    /// a slide came at the sample being played (a note struck there starts on it).
+    slide_to: f32,
+    slide_now: f32,
+    slide_k: f32,
+    slid: bool,
     svf: Svf,
     cutoff: Smoother,
     dynamics: Dynamics,
@@ -400,6 +407,10 @@ impl Piano {
             counter: 0,
             sustain: false,
             bend: 1.0,
+            slide_to: 0.0,
+            slide_now: 0.0,
+            slide_k: 0.0,
+            slid: false,
             svf: Svf::default(),
             cutoff: Smoother::new(1.0),
             dynamics: Dynamics::new(48_000.0),
@@ -474,6 +485,10 @@ impl Piano {
     }
 
     fn start_note(&mut self, note: u8, vel: u8) {
+        // Struck with a slide: on it at once.
+        if self.slid {
+            self.slide_now = self.slide_to;
+        }
         if vel == 0 {
             self.stop_note(note);
             return;
@@ -559,9 +574,18 @@ impl Piano {
             }
             EventKind::Sustain(on) => self.set_sustain(on),
             EventKind::Bend(r) => self.bend = r,
+            EventKind::Slide(semis) => {
+                self.slide_to = semis;
+                self.slid = true;
+                if !self.voices.iter().any(|v| v.on) {
+                    self.slide_now = semis;
+                }
+            }
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 1.0;
+                self.slide_to = 0.0;
+                self.slide_now = 0.0;
             }
         }
     }
@@ -590,7 +614,15 @@ impl Piano {
 
     #[inline]
     fn render_sample(&mut self, banks: &[Option<Arc<PianoBank>>; 2]) -> f32 {
-        let bend = f64::from(self.bend);
+        let bend = if self.slide_now == 0.0 && self.slide_to == 0.0 {
+            f64::from(self.bend)
+        } else {
+            self.slide_now = self.slide_to + (self.slide_now - self.slide_to) * self.slide_k;
+            if (self.slide_now - self.slide_to).abs() < 1e-4 {
+                self.slide_now = self.slide_to;
+            }
+            f64::from(self.bend) * f64::from(2f32.powf(self.slide_now / 12.0))
+        };
         let fade_len = (TAIL_FADE_S * self.sr).max(1.0);
         let mut out = 0.0;
         for v in &mut self.voices {
@@ -657,6 +689,7 @@ impl Plugin for Piano {
         self.sr = sane_sr(sample_rate);
         self.ch = sane_channels(channels);
         self.cutoff.set_time(20.0, self.sr);
+        self.slide_k = crate::util::time_coef(crate::plugins::synth::SLIDE_MS, self.sr);
         self.dynamics.prepare(self.sr);
         self.update();
         self.reset();
@@ -667,6 +700,9 @@ impl Plugin for Piano {
         self.events.clear();
         self.sustain = false;
         self.bend = 1.0;
+        self.slide_to = 0.0;
+        self.slide_now = 0.0;
+        self.slid = false;
         self.svf = Svf::default();
         self.cutoff.snap();
         self.dynamics.reset();
@@ -691,6 +727,7 @@ impl Plugin for Piano {
         let sr = self.sr;
         let mut next = 0;
         for n in 0..frames {
+            self.slid = false;
             while let Some(e) = evs.get(next).filter(|_| next < count) {
                 if e.offset > n && n + 1 < frames {
                     break;
@@ -711,10 +748,17 @@ impl Plugin for Piano {
         for e in evs.iter().take(count).skip(next) {
             self.apply(e.kind);
         }
+        self.slid = false;
     }
 
     fn tail_samples(&self) -> usize {
         (1.5 * self.sr) as usize
+    }
+
+    fn slide(&mut self, offset: usize, semitones: f32) -> bool {
+        let s = if semitones.is_finite() { semitones.clamp(-crate::SLIDE_SEMIS, crate::SLIDE_SEMIS) } else { 0.0 };
+        self.events.push(offset, EventKind::Slide(s));
+        true
     }
 
     fn gain_reduction_db(&self) -> f32 {
