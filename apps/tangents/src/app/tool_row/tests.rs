@@ -106,8 +106,8 @@ fn select(look: &mut crate::look::Look) -> Seen {
     seen
 }
 
-/// In the window, small and large: the panel just left of the canvas, its top the events
-/// lane's, clear of the zoom corner; the row on the chord row's line, its four tools picked
+/// In the window, small and large: the panel's right edge on the line in the canvas' margin, its top the events
+/// lane's, clear of the zoom corner; the row on the chord row's line, ending on the same line, its four tools picked
 /// where they are drawn; with a drawing tool, the full rail back; keys reach the others.
 #[test]
 fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
@@ -125,8 +125,8 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         let lane_top = slot.y + super::super::events::PAD;
         assert!((panel.y - lane_top).abs() < 0.5, "{size}: the panel's top {} on the events lane's {lane_top}", panel.y);
         let (ox, _) = look.app.canvas_origin();
-        let gap = ox - (panel.x + panel.width);
-        assert!((0.0..=6.0).contains(&gap), "{size}: {gap} between the panel and the canvas at {ox}");
+        let edge = ox + crate::model::viewport::GUTTER - LINE_IN;
+        assert!((panel.x + panel.width - edge).abs() < 0.5, "{size}: the panel to {}, the line at {edge}", panel.x + panel.width);
         // Down to the zoom corner, clear of it (what shows of it: taller, it scrolls).
         let wh = look.app.view.window_h;
         let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::super::zoom::V_SLIDER_H);
@@ -138,7 +138,7 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         let line = TOP + look.app.key_panel_h();
         assert!(row.y >= line && row.y + row.height <= line + super::super::chords::ROW_H, "{size}: {row:?} on the line from {line}");
         assert!(row.y + row.height <= panel.y, "{size}: the row above the panel");
-        assert!((row.width - ROW_W).abs() < 0.01 && row.x == theme::OUTER, "{size}: {row:?}");
+        assert!((row.width - ROW_W).abs() < 0.01 && (row.x + row.width - edge).abs() < 0.01, "{size}: {row:?} to the line at {edge}");
         // Each of its tools picked where it is drawn (a drawing tool hides the panel: select
         // again before the next).
         for (i, t) in ROW_TOOLS.iter().enumerate() {
@@ -164,5 +164,59 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
             look.step(&format!("key={key}")).unwrap();
             assert_eq!(look.app.view.canvas_tool, t, "{size}: key {key}");
         }
+    }
+}
+
+/// In the window, small and large: the canvas stands in one place with and without the panel
+/// (the layout keeps its room either way), and a press on the panel where it lies over the
+/// canvas' margin controls is the panel's: nothing under it reacts.
+#[test]
+fn in_the_window_the_canvas_stays_put_and_the_panel_takes_the_presses_over_the_margin() {
+    use crate::app::Message as M;
+    let under = |m: &M| !matches!(m, M::Tip(_) | M::Bound(_) | M::Phys(_) | M::Mirror(_) | M::Duplicate);
+    for size in ["960x640", "1440x900"] {
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+        look.app.edit_shapes("setup", vec![curve()]);
+        let seen = select(&mut look);
+        let panel = seen.panel.unwrap_or_else(|| panic!("{size}: the panel"));
+        let shown = Rectangle { height: panel.height.min(look.app.panel_room()), ..panel };
+        let with = look.app.canvas_origin();
+        // The panel hidden (nothing selected): the canvas where it was.
+        look.app.view.shape_sel.clear();
+        let _ = look.app.update(Message::SetCanvasTool(CanvasTool::Select));
+        look.settle(&[]);
+        assert!(!look.app.shape_panel_shown());
+        assert_eq!(look.app.canvas_origin(), with, "{size}: the canvas does not move for the panel");
+        let reserve = look.app.view.reserve();
+        assert_eq!(reserve, crate::state::PANEL_ROOM, "{size}: the room kept whole");
+        // The margin's controls under where the panel stands: what a press there does without it.
+        let (ox, _) = with;
+        let mut hits = Vec::new();
+        for x in [ox + 14.0, ox + 22.0, ox + 30.0, ox + 38.0] {
+            let mut y = shown.y + 4.0;
+            while y < shown.y + shown.height - 4.0 {
+                let at = iced::Point::new(x, y);
+                let ms: Vec<String> = look.press_messages(at).iter().filter(|m| under(m)).map(|m| format!("{m:?}")).collect();
+                look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+                if !ms.is_empty() {
+                    hits.push((at, ms));
+                }
+                y += 5.0;
+            }
+        }
+        assert!(!hits.is_empty(), "{size}: margin controls under the panel's place");
+        // The panel back: the same presses reach none of them.
+        let _ = select(&mut look);
+        for (at, was) in &hits {
+            let now: Vec<String> = look.press_messages(*at).iter().filter(|m| under(m)).map(|m| format!("{m:?}")).collect();
+            look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+            assert!(now.is_empty(), "{size}: a press at {at:?} on the panel reached {now:?} (without it: {was:?})");
+        }
+        eprintln!("{size}: {} presses on margin controls, none through the panel", hits.len());
     }
 }

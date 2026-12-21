@@ -418,8 +418,8 @@ impl Tangents {
     }
 
     /// The canvas selection's panel (see `shape_panel`) and where it is pinned (canvas
-    /// coordinates; see [`pinned_spot`]): just left of the canvas, level with the events lane
-    /// (see `tool_row`), never over the canvas.
+    /// coordinates; see [`pinned_spot`]): ending on the line in the canvas' left margin, level
+    /// with the events lane (see `tool_row`), never over the grid.
     fn margin_panel(&self) -> Option<(Point, Element<'_, Message>)> {
         if !self.panel_in_margin() {
             return None;
@@ -626,14 +626,15 @@ fn spot(at: Rectangle, size: Size, w: f32, h: f32) -> Point {
     }
 }
 
-/// Between the canvas selection's panel and the canvas at its right.
+/// Between the canvas selection's panel and the canvas at its right, while the history's
+/// timeline is open (see [`pinned_spot`]).
 pub(super) const PANEL_GAP: f32 = 4.0;
 
 /// Where the panel about the canvas' selection is pinned, in the canvas' own coordinates (its
-/// top left at `origin` in the window): at `at` in the window (just left of the canvas, level
-/// with the events lane, see `tool_row`). The layout keeps the room for it (`View::reserve`),
-/// so it never goes over the canvas. While the history's timeline is open (`rewind`), left of
-/// the canvas, level with its top.
+/// top left at `origin` in the window): at `at` in the window (ending on the line in the
+/// canvas' left margin, level with the events lane, see `tool_row`). The layout keeps the room
+/// for it (`View::reserve`), so it never goes over the grid. While the history's timeline is
+/// open (`rewind`), left of the canvas, level with its top.
 pub(super) fn pinned_spot(rewind: bool, origin: Point, at: Point) -> Point {
     if rewind {
         return Point::new(-PANEL_GAP - crate::app::shape_panel::PANEL_W, 0.0);
@@ -785,13 +786,16 @@ mod tests {
                     spots.push(p);
                 }
                 assert!(spots.iter().all(|p| *p == spots[0]), "{what}: one place for every selection: {spots:?}");
-                // Where the room is whole, the panel a little short of the canvas, and the
-                // rail's option strip (a drawing tool's, the panel then hidden) clear of it too.
+                // Where the room is whole, the panel ends on the line in the canvas' margin
+                // (inside the window), and the rail's option strip (a drawing tool's, the panel
+                // then hidden) is clear of the canvas.
                 if room >= crate::state::PANEL_ROOM {
                     let (ox, _) = a.canvas_origin();
-                    assert!(ox + spots[0].x + PW + PANEL_GAP <= ox + 0.5, "{what}, {bars} bars: the panel to {}", ox + spots[0].x + PW);
+                    let line = ox + crate::model::viewport::GUTTER - crate::app::tool_row::LINE_IN;
+                    assert!((ox + spots[0].x + PW - line).abs() < 0.5, "{what}, {bars} bars: the panel to {}, the line {line}", ox + spots[0].x + PW);
+                    assert!(ox + spots[0].x >= theme::OUTER - 0.5, "{what}, {bars} bars: the panel from {}", ox + spots[0].x);
                     let strip = a.submenu_at().0 + theme::RAIL_W;
-                    assert!(strip + 8.0 <= ox, "{what}, {bars} bars: the strip to {strip}, the canvas from {ox}");
+                    assert!(strip <= ox + 0.5, "{what}, {bars} bars: the strip to {strip}, the canvas from {ox}");
                 }
                 // A drag on the canvas does not take it away.
                 a.canvas.drag = Some(crate::app::canvas::CanvasDrag::Ruler);

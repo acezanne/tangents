@@ -16,19 +16,26 @@ use crate::ui::theme::{self, fade};
 use iced::Point;
 use iced::widget::canvas::{Frame, Path, Stroke};
 
+/// A note handle's white ring: its radius (a slider's ring, `ring::R`, about 18 % larger) and
+/// its line's width. Before: 5.5 and 1.
+pub const RING_R: f32 = 6.5;
+pub const RING_W: f32 = 1.5;
+/// How much larger than before the handle is: the mark, the colour ring and the timing offset
+/// grow with it.
+const K: f32 = RING_R / ring::R;
 /// The dot's radius.
-pub const DOT: f32 = 1.5;
+pub const DOT: f32 = 1.5 * K;
 /// The triangle's reach from its centre (its tip, and its base's corners).
-pub const TRI: f32 = 3.0;
+pub const TRI: f32 = 3.0 * K;
 /// The colour ring's radius and its line's width.
-pub const COLOUR_R: f32 = ring::R + 2.5;
-pub const COLOUR_W: f32 = 1.5;
+pub const COLOUR_R: f32 = RING_R + 2.5 * K;
+pub const COLOUR_W: f32 = 1.5 * K;
 /// Points a millisecond of offset moves the mark, and the least and most it moves.
-pub const PX_PER_MS: f32 = 0.4;
-pub const LEAST: f32 = 1.2;
-pub const MOST: f32 = 12.0;
+pub const PX_PER_MS: f32 = 0.4 * K;
+pub const LEAST: f32 = 1.2 * K;
+pub const MOST: f32 = 12.0 * K;
 /// The ground kept clear round a mark where it crosses a ring.
-const CLEAR: f32 = 1.5;
+const CLEAR: f32 = 1.5 * K;
 
 /// What is drawn in the ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +90,7 @@ impl Mark {
     /// The rings dimmed behind the mark: (the white ring, the colour ring). A ring is dimmed
     /// exactly while the glyph touches it; the colour ring only while it shows.
     pub fn dims(self) -> (bool, bool) {
-        (self.touches(ring::R, 1.0), self.colour && self.touches(COLOUR_R, COLOUR_W))
+        (self.touches(RING_R, RING_W), self.colour && self.touches(COLOUR_R, COLOUR_W))
     }
 
     /// The glyph's centre for a ring centred on `p`.
@@ -152,7 +159,17 @@ mod tests {
         assert!(tip.y > c.y && a.y < c.y && b.y < c.y);
         // It fits in the white ring at rest.
         for p in triangle(Point::ORIGIN, true) {
-            assert!(p.x.hypot(p.y) < ring::R - 0.5, "{p:?}");
+            assert!(p.x.hypot(p.y) < RING_R - RING_W / 2.0 - 0.5, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn the_handle_is_about_a_sixth_larger_with_a_thicker_ring_and_all_in_proportion() {
+        let k = RING_R / ring::R;
+        assert!((1.15..=1.2).contains(&k), "{k}");
+        assert!((RING_W - 1.5).abs() < 1e-6, "half a point thicker than a slider's ring");
+        for (now, was) in [(DOT, 1.5), (TRI, 3.0), (COLOUR_R - RING_R, 2.5), (COLOUR_W, 1.5), (PX_PER_MS, 0.4), (LEAST, 1.2), (MOST, 12.0)] {
+            assert!((now / was - k).abs() < 1e-5, "{now} / {was}");
         }
     }
 
@@ -162,14 +179,15 @@ mod tests {
         assert_eq!(offset(Some(0.0)), 0.0);
         assert!(offset(Some(10.0)) > 0.0 && offset(Some(-10.0)) < 0.0);
         assert_eq!(offset(Some(-10.0)), -offset(Some(10.0)));
-        assert!((offset(Some(10.0)) - 4.0).abs() < 1e-6 && (offset(Some(20.0)) - 8.0).abs() < 1e-6, "in proportion");
+        assert!((offset(Some(10.0)) - 4.0 * K).abs() < 1e-5 && (offset(Some(20.0)) - 8.0 * K).abs() < 1e-5, "in proportion");
         // The smallest offset shows; the largest stops clear of both rings.
         assert_eq!(offset(Some(0.1)), LEAST);
         assert_eq!(offset(Some(100.0)), MOST);
         assert_eq!(offset(Some(-100.0)), -MOST);
         const { assert!(MOST - TRI > COLOUR_R + COLOUR_W / 2.0) };
         assert_eq!(mark(1, true, Some(100.0)).dims(), (false, false));
-        assert_eq!(mark(-1, true, Some(-25.0)).centre(Point::new(50.0, 7.0)), Point::new(40.0, 7.0));
+        let c = mark(-1, true, Some(-25.0)).centre(Point::new(50.0, 7.0));
+        assert!((c.x - (50.0 - 10.0 * K)).abs() < 1e-4 && c.y == 7.0, "{c:?}");
     }
 
     #[test]
@@ -177,15 +195,15 @@ mod tests {
         // At rest nothing is touched.
         assert_eq!(mark(0, false, None).dims(), (false, false));
         assert_eq!(mark(1, true, None).dims(), (false, false));
-        // A dot: inside the ring (5 ms: 2 points), on it (12 ms: 4.8), outside it (25 ms: 10).
+        // A dot: inside the ring (5 ms), on it (12 ms), outside it (25 ms).
         assert_eq!(mark(0, false, Some(5.0)).dims(), (false, false));
         assert_eq!(mark(0, false, Some(12.0)).dims(), (true, false));
         assert_eq!(mark(0, false, Some(-12.0)).dims(), (true, false), "either side");
         assert_eq!(mark(0, false, Some(25.0)).dims(), (false, false));
-        // The colour ring only where it shows: a triangle 16 ms late (6.4 points) is on both.
+        // The colour ring only where it shows: a triangle 16 ms late is on both.
         assert_eq!(mark(2, true, Some(16.0)).dims(), (true, true));
         assert_eq!(mark(2, false, Some(16.0)).dims(), (true, false));
-        // Further out (24 ms: 9.6) it has left the white ring and is on the colour ring alone.
+        // Further out (24 ms) it has left the white ring and is on the colour ring alone.
         assert_eq!(mark(-1, true, Some(24.0)).dims(), (false, true));
         // The rule, swept: dimmed just where the glyph's extent meets the ring's line.
         for g in [0i8, 1] {
@@ -194,7 +212,7 @@ mod tests {
                 let m = mark(g, true, Some(ms));
                 let (lo, hi) = (m.dx - m.reach(), m.dx + m.reach());
                 let meets = |r: f32, w: f32| hi > r - w / 2.0 && lo < r + w / 2.0;
-                assert_eq!(m.dims(), (meets(ring::R, 1.0), meets(COLOUR_R, COLOUR_W)), "{ms} ms");
+                assert_eq!(m.dims(), (meets(RING_R, RING_W), meets(COLOUR_R, COLOUR_W)), "{ms} ms");
             }
         }
     }

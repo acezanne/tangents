@@ -230,6 +230,11 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         app.look_msg(super::look_feel::LookMsg::CurveColour(c));
         return Some(true);
     }
+    if let Some(c) = name.strip_prefix("selection-colour:") {
+        let c = crate::model::theme::CurveColour::ALL.into_iter().find(|x| x.name(true) == c || x.name(false) == c)?;
+        app.look_msg(super::look_feel::LookMsg::SelectionColour(c));
+        return Some(true);
+    }
     None
 }
 

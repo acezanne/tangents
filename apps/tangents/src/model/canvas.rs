@@ -23,9 +23,10 @@ pub const PAD: f32 = 10.0;
 pub const HIT_TOL: f32 = 6.0;
 /// How near to an anchor, a handle or a box handle.
 pub const GRIP_TOL: f32 = 7.0;
-/// How near to a note handle (its ring, a little larger than an anchor's mark), and to the
-/// grip at the end of its length line.
-pub const NOTE_TOL: f32 = 8.0;
+/// How near to a note handle (its ring, a little larger than an anchor's mark; it grew a point
+/// with the ring, see `ui::note_mark::RING_R`; before: 8), and to the grip at the end of its
+/// length line (a little dot now, taken as far off as the bar was).
+pub const NOTE_TOL: f32 = 9.0;
 pub const NOTE_END_TOL: f32 = 6.0;
 /// The grip at the end of a note handle's length line is never nearer its ring than this (a
 /// short note at a far zoom still has an end to take hold of).

@@ -164,7 +164,7 @@ impl Tangents {
         let t = self.view.canvas_tool;
         let before = CANVAS_TOOLS.iter().position(|c| c.0 == t).unwrap_or(0) as f32;
         let y = rail_top + 6.0 + switch + before * STEP;
-        (theme::OUTER + theme::RAIL_W + 6.0, y - 6.0)
+        (theme::OUTER + theme::RAIL_W + super::tool_row::STRIP_IN, y - 6.0)
     }
 }
 

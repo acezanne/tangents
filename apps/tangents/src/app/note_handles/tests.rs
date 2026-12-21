@@ -376,3 +376,22 @@ fn a_note_handles_dot_is_lit_only_while_its_note_sounds() {
     let on: Vec<(i64, i64)> = a.shown_note_grips(false).unwrap().iter().map(|h| h.on).collect();
     assert_eq!(on, vec![(0, 2 * Q), (2 * Q, 3 * Q), (3 * Q, 6 * Q), (6 * Q, 8 * Q)]);
 }
+
+/// The handles grew (a larger ring, a thicker line) and the length's grip is a little dot: each
+/// is taken at least as far off as before, and a press a few points off the dot, as far as the
+/// old bar reached, still drags the note's length.
+#[test]
+fn the_larger_handles_take_presses_as_far_off_and_the_length_dot_still_drags() {
+    use crate::model::canvas::{NOTE_END_TOL, NOTE_TOL};
+    use crate::ui::note_mark::{RING_R, RING_W};
+    const { assert!(NOTE_TOL >= 8.0 && NOTE_TOL >= RING_R + RING_W / 2.0 + 1.5, "the ring and a little more") };
+    const { assert!(NOTE_END_TOL >= 6.0 && NOTE_END_TOL >= crate::ui::canvas::NOTE_END_DOT + 3.5, "the dot, as far off as the bar") };
+    let mut a = app();
+    canvas_app(&mut a, vec![stairs()]);
+    let px = a.canvas_view().vp.px_per_beat;
+    // 3.5 points under the dot (the old bar's end): the second note a beat longer.
+    let e = end_of(&a, 1);
+    let e = Point::new(e.x, e.y + 3.5);
+    drag(&mut a, &[e, Point::new(e.x + 6.0, e.y), Point::new(e.x + 1.04 * px, e.y)], Mods::default());
+    assert_eq!(lengths(&a)[1], (2 * Q, 2 * Q), "{:?}", lengths(&a));
+}

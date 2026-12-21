@@ -244,6 +244,8 @@ pub struct Canvas<'a> {
     /// Modulation curves (see `Shape::mod_curve`): their colour, and whether the layer is
     /// locked and hidden (see `app::canvas_list`).
     pub curve_color: Color,
+    /// The selection's colour: its box and the marquee (see `ThemePrefs::selection_colour`).
+    pub sel_color: Color,
     pub curves_locked: bool,
     pub curves_hidden: bool,
     /// A chord being dragged in from the chord panel: the block it would make (drawn as ghost
@@ -330,6 +332,8 @@ pub struct Pointer {
 
 /// The dot in a note handle's ring, at rest (points).
 const NOTE_DOT: f32 = crate::ui::note_mark::DOT;
+/// The dot at the end of a note handle's length line (its grip; before, a short upright bar).
+pub const NOTE_END_DOT: f32 = 2.0;
 /// How long (ticks) a note handle's dot takes to settle after its note began.
 const LIT_FALL: f64 = 480.0;
 
@@ -770,12 +774,15 @@ impl Canvas<'_> {
         let line = Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
         // Over a ground of its own, so it reads on the stroke and the notes under it.
         let under = Stroke::default().with_width(3.0).with_color(fade(theme::background(), 0.6));
-        let from = Point::new(p.x + crate::ui::ring::R, p.y);
+        let from = Point::new(p.x + crate::ui::note_mark::RING_R, p.y);
         f.stroke(&Path::line(from, end), under);
         f.stroke(&Path::line(from, end), line);
-        let (t0, t1) = (Point::new(end.x, end.y - 3.5), Point::new(end.x, end.y + 3.5));
-        f.stroke(&Path::line(t0, t1), Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(if hot == 2 { 3.0 } else { 2.0 }).with_color(fade(theme::text(), if hot == 2 { 1.0 } else { 0.78 })) });
-        crate::ui::ring::draw(f, p, crate::ui::ring::R, crate::ui::ring::Ring { hot: hot == 1, held: held && hot == 1, dim: false });
+        // The length's grip: a little dot on its ground.
+        let r = if hot == 2 { NOTE_END_DOT + 0.6 } else { NOTE_END_DOT };
+        f.fill(&Path::circle(end, r + 1.0), fade(theme::background(), 0.6));
+        f.fill(&Path::circle(end, r), fade(theme::text(), if hot == 2 { 1.0 } else { 0.78 }));
+        let ring = crate::ui::ring::Ring { hot: hot == 1, held: held && hot == 1, dim: false };
+        crate::ui::ring::draw_w(f, p, crate::ui::note_mark::RING_R, crate::ui::note_mark::RING_W, ring);
         // In it the dot, or its accidental's triangle, off the centre by its own timing; round
         // it the colour ring of a note off the scale (see `ui::note_mark`).
         crate::ui::note_mark::draw(f, p, crate::ui::note_mark::mark(h.acc, h.off, h.nudge), hot == 1);
@@ -1092,7 +1099,7 @@ impl Canvas<'_> {
 
     /// The selection's box (see [`box_marks`]).
     fn draw_box(&self, f: &mut Frame, r: &Rect, hot: Option<BoxHandle>) {
-        box_marks(f, r, hot, f64::from(KNOB_TOP));
+        box_marks(f, r, hot, f64::from(KNOB_TOP), self.sel_color);
     }
 
     /// The knife's stroke: a thin dashed line from where it was put down to the pointer, a
@@ -1141,8 +1148,8 @@ impl Canvas<'_> {
         let Some((a, b)) = self.marquee else { return };
         let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
         let r = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((a.x - b.x).abs().round(), (a.y - b.y).abs().round()));
-        f.fill(&r, ink(8));
-        f.stroke(&r, Stroke::default().with_width(1.0).with_color(ink(70)));
+        f.fill(&r, fade(self.sel_color, 8.0 / 255.0));
+        f.stroke(&r, box_line(self.sel_color));
     }
 
     /// The notes sounding now, as soft blocks on their lines (under the shapes), and the notes
@@ -1931,18 +1938,27 @@ pub fn made_marks(f: &mut Frame, s: &Shape, at: impl Fn(Pt) -> Point, freq_hot: 
     }
 }
 
-/// The selection's box: a thin frame standing off the shapes, square handles on its corners
+/// The dotted line of the selection's box (and its knob's stem, and the marquee's edge), in the
+/// selection's colour `c` (see `ThemePrefs::selection_colour`).
+pub fn box_line(c: Color) -> Stroke<'static> {
+    Stroke { line_dash: canvas::LineDash { segments: &BOX_DOTS, offset: 0 }, ..Stroke::default().with_width(1.0).with_color(fade(c, 0.5)) }
+}
+
+/// The dots of [`box_line`]: a point on, two off.
+pub const BOX_DOTS: [f32; 2] = [1.0, 2.0];
+
+/// The selection's box: a dotted frame (in the selection's colour `c`) standing off the shapes, square handles on its corners
 /// and edges, a round knob above for rotating (below when above is higher than `top`).
-pub fn box_marks(f: &mut Frame, r: &Rect, hot: Option<BoxHandle>, top: f64) {
+pub fn box_marks(f: &mut Frame, r: &Rect, hot: Option<BoxHandle>, top: f64, c: Color) {
     let g = r.grown(BOX_PAD);
     let (x0, y0, x1, y1) = (g.x0 as f32, g.y0 as f32, g.x1 as f32, g.y1 as f32);
-    let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
+    let thin = |a: f32| Stroke::default().with_width(1.0).with_color(fade(c, a));
     let frame = Path::rectangle(Point::new(x0.round() + 0.5, y0.round() + 0.5), Size::new((x1 - x0).round(), (y1 - y0).round()));
-    f.stroke(&frame, thin(0.22));
+    f.stroke(&frame, box_line(c));
     let cx = ((x0 + x1) / 2.0).round() + 0.5;
     let ky = knob_y(r, top) as f32;
     let (from, to) = if ky < y0 { (y0, ky + 3.5) } else { (y1, ky - 3.5) };
-    f.stroke(&Path::line(Point::new(cx, from), Point::new(cx, to)), thin(0.22));
+    f.stroke(&Path::line(Point::new(cx, from), Point::new(cx, to)), box_line(c));
     for (h, (x, y)) in box_handles(r, top) {
         let p = Point::new(x as f32, y as f32);
         let on = hot == Some(h);

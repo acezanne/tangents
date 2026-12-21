@@ -78,6 +78,8 @@ pub enum LookMsg {
     AutoAutomate(bool),
     /// The canvas's modulation curves' colour.
     CurveColour(crate::model::theme::CurveColour),
+    /// The canvas selection's colour (its box and the marquee; UI only).
+    SelectionColour(crate::model::theme::CurveColour),
     /// The welcome screen's glow pad (see `ui::glow`).
     Glow(crate::ui::glow_pad::PadInput),
     /// The ripples of a to-do marked done on or off (see `todo_pick`).
@@ -114,6 +116,31 @@ pub struct LookState {
     pub tab: SettingsTab,
     pub notes: Vec<&'static str>,
     pub type_open: bool,
+}
+
+/// A swatch for each of the canvas colours (see `CurveColour`), the one in use (`now`) ringed,
+/// its name in a tip; a press sends `msg` with it. The curves' colour and the selection's.
+fn colour_swatches<'a>(now: crate::model::theme::CurveColour, msg: fn(crate::model::theme::CurveColour) -> LookMsg) -> Element<'a, Message> {
+    use crate::model::theme::CurveColour;
+    let dark = theme::is_dark();
+    let mut swatches = row![].spacing(4).align_y(Alignment::Center);
+    for c in CurveColour::ALL {
+        let ink = theme::curve_ink(c);
+        let on = c == now;
+        let dot = container(space().width(12).height(12)).style(move |_: &iced::Theme| container::Style {
+            background: Some(iced::Background::Color(ink)),
+            border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+            ..container::Style::default()
+        });
+        let ring = container(dot).padding(3).style(move |_: &iced::Theme| container::Style {
+            border: iced::Border { color: if on { theme::text() } else { iced::Color::TRANSPARENT }, width: 1.0, radius: 9.0.into() },
+            ..container::Style::default()
+        });
+        let b = button(ring).padding(0).style(theme::icon_button(false)).on_press(Message::Look(msg(c)));
+        let tip = container(text(c.name(dark)).type_size(sp::SMALL)).padding([4, 8]).style(theme::popover);
+        swatches = swatches.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
+    }
+    swatches.into()
 }
 
 /// The kept string for `role`.
@@ -225,6 +252,10 @@ impl Tangents {
                 self.look.prefs.curve_colour = c;
                 self.save_look();
             }
+            LookMsg::SelectionColour(c) => {
+                self.look.prefs.selection_colour = c;
+                self.save_look();
+            }
             // Live through the drag, kept when let go; a double click: home (no glow).
             LookMsg::Glow(PadInput::Move(at)) => self.look.prefs.glow = at,
             LookMsg::Glow(PadInput::Release) => self.save_look(),
@@ -253,6 +284,11 @@ impl Tangents {
                 self.save_look();
             }
         }
+    }
+
+    /// The canvas selection's colour as drawn (its box, its grips, the marquee).
+    pub(crate) fn selection_ink(&self) -> Color {
+        theme::curve_ink(self.look.prefs.selection_colour)
     }
 
     /// Track or note colours, the other one (the tool palette's switch, the key n).
@@ -396,6 +432,8 @@ impl Tangents {
                 sp::note("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start."),
                 sp::setting("shapes from notes", from_notes),
                 sp::note("midi and audio extract and the canvas margin: a smooth curve with\nthe fewest points that plays the same notes, or steps."),
+                sp::setting_valued("selection colour", colour_swatches(self.look.prefs.selection_colour, LookMsg::SelectionColour), self.look.prefs.selection_colour.name(theme::is_dark())),
+                sp::note("the canvas selection's dotted box, its grips and the marquee."),
                 sp::setting("notes", notes),
                 self.tldr(
                     "notes",
@@ -411,7 +449,6 @@ impl Tangents {
     /// Automation: auto-automate on or off, and the canvas's modulation curves' colour (a swatch
     /// each, the one in use ringed, its name).
     fn automation_group(&self) -> Element<'_, Message> {
-        use crate::model::theme::CurveColour;
         let on = self.auto_on();
         let auto = controls::group_sm(
             [(true, "on"), (false, "off")]
@@ -422,23 +459,7 @@ impl Tangents {
         );
         let now = self.look.prefs.curve_colour;
         let dark = theme::is_dark();
-        let mut swatches = row![].spacing(4).align_y(Alignment::Center);
-        for c in CurveColour::ALL {
-            let ink = theme::curve_ink(c);
-            let on = c == now;
-            let dot = container(space().width(12).height(12)).style(move |_: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(ink)),
-                border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
-                ..container::Style::default()
-            });
-            let ring = container(dot).padding(3).style(move |_: &iced::Theme| container::Style {
-                border: iced::Border { color: if on { theme::text() } else { iced::Color::TRANSPARENT }, width: 1.0, radius: 9.0.into() },
-                ..container::Style::default()
-            });
-            let b = button(ring).padding(0).style(theme::icon_button(false)).on_press(Message::Look(LookMsg::CurveColour(c)));
-            let tip = container(text(c.name(dark)).type_size(sp::SMALL)).padding([4, 8]).style(theme::popover);
-            swatches = swatches.push(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Top).gap(4));
-        }
+        let swatches = colour_swatches(now, LookMsg::CurveColour);
         let mut rows = vec![
             sp::setting("auto-automate", auto),
             self.tldr(

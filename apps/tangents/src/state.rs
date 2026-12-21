@@ -493,12 +493,21 @@ impl Default for View {
     }
 }
 
-/// The room left of the canvas for its selection's panel, past the tool rail's own room (the
-/// panel stands over the rail's room, just left of the canvas, see `app::tool_row`): the panel
-/// (narrow: `app::shape_panel::PANEL_W`) and the small gap after it (`app::tips::PANEL_GAP`),
-/// less the rail and the gap the layout already keeps. It is room enough for the rail's option
-/// strip beside the rail, too (a test holds it to both).
-pub const PANEL_ROOM: f32 = crate::app::shape_panel::PANEL_W + 4.0 - crate::ui::theme::RAIL_W - crate::ui::theme::GAP;
+/// The room left of the canvas kept past the tool rail's own room, whenever the canvas is the
+/// editor (see [`View::reserve`]). The canvas selection's panel and the compact tool row end on
+/// a line just inside the canvas' left margin (`app::tool_row::LINE_IN` left of its grid),
+/// over the margin's controls while they show, so they need only what of the panel is left of
+/// that margin (`app::shape_panel::PANEL_W`), less the rail and the gap the layout already
+/// keeps. The rail's option strip beside the rail (a drawing tool's, the panel then hidden)
+/// needs its own width past the rail, clear of the canvas; that is the larger (a test holds
+/// the room to both). Before: 62.
+pub const PANEL_ROOM: f32 = {
+    use crate::app::tool_row::{LINE_IN, STRIP_IN};
+    use crate::ui::theme::{GAP, RAIL_W};
+    let panel = crate::app::shape_panel::PANEL_W + LINE_IN - crate::model::viewport::GUTTER - RAIL_W;
+    let strip = STRIP_IN + RAIL_W;
+    (if panel > strip { panel } else { strip }) - GAP
+};
 /// The least the editors keep of their room when the panel's room is taken from it.
 pub const LEAST_EDITORS: f32 = 300.0;
 

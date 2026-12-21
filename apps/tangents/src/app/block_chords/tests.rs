@@ -353,3 +353,25 @@ fn the_curve_colour_is_a_pref_readable_on_both_themes() {
     let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::CurveColour(CurveColour::Mint)));
     assert_eq!(a.look.prefs.curve_colour, CurveColour::Mint);
 }
+
+/// The canvas selection's colour: the text's ink unless set; set, its box and marquee are
+/// drawn in it, dotted, on either theme.
+#[test]
+fn the_selection_colour_is_a_pref_its_box_drawn_dotted_in_it() {
+    use crate::model::theme::CurveColour;
+    use crate::ui::theme::{Palette, curve_ink, install};
+    let mut a = canvas_app();
+    for p in [Palette::DARK, Palette::LIGHT] {
+        install(p);
+        let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::SelectionColour(CurveColour::White)));
+        assert_eq!(a.selection_ink(), crate::ui::theme::text(), "by default the ink, as before");
+        let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::SelectionColour(CurveColour::Amber)));
+        assert_eq!(a.look.prefs.selection_colour, CurveColour::Amber);
+        assert_eq!(a.selection_ink(), curve_ink(CurveColour::Amber));
+        let line = crate::ui::canvas::box_line(a.selection_ink());
+        assert_eq!(line.line_dash.segments, crate::ui::canvas::BOX_DOTS.as_slice(), "dotted");
+        let iced::widget::canvas::Style::Solid(c) = line.style else { panic!("a plain colour") };
+        assert_eq!((c.r, c.g, c.b), (curve_ink(CurveColour::Amber).r, curve_ink(CurveColour::Amber).g, curve_ink(CurveColour::Amber).b));
+    }
+    install(Palette::DARK);
+}

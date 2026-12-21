@@ -48,10 +48,15 @@ impl Ring {
 
 /// Draws the ring of radius `r` centred on `p`.
 pub fn draw(f: &mut Frame, p: Point, r: f32, ring: Ring) {
+    draw_w(f, p, r, 1.0, ring);
+}
+
+/// The same with its edge `w` wide (a canvas note handle's, see `note_mark::RING_W`).
+pub fn draw_w(f: &mut Frame, p: Point, r: f32, w: f32, ring: Ring) {
     f.fill(&Path::circle(p, r + HALO), theme::fade(theme::background(), 0.75));
     let cap = Path::circle(p, r);
     f.fill(&cap, theme::fade(theme::text(), ring.body()));
-    f.stroke(&cap, Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), ring.edge())));
+    f.stroke(&cap, Stroke::default().with_width(w).with_color(theme::fade(theme::text(), ring.edge())));
 }
 
 /// The ring as an iced slider's handle (no halo there: an opaque body of the ground and the

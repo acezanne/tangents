@@ -518,6 +518,7 @@ impl Tangents {
             caches: &self.canvas.caches,
             margin: self.margin_of(super::margin::Owner::Canvas),
             curve_color: crate::ui::theme::curve_ink(self.look.prefs.curve_colour),
+            sel_color: self.selection_ink(),
             curves_locked: self.curve_flags().0,
             curves_hidden: self.curve_flags().1,
             ghost: self.chord_ghost(),

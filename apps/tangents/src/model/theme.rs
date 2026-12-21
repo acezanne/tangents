@@ -89,6 +89,10 @@ pub struct ThemePrefs {
     /// The canvas's modulation curves' colour (see `Shape::mod_curve`).
     #[serde(default, skip_serializing_if = "CurveColour::is_default")]
     pub curve_colour: CurveColour,
+    /// The canvas selection's colour: its box (dotted) with its grips, and the marquee (the
+    /// same choices as the curves'; the default is the text's ink, as it always was).
+    #[serde(default, skip_serializing_if = "CurveColour::is_default")]
+    pub selection_colour: CurveColour,
     /// The wordmark's glow onto the background (the welcome screen's pad; see `ui::glow`):
     /// the centre (the default) is none.
     #[serde(default, skip_serializing_if = "GlowPos::is_centre")]
@@ -291,6 +295,7 @@ mod tests {
             auto_automate_off: true,
             overdub_once: true,
             curve_colour: CurveColour::Cyan,
+            selection_colour: CurveColour::Amber,
             glow: GlowPos { x: 600, y: -250 },
             ripples_off: true,
             chime_off: true,
@@ -304,6 +309,7 @@ mod tests {
         assert!(text.contains("\"mode\":\"light\"") && text.contains("\"backdrop\":\"plain\""), "{text}");
         assert!(text.contains("\"note_colours\":{\"system\":\"rimsky\",\"depth\":55"), "{text}");
         assert!(text.contains("\"curve_colour\":\"cyan\""), "{text}");
+        assert!(text.contains("\"selection_colour\":\"amber\""), "{text}");
         assert!(text.contains("\"glow\":{\"x\":600,\"y\":-250}"), "{text}");
         let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, t);
@@ -313,6 +319,10 @@ mod tests {
         assert_eq!(old.theme.mode, Mode::Dark);
         assert_eq!(old.theme.note_colours, NoteLook::default());
         assert_eq!(old.theme.curve_colour, CurveColour::White, "curves white unless set");
+        assert_eq!(old.theme.selection_colour, CurveColour::White, "the selection in the ink unless set");
+        // A theme kept before the selection's colour was a setting: the default.
+        let before: ThemePrefs = serde_json::from_str(r#"{"mode":"light","curve_colour":"mint"}"#).unwrap();
+        assert_eq!((before.curve_colour, before.selection_colour), (CurveColour::Mint, CurveColour::White));
         assert!(old.theme.glow.is_centre(), "no glow unless set");
         assert!(old.theme.notes_as_waves.0, "waves unless switched to bars");
         assert!(text.contains("\"notes_as_waves\":false"), "{text}");

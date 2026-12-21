@@ -72,6 +72,9 @@ struct Seen {
     panel: Option<Rectangle>,
     toggles: Option<Rectangle>,
     texts: Vec<(String, Rectangle)>,
+    /// The words from the panel on (it is a layer over the window: the margin's words it lies
+    /// over come before it).
+    panel_from: usize,
 }
 
 impl Operation for Seen {
@@ -81,6 +84,7 @@ impl Operation for Seen {
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
         if id == Some(&Id::new(PANEL_ID)) {
             self.panel = Some(bounds);
+            self.panel_from = self.texts.len();
         }
         if id == Some(&Id::new(TOGGLES_ID)) {
             self.toggles = Some(bounds);
@@ -92,8 +96,8 @@ impl Operation for Seen {
 }
 
 /// In the window, small and large, the inspector open and shut: with a drawing tool on (its
-/// options' strip beside the rail) there is no panel; with the select tool the panel stands
-/// just left of the canvas, over neither it nor the tools' row; each slider's name stands at the panel's
+/// options' strip beside the rail) there is no panel; with the select tool the panel ends on
+/// the line in the canvas' margin, not over the tools' row; each slider's name stands at the panel's
 /// left with its readout at the right on one line, the next row a slider's height under it.
 #[test]
 fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canvas() {
@@ -130,14 +134,15 @@ fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canv
                 let shown = Rectangle { height: panel.height.min(look.app.panel_room()), ..panel };
                 let (ox, _) = look.app.canvas_origin();
                 assert!((panel.width - PANEL_W).abs() < 0.5, "{what}: {panel:?}");
-                assert!(panel.x + panel.width <= ox + 0.01, "{what}, {tool:?}: the panel to {}, the canvas from {ox}", panel.x + panel.width);
+                let line = ox + crate::model::viewport::GUTTER - crate::app::tool_row::LINE_IN;
+                assert!((panel.x + panel.width - line).abs() < 0.5, "{what}, {tool:?}: the panel to {}, the line at {line}", panel.x + panel.width);
                 // The row (where it is drawn, see `tool_row`): not under the panel.
                 for t in look.app.tools_in_window() {
                     assert!(!t.intersects(&shown), "{what}, {tool:?}: the panel {shown:?} over the tools' {t:?}");
                 }
                 // The rows: name left, readout right, on one line; the next a row down.
                 let inside: Vec<&(String, Rectangle)> =
-                    seen.texts.iter().filter(|t| t.1.x >= panel.x && t.1.x < panel.x + panel.width && t.1.y >= panel.y).collect();
+                    seen.texts[seen.panel_from..].iter().filter(|t| t.1.x >= panel.x && t.1.x < panel.x + panel.width && t.1.y >= panel.y).collect();
                 let of = |w: &str| inside.iter().find(|t| t.0 == w).unwrap_or_else(|| panic!("{what}: `{w}` in the panel")).1;
                 let (vel, value, smooth) = (of("velocity"), of("100"), of("smooth"));
                 assert!((vel.x - (panel.x + PANEL_PAD)).abs() < 0.5, "{what}: {vel:?}");

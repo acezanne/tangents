@@ -453,7 +453,7 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
             let hot = cursor.position_in(bounds).map_or(Pick::Empty, |p| curve_pick(self.strokes, self.selected, size, p));
             if let Some(r) = curve_rect(self.strokes, self.selected, size) {
                 let h = if let Pick::Box(h) = hot { Some(h) } else { None };
-                crate::ui::canvas::box_marks(&mut f, &r, h, 0.0);
+                crate::ui::canvas::box_marks(&mut f, &r, h, 0.0, theme::text());
             }
             let at = |p: Pt| {
                 let (x, y) = curve_xy(p, size);

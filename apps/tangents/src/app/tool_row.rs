@@ -3,14 +3,18 @@
 //! - **The rail**, the full switcher down the window's left (see `tools`), while the panel is
 //!   not shown.
 //! - **The row**: while the panel shows (shapes selected, the select tool on; see
-//!   `shape_panel`), the switcher is a compact row at the top left, on the chord row's line,
-//!   with four tools ([`ROW_TOOLS`]): select, brush, block chord, knife. It may lie over the
+//!   `shape_panel`), the switcher is a compact row on the chord row's line, its right edge on
+//!   the panel's ([`LINE_IN`] left of the canvas' grid), with four tools ([`ROW_TOOLS`]): select, brush, block chord, knife. It may lie over the
 //!   note colours' switch left of the chord row. The other tools are the quick switch's
 //!   (`quick_tool`) or a key away. Picking a drawing tool hides the panel: the rail is back.
 //!   The switch between the forms is instant (nothing ticks).
-//! - **The panel** stands just left of the canvas (`tips::PANEL_GAP` between them), its top
-//!   level with the events lane's (the capture lane under the chord row), and runs down to the
-//!   zoom corner, clear of it; taller than that, it scrolls (see `tips`).
+//! - **The panel**'s right edge is on a line [`LINE_IN`] left of the canvas' grid (its left
+//!   border): just right of the margin's handles, chevrons and mute/solo rings, at the pitch
+//!   names' right edge. While it shows it lies over those (its presses are its own, never
+//!   theirs). Its top is level with the events lane's (the capture lane under the chord row),
+//!   and it runs down to the zoom corner, clear of it; taller than that, it scrolls (see
+//!   `tips`). The layout keeps only the room it needs left of the canvas (`state::PANEL_ROOM`),
+//!   whether it shows or not: the canvas never moves for it.
 
 use super::{Message, Tangents};
 use crate::state::{CANVAS_TOOLS, CanvasTool, Editor};
@@ -22,6 +26,11 @@ use iced::{Element, Length};
 
 /// The column's top: the rail's, under the toolbar.
 pub const TOP: f32 = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP;
+/// How far left of the canvas' grid (the canvas' left border) the panel and the row end: the
+/// line the owner marked, just right of the margin's controls.
+pub const LINE_IN: f32 = 11.0;
+/// The rail's option strip's gap right of the rail (see `tools::submenu_at`).
+pub const STRIP_IN: f32 = 6.0;
 /// The row's tools, in its order.
 pub const ROW_TOOLS: [CanvasTool; 4] = [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Block, CanvasTool::Knife];
 /// A button of the row, its padding and spacing; the row's size.
@@ -65,10 +74,17 @@ impl Tangents {
         buttons as f32 * theme::RAIL_BUTTON + dividers as f32 * DIVIDER_H + (items.saturating_sub(1)) as f32 * SPACING + 2.0 * PAD
     }
 
-    /// The row's top left in the window: the column's left, centred on the chord row's line.
+    /// The line the panel and the row end on, in the window: [`LINE_IN`] left of the canvas'
+    /// grid.
+    pub(super) fn panel_line(&self) -> f32 {
+        self.canvas_origin().0 + crate::model::viewport::GUTTER - LINE_IN
+    }
+
+    /// The row's top left in the window: its right edge on the panel's line (never left of
+    /// the column), centred on the chord row's line.
     pub(super) fn tool_row_at(&self) -> (f32, f32) {
         let line = TOP + self.key_panel_h();
-        (theme::OUTER, line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
+        ((self.panel_line() - ROW_W).max(theme::OUTER), line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
     }
 
     /// The events lane's top in the window (the capture lane under the chord row).
@@ -77,10 +93,10 @@ impl Tangents {
         TOP + self.key_panel_h() + super::chords::ROW_H + pad
     }
 
-    /// The panel's top left in the window: just left of the canvas, level with the events lane.
+    /// The panel's top left in the window: its right edge on the line (never left of the
+    /// column), level with the events lane.
     pub(super) fn panel_at(&self) -> (f32, f32) {
-        let (ox, _) = self.canvas_origin();
-        let x = (ox - super::tips::PANEL_GAP - super::shape_panel::PANEL_W).max(theme::OUTER);
+        let x = (self.panel_line() - super::shape_panel::PANEL_W).max(theme::OUTER);
         (x, self.capture_top())
     }
 

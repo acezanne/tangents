@@ -72,7 +72,8 @@
 //!   `msg=make-curve:<i>` (shape i a modulation curve on the synth's pan),
 //!   `msg=pick-target:<i>` (shape i picking a target: every control offers itself, a pad its x
 //!   and y), `msg=add-inst` (one more canvas instrument),
-//!   `msg=curve-colour:<white|ink|accent|cyan|mint|amber|pink|violet>`;
+//!   `msg=curve-colour:<white|ink|accent|cyan|mint|amber|pink|violet>` (and
+//!   `msg=selection-colour:<...>`, the canvas selection's, the same names);
 //! - `msg=group-demo` (a line on the synth, one on a second instrument and a modulation curve,
 //!   grouped and selected), `msg=group-enter` (inside that group, a member picked),
 //!   `msg=group-two` (a second group of two lines; the layers list then shows both groups); `msg=lock:<i>`, `hide:<i>`,
