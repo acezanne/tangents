@@ -98,12 +98,17 @@ pub struct NoteMark {
     pub slide_in: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slide_out: Option<f64>,
+    /// Removed by hand (a double-click on its handle, see `model::note_grips`): it does not
+    /// sound, its time is silence until the next note. What else it keeps (accidental, timing,
+    /// slides, length) stays, without effect, for when it is brought back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 impl NoteMark {
     /// Nothing kept: the mark goes.
     pub fn is_empty(&self) -> bool {
-        !self.start && self.nudge_ms.is_none() && self.len.is_none() && self.accidental.is_none() && self.slide_in.is_none() && self.slide_out.is_none()
+        !self.start && self.nudge_ms.is_none() && self.len.is_none() && self.accidental.is_none() && self.slide_in.is_none() && self.slide_out.is_none() && !self.removed
     }
 }
 

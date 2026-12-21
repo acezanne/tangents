@@ -11,6 +11,10 @@
 //! - While the arrangement plays, the dot of the note sounding grows and lights up.
 //! - A double-click on the path between two rings begins a note there (see
 //!   `note_grips::insert_time`), one undo step.
+//! - A double-click on a ring removes its note (see `note_grips::with_removed`), one undo step:
+//!   its first click acts as ever (a drag that has not moved changes nothing), the second
+//!   removes. A faint hollow ring stays where it was; a double-click there brings it back, with
+//!   all it had (one undo step); a single click there does nothing.
 //! - Shift + scroll over a ring, or shift + a drag of it up or down, gives its note an
 //!   accidental: a pitch off the scale, the curve as it was (see `accidentals`). The ring gets a
 //!   second ring in colour, its dot becomes a small triangle pointing the way it was moved.
@@ -50,6 +54,10 @@ pub const MOST: usize = 16;
 /// The handles shown: each one's shape, its note's place among that shape's notes, and how it
 /// shows.
 pub type Shown = Vec<(usize, usize, Handle)>;
+
+/// The notes removed by hand of the shapes showing note handles: each one's shape, the time
+/// it is read at (on the shape as it shows) and where its hollow ring is.
+pub type Removed = Vec<(usize, f64, crate::model::shapes::Pt)>;
 
 impl Tangents {
     /// The grid instrument `inst`'s shapes render on.
@@ -104,20 +112,72 @@ impl Tangents {
             }
             h.finish()
         };
-        if let Some((k, shown)) = &*self.canvas.grips.borrow()
+        if let Some((k, shown, _)) = &*self.canvas.grips.borrow()
             && *k == key
         {
             return shown.clone();
         }
-        let mut out = Shown::new();
+        let (mut out, mut gone) = (Shown::new(), Removed::new());
         for &i in sel {
             if let Some((s, notes)) = self.note_grips_of(i) {
                 out.extend(notes.iter().enumerate().map(|(k, n)| (i, k, note_grips::handle(&s, n))));
+                let off = note_grips::removed(&s, &self.inst_scale(s.inst), self.shape_steps(&s), self.studio.total_ticks());
+                gone.extend(off.iter().map(|n| (i, n.from, note_grips::handle(&s, n).at)));
             }
         }
-        let shown = (!out.is_empty()).then_some(out);
-        *self.canvas.grips.borrow_mut() = Some((key, shown.clone()));
+        // (A shape whose notes are all removed still shows its hollow rings.)
+        let shown = (!out.is_empty() || !gone.is_empty()).then_some(out);
+        *self.canvas.grips.borrow_mut() = Some((key, shown.clone(), gone));
         shown
+    }
+
+    /// The hollow rings of the notes removed by hand, while the note handles show.
+    pub(super) fn removed_marks(&self, ctrl: bool) -> Removed {
+        if self.note_handles(ctrl).is_none() {
+            return Removed::new();
+        }
+        self.canvas.grips.borrow().as_ref().map(|g| g.2.clone()).unwrap_or_default()
+    }
+
+    /// The hollow ring of a removed note under `at`: its shape and the time it is read at.
+    pub(super) fn removed_under(&self, at: Point, ctrl: bool) -> Option<(usize, f64)> {
+        let v = self.canvas_view();
+        self.removed_marks(ctrl)
+            .into_iter()
+            .map(|(i, t, p)| {
+                let (x, y) = v.to_screen(p);
+                (i, t, (x - at.x).hypot(y - at.y))
+            })
+            .filter(|x| x.2 <= crate::model::canvas::NOTE_TOL)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(i, t, _)| (i, t))
+    }
+
+    /// A double-click on note handle `index` of shape `i`: its note removed (one undo step).
+    pub(super) fn remove_note(&mut self, i: usize, index: usize) -> bool {
+        let Some((shown, notes)) = self.note_grips_of(i) else { return false };
+        let Some(n) = notes.get(index) else { return false };
+        self.set_removed(i, &shown, n.from, true, "remove-note")
+    }
+
+    /// A double-click on the hollow ring of shape `i`'s note read at `t`: it comes back as it
+    /// was (one undo step).
+    pub(super) fn restore_note(&mut self, i: usize, t: f64) -> bool {
+        let Some(shown) = self.shown_shape(i) else { return false };
+        self.set_removed(i, &shown, t, false, "restore-note")
+    }
+
+    fn set_removed(&mut self, i: usize, shown: &Shape, t: f64, on: bool, name: &str) -> bool {
+        if note_grips::removed_at(shown, t) == on {
+            return false;
+        }
+        let mut all = self.canvas.shapes.clone();
+        all[i] = crate::model::shape_xf::back(&note_grips::with_removed(shown, t, on), &all[i], self.per_semitone());
+        self.canvas.drag = None;
+        self.view.anchor_sel = None;
+        self.view.point_sel.clear();
+        self.edit_shapes(name, all);
+        true
     }
 
     /// [`Tangents::note_handles`] as the canvas draws and picks them.
@@ -251,7 +311,8 @@ impl Tangents {
 /// Screenshots (see `look_step`): `handles:curve` (a curve on the canvas, selected: its note
 /// handles), `handles:steps` (steps), `handles:alt` (the curve after an alt-drag of one note),
 /// `handles:wrap` (a shape that goes round the arrangement's end), `handles:acc` (the curve with
-/// accidentals and its notes' own timing), `handles:tool:<n>` (canvas
+/// accidentals and its notes' own timing), `handles:removed` (the curve with a note removed by
+/// a double-click: its hollow ring), `handles:tool:<n>` (canvas
 /// tool `n` of the rail), `handles:play:<ticks>` (the playhead there, playing),
 /// `handles:menu:<k>` (note `k`'s length menu, a dotted quarter chosen).
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
@@ -300,6 +361,14 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
                 s = note_grips::with_nudge(&note_grips::accidental::with_accidental(&s, n.from, acc), n.from, ms);
             }
             app.edit_shapes("look", vec![s]);
+            app.view.shape_sel = vec![0];
+        }
+        "removed" => {
+            put(app, vec![curve()]);
+            let k = app.note_grips_of(0).map_or(0, |n| n.1.len() / 2);
+            if !app.remove_note(0, k) {
+                return Some(false);
+            }
             app.view.shape_sel = vec![0];
         }
         "wrap" => {

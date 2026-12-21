@@ -395,3 +395,133 @@ fn the_larger_handles_take_presses_as_far_off_and_the_length_dot_still_drags() {
     drag(&mut a, &[e, Point::new(e.x + 6.0, e.y), Point::new(e.x + 1.04 * px, e.y)], Mods::default());
     assert_eq!(lengths(&a)[1], (2 * Q, 2 * Q), "{:?}", lengths(&a));
 }
+
+/// A press (`double`: the second of a double-click) and its release at `p`.
+fn click(a: &mut Tangents, p: Point, double: bool) {
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: p, mods: Mods::default(), double }));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: p }));
+}
+
+/// The instrument's rendered notes: (start, length, pitch).
+fn heard(a: &Tangents) -> Vec<(i64, i64, u8)> {
+    let mut v: Vec<(i64, i64, u8)> = a.studio.rendered().iter().map(|r| (r.key.start, r.key.length, r.key.pitch)).collect();
+    v.sort_unstable();
+    v
+}
+
+fn mix(a: &Tangents) -> Vec<f32> {
+    let end = a.studio.samples_at(a.studio.total_ticks());
+    soundcraft_mix::render_range(a.studio.engine.session(), soundcraft_time::Range::new(0, end), 512).into_iter().next().unwrap_or_default()
+}
+
+#[test]
+fn a_double_click_on_a_ring_removes_its_note_a_rest_in_its_place_one_undo_step() {
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    let (before, sound) = (heard(&a), mix(&a));
+    let k = before.len() / 2;
+    let (_, h) = handle(&a, k);
+    // The first click acts at once: it holds the note (a drag that has not moved), nothing
+    // changes.
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: h, mods: Mods::default(), double: false }));
+    assert!(matches!(&a.canvas.drag, Some(crate::app::canvas::CanvasDrag::Edit(d)) if matches!(d.what, crate::app::canvas_edit::Grip::Note { index, .. } if index == k)));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: h }));
+    assert_eq!(a.canvas.shapes[0], rise());
+    assert!(!a.studio.engine.can_undo(), "a click alone is no edit");
+    // The second removes it: no drag begun, no other note moved.
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: h, mods: Mods::default(), double: true }));
+    assert!(a.canvas.drag.is_none(), "no drag from the double-click");
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: h }));
+    let after = heard(&a);
+    let mut want = before.clone();
+    want.remove(k);
+    assert_eq!(after, want, "only that note goes; the one before keeps its length (silence till the next)");
+    assert_eq!(after[k - 1].0 + after[k - 1].1, before[k].0, "the note before ends where the removed one began");
+    assert!(after[k].0 > before[k].0);
+    assert!(mix(&a) != sound, "the bounce changes");
+    assert_eq!(notes(&a).len(), before.len() - 1, "its handle goes");
+    assert_eq!(a.removed_marks(false).len(), 1, "a hollow ring in its place");
+    // One undo step.
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes[0], rise());
+    assert_eq!(heard(&a), before);
+    assert!(!a.studio.engine.can_undo());
+    // With a drawing tool too: removed, nothing drawn.
+    let _ = a.update(Message::SetCanvasTool(CanvasTool::Line));
+    a.view.shape_sel = vec![0];
+    click(&mut a, h, false);
+    click(&mut a, h, true);
+    assert_eq!(a.canvas.shapes.len(), 1, "no stroke");
+    assert_eq!(heard(&a), want);
+}
+
+#[test]
+fn a_removed_note_comes_back_with_its_accidental_slide_and_timing_by_a_double_click_on_its_hollow_ring() {
+    use crate::model::note_grips::{self, slide};
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    let k = notes(&a).len() / 2;
+    // Note k with an accidental, its own timing and a slide out.
+    let (s, n) = a.note_grips_of(0).unwrap();
+    let t = n[k].from;
+    let step = a.shape_steps(&s).beats();
+    let marked = slide::with_slide(&note_grips::with_nudge(&note_grips::accidental::with_accidental(&s, t, 1), t, Some(12.0)), t, slide::SlideSide::Out, 2.0 * step);
+    a.edit_shapes("marks", vec![marked.clone()]);
+    a.studio.reset_history();
+    let clip = a.studio.instruments()[0].clip;
+    let (before, sound) = (heard(&a), mix(&a));
+    assert!(a.studio.has_slides(clip), "its slide bends");
+    let (_, h) = handle(&a, k);
+    click(&mut a, h, false);
+    click(&mut a, h, true);
+    // Removed: what it had is kept, without effect (as a shape whose note was never marked).
+    let m = a.canvas.shapes[0].anchors.iter().find_map(|x| x.note.filter(|m| m.removed)).expect("kept");
+    assert_eq!((m.accidental, m.nudge_ms, m.slide_out.is_some()), (Some(1), Some(12.0), true));
+    let plain = note_grips::with_removed(&s, t, true);
+    let r = crate::model::render::render(&[plain], &a.inst_scale(0), a.inst_steps(0), a.studio.total_ticks());
+    let mut r: Vec<(i64, i64, u8)> = r.iter().map(|r| (r.key.start, r.key.length, r.key.pitch)).collect();
+    r.sort_unstable();
+    assert_eq!(heard(&a), r, "no slide, no accidental");
+    assert!(!a.studio.has_slides(clip), "no bend");
+    // A single click on the hollow ring does nothing; a double-click brings it back.
+    let (_, _, p) = a.removed_marks(false)[0];
+    let ring = at(&a, p);
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: ring, mods: Mods::default(), double: false }));
+    assert!(a.canvas.drag.is_none(), "no drag");
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: ring }));
+    assert_eq!(a.removed_marks(false).len(), 1);
+    click(&mut a, ring, true);
+    assert!(a.removed_marks(false).is_empty());
+    assert_eq!(heard(&a), before, "as it was");
+    assert!(a.studio.has_slides(clip));
+    assert_eq!(mix(&a), sound, "bit for bit");
+    // Each was one undo step.
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.removed_marks(false).len(), 1);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes[0], marked);
+    assert!(!a.studio.engine.can_undo());
+}
+
+#[test]
+fn an_old_project_with_marked_notes_loads_and_bounces_bit_for_bit() {
+    use crate::model::project::Store;
+    let root = crate::tempdir::TempDir::new("removed-old");
+    let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let mut a = Tangents::with(studio, projects);
+    canvas_app(&mut a, Vec::new());
+    let s = rise();
+    let n = crate::model::note_grips::grips(&s, &a.inst_scale(0), a.inst_steps(0), a.studio.total_ticks());
+    let s = crate::model::note_grips::accidental::with_accidental(&s, n[2].from, -1);
+    let json = serde_json::to_string(&vec![s]).unwrap();
+    assert!(json.contains("accidental") && !json.contains("removed"), "as an old project has it");
+    a.edit_shapes("old", serde_json::from_str(&json).unwrap());
+    let (notes, sound) = (a.studio.rendered(), mix(&a));
+    a.projects.save(&mut a.studio).unwrap();
+    let (again, p2, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+    let b = Tangents::with(again, p2);
+    assert_eq!(b.canvas.shapes, a.canvas.shapes);
+    assert_eq!(b.studio.rendered(), notes);
+    assert_eq!(mix(&b), sound, "bit for bit");
+    assert!(!serde_json::to_string(&b.canvas.shapes).unwrap().contains("removed"));
+}

@@ -10,7 +10,9 @@
 //! - **The head** stacks to fit: what the shape is and whose (`curve · synth 1`), where and how
 //!   long (`2.1 · 3.75 beats`), then the quiet toggles (steps, transform, physics) on a line or
 //!   two.
-//! - **Under the head**, mirror in time and in pitch (invert) and duplicate, acting on what is
+//! - **Under the head**, the shapes' note per grid step and their own grid (see `draw_aids`):
+//!   drawing aids kept with the shape, not sound parameters (not bound, never automated).
+//! - **Then** mirror in time and in pitch (invert) and duplicate, acting on what is
 //!   selected.
 //! - Every sound parameter in it is the shared bound control (`bind`): the same right-click
 //!   menu, pick mode, auto-automate (its lane opens at the panel's foot) and readout as
@@ -50,6 +52,9 @@ pub const PANEL_ID: &str = "shape.panel";
 pub const TOGGLES_ID: &str = "shape.toggles";
 /// A line of the panel's head.
 const TITLE_H: f32 = 15.0;
+/// The row of note per grid step and the shape's own grid (see `draw_aids`): its name's line
+/// and the controls' (a tool strip's toggle is 22 points).
+pub(super) const AIDS_H: f32 = HEAD_H + 22.0;
 /// The mirror buttons' row (and each button's side).
 const MIRROR_H: f32 = 24.0;
 
@@ -185,6 +190,7 @@ impl Tangents {
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
         let mut rows = Rows::default();
         self.shape_head(&mut rows);
+        rows.push("aids", self.shape_aids_row(), AIDS_H);
         rows.push("mirror", mirror_row(), MIRROR_H);
         for f in [Field::Velocity, Field::Smooth, Field::Simplify] {
             if let Some(r) = self.shape_row(&ids, f) {

@@ -35,6 +35,12 @@
 //! half way to the next one (off the grid). Such a start, a note's manual timing offset and a
 //! length of its own are kept on the anchor where the note starts (`shapes::NoteMark`); so is
 //! its accidental (see [`accidental`]).
+//!
+//! A double-click on a handle **removes** its note ([`with_removed`]): it stops sounding and
+//! its time is a rest until the next note (the note before is not held over it). The mark
+//! keeps everything else the note had (accidental, timing, length, slides), without effect;
+//! a faint hollow ring stays where it was read ([`removed`]), and a double-click there brings
+//! it back as it was.
 
 pub mod accidental;
 pub mod pull;
@@ -228,6 +234,26 @@ pub fn with_note_start(s: &Shape, t: f64) -> Shape {
 /// The same shape with the note read at time `t` given manual offset `ms` (none: the shape's).
 pub fn with_nudge(s: &Shape, t: f64, ms: Option<f32>) -> Shape {
     marked(s, t, |m| m.nudge_ms = ms)
+}
+
+/// The same shape with the note read at time `t` removed (`on`) or brought back.
+pub fn with_removed(s: &Shape, t: f64, on: bool) -> Shape {
+    marked(s, t, |m| m.removed = on)
+}
+
+/// Whether the note read at time `t` was removed by hand.
+pub fn removed_at(s: &Shape, t: f64) -> bool {
+    mark_at(s, t).is_some_and(|m| m.removed)
+}
+
+/// The notes shape `s` would render (as [`grips`]) that were removed by hand, in order.
+pub fn removed(s: &Shape, scale: &ScaleMap, steps: Steps, total: i64) -> Vec<ShapeNote> {
+    if !s.anchors.iter().any(|a| a.note.is_some_and(|m| m.removed)) {
+        return Vec::new();
+    }
+    let mut out = shape_notes(s, 0, scale, steps, total, &Open);
+    out.retain(|n| n.swallowed && removed_at(s, n.from));
+    out
 }
 
 /// The manual offset of the note read at time `t`, if it has its own.

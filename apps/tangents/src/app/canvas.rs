@@ -154,7 +154,7 @@ pub struct CanvasState {
     pub wrap: super::wrap_draw::WrapDraw,
     /// The note handles last worked out, and what they were worked out for (see
     /// `note_handles`).
-    pub grips: std::cell::RefCell<Option<(u64, Option<super::note_handles::Shown>)>>,
+    pub grips: std::cell::RefCell<Option<(u64, Option<super::note_handles::Shown>, super::note_handles::Removed)>>,
     /// The knife's landmarks last worked out, and what for (see `knife`).
     pub knife_marks: std::cell::RefCell<Option<(u64, crate::ui::canvas::KnifeMarks)>>,
     /// The slides' marks last worked out, and what for (see `slides`).
@@ -618,6 +618,17 @@ impl Tangents {
     fn canvas_press(&mut self, at: Point, mods: Mods, double: bool) {
         self.view.popup = None;
         self.view.focus = Focus::Notes;
+        // A removed note's hollow ring (see `note_handles`): a double-click brings it back, a
+        // single click does nothing (no drag, no stroke begun).
+        if self.canvas.curve.is_none()
+            && self.note_pick(at, mods.ctrl).is_none()
+            && let Some((i, t)) = self.removed_under(at, mods.ctrl)
+        {
+            if double {
+                self.restore_note(i, t);
+            }
+            return;
+        }
         // The selection's handles are taken wherever they are drawn (over the ruler and the
         // pitch gutter too, see `Pick::is_grip`).
         if self.view.canvas_tool == CanvasTool::Select && self.grip_under(at, mods.ctrl) {
@@ -630,7 +641,13 @@ impl Tangents {
             && self.canvas.curve.is_none()
             && let Some(g) = self.note_pick(at, mods.ctrl)
         {
-            self.note_press(g, at);
+            // (A double-click on a ring: its note removed, see `note_handles`.)
+            match g {
+                super::canvas_edit::Grip::Note { shape, index } if double => {
+                    self.remove_note(shape, index);
+                }
+                g => self.note_press(g, at),
+            }
             return;
         }
         if at.y < RULER_H {

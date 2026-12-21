@@ -40,7 +40,7 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
     };
     // A curve: the head's two lines, its toggles, three sliders.
     a.view.shape_sel = vec![0];
-    assert_eq!(names(&a), ["title", "place", "toggles", "more toggles", "mirror", "velocity", "smooth", "simplify"]);
+    assert_eq!(names(&a), ["title", "place", "toggles", "more toggles", "aids", "mirror", "velocity", "smooth", "simplify"]);
     let plain = gaps(&a, &["velocity", "smooth", "simplify"]);
     // Its transform open: the section under them, the panel no wider.
     let _ = a.update(Message::Tip(crate::app::tips::TipMsg::XfFold));
@@ -179,7 +179,7 @@ fn mirror_and_invert_in_the_panel_act_on_the_selection() {
     let (_, _, marks) = look.app.shape_panel().unwrap();
     let names: Vec<&str> = marks.iter().map(|m| m.0.as_str()).collect();
     let after_head = names.iter().position(|n| *n == "mirror").expect("a mirror row");
-    assert!(names[..after_head].iter().all(|n| ["title", "place", "toggles", "more toggles"].contains(n)), "right under the head: {names:?}");
+    assert!(names[..after_head].iter().all(|n| ["title", "place", "toggles", "more toggles", "aids"].contains(n)), "right under the head: {names:?}");
     let y = panel.y + marks[after_head].1 + MIRROR_H / 2.0;
     let (time, pitch) = (iced::Point::new(panel.x + PANEL_PAD + MIRROR_H / 2.0, y), iced::Point::new(panel.x + PANEL_PAD + MIRROR_H * 1.5 + 4.0, y));
     let before = look.app.canvas.shapes.clone();
@@ -252,4 +252,63 @@ fn duplicate_in_the_panel_duplicates_the_selection_as_one_undo_step() {
     assert_eq!(look.app.canvas.shapes[0], before[0], "the original kept");
     let _ = look.app.update(Message::Undo);
     assert_eq!(look.app.canvas.shapes, before, "one undo step");
+}
+
+/// Note per grid step and the shape's own grid in the panel: they change the selected shapes
+/// that take them, one undo step each, show mixed where those differ, and are unavailable for
+/// shapes without note handles.
+#[test]
+fn the_panels_per_step_and_grid_change_the_selected_shapes_only_mixed_and_unavailable() {
+    use crate::app::draw_aids::Common;
+    use crate::app::tips::TipMsg;
+    use crate::model::grid::Grid;
+    let mut a = app();
+    let _ = a.update(Message::SetEditor(Editor::Canvas));
+    let held = |d: f64| Shape::new(0, vec![Anchor::corner(Pt::new(0.0, d)), Anchor::corner(Pt::new(1.0, d))]);
+    let block = Shape::of_block(0, crate::model::block::Block::new(Pt::new(2.0, 0.0), Pt::new(3.0, 4.0)));
+    let modc = Shape { mod_curve: true, ..held(6.0) };
+    a.edit_shapes("setup", vec![held(0.0), held(3.0), block, modc]);
+    a.studio.reset_history();
+    a.view.canvas_tool = CanvasTool::Select;
+    let count = |a: &Tangents, i: usize| a.notes_of(&a.canvas.shapes[i]).len();
+    let rendered = |a: &Tangents| a.studio.rendered().len();
+    assert_eq!((count(&a, 0), count(&a, 1)), (1, 1));
+    let (n0, others) = (rendered(&a), a.canvas.shapes[1..].to_vec());
+    // One shape: per step on, its notes rendered anew, one undo step.
+    a.view.shape_sel = vec![0];
+    assert_eq!(a.shape_aids(), (Some(Common::All(false)), Some(Common::All(None))));
+    let _ = a.update(Message::Tip(TipMsg::PerStep(true)));
+    let per = count(&a, 0);
+    assert!(per > 1 && a.canvas.shapes[0].per_step, "a note a step");
+    assert_eq!(rendered(&a), n0 + per - 1);
+    assert_eq!(a.canvas.shapes[1..], others[..], "the others as they were");
+    // Its own grid: 1/8.
+    let _ = a.update(Message::Tip(TipMsg::ShapeGrid(Some(Grid { den: 8, triplet: false }))));
+    assert_eq!(a.canvas.shapes[0].grid.as_deref(), Some("1/8"));
+    assert_eq!(count(&a, 0), 2, "two eighths in the beat");
+    assert_eq!(a.canvas.shapes[1..], others[..]);
+    let _ = a.update(Message::Undo);
+    assert!(a.canvas.shapes[0].grid.is_none() && a.canvas.shapes[0].per_step, "one undo step each");
+    // Two that differ: mixed; a change goes to both (the block chord and the modulation curve
+    // selected with them are left alone).
+    a.view.shape_sel = vec![0, 1, 2, 3];
+    assert_eq!(a.shape_aids().0, Some(Common::Mixed));
+    let _ = a.update(Message::Tip(TipMsg::ShapeGrid(Some(Grid { den: 8, triplet: true }))));
+    assert_eq!(a.shape_aids().1, Some(Common::All(Some(Grid { den: 8, triplet: true }))));
+    a.view.shape_sel = vec![1];
+    let _ = a.update(Message::Tip(TipMsg::ShapeGrid(None)));
+    a.view.shape_sel = vec![0, 1];
+    assert_eq!(a.shape_aids().1, Some(Common::Mixed));
+    let _ = a.update(Message::Tip(TipMsg::PerStep(false)));
+    assert!(!a.canvas.shapes[0].per_step && !a.canvas.shapes[1].per_step);
+    assert_eq!(a.canvas.shapes[2..], others[1..], "block chord and modulation curve untouched");
+    // Only those: unavailable, and a message changes nothing.
+    for sel in [vec![2], vec![3], vec![2, 3]] {
+        a.view.shape_sel = sel;
+        assert_eq!(a.shape_aids(), (None, None));
+        assert!(a.shape_panel().unwrap().2.iter().any(|m| m.0 == "aids"), "shown, unavailable");
+        let before = a.canvas.shapes.clone();
+        let _ = a.update(Message::Tip(TipMsg::PerStep(true)));
+        assert_eq!(a.canvas.shapes, before);
+    }
 }

@@ -83,6 +83,10 @@ pub enum TipMsg {
     XfFold,
     /// The selected shapes into steps or back (see `stairs`).
     Steps(bool),
+    /// The selected shapes' "note per grid step" and their own grid (none: follow the
+    /// track's; see `draw_aids`).
+    PerStep(bool),
+    ShapeGrid(Option<crate::model::grid::Grid>),
 }
 
 /// The tooltip's item and since when; a panel slider's drag: its gesture, the canvas mark, the
@@ -489,6 +493,11 @@ impl Tangents {
             TipMsg::Steps(on) => {
                 let sel = self.view.shape_sel.clone();
                 self.set_steps(&sel, on);
+            }
+            TipMsg::PerStep(on) => self.set_shape_aid(|s| s.per_step = on, "shape-per-step"),
+            TipMsg::ShapeGrid(g) => {
+                self.view.popup = None;
+                self.set_shape_aid(|s| s.grid = g.map(crate::model::grid::Grid::label), "shape-grid");
             }
             TipMsg::XfAnchor(a) => self.xf_anchor(a),
             TipMsg::XfFold => self.xf_fold(),

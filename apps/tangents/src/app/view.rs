@@ -562,6 +562,7 @@ impl Tangents {
             played_past,
             note_grips: self.shown_note_grips(false),
             slides: self.slide_marks(),
+            removed: self.removed_marks(false).into_iter().map(|x| x.2).collect(),
             knife: self.knife_view(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();

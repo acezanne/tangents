@@ -6,6 +6,12 @@
 //!
 //! The line's and the curve's strips hold the aids alone; the brush's and the wave's put them
 //! under their own options, past a hairline.
+//!
+//! The canvas selection's panel (see `shape_panel`) has the same two for the selected shapes
+//! themselves: changing one renders their notes anew, one undo step. Several selected: all of
+//! them change, a mixed state shows while they differ. Shapes without note handles (made
+//! shapes, block chords, modulation curves: see `note_grips::takes`) do not take them: with
+//! only those selected the controls are unavailable.
 
 use super::tools::tipped;
 use super::{Message, Tangents};
@@ -88,6 +94,82 @@ impl Tangents {
         crate::model::render::shape_steps(s, self.inst_steps(s.inst))
     }
 
+    /// The selected shapes that take their own aids (see [`takes_aids`]) changed by `f`, one
+    /// undo step (nothing when none changes).
+    pub(super) fn set_shape_aid(&mut self, f: impl Fn(&mut Shape), name: &str) {
+        let mut all = self.canvas.shapes.clone();
+        for i in &self.view.shape_sel {
+            if let Some(s) = all.get_mut(*i).filter(|s| takes_aids(s)) {
+                f(s);
+            }
+        }
+        if all != self.canvas.shapes {
+            self.edit_shapes(name, all);
+        }
+    }
+
+    /// What the selected shapes that take their own aids have of them: note per grid step and
+    /// own grid, each the same for all or mixed (none: no shape takes them, unavailable).
+    pub(super) fn shape_aids(&self) -> (Option<Common<bool>>, Option<Common<Option<Grid>>>) {
+        let mine: Vec<&Shape> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).filter(|s| takes_aids(s)).collect();
+        (common(mine.iter().map(|s| s.per_step)), common(mine.iter().map(|s| s.grid.as_deref().and_then(Grid::parse))))
+    }
+
+    /// The panel's row of the selected shapes' note per grid step and own grid: the strips'
+    /// toggle and trigger, a mixed state where they differ, unavailable (faint, inert) where
+    /// none of them takes them.
+    pub(super) fn shape_aids_row(&self) -> Element<'_, Message> {
+        use super::tips::TipMsg;
+        let (per, grid) = self.shape_aids();
+        let live = per.is_some();
+        let on = per == Some(Common::All(true));
+        let ink = match per {
+            Some(Common::All(true)) => theme::text(),
+            Some(Common::Mixed) => theme::text_dim(),
+            _ if live => theme::text_dim(),
+            _ => theme::text_faint(),
+        };
+        let mut glyph = iced::widget::Stack::new().push(container(icon(Icon::PerStep, 14.0, ink)).center(Length::Fill));
+        if per == Some(Common::Mixed) {
+            // Mixed: a short bar under the icon, as a part-way toggle.
+            let bar = container(space()).width(8).height(1).style(theme::hairline(theme::text()));
+            glyph = glyph.push(container(bar).center_x(Length::Fill).align_bottom(Length::Fill).padding([2, 0]));
+        }
+        let mut toggle = button(glyph).width(22).height(22).padding(0).style(theme::tool_button(on));
+        if live {
+            toggle = toggle.on_press(Message::Tip(TipMsg::PerStep(!on)));
+        }
+        let state = match per {
+            Some(Common::All(true)) => "on",
+            Some(Common::Mixed) => "mixed",
+            _ if live => "off",
+            _ => "not for these shapes",
+        };
+        let toggle = tipped(toggle, format!("note per grid step  {state}\na note on every step, held pitches repeated"));
+        let label = match &grid {
+            Some(Common::All(Some(g))) => g.label(),
+            Some(Common::All(None)) => "follow".into(),
+            Some(Common::Mixed) => "mixed".into(),
+            None => "–".into(),
+        };
+        let open = live && self.view.popup == Some(Popup::ShapeGrid);
+        let trig: Element<'_, Message> = if live {
+            trigger(label, open, Popup::ShapeGrid)
+        } else {
+            container(text(label).type_size(theme::CAPTION - 1.0).color(theme::text_faint())).center_x(Length::Fill).padding([3, 0]).width(Length::Fill).into()
+        };
+        let pick = |g: Option<Grid>| matches!(&grid, Some(Common::All(x)) if *x == g);
+        let list = open.then(|| {
+            let mut items = vec![menu::item("follow", Message::Tip(TipMsg::ShapeGrid(None)), pick(None))];
+            items.extend(GRIDS.iter().map(|g| menu::item(g.label(), Message::Tip(TipMsg::ShapeGrid(Some(*g))), pick(Some(*g)))));
+            menu::panel(menu::list(items, Some(1), LIST_W, 420.0))
+        });
+        let trig = anchored(trig, list, Align::BesideTop, Message::Dismiss);
+        let trig = if open { trig.into() } else { tipped(trig, "the shape's own grid\nfollow: its track's".into()) };
+        let controls = iced::widget::row![toggle, trig].spacing(6).align_y(Alignment::Center);
+        super::shape_panel::stack_row("per step · grid", controls.into(), None, super::shape_panel::AIDS_H)
+    }
+
     /// The line's and the curve's option strips: the aids alone.
     pub(super) fn aids_menu(&self, tool: CanvasTool) -> Element<'_, Message> {
         Column::with_children(self.aid_controls(tool)).spacing(8).align_x(Alignment::Center).width(Length::Fill).into()
@@ -140,6 +222,25 @@ fn trigger<'a>(value: String, open: bool, which: Popup) -> Element<'a, Message> 
         .style(theme::trigger(open))
         .on_press(Message::Toggle(which))
         .into()
+}
+
+/// What several shapes have of one thing: all the same, or mixed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Common<T> {
+    All(T),
+    Mixed,
+}
+
+/// The common value of `v` (none: nothing to have one).
+pub fn common<T: PartialEq>(mut v: impl Iterator<Item = T>) -> Option<Common<T>> {
+    let first = v.next()?;
+    Some(if v.all(|x| x == first) { Common::All(first) } else { Common::Mixed })
+}
+
+/// Whether shape `s` takes its own note per grid step and grid in the panel: one with note
+/// handles (see `note_grips::takes`).
+pub fn takes_aids(s: &Shape) -> bool {
+    crate::model::note_grips::takes(s)
 }
 
 /// A hairline between a tool's own options and its aids.

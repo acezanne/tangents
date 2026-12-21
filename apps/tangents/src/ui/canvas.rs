@@ -284,6 +284,9 @@ pub struct Canvas<'a> {
     pub note_grips: Option<Vec<Handle>>,
     /// The slides of those note handles (see `app::slides`): their stretches of the curve.
     pub slides: Vec<crate::model::note_grips::slide::SlideMark>,
+    /// Where those shapes' notes removed by hand were (see `app::note_handles`): faint hollow
+    /// rings (a double-click brings one back).
+    pub removed: Vec<Pt>,
     /// The knife's landmarks, while it is the tool (see [`KnifeMarks`]).
     pub knife: Option<KnifeMarks>,
 }
@@ -377,7 +380,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
                 (p.t.to_bits(), p.d.to_bits()).hash(h);
             }
             (a.h_in.is_some(), a.h_out.is_some()).hash(h);
-            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits), m.accidental, m.slide_in.map(f64::to_bits), m.slide_out.map(f64::to_bits))).hash(h);
+            a.note.map(|m| (m.start, m.nudge_ms.map(f32::to_bits), m.len.map(f64::to_bits), m.accidental, m.slide_in.map(f64::to_bits), m.slide_out.map(f64::to_bits), m.removed)).hash(h);
         }
         if let Some(i) = &s.ink {
             (i.amount.to_bits(), i.nib.map(f32::to_bits), i.aspect.to_bits()).hash(h);
@@ -799,6 +802,14 @@ impl Canvas<'_> {
         crate::ui::note_mark::draw(f, p, crate::ui::note_mark::mark(h.acc, h.off, h.nudge), hot == 1);
     }
 
+    /// A removed note's place: a faint hollow ring on its ground, the size of a handle's.
+    fn draw_removed(&self, f: &mut Frame, at: Pt) {
+        let p = self.at(at);
+        let r = crate::ui::note_mark::RING_R;
+        f.fill(&Path::circle(p, r + 1.0), fade(theme::background(), 0.75));
+        f.stroke(&Path::circle(p, r), Stroke::default().with_width(1.0).with_color(fade(theme::text(), 0.38)));
+    }
+
     /// The slides' stretches of the curve (see `app::slides`): a thin line over the path in the
     /// slide's colour (the warning tone where another note bends with it), the parts held at
     /// the bend range in the error colour.
@@ -1100,6 +1111,11 @@ impl Canvas<'_> {
             }
             if notes.is_some() {
                 self.draw_slides(f);
+            }
+            if notes.is_some() {
+                for p in &self.removed {
+                    self.draw_removed(f, *p);
+                }
             }
             for h in notes.into_iter().flatten() {
                 self.draw_note_handle(f, h, 0, false);

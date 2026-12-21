@@ -236,7 +236,8 @@ pub struct ShapeNote {
     /// Its slides (beats; see `model::note_grips::slide`): into it (`key.start` is that much
     /// earlier than where it is on pitch, [`ShapeNote::onset`]) and out of it (from its onset).
     pub slide: [f64; 2],
-    /// Taken into another note's slide: it keeps its handle, but does not sound.
+    /// It does not sound: taken into another note's slide, or removed by hand
+    /// (`shapes::NoteMark::removed`). It has no handle.
     pub swallowed: bool,
 }
 
@@ -264,6 +265,12 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
     for turn in turns_of(&path, shape.wrap, len) {
         let local: Vec<Pt> = if turn == 0.0 { path.clone() } else { path.iter().map(|p| Pt::new(p.t - turn, p.d)).collect() };
         out.extend(piece_notes(shape, &local, turn, si, scale, steps, total_ticks, mask));
+    }
+    // Notes removed by hand: silent (as one taken into a slide), their time a rest.
+    for a in shape.anchors.iter().filter(|a| a.note.is_some_and(|m| m.removed)) {
+        for n in out.iter_mut().filter(|n| (n.from - a.at.t).abs() < 1e-6) {
+            n.swallowed = true;
+        }
     }
     // Accidentals: the note read at a marked anchor sounds that many semitones off its line.
     for a in &shape.anchors {

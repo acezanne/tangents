@@ -150,6 +150,13 @@ impl Tangents {
             return;
         }
         match picked {
+            // A double-click on a ring: its note removed (its first click began a drag that
+            // changed nothing; see `note_handles`).
+            Pick::Note(_) if double => {
+                if let Some(Grip::Note { shape, index }) = self.note_grip_of(picked, mods.ctrl) {
+                    self.remove_note(shape, index);
+                }
+            }
             Pick::Note(_) | Pick::NoteEnd(_) | Pick::Slide(..) => {
                 if let Some(g) = self.note_grip_of(picked, mods.ctrl) {
                     self.note_press(g, at);
