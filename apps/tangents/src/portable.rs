@@ -80,7 +80,7 @@ pub fn decide(os: Os, exe: Option<&Path>, is_dir: impl Fn(&Path) -> bool, writab
 }
 
 /// Whether a file can be made (and removed) in `dir`.
-fn can_write(dir: &Path) -> bool {
+pub(crate) fn can_write(dir: &Path) -> bool {
     let probe = dir.join(format!(".tangents-write-{}", std::process::id()));
     let ok = std::fs::write(&probe, b"").is_ok();
     let _ = std::fs::remove_file(&probe);

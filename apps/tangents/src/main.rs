@@ -72,6 +72,7 @@ mod probe;
 mod recording;
 mod remote;
 mod roll_tracks;
+mod setup;
 mod sfz;
 mod shot;
 mod spaces;

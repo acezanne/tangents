@@ -1,0 +1,957 @@
+//! The setup screen: where tangents lives on this computer and where it keeps its files (the
+//! work is `setup`'s). It shows at a first start, before the welcome screen (an owner with a
+//! data folder already counts as set up), and any time from settings → help & credits
+//! ("setup…" by the data folder). Closing it without a choice at a first start is "just run
+//! from here" on the system's data folder, remembered.
+//!
+//! A dialog in the app's own style (a scrim, one quiet column, the settings' grid): the three
+//! choices as LED lines, each unfolding its options; local and portable may both be ticked,
+//! "just run from here" is the line lit when neither is. A choice that cannot be done here is
+//! greyed with the reason. The work runs on its own thread, one progress line under the choices;
+//! something already there that differs waits for an inline say-so (it is moved aside, kept);
+//! afterwards what was made is listed, with "open the installed copy" (which quits this one).
+//!
+//! **Inert in the look-only instance** (and wherever [`SetupState::inert`]): the screen is drawn
+//! from made-up places in its own data folder (see [`look_step`]); nothing is ever done.
+
+use super::settings_panel::{self as sp, group, inset, note};
+use super::{Message, Tangents};
+use crate::portable::Os;
+use crate::setup::{self, Chosen, Here, Install, Made, Places, Remembered, Request, What};
+use crate::ui::controls::{action_sm, primary};
+use crate::ui::icons::Icon;
+use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM, Typeset as _};
+use iced::widget::{Column, button, column, container, mouse_area, row, space, text, tooltip};
+use iced::{Alignment, Element, Length, Padding, Task};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// The panel's widest.
+const W: f32 = 600.0;
+
+/// A folder picked by hand, for which line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Program,
+    Data,
+    Portable,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub enum SetupMsg {
+    Open,
+    /// At a first start.
+    First,
+    Close,
+    Local,
+    Portable,
+    /// Neither: just run from here.
+    RunHere,
+    Here(Here),
+    Desktop,
+    Menu,
+    CopyData,
+    Drive(PathBuf),
+    Pick(Pick),
+    Picked(Pick, Option<PathBuf>),
+    Go,
+    /// The say-so: what is in the way is moved aside.
+    Aside,
+    /// No say-so.
+    Back,
+    Launch,
+    Remove,
+    RemoveYes,
+}
+
+/// A run's progress, shared with its thread.
+#[derive(Debug, Default)]
+pub struct Job {
+    pub line: String,
+    pub done: Option<Finished>,
+}
+
+/// How a run ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Finished {
+    pub made: Vec<Made>,
+    pub error: Option<String>,
+    pub program: Option<PathBuf>,
+    /// What happens next (the data folder from the next start).
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct SetupState {
+    pub open: bool,
+    /// Shown at a first start: closing it remembers running from here.
+    pub first: bool,
+    /// Nothing is done (the look-only instance; tests that say so).
+    pub inert: bool,
+    pub places: Option<Places>,
+    /// The data folder in use.
+    pub data_now: Option<PathBuf>,
+    pub drives: Vec<PathBuf>,
+    pub local: bool,
+    pub program: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+    pub desktop: bool,
+    pub menu: bool,
+    pub portable: bool,
+    pub at: Option<PathBuf>,
+    pub copy_data: bool,
+    pub here: Here,
+    /// Things in the way, waiting for the say-so.
+    pub confirm: Vec<PathBuf>,
+    pub job: Option<Arc<Mutex<Job>>>,
+    pub done: Option<Finished>,
+    pub remembered: Option<Remembered>,
+    /// Remove: what it would delete, listed before the say-so.
+    pub removing: Option<Vec<Made>>,
+    /// Why each choice cannot be done here (worked out on each change, not each frame).
+    pub why_local: Vec<String>,
+    pub why_portable: Vec<String>,
+    pub why_here: Vec<String>,
+    /// Sizes: the app, the data folder (a copy of it).
+    pub sizes: (u64, u64),
+}
+
+impl SetupState {
+    /// What is asked, as chosen.
+    pub fn request(&self) -> Request {
+        let local = self.local.then(|| setup::Local {
+            program: self.program.clone().unwrap_or_default(),
+            data: self.data.clone().unwrap_or_default(),
+            desktop: self.desktop,
+            menu: self.menu,
+        });
+        let portable = (self.portable && self.at.is_some())
+            .then(|| setup::Portable { at: self.at.clone().unwrap_or_default(), copy_from: self.copy_data.then(|| self.data_now.clone()).flatten() });
+        Request { local, portable, here: self.here.clone() }
+    }
+
+    fn running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Works out what can be done (each change; the checks write probe files).
+    fn refresh(&mut self) {
+        let Some(p) = self.places.clone() else { return };
+        let r = self.request();
+        let why = |plan: Result<setup::Plan, String>| match plan {
+            Ok(plan) => setup::problems(&plan, &p),
+            Err(e) => vec![e],
+        };
+        let l = r.local.clone().unwrap_or_else(|| setup::Local {
+            program: self.program.clone().unwrap_or_default(),
+            data: self.data.clone().unwrap_or_default(),
+            desktop: false,
+            menu: false,
+        });
+        self.why_local = why(setup::plan_local(&l, &p));
+        self.why_portable = match (&r.portable, &self.at) {
+            (Some(pt), _) => why(setup::plan_portable(pt, &p)),
+            (None, Some(at)) => why(setup::plan_portable(&setup::Portable { at: at.clone(), copy_from: None }, &p)),
+            (None, None) => Vec::new(),
+        };
+        self.why_here = why(setup::plan_here(&self.here, &p));
+    }
+
+    /// Whether "set up" can go.
+    fn ready(&self) -> bool {
+        let none = !self.local && !self.portable;
+        let local = !self.local || self.why_local.is_empty();
+        let portable = !self.portable || (self.at.is_some() && self.why_portable.is_empty());
+        let here = !none || self.why_here.is_empty();
+        local && portable && here && !self.running()
+    }
+}
+
+impl Tangents {
+    pub(super) fn setup_msg(&mut self, m: SetupMsg) -> Task<Message> {
+        match m {
+            SetupMsg::Open | SetupMsg::First => {
+                let places = if crate::isolation::on() { look_places() } else { Places::this() };
+                let data = self.projects.store.as_ref().map(|s| s.data().to_path_buf());
+                self.setup_open(places, data, matches!(m, SetupMsg::First), crate::isolation::on());
+            }
+            SetupMsg::Close => self.setup_close(),
+            SetupMsg::Pick(which) => return self.setup_pick(which),
+            SetupMsg::Go => self.setup_go(false),
+            SetupMsg::Aside => self.setup_go(true),
+            SetupMsg::Launch => return self.setup_launch(),
+            SetupMsg::Remove => self.setup.removing = Some(self.setup.remembered.as_ref().map(Remembered::local_made).unwrap_or_default()),
+            SetupMsg::RemoveYes => self.setup_remove(),
+            m => self.setup_choose(m),
+        }
+        self.setup.refresh();
+        Task::none()
+    }
+
+    /// Opens the screen on `places` (`data`: the data folder in use).
+    pub(crate) fn setup_open(&mut self, places: Places, data: Option<PathBuf>, first: bool, inert: bool) {
+        self.view.popup = None;
+        let remembered = places.system_root.as_deref().and_then(Remembered::read);
+        self.setup = SetupState {
+            open: true,
+            first,
+            inert,
+            drives: setup::drives(&places),
+            program: places.default_program(),
+            data: remembered.as_ref().and_then(|r| r.data.clone()).or_else(|| places.system_root.clone()),
+            desktop: places.os == Os::Windows,
+            menu: places.os != Os::Mac,
+            here: if data.as_deref().is_some_and(crate::portable::is) { Here::ThisFolder } else { Here::System },
+            sizes: (
+                places.source().map(|s| setup::size_of(&s, setup::How::Plain)).unwrap_or(0),
+                data.as_deref().map(|d| setup::size_of(d, setup::How::Data)).unwrap_or(0),
+            ),
+            data_now: data,
+            places: Some(places),
+            remembered,
+            ..SetupState::default()
+        };
+        self.setup.at = self.setup.drives.first().cloned();
+        self.setup.refresh();
+    }
+
+    /// Closed: at a first start without a choice, running from here on the system's folder is
+    /// remembered.
+    fn setup_close(&mut self) {
+        if self.setup.running() {
+            return;
+        }
+        let unchosen = self.setup.first && self.setup.done.is_none();
+        if unchosen && !self.setup.inert {
+            let sys = self.setup.places.as_ref().and_then(|p| p.system_root.clone());
+            if let Some(s) = sys {
+                let r = Remembered::default().write(&s);
+                self.report(r);
+            }
+        }
+        self.setup.open = false;
+        self.setup.confirm.clear();
+        self.setup.removing = None;
+    }
+
+    fn setup_choose(&mut self, m: SetupMsg) {
+        let s = &mut self.setup;
+        if s.running() {
+            return;
+        }
+        s.done = None;
+        s.confirm.clear();
+        s.removing = None;
+        match m {
+            // A greyed choice is not taken (it may still be let go).
+            SetupMsg::Local => s.local = !s.local && s.why_local.is_empty(),
+            SetupMsg::Portable => s.portable = !s.portable,
+            SetupMsg::RunHere => (s.local, s.portable) = (false, false),
+            SetupMsg::Here(h) => {
+                (s.local, s.portable) = (false, false);
+                s.here = h;
+            }
+            SetupMsg::Desktop => s.desktop = !s.desktop,
+            SetupMsg::Menu => s.menu = !s.menu,
+            SetupMsg::CopyData => s.copy_data = !s.copy_data,
+            SetupMsg::Drive(d) => s.at = Some(d),
+            SetupMsg::Picked(which, Some(d)) => match which {
+                Pick::Program => s.program = Some(d),
+                Pick::Data => s.data = Some(d),
+                Pick::Portable => s.at = Some(d),
+                Pick::Other => {
+                    (s.local, s.portable) = (false, false);
+                    s.here = Here::Other(d);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// The system's folder chooser (never inert, nor in tests).
+    fn setup_pick(&mut self, which: Pick) -> Task<Message> {
+        if self.setup.inert || !self.dialogs || self.setup.running() {
+            return Task::none();
+        }
+        let title = match which {
+            Pick::Program => "where the program goes",
+            Pick::Data => "where tangents keeps its files",
+            Pick::Portable => "the drive or folder for a portable copy",
+            Pick::Other => "where tangents keeps its files",
+        };
+        let dialog = rfd::AsyncFileDialog::new().set_title(title);
+        Task::perform(async move { dialog.pick_folder().await.map(|h| h.path().to_path_buf()) }, move |p| Message::Setup(SetupMsg::Picked(which, p)))
+    }
+
+    /// Set up: the work on its own thread (asked first when something is in the way).
+    fn setup_go(&mut self, aside: bool) {
+        let s = &mut self.setup;
+        if s.inert || !s.ready() {
+            return;
+        }
+        let Some(places) = s.places.clone() else { return };
+        let req = s.request();
+        let Ok(whole) = setup::plan(&req, &places) else { return };
+        let in_way = setup::conflicts(&whole);
+        if !aside && !in_way.is_empty() {
+            s.confirm = in_way;
+            return;
+        }
+        s.confirm.clear();
+        s.done = None;
+        let job = Arc::new(Mutex::new(Job { line: "starting…".into(), done: None }));
+        let shared = Arc::clone(&job);
+        let waker = self.wake.waker();
+        let spawned = std::thread::Builder::new().name("tangents setup".into()).spawn(move || {
+            let say = |line: String| {
+                shared.lock().unwrap_or_else(PoisonError::into_inner).line = line;
+                waker.ping();
+            };
+            let done = work(&req, &places, aside, &say);
+            shared.lock().unwrap_or_else(PoisonError::into_inner).done = Some(done);
+            waker.ping();
+        });
+        match spawned {
+            Ok(_) => self.setup.job = Some(job),
+            Err(e) => self.report(Err(format!("setup: {e}"))),
+        }
+    }
+
+    /// Upkeep: a finished run is shown, and what is remembered read again.
+    pub(super) fn setup_tick(&mut self) {
+        let Some(job) = &self.setup.job else { return };
+        let Some(done) = job.lock().unwrap_or_else(PoisonError::into_inner).done.take() else { return };
+        self.setup.job = None;
+        self.setup.done = Some(done);
+        self.setup.remembered = self.setup.places.as_ref().and_then(|p| p.system_root.as_deref()).and_then(Remembered::read);
+    }
+
+    /// Opens the installed copy and quits this one.
+    fn setup_launch(&mut self) -> Task<Message> {
+        let Some(program) = self.setup.done.as_ref().and_then(|d| d.program.clone()) else { return Task::none() };
+        if self.setup.inert {
+            return Task::none();
+        }
+        match setup::launch(&program) {
+            Ok(()) => self.close_requested(),
+            Err(e) => {
+                self.report(Err(e));
+                Task::none()
+            }
+        }
+    }
+
+    /// Removes the local install: only what was recorded made; the owner's files stay.
+    fn setup_remove(&mut self) {
+        let Some(items) = self.setup.removing.take() else { return };
+        if self.setup.inert {
+            return;
+        }
+        let Some(sys) = self.setup.places.as_ref().and_then(|p| p.system_root.clone()) else { return };
+        let left = setup::remove(&items);
+        let mut r = self.setup.remembered.clone().unwrap_or_default();
+        r.installs.retain(|i| i.kind != "local");
+        r.choice = if r.installs.is_empty() { Chosen::RunHere } else { Chosen::Portable };
+        if items.iter().any(|m| m.what == What::Pointer) {
+            r.data = None;
+        }
+        let wrote = r.write(&sys);
+        self.report(wrote);
+        self.setup.remembered = Some(r);
+        let line = if left.is_empty() { "the local install was removed. your projects and settings stay".to_string() } else { left.join(" · ") };
+        self.status = Some((line, std::time::Instant::now()));
+    }
+
+    /// The setup screen, while open (a layer over every screen; nothing while closed).
+    pub(crate) fn setup_layer(&self) -> Element<'_, Message> {
+        if !self.setup.open {
+            return space().width(0).height(0).into();
+        }
+        let k = |m: SetupMsg| Message::Setup(m);
+        let close = crate::ui::menu::icon_button(Icon::Reset, 11.0, (!self.setup.running()).then(|| k(SetupMsg::Close)), false);
+        let close =
+            tooltip(close, container(text("close  esc").type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
+        let title = text("setup").type_size(20.0).font(theme::name()).color(theme::text());
+        let top = row![title, space().width(Length::Fill), close].align_y(Alignment::Center);
+        let body =
+            theme::scroll(container(self.setup_body()).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Shrink);
+        let panel = container(column![top, body].spacing(12)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::popover);
+        let scrim =
+            mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
+                background: Some(iced::Background::Color(theme::scrim())),
+                ..container::Style::default()
+            }))
+            .on_press(k(SetupMsg::Close));
+        iced::widget::stack![scrim, container(panel).center(Length::Fill).padding(48)].into()
+    }
+
+    fn setup_body(&self) -> Element<'_, Message> {
+        let s = &self.setup;
+        let intro = if s.first {
+            "welcome. where should tangents live on this computer, and where should it keep your work? closing this runs it from here, files in the system's usual place. setup stays in settings → help & credits."
+        } else {
+            "where tangents lives on this computer, and where it keeps your work."
+        };
+        let mut all =
+            vec![inset(text(intro).type_size(TEXT_SM).color(theme::text_dim())), self.setup_local(), self.setup_portable(), self.setup_here()];
+        all.push(self.setup_foot());
+        Column::with_children(all).spacing(sp::GROUP_GAP - 4.0).width(Length::Fill).into()
+    }
+
+    fn shown(&self, p: &Path) -> String {
+        self.setup.places.as_ref().map_or_else(|| p.display().to_string(), |pl| pl.shown(p))
+    }
+
+    fn setup_local(&self) -> Element<'_, Message> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Message::Setup(m);
+        let os = s.places.as_ref().map_or(Os::this(), |p| p.os);
+        let blocked = !s.why_local.is_empty();
+        let mut rows = vec![choice("install on this computer", s.local, (!blocked || s.local).then(|| k(SetupMsg::Local)))];
+        if s.local {
+            let program = s.program.as_deref().map(|p| self.shown(&program_path(os, p))).unwrap_or_else(|| "—".into());
+            rows.push(path_row("program", program, k(SetupMsg::Pick(Pick::Program))));
+            let data = s.data.as_deref().map(|p| self.shown(p)).unwrap_or_else(|| "—".into());
+            rows.push(path_row("app data", data, k(SetupMsg::Pick(Pick::Data))));
+            match os {
+                Os::Windows => {
+                    rows.push(sp::sub_toggle_line("desktop shortcut", s.desktop, k(SetupMsg::Desktop)));
+                    rows.push(sp::sub_toggle_line("start menu entry", s.menu, k(SetupMsg::Menu)));
+                }
+                Os::Other => {
+                    rows.push(sp::sub_toggle_line("application menu entry", s.menu, k(SetupMsg::Menu)));
+                    rows.push(sp::sub_toggle_line("desktop icon", s.desktop, k(SetupMsg::Desktop)));
+                }
+                Os::Mac => rows.push(note("copied to applications (your own, if the shared one cannot be written to). macos may ask you to confirm opening it the first time.")),
+            }
+            rows.push(note(format!("needs about {}{}", setup::mb(s.sizes.0), self.free_words(s.program.as_deref()))));
+        }
+        rows.extend(reasons(&s.why_local));
+        group("local install", rows)
+    }
+
+    fn setup_portable(&self) -> Element<'_, Message> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Message::Setup(m);
+        let mut rows = vec![choice("make a portable copy", s.portable, Some(k(SetupMsg::Portable)))];
+        if s.portable {
+            if s.drives.is_empty() {
+                rows.push(sub(dim_line("no removable drive found")));
+            }
+            for d in &s.drives {
+                let name = d.file_name().map_or_else(|| self.shown(d), |n| n.to_string_lossy().to_lowercase());
+                rows.push(sp::sub_toggle_line(name, s.at.as_ref() == Some(d), k(SetupMsg::Drive(d.clone()))));
+            }
+            let other = s.at.as_ref().filter(|a| !s.drives.contains(a)).map(|a| self.shown(a));
+            rows.push(sub(row![
+                action_sm("any folder…", (!s.inert).then(|| k(SetupMsg::Pick(Pick::Portable))), TEXT_SM),
+                small(other.unwrap_or_default())
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)));
+            if let Some(at) = &s.at {
+                rows.push(note(format!("makes {} with the app and its tangents-data folder", self.shown(&at.join(setup::APP_DIR)))));
+            }
+            rows.push(sp::sub_toggle_line("copy my projects and settings there", s.copy_data, k(SetupMsg::CopyData)));
+            let need = s.sizes.0 + if s.copy_data { s.sizes.1 } else { 0 };
+            rows.push(note(format!("this computer's build only · needs about {}{}", setup::mb(need), self.free_words(s.at.as_deref()))));
+            rows.extend(reasons(&s.why_portable));
+        }
+        group("portable", rows)
+    }
+
+    fn setup_here(&self) -> Element<'_, Message> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Message::Setup(m);
+        let on = !s.local && !s.portable;
+        let mut rows = vec![choice("nothing installed", on, Some(k(SetupMsg::RunHere)))];
+        if on {
+            let p = s.places.as_ref();
+            let beside = p.and_then(Places::beside).map(|b| self.shown(&b.join(crate::portable::DIR))).unwrap_or_default();
+            let here_blocked = p.and_then(Places::beside).is_none_or(|b| !setup::writable_at(&b));
+            let this = format!("in this folder · {beside}");
+            rows.push(if here_blocked {
+                sub(dim_line(format!("{this} · cannot be written to")))
+            } else {
+                sp::sub_toggle_line(this, s.here == Here::ThisFolder, k(SetupMsg::Here(Here::ThisFolder)))
+            });
+            let sys = p.and_then(|p| p.system_root.as_deref()).map(|d| self.shown(d)).unwrap_or_default();
+            rows.push(sp::sub_toggle_line(format!("the system location · {sys}"), s.here == Here::System, k(SetupMsg::Here(Here::System))));
+            let other = match &s.here {
+                Here::Other(d) => format!("other… · {}", self.shown(d)),
+                _ => "other…".into(),
+            };
+            rows.push(sp::sub_toggle_line(other, matches!(s.here, Here::Other(_)), k(SetupMsg::Pick(Pick::Other))));
+            rows.push(note("nothing is installed. the files are kept there from the next start."));
+            if s.here != Here::ThisFolder {
+                rows.extend(reasons(&s.why_here));
+            }
+        }
+        group("just run from here", rows)
+    }
+
+    /// " · N free" at `at`, when known.
+    fn free_words(&self, at: Option<&Path>) -> String {
+        let free = self.setup.places.as_ref().zip(at).and_then(|(p, a)| (p.free)(a));
+        free.map(|f| format!(" · {} free", setup::mb(f))).unwrap_or_default()
+    }
+
+    /// Under the choices: the say-so, the progress, the result, removal, and the button.
+    fn setup_foot(&self) -> Element<'_, Message> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Message::Setup(m);
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
+        if !s.confirm.is_empty() {
+            rows.push(inset(text("already there, and different:").type_size(TEXT_SM).color(theme::text())));
+            rows.extend(s.confirm.iter().map(|p| note(self.shown(p))));
+            rows.push(note("they are moved aside (renamed, kept), never overwritten or deleted."));
+            rows.push(inset(
+                row![primary("move aside and set up", Some(k(SetupMsg::Aside))), action_sm("cancel", Some(k(SetupMsg::Back)), TEXT_SM)].spacing(10),
+            ));
+        } else if let Some(job) = &s.job {
+            let line = job.lock().unwrap_or_else(PoisonError::into_inner).line.clone();
+            rows.push(inset(row![text("setting up").type_size(TEXT_SM).color(theme::text()), small(line)].spacing(10)));
+        } else if let Some(done) = &s.done {
+            rows.extend(self.setup_done(done));
+        } else {
+            let go = s.ready().then(|| k(SetupMsg::Go));
+            rows.push(inset(
+                row![primary("set up", go), action_sm("not now", Some(k(SetupMsg::Close)), TEXT_SM)].spacing(10).align_y(Alignment::Center),
+            ));
+        }
+        rows.extend(self.setup_remove_rows());
+        group("", rows)
+    }
+
+    fn setup_done(&self, done: &Finished) -> Vec<Element<'_, Message>> {
+        let k = |m: SetupMsg| Message::Setup(m);
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
+        let head = match &done.error {
+            Some(e) => format!("stopped: {e}"),
+            None if done.made.is_empty() => "done: nothing needed making.".into(),
+            None => "done. made:".into(),
+        };
+        rows.push(inset(text(head).type_size(TEXT_SM).color(theme::text())));
+        for m in &done.made {
+            let what = match m.what {
+                What::Program => "program",
+                What::Folder => "folder",
+                What::Shortcut => "shortcut",
+                What::Pointer => "data folder pointer",
+                What::Data => "data folder",
+                What::MovedAside => "moved aside, kept",
+            };
+            rows.push(note(format!("{what} · {}", self.shown(&m.path))));
+        }
+        if let Some(n) = &done.note {
+            rows.push(note(n.clone()));
+        }
+        let open = done.program.as_ref().filter(|_| done.error.is_none()).map(|_| k(SetupMsg::Launch));
+        let mut buttons = row![].spacing(10);
+        if open.is_some() {
+            buttons = buttons.push(primary("open the installed copy", open));
+        }
+        buttons = buttons.push(action_sm("close", Some(k(SetupMsg::Close)), TEXT_SM));
+        rows.push(inset(buttons));
+        if done.program.is_some() && cfg!(target_os = "macos") {
+            rows.push(note("opening it quits this one. macos may ask you to confirm opening a copied app."));
+        }
+        rows
+    }
+
+    fn setup_remove_rows(&self) -> Vec<Element<'_, Message>> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Message::Setup(m);
+        let installed = s.remembered.as_ref().map(Remembered::local_made).unwrap_or_default();
+        if installed.is_empty() {
+            return Vec::new();
+        }
+        let mut rows: Vec<Element<'_, Message>> = vec![space().height(6).into()];
+        match &s.removing {
+            Some(items) => {
+                rows.push(inset(text("remove local install deletes:").type_size(TEXT_SM).color(theme::text())));
+                rows.extend(items.iter().map(|m| note(self.shown(&m.path))));
+                rows.push(note("your projects and settings stay where they are."));
+                rows.push(inset(
+                    row![primary("remove", Some(k(SetupMsg::RemoveYes))), action_sm("cancel", Some(k(SetupMsg::Back)), TEXT_SM)].spacing(10),
+                ));
+            }
+            None => rows.push(inset(action_sm("remove local install…", (!s.running()).then(|| k(SetupMsg::Remove)), TEXT_SM))),
+        }
+        rows
+    }
+}
+
+/// The work on the setup thread: each part's plan run, what it made recorded beside the
+/// remembered choice.
+fn work(req: &Request, places: &Places, aside: bool, say: &dyn Fn(String)) -> Finished {
+    let sys = places.system_root.as_deref();
+    let mut done = Finished::default();
+    let mut r = sys.and_then(Remembered::read).unwrap_or_default();
+    let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let mut parts: Vec<(&str, Result<setup::Plan, String>)> = Vec::new();
+    if let Some(l) = &req.local {
+        parts.push(("local", setup::plan_local(l, places)));
+    }
+    if let Some(pt) = &req.portable {
+        parts.push(("portable", setup::plan_portable(pt, places)));
+    }
+    if parts.is_empty() {
+        parts.push(("here", setup::plan_here(&req.here, places)));
+    }
+    for (kind, plan) in parts {
+        let out = match plan {
+            Ok(plan) => {
+                done.program = done.program.or(plan.program.clone());
+                setup::run(&plan, places.os, sys, aside, say)
+            }
+            Err(e) => setup::Outcome { made: Vec::new(), error: Some(e) },
+        };
+        if kind != "here" && !out.made.is_empty() {
+            r.installs.push(Install { kind: kind.into(), when: when.clone(), made: out.made.clone() });
+        }
+        done.made.extend(out.made);
+        if out.error.is_some() {
+            done.error = out.error;
+            break;
+        }
+    }
+    r.choice = req.chosen();
+    r.data = match (&req.local, &req.here) {
+        (Some(l), _) => Some(l.data.clone()).filter(|d| Some(d.as_path()) != sys),
+        (None, Here::Other(d)) if req.portable.is_none() => Some(d.clone()),
+        (None, Here::ThisFolder) if req.portable.is_none() => places.beside().map(|b| b.join(crate::portable::DIR)),
+        _ => None,
+    };
+    if let Some(s) = sys
+        && let Err(e) = r.write(s)
+    {
+        done.error = done.error.or(Some(e));
+    }
+    if req.local.is_none() && req.portable.is_none() && done.error.is_none() {
+        done.note = Some("tangents keeps its files there from the next start.".into());
+    } else if req.local.as_ref().is_some_and(|l| Some(l.data.as_path()) != sys) {
+        done.note = Some("the installed copy keeps its files in the chosen folder from its first start.".into());
+    }
+    say("done".into());
+    done
+}
+
+/// Where the program ends up in folder `at`.
+fn program_path(os: Os, at: &Path) -> PathBuf {
+    match os {
+        Os::Mac => at.join("tangents.app"),
+        Os::Windows => at.join(setup::APP_DIR).join("tangents.exe"),
+        Os::Other => at.join(setup::APP_DIR).join("tangents"),
+    }
+}
+
+/// A choice's line: its LED and words; greyed (no press) when it cannot be done here.
+fn choice<'a>(words: &'static str, on: bool, press: Option<Message>) -> Element<'a, Message> {
+    let enabled = press.is_some();
+    let ink = if !enabled {
+        theme::fade(theme::text_dim(), crate::ui::controls::DISABLED)
+    } else if on {
+        theme::text()
+    } else {
+        theme::text_dim()
+    };
+    let line =
+        row![crate::ui::controls::led(on, theme::accent(), enabled), text(words).type_size(TEXT_MD).color(ink)].spacing(8).align_y(Alignment::Center);
+    button(line).padding([4.0, sp::INSET]).width(Length::Fill).style(crate::ui::controls::toggle_style(on)).on_press_maybe(press).into()
+}
+
+/// A path and its "change…".
+fn path_row<'a>(label: &'static str, path: String, change: Message) -> Element<'a, Message> {
+    sp::setting(
+        label,
+        row![text(path).type_size(TEXT_SM).color(theme::text()).width(Length::Fill), action_sm("change…", Some(change), TEXT_SM)]
+            .spacing(10)
+            .align_y(Alignment::Center),
+    )
+}
+
+fn small<'a>(words: impl Into<String>) -> Element<'a, Message> {
+    text(words.into()).type_size(TEXT_SM).color(theme::text_faint()).into()
+}
+
+/// A line that cannot be chosen: greyed words.
+fn dim_line<'a>(words: impl Into<String>) -> Element<'a, Message> {
+    let ink = theme::fade(theme::text_dim(), crate::ui::controls::DISABLED);
+    let line = row![crate::ui::controls::led(false, theme::accent(), false), text(words.into()).type_size(TEXT_MD).color(ink)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    container(line).padding([4.0, sp::INSET]).into()
+}
+
+/// One indent in.
+fn sub<'a>(e: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(e).padding(Padding { left: sp::INDENT, ..Padding::ZERO }).into()
+}
+
+/// Why a choice cannot be done here.
+fn reasons<'a>(why: &[String]) -> Vec<Element<'a, Message>> {
+    why.iter().map(|w| note(format!("unavailable: {w}"))).collect()
+}
+
+// ---- the look-only instance -------------------------------------------------------------------
+
+fn look_plenty(_: &Path) -> Option<u64> {
+    Some(412 * 1024 * 1_048_576)
+}
+
+fn look_little(_: &Path) -> Option<u64> {
+    Some(4 * 1_048_576)
+}
+
+/// Made-up places in the look-only instance's own folder: an applications folder, a home, a
+/// drive called stick, and the app (a few files) in downloads. Shown as if at `/`.
+fn look_places() -> Places {
+    let Some(base) = crate::isolation::root().map(|r| r.join("setup-look")) else { return Places::nowhere() };
+    let home = base.join("Users/you");
+    let app = base.join("Users/you/Downloads/tangents.app/Contents/MacOS/tangents");
+    for d in
+        [base.join("Applications"), base.join("Volumes/stick"), home.join("Library/Application Support/tangents/projects/a"), home.join("Desktop")]
+    {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Some(dir) = app.parent() {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(&app, vec![0u8; 180 * 1024]);
+    }
+    let h = home.display().to_string();
+    let env = move |k: &str| (k == "HOME" || k == "USERPROFILE").then(|| h.clone());
+    let mut p = Places::for_os(Os::Mac, env, Some(app));
+    p.programs = vec![base.join("Applications"), home.join("Applications")];
+    p.volume_roots = vec![base.join("Volumes")];
+    p.free = look_plenty;
+    p.shown_root = Some(base);
+    p
+}
+
+/// The look steps (`msg=setup`, `setup:first`, `setup:<local|portable|both|here-folder|
+/// here-other|none|progress|confirm|done|remove>`): the screen on the made-up places.
+pub fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
+    let what = if name == "setup" { "" } else { name.strip_prefix("setup:")? };
+    let places = look_places();
+    let data = places.system_root.clone();
+    app.setup_open(places, data, what == "first", true);
+    let s = &mut app.setup;
+    let base = s.places.as_ref().and_then(|p| p.shown_root.clone()).unwrap_or_default();
+    match what {
+        "" | "first" => {}
+        "local" => s.local = true,
+        "portable" => (s.portable, s.copy_data) = (true, true),
+        "both" => (s.local, s.portable) = (true, true),
+        "here-folder" => s.here = Here::ThisFolder,
+        "here-other" => s.here = Here::Other(base.join("Users/you/Music/tangents")),
+        "none" => {
+            // No drive, too little space for the app.
+            if let Some(p) = s.places.as_mut() {
+                p.free = look_little;
+                p.volume_roots.clear();
+            }
+            s.drives.clear();
+            s.at = None;
+            (s.local, s.portable) = (true, true);
+        }
+        "progress" => {
+            s.local = true;
+            let line = "1 of 2 · /Applications/tangents.app · copying 84 mb of 180 mb".to_string();
+            s.job = Some(Arc::new(Mutex::new(Job { line, done: None })));
+        }
+        "confirm" => {
+            s.local = true;
+            s.confirm = vec![base.join("Applications/tangents.app")];
+        }
+        "done" | "remove" => look_done(s, &base, what == "remove"),
+        _ => return Some(false),
+    }
+    s.refresh();
+    Some(true)
+}
+
+fn look_done(s: &mut SetupState, base: &Path, removing: bool) {
+    s.local = true;
+    s.portable = true;
+    let made = vec![
+        Made { path: base.join("Applications/tangents.app"), what: What::Program },
+        Made { path: base.join("Volumes/stick/tangents"), what: What::Folder },
+        Made { path: base.join("Volumes/stick/tangents/tangents.app"), what: What::Program },
+        Made { path: base.join("Volumes/stick/tangents/tangents-data"), what: What::Data },
+    ];
+    let local = Install { kind: "local".into(), when: "2026-12-21 15:30".into(), made: made[..1].to_vec() };
+    s.remembered = Some(Remembered { choice: Chosen::LocalAndPortable, data: None, installs: vec![local] });
+    if removing {
+        s.removing = s.remembered.as_ref().map(Remembered::local_made);
+    } else {
+        s.done = Some(Finished { made, error: None, program: Some(base.join("Applications/tangents.app")), note: None });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tempdir::TempDir;
+
+    fn plenty(_: &Path) -> Option<u64> {
+        Some(1 << 40)
+    }
+
+    /// Places all inside `base` (Linux layout, so every step can run here).
+    fn places(base: &Path) -> Places {
+        let b = base.display().to_string();
+        let env = move |k: &str| match k {
+            "HOME" => Some(format!("{b}/home")),
+            "USER" => Some("u".into()),
+            _ => None,
+        };
+        let mut p = Places::for_os(Os::Other, env, Some(base.join("dl/tangents")));
+        p.volume_roots = vec![base.join("media")];
+        p.free = plenty;
+        p
+    }
+
+    fn app() -> Tangents {
+        let (studio, projects, _) = super::super::Projects::boot(None);
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    }
+
+    fn wait(a: &mut Tangents) {
+        for _ in 0..500 {
+            a.setup_tick();
+            if a.setup.job.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("setup did not finish");
+    }
+
+    fn files(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map(|es| es.flatten().map(|e| if e.path().is_dir() { 1 + files(&e.path()) } else { 1 }).sum()).unwrap_or(0)
+    }
+
+    #[test]
+    fn the_look_only_instance_is_inert() {
+        let dir = TempDir::new("tangents-setup-inert");
+        std::fs::create_dir_all(dir.join("dl")).unwrap();
+        std::fs::write(dir.join("dl/tangents"), "exe").unwrap();
+        std::fs::create_dir_all(dir.join("media/stick")).unwrap();
+        let before = files(&dir);
+        let mut a = app();
+        a.setup_open(places(&dir), None, true, true);
+        for m in [
+            SetupMsg::Local,
+            SetupMsg::Portable,
+            SetupMsg::Go,
+            SetupMsg::Aside,
+            SetupMsg::Launch,
+            SetupMsg::Pick(Pick::Other),
+            SetupMsg::Remove,
+            SetupMsg::RemoveYes,
+        ] {
+            let _ = a.update(Message::Setup(m));
+        }
+        assert!(a.setup.job.is_none() && a.setup.done.is_none());
+        let _ = a.update(Message::Setup(SetupMsg::Close));
+        assert!(!a.setup.open);
+        assert_eq!(files(&dir), before, "nothing made, nothing remembered");
+        // The tests' own places are nowhere: nothing to install from.
+        assert!(Places::this().exe.is_none());
+    }
+
+    #[test]
+    fn a_first_start_closed_runs_from_here_remembered() {
+        let dir = TempDir::new("tangents-setup-close");
+        let mut a = app();
+        let p = places(&dir);
+        let sys = p.system_root.clone().unwrap();
+        a.setup_open(p, None, true, false);
+        assert!(a.setup.open && a.setup.first);
+        assert!(!a.setup.local && !a.setup.portable, "just run from here, until something is ticked");
+        let _ = a.update(Message::Setup(SetupMsg::Close));
+        assert_eq!(Remembered::read(&sys), Some(Remembered::default()));
+        assert!(!setup::needs_setup(Some(&sys), false));
+        // Escape closes it too, and it takes every other key.
+        a.setup_open(places(&dir), None, false, false);
+        assert!(a.setup.open);
+    }
+
+    #[test]
+    fn a_local_install_from_the_screen_then_removed() {
+        let dir = TempDir::new("tangents-setup-screen");
+        std::fs::create_dir_all(dir.join("dl")).unwrap();
+        std::fs::write(dir.join("dl/tangents"), "exe").unwrap();
+        let mut a = app();
+        let p = places(&dir);
+        let sys = p.system_root.clone().unwrap();
+        a.setup_open(p, None, false, false);
+        let _ = a.update(Message::Setup(SetupMsg::Local));
+        assert!(a.setup.why_local.is_empty(), "{:?}", a.setup.why_local);
+        assert!(a.setup.ready());
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        wait(&mut a);
+        let done = a.setup.done.clone().unwrap();
+        assert_eq!(done.error, None);
+        let prog = dir.join("home/.local/opt/tangents/tangents");
+        assert_eq!(done.program.as_deref(), Some(prog.as_path()));
+        assert!(prog.exists() && dir.join("home/.local/share/applications/tangents.desktop").exists());
+        let r = Remembered::read(&sys).unwrap();
+        assert_eq!((r.choice, r.installs.len()), (Chosen::Local, 1));
+        // Again: the same things there, nothing in the way, nothing new.
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        assert!(a.setup.confirm.is_empty());
+        wait(&mut a);
+        // Remove: listed first, then only those go; the data folder stays.
+        let _ = a.update(Message::Setup(SetupMsg::Remove));
+        let listed = a.setup.removing.clone().unwrap();
+        assert!(listed.iter().any(|m| m.path == prog));
+        let _ = a.update(Message::Setup(SetupMsg::RemoveYes));
+        assert!(!prog.exists() && !dir.join("home/.local/share/applications/tangents.desktop").exists());
+        assert!(sys.exists(), "the data folder stays");
+        assert!(Remembered::read(&sys).unwrap().local_made().is_empty());
+    }
+
+    #[test]
+    fn something_in_the_way_waits_for_the_say_so() {
+        let dir = TempDir::new("tangents-setup-confirm");
+        std::fs::create_dir_all(dir.join("dl")).unwrap();
+        std::fs::write(dir.join("dl/tangents"), "exe").unwrap();
+        let theirs = dir.join("home/.local/opt/tangents/tangents");
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, "another tangents").unwrap();
+        let mut a = app();
+        a.setup_open(places(&dir), None, false, false);
+        let _ = a.update(Message::Setup(SetupMsg::Local));
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        assert_eq!(a.setup.confirm, std::slice::from_ref(&theirs));
+        assert!(a.setup.job.is_none());
+        let _ = a.update(Message::Setup(SetupMsg::Back));
+        assert!(a.setup.confirm.is_empty());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "another tangents");
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        let _ = a.update(Message::Setup(SetupMsg::Aside));
+        wait(&mut a);
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "exe");
+        let aside = a.setup.done.as_ref().unwrap().made.iter().find(|m| m.what == What::MovedAside).cloned().unwrap();
+        assert_eq!(std::fs::read_to_string(aside.path).unwrap(), "another tangents");
+    }
+
+    #[test]
+    fn unavailable_choices_are_greyed_with_why() {
+        let dir = TempDir::new("tangents-setup-grey");
+        let mut a = app();
+        a.setup_open(places(&dir), None, false, false);
+        assert!(a.setup.drives.is_empty());
+        assert!(!a.setup.why_local.is_empty(), "no program to copy: {:?}", a.setup.why_local);
+        let _ = a.update(Message::Setup(SetupMsg::Local));
+        assert!(!a.setup.local, "a greyed choice cannot be ticked");
+        let _ = a.update(Message::Setup(SetupMsg::Portable));
+        assert!(!a.setup.ready(), "no drive chosen");
+        assert!(a.view.popup.is_none());
+    }
+}

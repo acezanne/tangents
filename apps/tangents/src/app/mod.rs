@@ -166,6 +166,7 @@ pub mod arrangement;
 mod arrange_view;
 mod settings;
 pub mod settings_panel;
+pub(crate) mod setup_view;
 pub mod settings_side;
 pub mod tool_row;
 mod settings_view;
@@ -451,6 +452,8 @@ pub enum Message {
     OpenDataFolder,
     /// The credits (see `credits`).
     Credits(credits::CreditsMsg),
+    /// The setup screen (see `setup_view`).
+    Setup(setup_view::SetupMsg),
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
     /// The piano room (see `piano_room`).
@@ -713,6 +716,8 @@ pub struct Tangents {
     pub(crate) bring: bring::BringState,
     /// The credits dialog (see `credits`).
     pub(crate) credits: credits::CreditsState,
+    /// The setup screen (see `setup_view`).
+    pub(crate) setup: setup_view::SetupState,
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
     /// The piano room (see `piano_room`).
@@ -884,6 +889,11 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
         // The window locks the project it has open (the command line leaves it alone).
         app.locking = shot.is_none() && !crate::isolation::offline();
         app.keep_lock();
+        // A first start: the setup screen before the welcome screen (never in screenshots,
+        // tests or the look-only instance; see `setup::needs_setup`).
+        if welcome && !crate::isolation::offline() && crate::setup::first_start() {
+            let _ = app.setup_msg(setup_view::SetupMsg::First);
+        }
         app.shot = shot;
         let mut task = Task::none();
         if let Some(plan) = app.shot.as_ref().map(|s| s.plan.clone()) {
@@ -1020,7 +1030,7 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 10] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 11] = [
         hotspots::look_step,
         slides::look_step,
         note_handles::look_step,
@@ -1031,6 +1041,7 @@ fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         todo_pick::look_step,
         inst_switch::look_step,
         xf_panel::look_step,
+        setup_view::look_step,
     ];
     steps.into_iter().find_map(|step| step(app, name))
 }
@@ -1886,8 +1897,10 @@ impl Tangents {
     pub fn boot_welcome(store: Option<Store>) -> Tangents {
         let (studio, projects, note) = Projects::placeholder(store);
         let mut app = Tangents::with(studio, projects);
-        if let Some(n) = note {
-            app.status = Some((n, Instant::now()));
+        // A portable or pointed-to folder passed over is said once here too.
+        let said: Vec<String> = [crate::portable::notice(), crate::setup::notice(), note].into_iter().flatten().collect();
+        if !said.is_empty() {
+            app.status = Some((said.join(" · "), Instant::now()));
         }
         app.show_welcome(false);
         app
@@ -1896,13 +1909,10 @@ impl Tangents {
     pub fn boot(store: Option<Store>) -> Tangents {
         let (studio, projects, note) = Projects::boot(store);
         let mut app = Tangents::with(studio, projects);
-        // A portable folder passed over is said once (see `portable`).
-        let note = match (crate::portable::notice(), note) {
-            (Some(a), Some(b)) => Some(format!("{a} · {b}")),
-            (a, b) => a.or(b),
-        };
-        if let Some(n) = note {
-            app.status = Some((n, Instant::now()));
+        // A portable or pointed-to folder passed over is said once (see `portable`, `setup`).
+        let said: Vec<String> = [crate::portable::notice(), crate::setup::notice(), note].into_iter().flatten().collect();
+        if !said.is_empty() {
+            app.status = Some((said.join(" · "), Instant::now()));
         }
         app
     }
@@ -2104,6 +2114,7 @@ impl Tangents {
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
             credits: credits::CreditsState::default(),
+            setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
@@ -2377,6 +2388,13 @@ impl Tangents {
                     let _ = self.computer_key(&event);
                     return Task::none();
                 }
+                // The setup screen takes no shortcuts but escape (over the welcome screen too).
+                if self.setup.open {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        return self.setup_msg(setup_view::SetupMsg::Close);
+                    }
+                    return Task::none();
+                }
                 // The welcome screen takes every key.
                 if self.gallery.welcome.is_some() {
                     return self.welcome_key(&event);
@@ -2526,6 +2544,7 @@ impl Tangents {
             Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Bring(m) => return self.bring_msg(m),
             Message::Credits(m) => self.credits_msg(m),
+            Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
             Message::Room(m) => return self.room_msg(m),
             Message::PianoHd(i) => self.piano_hd_msg(i),
@@ -2648,6 +2667,7 @@ impl Tangents {
             ("export", self.export.busy()),
             ("device scan", self.devices.scanning()),
             ("extract", self.extract.busy()),
+            ("setup", self.setup.job.is_some()),
             ("kits", self.kits.busy()),
             ("stretching", self.studio.stretching()),
             ("status", self.status.is_some()),
@@ -3064,6 +3084,7 @@ impl Tangents {
         self.events_tick();
         self.devices_tick();
         self.extract_tick();
+        self.setup_tick();
         self.controls_tick();
         self.phone_tick();
         self.history_tick();

@@ -334,7 +334,13 @@ impl Tangents {
                 "data folder",
                 vec![
                     note(format!("{}{portable}", d.display())),
-                    inset(crate::ui::controls::action_sm("open data folder", Some(Message::OpenDataFolder), SMALL)),
+                    inset(
+                        row![
+                            crate::ui::controls::action_sm("open data folder", Some(Message::OpenDataFolder), SMALL),
+                            crate::ui::controls::action_sm("setup…", Some(Message::Setup(super::setup_view::SetupMsg::Open)), SMALL)
+                        ]
+                        .spacing(10),
+                    ),
                 ],
             ));
         }

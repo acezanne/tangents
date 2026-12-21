@@ -787,9 +787,9 @@ pub fn default_root() -> Option<PathBuf> {
 }
 
 /// The owner's data folder: the portable one beside the app when there is one (see
-/// `portable`), else the system's.
+/// `portable`), else the one the setup's pointer file names, else the system's (see `setup`).
 pub fn owner_root() -> Option<PathBuf> {
-    crate::portable::root().map(Path::to_path_buf).or_else(system_root)
+    crate::setup::owner_root()
 }
 
 /// The tangents data folder for this system (the owner's).
