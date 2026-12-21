@@ -644,15 +644,16 @@ impl Tangents {
         r = r.push(self.input_chooser(t, false));
         let rec_open = self.roll_rec.open == Some(t);
         let recording = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
+        r = r.push(crate::ui::audio_header::tip(
+            menu::icon_button(Icon::Extract, 14.0, Some(msg(RollMsg::Extract)), false),
+            "extract to shapes: a canvas shape instrument with these notes (this track stays)",
+        ));
+        // Record directly left of mute and solo.
         r = r.push(crate::ui::head_buttons::rec(
             rec_open,
             recording,
             super::roll_record::toggle(id),
             "record from the midi inputs and the computer keyboard: at once; again stops, then keeps the piece picked",
-        ));
-        r = r.push(crate::ui::audio_header::tip(
-            menu::icon_button(Icon::Extract, 14.0, Some(msg(RollMsg::Extract)), false),
-            "extract to shapes: a canvas shape instrument with these notes (this track stays)",
         ));
         let solo = Message::Mix(super::mixer::MixMsg::Solo(crate::model::mix::Channel::Roll(id)));
         r = r.push(crate::ui::head_buttons::mute_solo(muted, self.studio.soloed(t), msg(RollMsg::Mute), solo));

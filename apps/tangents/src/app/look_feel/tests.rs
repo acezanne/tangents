@@ -258,3 +258,40 @@ fn the_crossfader_band_takes_its_own_colour_and_keeps_it_in_the_prefs() {
     assert!(Store::new(root.to_path_buf()).prefs().theme.dark.crossfader.is_none());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_ghost_note_opacity_is_kept_and_zero_hides_the_ghosts() {
+    let root = crate::tempdir::TempDir::new("tangents-ghost-opacity");
+    let boot = || Tangents::boot(Some(Store::new(root.to_path_buf())));
+    let mut a = boot();
+    assert_eq!(a.look.prefs.ghost_opacity, None, "unset: the default");
+    assert!((a.look.prefs.ghost() - f32::from(crate::model::theme::GHOST_DEFAULT) / 100.0).abs() < 1e-6);
+    let _ = a.update(look(LookMsg::Ghost(0.3)));
+    assert_eq!(Store::new(root.to_path_buf()).prefs().theme.ghost_opacity, None, "not kept while dragged");
+    let _ = a.update(look(LookMsg::GhostDone));
+    assert_eq!(Store::new(root.to_path_buf()).prefs().theme.ghost_opacity, Some(30));
+    drop(a);
+    let mut a = boot();
+    assert_eq!(a.look.prefs.ghost_opacity, Some(30), "the next start has it");
+    let _ = a.update(look(LookMsg::Ghost(0.0)));
+    assert_eq!(a.look.prefs.ghost(), 0.0);
+    // In the window: a held line's ghost note shows at the default and not at 0.
+    a.look.prefs.ghost_opacity = None;
+    let Ok(mut l) = Look::new(a) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for step in ["size=1440x900", "msg=editor:canvas", "msg=tool:line", "drag=500,450,900,450", "key=escape", "msg=tool:curve"] {
+        l.step(step).unwrap();
+    }
+    assert_eq!(l.app.canvas.shapes.len(), 1, "a line drawn");
+    l.settle(&[]);
+    let shown = l.pixels();
+    let _ = l.app.update(look(LookMsg::Ghost(0.0)));
+    l.settle(&[]);
+    let hidden = l.pixels();
+    assert_ne!(shown.2, hidden.2, "the ghosts were drawn, and at 0 they are not");
+    let _ = l.app.update(look(LookMsg::Ghost(0.9)));
+    l.settle(&[]);
+    assert_ne!(l.pixels().2, hidden.2);
+}

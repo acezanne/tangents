@@ -231,6 +231,8 @@ pub struct Canvas<'a> {
     pub by_note: bool,
     /// Notes drawn as fake waveforms (see `ui::note_wave`), else bars.
     pub waves: bool,
+    /// The ghost notes' opacity, 0 to 1 (0: not drawn; see `model::theme::GHOST_DEFAULT`).
+    pub ghost_opacity: f32,
     pub scales: Vec<ScaleMap>,
     pub active: usize,
     pub tool: CanvasTool,
@@ -382,7 +384,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
             i.speed.iter().for_each(|v| v.to_bits().hash(h));
         }
         s.nudge_ms.map(f32::to_bits).hash(h);
-        (s.mod_curve, s.wrap, &s.group).hash(h);
+        (s.mod_curve, s.wrap, &s.group, s.per_step, &s.grid).hash(h);
         if let Some(b) = &s.block {
             (b.steps, b.skew.to_bits(), b.roll.to_bits()).hash(h);
             b.chord.as_ref().map(|c| (&c.pitches, c.at.to_bits())).hash(h);
@@ -1276,29 +1278,29 @@ impl Canvas<'_> {
         Rectangle { x: x0 + 0.5, y: y - h / 2.0, width: (x1 - x0 - 1.0).max(3.0), height: h }
     }
 
-    /// The quiet layer: every note the shapes render, a faint pill on its line under the shapes
-    /// (the shape stays the figure). Faint by a contrast floor against the background, so a dark
-    /// ink reads as clearly as a light one; the active instrument's a little clearer.
+    /// The quiet layer: every note the shapes render, a faint flat ghost on its line under the
+    /// shapes (the shape stays the figure): no outline, no texture, at the ghost opacity (0:
+    /// none). Its ink is a contrast floor against the background, so a dark ink reads as clearly
+    /// as a light one; the active instrument's a little clearer.
     fn draw_notes(&self, f: &mut Frame, size: Size) {
+        if self.ghost_opacity <= 0.0 {
+            return;
+        }
         let area = timeline::body(size.width, RULER_H, size.height);
-        // Opaque tints per instrument: (fill, edge).
-        let inks: Vec<(Color, Color)> = (0..self.colors.len().max(self.active + 1))
+        let ghost = self.ghost_opacity;
+        // Per instrument: the ghosts' ink (the strength the old outline had) at the opacity.
+        let inks: Vec<Color> = (0..self.colors.len().max(self.active + 1))
             .map(|i| {
-                let (fill, edge) = if i == self.active { NOTE_ACTIVE } else { NOTE_OTHER };
-                let c = self.color(i);
-                let a = self.alpha_of(i);
-                (fade(theme::faint(c, theme::background(), fill), a), fade(theme::faint(c, theme::background(), edge), a))
+                let (_, edge) = if i == self.active { NOTE_ACTIVE } else { NOTE_OTHER };
+                fade(theme::faint(self.color(i), theme::background(), edge), self.alpha_of(i) * ghost)
             })
             .collect();
-        // By note: per pitch class, the active instrument's and the others' (opaque; faded by
-        // the instrument's alpha at each note).
-        let by_pc: Vec<[(Color, Color); 12]> = if self.by_note {
+        // By note: per pitch class, the others' and the active instrument's (faded by the
+        // instrument's alpha at each note).
+        let by_pc: Vec<[Color; 12]> = if self.by_note {
             [NOTE_OTHER, NOTE_ACTIVE]
                 .iter()
-                .map(|(fill, edge)| {
-                    let t = crate::ui::note_colour::table();
-                    t.map(|c| (theme::faint(c, theme::background(), *fill), theme::faint(c, theme::background(), *edge)))
-                })
+                .map(|(_, edge)| crate::ui::note_colour::table().map(|c| fade(theme::faint(c, theme::background(), *edge), ghost)))
                 .collect()
         } else {
             Vec::new()
@@ -1309,28 +1311,20 @@ impl Canvas<'_> {
                 if r.x > size.width || r.x + r.width < GUTTER || r.y > size.height || r.y + r.height < RULER_H {
                     continue;
                 }
-                let Some((mut fill, mut edge)) = inks.get(n.inst).copied() else { continue };
+                let Some(mut fill) = inks.get(n.inst).copied() else { continue };
                 if let Some(t) = by_pc.get(usize::from(n.inst == self.active)) {
-                    let (a, (c, e)) = (self.alpha_of(n.inst), t[usize::from(crate::model::note_colour::pitch_class(i32::from(n.pitch)))]);
-                    (fill, edge) = (fade(c, a), fade(e, a));
+                    fill = fade(t[usize::from(crate::model::note_colour::pitch_class(i32::from(n.pitch)))], self.alpha_of(n.inst));
                 }
                 if self.waves {
-                    crate::ui::note_wave::rest(f, &self.wave_of(n), fill, edge, (GUTTER, size.width));
+                    crate::ui::note_wave::rest(f, &self.wave_of(n), fill);
                     continue;
                 }
-                let radius = r.height / 2.0;
-                rounded(f, r, radius, fill);
-                let e = Path::rounded_rectangle(
-                    Point::new(r.x + 0.5, r.y + 0.5),
-                    Size::new((r.width - 1.0).max(0.0), r.height - 1.0),
-                    (radius - 0.5).max(0.0).into(),
-                );
-                f.stroke(&e, Stroke::default().with_width(1.0).with_color(edge));
+                rounded(f, r, r.height / 2.0, fill);
             }
             if self.waves {
                 for (a, b) in crate::ui::note_wave::legato(&self.notes) {
                     let (na, nb) = (&self.notes[a], &self.notes[b]);
-                    let Some((_, edge)) = inks.get(na.inst).copied() else { continue };
+                    let Some(edge) = inks.get(na.inst).copied() else { continue };
                     let (p0, p1) = (Point::new(self.view.x_of(na.to) - 0.5, self.view.y_of(na.degree)), Point::new(self.view.x_of(nb.from) + 0.5, self.view.y_of(nb.degree)));
                     if p0.x > size.width || p0.x < GUTTER {
                         continue;
@@ -1904,7 +1898,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             for n in &self.notes {
                 (n.inst, n.from.to_bits(), n.to.to_bits(), n.degree.to_bits(), n.pitch).hash(h);
             }
-            (&self.muted, self.active, self.by_note, self.waves).hash(h);
+            (&self.muted, self.active, self.by_note, self.waves, self.ghost_opacity.to_bits()).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }

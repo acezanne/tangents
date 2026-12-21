@@ -126,7 +126,7 @@ impl Tangents {
         let Some(n) = notes.get(index) else { return d.orig.clone() };
         let t = self.canvas_view().to_pt(at.x, at.y).t;
         let free = mods.shift || !self.view.snap;
-        let len = slide::dragged_len(n, side, t, self.inst_steps(s.inst).beats(), free);
+        let len = slide::dragged_len(n, side, t, self.shape_steps(s).beats(), free);
         let was = slide::slides_at(s, n.from)[side.index()];
         if (len - was).abs() < 1e-9 {
             return d.orig.clone();

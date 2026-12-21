@@ -1,6 +1,7 @@
 //! The canvas' notes as fake waveforms: each note a symmetric envelope silhouette on its pitch
 //! line (a quick attack to full height, a slight decay to a sustain, a gentle release to
-//! nothing) with a fine sine-like zigzag inside; a thin bent line joins a note held into the
+//! nothing), flat at rest (a ghost) and with a fine sine-like zigzag inside while it sounds; a
+//! thin bent line joins a note held into the
 //! next; and while playing the playhead glows as a line through the sounding notes.
 //! The shapes are pure (`outline`, `height_at`, `legato`); the drawing is a few paths a note.
 
@@ -130,13 +131,9 @@ fn texture(w: &Wave, lo: f32, hi: f32) -> Option<Path> {
     }))
 }
 
-/// A note at rest: the faint envelope in `fill`, its edge and texture in `edge`.
-pub fn rest(f: &mut Frame, w: &Wave, fill: Color, edge: Color, clip: (f32, f32)) {
+/// A note at rest (a ghost): the envelope flat in `fill`, no edge, no texture.
+pub fn rest(f: &mut Frame, w: &Wave, fill: Color) {
     f.fill(&silhouette(w), Fill { style: fill.into(), ..Fill::default() });
-    f.stroke(&silhouette(w), Stroke::default().with_width(1.0).with_color(edge));
-    if let Some(t) = texture(w, clip.0, clip.1) {
-        f.stroke(&t, Stroke::default().with_width(0.8).with_color(fade(edge, 0.7)));
-    }
 }
 
 /// The envelope's half-height (points) at `x` on a note drawn as `w`; zero outside it.

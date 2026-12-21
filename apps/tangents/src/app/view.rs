@@ -525,6 +525,7 @@ impl Tangents {
             scale,
             head: self.head(),
             waves: self.look.prefs.notes_as_waves.0,
+            ghost_opacity: self.look.prefs.ghost(),
             notes: self.rendered_marks().into_iter().filter(|n| shown(n.inst)).collect(),
             timing: self.capsule_marks().into_iter().filter(|n| shown(n.0.inst)).collect(),
             marks: self.look.prefs.timing.marks,

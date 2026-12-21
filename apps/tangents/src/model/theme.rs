@@ -50,6 +50,17 @@ impl ModeColors {
     }
 }
 
+/// The canvas' ghost notes' opacity unless set (percent): about the strength the filled and
+/// outlined notes had before they went flat.
+pub const GHOST_DEFAULT: u8 = 45;
+
+impl ThemePrefs {
+    /// The canvas' ghost notes' opacity, 0 to 1.
+    pub fn ghost(&self) -> f32 {
+        f32::from(self.ghost_opacity.unwrap_or(GHOST_DEFAULT).min(100)) / 100.0
+    }
+}
+
 /// Whether the canvas' notes are drawn as waves (the default) or bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -124,6 +135,10 @@ pub struct ThemePrefs {
     /// The screens' transitions: their speed and easing (see `app::slide`).
     #[serde(default, skip_serializing_if = "Transitions::is_default")]
     pub transitions: Transitions,
+    /// The canvas' ghost notes' opacity, percent (none: [`GHOST_DEFAULT`]; 0 hides them). UI
+    /// only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ghost_opacity: Option<u8>,
 }
 
 /// How the screens change (UI only): the speed, in percent of the designed durations' pace (50
@@ -308,6 +323,7 @@ mod tests {
             notes_as_waves: NotesAsWaves(false),
             typography: crate::model::typography::Typography::default(),
             transitions: Transitions { speed: 150, easing: 80 },
+            ghost_opacity: Some(30),
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();

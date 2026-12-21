@@ -108,6 +108,8 @@ pub enum Icon {
     Expression,
     /// The knife: a blade and its handle.
     Knife,
+    /// A note per grid step: a held note cut into repeated ones on the grid's ticks.
+    PerStep,
     /// Locked: a padlock.
     Lock,
     /// Unlocked: the padlock, its shackle swung open (the canvas list's lock while off).
@@ -603,6 +605,13 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(10.0, 15.0), (10.0, 9.0), (22.5, 9.0)]);
             b.bezier_curve_to(p(19.5, 13.5), p(15.0, 15.0), p(10.0, 15.0));
             b.close();
+        }
+        Icon::PerStep => {
+            for x in [3.5, 9.5, 15.5] {
+                poly(b, &[(x, 12.0), (x + 5.0, 12.0)]);
+                poly(b, &[(x, 16.5), (x, 19.0)]);
+            }
+            poly(b, &[(21.5, 16.5), (21.5, 19.0)]);
         }
         Icon::Lock => {
             b.rounded_rectangle(p(5.5, 11.5), Size::new(13.0, 9.0), 1.5.into());

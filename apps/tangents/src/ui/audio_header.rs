@@ -83,14 +83,14 @@ impl<'a> Header<'a> {
         if self.empty {
             r = r.push(choose_button(t));
         }
-        // Record, then extract (notes from the audio).
-        let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
-        r = r.push(container(crate::ui::head_buttons::rec(self.rec_open, self.recording, crate::app::record::toggle(t), rec_tip)).id(REC_ID));
+        // Extract (notes from the audio), then record, directly left of mute and solo.
         let has_audio = !self.empty && !self.missing;
         let open = self.extract.is_some();
         let trigger = menu::icon_button(Icon::Extract, 14.0, has_audio.then_some(Message::Toggle(crate::state::Popup::Extract(t))), open);
         let trigger = if has_audio { tip(trigger, "notes from this audio: melody to shape, or drums") } else { trigger };
         r = r.push(container(anchored(trigger, self.extract, Align::End, Message::Dismiss)).id(EXTRACT_ID));
+        let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
+        r = r.push(container(crate::ui::head_buttons::rec(self.rec_open, self.recording, crate::app::record::toggle(t), rec_tip)).id(REC_ID));
         let solo = Message::Mix(crate::app::mixer::MixMsg::Solo(crate::model::mix::Channel::Audio(t)));
         r = r.push(crate::ui::head_buttons::mute_solo(self.muted, self.soloed, msg(AudioMsg::Mute(t)), solo));
         r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
@@ -103,9 +103,9 @@ impl<'a> Header<'a> {
 mod tests {
     use iced::advanced::widget::{Id, Operation};
 
-    /// In the window, an audio track's header: record first, then extract.
+    /// In the window, an audio track's header: extract first, then record (by mute and solo).
     #[test]
-    fn in_the_window_record_comes_before_extract() {
+    fn in_the_window_extract_comes_before_record() {
         let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot(None)) else {
             eprintln!("no GPU: skipped");
             return;
@@ -129,7 +129,7 @@ mod tests {
         l.operate(&mut b);
         let at = |n: &str| b.0.iter().find(|x| x.0 == n).map(|x| x.1).unwrap_or_else(|| panic!("{n} in the header"));
         let (rec, extract) = (at(super::REC_ID), at(super::EXTRACT_ID));
-        assert!(rec.x + rec.width <= extract.x, "record {rec:?} before extract {extract:?}");
+        assert!(extract.x + extract.width <= rec.x, "extract {extract:?} before record {rec:?}");
         assert!((rec.center_y() - extract.center_y()).abs() <= 1.0, "on one line");
     }
 }

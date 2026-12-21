@@ -147,6 +147,9 @@ pub enum Popup {
     OvRoot,
     OvMode,
     OvGrid,
+    /// A drawing tool's own grid, and the wave's period (its option strip, see `app::draw_aids`).
+    ToolGrid,
+    WavePeriod,
     /// tg-mid's sound picker (the inspected tg-mid's).
     MidSound,
     /// tg-tune's own key and scale menus (its override).
@@ -338,6 +341,8 @@ pub struct View {
     /// degrees; none: round); kept in the prefs (see `app::brush`, `model::ink`).
     pub brush_expression: f32,
     pub brush_tip: Option<f32>,
+    /// The drawing tools' aids (kept in the prefs; see `app::draw_aids`).
+    pub draw_aids: crate::model::draw_aids::DrawAids,
     /// The canvas instrument list's row under the pointer (its toggles show).
     pub list_hover: Option<usize>,
     /// A track's height being dragged (see `app::heights`).
@@ -459,6 +464,7 @@ impl Default for View {
             brush_smooth: crate::model::tidy::BRUSH_SMOOTH,
             brush_expression: 0.0,
             brush_tip: None,
+            draw_aids: crate::model::draw_aids::DrawAids::default(),
             list_hover: None,
             resizing: None,
             snap: true,

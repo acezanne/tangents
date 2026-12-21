@@ -106,6 +106,10 @@ pub struct Prefs {
     pub brush_expression: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brush_tip: Option<f32>,
+    /// The drawing tools' aids: note per grid step, a grid of their own, the wave's period
+    /// (see `model::draw_aids`).
+    #[serde(default, skip_serializing_if = "crate::model::draw_aids::DrawAids::is_default")]
+    pub draw_aids: crate::model::draw_aids::DrawAids,
     /// Where the tool switcher sits (None: down the left; see `state::ToolsLayout`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_layout: Option<crate::state::ToolsLayout>,
@@ -418,6 +422,7 @@ impl Default for Prefs {
             brush_smooth: None,
             brush_expression: None,
             brush_tip: None,
+            draw_aids: crate::model::draw_aids::DrawAids::default(),
             tools_layout: None,
             tab_instrument: None,
             recent_devices: Vec::new(),

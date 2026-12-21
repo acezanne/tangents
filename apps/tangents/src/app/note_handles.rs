@@ -97,7 +97,7 @@ impl Tangents {
             (sel, self.studio.total_ticks(), self.head_ticks() * i64::from(!self.shown_auto().is_empty())).hash(&mut h);
             for s in sel.iter().filter_map(|i| self.canvas.shapes.get(*i)) {
                 crate::ui::canvas::hash_shapes(std::slice::from_ref(s), &mut h);
-                (s.id, s.wrap, s.stairs.is_some(), s.is_made(), s.tangents.len(), self.inst_scale(s.inst), self.inst_steps(s.inst).beats().to_bits()).hash(&mut h);
+                (s.id, s.wrap, s.stairs.is_some(), s.is_made(), s.tangents.len(), self.inst_scale(s.inst), self.shape_steps(s).beats().to_bits()).hash(&mut h);
                 let x = self.xf_now(s);
                 format!("{x:?}").hash(&mut h);
                 self.studio.instruments().get(s.inst).map(|x| super::pattern::follows_shapes(&self.projects.meta.tracks, x.track)).hash(&mut h);
@@ -161,7 +161,7 @@ impl Tangents {
         let v = self.canvas_view();
         let (a, b) = (v.to_pt(d.from.x, d.from.y), v.to_pt(at.x, at.y));
         let line = line_of(spot(s, g).d + b.d - a.d);
-        let step = self.inst_steps(s.inst).beats();
+        let step = self.shape_steps(s).beats();
         let moves = if step > 0.0 { ((b.t - a.t) / step).round() as i64 } else { 0 };
         // (With its accidental, as it sounds.)
         let pitch = self.inst_scale(s.inst).pitch(line)?;
@@ -175,13 +175,13 @@ impl Tangents {
         let Some((i, s)) = d.orig.first() else { return Vec::new() };
         let Some((lines, moves, _)) = self.note_target(d, index, at) else { return d.orig.clone() };
         let notes = self.notes_of(s);
-        vec![(*i, pulled(s, &notes, index, lines, moves, alone, self.inst_steps(s.inst).beats()))]
+        vec![(*i, pulled(s, &notes, index, lines, moves, alone, self.shape_steps(s).beats()))]
     }
 
     /// Shape `s` (as it shows) with its note `index` ending at `end` (beats, where it shows).
     pub(super) fn note_sized(&self, s: &Shape, index: usize, end: f64, how: Sizing) -> Shape {
         let notes = self.notes_of(s);
-        note_grips::resized(s, &notes, index, end, how, self.inst_steps(s.inst).beats(), &|x| self.notes_of(x))
+        note_grips::resized(s, &notes, index, end, how, self.shape_steps(s).beats(), &|x| self.notes_of(x))
     }
 
     /// One step of the drag of a note handle's end grip: its note as long as the pointer has
@@ -213,7 +213,7 @@ impl Tangents {
         let Some((shown, notes)) = self.note_grips_of(i) else { return false };
         let Some(on) = crate::model::shapes::nearest(&shown, p, move |q| v.to_screen(q)) else { return false };
         let Some(t) = shown.point_at(on.seg, on.u).map(|q| q.t) else { return false };
-        let Some(at) = note_grips::insert_time(&notes, t, self.inst_steps(shown.inst).beats()) else { return false };
+        let Some(at) = note_grips::insert_time(&notes, t, self.shape_steps(&shown).beats()) else { return false };
         let mut all = self.canvas.shapes.clone();
         all[i] = crate::model::shape_xf::back(&note_grips::with_note_start(&shown, at), &all[i], self.per_semitone());
         self.view.anchor_sel = None;
@@ -238,7 +238,7 @@ impl Tangents {
     pub(super) fn move_curve_note(&mut self, i: usize, t: f64, notches: i64) -> f64 {
         let Some((shown, notes)) = self.note_grips_of(i) else { return t };
         let Some(k) = notes.iter().position(|n| (n.from - t).abs() < 1e-6) else { return t };
-        let step = self.inst_steps(shown.inst).beats();
+        let step = self.shape_steps(&shown).beats();
         let moved = pulled(&shown, &notes, k, 0, notches, false, step);
         let mut all = self.canvas.shapes.clone();
         all[i] = crate::model::shape_xf::back(&moved, &all[i], self.per_semitone());
@@ -281,7 +281,7 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
             put(app, vec![curve()]);
             let Some((s, notes)) = app.note_grips_of(0) else { return Some(false) };
             let i = notes.len() / 2;
-            let out = pulled(&s, &notes, i, 4, 0, true, app.inst_steps(s.inst).beats());
+            let out = pulled(&s, &notes, i, 4, 0, true, app.shape_steps(&s).beats());
             app.edit_shapes("look", vec![out]);
             app.view.shape_sel = vec![0];
         }

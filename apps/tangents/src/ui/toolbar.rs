@@ -541,6 +541,7 @@ impl<'a> Toolbar<'a> {
             .on_submit(Message::TempoDone)
             .type_size(theme::TEXT_MD)
             .width(TEMPO_W)
+            .align_x(Alignment::End)
             .padding([3, 2])
             .style(theme::underlined_field);
         // No box: a line under the number.
@@ -600,7 +601,8 @@ pub const GRID_ID: &str = "toolbar.grid";
 pub const SHUFFLE_ID: &str = "toolbar.shuffle";
 
 /// The tempo field's width (the number and its underline).
-const TEMPO_W: f32 = 40.0;
+/// The tempo field's width (its number right-aligned in it). Before: 40.
+const TEMPO_W: f32 = 34.0;
 /// A tempo chevron's hit (as wide as the least "bpm"), and its glyph's box (thin, the
 /// chevron itself a third of it).
 const STEP_W: f32 = 14.0;
@@ -747,6 +749,12 @@ const REC_RING_W: f32 = 1.5;
 /// glows, the glow breathing with `pulse`. The session record's (the toolbar's), and smaller
 /// the track headers' (see `app::rec_lane`).
 pub fn rec_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element<'a, Message> {
+    rec_button_with(lamp, pulse, press, d, false)
+}
+
+/// [`rec_button`]; `bright_at_rest`: its idle ring white at rest and dim under the pointer (the
+/// track headers'), else dim at rest and white under the pointer (the toolbar's).
+pub fn rec_button_with<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32, bright_at_rest: bool) -> Element<'a, Message> {
     let k = (d / REC_FULL_D).min(1.0);
     let on = lamp == Lamp::Recording;
     let dot_d = d * if on { 0.66 } else { 0.5 };
@@ -769,7 +777,8 @@ pub fn rec_button<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32) -> Element
             let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let ring = match lamp {
                 Lamp::Armed => theme::rec(),
-                _ if on || hot => theme::text(),
+                _ if on => theme::text(),
+                _ if hot != bright_at_rest => theme::text(),
                 _ => theme::text_dim(),
             };
             button::Style {
@@ -963,5 +972,72 @@ mod tests {
             l.step(&format!("click={},{}", c.x, c.y)).unwrap();
             assert_eq!(l.app.view.snap, !was, "{size}: switched");
         }
+    }
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    use super::{TEMPO_ID, TEMPO_W};
+    use crate::app::Tangents;
+    use iced::Rectangle;
+    use iced::advanced::widget::{Id, Operation, operation::TextInput};
+
+    /// The tempo field in the window, and the "bpm" caption.
+    #[derive(Default)]
+    struct Find(Option<Rectangle>, Option<Rectangle>);
+    impl Operation for Find {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn text_input(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn TextInput) {
+            if id == Some(&Id::new(TEMPO_ID)) {
+                self.0 = Some(bounds);
+            }
+        }
+        fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+            if text == "bpm" {
+                self.1 = Some(bounds);
+            }
+        }
+    }
+
+    #[test]
+    fn the_tempo_field_is_narrower_its_number_right_aligned_the_bpm_beside_it() {
+        const { assert!(TEMPO_W < 40.0, "a bit less wide than before") };
+        let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        l.step("size=1440x900").unwrap();
+        l.settle(&[]);
+        let mut f = Find::default();
+        l.operate(&mut f);
+        let field = f.0.expect("the tempo field");
+        assert!((field.width - TEMPO_W).abs() < 0.5, "{field:?}");
+        let bpm = f.1.expect("the bpm caption");
+        assert!(bpm.x >= field.x + field.width && bpm.x - (field.x + field.width) < 20.0, "bpm right beside it: {field:?} {bpm:?}");
+        // The number's ink lies to the right: nothing in its first quarter.
+        let (w, _, px) = l.pixels();
+        let k = w as f32 / 1440.0;
+        let at = |x: f32, y: f32| {
+            let i = 4 * ((y * k) as usize * w as usize + (x * k) as usize);
+            px[i..i + 3].iter().map(|v| u32::from(*v)).sum::<u32>()
+        };
+        let ground = at(field.x + 1.0, field.y + 2.0);
+        let ink = |x0: f32, x1: f32| {
+            let mut x = x0;
+            let mut found = false;
+            while x < x1 {
+                let mut y = field.y + 3.0;
+                while y < field.y + field.height - 3.0 {
+                    found |= at(x, y).abs_diff(ground) > 120;
+                    y += 1.0;
+                }
+                x += 1.0;
+            }
+            found
+        };
+        assert!(ink(field.x + field.width / 2.0, field.x + field.width - 1.0), "the number shows");
+        assert!(!ink(field.x + 1.0, field.x + field.width / 4.0), "right-aligned: its left quarter empty");
     }
 }

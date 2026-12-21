@@ -32,6 +32,7 @@ mod groups;
 mod head_switch;
 mod brick;
 mod brush;
+mod draw_aids;
 mod slides;
 pub mod bring;
 mod canvas;
@@ -400,6 +401,8 @@ pub enum Message {
     BrushExpression(f32),
     BrushExpressionDone,
     BrushTip(Option<f32>),
+    /// A drawing tool's aids (its option strip; see `draw_aids`), kept.
+    DrawAid(draw_aids::AidMsg),
     /// The tool switcher down the left or across over the editor (its own button), kept.
     /// The wave tool's kind (it becomes the tool); `w` (shift: back): the wave tool, or its
     /// next kind when it is the tool.
@@ -2004,6 +2007,7 @@ impl Tangents {
             brush_smooth,
             brush_expression,
             brush_tip,
+            draw_aids: prefs.as_ref().map(|p| p.draw_aids.clone()).unwrap_or_default(),
             // (A kept `tools_layout` is read and ignored: the switcher is down the left only.)
             tab_inst: prefs.as_ref().and_then(|p| p.tab_instrument).unwrap_or_default(),
             wrap_off: prefs.as_ref().is_some_and(|p| p.wrap_draw_off),

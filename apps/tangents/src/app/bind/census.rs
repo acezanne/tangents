@@ -108,7 +108,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ),
     ("brush.rs", "vertical_slider(", 1, "tool default: the brush's size and pressure"),
     ("controllers.rs", "slider(", 1, "settings: a controller's dead zone"),
-    ("look_feel.rs", "slider(", 3, "settings: look & feel (note colours' depth; transitions: speed, easing)"),
+    ("look_feel.rs", "slider(", 4, "settings: look & feel (note colours' depth; transitions: speed, easing; ghost note opacity: UI only)"),
     ("matrix_view.rs", "slider(", 3, "the matrix window: a row's own gain and slew (the row's own shaping, not a target)"),
     ("matrix_view.rs", "xy::view(", 2, "the matrix window: a row's own transformer (speed, depth)"),
     ("panel.rs", "basics_ui::eq(", 1, "bound inline: each band's handle sends a bound pad's message (tg-basics' graph)"),

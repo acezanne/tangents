@@ -90,6 +90,9 @@ pub enum LookMsg {
     ShapesAsCurves(bool),
     /// The canvas' notes as waves (true) or bars.
     NotesAsWaves(bool),
+    /// The canvas' ghost notes' opacity (0..1) while the slider is dragged; kept on release.
+    Ghost(f32),
+    GhostDone,
     /// The typography trial (see `look_type`).
     Type(super::look_type::TypeMsg),
     /// A long explanation's tldr; expanded to its full text, or folded back (see
@@ -242,6 +245,8 @@ impl Tangents {
                 self.look.prefs.notes_as_waves = crate::model::theme::NotesAsWaves(on);
                 self.save_look();
             }
+            LookMsg::Ghost(v) => self.look.prefs.ghost_opacity = Some((v.clamp(0.0, 1.0) * 100.0).round() as u8),
+            LookMsg::GhostDone => self.save_look(),
             LookMsg::Chime(on) => {
                 self.look.prefs.chime_off = !on;
                 if !on {
@@ -421,6 +426,10 @@ impl Tangents {
                 .collect(),
             sp::SMALL,
         );
+        let ghost = iced::widget::slider(0.0..=1.0, self.look.prefs.ghost(), |v| Message::Look(LookMsg::Ghost(v)))
+            .step(0.01_f32)
+            .on_release(Message::Look(LookMsg::GhostDone))
+            .style(theme::thin_slider);
         sp::group(
             "drawing",
             vec![
@@ -445,6 +454,8 @@ impl Tangents {
                      notes held into the next joined by a thin bent line, and a glow round the playhead while it \
                      plays. bars: the plain rounded bars.",
                 ),
+                sp::setting_valued("ghost note opacity", ghost, format!("{:.0} %", self.look.prefs.ghost() * 100.0)),
+                sp::note("the faint notes a shape plays, drawn flat under it. 0 hides them."),
             ],
         )
     }

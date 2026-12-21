@@ -75,7 +75,7 @@ impl Tangents {
             None => note_grips::with_len(&shown, notes[i].from, None),
             Some(v) => {
                 let end = notes[i].onset() as f64 / Q + v.beats;
-                note_grips::resized(&shown, &notes, i, end, Sizing { alone: true, free: true }, self.inst_steps(shown.inst).beats(), &|x| self.notes_of(x))
+                note_grips::resized(&shown, &notes, i, end, Sizing { alone: true, free: true }, self.shape_steps(&shown).beats(), &|x| self.notes_of(x))
             }
         };
         let changed = self.backed(&[(shape, g.orig.clone())], vec![(shape, out)]);

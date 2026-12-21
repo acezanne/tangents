@@ -1,5 +1,5 @@
 //! The tool switcher: the editor's tools. It is the rail down the left of the editors; a tool's submenu (the brush's smoothing,
-//! expression and tip; the wave's kinds) opens as a narrow strip of icons beside it, parallel to
+//! expression and tip; the wave's kinds; the drawing tools' aids, see `draw_aids`) opens as a narrow strip of icons beside it, parallel to
 //! the rail, level with the tool's button, on the secondary background. Any tool may have a
 //! submenu ([`Tangents::submenu`]); it shows while that tool is the tool.
 //!
@@ -97,6 +97,7 @@ impl Tangents {
         match self.view.canvas_tool {
             CanvasTool::Brush => Some(self.brush_menu()),
             CanvasTool::Wave => Some(self.wave_menu()),
+            t @ (CanvasTool::Line | CanvasTool::Curve) => Some(self.aids_menu(t)),
             _ => None,
         }
     }
@@ -187,7 +188,12 @@ impl Tangents {
                 .on_press(Message::WaveKind(k));
             tipped(b, k.name().to_string())
         };
-        Column::from_iter(WaveKind::ALL.into_iter().map(kind)).spacing(6).align_x(Alignment::Center).width(Length::Fill).into()
+        let kinds = Column::from_iter(WaveKind::ALL.into_iter().map(kind)).spacing(6).align_x(Alignment::Center);
+        let mut col = Column::new().push(kinds).push(super::draw_aids::rule());
+        for c in self.aid_controls(CanvasTool::Wave) {
+            col = col.push(c);
+        }
+        col.spacing(8).align_x(Alignment::Center).width(Length::Fill).into()
     }
 }
 
@@ -228,10 +234,10 @@ mod tests {
     }
 
     #[test]
-    fn the_brush_and_the_wave_have_submenus() {
+    fn the_drawing_tools_have_submenus() {
         let mut a = Tangents::boot(None);
         let _ = a.update(Message::SetEditor(Editor::Canvas));
-        for t in [CanvasTool::Brush, CanvasTool::Wave] {
+        for t in [CanvasTool::Brush, CanvasTool::Wave, CanvasTool::Line, CanvasTool::Curve] {
             let _ = a.update(Message::SetCanvasTool(t));
             assert!(a.submenu().is_some(), "{t:?}");
         }
@@ -239,7 +245,7 @@ mod tests {
         let n = a.tool_buttons().len();
         let _ = a.update(Message::SetCanvasTool(CanvasTool::Line));
         assert_eq!(a.tool_buttons().len(), n, "the rail keeps its buttons");
-        for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Block] {
+        for t in [CanvasTool::Select, CanvasTool::Block, CanvasTool::Knife] {
             let _ = a.update(Message::SetCanvasTool(t));
             assert!(a.submenu().is_none(), "{t:?}");
         }

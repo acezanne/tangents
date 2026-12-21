@@ -20,7 +20,9 @@
 //!    ([`ScaleMap`]); degrees off the MIDI range are rests.
 //! 3. *Held notes.* Consecutive played cells on the same pitch are one held note; a pitch change
 //!    (or an unplayed cell) ends it. So a horizontal line is one long note, a diagonal a run.
-//!    Notes end at the arrangement's end; cells outside `0..total` are never played.
+//!    Notes end at the arrangement's end; cells outside `0..total` are never played. A shape
+//!    drawn with "note per grid step" (`Shape::per_step`) holds nothing: every played cell is a
+//!    note of its own. A shape drawn on a grid of its own (`Shape::grid`) has that grid's cells.
 //!
 //! Different shapes may overlap in time (on one instrument or several); exact duplicates are
 //! dropped.
@@ -31,7 +33,7 @@
 //! (the default, [`Open`]), retrigger (start a fresh note even on the same pitch) or rest. Groove
 //! masks per instrument or per shape plug in there.
 
-use crate::model::grid::Steps;
+use crate::model::grid::{Grid, Steps};
 use crate::model::notes::NoteKey;
 use crate::model::scales;
 use crate::model::shapes::{Pt, Shape};
@@ -95,9 +97,8 @@ pub fn line_of(d: f64) -> i64 {
 pub enum Gate {
     /// Play, holding on from the previous cell if the pitch is the same.
     Hold,
-    /// Play a fresh note here even if the previous cell had the same pitch. (No mask makes it
-    /// yet: groove masks are the next step.)
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Play a fresh note here even if the previous cell had the same pitch (a shape drawn with
+    /// "note per grid step" plays every cell so).
     Retrigger,
     /// Silence this cell.
     Rest,
@@ -255,6 +256,7 @@ const TURNS: usize = 4;
 /// grid lines part way into the cell (its pitch read there). A note with a length of its own
 /// sounds that long (never over the shape's next note on its pitch, nor past the end).
 pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, total_ticks: i64, mask: &impl Mask) -> Vec<ShapeNote> {
+    let steps = shape_steps(shape, steps);
     let q = soundcraft_time::TICKS_PER_QUARTER as f64;
     let path = shape.flatten();
     let len = total_ticks as f64 / q;
@@ -286,6 +288,12 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
         slid(shape, &mut out, t_min, total_ticks);
     }
     out
+}
+
+/// The steps `shape`'s notes are on: its own grid's (drawn with a tool that had one, see
+/// `model::draw_aids`), in bars as long as `steps`' cycle; else `steps`.
+pub fn shape_steps(shape: &Shape, steps: Steps) -> Steps {
+    shape.grid.as_deref().and_then(Grid::parse).map_or(steps, |g| g.steps_in(steps.cycle))
 }
 
 /// Slides (see `model::note_grips::slide`). A slide into a note starts it that much earlier
@@ -374,7 +382,10 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
         }
     };
     for (k, d) in cells_at(path, step, cells) {
-        let gate = mask.gate(si, shape.inst, k);
+        let gate = match mask.gate(si, shape.inst, k) {
+            Gate::Hold if shape.per_step => Gate::Retrigger,
+            g => g,
+        };
         let line = line_of(d);
         let Some(pitch) = scale.pitch(line).filter(|_| gate != Gate::Rest) else {
             flush(&mut run);
@@ -599,5 +610,24 @@ mod tests {
     fn a_mask_can_gate_and_retrigger() {
         let r = render_with(&[poly(&[(0.0, 0.0), (1.0, 0.0)])], &c_major(), every(S), BAR, &EveryOther);
         assert_eq!(keys(&r), vec![n(48, 0, S), n(48, 2 * S, S)]);
+    }
+
+    #[test]
+    fn note_per_grid_step_repeats_a_held_pitch_and_a_grid_of_its_own_sets_the_step() {
+        // A held line over a beat on 1/16: one note; per step: four.
+        let held = poly(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert_eq!(keys(&render(std::slice::from_ref(&held), &c_major(), every(S), BAR)), vec![n(48, 0, 4 * S)]);
+        let each = Shape { per_step: true, ..held.clone() };
+        assert_eq!(keys(&render(&[each], &c_major(), every(S), BAR)), (0..4).map(|k| n(48, k * S, S)).collect::<Vec<_>>());
+        // Its own grid 1/8 while the grid is 1/16: two notes of an eighth.
+        let eighths = Shape { per_step: true, grid: Some("1/8".into()), ..held.clone() };
+        assert_eq!(keys(&render(&[eighths], &c_major(), every(S), BAR)), vec![n(48, 0, 2 * S), n(48, 2 * S, 2 * S)]);
+        // A run keeps its notes where the pitch changes, the same with or without.
+        let run = poly(&[(0.0, 0.0), (1.0, 4.0)]);
+        assert_eq!(render(std::slice::from_ref(&run), &c_major(), every(S), BAR), render(&[Shape { per_step: true, ..run }], &c_major(), every(S), BAR));
+        // An old shape (neither set) reads and renders as before.
+        let back: Shape = serde_json::from_str(&serde_json::to_string(&held).unwrap()).unwrap();
+        assert!(!back.per_step && back.grid.is_none());
+        assert!(!serde_json::to_string(&held).unwrap().contains("per_step"));
     }
 }

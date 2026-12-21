@@ -1,17 +1,24 @@
 //! The track headers' record, mute and solo (the piano roll's, the drums', the audio tracks'):
 //! record is the toolbar's record button, smaller (`toolbar::rec_button`: idle, armed while its
-//! recording helper is open, recording while a take is on its way); mute and solo are the
-//! rings the canvas list's margin uses ([`controls::ring`]), mute then solo, the mixer's own.
+//! recording helper is open, recording while a take is on its way), always directly left of
+//! mute and solo; mute and solo are the rings the canvas list's margin uses
+//! ([`controls::ring`]), mute then solo, the mixer's own.
+//!
+//! The record button's idle ring is white at rest and dims under the pointer (the toolbar's
+//! does the opposite). Its hit is [`REC_HIT`] square round the [`REC_D`] button.
 
 use crate::app::Message;
 use crate::ui::controls;
 use crate::ui::theme::{self, Typeset as _};
-use crate::ui::toolbar::{Lamp, rec_button};
-use iced::widget::{button, container, row, text, tooltip};
+use crate::ui::toolbar::{Lamp, rec_button_with};
+use iced::widget::{button, container, mouse_area, row, text, tooltip};
 use iced::{Alignment, Element, Length};
 
-/// The header record button's side.
-pub const REC_D: f32 = 18.0;
+/// The header record button's side (before: 18), and its hit, as large as the button was.
+pub const REC_D: f32 = 15.0;
+pub const REC_HIT: f32 = 18.0;
+/// The id of a header's record button's hit (what the tests measure).
+pub const REC_ID: &str = "head.rec";
 /// A mute or solo cell: its width and height (the hit), the ring centred in it.
 pub const CELL_W: f32 = 16.0;
 pub const CELL_H: f32 = 20.0;
@@ -38,7 +45,10 @@ fn tipped<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message> 
 /// A header's record button (its helper `open`, `recording`), its tip over it. Steady: the
 /// header has no frames of its own to blink with.
 pub fn rec<'a>(open: bool, recording: bool, press: Message, tip: &'static str) -> Element<'a, Message> {
-    tipped(rec_button(lamp(open, recording), 1.0, press, REC_D), tip)
+    let b = rec_button_with(lamp(open, recording), 1.0, press.clone(), REC_D, true);
+    // A press round the button, inside the hit, is its press too.
+    let hit = mouse_area(container(b).center(REC_HIT)).on_press(press).interaction(iced::mouse::Interaction::Pointer);
+    tipped(container(hit).id(iced::advanced::widget::Id::new(REC_ID)).into(), tip)
 }
 
 fn cell<'a>(on: bool, color: iced::Color, press: Message, tip: &'static str) -> Element<'a, Message> {
@@ -112,6 +122,45 @@ mod tests {
             assert!(!l.app.studio.soloed(t), "{ch:?}: the mixer's press undoes the header's");
             l.step(&format!("click={},{}", mute.center_x(), mute.center_y())).unwrap();
             assert!(l.app.studio.muted(t), "{ch:?}: muted");
+        }
+    }
+
+    /// In the window: in the piano roll's, the drums' and an audio track's header, record is
+    /// directly left of mute (then solo), its hit as large as before, on their line.
+    #[test]
+    fn record_is_directly_left_of_mute_and_solo_in_every_header() {
+        struct Found(Vec<iced::Rectangle>, Vec<iced::Rectangle>);
+        impl Operation for Found {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                if id == Some(&Id::new(REC_ID)) {
+                    self.0.push(bounds);
+                } else if id == Some(&Id::new(CELL_ID)) {
+                    self.1.push(bounds);
+                }
+            }
+        }
+        const { assert!(REC_D < 18.0 && REC_HIT >= 18.0) };
+        let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        l.step("size=1440x900").unwrap();
+        let _ = l.app.update(Message::AddRollTrack);
+        l.step("msg=rec").unwrap();
+        l.settle(&[]);
+        let mut f = Found(Vec::new(), Vec::new());
+        l.operate(&mut f);
+        assert!(f.0.len() >= 3, "a piano roll's, the drums' and the audio track's: {:?}", f.0);
+        for rec in &f.0 {
+            assert!(rec.width >= 18.0 - 0.01 && rec.height >= 18.0 - 0.01, "the hit: {rec:?}");
+            // Its header's mute: the nearest cell on its line to the right.
+            let mute = f.1.iter().filter(|c| (c.center_y() - rec.center_y()).abs() <= 1.0 && c.x >= rec.x + rec.width).min_by(|a, b| a.x.total_cmp(&b.x));
+            let mute = mute.unwrap_or_else(|| panic!("mute right of {rec:?}: {:?}", f.1));
+            let gap = mute.x - (rec.x + rec.width);
+            assert!((0.0..=8.5).contains(&gap), "directly left: {rec:?} {mute:?}");
         }
     }
 }

@@ -86,14 +86,18 @@ impl Tangents {
         };
         let rule = || container(space()).width(18).height(1).style(theme::hairline(theme::line_strong()));
         let nibs = tipped(crate::ui::nib::picker(&NIBS, self.view.brush_tip, quiet, true, Message::BrushTip), "tip".into());
-        column![
+        let mut col = column![
             group(Icon::Smooth, upright(v, Message::BrushSmooth, Message::BrushSmoothDone), v, "smooth"),
             rule(),
             group(Icon::Expression, upright(x, Message::BrushExpression, Message::BrushExpressionDone), x, "expression"),
             rule(),
-            nibs
-        ]
-        .spacing(8)
+            nibs,
+            rule(),
+        ];
+        for c in self.aid_controls(CanvasTool::Brush) {
+            col = col.push(c);
+        }
+        col.spacing(8)
         .align_x(Alignment::Center)
         .width(Length::Fill)
         .into()
@@ -195,12 +199,12 @@ mod tests {
     }
 
     #[test]
-    fn the_submenu_is_there_with_the_brush_and_the_wave_only() {
+    fn the_submenu_is_there_with_the_drawing_tools_only() {
         let mut a = app();
         assert!(a.submenu().is_some());
-        for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave] {
+        for t in [CanvasTool::Select, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave, CanvasTool::Block] {
             let _ = a.update(Message::SetCanvasTool(t));
-            assert_eq!(a.submenu().is_some(), t == CanvasTool::Wave, "{t:?}");
+            assert_eq!(a.submenu().is_some(), t != CanvasTool::Select && t != CanvasTool::Block, "{t:?}");
         }
         let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
         assert!(a.submenu().is_some());

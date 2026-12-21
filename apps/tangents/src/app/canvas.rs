@@ -448,8 +448,10 @@ impl Tangents {
         self.view.canvas(self.scale_map().len(), self.studio.total_ticks())
     }
 
+    /// `p` on the grid, while snap is on: the drawing tool's own grid if it has one (see
+    /// `draw_aids`), else the active instrument's.
     pub(super) fn snap(&self, p: Pt) -> Pt {
-        if self.view.snap { snapped(p, self.steps().beats()) } else { p }
+        if self.view.snap { snapped(p, self.draw_steps().beats()) } else { p }
     }
 
     pub(super) fn canvas_input(&mut self, input: CanvasInput) {
@@ -733,7 +735,7 @@ impl Tangents {
                 let v = self.canvas_view();
                 let (a, b) = (v.to_screen(from), v.to_screen(to));
                 if (a.0 - b.0).hypot(a.1 - b.1) >= DRAG_THRESHOLD {
-                    self.add_shape(vec![Anchor::corner(from), Anchor::corner(to)]);
+                    self.add_shape(vec![Anchor::corner(from), Anchor::corner(to)], CanvasTool::Line);
                 }
             }
             Some(CanvasDrag::Block { from, to }) => {
@@ -746,7 +748,7 @@ impl Tangents {
                 let v = self.canvas_view();
                 if (v.x_of(to.t) - v.x_of(from.t)).abs() >= DRAG_THRESHOLD {
                     let w = self.draft_wave(from, to, period);
-                    self.add(Shape::of_wave(self.studio.active, w));
+                    self.add(self.stamped(Shape::of_wave(self.studio.active, w), CanvasTool::Wave));
                 }
             }
             Some(CanvasDrag::Edit(d)) if d.gesture.is_some() => self.studio.end_gesture(),
@@ -771,7 +773,8 @@ impl Tangents {
     pub(super) fn draft_wave(&self, from: Pt, to: Pt, period: Option<f64>) -> Wave {
         let (a, b) = if (to.d - from.d).abs() < 0.5 { (Pt::new(from.t, from.d - 2.0), Pt::new(to.t, from.d + 2.0)) } else { (from, to) };
         let w = Wave::in_box(self.view.wave_kind, a, b, 1.0, self.canvas.seed);
-        period.map_or(w, |p| w.with_period(p))
+        // The wheel's period, else the locked one (see `draw_aids`), else one cycle across.
+        period.or_else(|| self.view.draw_aids.wave_period.map(|bars| bars * self.bar_beats())).map_or(w, |p| w.with_period(p))
     }
 
     /// The wave tool's kind, kept in the prefs.
@@ -882,11 +885,11 @@ impl Tangents {
         let travel: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
         if travel < DRAG_THRESHOLD {
             let Some(p) = pts.first() else { return };
-            self.add_shape(vec![Anchor::corner(self.snap(v.to_pt(p.x, p.y)))]);
+            self.add_shape(vec![Anchor::corner(self.snap(v.to_pt(p.x, p.y)))], CanvasTool::Brush);
             return;
         }
         let shape = self.brush_shape(pts, times, true);
-        self.add(shape);
+        self.add(self.stamped(shape, CanvasTool::Brush));
     }
 
     /// The shape a brush stroke along `pts` (screen points) makes: simplified within a hair of
@@ -920,7 +923,7 @@ impl Tangents {
         if let Some(anchors) = self.canvas.curve.take()
             && anchors.len() >= 2
         {
-            self.add_shape(anchors);
+            self.add_shape(anchors, CanvasTool::Curve);
         }
         self.wrap_end();
     }
@@ -944,8 +947,9 @@ impl Tangents {
         }
     }
 
-    fn add_shape(&mut self, anchors: Vec<Anchor>) {
-        self.add(Shape::new(self.studio.active, anchors));
+    /// Adds a shape of `anchors` drawn with `tool` (with its drawing aids, see `draw_aids`).
+    fn add_shape(&mut self, anchors: Vec<Anchor>, tool: CanvasTool) {
+        self.add(self.stamped(Shape::new(self.studio.active, anchors), tool));
     }
 
     /// Adds `shape`, selected: one undo step. Drawn on past the end, it wraps round (see
@@ -1120,6 +1124,10 @@ impl Tangents {
 
     /// The shape being drawn, for the canvas to show.
     pub(super) fn draft(&self) -> Option<Shape> {
+        self.draft_shape().map(|s| self.stamped(s, self.view.canvas_tool))
+    }
+
+    fn draft_shape(&self) -> Option<Shape> {
         let inst = self.studio.active;
         let anchors = match (&self.canvas.drag, &self.canvas.curve) {
             // As it will be, smoothed, but its ends with the pointer (snapped at the release).

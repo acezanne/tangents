@@ -190,6 +190,14 @@ pub struct Shape {
     /// plays, and shows, from the start on (and what lies before the start, at the end).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrap: bool,
+    /// Drawn with "note per grid step" (see `model::draw_aids`): every grid step it covers is a
+    /// note of its own, a held pitch repeated (see `model::render`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_step: bool,
+    /// The grid it was drawn on when its tool had one of its own (a grid label; see
+    /// `model::draw_aids`): its notes take that step. None: the grid of its track, as always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
 }
 
 impl PartialEq for Shape {
@@ -209,6 +217,8 @@ impl PartialEq for Shape {
             && self.xf == o.xf
             && self.stairs == o.stairs
             && self.wrap == o.wrap
+            && self.per_step == o.per_step
+            && self.grid == o.grid
     }
 }
 
@@ -278,7 +288,7 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default(), stairs: None, wrap: false }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default(), stairs: None, wrap: false, per_step: false, grid: None }
     }
 
     /// A block chord shape (see `model::block`).
