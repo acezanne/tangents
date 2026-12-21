@@ -89,7 +89,7 @@ pub fn set_shape_slides(
     for (i, inst) in studio.instruments().into_iter().enumerate() {
         let follows = super::pattern::follows_shapes(tracks, inst.track);
         let mine: Vec<&Shape> =
-            shapes.iter().filter(|s| s.inst == i && !follows && note_grips::takes(s) && s.ink.is_none() && has_slides(s)).collect();
+            shapes.iter().filter(|s| s.inst == i && !follows && note_grips::takes(s) && !s.ink.as_ref().is_some_and(|i| i.shows()) && has_slides(s)).collect();
         if mine.is_empty() && !studio.has_slides(inst.clip) {
             continue;
         }

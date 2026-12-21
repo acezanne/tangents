@@ -298,3 +298,15 @@ fn a_slide_over_another_note_of_the_track_is_marked_and_nothing_is_blocked() {
     assert!(marks[0].warn, "{marks:?}");
     assert!(!slide_events(&a).is_empty(), "still slides");
 }
+
+/// A brush stroke carries ink even when its expression is off: it slides like any curve.
+#[test]
+fn a_brush_stroke_whose_ink_does_not_play_slides_like_any_curve() {
+    let mut a = setup(None);
+    let mut s = a.canvas.shapes[0].clone();
+    s.ink = Some(serde_json::from_str(r#"{"speed":[0.0,0.0]}"#).unwrap());
+    assert!(!s.ink.as_ref().unwrap().shows());
+    a.edit_shapes("ink", vec![s]);
+    slid(&mut a, 2.0);
+    assert!(!slide_events(&a).is_empty(), "the stroke's slide reaches the clip");
+}
