@@ -168,7 +168,7 @@ pub fn data_root(g: &Global, owner: Option<PathBuf>) -> Result<PathBuf, Fail> {
 /// Opens the data folder for the commands that need one: isolated (outside tests), made if
 /// missing. The kits it holds are known before any project opens.
 fn open_store(g: &Global) -> Result<Store, Fail> {
-    let root = data_root(g, crate::model::project::system_root())?;
+    let root = data_root(g, crate::model::project::owner_root())?;
     let root = if cfg!(test) {
         std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
         root

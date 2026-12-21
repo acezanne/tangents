@@ -804,7 +804,7 @@ fn spawn_cli(
 ) -> Result<Arc<Mutex<std::process::Child>>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = store.data().to_path_buf();
-    let real = crate::model::project::system_root().is_some_and(|r| crate::isolation::touches(&root, &r));
+    let real = crate::model::project::owner_root().is_some_and(|r| crate::isolation::touches(&root, &r));
     let mut args: Vec<String> = if real { vec!["--real".into()] } else { vec!["--data-dir".into(), root.to_string_lossy().into_owned()] };
     match work {
         Work::Unroll { project, id } => args.extend(["session", "unroll", project, id, "--progress"].map(String::from)),

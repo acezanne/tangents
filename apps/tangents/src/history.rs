@@ -1495,9 +1495,10 @@ pub fn saved_audio(path: &Path) -> Vec<(AudioKey, String)> {
     s.sources.iter().filter(|x| Path::new(&x.path).is_relative() && dir.join(&x.path).is_file()).map(|x| (AudioKey::of(x), x.path.clone())).collect()
 }
 
-/// The system's trash, where a trim's audio goes (macOS: `~/.Trash`; elsewhere none: deleted).
+/// The system's trash, where a trim's audio goes (macOS: `~/.Trash`; elsewhere, and on a
+/// portable data folder, whose files never go to the computer's: none, deleted).
 pub fn system_trash() -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") || crate::isolation::offline() {
+    if !cfg!(target_os = "macos") || crate::isolation::offline() || crate::portable::active() {
         return None;
     }
     let t = PathBuf::from(std::env::var_os("HOME")?).join(".Trash");

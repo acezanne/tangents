@@ -67,6 +67,7 @@ mod notation;
 mod pattern;
 mod piano_hd;
 mod piano_samples;
+mod portable;
 mod probe;
 mod recording;
 mod remote;
@@ -132,7 +133,11 @@ fn window(plan: Option<shot::Plan>) -> ExitCode {
         applog::init(applog::folder(r));
     }
     applog::install_panic_hook();
-    let store = root.map(model::project::Store::new);
+    // On a portable folder each computer keeps its own devices (see `portable`).
+    let store = root.map(|r| {
+        let machine = portable::is(&r).then(|| portable::this_machine().to_string());
+        model::project::Store::new(r).on_machine(machine)
+    });
     // A screenshot run fails unless it left a fresh PNG behind.
     let target = plan.as_ref().map(|p| p.path.clone());
     if let Some(path) = &target {

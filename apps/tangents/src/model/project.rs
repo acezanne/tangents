@@ -775,10 +775,16 @@ pub fn new_id() -> String {
     s.chars().rev().collect()
 }
 
-/// The tangents data folder: the look-only instance's own (see `isolation`), else the
-/// system's ([`system_root`]).
+/// The tangents data folder: the look-only instance's own (see `isolation`), else the owner's
+/// ([`owner_root`]).
 pub fn default_root() -> Option<PathBuf> {
-    crate::isolation::resolve(crate::isolation::root(), crate::isolation::on(), system_root)
+    crate::isolation::resolve(crate::isolation::root(), crate::isolation::on(), owner_root)
+}
+
+/// The owner's data folder: the portable one beside the app when there is one (see
+/// `portable`), else the system's.
+pub fn owner_root() -> Option<PathBuf> {
+    crate::portable::root().map(Path::to_path_buf).or_else(system_root)
 }
 
 /// The tangents data folder for this system (the owner's).
@@ -827,6 +833,8 @@ impl Listed {
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    /// On a portable folder: this computer's key, its devices kept apart (see `portable`).
+    machine: Option<String>,
 }
 
 fn io_err(path: &Path, e: impl std::fmt::Display) -> String {
@@ -835,7 +843,14 @@ fn io_err(path: &Path, e: impl std::fmt::Display) -> String {
 
 impl Store {
     pub fn new(root: PathBuf) -> Store {
-        Store { root }
+        Store { root, machine: None }
+    }
+
+    /// Keeps computer `key`'s device choices apart from the shared preferences (a portable
+    /// folder; see `portable::MachinePrefs`).
+    pub fn on_machine(mut self, key: Option<String>) -> Store {
+        self.machine = key;
+        self
     }
 
     #[cfg(test)]
@@ -950,13 +965,30 @@ impl Store {
 
     /// The app's settings (the defaults when there are none or they cannot be read).
     pub fn prefs(&self) -> Prefs {
-        std::fs::read_to_string(self.root.join(PREFS_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let mut prefs: Prefs = read(&self.root.join(PREFS_FILE)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // This computer's devices, once it has its own (until then, those the shared file has).
+        let mine = self.machine.as_ref().and_then(|k| read(&crate::portable::machine_file(&self.root, k)));
+        if let Some(m) = mine.and_then(|t| serde_json::from_str::<crate::portable::MachinePrefs>(&t).ok()) {
+            m.put(&mut prefs);
+        }
+        prefs
     }
 
     pub fn write_prefs(&self, prefs: &Prefs) -> Result<(), String> {
         std::fs::create_dir_all(&self.root).map_err(|e| io_err(&self.root, e))?;
+        let mut prefs = prefs.clone();
+        if let Some(key) = &self.machine {
+            let path = crate::portable::machine_file(&self.root, key);
+            let mine = crate::portable::MachinePrefs::take(&mut prefs);
+            if let Some(d) = path.parent() {
+                std::fs::create_dir_all(d).map_err(|e| io_err(d, e))?;
+            }
+            let text = serde_json::to_string_pretty(&mine).map_err(|e| e.to_string())?;
+            std::fs::write(&path, text).map_err(|e| io_err(&path, e))?;
+        }
         let path = self.root.join(PREFS_FILE);
-        let text = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&prefs).map_err(|e| e.to_string())?;
         std::fs::write(&path, text).map_err(|e| io_err(&path, e))
     }
 

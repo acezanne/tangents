@@ -443,6 +443,8 @@ pub enum Message {
     Quick(quick_tool::QuickMsg),
     /// The settings' "open log folder".
     OpenLogFolder,
+    /// The settings' "open data folder".
+    OpenDataFolder,
     /// The credits (see `credits`).
     Credits(credits::CreditsMsg),
     /// The 3D object experiment (see `object`).
@@ -1888,6 +1890,11 @@ impl Tangents {
     pub fn boot(store: Option<Store>) -> Tangents {
         let (studio, projects, note) = Projects::boot(store);
         let mut app = Tangents::with(studio, projects);
+        // A portable folder passed over is said once (see `portable`).
+        let note = match (crate::portable::notice(), note) {
+            (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+            (a, b) => a.or(b),
+        };
         if let Some(n) = note {
             app.status = Some((n, Instant::now()));
         }
@@ -2480,6 +2487,12 @@ impl Tangents {
             }
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),
+            Message::OpenDataFolder => {
+                if let Some(store) = &self.projects.store {
+                    let r = open_folder(store.data());
+                    self.report(r);
+                }
+            }
             Message::OpenLogFolder => {
                 if let Some(d) = crate::applog::dir() {
                     let r = std::fs::create_dir_all(&d).map_err(|e| e.to_string()).and_then(|()| open_folder(&d));

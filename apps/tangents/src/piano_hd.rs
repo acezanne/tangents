@@ -1,6 +1,6 @@
 //! tg-piano's high-resolution samples (Upright Piano KW, FreePats, CC0; the full-length
 //! recordings the bundled bank is cut from), when they are installed: `samples/piano-hd` in the
-//! app's resources (the bundle's, else the repository's `assets`). They are large, so they are
+//! app's resources (the bundle's, else a portable data folder's, else the repository's `assets`). They are large, so they are
 //! not in git and not always there.
 //!
 //! **What is read.** The folder's `.sfz` (see `sfz`): its regions' key ranges, root keys,
@@ -56,8 +56,10 @@ pub fn installed() -> Option<(PathBuf, PathBuf)> {
 fn find() -> Option<(PathBuf, PathBuf)> {
     let exe = std::env::current_exe().ok();
     let bundled = exe.as_ref().and_then(|e| Some(e.parent()?.parent()?.join("Resources").join(APP_DIR[0]).join(APP_DIR[1])));
+    // A portable data folder may carry it too (the same layout: `samples/piano-hd` in it).
+    let portable = crate::portable::root().map(|d| d.join(APP_DIR[0]).join(APP_DIR[1]));
     let checkout = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(APP_DIR[0]).join(APP_DIR[1]));
-    [bundled, checkout].into_iter().flatten().find_map(|d| sfz_in(&d).map(|f| (d, f)))
+    [bundled, portable, checkout].into_iter().flatten().find_map(|d| sfz_in(&d).map(|f| (d, f)))
 }
 
 /// The first `.sfz` in `dir`.

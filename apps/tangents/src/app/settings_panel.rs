@@ -326,6 +326,18 @@ impl Tangents {
             container(inset(credits)).padding(Padding { top: 4.0, ..Padding::ZERO }).into(),
         ];
         let mut all = vec![group("keys", vec![keys.into()]), group("about", about)];
+        if let Some(store) = &self.projects.store {
+            // The data folder in use, and whether it is the portable one beside the app.
+            let d = store.data();
+            let portable = if crate::portable::is(d) { " · portable" } else { "" };
+            all.push(group(
+                "data folder",
+                vec![
+                    note(format!("{}{portable}", d.display())),
+                    inset(crate::ui::controls::action_sm("open data folder", Some(Message::OpenDataFolder), SMALL)),
+                ],
+            ));
+        }
         if let Some(d) = self.log_folder() {
             all.push(group(
                 "log",

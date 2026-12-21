@@ -45,11 +45,10 @@ pub fn touches(dir: &Path, real: &Path) -> bool {
 }
 
 /// Becomes the look-only instance on data folder `dir` (made if missing). Refused when `dir` is
-/// the owner's data folder, inside it, or holds it.
+/// the owner's data folder (the system's or a portable one), inside it, or holds it.
 pub fn enter(dir: &Path) -> Result<(), String> {
-    if let Some(real) = crate::model::project::system_root()
-        && touches(dir, &real)
-    {
+    let owners = [crate::model::project::system_root(), crate::portable::root().map(Path::to_path_buf)];
+    if owners.iter().flatten().any(|r| touches(dir, r)) {
         return Err(format!("{} is the tangents data folder (or holds it): the look-only instance needs a folder of its own", dir.display()));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -64,7 +63,7 @@ pub fn enter(dir: &Path) -> Result<(), String> {
 /// The command line on the owner's own data folder (`tangents … --real`): isolated as the
 /// look-only instance is (no devices, plugins or servers), but on the owner's folder. Returns it.
 pub fn enter_owner() -> Result<PathBuf, String> {
-    let real = crate::model::project::system_root().ok_or("this system has no tangents data folder")?;
+    let real = crate::model::project::owner_root().ok_or("this system has no tangents data folder")?;
     std::fs::create_dir_all(&real).map_err(|e| format!("{}: {e}", real.display()))?;
     let real = std::fs::canonicalize(&real).map_err(|e| format!("{}: {e}", real.display()))?;
     if ROOT.set(real.clone()).is_err() && ROOT.get() != Some(&real) {
