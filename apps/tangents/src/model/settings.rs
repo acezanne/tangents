@@ -133,6 +133,10 @@ pub struct TrackSettings {
     /// missing, so the project still names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<crate::kits::KitRef>,
+    /// An audio track's file as it was dropped or chosen (its path then), kept as a note when
+    /// the track plays a copy in the project (see `audio_files`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// A drum track's sounds with variations (a custom kit's): by sound ("bd"), the variation
     /// its panel plays and each variation's own values (see `app::drum_variations`). An undo
     /// step with the hits it moves.
@@ -608,6 +612,7 @@ impl TrackSettings {
             || self.code.is_some()
             || self.variance.is_some()
             || self.kit.is_some()
+            || self.origin.is_some()
             || self.detail.is_some()
             || self.roll
             || self.aux_solo

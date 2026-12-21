@@ -40,6 +40,54 @@ impl Parcel {
     fn take(&self) -> Option<DecodedImport> {
         self.0.lock().ok().and_then(|mut d| d.take())
     }
+
+    /// Decoded audio's length in frames (none once taken).
+    pub fn frames(&self) -> Option<usize> {
+        self.0.lock().ok().and_then(|d| d.as_ref().map(DecodedImport::frames))
+    }
+}
+
+/// A dropped or chosen file, ready: the file the track will play (the copy in the project when
+/// copying, see `crate::audio_files`), the copy made, and its audio decoded on a worker.
+#[derive(Clone, Debug)]
+pub struct Arrival {
+    pub path: PathBuf,
+    pub copy: Option<crate::audio_files::Copied>,
+    pub parcel: Parcel,
+}
+
+impl Arrival {
+    /// Its decoded audio, once.
+    pub fn parcel_take(&self) -> Option<DecodedImport> {
+        self.parcel.take()
+    }
+
+    /// A fresh copy nobody took is removed again (never the original).
+    pub fn discard(&self) {
+        if let Some(c) = &self.copy {
+            crate::audio_files::discard(c);
+        }
+    }
+}
+
+/// Copies `path` into project folder `project` (when given) and decodes what the track will
+/// play for a session at `rate`. Thread-safe and slow: run it off the UI thread.
+pub fn arrive(path: &std::path::Path, project: Option<&std::path::Path>, rate: u32) -> Result<Arrival, String> {
+    let copy = match project {
+        Some(dir) => Some(crate::audio_files::copy_in(path, dir).map_err(|e| format!("couldn't copy {} into the project: {e}", short(path)))?),
+        None => None,
+    };
+    let used = copy.as_ref().map_or_else(|| path.to_path_buf(), |c| c.path.clone());
+    let Some(s) = used.to_str() else { return Err(format!("{}: the file's name is not text", used.display())) };
+    match soundcraft_engine::io::decode_import(s, rate) {
+        Ok(d) => Ok(Arrival { path: used, copy, parcel: Parcel(Arc::new(Mutex::new(Some(d)))) }),
+        Err(e) => {
+            if let Some(c) = &copy {
+                crate::audio_files::discard(c);
+            }
+            Err(format!("couldn't read {}: {e}", short(path)))
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -51,9 +99,20 @@ pub enum AudioMsg {
     /// into that track, any others onto tracks of their own).
     Open(u64),
     Picked(u64, Vec<PathBuf>),
-    /// A file decoded on a worker (or why not), for track `Some(t)` if it is still empty, else
-    /// for the newest empty audio track, else a new one.
-    Decoded(PathBuf, Option<u64>, Result<Parcel, String>),
+    /// A file (the one dropped or chosen) copied in and decoded on a worker (or why not), for
+    /// track `Some(t)` if it is still empty, else for the newest empty audio track, else a new
+    /// one. Longer than a few bars, the loop dialog opens first (see `loop_dialog`).
+    Decoded(PathBuf, Option<u64>, Result<Arrival, String>),
+    /// A track whose file is missing: "locate file…" (the file dialog), what it gave, and that
+    /// file ready (copied in and decoded): the track plays it, as laid out, in one undo step.
+    Locate(u64),
+    Located(u64, Option<PathBuf>),
+    Relinked(u64, PathBuf, Result<Arrival, String>),
+    /// The settings' switch: dropped audio copied into the project, or used where it is.
+    CopySwitch,
+    /// "collect files into project": every file the tracks play from outside the project
+    /// copied in and played from there, one undo step.
+    Collect,
     Fold(u64),
     Mute(u64),
     Remove(u64),
@@ -134,9 +193,21 @@ impl Tangents {
             }
             AudioMsg::Picked(t, paths) => return Task::batch(paths.into_iter().enumerate().map(|(i, p)| self.decode(p, (i == 0).then_some(t)))),
             AudioMsg::Decoded(path, into, got) => match got {
-                Ok(parcel) => self.place(&path, parcel.take(), into.map(TrackId)),
+                Ok(a) => return self.arrived(path, a, into),
                 Err(e) => self.report(Err(e)),
             },
+            AudioMsg::Locate(t) => {
+                let dialog = rfd::AsyncFileDialog::new().set_title("locate the audio file").add_filter("audio", EXTENSIONS);
+                return Task::perform(dialog.pick_file(), move |f| Message::Audio(AudioMsg::Located(t, f.map(|f| f.path().to_path_buf()))));
+            }
+            AudioMsg::Located(t, Some(path)) => return self.prepare(path, move |p, r| Message::Audio(AudioMsg::Relinked(t, p, r))),
+            AudioMsg::Located(_, None) => {}
+            AudioMsg::Relinked(t, path, got) => match got {
+                Ok(a) => self.relink(TrackId(t), &path, &a),
+                Err(e) => self.report(Err(e)),
+            },
+            AudioMsg::CopySwitch => self.copy_switch(),
+            AudioMsg::Collect => self.collect_files(),
             AudioMsg::Fold(t) => self.toggle_fold(true, t),
             AudioMsg::Mute(t) => {
                 let t = TrackId(t);
@@ -330,40 +401,83 @@ impl Tangents {
         self.report(r);
     }
 
-    /// Decodes the file at `path` on a worker for the session's rate; then it is placed.
+    /// Copies the file at `path` into the project (unless copying is off) and decodes it on a
+    /// worker for the session's rate; then it is placed.
     fn decode(&self, path: PathBuf, into: Option<u64>) -> Task<Message> {
-        let rate = self.studio.engine.session().sample_rate.hz();
-        let p = path.clone();
-        Task::perform(
-            async move {
-                let Some(s) = p.to_str() else { return Err(format!("{}: the file's name is not text", p.display())) };
-                soundcraft_engine::io::decode_import(s, rate)
-                    .map(|d| Parcel(Arc::new(Mutex::new(Some(d)))))
-                    .map_err(|e| format!("couldn't read {}: {e}", short(&p)))
-            },
-            move |r| Message::Audio(AudioMsg::Decoded(path.clone(), into, r)),
-        )
+        self.prepare(path, move |p, r| Message::Audio(AudioMsg::Decoded(p, into, r)))
     }
 
-    /// Places decoded audio on audio track `into` if it is still empty, else on the newest empty
-    /// audio track, else on a new one (on top); and inspects it.
-    pub(super) fn place(&mut self, path: &std::path::Path, decoded: Option<DecodedImport>, into: Option<TrackId>) {
+    /// [`arrive`] on a worker, then `then` (with the path given).
+    fn prepare(&self, path: PathBuf, then: impl Fn(PathBuf, Result<Arrival, String>) -> Message + Send + 'static) -> Task<Message> {
+        let rate = self.studio.engine.session().sample_rate.hz();
+        let project = self.copy_target();
+        let p = path.clone();
+        Task::perform(async move { arrive(&p, project.as_deref(), rate) }, move |r| then(path.clone(), r))
+    }
+
+    /// The project folder dropped audio is copied into: none without one, or with copying off
+    /// (see `crate::audio_files::copying`).
+    pub(super) fn copy_target(&self) -> Option<PathBuf> {
+        let store = self.projects.store.as_ref().filter(|_| !self.projects.placeholder)?;
+        crate::audio_files::copying(store.prefs().copy_audio_off, self.copy_forced()).then(|| store.dir(&self.projects.meta.id))
+    }
+
+    /// Copying cannot be turned off: on a portable data folder.
+    pub(super) fn copy_forced(&self) -> bool {
+        self.projects.store.as_ref().is_some_and(crate::model::project::Store::portable)
+    }
+
+    /// A file arrived (`path` as dropped or chosen): a long one opens the loop dialog (unless
+    /// one is open), else it is placed.
+    fn arrived(&mut self, path: PathBuf, a: Arrival, into: Option<u64>) -> Task<Message> {
+        let rate = self.studio.engine.session().sample_rate.hz();
+        let long = a.parcel.frames().is_some_and(|f| crate::model::loop_pick::opens(i64::try_from(f).unwrap_or(i64::MAX), rate, self.studio.bar_seconds()));
+        if long && self.loops.dialog.is_none() {
+            return self.open_loop_for_file(path, a, into);
+        }
+        self.place(&a, Some(&path), into.map(TrackId), None);
+        Task::none()
+    }
+
+    /// Places the file at `path` as it is (decoded here), as [`Tangents::place`] does.
+    #[cfg(test)]
+    pub(super) fn place_path(&mut self, path: &std::path::Path, into: Option<TrackId>) {
+        let a = Arrival { path: path.to_path_buf(), copy: None, parcel: Parcel(Arc::new(Mutex::new(None))) };
+        self.place(&a, None, into, None);
+    }
+
+    /// Places arrived audio on audio track `into` if it is still empty, else on the newest
+    /// empty audio track, else on a new one (on top); and inspects it. `origin`: the file as
+    /// dropped (kept as a note); `fit`: a loop picked from it (see `loop_dialog`), in the same
+    /// undo step.
+    pub(super) fn place(&mut self, a: &Arrival, origin: Option<&std::path::Path>, into: Option<TrackId>, fit: Option<crate::model::loop_pick::Fit>) {
+        let path = a.path.as_path();
         let Some(s) = path.to_str() else { return };
-        if let Some(d) = decoded {
+        if let Some(d) = a.parcel.take() {
             self.studio.engine.offer_import(d);
         }
         let empty = |t: TrackId| self.audio_of(t).is_some_and(|a| a.source.is_none());
         let into = into.filter(|t| empty(*t)).or_else(|| self.studio.empty_audio_track());
         let key = self.studio.gesture("audio");
+        let origin = origin.map(|p| p.display().to_string());
         // An imported file keeps its pitch as a loop when the tempo changes (see `stretching`):
         // in the same undo step.
         let r = self.studio.import_audio_into(&key, s, into).and_then(|t| {
+            if let Some(f) = fit {
+                self.studio.change_audio(&key, t, |l| {
+                    l.mode = Mode::Loop;
+                    l.bars = f.whole;
+                    l.start = 0.0;
+                })?;
+            }
             let mark = self.new_mark();
             let root = self.studio.key().0;
             self.set_audio_settings(&key, mark, t, |s| {
                 s.keep_pitch = true;
                 // The key it comes into is its own (see `transpose`).
                 s.transpose = Some(crate::model::settings::Transpose { key: Some(root), ..Default::default() });
+                s.origin = origin;
+                s.window = fit.map(|f| crate::model::settings::Window { from: f.from, bars: f.bars });
             })
             .map(|()| t)
         });
@@ -537,7 +651,7 @@ mod tests {
     fn add(app: &mut Tangents, seconds: f64) -> TrackId {
         let rate = app.studio.engine.session().sample_rate.hz();
         let path = crate::audio_tracks::tests::wav("x.wav", seconds, rate);
-        app.place(&path, None, None);
+        app.place_path(&path, None);
         app.audio.first().map(|a| a.track).unwrap_or(TrackId(0))
     }
 
@@ -566,13 +680,13 @@ mod tests {
         let rate = a.studio.engine.session().sample_rate.hz();
         let path = crate::audio_tracks::tests::wav("take.wav", 3.3, rate);
         let before = names(&a);
-        a.place(&path, None, None);
+        a.place_path(&path, None);
         assert_eq!(names(&a), before, "no new track");
         let filled = a.audio_of(t).unwrap();
         assert!(filled.source.is_some() && filled.layout.mode == Mode::OneShot);
         assert_eq!(a.studio.engine.session().track(t).unwrap().name, "take");
         // A second drop, with no empty track left: a track of its own.
-        a.place(&path, None, None);
+        a.place_path(&path, None);
         assert_eq!(names(&a), before + 1);
         // Undo: the second goes, then the file leaves the empty track (still there, empty).
         let _ = a.update(Message::Undo);
@@ -582,7 +696,7 @@ mod tests {
         let _ = a.update(Message::AddAudio);
         let newer = a.audio.first().map(|x| x.track).unwrap();
         assert_ne!(newer, t);
-        a.place(&path, None, Some(t));
+        a.place_path(&path, Some(t));
         assert!(a.audio_of(t).is_some_and(|x| x.source.is_some()) && a.audio_of(newer).is_some_and(|x| x.source.is_none()));
     }
 

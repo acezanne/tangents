@@ -78,6 +78,8 @@ pub enum Icon {
     Export,
     /// Notes from audio: a short waveform on the left, note dashes stepping up on the right.
     Extract,
+    /// A waveform between two brackets: pick a loop from a file.
+    LoopPick,
     /// Back to the start: a bar with a triangle pointing at it.
     ToStart,
     /// Stop: a small solid square.
@@ -238,6 +240,11 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(4.5, 13.5), (4.5, 19.0), (19.5, 19.0), (19.5, 13.5)]);
             poly(b, &[(12.0, 4.5), (12.0, 15.0)]);
             poly(b, &[(8.0, 8.5), (12.0, 4.5), (16.0, 8.5)]);
+        }
+        Icon::LoopPick => {
+            poly(b, &[(6.5, 5.0), (4.0, 5.0), (4.0, 19.0), (6.5, 19.0)]);
+            poly(b, &[(17.5, 5.0), (20.0, 5.0), (20.0, 19.0), (17.5, 19.0)]);
+            poly(b, &[(8.0, 12.0), (9.5, 12.0), (10.5, 8.0), (12.0, 16.0), (13.5, 9.5), (14.5, 12.0), (16.0, 12.0)]);
         }
         Icon::Extract => {
             poly(b, &[(4.0, 9.0), (4.0, 15.0)]);

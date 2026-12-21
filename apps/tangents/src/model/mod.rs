@@ -16,6 +16,7 @@ pub mod chords;
 pub mod events;
 pub mod cut;
 pub mod knife;
+pub mod loop_pick;
 pub mod draw_aids;
 pub mod drum_select;
 pub mod drum_take;

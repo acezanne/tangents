@@ -2153,8 +2153,29 @@ impl Studio {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+        if let Some(dir) = path.parent() {
+            self.mark_copies_saved(&dir.join(crate::audio_files::FOLDER));
+        }
         let path = path.to_str().ok_or("the project path is not Unicode")?;
         run(&mut self.engine, "session.save_copy", &json!({"path": path, "replace": true})).map(drop)
+    }
+
+    /// Files copied into the project's audio folder `dir` (see `crate::audio_files`) are saved
+    /// as they are: their sources are marked as on disk, so a save names them rather than
+    /// writing their audio again beside them.
+    fn mark_copies_saved(&mut self, dir: &std::path::Path) {
+        let s = self.engine.session();
+        let copied = |src: &soundcraft_engine::model::Source| {
+            let p = std::path::Path::new(&src.path);
+            src.unsaved && p.is_absolute() && p.starts_with(dir) && p.is_file() && s.pool.get(src.id).is_some()
+        };
+        let ids: Vec<_> = s.sources.iter().filter(|src| copied(src)).map(|src| src.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        for src in self.engine.session_mut().sources.iter_mut().filter(|src| ids.contains(&src.id)) {
+            src.unsaved = false;
+        }
     }
 
     /// What a bounce to `path` plays, as `file.bounce_mix` parameters, and the session to bounce

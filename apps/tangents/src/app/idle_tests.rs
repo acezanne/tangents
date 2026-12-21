@@ -358,6 +358,12 @@ fn a_matrix_curve_row_on_a_pad_rests() {
 }
 
 #[test]
+fn the_loop_dialog_rests_on_a_file_and_on_a_track() {
+    rests("loop dialog on a dropped file", |l| msg(l, "loop-drop"));
+    rests("loop dialog on a track", |l| msg(l, "loop-track"));
+}
+
+#[test]
 fn the_performance_view_rests() {
     rests("performance view", |l| msg(l, "perf"));
     rests("performance pad", |l| msg(l, "perf-pad"));

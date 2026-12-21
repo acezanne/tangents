@@ -36,6 +36,7 @@ mod app;
 #[cfg(test)]
 mod app_icon;
 mod applog;
+mod audio_files;
 mod audio_tracks;
 mod bring;
 mod chop_samples;
@@ -55,6 +56,7 @@ mod library;
 mod live_tempo;
 mod llm_demo;
 mod lock;
+mod loop_audio;
 mod look;
 mod midi_file;
 mod midi_rec;

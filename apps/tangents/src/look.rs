@@ -19,7 +19,7 @@
 //! - `window=matrix` (opens the matrix window and looks at it) or `window=main`;
 //! - `msg=<name>`: a few app actions (`perf`, `perf-pad`, `perf-slider`, `phone`, `settings`,
 //!   `projects`, `history` (the trim popup; open `projects` first), `matrix`, `add`, `export`,
-//!   `add-roll`, `editor:<roll|canvas>`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `multi-rec`, `multi-live`, `multi`, `multi-mixer`, `multi-chop` (multitrack: the helper, a take recording, a kept group inspected, with tg-chop on it), `space`, `brick`, `tune`, `space-pick`, `dub`,
+//!   `add-roll`, `editor:<roll|canvas>`, `tab:drums`, `tab:main`, `rec` (an audio track with its recording helper), `loop-drop`, `loop-track` (the audio loop dialog on a dropped made-up beat, analysed; or on the track made from it), `multi-rec`, `multi-live`, `multi`, `multi-mixer`, `multi-chop` (multitrack: the helper, a take recording, a kept group inspected, with tg-chop on it), `space`, `brick`, `tune`, `space-pick`, `dub`,
 //!   `dub-mode`, `ink` (brush strokes with expression: speed and a flat nib), `select-last` (the
 //!   last canvas shape selected, its panel), `select-kind:<line|curve|wave|brush>` (the first
 //!   shape of that kind selected; a wave drawn first where there is none), `select-all`, `roll-chords` (a piano roll instrument with notes, a chord chosen, its override section open: its chord role), `pad-hits` (the drums inspected, shown playing just after bar 2's second beat: the pads' hit marks), `aux-solo` (main's aux solo switched on; `tab:main` shows its switch), `duck`, `duck-pick` (tg-duck on the synth, its trace made up; its chooser), `duck-more`

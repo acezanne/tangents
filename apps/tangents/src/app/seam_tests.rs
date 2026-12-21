@@ -183,7 +183,7 @@ fn an_imported_loop_crossfades_its_seams_where_its_window_puts_them_and_one_shot
     let path = root.join("sine.wav");
     let x: Vec<f32> = (0..2 * bar).map(|i| sine(i, rate, 0.3)).collect();
     recording::write_wav(&path, std::slice::from_ref(&x), rate).unwrap();
-    a.place(&path, None, None);
+    a.place_path(&path, None);
     let t = a.audio.first().map(|x| x.track).unwrap();
     assert_eq!(a.audio_of(t).unwrap().layout.mode, Mode::Loop);
     let total = a.studio.samples_at(a.studio.total_ticks()) as usize;

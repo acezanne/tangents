@@ -1,6 +1,7 @@
 //! An audio track's header: fold chevron, colour dot and name (the file's), what it is ("loop ·
-//! 2 bars", "one-shot"), "file missing" when its audio is not there, then record, extract,
-//! mute and solo, and remove. An
+//! 2 bars", "one-shot"), "file missing" (and "locate file…") when its audio is not there,
+//! then the loop dialog's button (see `app::loop_dialog`), extract, record, mute and solo, and
+//! remove. An
 //! empty one (from the add menu) has "choose" (the file dialog; a file dropped on the window
 //! goes into it too).
 
@@ -32,11 +33,14 @@ pub struct Header<'a> {
     pub recording: bool,
     /// The extract popup, while open.
     pub extract: Option<Element<'a, Message>>,
+    /// The loop dialog is open on it.
+    pub loop_open: bool,
 }
 
 /// The record button's and the extract button's ids (what the tests measure).
 pub const REC_ID: &str = "audio.head.rec";
 pub const EXTRACT_ID: &str = "audio.head.extract";
+pub const LOOP_ID: &str = "audio.head.loop";
 
 fn msg(m: AudioMsg) -> Message {
     Message::Audio(m)
@@ -78,6 +82,8 @@ impl<'a> Header<'a> {
             r = r.push(
                 row![container(space()).width(8).height(1).style(theme::hairline(theme::ink(80))), caption("file missing")].spacing(6).align_y(Alignment::Center),
             );
+            let locate = button(text("locate file…").type_size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(msg(AudioMsg::Locate(t)));
+            r = r.push(tip(locate.into(), "choose where this track's file is now"));
         }
         r = r.push(space().width(Length::Fill));
         if self.empty {
@@ -85,6 +91,9 @@ impl<'a> Header<'a> {
         }
         // Extract (notes from the audio), then record, directly left of mute and solo.
         let has_audio = !self.empty && !self.missing;
+        let pick = menu::icon_button(Icon::LoopPick, 14.0, has_audio.then(|| Message::Loop(crate::app::loop_dialog::LoopMsg::Open(t))), self.loop_open);
+        let pick = if has_audio { tip(pick, "pick a loop from this file") } else { pick };
+        r = r.push(container(pick).id(LOOP_ID));
         let open = self.extract.is_some();
         let trigger = menu::icon_button(Icon::Extract, 14.0, has_audio.then_some(Message::Toggle(crate::state::Popup::Extract(t))), open);
         let trigger = if has_audio { tip(trigger, "notes from this audio: melody to shape, or drums") } else { trigger };

@@ -183,7 +183,7 @@ impl Studio {
         let source = a.source?;
         let frames = a.frames.max(1);
         let tpb = self.ticks_per_bar() as f64;
-        let whole = a.layout.bars.clamp(0.5, audio::MAX_SET_BARS);
+        let whole = a.layout.bars.clamp(0.5, audio::MAX_FILE_BARS);
         let whole_ticks = ((whole * tpb).round() as i64).max(1);
         let ratio = (self.samples_at(whole_ticks) as f64 / frames as f64).max(1e-6);
         let (from, bars) = window_in(a.layout.window, whole);

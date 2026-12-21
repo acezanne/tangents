@@ -41,6 +41,7 @@ pub mod chord_block;
 pub mod chord_sheet;
 pub mod key_panel;
 pub mod knob;
+pub mod loop_wave;
 pub mod lane;
 pub mod lane_header;
 pub mod margin;

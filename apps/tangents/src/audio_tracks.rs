@@ -212,7 +212,7 @@ impl Studio {
         let start = ((layout.start * tpb as f64).round() as i64).clamp(0, (end - 1).max(0));
         let clips: Vec<Value> = match layout.mode {
             Mode::Loop => {
-                let whole = layout.bars.clamp(0.5, audio::MAX_SET_BARS);
+                let whole = layout.bars.clamp(0.5, audio::MAX_FILE_BARS);
                 let whole_ticks = ((whole * tpb as f64).round() as i64).max(1);
                 let stretch = (self.samples_at(whole_ticks) as f64 / frames as f64).max(1e-6);
                 let (from, bars) = window_in(layout.window, whole);

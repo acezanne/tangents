@@ -82,6 +82,13 @@ pub struct Prefs {
     /// Where the matrix window was last (its place and size, in logical points).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_window: Option<WindowPlace>,
+    /// Where the audio loop dialog was last, in the main window (see `app::loop_dialog`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_dialog: Option<WindowPlace>,
+    /// Dropped audio is used where it is, not copied into the project (see `audio_files`;
+    /// a portable data folder copies all the same).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy_audio_off: bool,
     /// MIDI input ports the controllers leave alone (by name; the others are listened to).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_inputs_off: Vec<String>,
@@ -414,6 +421,8 @@ impl Default for Prefs {
             brick_lufs: false,
             piano_room: None,
             matrix_window: None,
+            loop_dialog: None,
+            copy_audio_off: false,
             midi_inputs_off: Vec::new(),
             dead_zone: None,
             game_controller_off: false,
@@ -861,6 +870,11 @@ impl Store {
     #[cfg(test)]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// A portable data folder (its computers' devices kept apart, see `portable`).
+    pub fn portable(&self) -> bool {
+        self.machine.is_some()
     }
 
     pub fn dir(&self, id: &str) -> PathBuf {

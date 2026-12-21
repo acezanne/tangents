@@ -167,7 +167,7 @@ mod tests {
         let f = TempFile::new("tangents-transpose", "sine.wav");
         let sine: Vec<f32> = (0..2 * rate as usize).map(|i| (0.5 * (std::f64::consts::TAU * 440.0 * i as f64 / f64::from(rate)).sin()) as f32).collect();
         crate::audio_tracks::fixtures::write_wav(&f, &sine, rate).unwrap();
-        a.place(&f, None, None);
+        a.place_path(&f, None);
         let t = a.studio.audio_tracks().first().unwrap().track;
         assert!(a.studio.keeps_pitch(t));
         assert_eq!(a.settings_of(t).transpose.and_then(|tr| tr.key), Some(0), "imported in c");

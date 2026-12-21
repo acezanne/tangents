@@ -392,6 +392,7 @@ impl Tangents {
         }
         groups(vec![
             group("audio", vec![self.audio_section()]),
+            self.audio_files_group(),
             group("midi", midi),
             group("midi inputs", vec![self.midi_inputs_section()]),
             group("gamepads", vec![self.gamepads_section()]),

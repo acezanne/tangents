@@ -134,6 +134,8 @@ mod panel;
 pub mod parts;
 pub mod pattern;
 pub mod perf;
+pub mod loop_dialog;
+mod collect;
 pub mod phone;
 mod pad_glow;
 mod playing;
@@ -535,6 +537,8 @@ pub enum Message {
     TrackHeight(u64, heights::HeightMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
+    /// The audio loop dialog (see `loop_dialog`).
+    Loop(loop_dialog::LoopMsg),
     /// The pointer on or off the toolbar's add button or its menu, or the button pressed (see
     /// `add_hover`).
     AddHover(add_hover::AddHoverMsg),
@@ -734,6 +738,8 @@ pub struct Tangents {
     pub(crate) ar: autorepeat::AutoRepeat,
     /// The performance panel's pointer state (see `perf`).
     pub(crate) perf: perf::PerfUi,
+    /// The audio loop dialog (see `loop_dialog`).
+    pub(crate) loops: loop_dialog::LoopUi,
     pub(crate) gallery: gallery::Gallery,
     pub(crate) movement: movement::MoveUi,
     /// Auto-automate's lane (see `autoauto`).
@@ -1520,6 +1526,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         // Multitrack recording (see `multitrack`): the helper, a take recording, a kept take.
         "multi-rec" | "multi-live" | "multi" | "multi-mixer" | "multi-chop" => return app.look_multi(name),
+        // The loop dialog on a dropped file (a made-up beat at 124 bpm), analysed, its loops
+        // suggested; or on the audio track made from it, its loop marked.
+        "loop-drop" | "loop-track" => return app.look_loop(name == "loop-track"),
         // An audio track with its recording helper open.
         "rec" => {
             let _ = app.update(Message::AddAudio);
@@ -1966,6 +1975,7 @@ impl Tangents {
         let event_prefs = projects.store.as_ref().and_then(|s| s.prefs().events).unwrap_or_default();
         let events_state = events::EventsState::with(event_prefs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
+        let loop_place = projects.store.as_ref().and_then(|s| s.prefs().loop_dialog);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         player.set_pitch_maps(std::sync::Arc::clone(&chord_state.maps));
@@ -2123,6 +2133,7 @@ impl Tangents {
             ctl,
             ar,
             perf: perf::PerfUi::default(),
+            loops: loop_dialog::LoopUi::new(loop_place),
             gallery: gallery::Gallery::default(),
             movement: movement::MoveUi::default(),
             auto: autoauto::AutoState::default(),
@@ -2407,6 +2418,13 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // The loop dialog takes no shortcuts but escape (it cancels).
+                if self.loops.dialog.is_some() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        return self.loop_msg(loop_dialog::LoopMsg::Cancel);
+                    }
+                    return Task::none();
+                }
                 // The credits take no shortcuts but escape.
                 if self.credits.open {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -2585,6 +2603,7 @@ impl Tangents {
                 }
             }
             Message::Perf(m) => self.perf_msg(m),
+            Message::Loop(m) => return self.loop_msg(m),
             Message::AddHover(m) => return self.add_hover_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
             Message::Move(m) => return self.move_msg(m),

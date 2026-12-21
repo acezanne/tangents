@@ -37,6 +37,9 @@ pub const MAX_LOOP_BARS: f64 = 8.0;
 pub const LOOP_CHOICES: [f64; 5] = [0.5, 1.0, 2.0, 4.0, 8.0];
 /// The longest loop that can be set, in bars.
 pub const MAX_SET_BARS: f64 = 64.0;
+/// The longest a whole file may play as a loop, in bars: a loop picked from a long file (see
+/// `app::loop_dialog`) plays a window of it, the file as long as it is at the loop's tempo.
+pub const MAX_FILE_BARS: f64 = 4096.0;
 /// The pitch range of a one-shot, in semitones either way.
 pub const PITCH_RANGE: f32 = 24.0;
 

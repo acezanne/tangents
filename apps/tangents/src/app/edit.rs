@@ -89,6 +89,8 @@ impl Tangents {
         match message {
             // While a take is on its way, space ends it (the arrangement plays on).
             Message::TogglePlay => {
+                // The loop dialog's audition gives the player back first (see `loop_dialog`).
+                self.loop_stop();
                 if !self.space_taken() {
                     self.toggle_play();
                 }

@@ -119,6 +119,9 @@ impl Tangents {
         if let Some(panel) = self.perf_layer() {
             layers = layers.push(panel);
         }
+        if let Some(panel) = self.loop_layer() {
+            layers = layers.push(panel);
+        }
         // Notes or hits carried over another editor: a ghost at the pointer (see `carry`).
         if let Some((at, words)) = self.carry_ghost() {
             let ghost = container(text(words).type_size(theme::CAPTION).color(theme::text())).padding([3, 8]).style(theme::toast);
