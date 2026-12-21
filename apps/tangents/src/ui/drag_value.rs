@@ -11,11 +11,11 @@
 //! Everything else (keys, the wheel, presses elsewhere) goes straight to the field.
 //!
 //! The tracks' fold handles use it too (see `app::heights`): a drag there resizes the track, a
-//! click folds it, and a double click publishes `on_double` (the track's own height back). With
-//! `on_double` set, a click is passed on only once the double click's time is over with no
-//! second press: a fold moves the handle, so a second press could otherwise land on whatever
-//! came under the pointer. A double click is never passed on. With `on_alt` set, a click with
-//! alt held publishes it at once instead of being passed on.
+//! click folds it, and a double click publishes `on_double` (the track's own height back). A
+//! click is passed on at once (a fold never waits); a second press near it within the double
+//! click's time is the double click's: it publishes `on_double` (which undoes what the click
+//! did, see `app::heights`) and is not passed on, nor is its release. With `on_alt` set, a click
+//! with alt held publishes it at once instead of being passed on.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -59,7 +59,7 @@ impl<M> DragValue<'_, M> {
         }
     }
 
-    /// Published on a double click (after the click itself is passed on).
+    /// Published on a double click's second press (the first click was passed on at once).
     #[must_use]
     pub fn on_double(mut self, m: M) -> Self {
         self.on_double = Some(m);
@@ -88,7 +88,7 @@ struct State {
     press: Option<(Point, f32, bool)>,
     shift: bool,
     alt: bool,
-    /// A click held back while a second may come (with `on_double`): where, and when.
+    /// The last click passed on while a second may come (with `on_double`): where, and when.
     pending: Option<(Point, std::time::Instant)>,
     /// The release of a double click's second press is swallowed.
     second: bool,
@@ -186,12 +186,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for DragValue<'_, M> {
             state.alt = m.alt();
         }
         let now = std::time::Instant::now();
-        // A click held back whose time is over: passed on now.
-        if let Some((p, _)) = state.pending.filter(|(_, t)| now.duration_since(*t) > DOUBLE) {
+        // A click whose double click's time is over: no second press of its own any more.
+        if state.pending.is_some_and(|(_, t)| now.duration_since(t) > DOUBLE) {
             state.pending = None;
-            self.click(tree, child, p, renderer, clipboard, shell, viewport);
         }
-        let state = tree.state.downcast_mut::<State>();
         let over = cursor.position_over(layout.bounds());
         // The second press of a double click (where the first was, wherever the handle is now).
         if let (Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), Some((p, _)), Some(at)) = (event, state.pending, cursor.position())
@@ -232,10 +230,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for DragValue<'_, M> {
                 }
                 shell.capture_event();
             }
+            // Passed on at once; a second press may still make it a double click.
             Step::Click(p) if self.on_double.is_some() => {
                 state.pending = Some((p, now));
-                shell.request_redraw_at(now + DOUBLE + std::time::Duration::from_millis(10));
-                shell.capture_event();
+                self.click(tree, child, p, renderer, clipboard, shell, viewport);
             }
             Step::Click(p) => self.click(tree, child, p, renderer, clipboard, shell, viewport),
         }

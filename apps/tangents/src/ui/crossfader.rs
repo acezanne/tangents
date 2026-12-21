@@ -158,11 +158,12 @@ fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
     button::Style::default()
 }
 
-/// The band behind the row: the base background (the window's darkest ground; light: its
-/// paper), rounded.
+/// The band behind the row: the crossfader background set in look & feel (by default the base
+/// background: the window's darkest ground; light: its paper), rounded. Only colours its words,
+/// line and cap read on may be set (see `theme_rules`), so they keep the text's ink.
 pub fn band(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(iced::Background::Color(theme::background())),
+        background: Some(iced::Background::Color(theme::crossfader_bg())),
         border: iced::Border { radius: theme::RADIUS_SM.into(), ..iced::Border::default() },
         ..container::Style::default()
     }
@@ -306,7 +307,7 @@ impl canvas::Program<FaderInput> for Line {
         let top = Point::new(cx - CAP_W / 2.0, y - CAP_H / 2.0);
         let size = Size::new(CAP_W, CAP_H);
         let halo = Path::rounded_rectangle(Point::new(top.x - 2.0, top.y - 2.0), Size::new(CAP_W + 4.0, CAP_H + 4.0), 4.0.into());
-        f.fill(&halo, fade(theme::background(), 0.8));
+        f.fill(&halo, fade(theme::crossfader_bg(), 0.8));
         let cap = Path::rounded_rectangle(top, size, 2.5.into());
         f.fill(&cap, fade(theme::text(), if held || state.hover { 0.16 } else { 0.1 }));
         f.stroke(&cap, Stroke::default().with_width(1.0).with_color(fade(theme::text(), edge)));
@@ -342,6 +343,10 @@ mod tests {
             assert_eq!(bg, Some(iced::Background::Color(want)));
         }
         assert_ne!(scoped(Palette::DARK, background), scoped(Palette::LIGHT, background), "the mode's own tone");
+        // A colour of its own (set in look & feel): the band in it.
+        let tone = iced::Color::from_rgb8(0x16, 0x18, 0x1e);
+        let bg = scoped(Palette { crossfader: Some(tone), ..Palette::DARK }, || super::band(&iced::Theme::Dark).background);
+        assert_eq!(bg, Some(iced::Background::Color(tone)));
     }
 
     #[test]

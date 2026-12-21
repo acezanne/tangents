@@ -67,8 +67,12 @@ fn a_double_click_gives_the_track_its_own_height_back() {
     let own = a.audio_body_h(t);
     drag(&mut a, t, &[-50.0]);
     assert_eq!(a.audio_body_h(t), own + 50.0);
-    let _ = a.update(Message::TrackHeight(t.0, HeightMsg::Reset));
+    // Its first click folded it at once; the second press undoes that and gives the height back.
+    a.toggle_fold(true, t.0);
+    assert!(a.audio_folded(t.0));
+    let _ = a.update(Message::TrackHeight(t.0, HeightMsg::Double));
     assert_eq!(a.audio_body_h(t), own);
+    assert!(!a.audio_folded(t.0), "open, as before the double click");
     assert!(a.projects.meta.heights.is_empty());
 }
 
@@ -107,7 +111,9 @@ fn heights_are_kept_in_the_tangents_file_and_old_files_open_as_they_were() {
     assert!(old.heights.is_empty());
     // And none written while there are none.
     let mut c = app(&root);
-    let _ = c.update(Message::TrackHeight(t.0, HeightMsg::Reset));
+    c.toggle_fold(false, t.0);
+    let _ = c.update(Message::TrackHeight(t.0, HeightMsg::Double));
+    assert!(!c.drum_folded(t.0));
     assert!(!serde_json::to_string(&c.projects.meta).unwrap().contains("\"heights\""));
 }
 
@@ -219,10 +225,43 @@ mod window {
         look.settle(&[PRESS]);
         to(&mut look, Point::new(at.x + 2.0, at.y + 3.0));
         look.settle(&[RELEASE]);
-        assert!(!look.app.view.folded_drums.contains(&t.0), "held back while a second click may come");
+        assert!(look.app.view.folded_drums.contains(&t.0), "folded by the click, at once");
         wait_double(&mut look);
-        assert!(look.app.view.folded_drums.contains(&t.0), "folded by the click");
+        assert!(look.app.view.folded_drums.contains(&t.0), "and nothing more once a double click's time is over");
         assert_eq!(look.app.projects.height_of(t).map(|h| h.round()), Some((before + 42.0).round()));
+    }
+
+    /// A single click on the chevron folds the track in the very update that delivers it: the
+    /// press and release in one batch of events make the fold's message (no time passes, no
+    /// frame is waited for), and the next frame lays the folded track out.
+    #[test]
+    fn a_single_chevron_click_folds_in_the_same_update() {
+        let Some((mut look, at)) = window() else { return };
+        let t = look.app.studio.base_drums;
+        let open_h = look.app.track_h(t);
+        let started = std::time::Instant::now();
+        let msgs = look.click_messages(at);
+        let made = started.elapsed();
+        assert!(
+            msgs.iter().any(|m| matches!(m, Message::OnDrums(x, m) if *x == t.0 && matches!(**m, Message::ToggleDrums))),
+            "the fold is made by the click itself: {msgs:?}"
+        );
+        for m in msgs {
+            let _ = look.app.update(m);
+        }
+        assert!(look.app.view.folded_drums.contains(&t.0), "folded in the same update");
+        assert!(look.app.track_h(t) < open_h, "and laid out folded");
+        // What it costs: the frame that draws the folded track, and the frames until the window
+        // is at rest again (no animation runs after a fold).
+        let drawn = std::time::Instant::now();
+        look.draw();
+        let frame = drawn.elapsed();
+        let mut frames = 0;
+        while frames < 20 && look.after_redraw(std::time::Instant::now()).0.is_some() {
+            frames += 1;
+        }
+        eprintln!("chevron click: messages in {made:?}, the folded frame drawn in {frame:?}, {frames} more frames asked for");
+        assert!(frames <= 2, "no animation after a fold ({frames} frames)");
     }
 
     #[test]
@@ -234,10 +273,20 @@ mod window {
         assert_eq!(look.app.track_h(t), own + 30.0);
         let at = handle(&mut look).expect("the handle");
         to(&mut look, at);
-        for _ in 0..2 {
-            look.settle(&[PRESS]);
-            look.settle(&[RELEASE]);
+        look.settle(&[PRESS]);
+        look.settle(&[RELEASE]);
+        assert!(look.app.view.folded_drums.contains(&t.0), "the first click folds at once");
+        // The second press, where the first was (the folded header may have moved from under
+        // it): the double click's, and nothing else of it reaches the app.
+        let second = look.press_messages(at);
+        let double = |m: &Message| matches!(m, Message::TrackHeight(x, HeightMsg::Double) if *x == t.0);
+        let ours = |m: &Message| double(m) || matches!(m, Message::OnDrums(_, inner) if double(inner));
+        assert!(second.iter().any(ours), "{second:?}");
+        assert!(second.iter().all(|m| ours(m) || matches!(m, Message::Quick(_))), "only the double click: {second:?}");
+        for m in second {
+            let _ = look.app.update(m);
         }
+        look.settle(&[RELEASE]);
         wait_double(&mut look);
         assert_eq!(look.app.projects.height_of(t), None, "its own height again");
         assert!(!look.app.view.folded_drums.contains(&t.0), "a double click does not fold");

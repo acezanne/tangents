@@ -1,8 +1,9 @@
 //! Tracks' heights by hand: the handle in a track's header (its fold chevron, colour dot and
 //! name) dragged up or down resizes the track's lane or grid under it, its bottom held where it
 //! is and the header following the pointer (up: taller; the tracks' area scrolls along when it
-//! scrolls); a click there still folds or unfolds it, a double click gives the track back its
-//! own height. Drum, audio and piano roll tracks alike.
+//! scrolls); a click there still folds or unfolds it (at once), a double click gives the track
+//! back its own height and its fold as it was before (its first click folded or opened it at
+//! once; the second undoes that). Drum, audio and piano roll tracks alike.
 //!
 //! What scales: a drum track's rows (a drum track with a height of its own keeps it whatever
 //! the vertical zoom; the others follow the zoom's drum factor, `View::drum_v`), an audio
@@ -28,8 +29,9 @@ pub enum HeightMsg {
     /// Dragged by this much (points, down positive) since the last one.
     Drag(f32),
     End,
-    /// Its own height again (a double click).
-    Reset,
+    /// A double click: its own height again, and the fold its first click toggled (passed on at
+    /// once) toggled back.
+    Double,
     /// An alt-click: this track open, every other one folded (see `fit_lanes`).
     Solo,
 }
@@ -70,7 +72,7 @@ pub struct Resize {
 pub fn handle<'a>(content: impl Into<Element<'a, Message>>, t: u64) -> Element<'a, Message> {
     drag_value(content, move |dy, _| Message::TrackHeight(t, HeightMsg::Drag(dy)), Message::TrackHeight(t, HeightMsg::End))
         .slop(SLOP)
-        .on_double(Message::TrackHeight(t, HeightMsg::Reset))
+        .on_double(Message::TrackHeight(t, HeightMsg::Double))
         .on_alt(Message::TrackHeight(t, HeightMsg::Solo))
         .into()
 }
@@ -222,9 +224,20 @@ impl Tangents {
                 }
             }
             HeightMsg::End => self.view.resizing = None,
-            HeightMsg::Reset => {
+            HeightMsg::Double => {
                 self.view.resizing = None;
                 self.projects.set_height(track, None);
+                match kind {
+                    Kind::Drums => self.toggle_fold(false, t),
+                    Kind::Audio => self.toggle_fold(true, t),
+                    Kind::Roll => {
+                        if self.rolls_ui.folded.contains(&t) {
+                            self.rolls_ui.folded.retain(|x| *x != t);
+                        } else {
+                            self.rolls_ui.folded.push(t);
+                        }
+                    }
+                }
             }
             HeightMsg::Solo => {
                 self.view.resizing = None;

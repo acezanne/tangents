@@ -389,9 +389,12 @@ impl Tangents {
 
     /// How long the track headers keep their indent after a press that began with it (a
     /// press on a chevron may drop the selection; the chevron must not move from under its
-    /// click, which `ui::drag_value` passes on once a double click's time is over); the release
-    /// holds it a double click's time and a little more past itself.
+    /// click, which `ui::drag_value` passes on at its release) until the release, and then a
+    /// double click's time past it (see [`Self::INDENT_AFTER`]).
     pub const INDENT_HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+    /// How long past a release the indent stays: a double click's time, so its second press
+    /// lands on the chevron its first did (the click itself is not waiting for it).
+    pub const INDENT_AFTER: std::time::Duration = crate::ui::drag_value::DOUBLE;
 
     /// The track headers' indent held after a press (see `header_indent`): the app ticks
     /// meanwhile (a busy reason), so they step back once it is over.

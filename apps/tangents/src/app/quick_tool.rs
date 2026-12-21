@@ -315,10 +315,10 @@ impl Tangents {
                 }
             }
             QuickMsg::Area(ChordEvent::LeftUp) => {
-                // A chevron's click is passed on once a double click's time is over.
-                if let Some(t) = self.view.indent_held {
-                    let wait = crate::ui::drag_value::DOUBLE + std::time::Duration::from_millis(150);
-                    self.view.indent_held = Some(t.max(std::time::Instant::now() + wait));
+                // A chevron's click is passed on now; a second press may still come for a double
+                // click, on the same place.
+                if self.view.indent_held.is_some() {
+                    self.view.indent_held = Some(std::time::Instant::now() + Self::INDENT_AFTER);
                 }
                 self.qt.swallow = false;
                 self.qt.before = None;

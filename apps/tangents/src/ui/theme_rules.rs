@@ -12,7 +12,9 @@
 //!   contrasts on its wash as drawn (over the panel); within [`MIXER_DL`] of the main
 //!   background's lightness; chroma at most [`MIXER_CHROMA`];
 //! - accent: ≥ 3:1 against the main background (a mark that must be seen) and its on-accent
-//!   text ≥ 4.5:1 on it.
+//!   text ≥ 4.5:1 on it;
+//! - crossfader background (its band; unset, the main background): the same text contrasts on
+//!   it (its words, line and cap are drawn in the text's ink); chroma at most [`MIXER_CHROMA`].
 //!
 //! The picker never offers anything else: it searches its lightness × chroma field (one hue) for
 //! the allowed colour nearest the pointer, after rounding to "#rrggbb" — what is kept is what
@@ -36,17 +38,18 @@ pub const SURFACE_CHROMA: f32 = 0.08;
 pub const MIXER_CHROMA: f32 = 0.12;
 pub const ACCENT_CHROMA: f32 = 0.32;
 
-/// One of the four colours a person may set.
+/// One of the colours a person may set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
     Background,
     Panel,
     Secondary,
     Accent,
+    Crossfader,
 }
 
 impl Role {
-    pub const ALL: [Role; 4] = [Role::Background, Role::Panel, Role::Secondary, Role::Accent];
+    pub const ALL: [Role; 5] = [Role::Background, Role::Panel, Role::Secondary, Role::Accent, Role::Crossfader];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -54,6 +57,7 @@ impl Role {
             Role::Panel => "panel background",
             Role::Secondary => "secondary background",
             Role::Accent => "accent",
+            Role::Crossfader => "crossfader background",
         }
     }
 
@@ -63,6 +67,16 @@ impl Role {
             Role::Panel => p.panel,
             Role::Secondary => p.secondary,
             Role::Accent => p.accent,
+            Role::Crossfader => p.crossfader.unwrap_or(p.background),
+        }
+    }
+
+    /// Its colour when not set: the mode's default, or (the crossfader's) the main background
+    /// of `p`.
+    pub fn unset(self, p: &Palette) -> Color {
+        match self {
+            Role::Crossfader => p.background,
+            _ => self.get(&Palette::defaults(p.mode)),
         }
     }
 
@@ -73,6 +87,7 @@ impl Role {
             Role::Panel => p.panel = c,
             Role::Secondary => p.secondary = c,
             Role::Accent => p.accent = c,
+            Role::Crossfader => p.crossfader = Some(c),
         }
         p
     }
@@ -81,7 +96,7 @@ impl Role {
     pub fn max_chroma(self) -> f32 {
         match self {
             Role::Background | Role::Panel => SURFACE_CHROMA,
-            Role::Secondary => MIXER_CHROMA,
+            Role::Secondary | Role::Crossfader => MIXER_CHROMA,
             Role::Accent => ACCENT_CHROMA,
         }
     }
@@ -117,6 +132,7 @@ pub fn allows(p: &Palette, role: Role) -> bool {
                 let a = theme::accent();
                 theme::contrast(a, bg) >= ACCENT && theme::contrast(theme::on_accent(), a) >= ON_ACCENT
             }
+            Role::Crossfader => text_reads(theme::crossfader_bg()),
         }
     })
 }
@@ -164,8 +180,8 @@ pub fn l_range(mode: crate::model::theme::Mode, role: Role) -> (f32, f32) {
     use crate::model::theme::Mode;
     match (mode, role) {
         (_, Role::Accent) => (0.0, 1.0),
-        (Mode::Dark, Role::Secondary) => (0.0, 0.8),
-        (Mode::Light, Role::Secondary) => (0.4, 1.0),
+        (Mode::Dark, Role::Secondary | Role::Crossfader) => (0.0, 0.8),
+        (Mode::Light, Role::Secondary | Role::Crossfader) => (0.4, 1.0),
         (Mode::Dark, _) => (0.0, 0.55),
         (Mode::Light, _) => (0.5, 1.0),
     }
@@ -194,13 +210,13 @@ pub fn pick_hue(p: &Palette, role: Role, hue: f32) -> Option<Color> {
 /// `p` with each colour that breaks its rules moved to the nearest that keeps them (the
 /// background first: the others are measured against it); the mode's default where none does.
 pub fn repaired(p: Palette) -> Palette {
-    let d = Palette::defaults(p.mode);
     Role::ALL.iter().fold(p, |p, &role| {
         if allows(&p, role) {
             return p;
         }
-        let near = nearest(&p, role, Oklch::of(role.get(&p))).or_else(|| nearest(&p, role, Oklch::of(role.get(&d))));
-        role.with(&p, near.unwrap_or(role.get(&d)))
+        let d = role.unset(&p);
+        let near = nearest(&p, role, Oklch::of(role.get(&p))).or_else(|| nearest(&p, role, Oklch::of(d)));
+        role.with(&p, near.unwrap_or(d))
     })
 }
 
@@ -249,6 +265,8 @@ pub fn swatches(mode: crate::model::theme::Mode, role: Role) -> [Color; 5] {
         (Mode::Light, Role::Panel) => [c(0xe9, 0xe4, 0xdb), c(0xf0, 0xee, 0xe9), c(0xe2, 0xe8, 0xe2), c(0xf0, 0xe6, 0xe0), c(0xe6, 0xe9, 0xef)],
         (Mode::Light, Role::Secondary) => [c(0xcf, 0xc8, 0xbb), c(0xd2, 0xd0, 0xc9), c(0xc6, 0xcf, 0xc6), c(0xd8, 0xc8, 0xc0), c(0xc8, 0xcd, 0xd8)],
         (Mode::Light, Role::Accent) => [c(0x6a, 0x3f, 0xc0), c(0x0b, 0x6e, 0x8a), c(0xb0, 0x3a, 0x2e), c(0x2f, 0x7a, 0x3c), c(0x9a, 0x2f, 0x7a)],
+        (Mode::Dark, Role::Crossfader) => [c(0x02, 0x02, 0x09), c(0x16, 0x18, 0x1e), c(0x1e, 0x16, 0x10), c(0x0c, 0x1c, 0x1c), c(0x22, 0x12, 0x2a)],
+        (Mode::Light, Role::Crossfader) => [c(0xdd, 0xd7, 0xcc), c(0xf2, 0xef, 0xe8), c(0xd2, 0xdc, 0xd2), c(0xec, 0xdc, 0xd2), c(0xd6, 0xda, 0xe8)],
     }
 }
 

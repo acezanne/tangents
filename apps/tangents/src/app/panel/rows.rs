@@ -487,8 +487,8 @@ impl Tangents {
             r = r.push(container(column![dot, fader].align_x(Alignment::Center)).width(Length::Fill).center_x(Length::Fill));
             let on = self.view.pad == row_i;
             let tab = super::tab_dot(if on { chosen } else { pink }, on, muted);
-            let tab = super::tab_button(tab, Length::Fill, Message::Mix(MixMsg::PickPad(row_i)), (*name).to_string());
-            tabs = tabs.push(container(super::tab_cell(tab, Length::Fill, on, chosen)).width(Length::Fill));
+            let tab = super::tab_button(tab, Length::Fill, super::TAB_ROW_H, Message::Mix(MixMsg::PickPad(row_i)), (*name).to_string());
+            tabs = tabs.push(container(super::tab_cell(tab, Length::Fill, (super::TAB_ROW_H, super::TAB_DROP), on, chosen)).width(Length::Fill));
         }
         column![r.width(Length::Fill), tabs.width(Length::Fill), super::tab_rule(chosen)].width(Length::Fill).into()
     }

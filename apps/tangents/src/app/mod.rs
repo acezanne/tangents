@@ -1845,6 +1845,7 @@ fn look_role(name: &str) -> Option<crate::ui::theme_rules::Role> {
         "panel" => Role::Panel,
         "secondary" | "mixer" => Role::Secondary,
         "accent" => Role::Accent,
+        "crossfader" => Role::Crossfader,
         _ => return None,
     })
 }

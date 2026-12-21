@@ -38,6 +38,8 @@ struct Where {
     wells: Vec<Rectangle>,
     /// The pads' footers (see `pads::footed`).
     feet: Vec<Rectangle>,
+    /// The mixer's tabs' targets (a dot each, see `panel::tabs`), left to right.
+    tabs: Vec<Rectangle>,
 }
 
 impl Operation for Where {
@@ -53,6 +55,9 @@ impl Operation for Where {
         }
         if id == Some(&Id::new(crate::ui::pads::FOOT_ID)) {
             self.feet.push(bounds);
+        }
+        if id == Some(&Id::new(super::panel::MIX_TAB_ID)) {
+            self.tabs.push(bounds);
         }
         use super::head_switch::{SEGMENT_ID, SWITCH_ID, WELL_ID};
         for (want, into) in [(SWITCH_ID, &mut self.switch), (SEGMENT_ID, &mut self.segments), (WELL_ID, &mut self.wells)] {
@@ -893,4 +898,44 @@ fn the_heads_mute_and_solo_are_the_mixers_and_a_long_name_gives_way_to_them() {
     let (shown, r) = w.texts.iter().find(|(s, _)| s.ends_with('…') && long.starts_with(s.trim_end_matches('…'))).cloned().expect("the name cut short");
     assert!(shown.chars().count() > 8, "{shown}: still most of it");
     assert!(r.x + r.width < mute.x - 4.0, "the name {r:?} clear of mute {mute:?}");
+}
+
+/// The mixer's channel dots sit lower than they did, clear of the strips' play/stop buttons,
+/// each with a target at least 24 pt tall and its strip's whole width (no gaps or overlaps
+/// between neighbours); a click anywhere in a target picks its channel; the inspector under
+/// them still ends inside the window.
+#[test]
+fn the_mixers_dots_sit_lower_with_generous_targets_that_pick_their_channel() {
+    use super::panel::MIX_TAB_H;
+    for (size, h) in [("1440x900", 900.0), ("960x640", 640.0)] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let w = where_(&mut look);
+        let order = look.app.tab_order();
+        assert_eq!(w.tabs.len(), order.len(), "{size}: a target per channel");
+        for (i, r) in w.tabs.iter().enumerate() {
+            assert!(r.height >= 24.0 && (r.height - MIX_TAB_H).abs() < 0.5, "{size}: {r:?}");
+            assert!(r.width >= 24.0_f32.min(crate::app::panel::strip_width(order.len(), look.app.view.pane_w)) - 0.5, "{size}: {r:?}");
+            if let Some(next) = w.tabs.get(i + 1) {
+                assert!(r.x + r.width <= next.x + 0.5, "{size}: no overlap ({r:?} {next:?})");
+            }
+        }
+        // The dot at its target's middle: 7 pt lower than a tab row's middle would put it.
+        let row = w.tabs[0];
+        assert!((row.height / 2.0 - 15.0).abs() < 0.5, "{size}: the dot's centre 15 pt under the row's top");
+        // A click anywhere in a target, its corners too, picks that channel.
+        for (r, ch) in w.tabs.iter().zip(&order) {
+            for (dx, dy) in [(1.5, 1.5), (r.width - 1.5, 1.5), (r.width / 2.0, r.height / 2.0), (1.5, r.height - 1.5), (r.width - 1.5, r.height - 1.5)] {
+                let p = Point::new(r.x + dx, r.y + dy);
+                let msgs = look.click_messages(p);
+                assert!(msgs.iter().any(|m| matches!(m, Message::Mix(MixMsg::Tab(c)) if c == ch)), "{size}: {ch:?} at {p:?}: {msgs:?}");
+            }
+        }
+        // Nothing under them pushed out of the window: the inspector's list ends inside it.
+        let (list, _) = w.list.expect("the inspector's list");
+        assert!(list.y + list.height <= h, "{size}: {list:?}");
+        assert!(list.y > row.y + row.height, "{size}: the inspector under the dots");
+    }
 }

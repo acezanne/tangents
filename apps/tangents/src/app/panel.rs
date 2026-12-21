@@ -68,6 +68,15 @@ const PAN_GAP: f32 = 11.0;
 const TAB_DOT: f32 = 9.0;
 const TAB_ROW_H: f32 = 16.0;
 const TAB_DROP: f32 = 11.0;
+/// The mixer's tabs sit this much lower than a tab row would (clear of the strips' play/stop
+/// buttons above); each dot's target runs the whole of that and as far again under the dot (a
+/// tab row tall and twice this: the dot at its middle), its strip's width, and the drop's room
+/// under it is that much shorter (from the dot down to the line across, as long as ever).
+const MIX_TAB_LOWER: f32 = 7.0;
+pub(super) const MIX_TAB_H: f32 = TAB_ROW_H + 2.0 * MIX_TAB_LOWER;
+const MIX_TAB_FOOT: f32 = TAB_DROP - MIX_TAB_LOWER;
+/// The id of a mixer tab's target (what the window's geometry tests measure).
+pub(super) const MIX_TAB_ID: &str = "mixer.tab";
 /// The inspected channel's lines (its dot's drop, the line across): its colour this strong.
 const TAB_LINE: f32 = 0.85;
 /// How far an option row's words sit inside its button (its horizontal padding).
@@ -555,8 +564,8 @@ impl Tangents {
         let cell = |ch: Channel, quiet: bool, width: f32| -> Element<'_, Message> {
             let color = self.channel_color(ch);
             let on = sel == ch && !hot;
-            let dot = tab_button(tab_dot(color, on, quiet), Length::Fixed(width), mix(MixMsg::Tab(ch)), self.channel_name(ch));
-            tab_cell(dot, Length::Fixed(width), on, color)
+            let dot = tab_button(tab_dot(color, on, quiet), Length::Fixed(width), MIX_TAB_H, mix(MixMsg::Tab(ch)), self.channel_name(ch));
+            tab_cell(container(dot).id(iced::advanced::widget::Id::new(MIX_TAB_ID)).into(), Length::Fixed(width), (MIX_TAB_H, MIX_TAB_FOOT), on, color)
         };
         let mut r = Row::new().spacing(0);
         for i in 0..n {
@@ -585,7 +594,7 @@ impl Tangents {
         let kind = if on { Flame::Fire } else { Flame::Off(theme::text_dim()) };
         let b = button(container(flame(kind, FLAME)).center(Length::Fill))
             .width(FLAME_W)
-            .height(TAB_ROW_H)
+            .height(MIX_TAB_H)
             .padding(0)
             .style(theme::icon_button(false))
             .on_press(Message::Hot(HotMsg::Toggle));
@@ -593,7 +602,7 @@ impl Tangents {
         let b = iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(4);
         // The drop runs from under the flame's foot on to the line across (unlit: drawn clear).
         let color = theme::fade(crate::ui::flame::outer(), if on { 1.0 } else { 0.0 });
-        tab_cell(b.into(), Length::Fixed(FLAME_W), true, color)
+        tab_cell(b.into(), Length::Fixed(FLAME_W), (MIX_TAB_H, MIX_TAB_FOOT), true, color)
     }
 
     /// The inspected channel's line across the panel, edge to edge: where the light upper part
@@ -2148,24 +2157,26 @@ fn play_stop_style(armed: bool) -> impl Fn(&iced::Theme, button::Status) -> butt
 
 /// A channel's tab: a dot in its colour (a ring while not inspected and quiet), glowing when
 /// inspected.
-/// A tab's dot as its button, `width` wide and a tab row tall, its tooltip `name`.
-pub(super) fn tab_button<'a>(dot: Element<'a, Message>, width: Length, on_press: Message, name: String) -> Element<'a, Message> {
-    let b = button(container(dot).center(Length::Fill)).width(width).height(TAB_ROW_H).padding(0).style(theme::icon_button(false)).on_press(on_press);
+/// A tab's dot as its button (its target), `width` wide and `height` tall (the dot at its
+/// middle), its tooltip `name`.
+pub(super) fn tab_button<'a>(dot: Element<'a, Message>, width: Length, height: f32, on_press: Message, name: String) -> Element<'a, Message> {
+    let b = button(container(dot).center(Length::Fill)).width(width).height(height).padding(0).style(theme::icon_button(false)).on_press(on_press);
     let tip = container(text(name).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(4).into()
 }
 
-/// A tab's cell, `width` wide: its `dot` (a tab row tall, see [`tab_button`]) over the drop's
-/// room. The chosen one (`on`): a line in `color` drops from under the dot's centre (the dot
-/// drawn over it) to the cell's foot, where the line across ([`tab_rule`]) runs, with no gap at
-/// either end. The mixer's tabs and the drum pads' share it.
-pub(super) fn tab_cell<'a>(dot: Element<'a, Message>, width: Length, on: bool, color: Color) -> Element<'a, Message> {
-    let cell = column![dot, space().height(TAB_DROP)].width(width);
+/// A tab's cell, `width` wide: its `dot` (`rows.0` tall, see [`tab_button`]) over the drop's
+/// room (`rows.1`). The chosen one (`on`): a line in `color` drops from under the dot's centre
+/// (the dot drawn over it) to the cell's foot, where the line across ([`tab_rule`]) runs, with
+/// no gap at either end. The mixer's tabs and the drum pads' share it.
+pub(super) fn tab_cell<'a>(dot: Element<'a, Message>, width: Length, rows: (f32, f32), on: bool, color: Color) -> Element<'a, Message> {
+    let (row_h, foot) = rows;
+    let cell = column![dot, space().height(foot)].width(width);
     if !on {
         return cell.into();
     }
-    let drop = container(space()).width(1).height(TAB_ROW_H / 2.0 + TAB_DROP).style(theme::hairline(theme::fade(color, TAB_LINE)));
-    let under = column![space().height(TAB_ROW_H / 2.0), container(drop).width(Length::Fill).center_x(Length::Fill)];
+    let drop = container(space()).width(1).height(row_h / 2.0 + foot).style(theme::hairline(theme::fade(color, TAB_LINE)));
+    let under = column![space().height(row_h / 2.0), container(drop).width(Length::Fill).center_x(Length::Fill)];
     stack![under, cell].width(width).into()
 }
 

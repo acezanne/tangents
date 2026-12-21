@@ -150,6 +150,7 @@ fn slot(c: &mut ModeColors, role: Role) -> &mut Option<String> {
         Role::Panel => &mut c.panel,
         Role::Secondary => &mut c.secondary,
         Role::Accent => &mut c.accent,
+        Role::Crossfader => &mut c.crossfader,
     }
 }
 
@@ -309,8 +310,8 @@ impl Tangents {
     /// `role`'s colour in the mode shown (`None`, or its default: the default), the look
     /// redrawn with it; kept in the prefs if `save`.
     fn set_look_color(&mut self, role: Role, c: Option<Color>, save: bool) {
-        let d = Palette::defaults(self.look.prefs.mode);
-        let kept = c.filter(|c| hex_of(*c) != hex_of(role.get(&d))).map(hex_of);
+        let d = role.unset(&self.palette);
+        let kept = c.filter(|c| hex_of(*c) != hex_of(d)).map(hex_of);
         *slot(colors_mut(&mut self.look.prefs), role) = kept;
         self.apply_look(save);
     }
@@ -351,7 +352,8 @@ impl Tangents {
         ])
     }
 
-    /// Light or dark, and the mode's four colours (each with its picker), a reset.
+    /// Light or dark, and the mode's colours (the four of the theme and the crossfader's band, each
+    /// with its picker), a reset.
     fn colours_group(&self) -> Element<'_, Message> {
         let mode = self.look.prefs.mode;
         let switch = controls::group_sm(
@@ -370,6 +372,7 @@ impl Tangents {
                 Role::Panel => kept.panel.is_some(),
                 Role::Secondary => kept.secondary.is_some(),
                 Role::Accent => kept.accent.is_some(),
+                Role::Crossfader => kept.crossfader.is_some(),
             };
             list = list.push(self.color_row(role, own));
             if self.look.open == Some(role) {
@@ -668,6 +671,7 @@ fn rule_of(role: Role) -> &'static str {
         Role::Background => "hatched: text would not read on it",
         Role::Panel | Role::Secondary => "hatched: text would not read, or too far from the main background",
         Role::Accent => "hatched: too faint on the background, or its text would not read",
+        Role::Crossfader => "hatched: its words, line and cap would not read on it",
     }
 }
 
