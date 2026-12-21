@@ -38,7 +38,9 @@ fn the_switcher_is_the_row_while_the_panel_shows_the_rail_otherwise_and_nothing_
     a.view.shape_sel = vec![0];
     let _ = a.update(Message::SetCanvasTool(CanvasTool::Select));
     assert!(a.tools_compact(), "the panel shows: the row");
-    assert_eq!(ROW_TOOLS, [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Block, CanvasTool::Knife], "four tools, in this order");
+    assert_eq!(ROW_TOOLS, [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Wave, CanvasTool::Block, CanvasTool::Knife], "five tools, in the rail's order");
+    let rail: Vec<CanvasTool> = CANVAS_TOOLS.iter().map(|t| t.0).filter(|t| ROW_TOOLS.contains(t)).collect();
+    assert_eq!(rail, ROW_TOOLS, "the rail's order");
     assert_eq!(a.frame_reasons(), idle, "the switch is instant: no frames for it");
     let _ = a.update(Message::SetCanvasTool(CanvasTool::Brush));
     assert!(!a.shape_panel_shown() && !a.tools_compact(), "a drawing tool: no panel, the rail back");
@@ -54,7 +56,7 @@ fn the_tools_not_in_the_row_are_a_quick_switch_away() {
     a.view.window_h = 900.0;
     let _ = a.update(Message::Canvas(crate::ui::canvas::CanvasInput::Resized(iced::Size::new(1000.0, 600.0))));
     let missing: Vec<CanvasTool> = CANVAS_TOOLS.iter().map(|t| t.0).filter(|t| !ROW_TOOLS.contains(t)).collect();
-    assert_eq!(missing, [CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave]);
+    assert_eq!(missing, [CanvasTool::Line, CanvasTool::Curve]);
     let q = |a: &mut Tangents, e: ChordEvent| {
         let _ = a.update(Message::Quick(QuickMsg::Area(e)));
     };
@@ -133,12 +135,19 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         let shown = panel.height.min(look.app.panel_room());
         assert!(panel.y + shown <= corner, "{size}: clear of the corner at {corner}: {panel:?}");
         eprintln!("{size}: panel {panel:?}, shows {shown} of it, canvas from {ox}");
+        // Widened to the owner's line: its left edge REACH left of where it was, the canvas
+        // where it was (the room kept left of it as before).
+        use super::super::shape_panel::{NARROW_W, PANEL_W, REACH};
+        let left = edge - NARROW_W - REACH;
+        assert!((panel.x - left).abs() < 0.5 && (panel.width - PANEL_W).abs() < 0.5, "{size}: the panel from the line at {left}: {panel:?}");
+        assert_eq!(crate::state::PANEL_ROOM, 40.0, "the room kept left of the canvas as before");
         // The row: on the chord row's line, above the panel.
         let [row] = look.app.tools_in_window()[..] else { panic!("{size}: the row alone") };
         let line = TOP + look.app.key_panel_h();
         assert!(row.y >= line && row.y + row.height <= line + super::super::chords::ROW_H, "{size}: {row:?} on the line from {line}");
         assert!(row.y + row.height <= panel.y, "{size}: the row above the panel");
         assert!((row.width - ROW_W).abs() < 0.01 && (row.x + row.width - edge).abs() < 0.01, "{size}: {row:?} to the line at {edge}");
+        assert!((row.x - left).abs() < 0.5, "{size}: the row from the line at {left}: {row:?}");
         // Each of its tools picked where it is drawn (a drawing tool hides the panel: select
         // again before the next).
         for (i, t) in ROW_TOOLS.iter().enumerate() {
@@ -158,7 +167,7 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         look.step(&format!("click={},{}", at.0, at.1)).unwrap();
         assert_eq!(look.app.view.canvas_tool, CanvasTool::Line, "{size}: the rail picks where it is drawn");
         // With the row up, the keys still reach the tools it leaves out.
-        for (key, t) in [("c", CanvasTool::Curve), ("w", CanvasTool::Wave), ("l", CanvasTool::Line)] {
+        for (key, t) in [("c", CanvasTool::Curve), ("l", CanvasTool::Line)] {
             let _ = select(&mut look);
             assert!(look.app.tools_compact());
             look.step(&format!("key={key}")).unwrap();
@@ -218,5 +227,69 @@ fn in_the_window_the_canvas_stays_put_and_the_panel_takes_the_presses_over_the_m
             assert!(now.is_empty(), "{size}: a press at {at:?} on the panel reached {now:?} (without it: {was:?})");
         }
         eprintln!("{size}: {} presses on margin controls, none through the panel", hits.len());
+    }
+}
+
+/// The track headers' fold chevrons in the window, top to bottom.
+#[derive(Default)]
+struct Chevrons(Vec<Rectangle>);
+
+impl Operation for Chevrons {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(theme::CHEVRON_ID)) {
+            self.0.push(bounds);
+        }
+    }
+}
+
+/// In the window, small and large: while the panel shows, the track headers under the canvas
+/// are indented, each chevron on the canvas' left border and still folding its track; without
+/// the panel they are where they were.
+#[test]
+fn in_the_window_the_headers_step_in_while_the_panel_shows_and_their_chevrons_still_fold() {
+    for size in ["960x640", "1440x900"] {
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        look.step(&format!("size={size}")).unwrap();
+        let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+        look.app.edit_shapes("setup", vec![curve()]);
+        look.settle(&[]);
+        let (ox, oy) = look.app.canvas_origin();
+        let border = ox + crate::model::viewport::GUTTER;
+        let chevrons = |look: &mut crate::look::Look| {
+            let mut c = Chevrons::default();
+            look.operate(&mut c);
+            let mut v: Vec<Rectangle> = c.0.into_iter().filter(|r| r.y > oy).collect();
+            v.sort_by(|a, b| a.y.total_cmp(&b.y));
+            v
+        };
+        let before = chevrons(&mut look);
+        assert!(!before.is_empty(), "{size}: track headers");
+        let normal = ox + theme::HEADER_PAD_X + theme::CHEVRON_PAD_X;
+        assert!(before.iter().all(|r| (r.x - normal).abs() < 0.5), "{size}: in the margin as before: {before:?}");
+        let _ = select(&mut look);
+        assert!(look.app.shape_panel_shown());
+        let after = chevrons(&mut look);
+        assert_eq!(after.len(), before.len());
+        assert!(after.iter().all(|r| (r.x - border).abs() < 0.5), "{size}: on the border at {border}: {after:?}");
+        // The drums' (the last header): a click on its chevron folds the track.
+        let base = look.app.studio.base_drums.0;
+        let folded = look.app.drum_folded(base);
+        let r = *after.last().unwrap();
+        look.step(&format!("click={},{}", r.center_x(), r.center_y())).unwrap();
+        // (A click on a chevron is passed on once a double click's time is over.)
+        look.step("wait=350").unwrap();
+        look.step(&format!("move={},{}", r.center_x(), r.center_y() + 1.0)).unwrap();
+        assert_ne!(look.app.drum_folded(base), folded, "{size}: the chevron folds its track");
+        // The panel gone: back in the margin.
+        look.app.view.shape_sel.clear();
+        look.step("wait=1600").unwrap();
+        look.step("move=1,1").unwrap();
+        assert!(chevrons(&mut look).iter().all(|r| (r.x - normal).abs() < 0.5), "{size}: back in the margin");
     }
 }

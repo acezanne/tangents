@@ -702,6 +702,7 @@ impl Tangents {
             pick: true,
             rolling: l.rolling(Instant::now()),
             scroll: None,
+            quiet: false,
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::RecLane(RecLaneMsg::Lane(i)));
         let keep = picking && l.region.is_some();

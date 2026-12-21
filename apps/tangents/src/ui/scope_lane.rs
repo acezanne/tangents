@@ -123,6 +123,11 @@ pub struct Lane<'a> {
     /// The wheel moves the window (the events lane): whether it is scrolled back (its hint then
     /// "now ›", a press on it follows again). None: the wheel is not taken.
     pub scroll: Option<bool>,
+    /// The events lane's resting look (see `app::events`): no ground, outline or rails, only a
+    /// faint hairline through the middle with a tiny tick per bar; the beats and bars as usual
+    /// while the pointer is over it or a pick or drag is under way. Its strips scale with its
+    /// height (it is lower than [`HEIGHT`]), and it takes picks at any height.
+    pub quiet: bool,
 }
 
 /// The words a lane scrolled back shows in its hint's place.
@@ -146,21 +151,37 @@ pub fn view<'a, M: 'a>(lane: Lane<'a>, height: f32, on: impl Fn(LaneInput) -> M 
     e.map(on)
 }
 
+/// Where capture beat `at` is drawn across a lane `w` wide showing `span` (things placed over
+/// the lane: the events lane's apply and cancel).
+pub fn x_in(w: f32, span: (f64, f64), at: f64) -> f32 {
+    let (x0, aw) = across(w);
+    x0 + aa::x_of(at, span, aw)
+}
+
 /// The trace's area across (x from, width) in a lane `w` wide.
 fn across(w: f32) -> (f32, f32) {
     (INSET_X, (w - 2.0 * INSET_X).max(1.0))
 }
 
-/// The inner lane (top, height) in a lane `h` high.
-fn inner(h: f32) -> (f32, f32) {
-    let top = STRIP + 3.0;
-    (top, (h - 2.0 * top).max(1.0))
-}
-
 impl Lane<'_> {
+    /// How much a quiet lane's strips are scaled (1: as usual).
+    fn k(&self, h: f32) -> f32 {
+        if self.quiet { (h / HEIGHT).clamp(0.1, 1.0) } else { 1.0 }
+    }
+
+    /// The edge strips' height in a lane `h` high.
+    fn strip(&self, h: f32) -> f32 {
+        STRIP * self.k(h)
+    }
+
+    /// The inner lane (top, height) in a lane `h` high.
+    fn inner(&self, h: f32) -> (f32, f32) {
+        let top = self.strip(h) + 3.0 * self.k(h);
+        (top, (h - 2.0 * top).max(1.0))
+    }
+
     fn x(&self, at: f64, w: f32) -> f32 {
-        let (x0, aw) = across(w);
-        x0 + aa::x_of(at, self.span, aw)
+        x_in(w, self.span, at)
     }
 
     fn at(&self, x: f32, w: f32) -> f64 {
@@ -171,7 +192,7 @@ impl Lane<'_> {
     /// Whether the pointer is on the hint's words at the bottom right ("now ›" while scrolled
     /// back).
     fn on_now(&self, cursor: mouse::Cursor, bounds: Rectangle) -> bool {
-        cursor.position_in(bounds).is_some_and(|p| p.x >= self.hint_left(bounds.size()) && p.y >= bounds.height - STRIP - 4.0)
+        cursor.position_in(bounds).is_some_and(|p| p.x >= self.hint_left(bounds.size()) && p.y >= bounds.height - self.strip(bounds.height) - 4.0)
     }
 
     /// What a press at `p` (lane points) takes.
@@ -185,7 +206,7 @@ impl Lane<'_> {
             if (p.x - xt).abs() <= HANDLE_GRAB {
                 return Drag::Grip { grip: Grip::End, at0: at };
             }
-            let (top, ih) = inner(size.height);
+            let (top, ih) = self.inner(size.height);
             if p.x > xf && p.x < xt && p.y >= top - 2.0 && p.y <= top + ih + 2.0 {
                 return Drag::Grip { grip: Grip::Body, at0: at };
             }
@@ -218,7 +239,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.scroll == Some(true) && self.on_now(cursor, bounds) => {
                 publish(LaneInput::Now)
             }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.pick && bounds.height > HEIGHT * 0.8 => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.pick && (self.quiet || bounds.height > HEIGHT * 0.8) => {
                 let p = cursor.position_in(bounds)?;
                 let d = self.grab(p, bounds.size());
                 state.drag = Some(d);
@@ -256,8 +277,13 @@ impl canvas::Program<LaneInput> for Lane<'_> {
         if bounds.height < 2.0 || self.alpha <= 0.01 {
             return vec![f.into_geometry()];
         }
-        self.ground(&mut f, bounds.size());
-        self.raster(&mut f, bounds.size());
+        // Quiet and at rest: the hairline alone (the markings while hovered or dragged).
+        if self.quiet && !state.hovered && state.drag.is_none() {
+            self.hairline(&mut f, bounds.size());
+        } else {
+            self.ground(&mut f, bounds.size());
+            self.raster(&mut f, bounds.size());
+        }
         if let Some(r) = self.region {
             self.loop_region(&mut f, bounds.size(), r, state.drag);
         }
@@ -303,13 +329,28 @@ impl Lane<'_> {
         fade(c, self.alpha)
     }
 
-    /// The scope's ground: a faint field, its outline, the inner lane's rails.
+    /// A quiet lane at rest: a faint hairline through its middle, a tiny tick on it per bar.
+    fn hairline(&self, f: &mut Frame, s: Size) {
+        let (x0, aw) = across(s.width);
+        let mid = (s.height / 2.0).round() + 0.5;
+        f.stroke(&Path::line(Point::new(x0, mid), Point::new(x0 + aw, mid)), line(1.0, self.a(ink(18))));
+        let c = self.cap;
+        for t in aa::ticks(c, c.bar, self.span, aw).into_iter().filter(|t| t.at <= c.end().max(self.span.0) + 1e-9) {
+            let x = self.x(t.at, s.width).round() + 0.5;
+            f.stroke(&Path::line(Point::new(x, mid - 2.0), Point::new(x, mid + 2.0)), line(1.0, self.a(ink(34))));
+        }
+    }
+
+    /// The scope's ground: a faint field, its outline (a quiet lane: neither), the inner lane's
+    /// rails.
     fn ground(&self, f: &mut Frame, s: Size) {
-        let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(s.width - 1.0, s.height - 1.0), 4.0.into());
-        f.fill(&outline, self.a(theme::grid_field()));
-        f.fill(&outline, self.a(ink(5)));
-        f.stroke(&outline, line(1.0, self.a(ink(30))));
-        let (top, ih) = inner(s.height);
+        if !self.quiet {
+            let outline = Path::rounded_rectangle(Point::new(0.5, 0.5), Size::new(s.width - 1.0, s.height - 1.0), 4.0.into());
+            f.fill(&outline, self.a(theme::grid_field()));
+            f.fill(&outline, self.a(ink(5)));
+            f.stroke(&outline, line(1.0, self.a(ink(30))));
+        }
+        let (top, ih) = self.inner(s.height);
         let (x0, aw) = across(s.width);
         let dots = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..line(1.0, self.a(ink(22))) };
         for y in [top, top + ih] {
@@ -359,7 +400,7 @@ impl Lane<'_> {
 
     /// The control's trace(s): each a soft bloom under a thin bright line, the beam head on top.
     fn traces(&self, f: &mut Frame, s: Size) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let (x0, _) = across(s.width);
         let c = self.cap;
         // The end of what was captured (a loop picked past it holds the last value).
@@ -412,7 +453,7 @@ impl Lane<'_> {
     /// The beam head of a take: a thin glowing line across the inner lane.
     fn beam(&self, f: &mut Frame, s: Size) {
         let Some(h) = self.head else { return };
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let x = self.x(h, s.width).round() + 0.5;
         let beam = Path::line(Point::new(x, top - 2.0), Point::new(x, top + ih + 2.0));
         f.stroke(&beam, line(3.0, self.a(fade(self.ink, 0.14))));
@@ -423,7 +464,7 @@ impl Lane<'_> {
     /// An audio take: its peaks mirrored about the middle (a decibel scale, so quiet playing
     /// shows), a soft wash under a thin bright outline.
     fn wave(&self, f: &mut Frame, s: Size, w: &[(f64, f32)]) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let mid = top + ih / 2.0;
         let end = self.take_end();
         // The loudest point per column of points.
@@ -466,7 +507,7 @@ impl Lane<'_> {
     /// A piano roll take: each note a thin glowing bar at its pitch, the pitches fitted to what
     /// was played (an octave at least).
     fn notes(&self, f: &mut Frame, s: Size, notes: &[(f64, f64, u8)]) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let end = self.take_end();
         if let (Some(lo), Some(hi)) = (notes.iter().map(|n| n.2).min(), notes.iter().map(|n| n.2).max()) {
             let (lo, hi) = (f32::from(lo), f32::from(hi));
@@ -514,7 +555,7 @@ impl Lane<'_> {
 
     /// Curves: a thin line each in its category's colour (one no row reads, dimmer and dashed).
     fn event_curves(&self, f: &mut Frame, s: Size, e: &EventsBody, cats: [bool; 5], quiet: bool) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         for (cat, dim, pts) in e.curves.iter().filter(|c| cats.get(c.0).copied().unwrap_or(false)) {
             let ink = if *cat == 1 { e.curve_inks[0] } else { e.curve_inks[1] };
             let mut b = canvas::path::Builder::new();
@@ -532,7 +573,7 @@ impl Lane<'_> {
     /// Audio in: each segment a small envelope mirrored about the middle (a decibel scale, as
     /// a take's), a faint wash under a thin line; one still growing ends in a brighter tick.
     fn event_audio(&self, f: &mut Frame, s: Size, segs: &[(bool, Vec<(f64, f32)>)], ink: Color, quiet: bool) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let mid = top + ih / 2.0;
         let a = if quiet { 0.75 } else { 1.0 };
         for (growing, pts) in segs {
@@ -573,7 +614,7 @@ impl Lane<'_> {
     /// Notes played in: thin bars at their pitches (fitted to what is shown, an octave at
     /// least), brighter the harder they were struck.
     fn event_notes(&self, f: &mut Frame, s: Size, notes: &[(f64, f64, u8, u8)], ink: Color, quiet: bool) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let (Some(lo), Some(hi)) = (notes.iter().map(|n| n.2).min(), notes.iter().map(|n| n.2).max()) else { return };
         let (lo, hi) = (f32::from(lo), f32::from(hi));
         let room = (hi - lo + 1.0).max(12.0);
@@ -592,7 +633,7 @@ impl Lane<'_> {
     /// The chord blocks (see [`Self::chords`]).
     /// `wash`: how much of the usual wash under them (less where others share the lane).
     fn chord_blocks(&self, f: &mut Frame, s: Size, spans: &[ChordSpan], wash: f32) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let end = self.take_end();
         let size = theme::CAPTION - 1.5;
         let wash = wash * if theme::is_dark() { 0.24 } else { 0.2 };
@@ -638,7 +679,7 @@ impl Lane<'_> {
 
     /// The loop: a quiet wash between its handles, the handles, its playhead.
     fn loop_region(&self, f: &mut Frame, s: Size, r: Region, drag: Option<Drag>) {
-        let (top, ih) = inner(s.height);
+        let (top, ih) = self.inner(s.height);
         let (xf, xt) = (self.x(r.from, s.width), self.x(r.to, s.width));
         let body = Path::rectangle(Point::new(xf, 1.0), Size::new((xt - xf).max(1.0), s.height - 2.0));
         let held = matches!(drag, Some(Drag::Grip { grip: Grip::Body, .. }));
@@ -649,7 +690,8 @@ impl Lane<'_> {
         };
         f.fill(&body, self.a(fade(self.ink, wash)));
         // Its edges on the strip it was picked on: a brighter bracket.
-        let (y0, y1) = if r.unit >= self.cap.bar - 1e-9 { (s.height - STRIP, s.height - 1.0) } else { (1.0, STRIP) };
+        let strip = self.strip(s.height);
+        let (y0, y1) = if r.unit >= self.cap.bar - 1e-9 { (s.height - strip, s.height - 1.0) } else { (1.0, strip) };
         f.stroke(&Path::line(Point::new(xf, y0 + (y1 - y0) / 2.0), Point::new(xt, y0 + (y1 - y0) / 2.0)), line(1.0, self.a(fade(self.ink, 0.35))));
         for (x, grip) in [(xf, Grip::Start), (xt, Grip::End)] {
             let x = x.round() + 0.5;
@@ -691,7 +733,7 @@ impl Lane<'_> {
         if let Some(h) = &self.hint {
             // "now ›" reads as something to press: the dim text, not the faint.
             let c = if self.scroll == Some(true) { theme::text_dim() } else { theme::text_faint() };
-            label(f, h, Point::new(s.width - INSET_X, s.height - STRIP / 2.0 - 1.0), size, self.a(c), Alignment::Right);
+            label(f, h, Point::new(s.width - INSET_X, s.height - self.strip(s.height) / 2.0 - 1.0), size, self.a(c), Alignment::Right);
         }
     }
 

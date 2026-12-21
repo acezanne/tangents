@@ -285,7 +285,9 @@ impl Tangents {
     pub(super) fn quick_msg(&mut self, m: QuickMsg) -> iced::Task<Message> {
         match m {
             QuickMsg::Area(ChordEvent::LeftDown) => {
-                // A new press: whatever came before is over.
+                // A new press: whatever came before is over. The track headers keep their indent
+                // until it is let go (it may hide the panel: see `view::header_indent`).
+                self.view.indent_held = (self.header_indent() > 0.0).then(|| std::time::Instant::now() + Self::INDENT_HOLD);
                 self.qt.swallow = false;
                 self.qt.before = Some(self.quick_before());
             }
@@ -313,6 +315,11 @@ impl Tangents {
                 }
             }
             QuickMsg::Area(ChordEvent::LeftUp) => {
+                // A chevron's click is passed on once a double click's time is over.
+                if let Some(t) = self.view.indent_held {
+                    let wait = crate::ui::drag_value::DOUBLE + std::time::Duration::from_millis(150);
+                    self.view.indent_held = Some(t.max(std::time::Instant::now() + wait));
+                }
                 self.qt.swallow = false;
                 self.qt.before = None;
                 if self.qt.phase.as_ref().is_some_and(|p| p.by == Trigger::Mouse) {

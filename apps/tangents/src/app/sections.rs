@@ -482,7 +482,7 @@ impl Tangents {
 
     /// Escape taken by a take (audio, piano roll or chords) or a part's rename.
     pub(super) fn lane_escape(&mut self) -> bool {
-        self.rec_escape() || self.sections_escape() || self.events_escape()
+        self.rec_escape() || self.sections_escape() || self.events_escape() || self.bars_escape()
     }
 
     /// Space: a take recording stops. Whether it took the key.
@@ -864,6 +864,7 @@ impl Tangents {
             pick: true,
             rolling: (t.stage == Stage::Capturing).then(|| crate::ui::rolling::angle(Instant::now().saturating_duration_since(t.opened))),
             scroll: None,
+            quiet: false,
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::Section(SectionMsg::Lane(i)));
         let keep = format!("keep the piece as part {next} (enter)");

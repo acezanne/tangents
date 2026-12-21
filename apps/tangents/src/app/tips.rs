@@ -62,6 +62,8 @@ pub enum Item {
     Shape(usize),
     /// The canvas playhead's handle (its tip says what a right click on it does).
     Head,
+    /// The events lane (its tip says how a loop is picked; drawn by `app::events`).
+    Lane,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +230,7 @@ impl Tangents {
                 let (x0, x1) = (self.view.vp.x_of(start), self.view.vp.x_of(start + len));
                 Some(Rectangle::new(Point::new(x0, y), Size::new((x1 - x0).max(4.0), row_h)))
             }
+            Item::Lane => None,
             Item::Head => {
                 let x = self.view.vp.x_of(self.head_ticks());
                 Some(Rectangle::new(Point::new(x - 4.0, 0.0), Size::new(8.0, crate::model::notes::RULER_H)))
@@ -270,6 +273,7 @@ impl Tangents {
                 Some(format!("{sound}{var} · {} · vel {}", when(start, bar), h.3))
             }
             Item::Head => Some("playhead · drag to move · right-click: make this the 1".into()),
+            Item::Lane => Some(super::events::PICK_TIP.into()),
             Item::Shape(i) => {
                 let s = self.canvas.shapes.get(i)?;
                 let (t0, t1, ..) = self.shown_shape(i)?.bounds()?;
@@ -330,7 +334,7 @@ impl Tangents {
                 Item::Note(k) => self.view.selection.contains(&k),
                 Item::Hit(r, s) => self.view.drum_sel.contains(&(r, s)),
                 Item::Shape(i) => self.view.shape_sel.contains(&i),
-                Item::Head => false,
+                Item::Head | Item::Lane => false,
             }
     }
 
@@ -357,6 +361,7 @@ impl Tangents {
                 .filter_map(|i| self.canvas.shapes.get(*i))
                 .map(|s| (NoteKey { pitch: 0, start: 0, length: 0 }, s.velocity.unwrap_or(VELOCITY)))
                 .collect(),
+            Owner::Events => Vec::new(),
         }
     }
 
@@ -547,7 +552,7 @@ impl Tangents {
     /// the lane; a click sounds it); its notes' names, faint, when it has no name.
     fn block_chord_chip(&self, s: &Shape) -> Element<'_, Message> {
         let i = self.canvas.shapes.iter().position(|x| std::ptr::eq(x, s)).unwrap_or(usize::MAX);
-        let chip_w = super::shape_panel::SLIDER_W - 40.0;
+        let chip_w = super::shape_panel::PANEL_W - 2.0 * super::shape_panel::PANEL_PAD - 40.0;
         let (Some(a), Some(scale)) = (self.block_chord(s), self.chord_scale()) else {
             let names: Vec<String> = s
                 .block
@@ -601,7 +606,7 @@ impl Tangents {
             Owner::Roll => self.studio.synth_clip,
             Owner::Lane(t) => self.studio.roll_tracks().into_iter().find(|i| i.track.0 == t).ok_or("no such track")?.clip,
             Owner::Drums(t) => self.studio.drum_clip_of(TrackId(t))?,
-            Owner::Canvas => return Ok(()),
+            Owner::Canvas | Owner::Events => return Ok(()),
         };
         self.studio.set_velocities(key, clip, notes)
     }
@@ -637,7 +642,7 @@ pub(super) const PANEL_GAP: f32 = 4.0;
 /// open (`rewind`), left of the canvas, level with its top.
 pub(super) fn pinned_spot(rewind: bool, origin: Point, at: Point) -> Point {
     if rewind {
-        return Point::new(-PANEL_GAP - crate::app::shape_panel::PANEL_W, 0.0);
+        return Point::new(-PANEL_GAP - crate::app::shape_panel::NARROW_W, 0.0);
     }
     Point::new(at.x - origin.x, at.y - origin.y)
 }
@@ -747,7 +752,7 @@ mod tests {
         let p = pinned_spot(false, origin, Point::new(x, y));
         assert_eq!((origin.x + p.x, origin.y + p.y), (x, y), "where it is asked to be");
         assert_eq!(y, a.capture_top(), "level with the events lane");
-        let w = crate::app::shape_panel::PANEL_W;
+        let w = crate::app::shape_panel::NARROW_W;
         assert_eq!(pinned_spot(true, origin, Point::new(x, y)), Point::new(-PANEL_GAP - w, 0.0), "beside the history's timeline: left of the canvas");
     }
 
@@ -793,7 +798,7 @@ mod tests {
                     let (ox, _) = a.canvas_origin();
                     let line = ox + crate::model::viewport::GUTTER - crate::app::tool_row::LINE_IN;
                     assert!((ox + spots[0].x + PW - line).abs() < 0.5, "{what}, {bars} bars: the panel to {}, the line {line}", ox + spots[0].x + PW);
-                    assert!(ox + spots[0].x >= theme::OUTER - 0.5, "{what}, {bars} bars: the panel from {}", ox + spots[0].x);
+                    assert!(ox + spots[0].x >= -0.5, "{what}, {bars} bars: the panel from {}", ox + spots[0].x);
                     let strip = a.submenu_at().0 + theme::RAIL_W;
                     assert!(strip <= ox + 0.5, "{what}, {bars} bars: the strip to {strip}, the canvas from {ox}");
                 }

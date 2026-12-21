@@ -828,6 +828,7 @@ impl Tangents {
             // No "ROLLING" here: the growing trace in the record colour says it records.
             rolling: None,
             scroll: None,
+            quiet: false,
         };
         let scope = scope_lane::view(lane, scope_lane::HEIGHT, |i| Message::Auto(AutoMsg::Lane(i)));
         let keep = stopped && l.region.is_some();

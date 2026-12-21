@@ -646,8 +646,9 @@ impl Tangents {
         .width(tail)
         .height(ROW_H);
         let top = row![blocks, ends].align_y(Alignment::Center).height(ROW_H);
-        // The events lane under the row (a chord take's lane in its place while one runs).
-        column![top, self.events_slot(room)].into()
+        // The events lane under the row (a chord take's lane in its place while one runs); over
+        // both, "apply" and "cancel" above a picked loop and the lane's tooltip.
+        iced::widget::stack![column![top, self.events_slot(room)], self.events_over(room)].into()
     }
 
     /// The lane's mode toggle, right of the chord row (at the tail's left, beside the chevron):

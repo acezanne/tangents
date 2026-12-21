@@ -46,14 +46,15 @@ fn lane(a: &mut Tangents, i: LaneInput) {
 
 /// The playhead the lane draws (none: it draws none).
 fn beam(a: &Tangents) -> Option<f64> {
-    a.events_lane(Body::Trace, String::new(), theme::accent()).head
+    a.events_lane(Body::Trace, None, theme::accent()).head
 }
 
 #[test]
 fn the_lane_shows_by_default_folded_at_the_auto_automate_lanes_height() {
     let a = app();
     assert!(!a.events.prefs.hidden && !a.events.prefs.open);
-    assert!((a.events_h() - (crate::ui::scope_lane::HEIGHT + PAD)).abs() < 1e-6);
+    assert!((a.events_h() - (LANE_H + PAD)).abs() < 1e-6);
+    assert!((LANE_H - 0.6 * crate::ui::scope_lane::HEIGHT).abs() < 1e-6, "60 % of the old height");
     assert!(Cat::ALL.iter().all(|c| a.events.mem.is_on(*c) == (*c != Cat::Audio)), "every category but audio in on by default");
 }
 
@@ -685,4 +686,254 @@ fn the_message_shows_in_the_lane_not_at_the_foot_and_takes_no_pointer() {
     look.operate(&mut t);
     let r = t.0.iter().find(|(s, _)| s == "kept as part c").map(|(_, r)| *r).expect("the message");
     assert!(r.y > look.app.view.window_h - 80.0, "at the foot: {r:?}");
+}
+
+// ---- the quiet lane: moving, frozen, the navigator, apply and cancel over the loop ----------
+
+#[test]
+fn playing_the_window_moves_with_the_song_and_stopped_it_holds_still() {
+    let mut a = rig();
+    at(&mut a, 40.0);
+    let o = a.events.cap.origin;
+    at(&mut a, 40.5);
+    assert!((a.events.cap.origin - o - 0.5).abs() < 1e-6, "the bar lines move with the song: {o} → {}", a.events.cap.origin);
+    // Stopped, nothing new: still.
+    a.sections.fake = None;
+    a.roll_rec.test_position = None;
+    a.events.fake_secs = Some(10.0);
+    a.events_tick();
+    let o = a.events.cap.origin;
+    for i in 1..20 {
+        a.events.fake_secs = Some(10.0 + f64::from(i) * 0.5);
+        a.events_tick();
+    }
+    assert_eq!(a.events.cap.origin, o, "at rest the lane holds still");
+}
+
+#[test]
+fn hovering_freezes_the_lane_leaving_lets_it_go_and_a_loop_keeps_it() {
+    let mut a = rig();
+    at(&mut a, 40.0);
+    lane(&mut a, LaneInput::Hover(true));
+    let o = a.events.cap.origin;
+    at(&mut a, 44.0);
+    assert_eq!(a.events.cap.origin, o, "frozen while hovered");
+    lane(&mut a, LaneInput::Hover(false));
+    assert!(a.events.cap.origin > o + 3.9, "following again once the pointer leaves");
+    // A loop picked keeps it frozen after the pointer leaves, until it is let go.
+    lane(&mut a, LaneInput::Hover(true));
+    let o = a.events.cap.origin;
+    lane(&mut a, LaneInput::Pick { a: 30.0, b: 34.0, bars: false });
+    lane(&mut a, LaneInput::Release);
+    lane(&mut a, LaneInput::Hover(false));
+    at(&mut a, 50.0);
+    assert_eq!(a.events.cap.origin, o, "the loop keeps it");
+    let _ = a.update(Message::Events(EventsMsg::Clear));
+    assert!(a.events.cap.origin > o + 5.9, "let go: following");
+}
+
+#[test]
+fn passages_are_kept_stretches_apart_by_a_bar_or_more() {
+    let p = ev::passages(vec![(11.0, 12.0), (0.0, 1.0), (2.0, 2.0), (4.5, 6.0), (6.5, 6.5)], 4.0);
+    assert_eq!(p, vec![(0.0, 6.5), (11.0, 12.0)]);
+    assert!(ev::passages(Vec::new(), 4.0).is_empty());
+}
+
+/// A note at capture beat `b` for a beat, kept at wall second `secs`.
+fn note_at(a: &mut Tangents, b: f64, secs: f64, pitch: u8) {
+    let n = crate::model::events::Note { pitch, vel: 90, ch: 0, port: DEV, len: Some(1.0), song: None };
+    a.events.mem.notes.on(b, secs, n);
+    a.events.mem.serial += 1;
+}
+
+#[test]
+fn the_navigator_steps_through_the_passages_and_a_loop_from_an_earlier_one_applies_as_a_current_one() {
+    let mut a = rig();
+    play_three(&mut a);
+    midi(&mut a, 120.0, &[0x90, 72, 100]);
+    midi(&mut a, 121.0, &[0x80, 72, 0]);
+    at(&mut a, 124.0);
+    lane(&mut a, LaneInput::Hover(true));
+    assert_eq!(a.events.passages.len(), 2, "{:?}", a.events.passages);
+    let _ = a.update(Message::Events(EventsMsg::Step(-1)));
+    assert_eq!(a.events.nav, Some(1));
+    let _ = a.update(Message::Events(EventsMsg::Step(-1)));
+    assert_eq!(a.events.nav, Some(0));
+    let w = a.events_window();
+    assert!(w.0 <= 4.0 && w.1 >= 9.0, "the first passage shown: {w:?}");
+    assert!(a.sec_playing(), "the song plays on");
+    let c0 = a.events.mem.clock.last();
+    at(&mut a, 126.0);
+    assert!(a.events.mem.clock.last() > c0, "capture goes on");
+    pick_loop(&mut a, 4.0, 8.0);
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1);
+    let t = a.studio.roll_tracks().first().expect("a new piano roll instrument").track;
+    assert_eq!(hand(&a, t), vec![(0, Q, 60, 100), (2 * Q, 3 * Q / 2, 64, 90)], "as a current loop applies");
+    // Newer, past the newest: now.
+    for _ in 0..3 {
+        let _ = a.update(Message::Events(EventsMsg::Step(1)));
+    }
+    assert_eq!((a.events.nav, a.events.back), (None, None));
+}
+
+#[test]
+fn the_navigator_forgets_what_is_older_than_the_memorys_reach() {
+    let mut a = rig();
+    a.sections.fake = None;
+    a.roll_rec.test_position = None;
+    note_at(&mut a, 4.0, 0.0, 60);
+    note_at(&mut a, 200.0, 500.0, 62);
+    lane(&mut a, LaneInput::Hover(true));
+    assert_eq!(a.events.passages.len(), 2);
+    a.events.fake_secs = Some(ev::MEMORY_SECS + 50.0);
+    a.events_tick();
+    a.events_refresh();
+    assert_eq!(a.events.passages, vec![(200.0, 201.0)], "only the last ten minutes");
+}
+
+/// The containers with ids, and the texts, in the window.
+#[derive(Default)]
+struct Seen {
+    slot: Option<iced::Rectangle>,
+    texts: Vec<(String, iced::Rectangle)>,
+}
+
+impl iced::advanced::widget::Operation for Seen {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&iced::advanced::widget::Id::new(SLOT_ID)) {
+            self.slot = Some(bounds);
+        }
+    }
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+        self.texts.push((text.to_string(), bounds));
+    }
+}
+
+fn seen(look: &mut crate::look::Look) -> Seen {
+    let mut s = Seen::default();
+    look.operate(&mut s);
+    s
+}
+
+fn is_loop_button(m: &Message) -> bool {
+    matches!(m, Message::Events(EventsMsg::Apply | EventsMsg::Clear))
+}
+
+#[test]
+fn in_the_window_the_lane_picks_at_its_new_height_and_apply_and_cancel_stand_over_the_loop() {
+    use iced::Point;
+    let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for size in ["960x640", "1440x900"] {
+        look.step(&format!("size={size}")).unwrap();
+        look.step("msg=events").unwrap();
+        let _ = look.app.update(Message::Events(EventsMsg::Clear));
+        look.settle(&[]);
+        let slot = seen(&mut look).slot.expect("the slot");
+        let (top, left, right) = (slot.y + PAD, slot.x, slot.x + slot.width - crate::model::viewport::TAIL);
+        assert!((slot.height - PAD - LANE_H).abs() < 0.5, "{size}: the lane {LANE_H} high: {slot:?}");
+        let mid = (left + right) / 2.0;
+        // Beats in the upper half, bars in the lower.
+        let pick = |look: &mut crate::look::Look, y: f32| {
+            look.press_messages(Point::new(mid, y)).into_iter().find_map(|m| match m {
+                Message::Events(EventsMsg::Lane(LaneInput::Pick { bars, .. })) => Some(bars),
+                _ => None,
+            })
+        };
+        assert_eq!(pick(&mut look, top + LANE_H * 0.25), Some(false), "{size}: upper half: beats");
+        look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+        assert_eq!(pick(&mut look, top + LANE_H * 0.75), Some(true), "{size}: lower half: bars");
+        look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+        let _ = look.app.update(Message::Events(EventsMsg::Clear));
+        look.settle(&[]);
+        // No loop: nothing in the margin or over the lane applies or cancels.
+        let margin = |look: &mut crate::look::Look| {
+            let mut found = Vec::new();
+            for x in [right + 8.0, right + 20.0, right + 32.0, right + 44.0, right + 56.0] {
+                for y in [top + 4.0, top + LANE_H / 2.0, top + LANE_H - 4.0] {
+                    found.extend(look.click_messages(Point::new(x, y)).into_iter().filter(is_loop_button));
+                }
+            }
+            found
+        };
+        assert!(margin(&mut look).is_empty(), "{size}: no apply or cancel in the margin");
+        assert!(look.click_messages(Point::new(mid, top - 10.0)).iter().all(|m| !is_loop_button(m)), "{size}: none over the lane without a loop");
+        // A loop picked: "apply" and "cancel" just above it, within the lane, unclipped.
+        let o = look.app.events.cap.origin;
+        let (end, bar) = (look.app.events.cap.end(), look.app.events.cap.bar);
+        let (a, b) = (end - 6.0 * bar, end - 4.0 * bar);
+        let _ = look.app.update(Message::Events(EventsMsg::Lane(LaneInput::Pick { a, b, bars: true })));
+        let _ = look.app.update(Message::Events(EventsMsg::Lane(LaneInput::Release)));
+        look.settle(&[]);
+        let r = look.app.events.region.expect("a loop");
+        let span = (0.0, end);
+        let lx = |at: f64| left + crate::ui::scope_lane::x_in(right - left, span, at - o);
+        let centre = (lx(r.from) + lx(r.to)) / 2.0;
+        let look_over = look.app.events_over_at(right - left);
+        let s = seen(&mut look);
+        let find = |w: &str| s.texts.iter().find(|(t, _)| t == w).map(|(_, r)| *r).unwrap_or_else(|| panic!("{size}: {w} in {:?}, over {:?}", s.texts.iter().map(|t| &t.0).collect::<Vec<_>>(), look_over));
+        let (ap, ca) = (find("apply"), find("cancel"));
+        for (w, b) in [("apply", ap), ("cancel", ca)] {
+            assert!(b.y + b.height <= top && b.y >= top - 40.0, "{size}: {w} above the lane at {top}: {b:?}");
+            assert!(b.x >= left - 1.0 && b.x + b.width <= right + 1.0, "{size}: {w} within the lane: {b:?}");
+        }
+        let pair = (ap.x + ca.x + ca.width) / 2.0;
+        assert!((pair - centre).abs() < 40.0, "{size}: over the loop at {centre}: {pair}");
+        assert!(margin(&mut look).is_empty(), "{size}: still none in the margin");
+        let press = |look: &mut crate::look::Look, b: iced::Rectangle| look.click_messages(Point::new(b.center_x(), b.center_y()));
+        assert!(press(&mut look, ap).iter().any(|m| matches!(m, Message::Events(EventsMsg::Apply))), "{size}: apply");
+        assert!(press(&mut look, ca).iter().any(|m| matches!(m, Message::Events(EventsMsg::Clear))), "{size}: cancel");
+        let _ = look.app.update(Message::Events(EventsMsg::Clear));
+        look.settle(&[]);
+    }
+}
+
+#[test]
+fn in_the_window_the_navigator_shows_only_while_the_lane_is_hovered_and_stays_on_it() {
+    use iced::Point;
+    let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    look.step("size=1440x900").unwrap();
+    look.step("msg=events").unwrap();
+    look.step("move=1,1").unwrap();
+    let slot = seen(&mut look).slot.expect("the slot");
+    let (top, left) = (slot.y + PAD, slot.x);
+    let gutter = crate::model::viewport::GUTTER;
+    let steps = |look: &mut crate::look::Look| {
+        let mut found = Vec::new();
+        let mut x = left - gutter + 2.0;
+        while x < left {
+            found.extend(look.click_messages(Point::new(x, top + LANE_H / 2.0)).into_iter().filter(|m| matches!(m, Message::Events(EventsMsg::Step(_)))));
+            look.step("move=1,1").unwrap();
+            x += 3.0;
+        }
+        found
+    };
+    assert!(!look.app.events.hovered);
+    assert!(steps(&mut look).is_empty(), "hidden: no navigator");
+    // Onto the lane, then left onto the navigator: it stays and steps.
+    look.step(&format!("move={},{}", left + 40.0, top + LANE_H / 2.0)).unwrap();
+    assert!(look.app.events.hovered);
+    let mut x = left + 40.0;
+    while x > left - gutter / 2.0 {
+        x -= 4.0;
+        look.step(&format!("move={x},{}", top + LANE_H / 2.0)).unwrap();
+    }
+    assert!(look.app.events.nav_hovered, "on the navigator it stays");
+    let s = seen(&mut look);
+    let read = s.texts.iter().find(|(t, _)| t == "now").map(|(_, r)| *r).expect("its readout");
+    let older = Point::new(read.x - 8.0, read.center_y());
+    let m = look.click_messages(older);
+    assert!(m.iter().any(|m| matches!(m, Message::Events(EventsMsg::Step(-1)))), "older: {m:?}");
+    look.step("move=1,1").unwrap();
+    assert!(!look.app.events.nav_hovered && !look.app.events.hovered, "off both: gone");
 }

@@ -30,7 +30,7 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
     let gaps = |a: &Tangents, of: &[&str]| {
         let (size, _, marks) = a.shape_panel().unwrap();
         assert_eq!(size.0, PANEL_W);
-        assert_eq!(PANEL_W, SLIDER_W + 2.0 * PANEL_PAD, "the sliders set the width");
+        assert_eq!(PANEL_W, SLIDER_W + 2.0 * PANEL_PAD + REACH, "the head's toggles set the room kept, the owner's line the rest");
         for w in marks.windows(2) {
             if of.contains(&w[0].0.as_str()) {
                 assert_eq!(w[1].1 - w[0].1, STACK_H + ROW_GAP, "{}: its name's line, then its slider's", w[0].0);

@@ -450,6 +450,26 @@ impl Look {
         messages
     }
 
+    /// The messages a click (press and release) at `at` makes (the app is not given them): a
+    /// button's are made on the release.
+    #[cfg(test)]
+    pub fn click_messages(&mut self, at: Point) -> Vec<Message> {
+        self.cursor = at;
+        self.settle(&[Event::Mouse(mouse::Event::CursorMoved { position: at })]);
+        let mut messages = Vec::new();
+        let view = self.app.view_window(self.window);
+        let mut ui = UserInterface::build(view, self.size, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))],
+            self.cursor(),
+            &mut self.renderer,
+            &mut iced_runtime::core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = Some(ui.into_cache());
+        messages
+    }
+
     /// The pointer moved to `p`: one frame, no settling (for timing).
     #[cfg(test)]
     pub fn move_once(&mut self, p: Point) {

@@ -223,6 +223,28 @@ impl Clock {
     }
 }
 
+/// Passages: the (from, to) capture beat stretches of `spans` (anything kept: a point or a
+/// stretch), joined where less than `gap` beats of nothing lie between them, oldest first.
+pub fn passages(mut spans: Vec<(f64, f64)>, gap: f64) -> Vec<(f64, f64)> {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in spans {
+        match out.last_mut() {
+            Some(last) if a - last.1 < gap => last.1 = last.1.max(b),
+            _ => out.push((a, b.max(a))),
+        }
+    }
+    out
+}
+
+/// The lane's window while the song plays: the last [`VIEW_BARS`] bars up to half a bar after
+/// `end`, moving with it (the bar lines pass by as on tape).
+pub fn rolling_window(end: f64, bar: f64) -> (f64, f64) {
+    let bar = bar.max(1e-6);
+    let to = end + bar / 2.0;
+    (to - VIEW_BARS * bar, to)
+}
+
 /// The lane's window: the last [`VIEW_BARS`] bars up to the bar line after `end`.
 pub fn window(end: f64, bar: f64) -> (f64, f64) {
     let bar = bar.max(1e-6);
@@ -643,6 +665,19 @@ impl EventMemory {
             self.audio.oldest(),
         ];
         all.into_iter().flatten().reduce(f64::min)
+    }
+
+    /// The passages kept (see [`passages`]): what is kept, in stretches apart by `bar` beats or
+    /// more of nothing.
+    pub fn passages(&self, bar: f64) -> Vec<(f64, f64)> {
+        let mut spans: Vec<(f64, f64)> = Vec::new();
+        spans.extend(self.chords.ring.items.iter().map(|s| (s.at, s.at)));
+        spans.extend(self.notes.ring.items.iter().map(|s| (s.at, s.at + s.v.len.unwrap_or(0.0))));
+        for c in self.controls.curves.iter().map(|c| &c.ring).chain(self.controllers.curves.iter().map(|c| &c.ring)) {
+            spans.extend(c.items.iter().map(|s| (s.at, s.at)));
+        }
+        spans.extend(self.audio.segs.iter().map(|k| (k.at, k.at + k.beats)));
+        passages(spans, bar)
     }
 
     /// What is older than the memory's reach falls off. Whether anything did.

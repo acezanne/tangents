@@ -238,6 +238,11 @@ pub enum Axis {
 pub struct View {
     /// One of the app's windows has the focus (as the windows last told; at first, yes).
     pub focused: bool,
+    /// The canvas's six bar buttons shown (under its "+/−" toggle, see `ui::piano_roll`).
+    pub bars_open: bool,
+    /// The track headers' indent held a moment after a press that began with it (see
+    /// `app::view::header_indent`): until then.
+    pub indent_held: Option<std::time::Instant>,
     pub tool: Tool,
     /// Selected notes of the synth clip (see `model::notes::resolve`).
     pub selection: Vec<NoteKey>,
@@ -404,6 +409,8 @@ impl Default for View {
     fn default() -> Self {
         View {
             focused: true,
+            bars_open: false,
+            indent_held: None,
             tool: Tool::Draw,
             selection: Vec::new(),
             vp: Viewport::default(),
@@ -497,14 +504,14 @@ impl Default for View {
 /// editor (see [`View::reserve`]). The canvas selection's panel and the compact tool row end on
 /// a line just inside the canvas' left margin (`app::tool_row::LINE_IN` left of its grid),
 /// over the margin's controls while they show, so they need only what of the panel is left of
-/// that margin (`app::shape_panel::PANEL_W`), less the rail and the gap the layout already
+/// that margin (`app::shape_panel::NARROW_W`: past it the panel lies over the rail's column), less the rail and the gap the layout already
 /// keeps. The rail's option strip beside the rail (a drawing tool's, the panel then hidden)
 /// needs its own width past the rail, clear of the canvas; that is the larger (a test holds
 /// the room to both). Before: 62.
 pub const PANEL_ROOM: f32 = {
     use crate::app::tool_row::{LINE_IN, STRIP_IN};
     use crate::ui::theme::{GAP, RAIL_W};
-    let panel = crate::app::shape_panel::PANEL_W + LINE_IN - crate::model::viewport::GUTTER - RAIL_W;
+    let panel = crate::app::shape_panel::NARROW_W + LINE_IN - crate::model::viewport::GUTTER - RAIL_W;
     let strip = STRIP_IN + RAIL_W;
     (if panel > strip { panel } else { strip }) - GAP
 };

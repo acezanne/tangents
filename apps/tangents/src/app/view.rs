@@ -377,10 +377,33 @@ impl Tangents {
 
     /// A section header over the gutter and grid, then the tail's empty room. When the grid is
     /// short (one bar, zoomed out) the header may reach into the tail, so its controls are never
-    /// cut off.
+    /// cut off. While the canvas selection's panel shows over the margin (see `tool_row`), every
+    /// header is indented so its fold chevron starts on the canvas' left border (the panel would
+    /// cover it); its controls on the right give way as in a narrow header. Always the same
+    /// widgets (the indent no width otherwise).
     pub(super) fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
         let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
-        row![container(header).width(w), space().width(unit + TAIL - w)].into()
+        let indent = self.header_indent();
+        row![space().width(indent), container(header).width(w - indent), space().width(unit + TAIL - w)].into()
+    }
+
+    /// How long the track headers keep their indent after a press that began with it (a
+    /// press on a chevron may drop the selection; the chevron must not move from under its
+    /// click, which `ui::drag_value` passes on once a double click's time is over); the release
+    /// holds it a double click's time and a little more past itself.
+    pub const INDENT_HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    /// The track headers' indent held after a press (see `header_indent`): the app ticks
+    /// meanwhile (a busy reason), so they step back once it is over.
+    pub(super) fn indent_holding(&self) -> bool {
+        self.view.indent_held.is_some_and(|t| std::time::Instant::now() < t)
+    }
+
+    /// How far the track headers are indented: while the canvas selection's panel shows in the
+    /// margin, so their chevrons start on the canvas' left border (and on a moment after a
+    /// press begun then: see [`Self::INDENT_HOLD`]); else none.
+    pub(super) fn header_indent(&self) -> f32 {
+        if (self.shape_panel_shown() && self.hist.rewind.is_none()) || self.indent_holding() { GUTTER - theme::HEADER_PAD_X - theme::CHEVRON_PAD_X } else { 0.0 }
     }
 
     fn scrollbar(&self) -> Element<'_, Message> {
@@ -495,6 +518,7 @@ impl Tangents {
             view: self.view.canvas(scale.len(), self.studio.total_ticks()),
             time: self.time_of(self.studio.synth),
             bars: self.studio.bars(),
+            bars_open: self.view.bars_open,
             scale,
             head: self.head(),
             waves: self.look.prefs.notes_as_waves.0,
@@ -678,7 +702,8 @@ impl Tangents {
         // The chord field over the editor, from the bars' left edge.
         // The note colours' switch in the margin left of it (the lane's toggle is at its right).
         let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
-        let field = row![toggle, container(self.chord_field()).width(Length::Fill)];
+        // Under it, level with the events lane, the lane's navigator (see `events`).
+        let field = row![column![toggle, self.events_nav()], container(self.chord_field()).width(Length::Fill)];
         // The chord panel under the field, as wide as the canvas's grid: from the bar-1 line to
         // the grid's right edge, the margins either side left to their icons (an empty slot
         // while closed).

@@ -41,6 +41,11 @@ use std::sync::Arc;
 
 impl Tangents {
     /// A bar button pressed: what it does, unless it cannot (then it says why).
+    /// Escape: the canvas's bar buttons folded again. Whether it took the key.
+    pub(super) fn bars_escape(&mut self) -> bool {
+        std::mem::take(&mut self.view.bars_open)
+    }
+
     pub(super) fn bar_step(&mut self, step: BarStep) {
         let bars = self.studio.bars();
         if let Some(why) = step.refusal(bars) {
@@ -523,6 +528,69 @@ mod tests {
                     assert!(c.distance(*d) >= 29.0, "{h}: {s:?} and {t:?} apart");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_label_counts_bars_one_bar_singular() {
+        use crate::ui::piano_roll::bars_words;
+        assert_eq!((bars_words(1), bars_words(2), bars_words(16)), ("1 bar".into(), "2 bars".into(), "16 bars".into()));
+    }
+
+    /// In the window, small and large: on the canvas only the "+/−" toggle shows under the
+    /// label; pressed, the six show and still change the bars (staying open); a press
+    /// elsewhere, or escape, folds them.
+    #[test]
+    fn in_the_window_the_canvas_bar_buttons_fold_under_one_toggle() {
+        use crate::ui::piano_roll::folding_buttons;
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        for size in ["960x640", "1440x900"] {
+            look.step(&format!("size={size}")).unwrap();
+            let _ = look.app.update(Message::SetEditor(crate::state::Editor::Canvas));
+            look.settle(&[]);
+            let (ox, oy) = look.app.canvas_origin();
+            let (_, toggle, six) = folding_buttons(look.app.view.roll_size);
+            let at = |p: iced::Point| format!("click={},{}", ox + p.x, oy + p.y);
+            // Where a button is now (the tail follows the grid's end as the bars change).
+            let now = |look: &crate::look::Look, s: BarStep| {
+                let (ox, oy) = look.app.canvas_origin();
+                let c = folding_buttons(look.app.view.roll_size).2.iter().find(|b| b.0 == s).unwrap().1;
+                format!("click={},{}", ox + c.x, oy + c.y)
+            };
+            for (_, c) in six {
+                assert!(oy + c.y + 14.0 <= look.app.view.window_h && ox + c.x + 14.0 <= look.app.view.window_w, "{size}: inside the window");
+            }
+            // At rest: the six are not there.
+            let bars = look.app.studio.bars();
+            let add = six.iter().find(|(s, _)| *s == BarStep::Add).unwrap().1;
+            look.step(&at(add)).unwrap();
+            assert_eq!(look.app.studio.bars(), bars, "{size}: folded: no +1 there");
+            assert!(!look.app.view.bars_open);
+            look.step(&at(toggle)).unwrap();
+            assert!(look.app.view.bars_open, "{size}: the toggle opens them");
+            look.step(&now(&look, BarStep::Add)).unwrap();
+            look.step(&now(&look, BarStep::Add)).unwrap();
+            assert_eq!(look.app.studio.bars(), bars + 2, "{size}: +1 twice, open all the while");
+            assert!(look.app.view.bars_open);
+            look.step(&now(&look, BarStep::Remove)).unwrap();
+            assert_eq!(look.app.studio.bars(), bars + 1, "{size}: −1");
+            // Pressed again: folded; escape and a press elsewhere fold them too.
+            let (ox, oy) = look.app.canvas_origin();
+            let toggle = folding_buttons(look.app.view.roll_size).1;
+            let at = |p: iced::Point| format!("click={},{}", ox + p.x, oy + p.y);
+            look.step(&at(toggle)).unwrap();
+            assert!(!look.app.view.bars_open, "{size}: the toggle folds them");
+            look.step(&at(toggle)).unwrap();
+            look.step("key=escape").unwrap();
+            assert!(!look.app.view.bars_open, "{size}: escape folds them");
+            look.step(&at(toggle)).unwrap();
+            look.step(&format!("click={},{}", ox + toggle.x - 200.0, oy + toggle.y)).unwrap();
+            assert!(!look.app.view.bars_open, "{size}: a press elsewhere folds them");
+            let r = look.app.studio.action("bars", |s, k| s.set_bars(k, bars));
+            look.app.report(r);
         }
     }
 }

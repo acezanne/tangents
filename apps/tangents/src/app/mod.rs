@@ -2616,6 +2616,8 @@ impl Tangents {
             ("plug-in editor", self.player.any_editor_open()),
             // A tooltip waiting for its delay.
             ("tip", self.tip_pending()),
+            // The track headers' indent held through a click (see `view::header_indent`).
+            ("header indent", self.indent_holding()),
             ("colour panel", self.color_panel.is_some()),
             ("plug-in states", !self.pending_states.is_empty()),
             ("audition", self.audition.busy()),

@@ -540,6 +540,7 @@ impl Tangents {
                 }
             }
             CanvasInput::Bars(step) => self.bar_step(step),
+            CanvasInput::BarsOpen(open) => self.view.bars_open = open,
             CanvasInput::Strip(i) => self.strip_input(i),
             CanvasInput::ChordOver(at) => self.chord_over(at),
             CanvasInput::Resized(size) => {

@@ -18,9 +18,14 @@
 //! **Drawn.** Only what happened: a curve shows where it moved (a control at rest draws
 //! nothing); no playhead runs across the lane.
 //!
+//! **Resting.** Folded, the lane is quiet: no ground or outline, a faint hairline through its
+//! middle with a tick per bar; the beats and bars show while the pointer is over it (or a pick or
+//! drag is under way), and how to pick is its tooltip (see `tips`).
+//!
 //! **Apply.** Press or drag on the lane to pick a loop (the upper half beats, the lower bars; its
 //! handles and body move it, as in a chord take); the window then holds still, and the loop is
-//! heard as it would be applied (see `preview`) as soon as the pointer lets go. ✓ applies it:
+//! heard as it would be applied (see `preview`) as soon as the pointer lets go. "apply" and
+//! "cancel" show just above the loop (see `events_over`). ✓ applies it:
 //! the chords in it become the next part (one undo step), as a chord take's pick does; a loop
 //! holding more than chords opens a small menu of what it holds instead (see `notes`), unless
 //! there is only one way to apply it: then ✓ applies that at once. ✕ (esc) lets the loop go.
@@ -42,7 +47,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::scope_lane::{self, Body, ChordSpan, EventsBody, Lane, LaneInput};
 use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
-use iced::widget::{Column, button, column, container, row, space, text, tooltip};
+use iced::widget::{Column, button, column, container, pin, row, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 use std::sync::Arc;
 use std::time::Instant;
@@ -54,8 +59,17 @@ pub mod notes;
 pub mod preview;
 pub mod tap;
 
-/// The folded lane's height: the auto-automate lane's.
-pub const LANE_H: f32 = scope_lane::HEIGHT;
+/// The folded lane's height: 60 % of the auto-automate lane's.
+pub const LANE_H: f32 = scope_lane::HEIGHT * 0.6;
+/// The lane's tooltip: how a loop is picked.
+pub const PICK_TIP: &str = "pick a loop: upper half beats, lower bars";
+/// "apply" and "cancel" over a picked loop: their widths, height, the space between them and
+/// the room under them (above the lane).
+pub const APPLY_W: f32 = 70.0;
+pub const CANCEL_W: f32 = 76.0;
+pub const LOOP_BUTTON_H: f32 = 24.0;
+const LOOP_BUTTON_GAP: f32 = 4.0;
+const LOOP_BUTTON_LIFT: f32 = 4.0;
 /// A category's lane, open (tall enough to take picks).
 pub const SUB_H: f32 = 44.0;
 /// Room above the lane, and between the open lanes.
@@ -84,6 +98,10 @@ pub enum EventsMsg {
     Clear,
     /// The lane shown or hidden (settings).
     Shown(bool),
+    /// The navigator: the pointer over it, a step through the passages kept (less than 0:
+    /// older).
+    NavHover(bool),
+    Step(i64),
     /// ✓'s menu (a loop holding notes) open or shut.
     Menu(bool),
     /// The menu's entries: the chords make a part; the notes a new track, or replace those of
@@ -136,6 +154,16 @@ pub struct EventsState {
     pub audio: audio::AudioIn,
     /// The loop picked, heard (see `preview`).
     preview: Option<preview::Heard>,
+    /// The pointer over the lane, over its navigator (see `events_nav`).
+    pub hovered: bool,
+    pub nav_hovered: bool,
+    /// The window held while the pointer is over the lane or its navigator.
+    frozen: Option<(f64, f64)>,
+    /// The passages kept (see `ev::passages`), for the serial and bar they were found at; the
+    /// one the navigator stepped to (none: now).
+    pub passages: Vec<(f64, f64)>,
+    passages_of: Option<(u64, u64)>,
+    pub nav: Option<usize>,
 }
 
 impl Default for EventsState {
@@ -160,6 +188,12 @@ impl Default for EventsState {
             menu: false,
             audio: audio::AudioIn::default(),
             preview: None,
+            hovered: false,
+            nav_hovered: false,
+            frozen: None,
+            passages: Vec::new(),
+            passages_of: None,
+            nav: None,
         }
     }
 }
@@ -293,13 +327,74 @@ impl Tangents {
 
     // ---- what the lane shows --------------------------------------------------------------
 
-    /// The window shown: held while a loop is picked, else up to the bar after the newest.
+    /// The window shown: held while a loop is picked; scrolled back, up to the bar after where
+    /// it ends; held while the pointer is over the lane; else following (see `events_live_window`).
     fn events_window(&self) -> (f64, f64) {
         if let Some(w) = self.events.pinned {
             return w;
         }
         let (bar, _) = self.events_bar();
-        ev::window(self.events.back.unwrap_or_else(|| self.events_live_end()), bar)
+        if let Some(b) = self.events.back {
+            return ev::window(b, bar);
+        }
+        self.events.frozen.unwrap_or_else(|| self.events_live_window())
+    }
+
+    /// The window following: while the song plays it moves with it (the bar lines pass by),
+    /// stopped up to the bar after the newest thing.
+    fn events_live_window(&self) -> (f64, f64) {
+        let (bar, _) = self.events_bar();
+        let end = self.events_live_end();
+        if self.sec_playing() { ev::rolling_window(end, bar) } else { ev::window(end, bar) }
+    }
+
+    /// The pointer came onto or left the lane or its navigator: over either, the window holds
+    /// still (capture goes on); off both, it follows again (a loop picked holds it still).
+    fn events_hover(&mut self) {
+        let over = self.events.hovered || self.events.nav_hovered;
+        let frozen = if over { Some(self.events.frozen.unwrap_or_else(|| self.events_live_window())) } else { None };
+        if frozen != self.events.frozen {
+            self.events.frozen = frozen;
+            self.events.shown = None;
+        }
+        self.events_refresh();
+    }
+
+    /// The passages kept, found again when anything kept changed.
+    fn events_passages(&mut self) {
+        let (bar, _) = self.events_bar();
+        let key = (self.events.mem.serial, bar.to_bits());
+        if self.events.passages_of != Some(key) {
+            self.events.passages = self.events.mem.passages(bar);
+            self.events.passages_of = Some(key);
+            if self.events.nav.is_some_and(|i| i >= self.events.passages.len()) {
+                self.events.nav = None;
+            }
+        }
+    }
+
+    /// The navigator's step: `d` passages older (less than 0) or newer; past the newest, now.
+    /// The window only: playing and capture go on. Not while a loop is picked.
+    fn events_step(&mut self, d: i64) {
+        if self.events.pinned.is_some() {
+            return;
+        }
+        self.events_passages();
+        let n = self.events.passages.len() as i64;
+        if n == 0 {
+            return;
+        }
+        let at = self.events.nav.map_or(n, |i| i as i64);
+        let to = (at + d).clamp(0, n);
+        if to >= n {
+            self.events.nav = None;
+            self.events.back = None;
+        } else {
+            self.events.nav = Some(to as usize);
+            self.events.back = Some(self.events.passages[to as usize].1);
+        }
+        self.events.shown = None;
+        self.events_refresh();
     }
 
     /// Where the window ends while it follows.
@@ -321,6 +416,7 @@ impl Tangents {
         let back = (ev::window(end, bar).1 < ev::window(live, bar).1 - 1e-9).then_some(end);
         if back != self.events.back {
             self.events.back = back;
+            self.events.nav = None;
             self.events_refresh();
         }
     }
@@ -330,6 +426,9 @@ impl Tangents {
         let win = self.events_window();
         let playing = self.sec_playing();
         let key = (self.events.mem.serial, win);
+        if self.events.hovered || self.events.nav_hovered {
+            self.events_passages();
+        }
         if !playing && self.events.shown == Some(key) {
             return;
         }
@@ -403,6 +502,15 @@ impl Tangents {
             EventsMsg::Apply => self.events_apply(),
             EventsMsg::Clear => self.events_clear(),
             EventsMsg::Shown(on) => self.events_show(on),
+            EventsMsg::NavHover(on) => {
+                // It shows only while the lane is hovered: coming onto it keeps it.
+                let on = on && (self.events.hovered || self.events.nav_hovered);
+                if on != self.events.nav_hovered {
+                    self.events.nav_hovered = on;
+                    self.events_hover();
+                }
+            }
+            EventsMsg::Step(d) => self.events_step(d),
             EventsMsg::Menu(open) => self.events.menu = open && self.events.region.is_some(),
             EventsMsg::ApplyChords => self.events_apply_chords(),
             EventsMsg::NotesNew => self.events_notes_apply(None),
@@ -508,10 +616,19 @@ impl Tangents {
         let local = |r: Region| Region { from: r.from - o, to: r.to - o, unit: r.unit };
         let global = |r: Region| Region { from: r.from + o, to: r.to + o, unit: r.unit };
         match input {
-            LaneInput::Hover(_) => return,
+            LaneInput::Hover(on) => {
+                self.hover_item(super::margin::Owner::Events, on.then_some(super::tips::Item::Lane));
+                self.events.hovered = on;
+                return self.events_hover();
+            }
             LaneInput::Scroll(d) => return self.events_scroll(d),
             LaneInput::Now => {
                 self.events.back = None;
+                self.events.nav = None;
+                // Held while the pointer is over it: held at now.
+                if self.events.frozen.is_some() {
+                    self.events.frozen = Some(self.events_live_window());
+                }
             }
             LaneInput::Release => {
                 self.events.drag_from = None;
@@ -653,8 +770,8 @@ impl Tangents {
                     Cat::Audio if self.events.audio.listening => format!("{} · listening", c.word()),
                     _ => c.word().to_string(),
                 };
-                let lane = self.events_scope(Body::Events(&self.events.body, cats), SUB_H, hint, cat_ink(c));
-                let side: Element<'_, Message> = if c == Cat::Chords { self.events_buttons() } else { space().height(20).into() };
+                let lane = self.events_scope(Body::Events(&self.events.body, cats), SUB_H, Some(hint), cat_ink(c), false);
+                let side: Element<'_, Message> = if c == Cat::Chords { self.events_chevron() } else { space().height(20).into() };
                 let side = column![side, self.events_dot(c)].spacing(4).align_x(Alignment::Center);
                 col = col
                     .push(row![container(lane).width(room), container(side).center_x(tail).center_y(SUB_H).width(tail)].align_y(Alignment::Center));
@@ -662,9 +779,12 @@ impl Tangents {
             col.into()
         } else {
             let cats = self.events.mem.on;
-            let lane = self.events_scope(Body::Events(&self.events.body, cats), LANE_H, self.events_hint(), theme::accent());
+            // Quiet: no words but "now ›" while scrolled back (how to pick is its tooltip).
+            let hint = (self.events.back.is_some() && self.events.region.is_none()).then(|| scope_lane::NOW.to_string());
+            // Its markings show while the navigator is used too.
+            let lane = self.events_scope(Body::Events(&self.events.body, cats), LANE_H, hint, theme::accent(), !self.events.nav_hovered);
             let dots = row(Cat::ALL.map(|c| self.events_dot(c))).spacing(2);
-            let side = column![self.events_buttons(), dots].spacing(6).align_x(Alignment::Center);
+            let side = column![self.events_chevron(), dots].spacing(6).align_x(Alignment::Center);
             row![container(lane).width(room), container(side).center_x(tail).center_y(LANE_H).width(tail)].align_y(Alignment::Center).into()
         };
         // The latest action's message over the lanes (see `status_pill`).
@@ -725,58 +845,140 @@ impl Tangents {
                 let names: Vec<&str> = self.projects.meta.sections.iter().map(|s| s.name.as_str()).collect();
                 format!("{} · ✓ makes part {}", aa::beats_text(r.beats()), crate::model::sections::next_name(&names))
             }
-            None => "pick a loop: upper half beats, lower bars".into(),
+            None => PICK_TIP.into(),
         }
     }
 
-    fn events_scope<'a>(&'a self, body: Body<'a>, h: f32, hint: String, ink: iced::Color) -> Element<'a, Message> {
-        scope_lane::view(self.events_lane(body, hint, ink), h, |i| Message::Events(EventsMsg::Lane(i)))
+    fn events_scope<'a>(&'a self, body: Body<'a>, h: f32, hint: Option<String>, ink: iced::Color, quiet: bool) -> Element<'a, Message> {
+        let lane = Lane { quiet, ..self.events_lane(body, hint, ink) };
+        scope_lane::view(lane, h, |i| Message::Events(EventsMsg::Lane(i)))
     }
 
     /// What the lane shows: no playhead (the shapes just appear).
-    fn events_lane<'a>(&'a self, body: Body<'a>, hint: String, ink: iced::Color) -> Lane<'a> {
+    fn events_lane<'a>(&'a self, body: Body<'a>, hint: Option<String>, ink: iced::Color) -> Lane<'a> {
         let e = &self.events;
         Lane {
             cap: &e.cap,
             body,
-            span: e.cap.span(),
+            span: self.events_span(),
             region: e.region.map(|r| Region { from: r.from - e.cap.origin, to: r.to - e.cap.origin, unit: r.unit }),
             head: None,
             ink,
-            hint: Some(hint),
+            hint,
             legend: None,
             alpha: 1.0,
             pick: true,
             rolling: None,
             scroll: Some(self.events.back.is_some() && e.region.is_none()),
+            quiet: false,
         }
     }
 
-    /// ✓ ✕ and the chevron.
-    fn events_buttons(&self) -> Element<'_, Message> {
-        let picked = self.events.region.is_some();
+    /// The beats the lane shows across: its window, from its start.
+    fn events_span(&self) -> (f64, f64) {
+        (0.0, self.events.cap.end().max(1e-6))
+    }
+
+    /// The navigator, in the margin left of the lane (level with it): older and newer through
+    /// the passages kept, where it is between them ("3 / 7"; "now" while following). Shows only
+    /// while the pointer is over the lane or on it; always the same widgets (no width while
+    /// hidden), the pointer's area the whole margin beside the lane, so going from the lane onto
+    /// it keeps it.
+    pub(super) fn events_nav(&self) -> Element<'_, Message> {
+        let gutter = crate::model::viewport::GUTTER;
+        let e = &self.events;
+        let lane = !e.prefs.hidden && self.sections.take.is_none();
+        let visible = lane && (e.hovered || e.nav_hovered);
+        let n = e.passages.len();
+        let read = match (e.nav, e.back) {
+            (Some(i), _) => format!("{} / {n}", i + 1),
+            (None, Some(_)) => format!("· / {n}"),
+            (None, None) => "now".to_string(),
+        };
+        let free = e.region.is_none();
+        let older = free && e.nav.map_or(n > 0, |i| i > 0);
+        let newer = free && (e.nav.is_some() || e.back.is_some());
+        let step = |which: Icon, on: bool, d: i64| {
+            button(container(icon(which, 10.0, if on { theme::text_dim() } else { theme::text_faint() })).center(14))
+                .padding(0)
+                .style(theme::icon_button(false))
+                .on_press_maybe(on.then_some(Message::Events(EventsMsg::Step(d))))
+        };
+        let read = text(read).type_size(theme::CAPTION - 1.0).color(theme::text_dim()).wrapping(text::Wrapping::None);
+        let face = row![step(Icon::ChevronLeft, older, -1), read, step(Icon::ChevronRight, newer, 1)].spacing(2).align_y(Alignment::Center);
+        let face = container(face).center_x(gutter).center_y(LANE_H).width(if visible { gutter } else { 0.0 }).clip(true);
+        let area = iced::widget::mouse_area(container(face).width(gutter).height(LANE_H))
+            .on_enter(Message::Events(EventsMsg::NavHover(true)))
+            .on_exit(Message::Events(EventsMsg::NavHover(false)));
+        let h = if lane { self.events_slot_h() } else { 0.0 };
+        container(area).padding(iced::Padding { top: PAD, ..iced::Padding::ZERO }).width(gutter).height(h).clip(true).into()
+    }
+
+    /// The chevron: a lane per category, or one.
+    fn events_chevron(&self) -> Element<'_, Message> {
         let open = self.events.prefs.open;
-        let check = small_button(
-            Icon::Check,
-            picked,
-            EventsMsg::Apply,
-            "apply the loop: its chords make the next part; notes or curves in it, a menu (one way only: applied at once; controller data no matrix row reads is shown, not applied)",
+        let btn = button(container(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text())).center(16))
+            .padding(2)
+            .style(theme::icon_button(false))
+            .on_press(Message::Events(EventsMsg::Open));
+        let words = if open { "one lane for all" } else { "a lane per category" };
+        let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+        tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
+    }
+
+    /// Where "apply" and "cancel" go over a lane `room` wide (their row's top left, from the top
+    /// of the chord row): just above the loop, centred over it, kept within the lane. None: no
+    /// loop picked (or the lane is not shown).
+    pub(super) fn events_over_at(&self, room: f32) -> Option<(f32, f32)> {
+        if self.events.prefs.hidden || self.sections.take.is_some() {
+            return None;
+        }
+        let r = self.events.region?;
+        let o = self.events.cap.origin;
+        let mid = scope_lane::x_in(room, self.events_span(), (r.from + r.to) / 2.0 - o);
+        let w = APPLY_W + LOOP_BUTTON_GAP + CANCEL_W;
+        let x = (mid - w / 2.0).clamp(0.0, (room - w).max(0.0));
+        let y = (super::chords::ROW_H + PAD - LOOP_BUTTON_LIFT - LOOP_BUTTON_H).max(0.0);
+        Some((x, y))
+    }
+
+    /// Over the chord row and the lane: "apply" and "cancel" above a picked loop, and the
+    /// lane's tooltip above its right end while the pointer rests on it. Always the same widgets
+    /// (empty and no width while they do not show), so the tree keeps its shape.
+    pub(super) fn events_over(&self, room: f32) -> Element<'_, Message> {
+        let at = self.events_over_at(room);
+        let (x, y) = at.unwrap_or((0.0, 0.0));
+        let picked = at.is_some();
+        let what = if picked { format!("{}\n", self.events_hint()) } else { String::new() };
+        let apply_words = format!(
+            "{what}apply the loop: its chords make the next part; notes or curves in it, a menu (one way only: applied at once; controller data no matrix row reads is shown, not applied)"
         );
+        let apply = loop_button(Icon::Check, "apply", APPLY_W, true, picked.then_some(EventsMsg::Apply), apply_words);
         // Made only while the menu is open (it reads the loop's contents).
         let items = if self.events.menu { self.events_menu_items() } else { Vec::new() };
         let menu = (!items.is_empty()).then(|| crate::ui::menu::panel(crate::ui::menu::list(items, None, 320.0, 200.0)));
-        let check = crate::ui::popover::anchored(check, menu, crate::ui::popover::Align::End, Message::Events(EventsMsg::Menu(false)));
-        row![
-            check,
-            small_button(Icon::Reset, picked, EventsMsg::Clear, "let the loop go (esc)"),
-            small_button(
-                if open { Icon::ChevronDown } else { Icon::ChevronRight },
-                true,
-                EventsMsg::Open,
-                if open { "one lane for all" } else { "a lane per category" }
-            ),
+        let apply = crate::ui::popover::anchored(apply, menu, crate::ui::popover::Align::Start, Message::Events(EventsMsg::Menu(false)));
+        let cancel = loop_button(Icon::Reset, "cancel", CANCEL_W, false, picked.then_some(EventsMsg::Clear), "let the loop go (esc)".into());
+        let buttons = container(row![apply, cancel].spacing(LOOP_BUTTON_GAP))
+            .width(if picked { Length::Shrink } else { Length::Fixed(0.0) })
+            .height(LOOP_BUTTON_H)
+            .clip(true);
+        // The tooltip (see `tips`): after its delay, while no loop is picked.
+        let tip_on = !picked
+            && self.events.region.is_none()
+            && self.tips.hover.is_some_and(|(o, i, since)| {
+                o == super::margin::Owner::Events && i == super::tips::Item::Lane && since.elapsed() >= super::tips::DELAY
+            });
+        let tip_w = PICK_TIP.chars().count() as f32 * 6.2 + 18.0;
+        let tip = container(text(PICK_TIP).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None))
+            .padding([3, 8])
+            .style(theme::popover);
+        let tip = container(tip).width(if tip_on { Length::Shrink } else { Length::Fixed(0.0) }).clip(true);
+        let tip_y = (super::chords::ROW_H + PAD - LOOP_BUTTON_LIFT - 22.0).max(0.0);
+        iced::widget::stack![
+            pin(buttons).x(x).y(y).width(Length::Fill).height(Length::Fill),
+            pin(tip).x((room - tip_w).max(0.0)).y(tip_y).width(Length::Fill).height(Length::Fill),
         ]
-        .spacing(0)
         .into()
     }
 
@@ -813,14 +1015,24 @@ impl Tangents {
     }
 }
 
-fn small_button<'a>(which: Icon, on: bool, m: EventsMsg, words: &'static str) -> Element<'a, Message> {
-    let c = if on { theme::text() } else { theme::text_faint() };
-    let btn = button(container(icon(which, 11.0, c)).center(16))
-        .padding(2)
-        .style(theme::icon_button(false))
-        .on_press_maybe(on.then_some(Message::Events(m)));
-    let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-    tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
+/// "apply" or "cancel" over a picked loop: an icon and its word in an action pill (the main
+/// one in the accent), `w` wide, on the window's ground so it reads over the chord row.
+fn loop_button<'a>(which: Icon, word: &'static str, w: f32, primary: bool, m: Option<EventsMsg>, words: String) -> Element<'a, Message> {
+    let c = if primary { theme::text() } else { theme::text_dim() };
+    let face = row![icon(which, 12.0, c), text(word).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center);
+    let btn = button(container(face).center_x(Length::Fill).center_y(Length::Fill))
+        .width(w)
+        .height(LOOP_BUTTON_H)
+        .padding([0, 8])
+        .style(crate::ui::controls::action_style(primary))
+        .on_press_maybe(m.map(Message::Events));
+    let ground = container(btn).style(|_| container::Style {
+        background: Some(iced::Background::Color(theme::background())),
+        border: iced::Border { radius: 999.0.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    });
+    let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover);
+    tooltip(ground, tip, tooltip::Position::Top).gap(4).into()
 }
 
 #[cfg(test)]

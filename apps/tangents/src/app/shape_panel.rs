@@ -28,9 +28,18 @@ use iced::{Alignment, Element, Length};
 /// The panel's inner width (a slider's): the head's steps and transform line, just (it measures
 /// about 95.6 points; a test holds it to that). Before: 132.
 pub const SLIDER_W: f32 = 96.0;
-/// The panel's inner padding (every side), and its width.
+/// The panel's inner padding (every side).
 pub const PANEL_PAD: f32 = 10.0;
-pub const PANEL_W: f32 = SLIDER_W + 2.0 * PANEL_PAD;
+/// The width the layout keeps room for left of the canvas (see `state::PANEL_ROOM`): the inner
+/// width and its padding. (The panel's width beside the history's timeline.)
+pub const NARROW_W: f32 = SLIDER_W + 2.0 * PANEL_PAD;
+/// How far the panel and the compact tool row reach left past that: to the line the owner
+/// marked (21 Dec 2026), measured 43 points left of their old left edge. (It does not fall on
+/// the window's margin, `theme::OUTER`, nor the rail's left edge: about 7 points left of them.)
+/// It takes no room from the canvas: the panel lies over the rail's column.
+pub const REACH: f32 = 43.0;
+/// The panel's width: its right edge where it was, its left edge on the owner's line.
+pub const PANEL_W: f32 = NARROW_W + REACH;
 /// A stacked row's lines: its name and readout, its slider.
 pub const HEAD_H: f32 = 14.0;
 pub const TRACK_H: f32 = 18.0;
@@ -202,9 +211,16 @@ impl Tangents {
         let slot_h = self.auto_slot_h(&host);
         let Rows { items, h, marks } = rows;
         let body = iced::widget::Column::with_children(items).spacing(ROW_GAP).push(self.auto_slot(&host));
-        let size = (PANEL_W, 2.0 * PANEL_PAD + h + ROW_GAP + slot_h);
+        let w = self.shape_panel_w();
+        let size = (w, 2.0 * PANEL_PAD + h + ROW_GAP + slot_h);
         let marks = marks.into_iter().map(|(n, y)| (n, y + PANEL_PAD)).collect();
-        Some((size, container(body).id(PANEL_ID).padding(PANEL_PAD).width(PANEL_W).style(theme::popover).into(), marks))
+        Some((size, container(body).id(PANEL_ID).padding(PANEL_PAD).width(w).style(theme::popover).into(), marks))
+    }
+
+    /// The panel's width: [`PANEL_W`]; beside the history's timeline (left of the canvas, where
+    /// there is only the room kept), [`NARROW_W`].
+    pub(super) fn shape_panel_w(&self) -> f32 {
+        if self.hist.rewind.is_some() { NARROW_W } else { PANEL_W }
     }
 
     /// The panel's slider named `name`, the panel's top left at `p`: its left and right ends
@@ -213,7 +229,7 @@ impl Tangents {
     pub(super) fn panel_slider_in(&self, p: iced::Point, name: &str) -> (f32, f32, f32) {
         let (_, _, marks) = self.shape_panel().expect("the panel");
         let y = marks.iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("no row `{name}` in {marks:?}")).1;
-        (p.x + PANEL_PAD, p.x + PANEL_W - PANEL_PAD, p.y + y + HEAD_H + TRACK_H / 2.0)
+        (p.x + PANEL_PAD, p.x + self.shape_panel_w() - PANEL_PAD, p.y + y + HEAD_H + TRACK_H / 2.0)
     }
 }
 

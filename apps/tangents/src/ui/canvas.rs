@@ -38,7 +38,7 @@ use crate::model::viewport::GUTTER;
 use crate::state::CanvasTool;
 use crate::ui::margin;
 use crate::ui::play_strip::StripInput;
-use crate::ui::piano_roll::{Layer, draw_tail_buttons, label, ruler, tail_button_at};
+use crate::ui::piano_roll::{Layer, TailHit, draw_folding_buttons, folding_hit, label, ruler};
 use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
 use iced::keyboard;
@@ -83,6 +83,8 @@ pub enum CanvasInput {
     },
     /// One of the bar buttons right of the grid.
     Bars(BarStep),
+    /// Their "+/−" toggle: the six shown or folded (a press elsewhere folds them).
+    BarsOpen(bool),
     /// While a chord is dragged from the chord panel: the pointer over the grid (none: off it).
     ChordOver(Option<Point>),
     Resized(Size),
@@ -202,6 +204,8 @@ pub struct Canvas<'a> {
     pub view: CanvasView,
     pub time: Time,
     pub bars: i64,
+    /// The six bar buttons shown under their toggle.
+    pub bars_open: bool,
     pub scale: ScaleMap,
     pub head: Head,
     /// Every note the shapes render, at the pitch it sounds: a quiet layer under the shapes.
@@ -306,6 +310,8 @@ enum Hover {
     /// On the playhead's handle in the ruler (see [`HEAD_HIT`]).
     Head,
     Bar(BarStep),
+    /// On the bar buttons' "+/−" toggle.
+    BarsToggle,
     /// On the grid; what the select tool would take hold of there.
     Grid(Pick),
 }
@@ -816,8 +822,10 @@ impl Canvas<'_> {
         if let Some(g) = self.grip_at(p, ctrl) {
             return Hover::Grid(g);
         }
-        if let Some(step) = tail_button_at(size, p).filter(|_| self.wrap.is_none()) {
-            return Hover::Bar(step);
+        match folding_hit(size, self.bars_open, p).filter(|_| self.wrap.is_none()) {
+            Some(TailHit::Toggle) => return Hover::BarsToggle,
+            Some(TailHit::Step(step)) => return Hover::Bar(step),
+            None => {}
         }
         if p.x > timeline::right(size.width) || p.x < GUTTER {
             return Hover::None;
@@ -1314,10 +1322,14 @@ impl Canvas<'_> {
         }
         // The box may stand out past the grid's ends; it stays below the ruler.
         f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: size.width, height: size.height - RULER_H }, |f| self.draw_selection(f, state));
-        let hot = if let Hover::Bar(s) = state.hover { Some(s) } else { None };
+        let hot = match state.hover {
+            Hover::Bar(s) => Some(TailHit::Step(s)),
+            Hover::BarsToggle => Some(TailHit::Toggle),
+            _ => None,
+        };
         // Hidden while a stroke goes on into the extension (where they would stand).
         if self.wrap.is_none() {
-            draw_tail_buttons(f, self.bars, size, hot);
+            draw_folding_buttons(f, self.bars, size, self.bars_open, hot);
         }
         self.draw_playhead(f, size);
     }
@@ -1653,11 +1665,19 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 }
                 None
             }
+            // The bar buttons shown: a press anywhere but on them folds them (here or
+            // elsewhere in the window: not taken, what is there takes it too).
+            Event::Mouse(mouse::Event::ButtonPressed(_))
+                if self.bars_open && at.is_none_or(|p| folding_hit(size, true, p).is_none() || self.wrap.is_some()) =>
+            {
+                Some(Action::publish(CanvasInput::BarsOpen(false)))
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(at) = at else { return self.outside(local?, size, state.mods) };
                 match self.hover_at(at, size, state.mods.ctrl) {
                     Hover::Grid(g) if g.is_grip() => {}
                     Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
+                    Hover::BarsToggle => return Some(Action::publish(CanvasInput::BarsOpen(!self.bars_open)).and_capture()),
                     // The play strip: a note.
                     _ if self.strip && crate::ui::play_strip::on(at, size) => {
                         state.strip = true;
@@ -1730,7 +1750,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let v = self.view;
                 let tip = match state.hover {
                     Hover::Grid(Pick::Shape(i) | Pick::Voice(i, _)) => Some(i),
-                    Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) => None,
+                    Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) | Hover::BarsToggle => None,
                     Hover::Grid(_) => at.and_then(|p| crate::model::canvas::hit(v, &self.shapes, (p.x, p.y), |s| self.usable(s))),
                 };
                 let head = state.hover == Hover::Head;
@@ -1838,7 +1858,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         };
         match state.hover {
             Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
-            Hover::Bar(_) | Hover::Ruler | Hover::Head => mouse::Interaction::Pointer,
+            Hover::Bar(_) | Hover::BarsToggle | Hover::Ruler | Hover::Head => mouse::Interaction::Pointer,
             // The drawing tools (the brush too): the system's crosshair, which follows the pointer
             // at once (a glyph drawn in the canvas lagged a frame or more behind it).
             Hover::Grid(_) if self.tool != CanvasTool::Select && !matches!(grip, Pick::Note(_) | Pick::NoteEnd(_)) => mouse::Interaction::Crosshair,

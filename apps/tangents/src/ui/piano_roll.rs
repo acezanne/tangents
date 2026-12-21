@@ -391,19 +391,89 @@ pub fn tail_button_at(size: Size, p: Point) -> Option<BarStep> {
 /// does (or why not) beside it.
 pub fn draw_tail_buttons(f: &mut Frame, bars: i64, size: Size, hot: Option<BarStep>) {
     let (top, buttons) = tail_buttons(size);
-    label(f, &format!("bars {bars}"), top, 10.0, theme::text_faint(), Alignment::Center);
+    label(f, &bars_words(bars), top, 10.0, theme::text_faint(), Alignment::Center);
     for (step, c) in buttons {
         let on = step.refusal(bars).is_none();
         bar_button(f, c, step.glyph(), on, hot == Some(step));
     }
-    let Some((step, c)) = buttons.into_iter().find(|(s, _)| hot == Some(*s)) else { return };
-    let words = step.refusal(bars).unwrap_or(step.hint());
-    let w = 6.0 * words.chars().count() as f32 + 16.0;
+    bar_tip(f, bars, &buttons, hot);
+}
+
+/// The label over the bar buttons: "1 bar", "8 bars".
+pub fn bars_words(bars: i64) -> String {
+    if bars == 1 { "1 bar".to_string() } else { format!("{bars} bars") }
+}
+
+/// What of the canvas's folding bar buttons a point is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TailHit {
+    Toggle,
+    Step(BarStep),
+}
+
+/// The canvas's bar buttons, folded under one "+/−" toggle: the label's centre, the toggle's
+/// (where the first row of [`tail_buttons`] is) and, shown, the six's (as [`tail_buttons`]
+/// places them, a row lower; moved up where that would leave the editor).
+pub fn folding_buttons(size: Size) -> (Point, Point, [(BarStep, Point); 6]) {
+    let (label, b) = tail_buttons(size);
+    let first = b.iter().map(|(_, c)| c.y).fold(f32::MAX, f32::min);
+    let second = b.iter().map(|(_, c)| c.y).filter(|y| *y > first + 0.5).fold(f32::MAX, f32::min);
+    let last = b.iter().map(|(_, c)| c.y).fold(f32::MIN, f32::max);
+    let down = (second - first).min(size.height - BAR_D / 2.0 - 4.0 - last).max(0.0);
+    (label, Point::new(label.x, first), b.map(|(s, c)| (s, Point::new(c.x, c.y + down))))
+}
+
+/// Which of the folding bar buttons `p` is on (a disabled one too: it takes the click and says
+/// why); the six only while `open`.
+pub fn folding_hit(size: Size, open: bool, p: Point) -> Option<TailHit> {
+    let (_, toggle, six) = folding_buttons(size);
+    if p.distance(toggle) <= BAR_D / 2.0 + 1.0 {
+        return Some(TailHit::Toggle);
+    }
+    six.into_iter().filter(|_| open).find(|(_, c)| p.distance(*c) <= BAR_D / 2.0 + 1.0).map(|(s, _)| TailHit::Step(s))
+}
+
+/// Draws the canvas's folding bar buttons at `bars` bars: the label, the "+/−" toggle (lit
+/// while open) and, open, the six on a popup's ground under it; `hot` says what it does.
+pub fn draw_folding_buttons(f: &mut Frame, bars: i64, size: Size, open: bool, hot: Option<TailHit>) {
+    let (top, toggle, six) = folding_buttons(size);
+    label(f, &bars_words(bars), top, 10.0, theme::text_faint(), Alignment::Center);
+    bar_button(f, toggle, "+/−", true, hot == Some(TailHit::Toggle) || open);
+    if open {
+        let r = BAR_D / 2.0 + 5.0;
+        let (x0, x1) = (six.iter().map(|(_, c)| c.x).fold(f32::MAX, f32::min) - r, six.iter().map(|(_, c)| c.x).fold(f32::MIN, f32::max) + r);
+        let (y0, y1) = (six.iter().map(|(_, c)| c.y).fold(f32::MAX, f32::min) - r, six.iter().map(|(_, c)| c.y).fold(f32::MIN, f32::max) + r);
+        let ground = Path::rounded_rectangle(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0), (BAR_D / 2.0 + 5.0).into());
+        f.fill(&ground, theme::popover_fill());
+        f.stroke(&ground, Stroke::default().with_width(1.0).with_color(theme::line_strong()));
+        for (step, c) in six {
+            bar_button(f, c, step.glyph(), step.refusal(bars).is_none(), hot == Some(TailHit::Step(step)));
+        }
+    }
+    match hot {
+        Some(TailHit::Step(s)) if open => bar_tip(f, bars, &six, Some(s)),
+        Some(TailHit::Toggle) => {
+            let words = if open { "fold the bar buttons" } else { "add or remove bars" };
+            hint_left(f, words, toggle.x - BAR_D / 2.0, toggle.y);
+        }
+        _ => {}
+    }
+}
+
+/// What the bar button `hot` does (or why not), left of the buttons.
+fn bar_tip(f: &mut Frame, bars: i64, buttons: &[(BarStep, Point); 6], hot: Option<BarStep>) {
+    let Some((step, c)) = buttons.iter().copied().find(|(s, _)| hot == Some(*s)) else { return };
     // Left of the buttons (of the left ones, two by two).
     let left = buttons.iter().map(|(_, c)| c.x).fold(f32::MAX, f32::min);
-    let r = Rectangle { x: (left - BAR_D / 2.0 - 8.0 - w).max(2.0), y: c.y - 10.0, width: w, height: 20.0 };
+    hint_left(f, step.refusal(bars).unwrap_or(step.hint()), left - BAR_D / 2.0, c.y);
+}
+
+/// A hint's words on a pill ending 8 points left of `right`, centred on `y`.
+fn hint_left(f: &mut Frame, words: &str, right: f32, y: f32) {
+    let w = 6.0 * words.chars().count() as f32 + 16.0;
+    let r = Rectangle { x: (right - 8.0 - w).max(2.0), y: y - 10.0, width: w, height: 20.0 };
     rounded(f, r, 10.0, fade(theme::background(), 0.94));
-    label(f, words, Point::new(r.x + w / 2.0, c.y), 10.5, theme::text_dim(), Alignment::Center);
+    label(f, words, Point::new(r.x + w / 2.0, y), 10.5, theme::text_dim(), Alignment::Center);
 }
 
 /// Autorepeat's toggle: under the bar buttons, a step below the last.

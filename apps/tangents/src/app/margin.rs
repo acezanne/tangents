@@ -19,6 +19,8 @@ pub enum Owner {
     Lane(u64),
     /// A drum track's grid (track id).
     Drums(u64),
+    /// The events lane (its tooltip only: see `app::events`).
+    Events,
 }
 
 /// The candidates of the latest press (when, how far, whose, the message that starts its
@@ -60,6 +62,7 @@ impl Tangents {
             // The piano roll lanes (on the canvas's screen too: see `roll_tool`).
             Owner::Lane(_) => self.roll_tool() == Tool::Select,
             Owner::Drums(_) => self.drum_selecting(),
+            Owner::Events => false,
         };
         Margin { armed: selecting && self.margin.owner.is_none(), owner: self.margin.owner == Some(o), carry: self.carrying() }
     }

@@ -4,7 +4,9 @@
 //!   not shown.
 //! - **The row**: while the panel shows (shapes selected, the select tool on; see
 //!   `shape_panel`), the switcher is a compact row on the chord row's line, its right edge on
-//!   the panel's ([`LINE_IN`] left of the canvas' grid), with four tools ([`ROW_TOOLS`]): select, brush, block chord, knife. It may lie over the
+//!   the panel's ([`LINE_IN`] left of the canvas' grid), as wide as the panel, with five tools
+//!   spread evenly ([`ROW_TOOLS`], in the rail's order): select, brush, wave, block chord,
+//!   knife. It may lie over the
 //!   note colours' switch left of the chord row. The other tools are the quick switch's
 //!   (`quick_tool`) or a key away. Picking a drawing tool hides the panel: the rail is back.
 //!   The switch between the forms is instant (nothing ticks).
@@ -31,14 +33,15 @@ pub const TOP: f32 = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP;
 pub const LINE_IN: f32 = 11.0;
 /// The rail's option strip's gap right of the rail (see `tools::submenu_at`).
 pub const STRIP_IN: f32 = 6.0;
-/// The row's tools, in its order.
-pub const ROW_TOOLS: [CanvasTool; 4] = [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Block, CanvasTool::Knife];
-/// A button of the row, its padding and spacing; the row's size.
+/// The row's tools, in the rail's order.
+pub const ROW_TOOLS: [CanvasTool; 5] = [CanvasTool::Select, CanvasTool::Brush, CanvasTool::Wave, CanvasTool::Block, CanvasTool::Knife];
+/// A button of the row, its padding; the row's size (the panel's width), the space between its
+/// buttons (spread evenly across it).
 pub const ROW_BUTTON: f32 = 24.0;
 const ROW_PAD: f32 = 3.0;
-const ROW_SPACING: f32 = 3.0;
 pub const ROW_H: f32 = ROW_BUTTON + 2.0 * ROW_PAD;
-pub const ROW_W: f32 = 4.0 * ROW_BUTTON + 3.0 * ROW_SPACING + 2.0 * ROW_PAD;
+pub const ROW_W: f32 = super::shape_panel::PANEL_W;
+const ROW_SPACING: f32 = (ROW_W - 2.0 * ROW_PAD - ROW_TOOLS.len() as f32 * ROW_BUTTON) / (ROW_TOOLS.len() as f32 - 1.0);
 /// Between the panel's foot and the zoom corner under it.
 const CLEAR: f32 = 6.0;
 /// The rail's buttons' spacing, its padding, a divider's height (for the tests that find its
@@ -84,7 +87,7 @@ impl Tangents {
     /// the column), centred on the chord row's line.
     pub(super) fn tool_row_at(&self) -> (f32, f32) {
         let line = TOP + self.key_panel_h();
-        ((self.panel_line() - ROW_W).max(theme::OUTER), line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
+        ((self.panel_line() - ROW_W).max(0.0), line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
     }
 
     /// The events lane's top in the window (the capture lane under the chord row).
@@ -96,7 +99,7 @@ impl Tangents {
     /// The panel's top left in the window: its right edge on the line (never left of the
     /// column), level with the events lane.
     pub(super) fn panel_at(&self) -> (f32, f32) {
-        let x = (self.panel_line() - super::shape_panel::PANEL_W).max(theme::OUTER);
+        let x = (self.panel_line() - self.shape_panel_w()).max(0.0);
         (x, self.capture_top())
     }
 
