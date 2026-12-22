@@ -16,6 +16,7 @@ pub mod autoauto;
 pub mod edge_handles;
 pub mod events;
 mod autorepeat;
+mod links;
 mod stairs;
 mod wrap_draw;
 pub mod bind;
@@ -1059,13 +1060,14 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 11] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 12] = [
         hotspots::look_step,
         slides::look_step,
         note_handles::look_step,
         inspector_tabs::look_step,
         block_chords::look_step,
         groups::look_step,
+        links::look_step,
         bend::look_step,
         todo_pick::look_step,
         inst_switch::look_step,

@@ -533,7 +533,6 @@ impl Tangents {
             bars_open: self.view.bars_open,
             scale,
             head: self.head(),
-            waves: self.look.prefs.notes_as_waves.0,
             ghost_opacity: self.look.prefs.ghost(),
             notes: self.rendered_marks().into_iter().filter(|n| shown(n.inst)).collect(),
             timing: self.capsule_marks().into_iter().filter(|n| shown(n.0.inst)).collect(),
@@ -572,6 +571,7 @@ impl Tangents {
             note_grips: self.shown_note_grips(false),
             slides: self.slide_marks(),
             removed: self.removed_marks(false).into_iter().map(|x| x.2).collect(),
+            links: self.link_groups(),
             knife: self.knife_view(),
         };
         let w = self.view.block(self.studio.total_ticks()).width();

@@ -184,6 +184,10 @@ pub struct Shape {
     /// made, or one from a file saved before shapes had ids).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub id: u64,
+    /// Its linked copies: they all have this number (see `model::link`). 0: none. Which shapes it
+    /// goes with, not what it is: like the id, it does not count when shapes are compared.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub link: u64,
     /// Its offset and scale (see `model::shape_xf`): applied on top of the geometry above when
     /// it is drawn and rendered, never baked into it.
     #[serde(default, skip_serializing_if = "crate::model::shape_xf::Xf::is_default")]
@@ -251,7 +255,12 @@ pub fn adopt_ids(old: &[Shape], new: &mut [Shape]) {
 /// earlier in the list), a fresh one: one past the highest there. Deterministic: an old file's
 /// shapes get 1, 2, 3 … in their order, once (then they are saved with them).
 pub fn assign_ids(shapes: &mut [Shape]) {
-    let mut next = shapes.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    assign_ids_past(shapes, 0);
+}
+
+/// [`assign_ids`], the fresh ones past `taken` too (ids still spoken for: the clipboard's).
+pub fn assign_ids_past(shapes: &mut [Shape], taken: u64) {
+    let mut next = shapes.iter().map(|s| s.id).max().unwrap_or(0).max(taken) + 1;
     let mut seen = std::collections::HashSet::with_capacity(shapes.len());
     for s in shapes.iter_mut() {
         if s.id == 0 || !seen.insert(s.id) {
@@ -265,16 +274,18 @@ pub fn assign_ids(shapes: &mut [Shape]) {
 /// The shapes after "+" on the bars, which copies the last bar (`from` to `from + bar`, in
 /// beats): each shape that starts in it is copied a bar later, whole. Shapes that start earlier
 /// and reach into it are left as they are: copying only their part in the bar would cut them
-/// into new shapes.
+/// into new shapes. The copies are linked to what they copy (see `model::link`).
 pub fn with_last_bar_copied(shapes: &[Shape], end: f64, bar: f64) -> Vec<Shape> {
     let from = end - bar;
     let mut out = shapes.to_vec();
-    for s in shapes {
+    for (i, s) in shapes.iter().enumerate() {
         if let Some((t0, ..)) = s.bounds()
             && t0 >= from - 1e-9
             && t0 < end - 1e-9
         {
             out.push(s.shifted(bar, 0.0));
+            let copy = out.len() - 1;
+            crate::model::link::join(&mut out, i, copy);
         }
     }
     out
@@ -293,7 +304,7 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, xf: Default::default(), stairs: None, wrap: false, per_step: false, grid: None }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, link: 0, xf: Default::default(), stairs: None, wrap: false, per_step: false, grid: None }
     }
 
     /// A block chord shape (see `model::block`).
@@ -326,6 +337,7 @@ impl Shape {
             nudge_ms: self.nudge_ms,
             mod_curve: self.mod_curve, group: self.group.clone(),
             id: self.id,
+            link: self.link,
             xf: self.xf,
             wrap: self.wrap,
             ..Shape::new(self.inst, self.anchors.clone())
@@ -475,7 +487,7 @@ impl Shape {
         let mut anchors = self.anchors.clone();
         if self.is_straight(seg) {
             anchors.insert(seg + 1, Anchor::corner(p0.lerp(p3, u)));
-            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) };
+            return Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, link: self.link, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) };
         }
         let (a, b, c) = (p0.lerp(p1, u), p1.lerp(p2, u), p2.lerp(p3, u));
         let (ab, bc) = (a.lerp(b, u), b.lerp(c, u));
@@ -484,7 +496,7 @@ impl Shape {
         anchors[seg + 1].h_in = Some(c.sub(p3));
         anchors.insert(seg + 1, Anchor { at: m, h_in: Some(ab.sub(m)), h_out: Some(bc.sub(m)), note: None });
         // The same curve: its ink stays (the path's length shares do not change).
-        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.clone(), mod_curve: self.mod_curve, group: self.group.clone(), id: self.id, link: self.link, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) }
     }
 
     /// The same path drawn the other way round (anchors reversed, in and out handles swapped;
@@ -495,7 +507,7 @@ impl Shape {
             return self.clone();
         }
         let anchors = self.anchors.iter().rev().map(|a| Anchor { at: a.at, h_in: a.h_out, h_out: a.h_in, note: a.note }).collect();
-        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) }
+        Shape { ink: self.ink.as_ref().map(|i| Box::new(i.reversed())), mod_curve: self.mod_curve, group: self.group.clone(), nudge_ms: self.nudge_ms, id: self.id, link: self.link, xf: self.xf, wrap: self.wrap, ..Shape::new(self.inst, anchors) }
     }
 
     /// Anchor `i` toggled between a corner (no handles) and a smooth anchor (handles along the
@@ -534,6 +546,12 @@ impl Shape {
 
     /// Moved by `dt` beats and `dd` degrees (handles are relative and stay).
     pub fn shifted(&self, dt: f64, dd: f64) -> Shape {
+        // The shape steps off brings back moves too (see `model::fit_curve::Stairs`).
+        if let Some(was) = self.stairs.as_ref().and_then(|s| s.was.as_ref()) {
+            let was = Some(was.shifted(dt, dd));
+            let moved = Shape { stairs: None, ..self.clone() }.shifted(dt, dd);
+            return Shape { stairs: Some(Box::new(crate::model::fit_curve::Stairs { was })), ..moved };
+        }
         if let Some(b) = &self.block {
             return self.with_block(b.shifted(dt, dd));
         }

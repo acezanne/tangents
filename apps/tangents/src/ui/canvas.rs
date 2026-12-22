@@ -104,6 +104,10 @@ pub enum CanvasInput {
     Hover(Option<usize>),
     /// A right press on the playhead's handle in the ruler, at this place in the window.
     HeadMenu { window: Point },
+    /// The scissors on this shape's line pressed: it is linked no more (see `ui::links`).
+    Unlink(usize),
+    /// The pointer came onto a shape's scissors, or left them (for their tooltip).
+    UnlinkTip(Option<usize>),
     /// The pointer came onto the playhead's handle or left it (for its tooltip).
     HeadTip(bool),
     /// The play strip in the margin (see `ui::play_strip`).
@@ -229,8 +233,6 @@ pub struct Canvas<'a> {
     pub colors: Vec<Color>,
     /// Colour by note (else by instrument), and per instrument its scale (its degrees' pitches).
     pub by_note: bool,
-    /// Notes drawn as fake waveforms (see `ui::note_wave`), else bars.
-    pub waves: bool,
     /// The ghost notes' opacity, 0 to 1 (0: not drawn; see `model::theme::GHOST_DEFAULT`).
     pub ghost_opacity: f32,
     pub scales: Vec<ScaleMap>,
@@ -287,6 +289,8 @@ pub struct Canvas<'a> {
     /// Where those shapes' notes removed by hand were (see `app::note_handles`): faint hollow
     /// rings (a double-click brings one back).
     pub removed: Vec<Pt>,
+    /// The linked copies' lines (see `ui::links`).
+    pub links: Vec<crate::ui::links::Group>,
     /// The knife's landmarks, while it is the tool (see [`KnifeMarks`]).
     pub knife: Option<KnifeMarks>,
 }
@@ -319,6 +323,8 @@ enum Hover {
     Bar(BarStep),
     /// On the bar buttons' "+/−" toggle.
     BarsToggle,
+    /// On the scissors of this shape's line to its linked copies.
+    Scissors(usize),
     /// On the grid; what the select tool would take hold of there.
     Grid(Pick),
 }
@@ -338,9 +344,31 @@ pub struct Pointer {
     tip: Option<usize>,
     /// On the playhead's handle, as last told (its tooltip).
     head_tip: bool,
+    /// The scissors under the pointer, as last told (their tooltip).
+    scissors_tip: Option<usize>,
     /// A press on the play strip is held; the pointer is on the strip, as last told.
     strip: bool,
     strip_hover: bool,
+}
+
+impl Pointer {
+    /// What the pointer came onto or left, told once (for its tooltip): the playhead's handle, a
+    /// linked shape's scissors, or shape `tip`. None: nothing new.
+    fn tip_action(&mut self, tip: Option<usize>) -> Option<Action<CanvasInput>> {
+        let head = self.hover == Hover::Head;
+        let scissors = if let Hover::Scissors(i) = self.hover { Some(i) } else { None };
+        let news = if head != self.head_tip {
+            CanvasInput::HeadTip(head)
+        } else if scissors != self.scissors_tip {
+            CanvasInput::UnlinkTip(scissors)
+        } else if tip != self.tip {
+            CanvasInput::Hover(tip)
+        } else {
+            return None;
+        };
+        (self.head_tip, self.scissors_tip, self.tip) = (head, scissors, tip);
+        Some(Action::publish(news))
+    }
 }
 
 /// The dot in a note handle's ring, at rest (points).
@@ -909,6 +937,9 @@ impl Canvas<'_> {
         }
         let v = self.view;
         if self.tool == CanvasTool::Select {
+            if let Some(i) = crate::ui::links::scissors_at(&self.links, p) {
+                return Hover::Scissors(i);
+            }
             // A block chord's inner note: its voice is dragged up or down.
             if let Some((i, k)) = self.voice_at(p) {
                 return Hover::Grid(Pick::Voice(i, k));
@@ -1264,26 +1295,9 @@ impl Canvas<'_> {
                     continue;
                 }
                 let c = if self.by_note { crate::ui::note_colour::of(i32::from(n.pitch)) } else { self.color(n.inst) };
-                if self.waves {
-                    let head_x = self.time.vp.x_of(self.head.ticks);
-                    crate::ui::note_wave::lit(f, &self.wave_of(n), c, n.level, head_x);
-                } else {
-                    timeline::lit_note(f, r, r.height / 2.0, c, n.level);
-                }
+                timeline::lit_note(f, r, r.height / 2.0, c, n.level);
             }
         });
-    }
-
-    /// A note as a fake waveform on its line (see `ui::note_wave`).
-    fn wave_of(&self, n: &Sounding) -> crate::ui::note_wave::Wave {
-        let h = (self.view.row_h * 0.72).clamp(6.0, 14.0);
-        crate::ui::note_wave::Wave {
-            x0: self.view.x_of(n.from) + 0.5,
-            x1: (self.view.x_of(n.to) - 0.5).max(self.view.x_of(n.from) + 3.0),
-            y: self.view.y_of(n.degree),
-            half: h * 0.75,
-            beats: (n.to - n.from) as f32,
-        }
     }
 
     /// A note's pill on its line.
@@ -1294,8 +1308,8 @@ impl Canvas<'_> {
         Rectangle { x: x0 + 0.5, y: y - h / 2.0, width: (x1 - x0 - 1.0).max(3.0), height: h }
     }
 
-    /// The quiet layer: every note the shapes render, a faint flat ghost on its line under the
-    /// shapes (the shape stays the figure): no outline, no texture, at the ghost opacity (0:
+    /// The quiet layer: every note the shapes render, a faint flat pill on its line under the
+    /// shapes (the shape stays the figure): no outline, at the ghost opacity (0:
     /// none). Its ink is a contrast floor against the background, so a dark ink reads as clearly
     /// as a light one; the active instrument's a little clearer.
     fn draw_notes(&self, f: &mut Frame, size: Size) {
@@ -1331,22 +1345,7 @@ impl Canvas<'_> {
                 if let Some(t) = by_pc.get(usize::from(n.inst == self.active)) {
                     fill = fade(t[usize::from(crate::model::note_colour::pitch_class(i32::from(n.pitch)))], self.alpha_of(n.inst));
                 }
-                if self.waves {
-                    crate::ui::note_wave::rest(f, &self.wave_of(n), fill);
-                    continue;
-                }
                 rounded(f, r, r.height / 2.0, fill);
-            }
-            if self.waves {
-                for (a, b) in crate::ui::note_wave::legato(&self.notes) {
-                    let (na, nb) = (&self.notes[a], &self.notes[b]);
-                    let Some(edge) = inks.get(na.inst).copied() else { continue };
-                    let (p0, p1) = (Point::new(self.view.x_of(na.to) - 0.5, self.view.y_of(na.degree)), Point::new(self.view.x_of(nb.from) + 0.5, self.view.y_of(nb.degree)));
-                    if p0.x > size.width || p0.x < GUTTER {
-                        continue;
-                    }
-                    crate::ui::note_wave::join(f, p0, p1, fade(edge, 0.75));
-                }
             }
             // The capsules' automatic timing marks (see `ui::timing`).
             let steps = self.time.steps;
@@ -1367,6 +1366,7 @@ impl Canvas<'_> {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
             self.draw_pointer_line(f, size, state);
+            self.draw_links(f, state);
             if self.head.playing {
                 self.draw_head_glow(f, area);
             }
@@ -1408,6 +1408,19 @@ impl Canvas<'_> {
         crate::ui::region::dim(f, &self.time, (RULER_H, size.height), size.width);
         crate::ui::region::bar(f, &self.time, size.width);
         self.draw_playhead(f, size);
+    }
+
+    /// The linked copies' lines: a group with a member selected or under the pointer brighter.
+    fn draw_links(&self, f: &mut Frame, state: &Pointer) {
+        let hot = if let Hover::Scissors(i) = state.hover { Some(i) } else { None };
+        let over = match state.hover {
+            Hover::Grid(Pick::Shape(i) | Pick::Voice(i, _)) => Some(i),
+            _ => hot,
+        };
+        for g in &self.links {
+            let lit = g.stems.iter().any(|s| over == Some(s.shape) || self.selected.contains(&s.shape));
+            crate::ui::links::draw(f, g, lit, self.tool == CanvasTool::Select, hot);
+        }
     }
 
     /// The notes played on the strip: autorepeat's ghost look (an earlier round's fainter).
@@ -1774,6 +1787,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                     Hover::Grid(g) if g.is_grip() => {}
                     Hover::Bar(s) => return Some(Action::publish(CanvasInput::Bars(s)).and_capture()),
                     Hover::BarsToggle => return Some(Action::publish(CanvasInput::BarsOpen(!self.bars_open)).and_capture()),
+                    Hover::Scissors(i) => return Some(Action::publish(CanvasInput::Unlink(i)).and_capture()),
                     // The play strip: a note.
                     _ if self.strip && crate::ui::play_strip::on(at, size) => {
                         state.strip = true;
@@ -1846,20 +1860,10 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
                 let v = self.view;
                 let tip = match state.hover {
                     Hover::Grid(Pick::Shape(i) | Pick::Voice(i, _)) => Some(i),
-                    Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) | Hover::BarsToggle => None,
+                    Hover::Grid(Pick::Empty) | Hover::None | Hover::Ruler | Hover::Head | Hover::Bar(_) | Hover::BarsToggle | Hover::Scissors(_) => None,
                     Hover::Grid(_) => at.and_then(|p| crate::model::canvas::hit(v, &self.shapes, (p.x, p.y), |s| self.usable(s))),
                 };
-                let head = state.hover == Hover::Head;
-                if head != state.head_tip {
-                    state.head_tip = head;
-                    state.tip = tip;
-                    return Some(Action::publish(CanvasInput::HeadTip(head)));
-                }
-                if tip != state.tip {
-                    state.tip = tip;
-                    return Some(Action::publish(CanvasInput::Hover(tip)));
-                }
-                Some(Action::request_redraw())
+                Some(state.tip_action(tip).unwrap_or_else(Action::request_redraw))
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let (dx, dy, lines) = match *delta {
@@ -1920,7 +1924,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             for n in &self.notes {
                 (n.inst, n.from.to_bits(), n.to.to_bits(), n.degree.to_bits(), n.pitch).hash(h);
             }
-            (&self.muted, self.active, self.by_note, self.waves, self.ghost_opacity.to_bits()).hash(h);
+            (&self.muted, self.active, self.by_note, self.ghost_opacity.to_bits()).hash(h);
             for c in &self.colors {
                 [c.r, c.g, c.b].map(f32::to_bits).hash(h);
             }
@@ -1959,7 +1963,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         };
         match state.hover {
             Hover::Bar(s) if s.refusal(self.bars).is_some() => mouse::Interaction::NotAllowed,
-            Hover::Bar(_) | Hover::BarsToggle | Hover::Ruler | Hover::Head => mouse::Interaction::Pointer,
+            Hover::Bar(_) | Hover::BarsToggle | Hover::Ruler | Hover::Head | Hover::Scissors(_) => mouse::Interaction::Pointer,
             // The drawing tools (the brush too): the system's crosshair, which follows the pointer
             // at once (a glyph drawn in the canvas lagged a frame or more behind it).
             Hover::Grid(_) if self.tool != CanvasTool::Select && !matches!(grip, Pick::Note(_) | Pick::NoteEnd(_)) => mouse::Interaction::Crosshair,

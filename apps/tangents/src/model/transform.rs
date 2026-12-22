@@ -118,7 +118,7 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
         && m.c.abs() < 1e-12
         && let Some(w) = w.mapped(m.a, m.e, m.d, m.f)
     {
-        return Shape { mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, xf: shape.xf, ..Shape::of_wave(shape.inst, w) };
+        return Shape { mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, link: shape.link, xf: shape.xf, ..Shape::of_wave(shape.inst, w) };
     }
     if shape.is_made()
         && let Some(e) = shape.envelope()
@@ -133,7 +133,7 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
     }
     let anchors = shape.anchors.iter().map(|a| Anchor { at: pt(a.at), h_in: dir(a.h_in), h_out: dir(a.h_out), note: a.note }).collect();
     // A brush stroke's ink stays (its profile goes by shares of the length), its nib turned.
-    Shape { ink: shape.ink.as_ref().map(|i| Box::new(i.mapped(m))), mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, xf: shape.xf, ..Shape::new(shape.inst, anchors) }
+    Shape { ink: shape.ink.as_ref().map(|i| Box::new(i.mapped(m))), mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, link: shape.link, xf: shape.xf, ..Shape::new(shape.inst, anchors) }
 }
 
 /// The shapes reversed in time about the middle of their span: the last note first. Each path

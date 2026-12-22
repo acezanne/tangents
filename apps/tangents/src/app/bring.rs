@@ -439,6 +439,7 @@ impl Tangents {
         let file = beats(offer.meta.bars.max(1), theirs.ticks_per_bar(), theirs.ticks_per_beat());
         let arr = beats(self.studio.bars(), self.studio.ticks_per_bar(), self.studio.ticks_per_beat());
         let mut their_shapes: HashMap<usize, usize> = HashMap::new();
+        let (mine, mut their_from) = (shapes.len(), Vec::new());
         for (o, _) in chosen.iter().filter(|c| c.0.kind == Kind::Canvas) {
             let (Some(new), Some(i)) = (new_of(o.id), o.inst) else { continue };
             let Some(inst) = after.iter().position(|x| *x == new) else { continue };
@@ -446,8 +447,12 @@ impl Tangents {
             for (from, s) in filled_shapes(of, file, arr) {
                 their_shapes.entry(from).or_insert(shapes.len());
                 shapes.push(Shape { inst, ..s });
+                their_from.push(from);
             }
         }
+        // Linked among themselves as they were there, one laid down again to itself.
+        let (mine, theirs) = shapes.split_at_mut(mine);
+        crate::model::link::brought(theirs, &their_from, mine);
         // The matrix: mine following the shapes and the replaced tracks; theirs with new ids.
         let mut m: Matrix = self.projects.meta.matrix.clone();
         for r in &mut m.rows {

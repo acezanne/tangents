@@ -388,14 +388,17 @@ impl Tangents {
     fn fill_shapes(&mut self, s: &Suggest) -> Option<Pattern> {
         let mut all = self.canvas.shapes.clone();
         let first = all.len();
-        let copies: Vec<Shape> =
-            s.shape_ghosts.iter().filter_map(|(id, d)| Some(self.canvas.shapes.iter().find(|x| x.id == *id)?.shifted(*d, 0.0))).collect();
+        let of: Vec<(usize, f64)> =
+            s.shape_ghosts.iter().filter_map(|(id, d)| Some((self.canvas.shapes.iter().position(|x| x.id == *id)?, *d))).collect();
+        let copies: Vec<Shape> = of.iter().map(|(i, d)| self.canvas.shapes[*i].shifted(*d, 0.0)).collect();
         if copies.is_empty() {
             return None;
         }
         // Copies of a group are a group of their own (see `model::group`).
         let copies = crate::model::group::renumbered(copies, &all);
         all.extend(copies);
+        // And linked to what they copy (see `model::link`).
+        of.iter().enumerate().for_each(|(k, (i, _))| crate::model::link::join(&mut all, *i, first + k));
         let sources: Vec<usize> = s.shapes.iter().filter_map(|id| self.canvas.shapes.iter().position(|x| x.id == *id)).collect();
         self.edit_shapes("autorepeat", all);
         let mut sel = sources;

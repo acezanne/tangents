@@ -12,8 +12,10 @@
 //! do); a shape that then starts past the arrangement's end is dropped, and one drawn by hand
 //! that crosses the end goes round it (`model::wrap`). Everything a shape carries comes along:
 //! its note marks, smoothing, steps, velocity, transform, its going round; copies of a group
-//! are a group of their own; a physics tangent's copy gets its own id and rows. A shape that
-//! is already there exactly (the same instrument, the same place) is not pasted again.
+//! are a group of their own; a physics tangent's copy gets its own id and rows. They are
+//! linked copies of what was copied (see `model::link`); a shape cut and pasted has moved: it
+//! keeps the linked copies it had. A shape that is already there exactly (the same instrument,
+//! the same place) is not pasted again.
 //!
 //! A hidden or locked instrument takes no paste (it says so): a shape nobody sees, or one that
 //! cannot be touched, is not made. The pasted shapes become the selection. One undo step.
@@ -34,6 +36,10 @@ pub struct ShapeClip {
     pub shapes: Vec<Shape>,
     pub bar0: f64,
     pub notes: NoteClip,
+    /// The project they are from, and per shape the ids of its linked copies there (see
+    /// `model::link`).
+    pub project: String,
+    pub mates: Vec<Vec<u64>>,
 }
 
 /// The bar line (beats) at or before the earliest of `shapes` (bars `bar` beats long).
@@ -44,20 +50,21 @@ fn first_bar(shapes: &[Shape], bar: f64) -> f64 {
 
 /// `shapes` moved by `dt` beats onto instrument `inst` (curves stay curves), in an arrangement
 /// `len` beats long: those starting past its end left out, those drawn by hand that cross it
-/// going round. Without ids: each is a new shape.
-pub fn placed(shapes: &[Shape], dt: f64, inst: usize, len: f64) -> Vec<Shape> {
+/// going round. Without ids or links: each is a new shape (and its place in `shapes`).
+pub fn placed(shapes: &[Shape], dt: f64, inst: usize, len: f64) -> Vec<(usize, Shape)> {
     shapes
         .iter()
-        .filter_map(|s| {
+        .enumerate()
+        .filter_map(|(i, s)| {
             let mut s = s.shifted(dt, 0.0).on_layer(inst, s.mod_curve);
-            s.id = 0;
+            (s.id, s.link) = (0, 0);
             let (t0, t1, ..) = s.bounds()?;
             if crate::model::wrap::goes_round(&s) {
                 // (A shape that went round where it was copied may lie inside here, and back.)
                 s.wrap = false;
-                return Some(crate::model::wrap::round(&s, (t0, t1), len));
+                return Some((i, crate::model::wrap::round(&s, (t0, t1), len)));
             }
-            (t0 < len - 1e-9).then_some(s)
+            (t0 < len - 1e-9).then_some((i, s))
         })
         .collect()
 }
@@ -83,7 +90,8 @@ impl Tangents {
         let bar = self.studio.ticks_per_bar() as f64 / Q;
         let n = shapes.len();
         self.status = Some((format!("copied {n} shape{}", if n == 1 { "" } else { "s" }), Instant::now()));
-        self.shape_clip = Some(ShapeClip { bar0: first_bar(&shapes, bar), shapes, notes: notes.clone() });
+        let mates = shapes.iter().map(|s| self.canvas.shapes.iter().filter(|x| s.link != 0 && x.link == s.link && x.id != s.id).map(|x| x.id).collect()).collect();
+        self.shape_clip = Some(ShapeClip { bar0: first_bar(&shapes, bar), shapes, notes: notes.clone(), project: self.projects.meta.id.clone(), mates });
         self.note_clip = Some(notes);
         true
     }
@@ -119,14 +127,16 @@ impl Tangents {
         let len = self.studio.total_ticks() as f64 / Q;
         let made = placed(&clip.shapes, base as f64 / Q - clip.bar0, inst, len);
         let mut all = self.canvas.shapes.clone();
-        let fresh: Vec<Shape> = made.into_iter().filter(|s| !all.contains(s)).collect();
+        let (of, fresh): (Vec<usize>, Vec<Shape>) = made.into_iter().filter(|(_, s)| !all.contains(s)).unzip();
         let (n, skipped) = (fresh.len(), clip.shapes.len() - fresh.len());
         if n > 0 {
             let first = all.len();
             all.extend(crate::model::group::renumbered(fresh, &self.canvas.shapes));
+            self.link_pasted(&clip, &of, first, &mut all);
             self.view.shape_sel = (first..all.len()).collect();
             self.view.anchor_sel = None;
             self.edit_shapes("paste", all);
+            self.clip_pasted(&of, first);
         }
         let mut words = format!("pasted {n} shape{} at bar {} on {name}", if n == 1 { "" } else { "s" }, base / bar_ticks + 1);
         if skipped > 0 {
@@ -134,6 +144,47 @@ impl Tangents {
         }
         say(self, words);
         true
+    }
+
+    /// The shapes pasted (`all` from `first` on; `of`: their places in the clipboard) linked
+    /// (see `model::link`): to the shape each copies while it is there, else (it was cut) to the
+    /// copies it was linked to, else to those pasted beside it that it was linked to.
+    fn link_pasted(&self, clip: &ShapeClip, of: &[usize], first: usize, all: &mut [Shape]) {
+        let here = clip.project == self.projects.meta.id;
+        for (k, &c) in of.iter().enumerate() {
+            let was = &clip.shapes[c];
+            let there = |id: u64| all[..first].iter().position(|s| here && s.id == id);
+            let beside = || of[..k].iter().position(|j| was.link != 0 && clip.shapes[*j].link == was.link).map(|j| first + j);
+            let Some(to) = there(was.id).or_else(|| clip.mates[c].iter().find_map(|m| there(*m))).or_else(beside) else { continue };
+            crate::model::link::join(all, to, first + k);
+            // Edited since it was copied: linked copies are the same, so as it is now.
+            all[first + k] = crate::model::link::refreshed(&all[to], all[first + k].clone());
+        }
+    }
+
+    /// After a paste (as [`Tangents::link_pasted`]): what was cut, or is another project's, is
+    /// the pasted shape from now on: pasted again, it is linked to that.
+    fn clip_pasted(&mut self, of: &[usize], first: usize) {
+        let project = self.projects.meta.id.clone();
+        let Some(clip) = self.shape_clip.as_mut() else { return };
+        if clip.project != project {
+            clip.project = project;
+            clip.mates.iter_mut().for_each(Vec::clear);
+            clip.shapes.iter_mut().for_each(|s| s.id = 0);
+        }
+        for (k, &c) in of.iter().enumerate() {
+            let was = clip.shapes[c].id;
+            if !self.canvas.shapes.iter().any(|s| s.id == was) {
+                clip.shapes[c].id = self.canvas.shapes.get(first + k).map_or(0, |s| s.id);
+            }
+        }
+    }
+
+    /// The highest shape id the clipboard still means in this project: no new shape gets it, or
+    /// a paste would take that for what was copied.
+    pub(super) fn clip_ids(&self) -> u64 {
+        let Some(clip) = self.shape_clip.as_ref().filter(|c| c.project == self.projects.meta.id) else { return 0 };
+        clip.shapes.iter().map(|s| s.id).chain(clip.mates.iter().flatten().copied()).max().unwrap_or(0)
     }
 }
 

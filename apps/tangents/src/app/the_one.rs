@@ -163,7 +163,7 @@ impl Tangents {
             self.studio.change_audio(key, t, |l| l.start = bars)?;
         }
         self.projects.set_matrix(plan.matrix);
-        self.commit(key, mark, plan.shapes)
+        self.commit_laid(key, mark, plan.shapes)
     }
 
     /// The turn by `off` worked out, or why it cannot be.

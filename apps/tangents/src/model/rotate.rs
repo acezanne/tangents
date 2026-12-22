@@ -56,7 +56,8 @@ pub fn turned_shapes(shapes: &[Shape], off: f64, len: f64, span: impl Fn(&Shape)
         match (before, after) {
             (true, true) => {
                 out.push(s.shifted(-off, 0.0));
-                copies.push(s.shifted(len - off, 0.0));
+                // (The other side of the cut, not a copy of it: linked to nothing.)
+                copies.push(Shape { link: 0, ..s.shifted(len - off, 0.0) });
             }
             (true, false) => out.push(s.shifted(len - off, 0.0)),
             _ => out.push(s.shifted(-off, 0.0)),

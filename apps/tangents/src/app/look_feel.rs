@@ -88,8 +88,6 @@ pub enum LookMsg {
     Chime(bool),
     /// Shapes from notes as curves (true) or steps (see `model::fit_curve`).
     ShapesAsCurves(bool),
-    /// The canvas' notes as waves (true) or bars.
-    NotesAsWaves(bool),
     /// The canvas' ghost notes' opacity (0..1) while the slider is dragged; kept on release.
     Ghost(f32),
     GhostDone,
@@ -239,10 +237,6 @@ impl Tangents {
             }
             LookMsg::ShapesAsCurves(on) => {
                 self.look.prefs.shapes_as_steps = !on;
-                self.save_look();
-            }
-            LookMsg::NotesAsWaves(on) => {
-                self.look.prefs.notes_as_waves = crate::model::theme::NotesAsWaves(on);
                 self.save_look();
             }
             LookMsg::Ghost(v) => self.look.prefs.ghost_opacity = Some((v.clamp(0.0, 1.0) * 100.0).round() as u8),
@@ -418,14 +412,6 @@ impl Tangents {
                 .collect(),
             sp::SMALL,
         );
-        let waves = self.look.prefs.notes_as_waves.0;
-        let notes = controls::group_sm(
-            [(false, "bars"), (true, "waves")]
-                .into_iter()
-                .map(|(v, w)| (w.to_string(), waves == v, (waves != v).then_some(Message::Look(LookMsg::NotesAsWaves(v)))))
-                .collect(),
-            sp::SMALL,
-        );
         let ghost = iced::widget::slider(0.0..=1.0, self.look.prefs.ghost(), |v| Message::Look(LookMsg::Ghost(v)))
             .step(0.01_f32)
             .on_release(Message::Look(LookMsg::GhostDone))
@@ -446,14 +432,6 @@ impl Tangents {
                 sp::note("midi and audio extract and the canvas margin: a smooth curve with\nthe fewest points that plays the same notes, or steps."),
                 sp::setting_valued("selection colour", colour_swatches(self.look.prefs.selection_colour, LookMsg::SelectionColour), self.look.prefs.selection_colour.name(theme::is_dark())),
                 sp::note("the canvas selection's dotted box, its grips and the marquee."),
-                sp::setting("notes", notes),
-                self.tldr(
-                    "notes",
-                    "the canvas draws its notes as little waveforms (their envelope), or as plain bars.",
-                    "waves: each note a symmetric envelope (quick attack, a decay to a sustain, a gentle release), \
-                     notes held into the next joined by a thin bent line, and a glow round the playhead while it \
-                     plays. bars: the plain rounded bars.",
-                ),
                 sp::setting_valued("ghost note opacity", ghost, format!("{:.0} %", self.look.prefs.ghost() * 100.0)),
                 sp::note("the faint notes a shape plays, drawn flat under it. 0 hides them."),
             ],

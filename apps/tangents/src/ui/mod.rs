@@ -11,7 +11,7 @@ pub mod backdrop;
 pub mod basics;
 pub mod brick;
 pub mod canvas;
-pub mod note_wave;
+pub mod links;
 pub mod chop;
 pub mod code;
 pub mod color_picker;

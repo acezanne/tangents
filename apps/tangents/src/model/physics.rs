@@ -306,6 +306,21 @@ pub fn transform(signal: &[f32], beats: f64, at: impl Fn(usize) -> Physics) -> V
     out
 }
 
+/// An id for a copy of tangent `of`, with a copy of each of its rows (as many as fit).
+pub fn copied(m: &mut Matrix, of: u64) -> u64 {
+    let id = m.next_id();
+    let rows: Vec<Row> = m.rows.iter().filter(|r| r.source == (Source::Tangent { id: of })).cloned().collect();
+    for mut r in rows {
+        if m.rows.len() >= crate::model::matrix::MAX_ROWS {
+            break;
+        }
+        r.id = m.next_id();
+        r.source = Source::Tangent { id };
+        m.rows.push(r);
+    }
+    id
+}
+
 /// After the canvas' shapes changed from `old` to `new`, the tangents' bookkeeping (one undo
 /// step with the change): at most [`MAX_TANGENTS`] a shape and one playing its notes; a tangent
 /// found twice (a shape copied, tiled or cut in two) keeps its id where it is first, and each
@@ -325,16 +340,7 @@ pub fn keep(m: &mut Matrix, old: &[Shape], new: &mut [Shape]) -> bool {
             if seen.insert(t.id) {
                 continue;
             }
-            let id = m.next_id();
-            let rows: Vec<Row> = m.rows.iter().filter(|r| r.source == (Source::Tangent { id: t.id })).cloned().collect();
-            for mut r in rows {
-                if m.rows.len() >= crate::model::matrix::MAX_ROWS {
-                    break;
-                }
-                r.id = m.next_id();
-                r.source = Source::Tangent { id };
-                m.rows.push(r);
-            }
+            let id = copied(m, t.id);
             seen.insert(id);
             t.id = id;
         }

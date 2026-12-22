@@ -153,7 +153,8 @@ impl Projects {
 
     /// The canvas shapes changed (they are saved in the tangents file).
     pub fn set_shapes(&mut self, shapes: &[crate::model::shapes::Shape]) {
-        if self.meta.shapes != shapes {
+        // (Links do not count when shapes are compared: see `Shape::link`.)
+        if self.meta.shapes != shapes || self.meta.shapes.iter().zip(shapes).any(|(a, b)| a.link != b.link) {
             self.meta.shapes = shapes.to_vec();
             self.meta_dirty = true;
         }

@@ -476,6 +476,14 @@ fn an_isolated_group_rests() {
 }
 
 #[test]
+fn linked_copies_rest() {
+    rests("links", |l| {
+        msg(l, "links-demo");
+        msg(l, "links-select");
+    });
+}
+
+#[test]
 fn a_controller_on_a_shape_at_rest_rests() {
     rests("controller on a shape", |l| {
         use crate::model::matrix::{PerfKind, Source, Target, What};

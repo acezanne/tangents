@@ -494,6 +494,12 @@ impl Tangents {
                     self.hover_item(super::margin::Owner::Canvas, on.then_some(super::tips::Item::Head));
                 }
             }
+            CanvasInput::Unlink(i) => self.unlink(i),
+            CanvasInput::UnlinkTip(i) => match (i, self.tips.hover.map(|h| h.1)) {
+                (Some(i), _) => self.hover_item(super::margin::Owner::Canvas, Some(super::tips::Item::Scissors(i))),
+                (None, Some(super::tips::Item::Scissors(_))) => self.hover_item(super::margin::Owner::Canvas, None),
+                _ => {}
+            },
             CanvasInput::HeadMenu { window } => {
                 let ticks = self.head_ticks();
                 self.open_head_menu(window, ticks);
@@ -1032,8 +1038,19 @@ impl Tangents {
     }
 
     /// Within gesture `key`: shows `shapes`, keeps them under `mark`, renders them into the
-    /// engine and writes the mark (see the module notes).
-    pub(super) fn commit(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
+    /// engine and writes the mark (see the module notes). What it changes of a shape changes its
+    /// linked copies too (see `model::link`): the one place edits go through.
+    pub(super) fn commit(&mut self, key: &str, mark: u64, mut shapes: Vec<Shape>) -> Res<()> {
+        crate::model::shapes::adopt_ids(&self.canvas.shapes, &mut shapes);
+        let mut matrix = self.projects.meta.matrix.clone();
+        crate::model::link::follow(&self.canvas.shapes, &mut shapes, &mut matrix);
+        self.projects.set_matrix(matrix);
+        self.commit_laid(key, mark, shapes)
+    }
+
+    /// [`Tangents::commit`] for the arrangement laid out anew (grown, turned): each shape is
+    /// where `shapes` has it, its linked copies do not follow.
+    pub(super) fn commit_laid(&mut self, key: &str, mark: u64, shapes: Vec<Shape>) -> Res<()> {
         // The matrix's rows on canvas shapes follow them to their new places; the tangents'
         // copies get ids and rows of their own, the gone take theirs (see `model::physics`).
         let mut matrix = self.projects.meta.matrix.clone();
@@ -1041,7 +1058,7 @@ impl Tangents {
         // New shapes and copies get their ids (see `shapes::assign_ids`).
         crate::model::shapes::adopt_ids(&self.canvas.shapes, &mut shapes);
         let was: Vec<u64> = shapes.iter().map(|s| s.id).collect();
-        crate::model::shapes::assign_ids(&mut shapes);
+        crate::model::shapes::assign_ids_past(&mut shapes, self.clip_ids());
         matrix.follow_shapes(&self.canvas.shapes, &shapes);
         // Rows on shapes' transforms: a copy gets its own, the gone take theirs (see
         // `shape_targets`).
@@ -1051,6 +1068,7 @@ impl Tangents {
         crate::model::physics::keep(&mut matrix, &self.canvas.shapes, &mut shapes);
         // A group left with one shape is no more (see `model::group`).
         crate::model::group::dissolve_singles(&mut shapes);
+        crate::model::link::dissolve_singles(&mut shapes);
         // Its flags go with it (a later group may get its number).
         self.projects.keep_group_flags(&crate::model::group::ids(&shapes));
         self.projects.set_matrix(matrix);

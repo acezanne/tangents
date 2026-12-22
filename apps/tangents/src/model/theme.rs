@@ -61,23 +61,6 @@ impl ThemePrefs {
     }
 }
 
-/// Whether the canvas' notes are drawn as waves (the default) or bars.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct NotesAsWaves(pub bool);
-
-impl Default for NotesAsWaves {
-    fn default() -> Self {
-        NotesAsWaves(true)
-    }
-}
-
-impl NotesAsWaves {
-    fn is_default(&self) -> bool {
-        self.0
-    }
-}
-
 /// The theme in the prefs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemePrefs {
@@ -125,10 +108,6 @@ pub struct ThemePrefs {
     /// becoming curves (see `model::fit_curve`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub shapes_as_steps: bool,
-    /// The canvas draws its notes as fake waveforms (their envelopes; on unless switched off) or
-    /// as plain bars (see `ui::note_wave`).
-    #[serde(default, skip_serializing_if = "NotesAsWaves::is_default")]
-    pub notes_as_waves: NotesAsWaves,
     /// The typography trial: typeface, text size, weight, spacing, kerning (see `ui::fonts`).
     #[serde(default, skip_serializing_if = "crate::model::typography::Typography::is_default")]
     pub typography: crate::model::typography::Typography,
@@ -322,7 +301,6 @@ mod tests {
             ripples_off: true,
             chime_off: true,
             shapes_as_steps: true,
-            notes_as_waves: NotesAsWaves(false),
             typography: crate::model::typography::Typography::default(),
             transitions: Transitions { speed: 150, easing: 80 },
             ghost_opacity: Some(30),
@@ -354,8 +332,10 @@ mod tests {
         assert_eq!((before.curve_colour, before.selection_colour), (CurveColour::Mint, CurveColour::White));
         assert!(before.light.crossfader.is_none() && old.theme.dark.crossfader.is_none(), "the crossfader on the main background unless set");
         assert!(old.theme.glow.is_centre(), "no glow unless set");
-        assert!(old.theme.notes_as_waves.0, "waves unless switched to bars");
-        assert!(text.contains("\"notes_as_waves\":false"), "{text}");
+        // Prefs from when the notes could be drawn as waves: read, the word dropped.
+        let waves: ThemePrefs = serde_json::from_str(r#"{"mode":"light","notes_as_waves":false}"#).unwrap();
+        assert_eq!(waves, bare);
+        assert!(!serde_json::to_string(&waves).unwrap().contains("notes_as_waves"));
         assert!(text.contains("\"transitions\":{\"speed\":150,\"easing\":80}"), "{text}");
         assert_eq!(old.theme.transitions, Transitions::default(), "the designed pace unless set");
         // Only one of the two kept: the other at its default.

@@ -270,6 +270,7 @@ pub fn to_steps(shape: &Shape, scale: &ScaleMap, steps: Steps, total: i64) -> Op
         nudge_ms: shape.nudge_ms,
         group: shape.group.clone(),
         id: shape.id,
+        link: shape.link,
         stairs: Some(Box::new(Stairs { was: Some(shape.clone()) })),
         ..Shape::default()
     };
@@ -292,6 +293,7 @@ pub fn from_steps(shape: &Shape, scale: &ScaleMap, steps: Steps, total: i64) -> 
         nudge_ms: shape.nudge_ms,
         group: shape.group.clone(),
         id: shape.id,
+        link: shape.link,
         stairs: None,
         ..back
     })

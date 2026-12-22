@@ -62,6 +62,8 @@ pub enum Item {
     Shape(usize),
     /// The canvas playhead's handle (its tip says what a right click on it does).
     Head,
+    /// The scissors on a linked shape's line (see `links`).
+    Scissors(usize),
     /// The events lane (its tip says how a loop is picked; drawn by `app::events`).
     Lane,
 }
@@ -235,6 +237,7 @@ impl Tangents {
                 Some(Rectangle::new(Point::new(x0, y), Size::new((x1 - x0).max(4.0), row_h)))
             }
             Item::Lane => None,
+            Item::Scissors(i) => crate::ui::links::scissors_rect(&self.link_groups(), i),
             Item::Head => {
                 let x = self.view.vp.x_of(self.head_ticks());
                 Some(Rectangle::new(Point::new(x - 4.0, 0.0), Size::new(8.0, crate::model::notes::RULER_H)))
@@ -276,6 +279,7 @@ impl Tangents {
                 let var = if names.len() > 1 { names.get(usize::from(h.4)).map(|n| format!(" · {n}")).unwrap_or_default() } else { String::new() };
                 Some(format!("{sound}{var} · {} · vel {}", when(start, bar), h.3))
             }
+            Item::Scissors(_) => Some("unlink".into()),
             Item::Head => Some("playhead · drag to move · right-click: make this the 1".into()),
             Item::Lane => Some(super::events::PICK_TIP.into()),
             Item::Shape(i) => {
@@ -303,7 +307,9 @@ impl Tangents {
     /// Editor `owner`'s element `e` (`size` big, or as the view gives it) with its tooltip or its
     /// selection's panel over it.
     pub(super) fn with_tips<'a>(&'a self, owner: Owner, e: Element<'a, Message>, _width: f32) -> Element<'a, Message> {
-        let panel = self.panel_owner() == Some(owner);
+        // (The scissors' tip beside a selection's panel too: the canvas' is not over the canvas.)
+        let scissors = self.tips.hover.is_some_and(|h| h.0 == owner && matches!(h.1, Item::Scissors(_)));
+        let panel = self.panel_owner() == Some(owner) && !scissors;
         let tip = !panel && self.tips.hover.is_some_and(|(o, item, since)| o == owner && since.elapsed() >= DELAY && !self.tip_selected(owner, item));
         // Always a stack, the editor its first layer: were the editor alone without a tooltip,
         // its widget state (the press it holds) would start over whenever one came or went,
@@ -338,7 +344,7 @@ impl Tangents {
                 Item::Note(k) => self.view.selection.contains(&k),
                 Item::Hit(r, s) => self.view.drum_sel.contains(&(r, s)),
                 Item::Shape(i) => self.view.shape_sel.contains(&i),
-                Item::Head | Item::Lane => false,
+                Item::Head | Item::Lane | Item::Scissors(_) => false,
             }
     }
 

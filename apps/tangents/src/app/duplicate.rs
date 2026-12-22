@@ -4,7 +4,7 @@
 //! track: its own settings (key, scale, grid, shuffle, chord role, MIDI out, code pattern and the
 //! text in its editor, an audio track's loop window, phase, stretch, grain, keep pitch, keep
 //! playing), its colour if it was given one, its row mutes, "hide unused", fold and play/stop,
-//! and an instrument's canvas shapes. One undo step (the settings and shapes ride on a canvas
+//! and an instrument's canvas shapes (linked copies, see `model::link`). One undo step (the settings and shapes ride on a canvas
 //! mark, as every shape edit does).
 //!
 //! The copy is the inspected track, and what it plays is selected, ready to be cleared: a drum
@@ -76,6 +76,9 @@ pub fn with_copied_shapes(shapes: &[Shape], i: usize) -> (Vec<Shape>, Vec<usize>
         s.inst = i + 1;
         s
     }));
+    // Linked to what they copy (see `model::link`).
+    let of: Vec<usize> = (0..shapes.len()).filter(|k| shapes[*k].inst == i).collect();
+    of.iter().enumerate().for_each(|(k, o)| crate::model::link::join(&mut out, *o, first + k));
     let at = (first..out.len()).collect();
     (out, at)
 }

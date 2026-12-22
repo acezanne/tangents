@@ -543,6 +543,8 @@ impl Tangents {
         let copies: Vec<Shape> = sel.iter().map(|i| self.canvas.shapes[*i].shifted(dt, 0.0)).collect();
         let copies = crate::model::group::renumbered(copies, &all);
         all.extend(copies);
+        // And linked to what they copy (see `model::link`).
+        sel.iter().enumerate().for_each(|(k, i)| crate::model::link::join(&mut all, *i, first + k));
         self.view.shape_sel = (first..all.len()).collect();
         self.view.anchor_sel = None;
         self.edit_shapes("duplicate", all);

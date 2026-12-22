@@ -6,6 +6,8 @@ use iced::{Color, Element, Point, Radians, Rectangle, Renderer, Size, Theme, Vec
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    /// Unlink a linked copy (see `ui::links`).
+    Scissors,
     Play,
     Undo,
     Redo,
@@ -634,6 +636,13 @@ fn shape(icon: Icon) -> (Path, bool) {
                 b.circle(p(x, y), 0.4);
             }
         }
+        Icon::Scissors => {
+            // Open, blades up: the two loops below, each blade from its loop through the pivot.
+            b.circle(p(6.5, 18.5), 3.0);
+            b.circle(p(17.5, 18.5), 3.0);
+            poly(b, &[(8.2, 16.0), (17.0, 3.0)]);
+            poly(b, &[(15.8, 16.0), (7.0, 3.0)]);
+        }
         Icon::Knife => {
             // A kitchen knife lying across, unlike the brush's lean: the handle on the left, a
             // gap, then the blade, its spine straight out to the point and its edge sweeping up
@@ -716,7 +725,7 @@ pub fn draw(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color) {
 }
 
 /// [`draw`] with a stroke `weight` points wide.
-fn draw_weighted(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color, weight: f32) {
+pub fn draw_weighted(f: &mut Frame, which: Icon, at: Point, size: f32, color: Color, weight: f32) {
     f.with_save(|f| {
         let scale = size / 24.0;
         f.translate(Vector::new(at.x - size / 2.0, at.y - size / 2.0));

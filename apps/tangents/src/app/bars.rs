@@ -112,7 +112,7 @@ impl Tangents {
         self.projects.set_matrix(matrix);
         // A fresh mark: undo brings back the shapes, the curves and the settings before.
         let mark = self.new_mark();
-        self.commit(key, mark, shapes)
+        self.commit_laid(key, mark, shapes)
     }
 
     /// "−1", "−4" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
