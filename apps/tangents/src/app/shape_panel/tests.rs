@@ -97,7 +97,7 @@ impl Operation for Seen {
 
 /// In the window, small and large, the inspector open and shut: with a drawing tool on (its
 /// options' strip beside the rail) there is no panel; with the select tool the panel ends on
-/// the line in the canvas' margin, not over the tools' row; each slider's name stands at the panel's
+/// its line by the canvas (see `tool_row`), not over the tools' row; each slider's name stands at the panel's
 /// left with its readout at the right on one line, the next row a slider's height under it.
 #[test]
 fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canvas() {
@@ -134,7 +134,8 @@ fn in_the_window_the_narrow_panel_stands_clear_of_the_rails_options_and_the_canv
                 let shown = Rectangle { height: panel.height.min(look.app.panel_room()), ..panel };
                 let (ox, _) = look.app.canvas_origin();
                 assert!((panel.width - PANEL_W).abs() < 0.5, "{what}: {panel:?}");
-                let line = ox + crate::model::viewport::GUTTER - crate::app::tool_row::LINE_IN;
+                let line = look.app.panel_line();
+                assert!(line <= ox || look.app.panel_over_margin(), "{what}: clear of the margin where there is room");
                 assert!((panel.x + panel.width - line).abs() < 0.5, "{what}, {tool:?}: the panel to {}, the line at {line}", panel.x + panel.width);
                 // The row (where it is drawn, see `tool_row`): not under the panel.
                 for t in look.app.tools_in_window() {

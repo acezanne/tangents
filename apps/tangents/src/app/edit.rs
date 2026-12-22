@@ -224,6 +224,7 @@ impl Tangents {
             }
             Message::TempoDrag(dy, fine) => self.tempo_drag(dy, fine),
             Message::TempoDragEnd => self.finish_typing(),
+            Message::TempoLock => self.tempo_lock_click(),
             Message::SetSwing(v) => {
                 self.studio.set_swing(v);
                 self.projects.set_swing(self.studio.swing());

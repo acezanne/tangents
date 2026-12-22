@@ -131,24 +131,19 @@ impl Tangents {
     }
 
     /// A chord clicked (`panel`: in the chord panel's matrix or scratchpad, else on the lane).
-    /// Stopped or playing it sounds as a short preview on the scale preview's instrument (see
-    /// `chord_panel::chord_preview`, silent while recording), unless choosing it started the
-    /// transport (a take, from the lane); the panel's clicks never start one while stopped
-    /// (browsing chords there is listening, not recording), playing they are recorded as the
-    /// lane's are.
+    /// On the lane it is only chosen, as by its key. In the panel it also sounds, stopped or
+    /// playing, as a short preview on the scale preview's instrument (see
+    /// `chord_panel::chord_preview`, silent while recording); the panel's clicks never start a
+    /// take while stopped (browsing chords there is listening, not recording), playing they are
+    /// recorded as the lane's are.
     pub(super) fn chord_click(&mut self, m: ChordMsg, panel: bool) {
         let heard = match &m {
             ChordMsg::Pick(Some((d, k))) => self.cell_abs(*d, *k),
             ChordMsg::Abs(a) => Some(a.clone()),
             _ => None,
         };
-        let stopped = !self.player.is_playing();
-        self.chord_choose(m, !(panel && stopped));
-        // Choosing it started the transport (a take, from the lane): no preview over its start.
-        let began = stopped && self.player.is_playing();
-        if let Some(a) = heard
-            && !began
-        {
+        self.chord_choose(m, !panel || self.player.is_playing());
+        if let Some(a) = heard.filter(|_| panel) {
             self.chord_preview(&a);
         }
     }
@@ -785,7 +780,7 @@ impl Tangents {
     }
 
     /// The note colours' switch (by note or by track), in the margin left of the chord row; no
-    /// width while the compact tool row lies there.
+    /// width while the compact tool row lies over it.
     pub(super) fn note_colours_toggle(&self) -> Element<'_, Message> {
         let notes = self.look.prefs.note_colours.by_note();
         let ink = if notes { theme::text() } else { theme::text_faint() };
@@ -796,7 +791,7 @@ impl Tangents {
             .style(theme::icon_button(notes))
             .on_press(Message::ToggleNoteColours);
         let b = crate::ui::audio_header::tip(b.into(), if notes { "note colours  n" } else { "track colours  n" });
-        container(b).width(if self.tools_compact() { 0.0 } else { CHEVRON }).clip(true).into()
+        container(b).width(if self.tools_compact() && self.panel_over_margin() { 0.0 } else { CHEVRON }).clip(true).into()
     }
 
     /// A choice of chord setting `p` as a bound control (see `bind`): its options, the one set,

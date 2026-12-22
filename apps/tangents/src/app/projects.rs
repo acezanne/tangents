@@ -218,6 +218,15 @@ impl Projects {
         }
     }
 
+    /// The tempo lock switched on (at a tempo) or off (saved in the tangents file; not an undo
+    /// step).
+    pub fn set_tempo_lock(&mut self, at: Option<f64>) {
+        if self.meta.tempo_lock != at {
+            self.meta.tempo_lock = at;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The extract popup's snapping changed.
     pub fn set_extract_snap(&mut self, grid: bool, scale: bool) {
         if (self.meta.extract_grid, self.meta.extract_scale) != (grid, scale) {

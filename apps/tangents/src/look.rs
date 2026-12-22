@@ -79,6 +79,7 @@
 //!   `msg=selection-colour:<...>`, the canvas selection's, the same names);
 //! - `msg=group-demo` (a line on the synth, one on a second instrument and a modulation curve,
 //!   grouped and selected), `msg=group-enter` (inside that group, a member picked),
+//!   `msg=tempo-lock` (a click on the tempo's lock), `msg=tempo-up` (8 bpm faster),
 //!   `msg=links-demo` (a curve and its two linked copies; then `links-two`: a second line and its
 //!   copy, `links-track`: the synth duplicated, `links-hide`: that copy hidden, `links-select`:
 //!   the first shape selected), `msg=group-two` (a second group of two lines; the layers list then shows both groups); `msg=lock:<i>`, `hide:<i>`,

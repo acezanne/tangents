@@ -76,6 +76,31 @@ fn the_tools_not_in_the_row_are_a_quick_switch_away() {
     }
 }
 
+#[test]
+fn the_panel_and_the_rail_stand_left_of_the_margin_wherever_they_fit() {
+    use super::super::shape_panel::PANEL_W;
+    let rail = theme::OUTER + theme::RAIL_W;
+    for (margin_x, under, want) in [
+        // The least room (the canvas right of the rail).
+        (116.0, 400.0, Stand::Over),
+        (176.0, 400.0, Stand::Over),
+        (178.0, 400.0, Stand::Under),
+        (178.0, 200.0, Stand::Row),
+        (240.0, 400.0, Stand::Under),
+        (242.0, 400.0, Stand::Beside),
+        (242.0, 0.0, Stand::Beside),
+        // The owner's window.
+        (296.0, 400.0, Stand::Beside),
+        (700.0, 400.0, Stand::Beside),
+    ] {
+        let got = stand(margin_x, under);
+        assert_eq!(got, want, "{margin_x}, {under}");
+        let left = margin_x - CLEAR_OF_MARGIN - PANEL_W;
+        assert_eq!(left >= FROM_EDGE, got != Stand::Over, "{margin_x}: over the margin only where it must");
+        assert_eq!(left >= rail + FROM_EDGE, got == Stand::Beside, "{margin_x}: beside the rail, clear of it");
+    }
+}
+
 /// The panel's box, the events lane's slot (in the window).
 #[derive(Default)]
 struct Seen {
@@ -119,6 +144,8 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
             return;
         };
         look.step(&format!("size={size}")).unwrap();
+        // (Long enough to fill the room: none left of the canvas.)
+        look.step("msg=bars=8").unwrap();
         let _ = look.app.update(Message::SetEditor(Editor::Canvas));
         look.app.edit_shapes("setup", vec![curve()]);
         let seen = select(&mut look);
@@ -176,6 +203,33 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
     }
 }
 
+/// In a window with room left of the canvas: the rail stays, the panel clear of it and of the
+/// canvas' margin; the headers and the note colours' switch where they always are.
+#[test]
+fn in_a_wide_window_the_rail_stays_and_the_panel_is_clear_of_the_margin() {
+    let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    look.step("size=1920x1080").unwrap();
+    let _ = look.app.update(Message::SetEditor(Editor::Canvas));
+    look.app.edit_shapes("setup", vec![curve()]);
+    // Zoomed out, the canvas narrow in the window's middle.
+    look.app.view.vp.px_per_beat = 80.0;
+    look.settle(&[]);
+    let panel = select(&mut look).panel.expect("the panel");
+    let (ox, _) = look.app.canvas_origin();
+    assert_eq!(look.app.panel_stand(), Stand::Beside, "the canvas from {ox}");
+    assert!((panel.x + panel.width - (ox - CLEAR_OF_MARGIN)).abs() < 0.5, "{panel:?}, the margin from {ox}");
+    let [rail] = look.app.tools_in_window()[..] else { panic!("the rail alone") };
+    assert_eq!(rail.width, theme::RAIL_W);
+    assert!(rail.x + rail.width <= panel.x, "{rail:?} {panel:?}");
+    assert!(!look.app.tools_compact());
+    assert_eq!(look.app.header_indent(), 0.0);
+    look.step(&format!("click={},{}", rail.x + theme::RAIL_W / 2.0, rail.y + PAD + theme::RAIL_BUTTON * 2.5 + 2.0 * SPACING)).unwrap();
+    assert_eq!(look.app.view.canvas_tool, CanvasTool::Line, "the rail picks");
+}
+
 /// In the window, small and large: the canvas stands in one place with and without the panel
 /// (the layout keeps its room either way), and a press on the panel where it lies over the
 /// canvas' margin controls is the panel's: nothing under it reacts.
@@ -189,6 +243,8 @@ fn in_the_window_the_canvas_stays_put_and_the_panel_takes_the_presses_over_the_m
             return;
         };
         look.step(&format!("size={size}")).unwrap();
+        // (Long enough to fill the room: none left of the canvas.)
+        look.step("msg=bars=8").unwrap();
         let _ = look.app.update(Message::SetEditor(Editor::Canvas));
         look.app.edit_shapes("setup", vec![curve()]);
         let seen = select(&mut look);
@@ -256,6 +312,8 @@ fn in_the_window_the_headers_step_in_while_the_panel_shows_and_their_chevrons_st
             return;
         };
         look.step(&format!("size={size}")).unwrap();
+        // (Long enough to fill the room: none left of the canvas.)
+        look.step("msg=bars=8").unwrap();
         let _ = look.app.update(Message::SetEditor(Editor::Canvas));
         look.app.edit_shapes("setup", vec![curve()]);
         look.settle(&[]);

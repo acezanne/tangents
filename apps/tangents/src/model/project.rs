@@ -505,6 +505,9 @@ pub struct ProjectFile {
     /// The shuffle (swing), 0 (straight) to 1: a playing warp, kept out of the session.
     #[serde(default)]
     pub swing: f64,
+    /// The tempo the project is committed to (see `app::tempo_lock`; none: the lock is off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo_lock: Option<f64>,
     /// The panel's tab: "inst" (the active instrument), "drums" or "main".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tab: String,
@@ -745,6 +748,7 @@ impl ProjectFile {
             editor: roll(),
             active: 0,
             swing: 0.0,
+            tempo_lock: None,
             tab: String::new(),
             drum_mutes: std::collections::BTreeMap::new(),
             hide_unused: Vec::new(),

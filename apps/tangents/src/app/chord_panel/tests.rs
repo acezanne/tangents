@@ -142,7 +142,7 @@ fn play_on_hover_waits_its_dwell_and_only_when_switched_on_stopped_or_playing() 
 }
 
 #[test]
-fn the_scratchpad_and_the_lane_preview_while_playing_too() {
+fn the_scratchpad_previews_while_playing_too_and_the_lane_only_chooses() {
     let mut a = panel();
     send(&mut a, PanelMsg::Add(triad(9, true)));
     assert_eq!(a.projects.meta.scratchpad, vec![triad(9, true)]);
@@ -163,7 +163,17 @@ fn the_scratchpad_and_the_lane_preview_while_playing_too() {
     a.chords.open = false;
     let _ = a.update(Message::Chords(ChordMsg::Pick(Some((3, Kind::Triad)))));
     assert!(a.player.is_playing());
-    assert_eq!(held(&a), vec![53, 57, 60], "F from the lane");
+    assert!(held(&a).is_empty() && a.chords.panel.sound.is_none(), "F from the lane: chosen, not previewed");
+    assert_eq!(a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(3), "chosen");
+    let _ = a.update(Message::Chords(ChordMsg::Key(Some(4))));
+    assert_eq!(a.projects.meta.chords.pick.as_ref().map(|p| p.degree), Some(4), "by its key");
+    let _ = a.update(Message::Chords(ChordMsg::Abs(triad(9, true))));
+    assert_eq!(a.projects.meta.chords.pick.as_ref().and_then(|p| p.abs.clone()), Some(triad(9, true)), "a scratchpad chord");
+    let _ = a.update(Message::Chords(ChordMsg::Pick(None)));
+    assert!(held(&a).is_empty() && a.chords.panel.sound.is_none(), "none of them heard");
+    a.player.stop();
+    let _ = a.update(Message::Chords(ChordMsg::Pick(Some((3, Kind::Triad)))));
+    assert!(held(&a).is_empty() && a.chords.panel.sound.is_none(), "nor stopped");
     assert_eq!(a.studio.engine.revision, rev, "nothing written");
     assert_eq!(a.studio.engine.undo_history().len(), undo, "no undo step");
     a.chord_preview_stop();

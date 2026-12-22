@@ -17,6 +17,7 @@ pub mod edge_handles;
 pub mod events;
 mod autorepeat;
 mod links;
+pub mod tempo_lock;
 mod stairs;
 mod wrap_draw;
 pub mod bind;
@@ -297,6 +298,8 @@ pub enum Message {
     TempoDone,
     /// Wheel over the tempo: +1 / -1 bpm.
     TempoStep(f64),
+    /// The lock beside the tempo (see `tempo_lock`).
+    TempoLock,
     /// A drag on the tempo: points moved (down positive), and whether finely (shift).
     TempoDrag(f32, bool),
     TempoDragEnd,
@@ -1060,7 +1063,7 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 12] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 13] = [
         hotspots::look_step,
         slides::look_step,
         note_handles::look_step,
@@ -1068,6 +1071,7 @@ fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         block_chords::look_step,
         groups::look_step,
         links::look_step,
+        tempo_lock::look_step,
         bend::look_step,
         todo_pick::look_step,
         inst_switch::look_step,

@@ -16,6 +16,7 @@
 use crate::ui::theme::Typeset as _;
 use crate::app::Message;
 use crate::app::add_hover::AddHoverMsg;
+use crate::app::tempo_lock::Lock;
 use crate::model::grid::Grid;
 use crate::model::scales::NOTE_NAMES;
 use crate::state::Popup;
@@ -53,6 +54,7 @@ pub struct Toolbar<'a> {
     /// The key panel is open (the key and the scale both open and close it).
     pub key_open: bool,
     pub tempo_text: &'a str,
+    pub tempo_lock: Lock,
     pub grid: Grid,
     /// The grid menu's number field.
     pub grid_text: &'a str,
@@ -260,8 +262,8 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
     let cap = |c: &str| if f.captions { text_w(c, CH_CAP) + 6.0 } else { 0.0 };
     let key = 16.0 + text_w(key, CH_MD) + cap("key") + CARET_W;
     let mode = 16.0 + text_w(mode, CH_MODE).min(f.mode_w) + CARET_W;
-    let tempo = TEMPO_W + 6.0 + if f.captions { text_w("bpm", CH_CAP) } else { STEP_W };
-    let grid = 16.0 + text_w(grid, CH_MD) + cap("grid") + CARET_W;
+    let tempo = TEMPO_W + 6.0 + if f.captions { text_w("bpm", CH_CAP) } else { STEP_W } + lock_w(f);
+    let grid = 16.0 + text_w(grid, CH_MD) + cap("grid") + if grid_caret(f) { CARET_W } else { 0.0 };
     let snap = if f.snap { SNAP_D + item } else { 0.0 };
     let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", CH_CAP) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
     // The corner: light/dark, fullscreen (where it fits), settings.
@@ -580,8 +582,9 @@ impl<'a> Toolbar<'a> {
         let tempo = mouse_area(tempo_drag)
             .on_scroll(|d| Message::TempoStep(if scroll_y(d) > 0.0 { 1.0 } else { -1.0 }))
             .interaction(mouse::Interaction::ResizingVertically);
+        let tempo = row![tempo, container(tempo_lock(self.tempo_lock)).width(lock_w(f)).align_x(Alignment::End)].align_y(Alignment::Center);
         let grid = anchored(
-            menu::trigger(cap("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid)),
+            menu::trigger_with(cap("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid), grid_caret(f)),
             self.open(Popup::Grid).then(|| menu::grid_menu(self.grid, self.grid_text, Message::SetGrid)),
             Align::End,
             Message::Dismiss,
@@ -654,6 +657,40 @@ fn tempo_steps<'a>(caption_shown: bool) -> Element<'a, Message> {
     iced::widget::column![step(Icon::ChevronUp, 1.0, TEMPO_UP_ID), mid, step(Icon::ChevronDown, -1.0, TEMPO_DOWN_ID)]
         .align_x(Alignment::Center)
         .into()
+}
+
+/// The tempo's lock (see `app::tempo_lock`), and its id (what the tests press).
+const LOCK_W: f32 = 17.0;
+const LOCK_GAP: f32 = 2.0;
+const LOCK_TIGHT: f32 = 11.0;
+pub const TEMPO_LOCK_ID: &str = "toolbar.tempo-lock";
+
+/// The room the lock takes: in narrow windows no more than its glyph, so that nothing else has
+/// to give way for it at the least width.
+fn lock_w(f: &Fit) -> f32 {
+    if f.shuffle_slider { LOCK_GAP + LOCK_W } else { LOCK_TIGHT }
+}
+
+/// Whether the grid shows its caret: not where even the snap toggle has given way (the tempo's
+/// lock has its room then).
+fn grid_caret(f: &Fit) -> bool {
+    f.snap || f.shuffle_slider
+}
+
+fn tempo_lock<'a>(lock: Lock) -> Element<'a, Message> {
+    let (which, ink) = match lock {
+        Lock::Off => (Icon::LockOpen, theme::text_faint()),
+        Lock::On => (Icon::Lock, theme::text()),
+        Lock::Away(_) => (Icon::LockOpen, theme::accent()),
+    };
+    let b = button(container(crate::ui::icons::icon_thin(which, 12.0, ink)).center(Length::Fill))
+        .width(Length::Fill)
+        .height(24)
+        .padding(0)
+        .style(theme::icon_button(false))
+        .on_press(Message::TempoLock);
+    let tip = container(text(lock.tip()).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+    container(iced::widget::tooltip(b, tip, iced::widget::tooltip::Position::Bottom).gap(4)).max_width(LOCK_W).id(TEMPO_LOCK_ID).into()
 }
 
 fn scroll_y(d: mouse::ScrollDelta) -> f32 {

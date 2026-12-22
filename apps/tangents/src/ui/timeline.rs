@@ -176,8 +176,22 @@ pub fn head_marker(f: &mut Frame, x: f32, y: f32) {
 
 /// A note lit as it is heard (`level` 1 at its onset, fading to 0; see `model::playing`): a soft
 /// halo in its colour around it, its body brighter, a light edge. Drawn over the note, in an
-/// uncached layer. The same on the drum grid, the canvas and the piano roll.
+/// uncached layer. The same on the drum grid and the piano roll.
 pub fn lit_note(f: &mut Frame, r: Rectangle, radius: f32, color: Color, level: f32) {
+    if level <= 0.0 {
+        return;
+    }
+    lit_pill(f, r, radius, color, level);
+    let edge = Path::rounded_rectangle(
+        Point::new(r.x + 0.5, r.y + 0.5),
+        Size::new((r.width - 1.0).max(0.0), (r.height - 1.0).max(0.0)),
+        (radius.min(r.height / 2.0).min(r.width / 2.0) - 0.5).max(0.0).into(),
+    );
+    f.stroke(&edge, iced::widget::canvas::Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), 0.55 * level.min(1.0))));
+}
+
+/// [`lit_note`] without its edge (the canvas' notes have no outlines).
+pub fn lit_pill(f: &mut Frame, r: Rectangle, radius: f32, color: Color, level: f32) {
     if level <= 0.0 {
         return;
     }
@@ -187,12 +201,6 @@ pub fn lit_note(f: &mut Frame, r: Rectangle, radius: f32, color: Color, level: f
         rounded(f, halo, radius + grow, theme::fade(color, a * l));
     }
     rounded(f, r, radius, theme::fade(theme::flash(color, 0.35), 0.85 * l));
-    let edge = Path::rounded_rectangle(
-        Point::new(r.x + 0.5, r.y + 0.5),
-        Size::new((r.width - 1.0).max(0.0), (r.height - 1.0).max(0.0)),
-        (radius.min(r.height / 2.0).min(r.width / 2.0) - 0.5).max(0.0).into(),
-    );
-    f.stroke(&edge, iced::widget::canvas::Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), 0.55 * l)));
 }
 
 /// The gutter's hairline edge (the gutter itself is the background).

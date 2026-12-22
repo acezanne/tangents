@@ -160,12 +160,19 @@ pub fn grid_menu<'a>(current: Grid, typed: &str, pick: impl Fn(Grid) -> Message)
 
 /// A quiet trigger: optional caption, then the value; `open` while its popover is.
 pub fn trigger<'a>(cap: Option<&'a str>, value: String, open: bool, on: Message) -> Element<'a, Message> {
+    trigger_with(cap, value, open, on, true)
+}
+
+/// [`trigger`] with its caret or (where there is no room for it) without.
+pub fn trigger_with<'a>(cap: Option<&'a str>, value: String, open: bool, on: Message, caret: bool) -> Element<'a, Message> {
     let mut r = row![].spacing(6).align_y(Alignment::Center);
     if let Some(c) = cap {
         r = r.push(caption(c));
     }
     r = r.push(text(value).type_size(theme::TEXT_MD).font(theme::light()).wrapping(text::Wrapping::None));
-    r = r.push(crate::ui::controls::caret(open));
+    if caret {
+        r = r.push(crate::ui::controls::caret(open));
+    }
     button(r).padding(Padding::from([6, 8])).height(30).style(theme::trigger(open)).on_press(on).into()
 }
 

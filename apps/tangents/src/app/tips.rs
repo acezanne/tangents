@@ -811,7 +811,9 @@ mod tests {
                 // then hidden) is clear of the canvas.
                 if room >= crate::state::PANEL_ROOM {
                     let (ox, _) = a.canvas_origin();
-                    let line = ox + crate::model::viewport::GUTTER - crate::app::tool_row::LINE_IN;
+                    let line = a.panel_line();
+                    let over = a.panel_stand() == crate::app::tool_row::Stand::Over;
+                    assert!(over || line <= ox - 8.0, "{what}, {bars} bars: clear of the margin where there is room");
                     assert!((ox + spots[0].x + PW - line).abs() < 0.5, "{what}, {bars} bars: the panel to {}, the line {line}", ox + spots[0].x + PW);
                     assert!(ox + spots[0].x >= -0.5, "{what}, {bars} bars: the panel from {}", ox + spots[0].x);
                     let strip = a.submenu_at().0 + theme::RAIL_W;

@@ -236,6 +236,7 @@ impl Tangents {
             mode,
             key_open: self.view.key_panel,
             tempo_text: &self.tempo_text,
+            tempo_lock: self.tempo_lock(),
             grid: self.view.grid,
             grid_text: &self.view.grid_text,
             snap: self.view.snap,
@@ -413,7 +414,7 @@ impl Tangents {
     /// margin, so their chevrons start on the canvas' left border (and on a moment after a
     /// press begun then: see [`Self::INDENT_HOLD`]); else none.
     pub(super) fn header_indent(&self) -> f32 {
-        if (self.shape_panel_shown() && self.hist.rewind.is_none()) || self.indent_holding() { GUTTER - theme::HEADER_PAD_X - theme::CHEVRON_PAD_X } else { 0.0 }
+        if self.panel_over_margin() || self.indent_holding() { GUTTER - theme::HEADER_PAD_X - theme::CHEVRON_PAD_X } else { 0.0 }
     }
 
     fn scrollbar(&self) -> Element<'_, Message> {

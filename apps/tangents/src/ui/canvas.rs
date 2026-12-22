@@ -1295,7 +1295,7 @@ impl Canvas<'_> {
                     continue;
                 }
                 let c = if self.by_note { crate::ui::note_colour::of(i32::from(n.pitch)) } else { self.color(n.inst) };
-                timeline::lit_note(f, r, r.height / 2.0, c, n.level);
+                timeline::lit_pill(f, r, r.height / 2.0, c, n.level);
             }
         });
     }
