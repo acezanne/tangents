@@ -466,7 +466,7 @@ fn the_dark_cells_take_none_of_the_bright_ones_options() {
         dim_by: 1.0,
         global_dim: 1.0,
         font: 2.0,
-        ink_fixed: true,
+        ink_mode: InkMode::Fixed,
         ink: "#00ff00".into(),
         root_weight: Some(NameWeight::Bold),
         name_weight: Some(NameWeight::Light),
@@ -489,7 +489,7 @@ fn the_dark_cells_take_none_of_the_bright_ones_options() {
     // Nor can they be moved while the cells are dark; the columns' order can.
     let mut a = open();
     send(&mut a, SuperMsg::Knob(Knob::Font, 2.0));
-    send(&mut a, SuperMsg::InkFixed(true));
+    send(&mut a, SuperMsg::InkMode(InkMode::Fixed));
     assert_eq!(a.super_ui.look, SheetLook::default());
     send(&mut a, SuperMsg::Chromatic(true));
     assert!(a.super_ui.look.chromatic);
@@ -553,18 +553,19 @@ fn the_display_options_survive_closing_and_a_restart() {
     send(&mut a, SuperMsg::Bright);
     send(&mut a, SuperMsg::Chromatic(true));
     send(&mut a, SuperMsg::Absolute(true));
-    for (k, v) in Knob::ALL.into_iter().zip([0.8, 0.6, 1.4, 0.9, 0.3]) {
+    for (k, v) in Knob::ALL.into_iter().zip([0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45]) {
         send(&mut a, SuperMsg::Knob(k, v));
     }
     send(&mut a, SuperMsg::KnobDone);
     send(&mut a, SuperMsg::Weight(false, Some(NameWeight::Bold)));
     send(&mut a, SuperMsg::Weight(true, Some(NameWeight::Light)));
-    send(&mut a, SuperMsg::InkFixed(true));
+    send(&mut a, SuperMsg::MidiIn);
+    send(&mut a, SuperMsg::InkMode(InkMode::Fixed));
     send(&mut a, SuperMsg::Ink(PickerInput::Field(0.5, 0.7)));
     send(&mut a, SuperMsg::Ink(PickerInput::Release));
     let want = a.super_ui.look.clone();
-    assert!(want.panel && want.tab && want.chromatic && want.absolute && (want.root_weight, want.name_weight) == (Some(NameWeight::Bold), Some(NameWeight::Light)) && want.ink_fixed && want.ink != "#ffffff");
-    assert_eq!(Knob::ALL.map(|k| want.get(k)), [0.8, 0.6, 1.4, 0.9, 0.3]);
+    assert!(want.midi_in && want.panel && want.tab && want.chromatic && want.absolute && (want.root_weight, want.name_weight) == (Some(NameWeight::Bold), Some(NameWeight::Light)) && want.ink_mode == InkMode::Fixed && want.ink != "#ffffff");
+    assert_eq!(Knob::ALL.map(|k| want.get(k)), [0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45]);
     let id = a.super_window().unwrap();
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
     assert_eq!(a.super_ui.look, want, "closed: kept");
@@ -734,4 +735,58 @@ fn a_full_played_row_scrolls_and_a_new_chord_brings_the_newest_back() {
     let c = cell(&l.app, 0, "13").chord;
     click_on(&mut l.app, From::Cell(c));
     assert_eq!(back(&l), 0);
+}
+
+#[test]
+fn midi_in_reads_the_notes_held_and_not_what_the_sheet_plays() {
+    let mut a = open();
+    a.audition.stand_in_devices(&["keys"]);
+    let port = a.audition.feed().ports().assign("keys");
+    a.audition.held().hear(port, &[0x90, 64, 90]);
+    assert!(a.midi_held().is_empty(), "off: nothing");
+    send(&mut a, SuperMsg::MidiIn);
+    assert_eq!(a.midi_held(), [64]);
+    // The computer keyboard's and the clicked keys', on the instrument's channel.
+    let channel = a.studio.audition_channel(a.preview_track().unwrap());
+    a.audition.key_down(channel, 67, 90);
+    assert_eq!(a.midi_held(), [64, 67]);
+    a.audition.key_up(channel, 67);
+    // A chord played from the sheet is not held; what a device holds under it is.
+    let c = cell(&a, 0, "major").chord;
+    click(&mut a, From::Cell(c));
+    assert!(a.chords.panel.sound.is_some());
+    assert_eq!(a.midi_held(), [64]);
+    a.chord_preview_stop();
+    a.audition.held().hear(port, &[0x80, 64, 0]);
+    assert!(a.midi_held().is_empty());
+}
+
+#[test]
+fn midi_in_follows_the_piano_rooms_keys_there() {
+    let mut a = open_in_room(None);
+    send(&mut a, SuperMsg::MidiIn);
+    let Some(s) = a.room.sound.as_mut() else { return };
+    s.down(60, 90);
+    assert_eq!(a.midi_held(), [60]);
+    if let Some(s) = a.room.sound.as_mut() {
+        s.up(60);
+    }
+    assert!(a.midi_held().is_empty());
+}
+
+#[test]
+fn midi_in_changes_the_picture_only_while_on_and_notes_are_held() {
+    let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
+    for bright in [false, true] {
+        l.app.super_ui.bright = bright;
+        l.app.super_ui.look.midi_in = false;
+        let plain = l.pixels();
+        l.app.audition.held().hear(200, &[0x90, 60, 90]);
+        assert!(l.pixels() == plain, "off: as it was");
+        l.app.super_ui.look.midi_in = true;
+        assert!(l.pixels() != plain);
+        l.app.audition.held().hear(200, &[0x80, 60, 0]);
+        l.app.super_ui.look.midi_in = false;
+        assert!(l.pixels() == plain);
+    }
 }

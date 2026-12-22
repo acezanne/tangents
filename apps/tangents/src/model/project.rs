@@ -151,7 +151,7 @@ pub struct Prefs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspector: Option<InspectorPrefs>,
     /// The look: light or dark, the backdrop, each mode's colours (see `model::theme`).
-    #[serde(default, skip_serializing_if = "crate::model::theme::ThemePrefs::is_default")]
+    #[serde(default = "crate::model::theme::ThemePrefs::unsaved")]
     pub theme: crate::model::theme::ThemePrefs,
     /// Autorepeat in the piano roll (its toggle; off by default, see `app::autorepeat`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

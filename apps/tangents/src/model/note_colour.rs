@@ -17,8 +17,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum System {
-    /// The circle of fifths as a hue wheel: C at red, then G, D, A, E, B, F#, C#, G#, D#, A#, F.
+    /// The colours of [`System::Fifths`] in their order, a semitone a step: C at red, then C#, D, …
     #[default]
+    Chromatic,
+    /// The circle of fifths as a hue wheel: C at red, then G, D, A, E, B, F#, C#, G#, D#, A#, F.
     Fifths,
     Scriabin,
     Newton,
@@ -51,10 +53,11 @@ pub const CASTEL: [u32; 12] =
     [0x0047ab, 0xace1af, 0x00a050, 0x808000, 0xffe000, 0xfbbf8f, 0xff8000, 0xff0000, 0xb0102c, 0x8f00ff, 0x7a6fc0, 0x3a2fd0];
 
 impl System {
-    pub const ALL: [System; 5] = [System::Fifths, System::Scriabin, System::Newton, System::Rimsky, System::Castel];
+    pub const ALL: [System; 6] = [System::Chromatic, System::Fifths, System::Scriabin, System::Newton, System::Rimsky, System::Castel];
 
     pub fn label(self) -> &'static str {
         match self {
+            System::Chromatic => "chromatic",
             System::Fifths => "fifths",
             System::Scriabin => "scriabin",
             System::Newton => "newton",
@@ -72,6 +75,8 @@ impl System {
         let pc = pc % 12;
         let table = |t: &[u32; 12]| bytes(t[usize::from(pc)]);
         match self {
+            // (The note as many fifths up as this one is semitones.)
+            System::Chromatic => fifths(fifths_index(pc)),
             System::Fifths => fifths(pc),
             System::Scriabin => table(&SCRIABIN),
             System::Newton => newton(pc),
@@ -148,13 +153,15 @@ pub struct NoteLook {
 
 impl Default for NoteLook {
     fn default() -> Self {
-        NoteLook { system: System::Fifths, depth: 100, by: ColourBy::Note }
+        NoteLook { system: System::Chromatic, depth: 100, by: ColourBy::Note }
     }
 }
 
 impl NoteLook {
-    pub fn is_default(&self) -> bool {
-        *self == NoteLook::default()
+    /// What prefs without an entry were kept with: it was left out while it was the default, by
+    /// fifths then. (It is always written now.)
+    pub fn unsaved() -> NoteLook {
+        NoteLook { system: System::Fifths, ..NoteLook::default() }
     }
 
     /// The depth as a fraction (0..1).
@@ -221,6 +228,14 @@ mod tests {
         // Neighbours on the wheel are close, the tritone far.
         let d = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).sum::<f32>();
         assert!(d(System::Fifths.rgb(0), System::Fifths.rgb(7)) < d(System::Fifths.rgb(0), System::Fifths.rgb(6)));
+    }
+
+    #[test]
+    fn chromatic_is_fifths_a_semitone_a_step() {
+        for (pc, by_fifths) in [0u8, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5].into_iter().enumerate() {
+            assert_eq!(System::Chromatic.rgb(pc as u8), System::Fifths.rgb(by_fifths), "{pc}");
+        }
+        assert_eq!(NoteLook::default().system, System::Chromatic);
     }
 
     #[test]

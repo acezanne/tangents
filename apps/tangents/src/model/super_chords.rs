@@ -48,6 +48,28 @@ pub const QUALITIES: [Quality; 23] = [
     q("cluster", Kind::Cluster, &[0, 2, 4], "mixolydian"),
 ];
 
+/// "Midi in": how strongly a chord shows while notes are held (see [`midi_strength`]). One that
+/// has them all and one note more, each further note more, at the least.
+const MORE_NOTES: [f32; 3] = [0.8, 0.1, 0.5];
+/// One that lacks one of them, each further one it lacks, at the least.
+const LACKS_NOTES: [f32; 3] = [0.3, 0.1, 0.12];
+
+/// How strongly (0 … 1) a chord on `root` of the notes `chord` shows while `held` are held, all
+/// pitch classes: fully if they are the same ones or none is held; a little less for each note it
+/// has over them; hardly where it lacks some. One note alone: every chord on it shows fully.
+pub fn midi_strength(held: &[u8], chord: &[u8], root: u8) -> f32 {
+    let set = |notes: &[u8]| notes.iter().fold(0u16, |s, n| s | 1 << (n % 12));
+    let (h, c) = (set(held), set(chord));
+    if h == 0 || h == c || h == set(&[root]) {
+        return 1.0;
+    }
+    let less = |[first, each, least]: [f32; 3], n: u32| (first - each * (n - 1) as f32).max(least);
+    match (h & !c).count_ones() {
+        0 => less(MORE_NOTES, (c & !h).count_ones()),
+        lacks => less(LACKS_NOTES, lacks),
+    }
+}
+
 /// The twelve roots from `tonic`, or from c (`absolute`): by fifths, or up by semitones
 /// (`chromatic`).
 pub fn columns(tonic: u8, chromatic: bool, absolute: bool) -> [u8; 12] {
@@ -109,6 +131,19 @@ impl NameWeight {
     }
 }
 
+/// The colour of a bright cell's names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InkMode {
+    /// White, or a dark tone of the chord's root's colour where the ground is bright.
+    #[default]
+    Auto,
+    /// White or near black, whichever reads better.
+    HighContrast,
+    /// One colour everywhere.
+    Fixed,
+}
+
 /// The chord sheet's display options (kept in the prefs): its side panel, its columns' order,
 /// and what only its bright cells take (see `app::bright_block`). The shares are 0 … 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,12 +166,22 @@ pub struct SheetLook {
     pub root_weight: Option<NameWeight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_weight: Option<NameWeight>,
-    /// The names in `ink` ("#rrggbb"), not in black or white by their ground.
+    /// The names' colour; `ink` ("#rrggbb"): the fixed one.
+    pub ink_mode: InkMode,
+    /// Read only: as it was kept before there were three ([`SheetLook::checked`] makes it
+    /// [`InkMode::Fixed`]; the "auto" of then, false, is the present one).
+    #[serde(skip_serializing)]
     pub ink_fixed: bool,
     pub ink: String,
     /// How much a chord's complexity darkens its root's block, and its mixed colour.
     pub root_shade: f32,
     pub mix_shade: f32,
+    /// The notes held light the grid (see [`midi_strength`]); both looks'.
+    pub midi_in: bool,
+    /// Of [`InkMode::Auto`]: how much of the root's colour the dark names have (0: near black),
+    /// and how bright a ground takes them (its lightness).
+    pub dark_tint: f32,
+    pub flip: f32,
 }
 
 impl Default for SheetLook {
@@ -151,10 +196,14 @@ impl Default for SheetLook {
             font: 1.0,
             root_weight: None,
             name_weight: None,
+            ink_mode: InkMode::Auto,
             ink_fixed: false,
             ink: "#ffffff".into(),
             root_shade: 0.2,
             mix_shade: 0.0,
+            midi_in: false,
+            dark_tint: 0.4,
+            flip: 0.62,
         }
     }
 }
@@ -167,10 +216,12 @@ pub enum Knob {
     Font,
     RootShade,
     MixShade,
+    DarkTint,
+    Flip,
 }
 
 impl Knob {
-    pub const ALL: [Knob; 5] = [Knob::DimBy, Knob::GlobalDim, Knob::Font, Knob::RootShade, Knob::MixShade];
+    pub const ALL: [Knob; 7] = [Knob::DimBy, Knob::GlobalDim, Knob::Font, Knob::RootShade, Knob::MixShade, Knob::DarkTint, Knob::Flip];
 
     pub fn range(self) -> (f32, f32) {
         if self == Knob::Font { (0.7, 2.0) } else { (0.0, 1.0) }
@@ -189,6 +240,8 @@ impl SheetLook {
             Knob::Font => self.font,
             Knob::RootShade => self.root_shade,
             Knob::MixShade => self.mix_shade,
+            Knob::DarkTint => self.dark_tint,
+            Knob::Flip => self.flip,
         }
     }
 
@@ -202,11 +255,16 @@ impl SheetLook {
             Knob::Font => &mut self.font,
             Knob::RootShade => &mut self.root_shade,
             Knob::MixShade => &mut self.mix_shade,
+            Knob::DarkTint => &mut self.dark_tint,
+            Knob::Flip => &mut self.flip,
         } = v;
     }
 
-    /// As read from the prefs: every slider in its range.
+    /// As read from the prefs: every slider in its range, an older one's fixed ink as now.
     pub fn checked(mut self) -> SheetLook {
+        if std::mem::take(&mut self.ink_fixed) {
+            self.ink_mode = InkMode::Fixed;
+        }
         for k in Knob::ALL {
             self.set(k, self.get(k));
         }
@@ -243,6 +301,40 @@ mod tests {
             c.sort_unstable();
             assert_eq!(c, std::array::from_fn(|i| i as u8));
         }
+    }
+
+    #[test]
+    fn the_notes_held_light_their_chords() {
+        let on = |held: &[u8], root: u8, label: &str| {
+            let stack = QUALITIES.iter().find(|q| q.label == label).unwrap().stack;
+            midi_strength(held, &stack.iter().map(|s| (root + s) % 12).collect::<Vec<_>>(), root)
+        };
+        assert!(QUALITIES.iter().all(|q| on(&[], 3, q.label) == 1.0), "nothing held");
+        // The same notes, whatever the octave and order; an inversion's namesake too.
+        assert_eq!((on(&[4, 0, 7], 0, "major"), on(&[67, 60, 52, 72], 0, "major")), (1.0, 1.0));
+        assert_eq!((on(&[0, 4, 7, 9], 0, "6"), on(&[0, 4, 7, 9], 9, "m7")), (1.0, 1.0));
+        // All of them and more: a little less a note.
+        let more = ["major", "7", "9", "11", "13"].map(|q| on(&[0, 4, 7], 0, q));
+        assert!(more.windows(2).all(|w| w[1] < w[0] || w[1] == MORE_NOTES[2]) && more[1] == MORE_NOTES[0] && more[4] == MORE_NOTES[2], "{more:?}");
+        // One note: its whole column; elsewhere by the other notes.
+        assert!(QUALITIES.iter().all(|q| on(&[7], 7, q.label) == 1.0));
+        let one = [on(&[7], 0, "5"), on(&[7], 0, "major"), on(&[7], 0, "7")];
+        assert!(one[0] < 1.0 && one[0] > one[1] && one[1] > one[2], "{one:?}");
+        // Lacking some: far less, less still for each, never gone; under all that have them.
+        let lacks = [on(&[0, 4, 7], 0, "minor"), on(&[0, 4, 7], 5, "major"), on(&[0, 1, 2, 3], 6, "major")];
+        assert!(lacks[0] > lacks[1] && lacks[1] > lacks[2] && lacks[2] >= LACKS_NOTES[2] && lacks[0] < MORE_NOTES[2], "{lacks:?}");
+    }
+
+    #[test]
+    fn an_older_versions_ink_is_read() {
+        let read = |s: &str| serde_json::from_str::<SheetLook>(s).unwrap().checked();
+        assert_eq!(read(r#"{"ink_fixed":false,"font":1.2}"#).ink_mode, InkMode::Auto);
+        let fixed = read(r##"{"ink_fixed":true,"ink":"#ff0000"}"##);
+        assert_eq!((fixed.ink_mode, fixed.ink.as_str(), fixed.ink_fixed), (InkMode::Fixed, "#ff0000", false));
+        let high = SheetLook { ink_mode: InkMode::HighContrast, ..SheetLook::default() };
+        let kept = serde_json::to_string(&high).unwrap();
+        assert!(!kept.contains("ink_fixed"));
+        assert_eq!(read(&kept), high);
     }
 
     #[test]

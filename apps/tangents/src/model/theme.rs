@@ -90,7 +90,7 @@ pub struct ThemePrefs {
     #[serde(default, skip_serializing_if = "ModeColors::is_default")]
     pub light: ModeColors,
     /// The note colours: the system, its depth, what the canvas and the arrangement colour by.
-    #[serde(default, skip_serializing_if = "NoteLook::is_default")]
+    #[serde(default = "NoteLook::unsaved")]
     pub note_colours: NoteLook,
     /// Micro-timing: which timing marks show, and which way alt + scroll nudges.
     #[serde(default, skip_serializing_if = "crate::model::timing::TimingLook::is_default")]
@@ -272,8 +272,9 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl ThemePrefs {
-    pub fn is_default(&self) -> bool {
-        *self == ThemePrefs::default()
+    /// What prefs without a theme were kept with (see [`NoteLook::unsaved`]).
+    pub fn unsaved() -> ThemePrefs {
+        ThemePrefs { note_colours: NoteLook::unsaved(), ..ThemePrefs::default() }
     }
 
     /// The colours kept for `mode`.
@@ -299,12 +300,13 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::note_colour::System;
 
     #[test]
-    fn the_theme_round_trips_through_the_prefs_and_stays_out_of_them_by_default() {
+    fn the_theme_round_trips_through_the_prefs_with_only_the_note_colours_by_default() {
         let p = crate::model::project::Prefs::default();
         let text = serde_json::to_string(&p).unwrap();
-        assert!(!text.contains("theme"), "{text}");
+        assert!(text.contains(r#""theme":{"mode":"dark""#) && text.contains(r#""note_colours":{"system":"chromatic""#) && !text.contains("glow"), "{text}");
         let t = ThemePrefs {
             mode: Mode::Light,
             backdrop: Backdrop::Plain,
@@ -337,9 +339,14 @@ mod tests {
         assert_eq!(back.theme, t);
         // An older file, with no theme: the defaults.
         let old: crate::model::project::Prefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.theme, ThemePrefs::default());
+        assert_eq!(old.theme, ThemePrefs::unsaved());
         assert_eq!(old.theme.mode, Mode::Dark);
-        assert_eq!(old.theme.note_colours, NoteLook::default());
+        // The note colours as they were then, by fifths, whatever is the default now; that is kept.
+        assert_eq!(old.theme.note_colours.system, System::Fifths);
+        let bare: ThemePrefs = serde_json::from_str(r#"{"mode":"light"}"#).unwrap();
+        assert_eq!(bare.note_colours.system, System::Fifths);
+        let new: crate::model::project::Prefs = serde_json::from_str(&serde_json::to_string(&crate::model::project::Prefs::default()).unwrap()).unwrap();
+        assert_eq!(new.theme.note_colours.system, System::Chromatic);
         assert_eq!(old.theme.curve_colour, CurveColour::White, "curves white unless set");
         assert_eq!(old.theme.selection_colour, CurveColour::White, "the selection in the ink unless set");
         // A theme kept before the selection's colour was a setting: the default.

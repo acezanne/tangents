@@ -742,11 +742,12 @@ pub fn body() -> Font {
 
 /// Labels' font in the weights of `ui::fonts::WANTED` its typeface really has.
 pub fn weights() -> Vec<Font> {
+    use super::fonts::{Family, Role, WANTED, family_of, system_fonts};
     let f = body();
-    match f.family {
-        iced::font::Family::Name(_) => super::fonts::WANTED.map(|weight| Font { weight, ..f }).to_vec(),
-        _ => super::fonts::system_weights().to_vec(),
+    if family_of(typography().face, Role::Label) == Family::System {
+        return system_fonts().iter().filter(|f| WANTED.contains(&f.weight)).copied().collect();
     }
+    WANTED.map(|weight| Font { weight, ..f }).to_vec()
 }
 
 /// Labels' font in `weight` (none, or one it does not have: their own).

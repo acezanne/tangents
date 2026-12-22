@@ -519,3 +519,18 @@ fn an_off_scale_cell_chooses_drags_and_draws_like_any_other() {
     let _ = a.update(Message::SetMode("whole tone".into()));
     assert_eq!(a.off_rows().iter().map(|r| r.0).collect::<Vec<_>>(), [Off::Leading, Off::Opposite]);
 }
+
+#[test]
+fn a_bright_cells_words_end_before_its_notes() {
+    use crate::model::super_chords::QUALITIES;
+    for q in QUALITIES {
+        let name = q.label;
+        for (w, size) in [(80.0, 1.0), (40.0, 1.0), (24.0, 1.0), (12.0, 1.0), (40.0, 1.6), (4.0, 1.6)] {
+            let (s, px) = bright_fit(Some(name), &[4, 7, 11], w, size);
+            assert!(s.is_empty() || est_em(&s) * px <= w + 0.01, "{name} in {w}: {s} at {px}");
+        }
+    }
+    assert_eq!(bright_fit(Some("maj13"), &[], 80.0, 1.0).0, "maj13");
+    assert_eq!(bright_fit(Some("maj13"), &[], 26.0, 1.0).0, "M13");
+    assert!(bright_fit(Some("maj13"), &[], 16.0, 1.0).0.ends_with('…'));
+}

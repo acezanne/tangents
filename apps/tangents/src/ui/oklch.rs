@@ -60,6 +60,22 @@ impl Oklch {
         Some(Color::from_rgb(r, g, b))
     }
 
+    /// As [`Oklch::clamped`] with no channel cut off at all: near black the little that one
+    /// allows would turn the hue.
+    pub fn fitted(self) -> Color {
+        let fits = |c: f32| Oklch { c, ..self }.linear().iter().all(|v| (-1e-6..=1.000_001).contains(v));
+        let (mut lo, mut hi) = (0.0f32, self.c);
+        if fits(hi) {
+            lo = hi;
+        }
+        for _ in 0..20 {
+            let m = (lo + hi) / 2.0;
+            if fits(m) { lo = m } else { hi = m }
+        }
+        let [r, g, b] = Oklch { c: lo, ..self }.linear().map(|v| to_srgb(v.clamp(0.0, 1.0)));
+        Color::from_rgb(r, g, b)
+    }
+
     /// The sRGB colour with its chroma lowered as far as it must be to be one.
     pub fn clamped(self) -> Color {
         if let Some(c) = self.color() {

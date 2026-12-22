@@ -248,7 +248,7 @@ mod tests {
         assert_eq!(crate::ui::palette::hex(of(60)), crate::ui::palette::hex(treated(System::Castel, 1.0, 0)));
         assert_eq!(crate::ui::palette::hex(of(72)), crate::ui::palette::hex(of(48)), "octaves share a colour");
         install(NoteLook::default());
-        assert_eq!(crate::ui::palette::hex(of(60)), crate::ui::palette::hex(treated(System::Fifths, 1.0, 0)));
+        assert_eq!(crate::ui::palette::hex(of(60)), crate::ui::palette::hex(treated(System::Chromatic, 1.0, 0)));
     }
 
     #[test]

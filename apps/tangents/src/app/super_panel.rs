@@ -11,7 +11,7 @@ use super::super_matrix::SuperMsg;
 use super::super_view::{font_weight, here, msg, tip};
 use super::{Message, Tangents};
 use crate::model::note_colour::System;
-use crate::model::super_chords::{Knob, NameWeight};
+use crate::model::super_chords::{InkMode, Knob, NameWeight};
 use crate::ui::chord_sheet;
 use crate::ui::color_picker;
 use crate::ui::controls;
@@ -172,16 +172,23 @@ impl Tangents {
         line(label.into(), controls::group_sm(options, theme::CAPTION))
     }
 
-    /// The names' colour: by their ground, or a free one.
+    /// The names' colour: by their ground (and how, see `InkMode`), or a free one.
     fn side_ink(&self, live: bool) -> Element<'_, Message> {
         let u = &self.super_ui;
-        let fixed = u.look.ink_fixed;
-        let option = |on: bool, words: &str| (words.to_string(), fixed == on, live.then(|| msg(SuperMsg::InkFixed(on))));
-        let group = controls::group(vec![option(false, "auto"), option(true, "fixed")]);
-        let mut col = column![line(label("font colour", live), group)].spacing(4);
-        if live && fixed {
+        let mode = u.look.ink_mode;
+        let option = |m: InkMode, words: &str| (words.to_string(), mode == m, live.then(|| msg(SuperMsg::InkMode(m))));
+        let group = controls::group(vec![option(InkMode::Auto, "auto"), option(InkMode::HighContrast, "high contrast"), option(InkMode::Fixed, "fixed")]);
+        let group = tip(group, "auto: white, on bright colours a dark tone of the root's; high contrast: white or near black", Position::Top);
+        let auto = live && mode == InkMode::Auto;
+        let mut col = column![
+            line(label("font colour", live), group),
+            self.side_slider(Knob::DarkTint, "dark tint", auto),
+            self.side_slider(Knob::Flip, "flip threshold", auto),
+        ]
+        .spacing(4);
+        if live && mode == InkMode::Fixed {
             let c = self.super_ink();
-            let msgs = (msg(SuperMsg::InkOpen), msg(SuperMsg::InkFixed(false)));
+            let msgs = (msg(SuperMsg::InkOpen), msg(SuperMsg::InkMode(InkMode::Auto)));
             col = col.push(swatch_row(c, "the names in", false, u.ink_open, msgs, Some(theme::TEXT_SM)));
             if u.ink_open {
                 let picker = color_picker::view_free(self.palette, c, u.ink_hue, |i| msg(SuperMsg::Ink(i)));

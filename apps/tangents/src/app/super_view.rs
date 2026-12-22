@@ -10,7 +10,7 @@
 //! are in it (unless switched off). The scratchpad and the rows are on the secondary ground, as
 //! the panel's right side is. A chord sounding is lit wherever it is.
 
-use super::bright_block::BrightLook;
+use super::bright_block::{BrightLook, Ink};
 use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, PAD_W, PanelMsg, ROW_GAP, abs_label, abs_least, insertion, pad_rows};
 use super::chords::{BLOCK_FOOT, ChordMsg, plain_block, root_ink};
 use super::key_panel::KeyMsg;
@@ -20,7 +20,7 @@ use super::{Message, Tangents};
 use crate::model::chords::{Abs, Scale};
 use crate::model::progressions::Progression;
 use crate::model::scales::NOTE_NAMES;
-use crate::model::super_chords::{self, NameWeight, QUALITIES, SheetLook};
+use crate::model::super_chords::{self, InkMode, NameWeight, QUALITIES, SheetLook};
 use crate::ui::backdrop::Backdrop;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
@@ -174,6 +174,7 @@ impl Tangents {
             text(what).type_size(theme::CAPTION).color(theme::text_faint()),
             space().width(OPTION_GAP),
             self.super_options(),
+            tip(controls::toggle("midi in", self.super_ui.look.midi_in, Some(msg(SuperMsg::MidiIn))), "midi in: the notes you hold light the chords that have them", Position::Bottom),
             space().width(Length::Fill),
             key
         ]
@@ -202,6 +203,7 @@ impl Tangents {
         let cw = cell_w(w);
         let (root, mode) = self.super_key();
         let scale = Scale::of(root, &mode);
+        let held = self.midi_held();
         let mut head = Row::new().spacing(GAP).push(space().width(LABEL_W));
         // (The plain major chord's name is its root's, written as the key writes it.)
         for c in self.super_ui.cells.first().into_iter().flatten() {
@@ -211,10 +213,15 @@ impl Tangents {
             let chip = (self.super_ui.look.absolute && c.chord.root == root % 12).then(|| self.chord_tint(root).unwrap_or_else(theme::accent));
             let on = chip.map(theme::ink_on);
             let degree = degree.map(|(s, own)| words(s, on.unwrap_or_else(|| if own { theme::text_dim() } else { theme::text_faint() })));
-            let both = Row::new().spacing(5).push(words(name, on.unwrap_or_else(theme::text_faint))).push(degree);
-            let both = container(both).padding([1.0, if chip.is_some() { 6.0 } else { 0.0 }]).style(move |_| container::Style {
-                background: chip.map(Into::into),
-                border: iced::Border { radius: 4.0.into(), ..iced::Border::default() },
+            // (Its note held: on a faint chip, the key root's outlined.)
+            let down = held.iter().any(|p| p % 12 == c.chord.root);
+            let ink = on.unwrap_or_else(|| if down { theme::text() } else { theme::text_faint() });
+            let both = Row::new().spacing(5).push(words(name, ink)).push(degree);
+            let ground = chip.or_else(|| down.then(theme::surface_3));
+            let outline = if down && chip.is_some() { 1.0 } else { 0.0 };
+            let both = container(both).padding([1.0, if ground.is_some() { 6.0 } else { 0.0 }]).style(move |_| container::Style {
+                background: ground.map(Into::into),
+                border: iced::Border { radius: 4.0.into(), width: outline, color: theme::text() },
                 ..container::Style::default()
             });
             head = head.push(container(both).center_x(cw));
@@ -225,6 +232,7 @@ impl Tangents {
     /// The grid in a room `w` wide and `h` high: its rows fill it.
     fn super_cells(&self, w: f32, h: f32) -> Element<'_, Message> {
         let lit = self.super_lit();
+        let held = self.midi_held();
         let cw = cell_w(w);
         let look = self.super_ui.bright.then(|| bright_look(&self.super_ui.look, self.super_ink()));
         let mut grid = Column::new().spacing(GAP);
@@ -236,7 +244,7 @@ impl Tangents {
             let label = container(label).center_x(LABEL_W).center_y(ch).padding(Padding { bottom: foot, ..Padding::ZERO });
             let mut line = Row::new().spacing(GAP).push(label);
             for c in cells {
-                line = line.push(self.super_cell(c, look, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
+                line = line.push(self.super_cell(c, look, &held, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
             }
             grid = grid.push(line);
         }
@@ -244,8 +252,8 @@ impl Tangents {
     }
 
     /// A cell; `look`: bright, and how (none: the panel's dark one, which no display option but
-    /// the dimming's switch touches).
-    fn super_cell(&self, c: &Cell, look: Option<BrightLook>, (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
+    /// the dimming's switch touches); `held`: the notes that light it (see `midi_strength`).
+    fn super_cell(&self, c: &Cell, look: Option<BrightLook>, held: &[u8], (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
         let src = From::Cell(c.chord.clone());
         let hot = self.super_ui.hover.as_ref() == Some(&src);
         let bright = look.is_some();
@@ -254,6 +262,7 @@ impl Tangents {
             Some(_) => nearness_by(c.share, self.super_ui.look.dim_by),
             None => nearness(c.share),
         };
+        let near = if held.is_empty() { near } else { near * super_chords::midi_strength(held, &c.chord.full(), c.chord.root) };
         let tones = c.chord.tones(self.super_meta().chords.voicing);
         // (An off-scale chord's bar shows all its notes, as in the panel; a bright cell too.)
         let inks = if c.share >= 1.0 && !bright { tones } else { c.chord.full() };
@@ -488,7 +497,12 @@ pub fn font_weight(w: NameWeight) -> iced::font::Weight {
 /// slider is the plain bright look's.
 pub fn bright_look(l: &SheetLook, ink: iced::Color) -> BrightLook {
     let weight = |w: Option<NameWeight>| w.map(font_weight);
-    BrightLook { font: l.font, root_weight: weight(l.root_weight), name_weight: weight(l.name_weight), ink: l.ink_fixed.then_some(ink), root_shade: 5.0 * l.root_shade, mix_shade: 5.0 * l.mix_shade, dim: l.global_dim }
+    let ink = match l.ink_mode {
+        InkMode::Auto => Ink::Tinted { tint: l.dark_tint, flip: l.flip },
+        InkMode::HighContrast => Ink::Contrast,
+        InkMode::Fixed => Ink::Fixed(ink),
+    };
+    BrightLook { font: l.font, root_weight: weight(l.root_weight), name_weight: weight(l.name_weight), ink, root_shade: 5.0 * l.root_shade, mix_shade: 5.0 * l.mix_shade, dim: l.global_dim }
 }
 
 /// A chord panel control's message from this window: a right click's move menu opens here.

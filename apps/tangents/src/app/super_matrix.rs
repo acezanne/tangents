@@ -42,7 +42,7 @@ use crate::model::note_colour::System;
 use crate::model::progressions::{self, Progression, Snap};
 use crate::model::project::{ProjectFile, WindowPlace};
 use crate::model::sections::Section;
-use crate::model::super_chords::{Knob, NameWeight, SheetLook};
+use crate::model::super_chords::{InkMode, Knob, NameWeight, SheetLook};
 use crate::model::{scales, spelling, super_chords};
 use crate::ui::color_picker::{self, PickerInput};
 use crate::ui::key_panel::Part;
@@ -123,13 +123,15 @@ pub enum SuperMsg {
     Scheme(System),
     /// The display options: a slider moved, let go, put back; the columns' order (chromatic)
     /// and first root (c, else the key's);
-    /// the names' ink fixed or not, its picker opened or closed, a colour picked.
+    /// the names' ink's kind, the fixed one's picker opened or closed, a colour picked.
     Knob(Knob, f32),
     KnobDone,
     KnobReset(Knob),
     Chromatic(bool),
     Absolute(bool),
-    InkFixed(bool),
+    InkMode(InkMode),
+    /// "Midi in" switched.
+    MidiIn,
     /// The weight of the chords' names (`true`), or of their roots'; none: as the labels.
     Weight(bool, Option<NameWeight>),
     InkOpen,
@@ -396,6 +398,24 @@ impl Tangents {
         }
     }
 
+    /// The notes held that light the grid (none: the switch is off): the devices' and, on what
+    /// the window is attached to, the computer keyboard's and the clicked keys. (Every one of them
+    /// ticks the app, which draws the window.) What the app itself strikes on that same port, a
+    /// chord from here or the panel, is not held by anyone: the port is left out while it sounds.
+    pub(super) fn midi_held(&self) -> Vec<u8> {
+        if !self.super_ui.look.midi_in {
+            return Vec::new();
+        }
+        let own = self.super_ui.solo.is_some() || self.chords.panel.sound.is_some();
+        // (The room's devices come in on its own port.)
+        if let Some(s) = self.room.sound.as_ref().filter(|_| self.super_in_room() && !own) {
+            return s.held();
+        }
+        let app = self.audition.port();
+        let channel = self.preview_track().filter(|_| !own && !self.super_in_room()).map(|t| self.studio.audition_channel(t).saturating_sub(1));
+        self.audition.held().pitches(|port, ch| port != app || channel == Some(ch))
+    }
+
     /// The row playing, and where in it (beats).
     pub(super) fn super_playing(&self) -> Option<(u64, f64)> {
         if let Some(s) = &self.super_ui.solo {
@@ -575,6 +595,10 @@ impl Tangents {
             SuperMsg::Key(k) => return self.super_key_msg(k),
             SuperMsg::Dim => self.super_dim(),
             SuperMsg::Bright => self.super_bright(),
+            SuperMsg::MidiIn => {
+                self.super_ui.look.midi_in = !self.super_ui.look.midi_in;
+                self.keep_super_look();
+            }
             SuperMsg::Schemes => self.super_ui.schemes_open = !self.super_ui.schemes_open,
             SuperMsg::SchemesClose => self.super_ui.schemes_open = false,
             SuperMsg::Scheme(s) => {
@@ -586,7 +610,7 @@ impl Tangents {
             | SuperMsg::KnobReset(_)
             | SuperMsg::Chromatic(_)
             | SuperMsg::Absolute(_)
-            | SuperMsg::InkFixed(_)
+            | SuperMsg::InkMode(_)
             | SuperMsg::Weight(..)
             | SuperMsg::InkOpen
             | SuperMsg::Ink(_) => self.super_display(m),
@@ -715,8 +739,8 @@ impl Tangents {
                 u.key = None;
                 self.super_grid();
             }
-            SuperMsg::InkFixed(on) => {
-                (u.look.ink_fixed, u.ink_open) = (on, on);
+            SuperMsg::InkMode(m) => {
+                (u.look.ink_mode, u.ink_open) = (m, m == InkMode::Fixed);
                 u.ink_hue = color_picker::hue_of(ink, u.ink_hue);
             }
             SuperMsg::Weight(true, w) => u.look.name_weight = w,
@@ -1152,9 +1176,10 @@ impl Tangents {
 
 impl Tangents {
     /// `super:<part>…`: the window open (in the piano room, the room's), with `demo` (four
-    /// scratchpad chords and two progression rows), `played=<n>` (that many chords played), `panel` (the side panel opened or closed), `tab`
-    /// (its key's tablature), `chromatic`, `absolute`, `ink=<hex>` (the names' colour), `dim-by=`, `global=`,
-    /// `font=`, `root-shade=`, `mix-shade=<value>` (the display sliders),
+    /// scratchpad chords and two progression rows), `played=<n>` (that many chords played), `held=<pitch+pitch…>` ("midi in" on, those
+    /// keys down), `panel` (the side panel opened or closed), `tab`
+    /// (its key's tablature), `chromatic`, `absolute`, `ink=<auto|contrast|hex>` (the names' colour), `dim-by=`, `global=`,
+    /// `font=`, `root-shade=`, `mix-shade=`, `dark-tint=`, `flip=<value>` (the display sliders),
     /// `root-weight=`, `name-weight=<light|…|bold>`,
     /// `dim` (the dimming switched), `schemes` (the note colours' list open),
     /// `hover=<quality>` (the pointer on that chord of the third column), `drag` (a chord over
@@ -1220,7 +1245,30 @@ impl Tangents {
     /// A display option of [`Tangents::look_super`].
     fn look_display(&mut self, k: &str, v: &str) -> bool {
         if k == "ink" {
-            (self.super_ui.look.ink_fixed, self.super_ui.look.ink) = (true, v.to_string());
+            let l = &mut self.super_ui.look;
+            l.ink_mode = match v {
+                "auto" => InkMode::Auto,
+                "contrast" => InkMode::HighContrast,
+                _ => {
+                    l.ink = v.to_string();
+                    InkMode::Fixed
+                }
+            };
+            return true;
+        }
+        if k == "held" {
+            // (As the computer keyboard strikes them.)
+            self.super_ui.look.midi_in = true;
+            let room = self.super_in_room();
+            let channel = self.preview_track().map(|t| self.studio.audition_channel(t));
+            for p in v.split('+') {
+                let Ok(p) = p.parse::<u8>() else { return false };
+                match (self.room.sound.as_mut().filter(|_| room), channel) {
+                    (Some(s), _) => s.down(p, 100),
+                    (None, Some(c)) => self.audition.key_down(c, p, 100),
+                    _ => return false,
+                }
+            }
             return true;
         }
         if k == "played" {
@@ -1243,6 +1291,8 @@ impl Tangents {
             "font" => Knob::Font,
             "root-shade" => Knob::RootShade,
             "mix-shade" => Knob::MixShade,
+            "dark-tint" => Knob::DarkTint,
+            "flip" => Knob::Flip,
             _ => return false,
         };
         let Ok(v) = v.parse() else { return false };

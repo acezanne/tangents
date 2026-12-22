@@ -943,10 +943,10 @@ impl Tangents {
             let colours = Colours::new(&notes, theme::accent(), bright_block::complexity(root, tones), near, theme::panel_ground(), &look);
             // (The root is in its own block already.)
             let rest = name.map(|n| bright_block::rest_name(n, root));
-            let label = chord_words(rest, tones.get(1..).unwrap_or_default(), bright_block::widths(size).1, look.font, theme::weighted(look.name_weight));
-            return bright_block::bright_block(bright_block::root_name(name, root), label, &colours, (on, glow, hot), size, &look);
+            let label = bright_words(rest, tones.get(1..).unwrap_or_default(), bright_block::name_w(size, &look), look.font, theme::weighted(look.name_weight));
+            return bright_block::bright_block(bright_block::root_name(name, root), label, tones, &colours, (on, glow, hot), size, &look);
         }
-        let label = chord_words(name, tones, size.0, 1.0, theme::body());
+        let label = chord_words(name, tones, size.0);
         let quiet = |c: iced::Color| if on || hot || near >= 1.0 { c } else { theme::fade(c, near) };
         let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
         let tint = Some(quiet(self.chord_tint(root).unwrap_or_else(theme::accent)));
@@ -1446,12 +1446,10 @@ impl Tangents {
 }
 
 /// A matrix cell's words `w` wide: the chord's `name` where it fits, else a shorter one; none (no
-/// conventional name): its `tones`, run together where they must. `font`: their size, a factor.
-fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32, size: f32, font: iced::Font) -> Element<'a, Message> {
-    // (What the words need at that size, as if they had their own in less room.)
-    let heavy = matches!(font.weight, iced::font::Weight::Semibold | iced::font::Weight::Bold);
-    let room = |pad: f32| (w - pad) / size / if heavy { 1.07 } else { 1.0 };
-    let words = |s: String, px: f32| text(s).type_size(size * px).font(font).wrapping(text::Wrapping::None).into();
+/// conventional name): its `tones`, run together where they must.
+fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32) -> Element<'a, Message> {
+    let room = |pad: f32| w - pad;
+    let words = |s: String, px: f32| text(s).type_size(px).wrapping(text::Wrapping::None).into();
     let tones = || tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
     match name {
         Some(n) if est_block(n) * 0.95 <= room(4.0) => {
@@ -1464,6 +1462,46 @@ fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32, size: f32, font: ic
             words(s, theme::CAPTION)
         }
     }
+}
+
+/// About how wide `s` is at 1 px.
+fn est_em(s: &str) -> f32 {
+    let em = |c: char| match c {
+        'i' | 'j' | '1' | '(' | ')' | ' ' => 0.33,
+        'm' | 'M' => 0.88,
+        '#' | '°' | 'ø' | '+' => 0.62,
+        _ => 0.56,
+    };
+    s.chars().map(em).sum()
+}
+
+/// A bright cell's words, its root left out, for a room `w` wide: `name` (none: `tones`) whole,
+/// a little smaller, short ("M7", "s4"), or as much of that as there is room for.
+fn bright_fit(name: Option<&str>, tones: &[u8], w: f32, size: f32) -> (String, f32) {
+    let tone = |t: &u8| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase();
+    let tones: Vec<String> = tones.iter().map(tone).collect();
+    let (long, short) = match name {
+        Some(n) => (n.to_string(), short_name(n).replace("dim", "°").replace("aug", "+").replace("sus", "s").replace("add9", "(9)")),
+        None => (tones.join(" "), tones.concat()),
+    };
+    let most = if name.is_some() { theme::TEXT_SM } else { theme::CAPTION };
+    let fits = |s: &str, px: f32| est_em(s) * theme::sz(px * size) <= w;
+    let least = theme::CAPTION - 0.5;
+    for (s, px) in [(&long, most), (&long, theme::CAPTION), (&short, theme::CAPTION), (&short, least)] {
+        if fits(s, px) {
+            return (s.clone(), px * size);
+        }
+    }
+    let mut s = short;
+    while s.pop().is_some() && !s.is_empty() && !fits(&format!("{s}…"), least) {}
+    (if s.is_empty() { s } else { format!("{s}…") }, least * size)
+}
+
+/// See [`bright_fit`]; `size`: a factor.
+fn bright_words<'a>(name: Option<&str>, tones: &[u8], w: f32, size: f32, font: iced::Font) -> Element<'a, Message> {
+    let heavy = matches!(font.weight, iced::font::Weight::Semibold | iced::font::Weight::Bold);
+    let (s, px) = bright_fit(name, tones, if heavy { w / 1.07 } else { w }, size);
+    text(s).type_size(px).font(font).wrapping(text::Wrapping::None).into()
 }
 
 /// A matrix row's label in a column `w` wide (under the lane's "off"): its word where it fits

@@ -40,7 +40,7 @@
 //!   `autorepeat:<drums|canvas|roll|tab>` (autorepeat's ghosts after a hi-hat, a line or a
 //!   roll note; tab: filled, the next stage's ghosts)), `status:<words>` (an action's message,
 //!   `_` for spaces);
-//! - `msg=note-colours:<fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
+//! - `msg=note-colours:<chromatic|fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;
 //! - `msg=slide:<welcome|main>:<0..1>`: the slide between the screens held part way (toward
@@ -147,7 +147,7 @@
 //!   instrument playing chords the roll recognises (its strip's chord blocks; `move=` over one
 //!   shows its "+"), another key, the panel closed again;
 //! - the super matrix window (see `app::super_matrix`): `window=super` shows it (the piano
-//!   room's in the room), `msg=super[:demo][:played=<n>][:panel][:tab][:dim][:bright][:chromatic][:absolute][:schemes][:ink=<#rrggbb>][:<dim-by|global|font|root-shade|mix-shade>=<value>][:<root-weight|name-weight>=<light|regular|medium|semibold|bold>][:hover=<quality>][:drag]` its states,
+//!   room's in the room), `msg=super[:demo][:played=<n>][:panel][:tab][:dim][:bright][:chromatic][:absolute][:schemes][:ink=<auto|contrast|#rrggbb>][:<dim-by|global|font|root-shade|mix-shade|dark-tint|flip>=<value>][:<root-weight|name-weight>=<light|regular|medium|semibold|bold>][:hover=<quality>][:drag]` its states,
 //! - the key panel (see `app::key_panel`): `msg=key-panel[:<root>:<mode>][:tab=<guitar|bass|ukulele|banjo>][:preview=<i>]`,
 //!   open; on a root (`C`, `D#`...) and mode (dashes for spaces: `harmonic-minor`); its tab on
 //!   that instrument; a preview shown sounding its `i`th note (held there);

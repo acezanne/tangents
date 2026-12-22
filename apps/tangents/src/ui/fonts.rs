@@ -50,7 +50,7 @@ const CLASH_FILES: [&str; 6] = [
     "ClashDisplay-Bold.otf",
 ];
 
-/// The weights each family's files hold (the system font has them all).
+/// The weights each family's files hold (the system font's: see [`system_fonts`]).
 pub const QUICKSAND_WEIGHTS: [Weight; 5] = [Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold];
 pub const CLASH_WEIGHTS: [Weight; 6] = [Weight::ExtraLight, Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold];
 const ALL_WEIGHTS: [Weight; 9] = [
@@ -139,11 +139,15 @@ pub fn weight_of(family: Family, role: Role, base: Base) -> Weight {
     has.iter().copied().min_by_key(|w| index(*w).abs_diff(want)).unwrap_or(Weight::Normal)
 }
 
-/// `role`'s font. The system font at regular is exactly today's: `Font::DEFAULT` for labels and
-/// headings, light values, semibold names.
+/// `role`'s font. The system font at regular is `Font::DEFAULT` for labels and headings, its light
+/// for values, its semibold for names (see [`system_fonts`]).
 pub fn font(face: Face, role: Role, base: Base) -> Font {
     let family = family_of(face, role);
-    Font { family: family.iced(), weight: weight_of(family, role, base), ..Font::DEFAULT }
+    let weight = weight_of(family, role, base);
+    if family == Family::System {
+        return nearest(system_fonts(), weight);
+    }
+    Font { family: family.iced(), weight, ..Font::DEFAULT }
 }
 
 /// Which trial families are installed (their files found and loaded).
@@ -180,6 +184,7 @@ pub fn installed() -> Installed {
     *INSTALLED.get_or_init(|| {
         let t = std::time::Instant::now();
         let i = dir().map(|d| load_from(&d)).unwrap_or_default();
+        system_fonts();
         if i.quicksand || i.clash {
             crate::applog::line(&format!("fonts: quicksand {}, clash display {}, in {} ms", i.quicksand, i.clash, t.elapsed().as_millis()));
         }
@@ -209,31 +214,33 @@ pub fn load_from(dir: &Path) -> Installed {
 }
 
 // The system's interface typeface in its other weights. iced's text engine takes a face only at
-// the very weight its file declares, and falls back to another typeface's for the rest; macOS's
-// is one variable file, declared regular. So it is entered once more for each weight wanted,
-// under a name of its own (nothing else's text changes): the engine then sets the file's own
-// weight axis to it.
+// the very weight its file declares, and falls back to whatever other typeface has that weight for
+// the rest; macOS's is one variable file, declared regular. So it is entered once more for each
+// weight, under a name of its own: the engine then sets the file's own weight axis to it. Regular
+// stays [`Font::DEFAULT`], as it was. On Windows and Linux the interface typeface has a file a
+// weight: a weight without one is drawn in the nearest that is there (in the end regular), never
+// in another typeface.
 const SYSTEM_VARIABLE: &str = ".SF NS";
 const SYSTEM_WEIGHTS: &str = "tangents system";
 /// Elsewhere: the interface typefaces with a file a weight.
 const SYSTEM_STATIC: [&str; 3] = ["Segoe UI", "Noto Sans", "DejaVu Sans"];
-/// The weights a text may be given by hand (see [`system_weights`]).
+/// The weights a text may be given by hand (see `theme::weights`).
 pub const WANTED: [Weight; 5] = [Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold];
 
-/// The system font in those of [`WANTED`] it really has, regular as [`Font::DEFAULT`] (found the
-/// first time it is asked).
-pub fn system_weights() -> &'static [Font] {
+/// The system font in every weight it really has, lightest first, regular as [`Font::DEFAULT`]
+/// (found the first time it is asked: [`installed`] does at the start).
+pub fn system_fonts() -> &'static [Font] {
     static FOUND: OnceLock<Vec<Font>> = OnceLock::new();
     FOUND.get_or_init(|| {
         let plain = vec![Font::DEFAULT];
         let Ok(mut fs) = iced::advanced::graphics::text::font_system().write() else { return plain };
-        let named = |family: IcedFamily| WANTED.map(|w| if w == Weight::Normal { Font::DEFAULT } else { Font { family, weight: w, ..Font::DEFAULT } });
+        let named = |family: IcedFamily| ALL_WEIGHTS.map(|w| if w == Weight::Normal { Font::DEFAULT } else { Font { family, weight: w, ..Font::DEFAULT } });
         let css = |w: Weight| index(w) as u16 * 100 + 100;
         let db = fs.raw().db_mut();
         let upright = iced::advanced::graphics::text::cosmic_text::fontdb::Style::Normal;
         let variable = db.faces().find(|f| f.style == upright && f.families.iter().any(|(n, _)| n == SYSTEM_VARIABLE)).cloned();
         if let Some(face) = variable.filter(|f| db.with_face_data(f.id, |data, _| has_axes(data)).unwrap_or(false)) {
-            for w in WANTED {
+            for w in ALL_WEIGHTS {
                 let mut f = face.clone();
                 f.families.truncate(1);
                 f.families[0].0 = SYSTEM_WEIGHTS.to_string();
@@ -250,6 +257,11 @@ pub fn system_weights() -> &'static [Font] {
         }
         plain
     })
+}
+
+/// The one of `has` nearest `weight` (between two as near, the lighter).
+fn nearest(has: &[Font], weight: Weight) -> Font {
+    has.iter().copied().min_by_key(|f| index(f.weight).abs_diff(index(weight))).unwrap_or(Font::DEFAULT)
 }
 
 /// Whether a font file is a variable one (its table directory has `fvar`).
@@ -278,8 +290,6 @@ mod tests {
     fn the_system_font_at_regular_is_todays() {
         assert_eq!(font(Face::System, Role::Label, Base::Regular), Font::DEFAULT);
         assert_eq!(font(Face::System, Role::Heading, Base::Regular), Font::DEFAULT);
-        assert_eq!(font(Face::System, Role::Value, Base::Regular), Font { weight: Weight::Light, ..Font::DEFAULT });
-        assert_eq!(font(Face::System, Role::Name, Base::Regular), Font { weight: Weight::Semibold, ..Font::DEFAULT });
     }
 
     #[test]
@@ -312,13 +322,29 @@ mod tests {
 
     #[test]
     fn the_system_fonts_weights_are_its_own() {
-        let has = system_weights();
-        assert!(has.contains(&Font::DEFAULT), "regular is today's");
-        if cfg!(target_os = "macos") {
-            assert_eq!(has.iter().map(|f| f.weight).collect::<Vec<_>>(), WANTED);
-            assert_eq!(loaded_weights(SYSTEM_WEIGHTS), [300, 400, 500, 600, 700]);
-            assert_eq!(loaded_weights(SYSTEM_VARIABLE), [400], "the system's own entry as it was");
+        let has = system_fonts();
+        assert!(has.contains(&Font::DEFAULT), "regular is the plain one");
+        // Every text of the app's is in a face that is there at its very weight.
+        for (role, base) in [Role::Value, Role::Label, Role::Name, Role::Heading].into_iter().flat_map(|r| Base::ALL.map(|b| (r, b))) {
+            assert!(has.contains(&font(Face::System, role, base)), "{role:?} {base:?}");
         }
+        if cfg!(target_os = "macos") {
+            assert_eq!(has.iter().map(|f| f.weight).collect::<Vec<_>>(), ALL_WEIGHTS);
+            assert_eq!(loaded_weights(SYSTEM_WEIGHTS), [100, 200, 300, 400, 500, 600, 700, 800, 900]);
+            assert_eq!(loaded_weights(SYSTEM_VARIABLE), [400], "the system's own entry as it was");
+            assert_eq!(font(Face::System, Role::Value, Base::Regular), Font { family: IcedFamily::Name(SYSTEM_WEIGHTS), weight: Weight::Light, ..Font::DEFAULT });
+            assert_eq!(font(Face::System, Role::Name, Base::Regular).weight, Weight::Semibold);
+        }
+    }
+
+    #[test]
+    fn a_weight_the_system_lacks_is_its_nearest() {
+        let own = |weight| Font { family: IcedFamily::Name("Segoe UI"), weight, ..Font::DEFAULT };
+        let has = [own(Weight::Light), Font::DEFAULT, own(Weight::Semibold), own(Weight::Bold)];
+        assert_eq!(nearest(&has, Weight::Medium), Font::DEFAULT);
+        assert_eq!(nearest(&has, Weight::ExtraLight), own(Weight::Light));
+        assert_eq!(nearest(&has, Weight::Black), own(Weight::Bold));
+        assert_eq!(nearest(&[], Weight::Bold), Font::DEFAULT);
     }
 
     #[test]

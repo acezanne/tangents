@@ -38,6 +38,7 @@ pub mod hero_buttons;
 pub mod icons;
 pub mod info;
 pub mod chord_block;
+pub mod chord_roll;
 pub mod chord_sheet;
 pub mod key_panel;
 pub mod knob;
