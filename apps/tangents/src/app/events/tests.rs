@@ -665,9 +665,9 @@ fn the_message_shows_in_the_lane_not_at_the_foot_and_takes_no_pointer() {
         let mut t = Texts::default();
         look.operate(&mut t);
         let (shown, r) = t.0.iter().find(|(s, _)| s.starts_with("several files")).cloned().unwrap_or_else(|| panic!("{size}: the message"));
-        // Under the chord row, within the lane's height.
+        // Over the chord row, within the lane's height.
         use crate::ui::theme;
-        let lane = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP + look.app.key_panel_h() + crate::app::chords::ROW_H;
+        let lane = theme::TOOLBAR_TOP + theme::TOOLBAR_H + theme::GAP + look.app.key_panel_h();
         assert!(r.y > lane && r.y + r.height < lane + look.app.events_h(), "{size}: over the lane: {r:?} from {lane}");
         assert_eq!(t.0.iter().filter(|(s, _)| s.starts_with("several files")).count(), 1, "{size}: shown once");
         if size == "960x640" {

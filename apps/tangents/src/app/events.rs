@@ -1,5 +1,5 @@
 //! The events lane: a rolling memory of everything played or changed while the app is open (the
-//! arithmetic is `model::events`, the drawing `ui::scope_lane`), under the chord row, as wide as
+//! arithmetic is `model::events`, the drawing `ui::scope_lane`), over the chord row, as wide as
 //! the canvas's grid.
 //!
 //! **Always there.** The lane shows unless hidden (settings), folded to the auto-automate lane's
@@ -7,7 +7,7 @@
 //! draws them). Its chevron opens it: a lane per category, each with its name. The dots at its
 //! right switch the categories on and off (all on by default; off forgets what was kept). A chord
 //! take (auto-automate on, see `app::sections`) records in the lane's place while it runs, as it
-//! did under the chord row before.
+//! did before.
 //!
 //! **Time.** Capture beats (see `model::events::Clock`): playing, the song's beats counted
 //! straight on; stopped, the tempo on the wall clock, each stopped stretch beginning on a bar
@@ -67,9 +67,9 @@ pub const PICK_TIP: &str = "pick a loop: upper half beats, lower bars";
 /// the room under them (above the lane).
 pub const APPLY_W: f32 = 70.0;
 pub const CANCEL_W: f32 = 76.0;
-pub const LOOP_BUTTON_H: f32 = 24.0;
+pub const LOOP_BUTTON_H: f32 = 18.0;
 const LOOP_BUTTON_GAP: f32 = 4.0;
-const LOOP_BUTTON_LIFT: f32 = 4.0;
+const LOOP_BUTTON_LIFT: f32 = 2.0;
 /// A category's lane, open (tall enough to take picks).
 pub const SUB_H: f32 = 44.0;
 /// Room above the lane, and between the open lanes.
@@ -746,7 +746,7 @@ impl Tangents {
         }
     }
 
-    /// The slot under the chord row: the events lane, or a chord take's lane while one runs.
+    /// The slot over the chord row: the events lane, or a chord take's lane while one runs.
     pub(super) fn events_slot_h(&self) -> f32 {
         if self.sections.take.is_some() { self.take_lane_h().max(self.events_h()) } else { self.events_h() }
     }
@@ -926,10 +926,10 @@ impl Tangents {
         tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
     }
 
-    /// Where "apply" and "cancel" go over a lane `room` wide (their row's top left, from the top
-    /// of the chord row): just above the loop, centred over it, kept within the lane. None: no
+    /// Where "apply" and "cancel" go over a lane `room` wide (their row's left, from the lane's
+    /// left edge): just above the loop, centred over it, kept within the lane. None: no
     /// loop picked (or the lane is not shown).
-    pub(super) fn events_over_at(&self, room: f32) -> Option<(f32, f32)> {
+    pub(super) fn events_over_at(&self, room: f32) -> Option<f32> {
         if self.events.prefs.hidden || self.sections.take.is_some() {
             return None;
         }
@@ -937,17 +937,22 @@ impl Tangents {
         let o = self.events.cap.origin;
         let mid = scope_lane::x_in(room, self.events_span(), (r.from + r.to) / 2.0 - o);
         let w = APPLY_W + LOOP_BUTTON_GAP + CANCEL_W;
-        let x = (mid - w / 2.0).clamp(0.0, (room - w).max(0.0));
-        let y = (super::chords::ROW_H + PAD - LOOP_BUTTON_LIFT - LOOP_BUTTON_H).max(0.0);
-        Some((x, y))
+        Some((mid - w / 2.0).clamp(0.0, (room - w).max(0.0)))
     }
 
-    /// Over the chord row and the lane: "apply" and "cancel" above a picked loop, and the
-    /// lane's tooltip above its right end while the pointer rests on it. Always the same widgets
-    /// (empty and no width while they do not show), so the tree keeps its shape.
-    pub(super) fn events_over(&self, room: f32) -> Element<'_, Message> {
-        let at = self.events_over_at(room);
-        let (x, y) = at.unwrap_or((0.0, 0.0));
+    /// Over the window, between the toolbar (or the key panel) and the lane: "apply" and
+    /// "cancel" above a picked loop, and the lane's tooltip above its right end while the pointer
+    /// rests on it. Always the same widgets (empty and no width while they do not show), so the
+    /// tree keeps its shape.
+    pub(super) fn events_over_layer(&self) -> Element<'_, Message> {
+        let room = self.chord_room();
+        let main = self.sess.arr.is_none() && self.sess.page.is_none();
+        let at = self.events_over_at(room).filter(|_| main);
+        // The lane's top left in the window (the history's timeline is wider than the rail).
+        let side = if self.hist.rewind.is_some() { self.rewind_width() - theme::RAIL_W } else { 0.0 };
+        let left = self.canvas_origin().0 + side + crate::model::viewport::GUTTER;
+        let y = super::tool_row::TOP + self.key_panel_h() + PAD - LOOP_BUTTON_LIFT - LOOP_BUTTON_H;
+        let x = left + at.unwrap_or(0.0);
         let picked = at.is_some();
         let what = if picked { format!("{}\n", self.events_hint()) } else { String::new() };
         let apply_words = format!(
@@ -964,7 +969,8 @@ impl Tangents {
             .height(LOOP_BUTTON_H)
             .clip(true);
         // The tooltip (see `tips`): after its delay, while no loop is picked.
-        let tip_on = !picked
+        let tip_on = main
+            && !picked
             && self.events.region.is_none()
             && self.tips.hover.is_some_and(|(o, i, since)| {
                 o == super::margin::Owner::Events && i == super::tips::Item::Lane && since.elapsed() >= super::tips::DELAY
@@ -974,10 +980,9 @@ impl Tangents {
             .padding([3, 8])
             .style(theme::popover);
         let tip = container(tip).width(if tip_on { Length::Shrink } else { Length::Fixed(0.0) }).clip(true);
-        let tip_y = (super::chords::ROW_H + PAD - LOOP_BUTTON_LIFT - 22.0).max(0.0);
         iced::widget::stack![
             pin(buttons).x(x).y(y).width(Length::Fill).height(Length::Fill),
-            pin(tip).x((room - tip_w).max(0.0)).y(tip_y).width(Length::Fill).height(Length::Fill),
+            pin(tip).x(left + (room - tip_w).max(0.0)).y(y).width(Length::Fill).height(Length::Fill),
         ]
         .into()
     }

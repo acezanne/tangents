@@ -108,8 +108,8 @@ fn select(look: &mut crate::look::Look) -> Seen {
     seen
 }
 
-/// In the window, small and large: the panel's right edge on the line in the canvas' margin, its top the events
-/// lane's, clear of the zoom corner; the row on the chord row's line, ending on the same line, its four tools picked
+/// In the window, small and large: the panel's right edge on the line in the canvas' margin, its top just
+/// under the chord row, clear of the zoom corner; the row on the chord row's line, ending on the same line, its four tools picked
 /// where they are drawn; with a drawing tool, the full rail back; keys reach the others.
 #[test]
 fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
@@ -124,8 +124,8 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         let seen = select(&mut look);
         let panel = seen.panel.unwrap_or_else(|| panic!("{size}: the panel"));
         let slot = seen.slot.unwrap_or_else(|| panic!("{size}: the events lane"));
-        let lane_top = slot.y + super::super::events::PAD;
-        assert!((panel.y - lane_top).abs() < 0.5, "{size}: the panel's top {} on the events lane's {lane_top}", panel.y);
+        let under = slot.y + slot.height + super::super::chords::ROW_H + super::super::events::PAD;
+        assert!((panel.y - under).abs() < 0.5, "{size}: the panel's top {} just under the chord row, {under}", panel.y);
         let (ox, _) = look.app.canvas_origin();
         let edge = ox + crate::model::viewport::GUTTER - LINE_IN;
         assert!((panel.x + panel.width - edge).abs() < 0.5, "{size}: the panel to {}, the line at {edge}", panel.x + panel.width);
@@ -143,7 +143,7 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         assert_eq!(crate::state::PANEL_ROOM, 40.0, "the room kept left of the canvas as before");
         // The row: on the chord row's line, above the panel.
         let [row] = look.app.tools_in_window()[..] else { panic!("{size}: the row alone") };
-        let line = TOP + look.app.key_panel_h();
+        let line = slot.y + slot.height;
         assert!(row.y >= line && row.y + row.height <= line + super::super::chords::ROW_H, "{size}: {row:?} on the line from {line}");
         assert!(row.y + row.height <= panel.y, "{size}: the row above the panel");
         assert!((row.width - ROW_W).abs() < 0.01 && (row.x + row.width - edge).abs() < 0.01, "{size}: {row:?} to the line at {edge}");

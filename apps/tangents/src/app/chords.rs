@@ -591,7 +591,7 @@ impl Tangents {
         crate::model::sections::lane(self.chord_room(), n.max(degrees) + 1, parts, fixed)
     }
 
-    /// The chord field: one row, the take's lane under it while there is one (the chord panel,
+    /// The chord field: one row, the events lane (or a take's) over it (the chord panel,
     /// unfolded by the chevron, is laid out under it by the editors; see `chord_panel`). The
     /// row: "off" and the basic chord of each degree (or, in scratchpad mode, the scratchpad's
     /// chords in order) as blocks washed in their roots' colours, the parts right-aligned to the
@@ -726,9 +726,8 @@ impl Tangents {
         .width(tail)
         .height(ROW_H);
         let top = row![blocks, ends].align_y(Alignment::Center).height(ROW_H);
-        // The events lane under the row (a chord take's lane in its place while one runs); over
-        // both, "apply" and "cancel" above a picked loop and the lane's tooltip.
-        iced::widget::stack![column![top, self.events_slot(room)], self.events_over(room)].into()
+        // The events lane over the row (a chord take's lane in its place while one runs).
+        column![self.events_slot(room), top].into()
     }
 
     /// The lane's mode toggle, right of the chord row (at the tail's left, beside the chevron):
@@ -746,7 +745,8 @@ impl Tangents {
         crate::ui::audio_header::tip(b.into(), tip)
     }
 
-    /// The note colours' switch (by note or by track), in the margin left of the chord row.
+    /// The note colours' switch (by note or by track), in the margin left of the chord row; no
+    /// width while the compact tool row lies there.
     pub(super) fn note_colours_toggle(&self) -> Element<'_, Message> {
         let notes = self.look.prefs.note_colours.by_note();
         let ink = if notes { theme::text() } else { theme::text_faint() };
@@ -756,7 +756,8 @@ impl Tangents {
             .padding(0)
             .style(theme::icon_button(notes))
             .on_press(Message::ToggleNoteColours);
-        crate::ui::audio_header::tip(b.into(), if notes { "note colours  n" } else { "track colours  n" })
+        let b = crate::ui::audio_header::tip(b.into(), if notes { "note colours  n" } else { "track colours  n" });
+        container(b).width(if self.tools_compact() { 0.0 } else { CHEVRON }).clip(true).into()
     }
 
     /// The lead-in's options (see `model::chords::lead_window`): off, an eighth, a quarter or a
@@ -791,7 +792,7 @@ impl Tangents {
 
     /// The transposition depth (see `model::depth`): its slider and percent, and the velocity
     /// dimming's switch.
-    pub(super) fn depth_groups(&self) -> (Element<'_, Message>, Element<'_, Message>) {
+    pub(super) fn depth_groups(&self, slider_w: f32) -> (Element<'_, Message>, Element<'_, Message>) {
         let d = self.projects.meta.chords.depth;
         let on = |i: KnobInput| Message::Chords(ChordMsg::Depth(i));
         let words = format!("{:.0}%", d.percent());
@@ -799,7 +800,7 @@ impl Tangents {
         f.horizontal = true;
         f.fill = true;
         f.height = DEPTH_H;
-        let slider = container(fader::view(f, on)).width(DEPTH_W);
+        let slider = container(fader::view(f, on)).width(slider_w);
         let value = container(text(words).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None)).width(DEPTH_VALUE_W);
         let value = mouse_area(value).on_double_click(on(KnobInput::Reset));
         let r = row![caption("depth"), slider, value].spacing(6).align_y(Alignment::Center);
@@ -825,7 +826,9 @@ impl Tangents {
     }
 }
 
-/// The depth slider's size, and its percent's room.
+/// A chord block's foot under its label: the colour bar and the room under it, half each.
+pub(super) const BLOCK_FOOT: f32 = 6.0;
+/// The depth slider's size at most, and its percent's room.
 pub(super) const DEPTH_W: f32 = 120.0;
 const DEPTH_H: f32 = 18.0;
 pub(super) const DEPTH_VALUE_W: f32 = 32.0;
@@ -840,17 +843,17 @@ fn timing_word(t: Timing) -> &'static str {
     }
 }
 
-/// A chord's block's body: its label over a colour bar (`inks`: its root's colour, then its
+/// A chord's block's body: its label (as far from the block's top as from the bar) over a colour bar (`inks`: its root's colour, then its
 /// other tones'; see [`theme::chord_bar`]; none: `tint`, else the accent).
 pub(super) fn block_body<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, inks: Vec<iced::Color>) -> Element<'a, Message> {
     let alpha = if on { 0.95 * glow } else { 0.5 };
     let inks = if inks.is_empty() { vec![tint.unwrap_or_else(theme::accent)] } else { inks };
-    let bar = container(space()).width(Length::Fill).height(3).style(move |_| container::Style {
+    let bar = container(space()).width(Length::Fill).height(BLOCK_FOOT / 2.0).style(move |_| container::Style {
         background: Some(theme::chord_bar(&inks, alpha)),
         ..container::Style::default()
     });
     column![container(label).center_x(Length::Fill).center_y(Length::Fill).height(Length::Fill), bar]
-        .padding(Padding { top: 2.0, right: 3.0, bottom: 3.0, left: 3.0 })
+        .padding(Padding { top: 0.0, right: 3.0, bottom: BLOCK_FOOT / 2.0, left: 3.0 })
         .into()
 }
 

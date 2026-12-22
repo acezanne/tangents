@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn fit_shows_the_whole_arrangement_and_every_drum_row() {
         let mut a = app();
-        // (620: the chord row is ten points taller since its blocks; 676: the events lane under
+        // (620: the chord row is ten points taller since its blocks; 676: the events lane over
         // it, see `events`.)
         let h = 620.0 + a.events_h();
         a.editors_h.set(h);

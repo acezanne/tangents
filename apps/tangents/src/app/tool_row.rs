@@ -6,14 +6,14 @@
 //!   `shape_panel`), the switcher is a compact row on the chord row's line, its right edge on
 //!   the panel's ([`LINE_IN`] left of the canvas' grid), as wide as the panel, with five tools
 //!   spread evenly ([`ROW_TOOLS`], in the rail's order): select, brush, wave, block chord,
-//!   knife. It may lie over the
-//!   note colours' switch left of the chord row. The other tools are the quick switch's
+//!   knife. It stands where the
+//!   note colours' switch is, left of the chord row (hidden meanwhile). The other tools are the quick switch's
 //!   (`quick_tool`) or a key away. Picking a drawing tool hides the panel: the rail is back.
 //!   The switch between the forms is instant (nothing ticks).
 //! - **The panel**'s right edge is on a line [`LINE_IN`] left of the canvas' grid (its left
 //!   border): just right of the margin's handles, chevrons and mute/solo rings, at the pitch
 //!   names' right edge. While it shows it lies over those (its presses are its own, never
-//!   theirs). Its top is level with the events lane's (the capture lane under the chord row),
+//!   theirs). Its top is just under the chord row (the events lane is over that row),
 //!   and it runs down to the zoom corner, clear of it; taller than that, it scrolls (see
 //!   `tips`). The layout keeps only the room it needs left of the canvas (`state::PANEL_ROOM`),
 //!   whether it shows or not: the canvas never moves for it.
@@ -86,21 +86,21 @@ impl Tangents {
     /// The row's top left in the window: its right edge on the panel's line (never left of
     /// the column), centred on the chord row's line.
     pub(super) fn tool_row_at(&self) -> (f32, f32) {
-        let line = TOP + self.key_panel_h();
+        let line = TOP + self.key_panel_h() + self.events_slot_h();
         ((self.panel_line() - ROW_W).max(0.0), line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
     }
 
-    /// The events lane's top in the window (the capture lane under the chord row).
-    pub(super) fn capture_top(&self) -> f32 {
+    /// The panel's top in the window: just under the chord row, which the compact row is on.
+    pub(super) fn panel_top(&self) -> f32 {
         let pad = if self.events_slot_h() > 0.0 { super::events::PAD } else { 0.0 };
-        TOP + self.key_panel_h() + super::chords::ROW_H + pad
+        TOP + self.key_panel_h() + self.events_slot_h() + super::chords::ROW_H + pad
     }
 
     /// The panel's top left in the window: its right edge on the line (never left of the
-    /// column), level with the events lane.
+    /// column), under the compact row.
     pub(super) fn panel_at(&self) -> (f32, f32) {
         let x = (self.panel_line() - self.shape_panel_w()).max(0.0);
-        (x, self.capture_top())
+        (x, self.panel_top())
     }
 
     /// The most height the panel shows from its top before it scrolls: down to the zoom corner
@@ -111,7 +111,7 @@ impl Tangents {
             return f32::MAX;
         }
         let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::zoom::V_SLIDER_H);
-        (corner - CLEAR - self.capture_top()).max(120.0)
+        (corner - CLEAR - self.panel_top()).max(120.0)
     }
 
     /// The compact row: the four tools, the one on lit, each with its tip under it.

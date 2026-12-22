@@ -413,7 +413,7 @@ fn the_info_block_is_centred_in_its_room() {
             assert!(g.comp.width <= g.room.width + 0.01 && g.comp.height <= g.room.height + 0.01, "{what}: it fits");
             assert!((x + g.comp.width / 2.0 - g.room.width / 2.0).abs() <= 1.0, "{what}: across");
             assert!((y + g.comp.height / 2.0 - g.room.height / 2.0).abs() <= 1.0, "{what}: down");
-            assert!((g.scratch_h + g.room.height - g.content_h).abs() < 0.01, "{what}: the room is what the scratchpad leaves");
+            assert!((g.trans.h + g.scratch_h + g.room.height - g.content_h).abs() < 0.01, "{what}: the room is what the scratchpad and the transition block leave");
         }
     }
 }
@@ -431,6 +431,14 @@ fn a_short_window_makes_the_panel_compact_and_leaves_some_canvas() {
     let g = a.panel_geo();
     assert!(g.l.compact, "960 × 640: compact");
     assert!(g.panel_h() < a.panel_geo_at(false).panel_h());
+    // All of it shows there (418: what the window leaves it), five chords in the scratchpad
+    // and a chord of four notes chosen (an inversion more).
+    let pad: Vec<Abs> = (0..5u8).map(|r| triad(r, false)).collect();
+    a.projects.set_scratchpad(pad);
+    let _ = a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Seventh)))));
+    a.projects.meta.chords.voicing = Voicing::Full;
+    let g = a.panel_geo_at(true);
+    assert!(g.trans.strip && g.panel_h() <= 418.0, "{} {g:?}", g.panel_h());
 }
 
 #[test]
@@ -446,5 +454,22 @@ fn the_options_flow_into_lines_within_the_width() {
             assert!(used <= width || l.len() == 1, "{width}: {l:?}");
             assert!(l.windows(2).all(|p| p[0] < p[1]), "{width}: in order within a line");
         }
+    }
+}
+
+#[test]
+fn the_transition_block_stands_at_the_right_sides_foot_or_across_a_narrow_panel() {
+    // Wide: three rows of two, in order; narrower: a line per group, the two switches
+    // sharing one; the
+    // side too narrow for the lead-in: across the panel, timing and lead-in a line each.
+    let rows = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
+    let wide = Trans::of(420.0, 900.0, false);
+    assert!(!wide.strip && wide.lines == rows, "{wide:?}");
+    let narrow = Trans::of(226.0, 512.0, false);
+    assert_eq!((narrow.strip, narrow.lines.clone()), (false, vec![vec![0], vec![1, 3], vec![2], vec![4], vec![5]]));
+    let strip = Trans::of(127.0, 365.0, true);
+    assert!(strip.strip && strip.lines == [vec![0, 1], vec![2, 3], vec![4], vec![5]], "{strip:?}");
+    for t in [wide, narrow, strip] {
+        assert!(t.slider >= DEPTH_LEAST, "{t:?}");
     }
 }

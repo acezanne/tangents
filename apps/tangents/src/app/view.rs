@@ -112,7 +112,7 @@ impl Tangents {
         let glow = crate::ui::glow::layer(crate::ui::glow::at(self.look.prefs.glow));
         // The floating 3D object (see `object`): always a layer, nothing while put away.
         let mut layers =
-            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.submenu_layer(), self.shape_margin_layer(), self.object_layer(), self.quick_layer()];
+            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.events_over_layer(), self.submenu_layer(), self.shape_margin_layer(), self.object_layer(), self.quick_layer()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }
@@ -714,8 +714,8 @@ impl Tangents {
         // The chord field over the editor, from the bars' left edge.
         // The note colours' switch in the margin left of it (the lane's toggle is at its right).
         let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
-        // Under it, level with the events lane, the lane's navigator (see `events`).
-        let field = row![column![toggle, self.events_nav()], container(self.chord_field()).width(Length::Fill)];
+        // Over it, level with the events lane, the lane's navigator (see `events`).
+        let field = row![column![self.events_nav(), toggle], container(self.chord_field()).width(Length::Fill)];
         // The chord panel under the field, as wide as the canvas's grid: from the bar-1 line to
         // the grid's right edge, the margins either side left to their icons (an empty slot
         // while closed).

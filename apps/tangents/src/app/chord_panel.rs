@@ -14,8 +14,12 @@
 //! its blocks the lane's blocks (the same width and height), its columns under the lane's (column
 //! `i` under lane chord `i`; the row labels under the lane's "off"), then the options under it.
 //! **Right**, on the secondary background (`theme::secondary_bg`, a full-height side with the
-//! panel's rounded corners), the scratchpad on top and the chord's info centred in the room under
-//! it as one composition. In a short window (when the canvas would keep less than
+//! panel's rounded corners), the scratchpad on top, the chord's info centred in the room under
+//! it as one composition, and the "transition" block at its foot: how a chord comes in (depth
+//! and velocity dimming; rule and pin lowest; timing and lead-in, a row each, wrapped where the
+//! side is narrow). A side too narrow for the block's widest group (a one-bar grid at 960 × 640)
+//! hands it on: it runs under both sides, across the whole panel, and the scratchpad over both
+//! (see [`Trans`]). In a short window (when the canvas would keep less than
 //! [`CANVAS_KEEP`]) the panel is compact: the matrix's blocks less tall, the options tighter, the
 //! keyboard smaller (see [`layout`]).
 //!
@@ -82,15 +86,35 @@ pub(super) const DRUMS_LEAST: f32 = 56.0;
 /// An options line's height (compact), the gap between groups on it; the notes' line under them.
 const OPTION_H: f32 = 25.0;
 const OPTION_H_COMPACT: f32 = 22.0;
-const GROUP_GAP: f32 = 14.0;
+const GROUP_GAP: f32 = 12.0;
 const NOTE_H: f32 = 14.0;
+/// The options narrower than this (one line of them) have less padding.
+const OPTIONS_ROOMY: f32 = 440.0;
+/// The mode borrowed is hidden for now; its stored value works on.
+const SHOW_MODE: bool = false;
+/// The transition block: its caption's height, the gap over it, its groups' padding (the
+/// roomiest that keeps each row on one line, else [`TRANS_PAD`]), its depth slider's least.
+const TRANS_HEAD_H: f32 = 16.0;
+const TRANS_GAP: f32 = 8.0;
+const TRANS_PADS: [f32; 3] = [7.0, 5.0, 3.0];
+const TRANS_PAD: f32 = 5.0;
+/// The same compact across the panel, where height is scarcest: the caption's height, the gap
+/// over it, a line's height, the matrix's row pitch, the panel's padding above and below.
+const STRIP_HEAD_H: f32 = 14.0;
+const STRIP_GAP: f32 = 6.0;
+const STRIP_LINE_H: f32 = 20.0;
+const STRIP_ROW: f32 = 18.0;
+const STRIP_PAD: f32 = 8.0;
+/// A toggle's box, gaps and padding beside its words.
+const TOGGLE_W: f32 = 28.0;
+const DEPTH_LEAST: f32 = 80.0;
 /// The scratchpad: its header's height, its blocks' height and widest, narrowest width.
 const PAD_HEAD_H: f32 = 18.0;
-const PAD_BLOCK_H: f32 = 26.0;
+const PAD_BLOCK_H: f32 = 24.0;
 const PAD_W: f32 = 62.0;
 const PAD_MIN: f32 = 30.0;
 /// The gap under the scratchpad, and the info title's height.
-const PAD_GAP: f32 = 8.0;
+const PAD_GAP: f32 = 6.0;
 const TITLE_H: f32 = 24.0;
 /// How long the pointer rests on a chord before "play on hover" sounds it.
 pub const DWELL: Duration = Duration::from_millis(120);
@@ -231,7 +255,7 @@ pub fn flow(widths: &[f32], width: f32) -> Vec<Vec<usize>> {
 
 /// About how wide a caption's words are (a little over, so a line never overflows).
 fn est(s: &str) -> f32 {
-    s.chars().count() as f32 * 4.9
+    s.chars().count() as f32 * 4.4
 }
 
 /// About how wide a block's words are (generous: a block's words must never touch its edges).
@@ -241,7 +265,7 @@ fn est_block(s: &str) -> f32 {
 
 /// A segmented group's width for these labels after a caption, each label padded `pad` a side.
 fn group_w(caption: &str, labels: &[&str], pad: f32) -> f32 {
-    est(caption) + 6.0 + labels.iter().map(|l| est(l) + 2.0 * pad).sum::<f32>() + 2.0
+    est(caption) + 6.0 + labels.iter().map(|l| est(l) + 2.0 * pad).sum::<f32>() + 8.0
 }
 
 /// The insertion place in a list of `n` scratchpad blocks for a pointer at `x` in block `i`
@@ -273,8 +297,7 @@ pub struct Layout {
 /// columns (and the row labels' under "off"); `compact` in a short window.
 ///
 /// The matrix's columns take the lane's pitch, so they sit under its blocks; only a grid too
-/// narrow to leave the secondary side its least ([`RIGHT_MIN`]) narrows them. Compact, the left
-/// side widens up to that least so the options take fewer lines.
+/// narrow to leave the secondary side its least ([`RIGHT_MIN`]) narrows them.
 pub fn layout(grid_w: f32, fit: &Fit, degrees: usize, compact: bool) -> Layout {
     let cols = (degrees + 1) as f32;
     let most = ((grid_w - EDGE - PAD - RIGHT_MIN) / cols).floor();
@@ -283,12 +306,9 @@ pub fn layout(grid_w: f32, fit: &Fit, degrees: usize, compact: bool) -> Layout {
     let bh = if compact { BLOCK_H_COMPACT } else { super::sections::BLOCK_H };
     let row = if compact { ROW_COMPACT } else { bh + ROW_GAP };
     let matrix_w = cols * pitch - gap;
-    let mut left = matrix_w + PAD;
-    if compact {
-        left = left.max(grid_w - EDGE - RIGHT_MIN);
-    }
+    let left = matrix_w + PAD;
     let right = (grid_w - EDGE - left).max(0.0);
-    Layout { compact, pitch, gap, block: (pitch - gap, bh), row, matrix_w, left, right, options: (left - PAD - OPT_INSET).max(0.0) }
+    Layout { compact, pitch, gap, block: (pitch - gap, bh), row, matrix_w, left, right, options: (left - PAD / 2.0 - OPT_INSET).max(0.0) }
 }
 
 /// Where the info composition `comp` sits in its room `room`: centred, on whole points.
@@ -298,19 +318,81 @@ pub fn info_place(room: iced::Size, comp: iced::Size) -> (f32, f32) {
 
 /// The panel's measures at one moment: its layout, its content's height, the scratchpad's, the
 /// info composition's size and its room.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Geo {
     pub l: Layout,
     pub content_h: f32,
     pub scratch_h: f32,
     pub comp: iced::Size,
     pub room: iced::Size,
+    pub trans: Trans,
 }
+
+/// The transition block laid out: under both sides (`strip`) or at the right side's foot; its
+/// width, its groups' lines (by their place in `transition_groups`), its height with the gap
+/// over it, its groups' padding and its depth slider's width.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trans {
+    pub strip: bool,
+    pub w: f32,
+    pub lines: Vec<Vec<usize>>,
+    pub h: f32,
+    /// An options line's height, here and under the matrix; the caption's; the gap over it.
+    line: f32,
+    head: f32,
+    gap: f32,
+    pad: f32,
+    slider: f32,
+}
+
+impl Trans {
+    /// The block at a right side `inner` wide in a grid `grid_w` wide.
+    pub fn of(inner: f32, grid_w: f32, compact: bool) -> Trans {
+        let strip = inner < lead_w(TRANS_PAD);
+        let w = if strip { (grid_w - EDGE - 2.0 * OPT_INSET).max(0.0) } else { inner };
+        let pad = TRANS_PADS.into_iter().find(|p| timing_w(*p) + GROUP_GAP + lead_w(*p) <= w).unwrap_or(TRANS_PAD);
+        let depth = est("depth") + 18.0 + super::chords::DEPTH_VALUE_W;
+        let dim = est("velocity dimming") + TOGGLE_W;
+        let pin = est("pin lowest to root") + TOGGLE_W;
+        let rule = group_w("rule", &["snap", "shift", "shift + snap strong"], pad);
+        let beside = (w - depth - GROUP_GAP - dim).floor();
+        // Neither switch fits beside its row's first group: the two share a line between.
+        let paired = beside < DEPTH_LEAST && rule + GROUP_GAP + pin > w && dim + GROUP_GAP + pin <= w;
+        let slider = if beside < DEPTH_LEAST { w - depth } else { beside }.clamp(DEPTH_LEAST, super::chords::DEPTH_W);
+        let rows = [[depth + slider, dim], [rule, pin], [timing_w(pad), lead_w(pad)]];
+        // A row of two groups each; one too wide for `w` takes a line per group.
+        let lines: Vec<Vec<usize>> =
+            rows.iter().enumerate().flat_map(|(r, ws)| flow(ws, w).into_iter().map(move |l| l.into_iter().map(|i| r * 2 + i).collect())).collect();
+        let lines = if paired { vec![vec![0], vec![1, 3], vec![2], vec![4], vec![5]] } else { lines };
+        let (gap, head, line) = match (compact, strip) {
+            (true, true) => (STRIP_GAP, STRIP_HEAD_H, STRIP_LINE_H),
+            (true, false) => (TRANS_GAP, TRANS_HEAD_H, OPTION_H_COMPACT),
+            _ => (TRANS_GAP, TRANS_HEAD_H, OPTION_H),
+        };
+        let h = gap + head + lines.len() as f32 * line;
+        Trans { strip, w, lines, h, line, head, gap, pad, slider }
+    }
+}
+
+fn timing_w(pad: f32) -> f32 {
+    group_w("timing", &["now", "next beat", "next bar"], pad)
+}
+
+/// The lead-in's group with its custom length's stepper.
+fn lead_w(pad: f32) -> f32 {
+    group_w("lead-in", &["off", "1/8", "1/4", "custom"], pad) + 6.0 + 64.0
+}
+
 
 impl Geo {
     /// The panel's height (inside the room under it).
     pub fn panel_h(&self) -> f32 {
-        self.content_h + 2.0 * PAD + 2.0 * EDGE
+        self.content_h + 2.0 * self.pad() + 2.0 * EDGE
+    }
+
+    /// The panel's padding above and below.
+    fn pad(&self) -> f32 {
+        if self.l.compact && self.trans.strip { STRIP_PAD } else { PAD }
     }
 }
 
@@ -645,43 +727,38 @@ impl Tangents {
     }
 
     /// The options' groups' widths (see [`flow`]), in the order [`Self::option_groups`] makes
-    /// them; `compact` with less padding.
-    fn option_widths(&self, compact: bool) -> Vec<f32> {
+    /// them, their labels padded `pad`.
+    fn option_widths(&self, pad: f32) -> Vec<f32> {
         let field = &self.projects.meta.chords;
-        let pad = if compact { 5.0 } else { 7.0 };
         let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
         let inv: Vec<&str> = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"].into_iter().take(tones).collect();
-        let borrow = field.borrow.clone().unwrap_or_else(|| "own scale".into());
-        vec![
-            group_w("inversion", &inv, pad),
-            est("mode") + 6.0 + est(&borrow) + 30.0 + if field.borrow.is_some() { 46.0 } else { 0.0 },
-            group_w("voicing", &["shell", "full"], pad),
-            group_w("rule", &["snap", "shift", "shift + snap strong"], pad),
-            est("depth") + 12.0 + super::chords::DEPTH_W + super::chords::DEPTH_VALUE_W,
-            est("velocity dimming") + 18.0,
-            est("pin lowest to root") + 18.0,
-            group_w("timing", &["now", "next beat", "next bar"], pad),
-            group_w("lead-in", &["off", "1/8", "1/4", "custom"], pad) + 6.0 + 66.0,
-            est("held notes") + 18.0,
-            est("play on hover") + 18.0,
-        ]
+        let mut widths = vec![group_w("inversion", &inv, pad), group_w("voicing", &["shell", "full"], pad), est("held notes") + 18.0, est("play on hover") + 18.0];
+        if SHOW_MODE {
+            let borrow = field.borrow.clone().unwrap_or_else(|| "own scale".into());
+            widths.push(est("mode") + 6.0 + est(&borrow) + 30.0 + if field.borrow.is_some() { 46.0 } else { 0.0 });
+        }
+        widths
     }
 
-    /// The left side's height: the matrix, the options' lines and their note.
-    fn left_h(&self, l: &Layout) -> f32 {
+    /// The left side's height: the matrix, the options' lines and their note (beside the
+    /// transition block's caption when that runs across the panel).
+    fn left_h(&self, l: &Layout, t: &Trans) -> f32 {
         let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len()) as f32;
         let grid = rows * l.row - (l.row - l.block.1);
-        let line = if l.compact { OPTION_H_COMPACT } else { OPTION_H };
-        grid + 6.0 + flow(&self.option_widths(l.compact), l.options).len() as f32 * line + NOTE_H
+        grid + 6.0 + flow(&self.option_widths(option_pad(l)), l.options).len() as f32 * t.line + if t.strip { 0.0 } else { NOTE_H }
     }
 
     /// The panel's measures at `compact` (none without a scale).
     fn panel_geo_at(&self, compact: bool) -> Geo {
         let grid_w = self.chord_room();
-        let l = layout(grid_w, &self.lane_fit(), self.panel_degrees(), compact);
+        let mut l = layout(grid_w, &self.lane_fit(), self.panel_degrees(), compact);
         let inner = (l.right - 2.0 * SIDE_PAD).max(0.0);
         let n = self.projects.meta.scratchpad.len();
-        let lines = n.max(1).div_ceil(pad_rows(inner, n).0) as f32;
+        let trans = Trans::of(inner, grid_w, compact);
+        if compact && trans.strip {
+            l.row = STRIP_ROW;
+        }
+        let lines = n.max(1).div_ceil(pad_rows(if trans.strip { trans.w } else { inner }, n).0) as f32;
         let scratch_h = PAD_HEAD_H + lines * (PAD_BLOCK_H + 2.0) + 2.0 + PAD_GAP;
         let comp_w = inner.min(sheet::MOST_W);
         let a = self.info_chord();
@@ -690,9 +767,14 @@ impl Tangents {
         let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
         let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(67, |n| n.midi));
         let comp_h = TITLE_H + 4.0 + sheet::boxes(comp_w, compact, span).size.height;
-        let content_h = self.left_h(&l).max(scratch_h + comp_h);
+        // The info has the right side but for the scratchpad and the block at its foot; as
+        // strips those are over and under both sides.
+        let others = scratch_h + trans.h;
+        let (beside, across) = if trans.strip { (0.0, others) } else { (others, 0.0) };
+        let body_h = self.left_h(&l, &trans).max(comp_h + beside);
+        let content_h = body_h + across;
         let comp = iced::Size::new(comp_w, comp_h);
-        Geo { l, content_h, scratch_h, comp, room: iced::Size::new(inner, content_h - scratch_h) }
+        Geo { l, content_h, scratch_h, comp, room: iced::Size::new(inner, body_h - beside), trans }
     }
 
     /// The panel's measures as laid out now: compact when the canvas would keep less than
@@ -703,8 +785,19 @@ impl Tangents {
         if editors <= 0.0 {
             return full;
         }
-        let rest = super::chords::ROW_H + self.events_slot_h() + self.key_panel_h() + DRUMS_LEAST;
-        if editors - rest - full.panel_h() - BELOW < CANVAS_KEEP { self.panel_geo_at(true) } else { full }
+        let room = editors - super::chords::ROW_H - self.events_slot_h() - self.key_panel_h() - BELOW;
+        if room - DRUMS_LEAST - full.panel_h() >= CANVAS_KEEP {
+            return full;
+        }
+        // Left with less than the drums take folded, it fills the room rather than showing a
+        // sliver of them.
+        let mut g = self.panel_geo_at(true);
+        let left = room - g.panel_h();
+        if left > 0.0 && left < DRUMS_LEAST {
+            g.content_h += left;
+            g.room.height += left;
+        }
+        g
     }
 
     /// The panel's height with the options' lines at its width (none while closed).
@@ -725,14 +818,32 @@ impl Tangents {
         let g = self.panel_geo();
         let l = g.l;
         let grid = self.matrix_grid(&scale, &l);
-        let options = container(self.panel_options(&l)).padding(Padding { left: OPT_INSET, ..Padding::ZERO });
-        let left = column![grid, space().height(6), options].width(l.left).padding(Padding { top: PAD, bottom: PAD, ..Padding::ZERO });
+        let options = container(self.panel_options(&l, &g.trans)).padding(Padding { left: OPT_INSET, ..Padding::ZERO });
+        let left = column![grid, space().height(6), options].width(l.left);
         let (x, y) = info_place(g.room, g.comp);
         let info = container(self.chord_info(g.comp.width, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
-        let scratch = container(self.scratchpad_view(g.room.width)).height(g.scratch_h);
-        let right = column![scratch, info].padding([PAD, SIDE_PAD]);
-        let right = container(right).width(l.right).height(Length::Fill).style(theme::secondary_side);
-        let body = row![left, right];
+        let strip = g.trans.strip;
+        let scratch: Element<'_, Message> = container(self.scratchpad_view(if strip { g.trans.w } else { g.room.width })).height(g.scratch_h).into();
+        // The scratchpad and the transition block, over and under the info or across the panel
+        // over and under both sides (the other place an empty slot).
+        let block = self.transition(&g.trans);
+        let none = || -> Element<'_, Message> { space().height(0).into() };
+        let (head, foot, over, under) = if strip { (none(), none(), scratch, block) } else { (scratch, block, none(), none()) };
+        let pad = g.pad();
+        let side_pad = if strip { 0.0 } else { pad };
+        let left = left.padding(Padding { top: side_pad, ..Padding::ZERO });
+        let right = column![head, info, foot].padding([side_pad, SIDE_PAD]);
+        let right = container(right).width(l.right).height(Length::Fill).style(move |t| {
+            let mut s = theme::secondary_side(t);
+            if strip {
+                s.border.radius = 0.0.into();
+            }
+            s
+        });
+        let edge = if strip { pad } else { 0.0 };
+        let over = container(over).width(OPT_INSET + g.trans.w).padding(Padding { left: OPT_INSET, top: edge, ..Padding::ZERO });
+        let under = container(under).padding(Padding { left: OPT_INSET, bottom: edge, ..Padding::ZERO });
+        let body = column![over, row![left, right].height(Length::Fill), under];
         let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
         let body = mouse_area(body).on_move(move |p| msg(PanelMsg::Move(p)));
         // The chord dragged, under the pointer (an empty pin when there is none).
@@ -783,7 +894,7 @@ impl Tangents {
             let mut line = Row::new().spacing(l.gap).align_y(Alignment::Center).height(bh);
             let (words, size) = row_label(r.kind, &r.label, bw);
             let words = text(words).type_size(size).color(theme::text_faint()).wrapping(text::Wrapping::None);
-            line = line.push(container(words).width(bw).center_x(bw).clip(true));
+            line = line.push(container(words).width(bw).center_x(bw).center_y(bh).padding(Padding { bottom: super::chords::BLOCK_FOOT, ..Padding::ZERO }).clip(true));
             for (d, c) in r.cells.iter().enumerate() {
                 let Some(c) = c else {
                     line = line.push(space().width(bw));
@@ -941,29 +1052,22 @@ impl Tangents {
         column![title, space().height(4), drawing].width(w).into()
     }
 
+    /// The transition block (see [`Trans`]): its caption, then its groups' lines.
+    fn transition(&self, t: &Trans) -> Element<'_, Message> {
+        let groups = self.transition_groups([1.0, t.pad], t.slider);
+        let note = quiet(if t.strip { self.options_note() } else { "" });
+        let head = container(row![caption("transition"), note].spacing(GROUP_GAP)).height(t.head).clip(true);
+        column![space().height(t.gap), head, option_lines(groups, &t.lines, t.line)].width(t.w).into()
+    }
+
     /// The options: groups of one of a few and toggles, flowed into lines (see [`flow`]); a
     /// line of quiet notes under them (empty when there is nothing to say).
-    fn panel_options(&self, l: &Layout) -> Element<'_, Message> {
-        let mut groups = self.option_groups(l.compact);
-        let lines = flow(&self.option_widths(l.compact), l.options);
-        let line_h = if l.compact { OPTION_H_COMPACT } else { OPTION_H };
-        let mut slots: Vec<Option<Element<'_, Message>>> = groups.drain(..).map(Some).collect();
-        let mut col = Column::new();
-        for line in lines {
-            let mut r = Row::new().spacing(GROUP_GAP).align_y(Alignment::Center).height(line_h);
-            for i in line {
-                if let Some(e) = slots.get_mut(i).and_then(Option::take) {
-                    r = r.push(e);
-                }
-            }
-            col = col.push(r);
-        }
-        col.push(
-            container(text(self.options_note()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None))
-                .height(NOTE_H)
-                .clip(true),
-        )
-        .into()
+    fn panel_options(&self, l: &Layout, t: &Trans) -> Element<'_, Message> {
+        let pad = option_pad(l);
+        let lines = flow(&self.option_widths(pad), l.options);
+        let col = option_lines(self.option_groups([1.0, pad]), &lines, t.line);
+        let (note, h) = if t.strip { ("", 0.0) } else { (self.options_note(), NOTE_H) };
+        col.push(container(quiet(note)).height(h).clip(true)).into()
     }
 
     fn options_note(&self) -> &'static str {
@@ -979,18 +1083,39 @@ impl Tangents {
         }
     }
 
-    fn option_groups(&self, compact: bool) -> Vec<Element<'_, Message>> {
+    /// How the chords are built, and play on hover.
+    fn option_groups(&self, pad: [f32; 2]) -> Vec<Element<'_, Message>> {
         let field = &self.projects.meta.chords;
-        let pad = [1.0, if compact { 5.0 } else { 7.0 }];
         let msg = Message::Chords;
         let opt = |label: &str, on: bool, m: ChordMsg| (label.to_string(), on, Some(msg(m)));
-        let with = |c: &'static str, e: Element<'static, Message>| -> Element<'static, Message> {
-            row![caption(c), e].spacing(6).align_y(Alignment::Center).into()
-        };
         let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
         let words = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"];
         let inversion = (0..tones).map(|i| opt(words[i.min(6)], field.inversion % tones == i, ChordMsg::Inversion(i))).collect();
-        let inversion = with("inversion", controls::group_padded(inversion, pad));
+        let inversion = captioned("inversion", controls::group_padded(inversion, pad));
+        let voicing = captioned(
+            "voicing",
+            controls::group_padded(
+                vec![
+                    opt("shell", field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)),
+                    opt("full", field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full)),
+                ],
+                pad,
+            ),
+        );
+        let (_, held) = self.lead_groups(pad);
+        let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
+        let hover = crate::ui::audio_header::tip(hover, "play on hover: a chord sounds when the pointer rests on it, stopped or playing");
+        let mut groups = vec![inversion, voicing, held, hover];
+        if SHOW_MODE {
+            groups.push(self.mode_group());
+        }
+        groups
+    }
+
+    /// The mode the matrix borrows from (see [`SHOW_MODE`]).
+    fn mode_group(&self) -> Element<'_, Message> {
+        let field = &self.projects.meta.chords;
+        let msg = Message::Chords;
         let (_, mode) = self.key_of_active();
         let borrowing = self.view.popup == Some(Popup::ChordMode);
         let borrow_label = field.borrow.clone().unwrap_or_else(|| "own scale".into());
@@ -1012,17 +1137,16 @@ impl Tangents {
         if field.borrow.is_some() {
             borrow_row = borrow_row.push(controls::action("own", Some(msg(ChordMsg::Borrow(None)))));
         }
-        let voicing = with(
-            "voicing",
-            controls::group_padded(
-                vec![
-                    opt("shell", field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)),
-                    opt("full", field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full)),
-                ],
-                pad,
-            ),
-        );
-        let rule = with(
+        borrow_row.into()
+    }
+
+    /// How a chord comes in, two groups a row: depth, velocity dimming; rule, pin lowest;
+    /// timing, lead-in.
+    fn transition_groups(&self, pad: [f32; 2], slider: f32) -> Vec<Element<'_, Message>> {
+        let field = &self.projects.meta.chords;
+        let msg = Message::Chords;
+        let opt = |label: &str, on: bool, m: ChordMsg| (label.to_string(), on, Some(msg(m)));
+        let rule = captioned(
             "rule",
             controls::group_padded(
                 vec![
@@ -1034,7 +1158,7 @@ impl Tangents {
             ),
         );
         let pin = controls::toggle("pin lowest to root", field.pin_lowest, Some(msg(ChordMsg::PinLowest)));
-        let timing = with(
+        let timing = captioned(
             "timing",
             controls::group_padded(
                 vec![
@@ -1045,12 +1169,34 @@ impl Tangents {
                 pad,
             ),
         );
-        let (lead, held) = self.lead_groups(pad);
-        let (depth, dim) = self.depth_groups();
-        let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
-        let hover = crate::ui::audio_header::tip(hover, "play on hover: a chord sounds when the pointer rests on it, stopped or playing");
-        vec![inversion, borrow_row.into(), voicing, rule, depth, dim, pin, timing, lead, held, hover]
+        let (lead, _) = self.lead_groups(pad);
+        let (depth, dim) = self.depth_groups(slider);
+        vec![depth, dim, rule, pin, timing, lead]
     }
+}
+
+/// The options' labels' padding for their width.
+fn option_pad(l: &Layout) -> f32 {
+    if l.compact || l.options < OPTIONS_ROOMY { 5.0 } else { 7.0 }
+}
+
+/// A faint line of words.
+fn quiet<'a>(words: &'a str) -> Element<'a, Message> {
+    text(words).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None).into()
+}
+
+/// A group after its caption.
+fn captioned<'a>(c: &'static str, e: Element<'a, Message>) -> Element<'a, Message> {
+    row![caption(c), e].spacing(6).align_y(Alignment::Center).into()
+}
+
+/// The groups on their lines, each `h` high.
+fn option_lines<'a>(groups: Vec<Element<'a, Message>>, lines: &[Vec<usize>], h: f32) -> Column<'a, Message> {
+    let mut slots: Vec<Option<Element<'_, Message>>> = groups.into_iter().map(Some).collect();
+    lines.iter().fold(Column::new(), |col, line| {
+        let r = Row::new().spacing(GROUP_GAP).align_y(Alignment::Center).height(h);
+        col.push(line.iter().fold(r, |r, i| r.push(slots.get_mut(*i).and_then(Option::take))))
+    })
 }
 
 // ---- look steps --------------------------------------------------------------------------------

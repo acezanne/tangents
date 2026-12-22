@@ -52,7 +52,7 @@ use std::time::{Duration, Instant};
 /// The take's lane's height.
 pub const LANE_H: f32 = 64.0;
 /// A part block's height (the chord blocks' too).
-pub const BLOCK_H: f32 = 30.0;
+pub const BLOCK_H: f32 = 28.0;
 /// The ease of the time axis' rescaling (seconds), and the lane's sliding out.
 const EASE: f64 = 0.12;
 const OPEN: Duration = Duration::from_millis(200);
@@ -841,7 +841,7 @@ impl Tangents {
         LANE_H * (1.0 - (1.0 - k) * (1.0 - k)) + 4.0
     }
 
-    /// The take's lane under the chord row (no height without a take), its buttons at its right.
+    /// The take's lane over the chord row (no height without a take), its buttons at its right.
     pub(super) fn take_lane(&self) -> Element<'_, Message> {
         let h = self.take_lane_h();
         let Some(t) = self.sections.take.as_ref().filter(|_| h >= 1.0) else {

@@ -753,14 +753,14 @@ mod tests {
     }
 
     #[test]
-    fn a_shapes_panel_is_pinned_just_left_of_the_canvas_level_with_the_events_lane() {
+    fn a_shapes_panel_is_pinned_just_left_of_the_canvas_under_the_compact_row() {
         let origin = Point::new(300.0, 160.0);
         let mut a = app();
         let _ = a.update(Message::SetEditor(Editor::Canvas));
         let (x, y) = a.panel_at();
         let p = pinned_spot(false, origin, Point::new(x, y));
         assert_eq!((origin.x + p.x, origin.y + p.y), (x, y), "where it is asked to be");
-        assert_eq!(y, a.capture_top(), "level with the events lane");
+        assert_eq!(y, a.panel_top(), "under the compact row");
         let w = crate::app::shape_panel::NARROW_W;
         assert_eq!(pinned_spot(true, origin, Point::new(x, y)), Point::new(-PANEL_GAP - w, 0.0), "beside the history's timeline: left of the canvas");
     }
