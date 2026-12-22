@@ -80,6 +80,8 @@ pub struct Toolbar<'a> {
     /// The matrix window is open, and its connections (rows), shown as cords on its button.
     pub matrix_open: bool,
     pub matrix: Vec<hero_buttons::Cable>,
+    /// The chord sheet window is open.
+    pub sheet_open: bool,
     /// The performance panel's button: shown once a control exists; whether it is open.
     pub perf: Option<bool>,
     /// The way back to the welcome screen: the wordmark's handle as a dot (see `app::lead`),
@@ -113,6 +115,8 @@ pub struct Fit {
     /// The centre's buttons at their smaller sizes (at the least widths, after the new project
     /// button).
     pub compact: bool,
+    /// Smaller still ([`CENTRE_TIGHT`]).
+    pub tight: bool,
     /// The folder glyph in the project's trigger (at the least widths it gives way: the way-back
     /// dot beside it marks the place).
     pub folder: bool,
@@ -120,11 +124,17 @@ pub struct Fit {
 
 impl Fit {
     pub fn centre(&self) -> Centre {
-        if self.compact { CENTRE_COMPACT } else { CENTRE_FULL }
+        if self.tight {
+            CENTRE_TIGHT
+        } else if self.compact {
+            CENTRE_COMPACT
+        } else {
+            CENTRE_FULL
+        }
     }
 }
 
-/// The centre's sizes: the play button, and the round ones (add, matrix, performance; record,
+/// The centre's sizes: the play button, and the round ones (add, matrix, chord sheet, performance; record,
 /// to the start).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Centre {
@@ -141,15 +151,17 @@ pub struct Centre {
 /// The sizes the centre has room for from a little over the least width up, and below that.
 pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0, gap: 8.0, near: 6.0, sep: theme::GROUP_GAP / 2.0 + 2.0 };
 pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0, gap: 6.0, near: 2.0, sep: 6.0 };
+/// At the least widths, where even those leave the left end no room.
+pub const CENTRE_TIGHT: Centre = Centre { round: 20.0, gap: 4.0, ..CENTRE_COMPACT };
 /// Between the making group and the record button, at the least (it is centred in its room, so
 /// it is mostly more).
 const MAKE_MIN: f32 = 12.0;
 
 impl Centre {
-    /// The making group's width: add, matrix and the performance panel's button (its room kept
+    /// The making group's width: add, matrix, chord sheet and the performance panel's button (its room kept
     /// whether it shows or not).
     pub fn make_w(self) -> f32 {
-        3.0 * self.round + 2.0 * self.gap
+        4.0 * self.round + 3.0 * self.gap
     }
 }
 
@@ -276,6 +288,7 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         name_w: 0.0,
         new_button: true,
         compact: false,
+        tight: false,
         folder: true,
     };
     let steps = [
@@ -300,7 +313,8 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
     let compact = room(CENTRE_FULL, recording, true) < NAME_MIN_W || cut;
     let centre = if compact { CENTRE_COMPACT } else { CENTRE_FULL };
     let at = step(centre);
-    let mut f = Fit { compact, ..steps[at] };
+    let tight = compact && room(CENTRE_COMPACT, recording, false) < NAME_MIN_W;
+    let mut f = Fit { compact, tight, ..steps[at] };
     if at == last {
         // The light/dark button stays where the scale's name is whole beside it; else it gives
         // way and the name takes the room (no more than it needs, so a wider window is never
@@ -317,6 +331,8 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
             mode_room(centre).min(whole.max(MODE_MIN_W))
         };
     }
+    // The left end beside the centre as it is shown.
+    let centre = f.centre();
     f.new_button = recording || room(centre, true, true) >= NAME_MIN_W;
     f.folder = room(centre, f.new_button, true) >= NAME_MIN_W;
     let room_l = room(centre, f.new_button, f.folder);
@@ -388,7 +404,7 @@ impl<'a> Toolbar<'a> {
         row![west, play, east].spacing(CENTRE_GAP).align_y(Alignment::Center).width(Length::Fill).height(theme::TOOLBAR_H).into()
     }
 
-    /// Add (its menu opens on hover too), the matrix, the performance panel's button.
+    /// Add (its menu opens on hover too), the matrix, the chord sheet, the performance panel's button.
     fn making(&mut self, c: Centre) -> Element<'a, Message> {
         let hover = Message::AddHover;
         // Always the same shape (a mouse area round the button, the popover round that), so
@@ -398,7 +414,7 @@ impl<'a> Toolbar<'a> {
             .on_exit(hover(AddHoverMsg::Button(false)));
         let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
         let matrix = matrix_button(self.matrix_open, std::mem::take(&mut self.matrix), c.round);
-        let mut make = row![add, matrix].spacing(c.gap).align_y(Alignment::Center);
+        let mut make = row![add, matrix, sheet_button(self.sheet_open, c.round)].spacing(c.gap).align_y(Alignment::Center);
         if let Some(open) = self.perf {
             make = make.push(perf_button(open, c.round));
         }
@@ -726,6 +742,13 @@ fn matrix_button<'a>(open: bool, cables: Vec<hero_buttons::Cable>, d: f32) -> El
         .into()
 }
 
+/// The chord sheet window's button (the toolbar's, the piano room's): a grid of cells (see
+/// `hero_buttons`); lit while the window is open.
+pub fn sheet_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
+    let b = hero_buttons::sheet(open, d, Message::Super(crate::app::super_matrix::SuperMsg::Open));
+    tipped(b, "chord sheet", iced::widget::tooltip::Position::Bottom)
+}
+
 /// The record button's lamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lamp {
@@ -898,7 +921,8 @@ mod tests {
                     && f.light >= last.light
                     && f.snap >= last.snap
                     && f.mode_w >= last.mode_w
-                    && f.compact <= last.compact,
+                    && f.compact <= last.compact
+                    && f.tight <= last.tight,
                 "at {w}: {f:?} after {last:?}"
             );
             last = f;

@@ -1,4 +1,4 @@
-//! The super matrix: a window of its own (as the mod matrix's, see `matrix_window`) with every
+//! The super matrix ("chord sheet" to the user): a window of its own (as the mod matrix's, see `matrix_window`) with every
 //! chord there is, more or less (see `model::super_chords`), the scratchpad, and progression
 //! rows (see `model::progressions`).
 //!
@@ -19,6 +19,7 @@
 //! by hand, and closing the window.
 
 use super::key_panel::{self, KeyMsg};
+use super::look_feel::LookMsg;
 use super::matrix_window;
 use super::nav::Screen;
 use super::piano_room::RoomMsg;
@@ -27,6 +28,7 @@ use super::piano_room::sound::{FROM_CHORDS, RoomLink};
 use super::scoped::Scoped;
 use super::{Message, Tangents, keys};
 use crate::model::chords::Abs;
+use crate::model::note_colour::System;
 use crate::model::progressions::{self, Progression, Snap};
 use crate::model::project::{ProjectFile, WindowPlace};
 use crate::model::sections::Section;
@@ -85,13 +87,19 @@ pub struct Edge {
 
 #[derive(Clone, Debug)]
 pub enum SuperMsg {
-    /// The button in the chord panel or the piano room: the window opened, or brought forward.
+    /// The button in the toolbar or the piano room: the window opened, or brought forward.
     Open,
     /// A press on the title strip: move the window.
     Drag,
     Placed(window::Id, bool),
     /// The key's popover, and what is in it (the toolbar's own columns).
     Key(KeyMsg),
+    /// The chords outside the scale dimmed, or drawn like the others.
+    Dim,
+    /// The note colours' list opened or closed; closed; a system chosen (the look's own setting).
+    Schemes,
+    SchemesClose,
+    Scheme(System),
     Press(From),
     Click(From),
     Hover(From),
@@ -161,6 +169,9 @@ pub struct SuperUi {
     pub window: Option<window::Id>,
     pub place: Option<WindowPlace>,
     place_changed: bool,
+    /// The chords outside the scale are not dimmed (kept in the prefs).
+    pub dim_off: bool,
+    pub schemes_open: bool,
     pub owner: Option<Owner>,
     /// The key the grid is made for, and the grid: a row per quality, a cell per root.
     pub key: Option<(u8, String)>,
@@ -181,8 +192,8 @@ pub struct SuperUi {
 }
 
 impl SuperUi {
-    pub fn new(place: Option<WindowPlace>) -> SuperUi {
-        SuperUi { place, ..SuperUi::default() }
+    pub fn new(place: Option<WindowPlace>, dim_off: bool) -> SuperUi {
+        SuperUi { place, dim_off, ..SuperUi::default() }
     }
 
     /// The window's size (its last known).
@@ -373,7 +384,7 @@ impl Tangents {
         self.super_silence();
         self.keep_super_place();
         let u = std::mem::take(&mut self.super_ui);
-        self.super_ui.place = u.place;
+        (self.super_ui.place, self.super_ui.dim_off) = (u.place, u.dim_off);
         u.window.map_or_else(Task::none, window::close)
     }
 
@@ -385,6 +396,17 @@ impl Tangents {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
             prefs.super_window = self.super_ui.place;
+            let r = store.write_prefs(&prefs);
+            self.report(r);
+        }
+    }
+
+    /// The chords outside the scale dimmed or not, into the prefs.
+    fn super_dim(&mut self) {
+        self.super_ui.dim_off = !self.super_ui.dim_off;
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            prefs.super_dim_off = self.super_ui.dim_off;
             let r = store.write_prefs(&prefs);
             self.report(r);
         }
@@ -434,7 +456,7 @@ impl Tangents {
                 if u.press.take().is_some() | u.edge.take().is_some() {
                     (u.dragging, u.from, u.over) = (false, None, None);
                 } else if u.renaming.take().is_none() {
-                    u.key_open = false;
+                    (u.key_open, u.schemes_open) = (false, false);
                 }
                 Task::none()
             }
@@ -457,6 +479,16 @@ impl Tangents {
             SuperMsg::Drag => return self.super_ui.window.map_or_else(Task::none, window::drag),
             SuperMsg::Placed(id, on) => return self.super_placed(id, on),
             SuperMsg::Key(k) => return self.super_key_msg(k),
+            SuperMsg::Dim => self.super_dim(),
+            SuperMsg::Schemes => {
+                let u = &mut self.super_ui;
+                (u.schemes_open, u.key_open) = (!u.schemes_open, false);
+            }
+            SuperMsg::SchemesClose => self.super_ui.schemes_open = false,
+            SuperMsg::Scheme(s) => {
+                self.super_ui.schemes_open = false;
+                return self.update(Message::Look(LookMsg::System(s)));
+            }
             SuperMsg::Press(s) => {
                 let u = &mut self.super_ui;
                 (u.press, u.dragging, u.from) = (Some(s), false, None);
@@ -551,6 +583,7 @@ impl Tangents {
         match k {
             KeyMsg::Toggle => {
                 self.super_ui.key_open = !self.super_ui.key_open;
+                self.super_ui.schemes_open = false;
                 let sel = names.iter().position(|m| *m == mode).unwrap_or(0);
                 self.super_ui.list_top = key_panel::keep_in_view(sel.saturating_sub(MODES_IN_VIEW / 2), sel, MODES_IN_VIEW, names.len());
             }
@@ -830,6 +863,7 @@ impl Tangents {
 impl Tangents {
     /// `super:<part>…`: the window open (in the piano room, the room's), with `demo` (four
     /// scratchpad chords and two progression rows), `key` (the key's popover open),
+    /// `dim` (the dimming switched), `schemes` (the note colours' list open),
     /// `hover=<quality>` (the pointer on that chord of the third column), `drag` (a chord over
     /// the first row's third place).
     pub(super) fn look_super(&mut self, spec: &str) -> bool {
@@ -857,6 +891,10 @@ impl Tangents {
                 }
                 "key" => {
                     let _ = self.super_msg(SuperMsg::Key(KeyMsg::Toggle));
+                }
+                "dim" => self.super_dim(),
+                "schemes" => {
+                    let _ = self.super_msg(SuperMsg::Schemes);
                 }
                 "drag" => {
                     let Some(a) = cell(10, 1) else { return false };

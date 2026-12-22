@@ -1,6 +1,7 @@
 //! The toolbar's hero buttons, drawn on canvases: play as a flat disc of machined metal with a
 //! sharp cut edge, the add "+" on a candy swirl, and the modulation matrix as a ring of small
-//! jacks, a slack patch cord between two of them for each connection (up to [`MAX_CABLES`]).
+//! jacks, a slack patch cord between two of them for each connection (up to [`MAX_CABLES`]); and
+//! the chord sheet beside it, a small grid of cells on the same ground.
 //!
 //! Each stays a real `button` (its message, its hit area); the canvas reads hover from the
 //! pointer, keeps its own pressed look (it sees the press before the button does, and lets it
@@ -40,6 +41,12 @@ pub fn add<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> {
 /// window is.
 pub fn matrix<'a, M: Clone + 'a>(open: bool, cables: Vec<Cable>, d: f32, press: M) -> Element<'a, M> {
     button(canvas::Canvas::new(Jacks { open, cables }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
+}
+
+/// The chord sheet window's button, `d` round: a small grid of cells, one filled; `open` while
+/// the window is.
+pub fn sheet<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> {
+    button(canvas::Canvas::new(Cells { open }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
 // ---- shared ---------------------------------------------------------------------------------
@@ -467,28 +474,37 @@ impl<M> canvas::Program<M> for Jacks {
     }
 }
 
-fn jacks(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool, cables: &[Cable]) {
-    let d = size.width.min(size.height);
-    let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
-    // Under the pointer or open: the round ground the other round buttons get.
+/// Under the pointer or open: the round ground the other round buttons get; open, its ring.
+fn ground(f: &mut Frame, c: Point, d: f32, open: bool, hot: bool, pressed: bool) {
     if open || hot {
         f.fill(&Path::circle(c, d / 2.0 - 0.5), if pressed { theme::surface_2() } else { theme::surface() });
     }
     if open {
         f.stroke(&Path::circle(c, d / 2.0 - 1.0), line(1.0, theme::fade(theme::accent(), 0.55)));
     }
-    let r = d * 0.34;
-    let s = d / 30.0;
-    let ends = endpoints(&cables.iter().map(|k| k.id).collect::<Vec<_>>());
-    // The dots' inks: plain ones dim (the text's when hot, the accent's when open), a patched
-    // one in its cable's colour.
-    let plain = if open {
+}
+
+/// A window button's plain ink: dim, the text's when hot, the accent's when open.
+fn plain_ink(open: bool, hot: bool) -> Color {
+    if open {
         theme::accent()
     } else if hot {
         theme::text()
     } else {
         theme::text_dim()
-    };
+    }
+}
+
+fn jacks(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool, cables: &[Cable]) {
+    let d = size.width.min(size.height);
+    let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
+    ground(f, c, d, open, hot, pressed);
+    let r = d * 0.34;
+    let s = d / 30.0;
+    let ends = endpoints(&cables.iter().map(|k| k.id).collect::<Vec<_>>());
+    // The dots' inks: plain ones dim (the text's when hot, the accent's when open), a patched
+    // one in its cable's colour.
+    let plain = plain_ink(open, hot);
     let mut inks: [Option<Color>; DOTS] = [None; DOTS];
     let cord = |f: &mut Frame, (a, b): (usize, usize), stroke: Stroke<'_>| {
         let (pa, pb) = (dot_at(c, r, a), dot_at(c, r, b));
@@ -530,6 +546,44 @@ fn jacks(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool, cables
         let hub = c + Vector::new(0.0, 0.3 * r);
         f.fill(&Path::circle(hub, 1.6 * s), theme::background());
         f.stroke(&Path::circle(hub, 1.6 * s), line(1.0, theme::text()));
+    }
+}
+
+// ---- chord sheet: a grid of cells -----------------------------------------------------------
+
+struct Cells {
+    open: bool,
+}
+
+impl<M> canvas::Program<M> for Cells {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &canvas::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<M>> {
+        track(state, event, bounds, cursor)
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+        let (open, hot, pressed) = (self.open, cursor.is_over(bounds), state.pressed);
+        vec![cached(state, renderer, bounds.size(), bits(&[open, hot, pressed]), |f| cells(f, bounds.size(), open, hot, pressed))]
+    }
+}
+
+/// Three by three cells in thin lines, one of them filled: a chord in the sheet.
+fn cells(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool) {
+    let d = size.width.min(size.height);
+    let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
+    ground(f, c, d, open, hot, pressed);
+    let ink = plain_ink(open, hot);
+    let s = d / 30.0;
+    let (w, h, gap) = (4.6 * s, 3.8 * s, 1.8 * s);
+    for i in 0..9 {
+        let (x, y) = ((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0);
+        let at = Point::new(c.x + x * (w + gap) - w / 2.0, c.y + y * (h + gap) - h / 2.0);
+        let cell = Path::rounded_rectangle(at, Size::new(w, h), (0.8 * s).into());
+        if i == 4 {
+            f.fill(&cell, ink);
+        }
+        f.stroke(&cell, line(0.9 * s.max(0.85), ink));
     }
 }
 

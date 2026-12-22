@@ -35,8 +35,8 @@ pub const SCRIABIN: [u32; 12] =
 
 /// NEWTON: the spectrum laid over the scale in Opticks (1704): C red, D orange, E yellow, F green,
 /// G blue, A indigo, B violet. He named the seven only: the five chromatic notes are the halfway
-/// mixes of their neighbours (see [`newton`]).
-pub const NEWTON7: [(u8, u32); 7] = [(0, 0xff0000), (2, 0xff8000), (4, 0xffff00), (5, 0x00c040), (7, 0x0050ff), (9, 0x4b0082), (11, 0x8f00ff)];
+/// mixes of their neighbours (see [`newton`]). The indigo is a blue one, to stand apart from the violet.
+pub const NEWTON7: [(u8, u32); 7] = [(0, 0xff0000), (2, 0xff8000), (4, 0xffff00), (5, 0x00c040), (7, 0x0050ff), (9, 0x3a2fd0), (11, 0x8f00ff)];
 
 /// RIMSKY-KORSAKOV: his key colours as Yastrebtsev reported them (C white, D sunny yellow, E
 /// sapphire blue, F green, G brownish gold, A rose, B steel blue with a gleam, F# grey-green, Db
@@ -45,9 +45,10 @@ pub const RIMSKY: [u32; 12] =
     [0xffffff, 0x8c7393, 0xffd700, 0x4a5a6e, 0x0f52ba, 0x2e8b57, 0x8fa98f, 0xb8860b, 0x9a7fa6, 0xff9eb5, 0x3d3d55, 0x4a6e8c];
 
 /// CASTEL: Louis-Bertrand Castel's ocular harpsichord (1734): C blue, C# celadon, D green, D#
-/// olive, E yellow, F apricot, F# orange, G red, G# crimson, A violet, A# agate, B indigo.
+/// olive, E yellow, F apricot, F# orange, G red, G# crimson, A violet, A# agate (a
+/// lavender one, between its neighbours), B indigo (as Newton's).
 pub const CASTEL: [u32; 12] =
-    [0x0047ab, 0xace1af, 0x00a050, 0x808000, 0xffe000, 0xfbbf8f, 0xff8000, 0xff0000, 0xb0102c, 0x8f00ff, 0x9c5b4f, 0x4b0082];
+    [0x0047ab, 0xace1af, 0x00a050, 0x808000, 0xffe000, 0xfbbf8f, 0xff8000, 0xff0000, 0xb0102c, 0x8f00ff, 0x7a6fc0, 0x3a2fd0];
 
 impl System {
     pub const ALL: [System; 5] = [System::Fifths, System::Scriabin, System::Newton, System::Rimsky, System::Castel];
@@ -192,17 +193,17 @@ mod tests {
         );
         assert_eq!(
             row(System::Castel),
-            ["#0047ab", "#ace1af", "#00a050", "#808000", "#ffe000", "#fbbf8f", "#ff8000", "#ff0000", "#b0102c", "#8f00ff", "#9c5b4f", "#4b0082"]
+            ["#0047ab", "#ace1af", "#00a050", "#808000", "#ffe000", "#fbbf8f", "#ff8000", "#ff0000", "#b0102c", "#8f00ff", "#7a6fc0", "#3a2fd0"]
         );
     }
 
     #[test]
     fn newton_names_seven_and_the_chromatic_five_are_halfway_mixes() {
         let n = row(System::Newton);
-        assert_eq!([&n[0], &n[2], &n[4], &n[5], &n[7], &n[9], &n[11]], ["#ff0000", "#ff8000", "#ffff00", "#00c040", "#0050ff", "#4b0082", "#8f00ff"]);
+        assert_eq!([&n[0], &n[2], &n[4], &n[5], &n[7], &n[9], &n[11]], ["#ff0000", "#ff8000", "#ffff00", "#00c040", "#0050ff", "#3a2fd0", "#8f00ff"]);
         // C# between red and orange, D# between orange and yellow, F# green/blue, G# blue/indigo,
         // A# indigo/violet.
-        assert_eq!([&n[1], &n[3], &n[6], &n[8], &n[10]], ["#ff4000", "#ffc000", "#0088a0", "#2628c1", "#6d00c1"]);
+        assert_eq!([&n[1], &n[3], &n[6], &n[8], &n[10]], ["#ff4000", "#ffc000", "#0088a0", "#1d40e8", "#6518e8"]);
     }
 
     #[test]

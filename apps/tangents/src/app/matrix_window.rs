@@ -424,7 +424,7 @@ impl Tangents {
         if self.mx.window == Some(id) {
             "tangents · matrix".into()
         } else if self.super_ui.window == Some(id) {
-            "tangents · super matrix".into()
+            "tangents · chord sheet".into()
         } else {
             "tangents".into()
         }

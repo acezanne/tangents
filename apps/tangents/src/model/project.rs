@@ -85,6 +85,9 @@ pub struct Prefs {
     /// Where the super matrix window was last (see `app::super_matrix`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub super_window: Option<WindowPlace>,
+    /// Its chords from outside the scale are drawn like the others, not dimmed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub super_dim_off: bool,
     /// Where the audio loop dialog was last, in the main window (see `app::loop_dialog`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_dialog: Option<WindowPlace>,
@@ -425,6 +428,7 @@ impl Default for Prefs {
             piano_room: None,
             matrix_window: None,
             super_window: None,
+            super_dim_off: false,
             loop_dialog: None,
             copy_audio_off: false,
             midi_inputs_off: Vec::new(),

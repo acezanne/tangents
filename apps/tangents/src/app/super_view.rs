@@ -2,8 +2,9 @@
 //! the key, the grid (a row a chord quality, a column a root, by fifths from the tonic), and
 //! under it the scratchpad and the progression rows.
 //!
-//! The key's chords stand out (their colour, full ink); the others are fainter the fewer of
-//! their notes are in the scale. A chord sounding is lit wherever it is.
+//! The cells are the chord panel's (see `Tangents::matrix_block`), as high as fills the window
+//! down to the scratchpad; the colours of those outside the scale are fainter the fewer of their
+//! notes are in it (unless switched off). A chord sounding is lit wherever it is.
 
 use super::chord_panel::{PAD_SLOT, abs_label, chord_words, insertion, pad_rows};
 use super::chords::{plain_block, root_ink};
@@ -11,6 +12,7 @@ use super::key_panel::{self, KeyMsg};
 use super::super_matrix::{Cell, Edge, From, MODES_IN_VIEW, Over, SuperMsg};
 use super::{Message, Tangents};
 use crate::model::chords::{Abs, Scale};
+use crate::model::note_colour::System;
 use crate::model::progressions::Progression;
 use crate::model::scales::{NOTE_NAMES, mode_names};
 use crate::model::super_chords::QUALITIES;
@@ -23,14 +25,14 @@ use crate::ui::theme::{self, Typeset as _};
 use iced::mouse::Interaction;
 use iced::widget::tooltip::Position;
 use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, stack, text, text_input};
-use iced::{Alignment, Color, Element, Length, Padding};
+use iced::{Alignment, Element, Length, Padding};
 
 const TITLE_H: f32 = 44.0;
 const LIGHTS_W: f32 = if cfg!(target_os = "macos") { 78.0 } else { 18.0 };
-/// The window's sides, the row labels' column, a cell's height and the gaps.
+/// The window's sides, the row labels' column, a cell's least height and the gaps.
 const SIDE: f32 = 16.0;
 const LABEL_W: f32 = 58.0;
-const CELL_H: f32 = 20.0;
+const CELL_MIN_H: f32 = 20.0;
 const GAP: f32 = 2.0;
 const HEAD_H: f32 = 18.0;
 /// The scratchpad's blocks, a progression row's height, its name's and its buttons' room.
@@ -51,15 +53,6 @@ fn msg(m: SuperMsg) -> Message {
 
 fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Position) -> Element<'a, Message> {
     iced::widget::tooltip(e, container(text(s).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
-}
-
-/// The button that opens the window (the chord panel's, the piano room's).
-pub(super) fn open_button<'a>() -> Element<'a, Message> {
-    tip(
-        menu::icon_button(Icon::Window, 11.0, Some(msg(SuperMsg::Open)), false),
-        "super matrix: every chord, the scratchpad and progressions, in a window of its own",
-        Position::Bottom,
-    )
 }
 
 /// A small button over a block's corner, there while the pointer is on the block (else an empty
@@ -106,8 +99,11 @@ impl Tangents {
         let lower = column![self.super_pad(inner), self.super_progressions(inner)].spacing(10);
         let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
             .max_height((size.height - TITLE_H) * LOWER_SHARE);
-        let grid =
-            theme::scroll(container(self.super_cells(inner)).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Fill);
+        let grid = iced::widget::responsive(move |room| {
+            theme::scroll(container(self.super_cells(inner, room.height)).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO }))
+                .height(Length::Fill)
+                .into()
+        });
         let rule = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         let body = column![self.super_head(inner), grid, rule, lower]
             .spacing(8)
@@ -152,14 +148,38 @@ impl Tangents {
         let what = if self.super_in_room() { "piano room" } else { "" };
         let title = row![
             space().width(LIGHTS_W),
-            text("super matrix").type_size(theme::TEXT_MD).color(theme::text_dim()),
+            text("chord sheet").type_size(theme::TEXT_MD).color(theme::text_dim()),
             text(what).type_size(theme::CAPTION).color(theme::text_faint()),
             space().width(Length::Fill),
+            self.super_dim_toggle(),
+            self.super_schemes(),
             key
         ]
         .spacing(10)
         .align_y(Alignment::Center);
         container(title.padding(Padding { right: SIDE, ..Padding::ZERO })).height(TITLE_H).center_y(TITLE_H).into()
+    }
+
+    fn super_dim_toggle(&self) -> Element<'_, Message> {
+        let b = controls::toggle("dim off-scale", !self.super_ui.dim_off, Some(msg(SuperMsg::Dim)));
+        tip(b, "chords from outside the scale fainter, the fewer of their notes are in it", Position::Bottom)
+    }
+
+    /// The note colours' system: the look's setting (see `look_feel`), here too.
+    fn super_schemes(&self) -> Element<'_, Message> {
+        let look = self.look.prefs.note_colours;
+        let open = self.super_ui.schemes_open;
+        let list = open.then(|| {
+            let items = System::ALL.into_iter().map(|s| menu::item(s.label(), msg(SuperMsg::Scheme(s)), s == look.system)).collect();
+            menu::panel(menu::list(items, None, 120.0, 260.0))
+        });
+        let trigger = menu::trigger(Some("colours"), look.system.label().to_string(), open, msg(SuperMsg::Schemes));
+        let words = if look.by_note() {
+            "the note colours, as in the settings"
+        } else {
+            "the note colours, as in the settings (shown when colouring by note: the key n in the main window)"
+        };
+        anchored(tip(trigger, words, Position::Bottom), list, Align::End, msg(SuperMsg::SchemesClose)).into()
     }
 
     // ---- the grid --------------------------------------------------------------------------
@@ -171,44 +191,38 @@ impl Tangents {
         // (The plain major chord's name is its root's, written as the key writes it.)
         for c in self.super_ui.cells.first().into_iter().flatten() {
             let name = c.name.clone().unwrap_or_default().to_lowercase();
-            let ink = if c.share >= 1.0 { theme::text_dim() } else { theme::text_faint() };
+            let ink = if c.share >= 1.0 || self.super_ui.dim_off { theme::text_dim() } else { theme::text_faint() };
             head = head.push(container(text(name).type_size(theme::CAPTION).color(ink)).center_x(cw));
         }
         container(head).height(HEAD_H).center_y(HEAD_H).into()
     }
 
-    fn super_cells(&self, w: f32) -> Element<'_, Message> {
+    /// The grid in a room `w` wide and `h` high: its rows fill it.
+    fn super_cells(&self, w: f32, h: f32) -> Element<'_, Message> {
         let lit = self.super_lit();
         let cw = cell_w(w);
         let mut grid = Column::new().spacing(GAP);
-        for (k, cells) in QUALITIES.iter().zip(&self.super_ui.cells) {
+        for ((k, cells), ch) in QUALITIES.iter().zip(&self.super_ui.cells).zip(row_heights(h, QUALITIES.len())) {
             let label = text(k.label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
-            let mut line = Row::new().spacing(GAP).push(container(label).width(LABEL_W).height(CELL_H).center_y(CELL_H));
+            let mut line = Row::new().spacing(GAP).push(container(label).width(LABEL_W).height(ch).center_y(ch));
             for c in cells {
-                line = line.push(self.super_cell(c, cw, lit.as_ref().is_some_and(|a| a.same(&c.chord))));
+                line = line.push(self.super_cell(c, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
             }
             grid = grid.push(line);
         }
         grid.into()
     }
 
-    fn super_cell(&self, c: &Cell, w: f32, on: bool) -> Element<'_, Message> {
+    fn super_cell(&self, c: &Cell, (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
         let src = From::Cell(c.chord.clone());
         let hot = self.super_ui.hover.as_ref() == Some(&src);
-        let inside = c.share >= 1.0;
-        // Further from the key, fainter: its colour, its ink.
-        let near = if inside || on || hot { 1.0 } else { 0.1 + 0.4 * c.share };
-        let quiet = |c: Color| theme::fade(c, near);
-        let tint = quiet(self.chord_tint(c.chord.root).unwrap_or_else(theme::accent));
-        let voicing = self.super_meta().chords.voicing;
-        let tones = c.chord.tones(voicing);
-        let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
-        let ink = if inside || on || hot { theme::text() } else { theme::fade(theme::text(), 0.3 + 0.35 * c.share) };
-        let label = container(chord_words(c.name.as_deref(), &tones, w))
-            .style(move |_| container::Style { text_color: Some(ink), ..container::Style::default() });
-        let block = plain_block(label.into(), on, 1.0, Some(tint), inks, (w, CELL_H), inside || hot);
-        let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), CELL_H);
-        pressed(stack![block, plus].width(w).height(CELL_H).into(), src)
+        // Further from the key, fainter.
+        let near = if c.share >= 1.0 || self.super_ui.dim_off { 1.0 } else { 0.1 + 0.4 * c.share };
+        let tones = c.chord.tones(self.super_meta().chords.voicing);
+        let label = chord_words(c.name.as_deref(), &tones, w);
+        let block = self.matrix_block(label, c.chord.root, &tones, near, (on, 1.0, hot), (w, h));
+        let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h);
+        pressed(stack![block, plus].width(w).height(h).into(), src)
     }
 
     /// A scratchpad chord's or a row's block: its numeral and name in the key.
@@ -413,6 +427,15 @@ fn held(edge: Option<&Edge>, i: usize, beats: f64) -> f64 {
 
 fn cell_w(w: f32) -> f32 {
     ((w - LABEL_W - 12.0 * GAP) / 12.0).floor().max(20.0)
+}
+
+/// The heights of `n` rows filling a room `h` high, in whole points (what is left over goes to
+/// the first ones, a point each); below the least they keep it, and the grid scrolls.
+pub fn row_heights(h: f32, n: usize) -> impl Iterator<Item = f32> {
+    let room = (h - GAP * n.saturating_sub(1) as f32).max(0.0).floor() as usize;
+    let (each, over) = (room / n.max(1), room % n.max(1));
+    let fits = each as f32 >= CELL_MIN_H;
+    (0..n).map(move |i| if fits { (each + usize::from(i < over)) as f32 } else { CELL_MIN_H })
 }
 
 /// A chord to click, drag and rest on; a right-click puts it in the scratchpad (from the grid)

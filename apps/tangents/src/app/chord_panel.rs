@@ -904,6 +904,17 @@ impl Tangents {
         plain_block(abs_label(a, a.name_in(root, &mode), scale, size.0, tint), on, glow, tint, inks, size, hot)
     }
 
+    /// A matrix cell's block, here and in the chord sheet (see `super_view`): `label` over the
+    /// colours of `root` and `tones`; `near` below 1: a chord from outside the scale, its colours
+    /// held back unless it is lit (`on`, at `glow`) or `hot`. Its words are the block's own: dim,
+    /// white only lit or under the pointer.
+    pub(super) fn matrix_block<'a>(&self, label: Element<'a, Message>, root: u8, tones: &[u8], near: f32, (on, glow, hot): (bool, f32, bool), size: (f32, f32)) -> Element<'a, Message> {
+        let quiet = |c: iced::Color| if on || hot || near >= 1.0 { c } else { theme::fade(c, near) };
+        let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
+        let tint = Some(quiet(self.chord_tint(root).unwrap_or_else(theme::accent)));
+        plain_block(label, on, if on { glow } else { 1.0 }, tint, inks, size, hot)
+    }
+
     /// The matrix: a row per kind, its label in the column under the lane's "off", then a block
     /// per degree, each column under the lane's chord of that place (the lane's pitch and
     /// block width; its block height unless compact).
@@ -929,8 +940,7 @@ impl Tangents {
                 let a = Abs::of(c);
                 let hot = self.chords.panel.hover.as_ref() == Some(&a);
                 let label = cell_label(c, bw);
-                let tint = self.chord_tint(scale.pc(d as i64));
-                let b = plain_block(label, on, if on { glow } else { 1.0 }, tint, self.chord_inks(c), (bw, bh), hot);
+                let b = self.matrix_block(label, scale.pc(d as i64), &c.tones, 1.0, (on, glow, hot), (bw, bh));
                 let src = Source::Cell(d, r.kind);
                 let b = mouse_area(b)
                     .on_press(msg(PanelMsg::Press(src.clone())))
@@ -954,12 +964,9 @@ impl Tangents {
             for a in cells {
                 let on = sounding.and_then(|p| p.abs.as_ref()).is_some_and(|b| b.same(&a));
                 let hot = self.chords.panel.hover.as_ref() == Some(&a);
-                let quiet = |c: iced::Color| if on || hot { c } else { theme::fade(c, 0.45) };
                 let name = a.name().map(|_| a.name_in(root, &mode));
                 let label = chord_words(name.as_deref(), &a.tones(self.chord_set().voicing), bw);
-                let inks = if self.look.prefs.note_colours.by_note() { a.full().iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
-                let tint = Some(quiet(self.chord_tint(a.root).unwrap_or_else(theme::accent)));
-                let b = plain_block(label, on, if on { glow } else { 1.0 }, tint, inks, (bw, bh), hot);
+                let b = self.matrix_block(label, a.root, &a.full(), 0.45, (on, glow, hot), (bw, bh));
                 let src = Source::Chord(a.clone());
                 line = line.push(
                     mouse_area(b)
@@ -984,7 +991,7 @@ impl Tangents {
         let pad = &self.projects.meta.scratchpad;
         let count = if pad.is_empty() { String::new() } else { format!("{}", pad.len()) };
         let head =
-            row![caption("scratchpad"), text(count).type_size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), super::super_view::open_button(), close_button()]
+            row![caption("scratchpad"), text(count).type_size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), close_button()]
                 .spacing(6)
                 .align_y(Alignment::Center)
                 .height(PAD_HEAD_H);

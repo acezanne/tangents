@@ -2002,7 +2002,8 @@ impl Tangents {
         let event_prefs = projects.store.as_ref().and_then(|s| s.prefs().events).unwrap_or_default();
         let events_state = events::EventsState::with(event_prefs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
-        let super_place = projects.store.as_ref().and_then(|s| s.prefs().super_window);
+        let super_prefs = projects.store.as_ref().map(|s| s.prefs());
+        let super_ui = super_matrix::SuperUi::new(super_prefs.as_ref().and_then(|p| p.super_window), super_prefs.is_some_and(|p| p.super_dim_off));
         let loop_place = projects.store.as_ref().and_then(|s| s.prefs().loop_dialog);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
@@ -2170,7 +2171,7 @@ impl Tangents {
             sections: sections::SectionState::default(),
             events: events_state,
             mx: matrix_window::MatrixUi::new(matrix_place),
-            super_ui: super_matrix::SuperUi::new(super_place),
+            super_ui,
             add_hover: add_hover::AddHover::default(),
             variance,
             editors_h: std::cell::Cell::new(0.0),

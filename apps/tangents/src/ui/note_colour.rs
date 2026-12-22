@@ -217,7 +217,7 @@ mod tests {
         scoped(Palette::DARK, || {
             assert_eq!(crate::ui::palette::hex(treated(System::Rimsky, 1.0, 0)), "#ffffff");
             assert_ne!(crate::ui::palette::hex(treated(System::Scriabin, 1.0, 11)), "#0000fe");
-            assert_ne!(crate::ui::palette::hex(treated(System::Newton, 1.0, 9)), "#4b0082");
+            assert_ne!(crate::ui::palette::hex(treated(System::Newton, 1.0, 9)), "#3a2fd0");
             // Just enough: a hair less would not read.
             let c = treated(System::Newton, 1.0, 9);
             assert!(reads(c) < LEAST + 0.15, "{}", reads(c));

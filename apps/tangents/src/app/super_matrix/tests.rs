@@ -232,7 +232,7 @@ fn the_window_closes_with_what_it_is_attached_to_and_lets_go() {
     assert!(a.super_window().is_none() && !a.super_live());
     send(&mut a, SuperMsg::Open);
     let id = a.super_window().unwrap();
-    assert_eq!(a.title(id), "tangents · super matrix");
+    assert_eq!(a.title(id), "tangents · chord sheet");
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
     assert!(a.super_window().is_none());
     // Leaving the room closes the room's.
@@ -310,4 +310,43 @@ fn the_rooms_chords_are_in_its_capture_lane_as_played() {
     send(&mut a, SuperMsg::Play(1));
     wait(&mut a, &|a| a.room.roll.bars.iter().all(|b| b.end.is_some()));
     assert!(a.room.roll.pedal.iter().all(|p| p.1 != 0), "the player's pedal ({SUSTAIN}) is left alone");
+}
+
+#[test]
+fn the_rows_fill_the_room_and_scroll_below_the_least() {
+    use crate::app::super_view::row_heights;
+    let n = super_chords::QUALITIES.len();
+    let total = |h: f32| row_heights(h, n).sum::<f32>() + 2.0 * (n - 1) as f32;
+    for h in [560.0, 701.0, 1200.0] {
+        assert_eq!(total(h), h);
+        let (least, most) = row_heights(h, n).fold((f32::MAX, 0.0_f32), |(a, b), r| (a.min(r), b.max(r)));
+        assert!(least >= 20.0 && most - least <= 1.0, "{h}: {least} to {most}");
+    }
+    assert!(row_heights(200.0, n).all(|r| r == 20.0) && row_heights(0.0, n).all(|r| r == 20.0));
+}
+
+#[test]
+fn the_dimming_is_kept_and_the_scheme_is_the_looks() {
+    let dir = crate::tempdir::TempDir::new("tangents-chord-sheet");
+    let store = Store::new(dir.to_path_buf());
+    let boot = || {
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    };
+    let mut a = boot();
+    assert!(!a.super_ui.dim_off, "dimmed at first");
+    send(&mut a, SuperMsg::Open);
+    send(&mut a, SuperMsg::Dim);
+    send(&mut a, SuperMsg::Schemes);
+    send(&mut a, SuperMsg::Scheme(System::Castel));
+    assert!(!a.super_ui.schemes_open);
+    assert_eq!(a.look.prefs.note_colours.system, System::Castel);
+    let id = a.super_window().unwrap();
+    let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
+    assert!(a.super_ui.dim_off, "closed: kept");
+    drop(a);
+    let b = boot();
+    assert!(b.super_ui.dim_off && b.look.prefs.note_colours.system == System::Castel, "after a restart");
 }
