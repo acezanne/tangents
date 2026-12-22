@@ -306,9 +306,9 @@ pub struct PianoRoll<'a> {
     pub by_note: bool,
     /// What the notes sound at where that is not as written (snap to scale, the chord followed):
     /// by note, a note takes the colour of the pitch it sounds at. None: as written.
-    pub sound: Option<crate::model::chords::Maps>,
+    pub sound: Option<crate::model::depth::Voiced>,
     /// The same for the ghosts (none where they are drawn where they sound already: a lane's).
-    pub ghost_sound: Option<crate::model::chords::Maps>,
+    pub ghost_sound: Option<crate::model::depth::Voiced>,
     /// Where the part's loop begins anew in the arrangement, when it does not at the top
     /// (see `app::parts::loop_flags`): flagged in `color`.
     pub flags: Vec<i64>,
@@ -529,7 +529,7 @@ fn bar_button(f: &mut Frame, c: Point, glyph: &str, on: bool, hot: bool) {
 }
 
 /// What `n` sounds at through `maps` (none: as written).
-fn heard(maps: Option<&crate::model::chords::Maps>, n: &NoteKey) -> u8 {
+fn heard(maps: Option<&crate::model::depth::Voiced>, n: &NoteKey) -> u8 {
     maps.map_or(n.pitch, |m| m.heard(n.pitch, n.start, n.length))
 }
 
@@ -873,7 +873,11 @@ pub fn ruler(f: &mut Frame, t: &Time, bars: i64, size: Size) {
             while bar_px * every as f32 <= 28.0 && every < 1 << 20 {
                 every *= 2;
             }
-            for i in t.vp.visible_lines(t.bar, GUTTER - bar_px, size.width, t.total) {
+            let ticks = t.vp.stride(t.bar, 5.0);
+            for i in t.vp.visible_lines(t.bar, GUTTER - bar_px * every as f32, size.width, t.total) {
+                if i % ticks != 0 {
+                    continue;
+                }
                 let x = t.vp.x_of(i * t.bar);
                 vline(f, x, RULER_H - 8.0, RULER_H - 1.0, ink(56));
                 if i < bars && i % every == 0 {
@@ -1143,7 +1147,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
             self.by_note.hash(h);
             for m in [&self.sound, &self.ghost_sound] {
-                m.map(|m| (m.weak, m.strong)).hash(h);
+                m.as_ref().map(|m| (m.maps.weak, m.maps.strong, m.shown.as_ref().or(m.notes.as_ref()))).hash(h);
             }
         });
         let hovered_key = match state.hover {

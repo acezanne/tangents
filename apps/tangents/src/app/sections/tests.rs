@@ -241,7 +241,7 @@ fn a_part_loops_on_its_own_length_across_the_arrangements_wraps() {
         r.run(b);
         assert_eq!(r.e4_at(b), want, "at song beat {b}, landed");
         // What a bounce would play now: the chord in force.
-        let bounced = r.a.studio.chord_maps.iter().find(|m| m.0 == r.lead).map_or(64, |m| m.1.strong[64]);
+        let bounced = r.a.studio.chord_maps.iter().find(|m| m.0 == r.lead).map_or(64, |m| m.1.maps.strong[64]);
         assert_eq!(bounced, want, "bounced at {b}");
     }
     // The part's block shows it playing; the field shows the chord sounding.
@@ -390,7 +390,7 @@ fn a_mixdown_of_a_part_changes_on_the_samples_the_live_player_does() {
     assert_eq!(r.a.part_playing(), Some(7));
     let (loops, whole) = r.a.mixdown_part().map(|p| (p.1, p.2)).unwrap();
     assert_eq!((loops, whole), (3, true));
-    let (init, changes) = r.a.part_plan(&part, loops);
+    let (init, _, changes) = r.a.part_plan(&part, loops);
     let lead = r.lead;
     let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
     assert!(mine.len() >= 12, "every change of four cycles: {}", mine.len());
@@ -462,7 +462,7 @@ fn lead_in_off_changes_nothing() {
     let at = F0 + (2.0 * r.spb()).round() as i64;
     let plain = soundcraft_mix::PitchMaps::new();
     let maps = |m: &chords::Maps| soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong };
-    let v = r.a.studio.chord_maps.iter().find(|m| m.0 == r.lead).map(|m| m.1).unwrap();
+    let v = r.a.studio.chord_maps.iter().find(|m| m.0 == r.lead).map(|m| m.1.maps).unwrap();
     plain.set(r.lead, &soundcraft_mix::PitchMap::identity(), None);
     plain.set(r.lead, &maps(&v), Some(at));
     for k in (-30_000..30_000).step_by(997).chain([-1, 0, 1]) {
@@ -474,7 +474,7 @@ fn lead_in_off_changes_nothing() {
     }
     assert!(!r.a.chords.maps.held_lead(r.lead));
     let part = Section { id: 3, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: sound(Some(0), 0) }, Step { at: 4.0, sound: sound(Some(4), 0) }] };
-    let (_, changes) = r.a.part_plan(&part, 2);
+    let (_, _, changes) = r.a.part_plan(&part, 2);
     assert!(!changes.is_empty() && changes.iter().all(|c| c.lead.is_none()));
 }
 
@@ -543,7 +543,7 @@ fn a_mixdown_with_lead_ins_plays_what_the_live_player_does() {
         r.a.projects.set_sections(vec![part.clone()]);
         let _ = r.a.update(Message::Section(SectionMsg::Play(7)));
         let loops = r.a.mixdown_part().map(|p| p.1).unwrap();
-        let (init, changes) = r.a.part_plan(&part, loops);
+        let (init, _, changes) = r.a.part_plan(&part, loops);
         let lead = r.lead;
         let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
         assert!(mine.len() >= 12 && mine.iter().all(|c| c.lead.is_some_and(|l| l.held == held && l.steps == 2 && l.scale != 0)));
@@ -658,7 +658,7 @@ fn a_mixdown_of_a_scratchpad_progression_changes_on_the_samples_the_live_player_
     let _ = r.a.update(Message::Section(SectionMsg::Play(9)));
     assert_eq!(r.a.part_playing(), Some(9));
     let loops = r.a.mixdown_part().map(|p| p.1).unwrap();
-    let (init, changes) = r.a.part_plan(&part, loops);
+    let (init, _, changes) = r.a.part_plan(&part, loops);
     let lead = r.lead;
     let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
     assert!(mine.len() >= 9, "every change: {}", mine.len());

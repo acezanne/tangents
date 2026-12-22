@@ -23,10 +23,16 @@
 //! too, struck again at each step's start and at the change ([`PitchMaps::next_mark`], see
 //! `midi::schedule_notes`). Without a lead-in nothing differs from before.
 //!
+//! **Single notes** ([`NoteSounds`]). A set can carry a table of notes that sound otherwise than
+//! its maps say, each by its written place: its pitch and how loud (the app's transposition
+//! depth moves some of a pitch's notes and not others). A set without one plays as before.
+//!
 //! Lock-free: the app writes the set that is not playing and then says when it plays; the audio
-//! thread reads, and turns the next into the current once its moment has passed.
+//! thread reads, and turns the next into the current once its moment has passed. (A set's note
+//! table is swapped under a lock the audio thread only tries: it never waits for it.)
 
 use soundcraft_model::TrackId;
+use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU16, AtomicU64, Ordering};
 
 /// Tracks the table holds.
@@ -35,6 +41,55 @@ pub const PITCH_MAP_TRACKS: usize = 16;
 const SET: usize = 256;
 const FREE: u64 = u64::MAX;
 const NONE: i64 = i64::MAX;
+
+/// A note's gain when it plays at its own velocity (per mille).
+pub const FULL_GAIN: u16 = 1000;
+
+/// One note of a [`NoteSounds`]: written at clip tick `start` and `pitch`, it sounds at `to`, its
+/// velocity times `gain` per mille.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NoteSound {
+    pub start: i64,
+    pub pitch: u8,
+    pub to: u8,
+    pub gain: u16,
+}
+
+/// What single notes of a track sound at, over its maps (see the module notes).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NoteSounds(Vec<NoteSound>);
+
+impl NoteSounds {
+    /// The table of `notes` (of two at one place, the first).
+    pub fn new(mut notes: Vec<NoteSound>) -> NoteSounds {
+        notes.sort_by_key(|n| (n.start, n.pitch));
+        notes.dedup_by_key(|n| (n.start, n.pitch));
+        NoteSounds(notes)
+    }
+
+    pub fn notes(&self) -> &[NoteSound] {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The pitch and gain of the note written at `start` and `pitch`, if it is in the table.
+    pub fn get(&self, start: i64, pitch: u8) -> Option<(u8, u16)> {
+        let i = self.0.binary_search_by_key(&(start, pitch), |n| (n.start, n.pitch)).ok()?;
+        self.0.get(i).map(|n| (n.to & 0x7F, n.gain))
+    }
+}
+
+/// Velocity `vel` at `gain` per mille (at [`FULL_GAIN`] exactly `vel`; never silent).
+pub fn gained(vel: u8, gain: u16) -> u8 {
+    if gain == FULL_GAIN {
+        return vel;
+    }
+    let v = (u32::from(vel) * u32::from(gain) + 500) / 1000;
+    v.clamp(1, 127) as u8
+}
 
 struct Slot {
     track: AtomicU64,
@@ -45,6 +100,8 @@ struct Slot {
     /// From when (free clock) the other one plays; `NONE`: no change waits.
     next_at: AtomicI64,
     sets: [Vec<AtomicU8>; 2],
+    /// Each set's single notes (see [`NoteSounds`]).
+    notes: [RwLock<Option<Arc<NoteSounds>>>; 2],
     /// The waiting change's lead-in (see [`Lead`]): from when (`NONE`: none), its steps, the
     /// incoming scale's pitch classes, whether held notes move.
     lead_from: AtomicI64,
@@ -62,6 +119,7 @@ impl Default for Slot {
             cur: AtomicU8::new(0),
             next_at: AtomicI64::new(NONE),
             sets: [identity(), identity()],
+            notes: [RwLock::new(None), RwLock::new(None)],
             lead_from: AtomicI64::new(NONE),
             lead_steps: AtomicU8::new(1),
             lead_scale: AtomicU16::new(0),
@@ -73,6 +131,20 @@ impl Default for Slot {
 impl Slot {
     fn set_of(&self, i: u8) -> &[AtomicU8] {
         &self.sets[usize::from(i & 1)]
+    }
+
+    /// Set `i`'s single notes become `notes` (the old table is let go here, by the app).
+    fn put_notes(&self, i: u8, notes: Option<Arc<NoteSounds>>) {
+        let old = match self.notes[usize::from(i & 1)].write() {
+            Ok(mut n) => std::mem::replace(&mut *n, notes),
+            Err(e) => std::mem::replace(&mut *e.into_inner(), notes),
+        };
+        drop(old);
+    }
+
+    /// What set `i` says of the note written at `start` and `pitch` (never waits).
+    fn note_of(&self, i: u8, start: i64, pitch: u8) -> Option<(u8, u16)> {
+        self.notes[usize::from(i & 1)].try_read().ok()?.as_ref()?.get(start, pitch)
     }
 
     /// The waiting change's lead-in, if it has one: (its start, the change, its steps).
@@ -170,11 +242,13 @@ pub struct PitchMaps {
 /// A change of a track's maps at render sample `at` (samples into an offline render: 0 is the
 /// range's start on its first pass, counted straight on across the passes, as the free clock
 /// runs): a note starting there or later plays `maps`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PitchChange {
     pub at: i64,
     pub track: TrackId,
     pub maps: Maps,
+    /// Single notes over the maps (see [`NoteSounds`]).
+    pub notes: Option<Arc<NoteSounds>>,
     /// Its lead-in, `from` on the same clock as `at` (none: it is jumped to).
     pub lead: Option<Lead>,
 }
@@ -209,6 +283,11 @@ impl PitchMaps {
     /// [`Self::set`] with a lead-in (see [`Lead`]; only a change that waits has one). A change
     /// still waiting that comes in by the lead-in's start plays first.
     pub fn set_led(&self, track: TrackId, maps: &Maps, at: Option<i64>, lead: Option<Lead>) -> bool {
+        self.set_noted(track, (maps, None), at, lead)
+    }
+
+    /// [`Self::set_led`] with single notes over the maps (see [`NoteSounds`]).
+    pub fn set_noted(&self, track: TrackId, (maps, notes): (&Maps, Option<Arc<NoteSounds>>), at: Option<i64>, lead: Option<Lead>) -> bool {
         let lead = lead.filter(|l| at.is_some_and(|a| l.from < a));
         let slot = match self.slot(track) {
             Some(s) => s,
@@ -219,6 +298,8 @@ impl PitchMaps {
                 for set in &s.sets {
                     write(set, &id);
                 }
+                s.put_notes(0, None);
+                s.put_notes(1, None);
                 s.next_at.store(NONE, Ordering::Release);
                 s.live.store(false, Ordering::Release);
                 if s.track.compare_exchange(FREE, track.0, Ordering::AcqRel, Ordering::Acquire).is_err() {
@@ -239,6 +320,7 @@ impl PitchMaps {
         slot.lead_from.store(NONE, Ordering::Release);
         let other = slot.cur.load(Ordering::Acquire) ^ 1;
         write(slot.set_of(other), maps);
+        slot.put_notes(other, notes);
         if let Some(l) = lead {
             slot.lead_steps.store(l.steps.max(1), Ordering::Release);
             slot.lead_scale.store(l.scale, Ordering::Release);
@@ -285,18 +367,27 @@ impl PitchMaps {
     /// The pitch `pitch` sounds at on `track`, for a note starting at free-clock `at` (None:
     /// stopped or offline: the latest maps).
     pub fn map(&self, track: TrackId, pitch: u8, strong: bool, at: Option<i64>) -> u8 {
-        let Some(s) = self.slot(track) else { return pitch };
+        self.sound(track, (pitch, None), strong, at).0
+    }
+
+    /// The pitch and gain (per mille, see [`gained`]) of a note written at `pitch` and, for a
+    /// clip's note, clip tick `start` (none: the maps alone), as [`Self::map`] otherwise.
+    pub fn sound(&self, track: TrackId, (pitch, start): (u8, Option<i64>), strong: bool, at: Option<i64>) -> (u8, u16) {
+        let Some(s) = self.slot(track) else { return (pitch, FULL_GAIN) };
         let next = s.next_at.load(Ordering::Acquire);
         let mut set = s.cur.load(Ordering::Acquire);
         let i = usize::from(pitch & 0x7F) + if strong { 128 } else { 0 };
-        let read = |set: u8| s.set_of(set).get(i).map_or(pitch, |v| v.load(Ordering::Relaxed) & 0x7F);
+        let read = |set: u8| {
+            let noted = start.and_then(|start| s.note_of(set, start, pitch));
+            noted.unwrap_or_else(|| (s.set_of(set).get(i).map_or(pitch, |v| v.load(Ordering::Relaxed) & 0x7F), FULL_GAIN))
+        };
         if next != NONE && at.is_none_or(|a| a >= next) {
             set ^= 1;
         } else if let (Some(a), Some((from, next, steps))) = (at, s.lead()) {
             // In the lead-in: on the way.
             if a >= from && a < next {
-                let (was, will) = (read(set), read(set ^ 1));
-                return passing(was, will, s.lead_scale.load(Ordering::Acquire), step_of(a, from, next, steps), steps);
+                let ((was, gain), (will, _)) = (read(set), read(set ^ 1));
+                return (passing(was, will, s.lead_scale.load(Ordering::Acquire), step_of(a, from, next, steps), steps), gain);
             }
         }
         read(set)
@@ -351,7 +442,8 @@ impl PitchMaps {
             }
             let read = |i: usize| s.set_of(set).get(i).map_or(i as u8 & 0x7F, |v| v.load(Ordering::Relaxed));
             let maps = Maps { weak: std::array::from_fn(read), strong: std::array::from_fn(|i| read(i + 128)) };
-            out.set(TrackId(t), &maps, None);
+            let notes = s.notes[usize::from(set & 1)].read().ok().and_then(|n| n.clone());
+            out.set_noted(TrackId(t), (&maps, notes), None, None);
             out.land(TrackId(t), None);
         }
         out
@@ -402,6 +494,25 @@ mod tests {
         assert_eq!((p.map(t, 60, false, Some(0)), p.map(t, 60, true, Some(0))), (60, 48));
         p.retain(|_| false);
         assert_eq!(p.map(t, 60, true, None), 60);
+    }
+
+    #[test]
+    fn single_notes_sound_over_their_sets_maps() {
+        let p = PitchMaps::new();
+        let t = TrackId(5);
+        let table = |to, gain| Some(Arc::new(NoteSounds::new(vec![NoteSound { start: 480, pitch: 60, to, gain }])));
+        assert!(p.set_noted(t, (&up(2), table(60, 400)), None, None));
+        p.land(t, None);
+        let at = |start: Option<i64>, a: i64| p.sound(t, (60, start), false, Some(a));
+        assert_eq!(at(Some(480), 0), (60, 400));
+        assert_eq!((at(Some(0), 0), at(None, 0), p.map(t, 60, false, Some(0))), ((62, FULL_GAIN), (62, FULL_GAIN), 62), "others by the maps");
+        // The next set's table waits with it, and goes when a set without one comes.
+        assert!(p.set_noted(t, (&up(3), table(70, 900)), Some(1000), None));
+        assert_eq!((at(Some(480), 999), at(Some(480), 1000)), ((60, 400), (70, 900)));
+        assert_eq!(p.snapshot().sound(t, (60, Some(480)), false, None), (70, 900));
+        assert!(p.set(t, &up(1), None));
+        assert_eq!(at(Some(480), 0), (61, FULL_GAIN));
+        assert_eq!((gained(97, FULL_GAIN), gained(100, 350), gained(1, 350)), (97, 35, 1));
     }
 
     #[test]

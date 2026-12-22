@@ -2543,7 +2543,7 @@ fn smoke_pattern() -> Res<String> {
     check("the generated layer reads back", s.generated_of(clip).len() == gens.len() && s.notes().is_empty())?;
     let scale = Scale::of(0, "major").ok_or("no c major")?;
     let chord = scale.chord(4, Chord::Triad, Voicing::Shell).ok_or("no v")?;
-    s.chord_maps = vec![(s.synth, chords::maps(&scale, &chord, 0, Rule::Shift, Role::Follow))];
+    s.chord_maps = vec![(s.synth, chords::maps(&scale, &chord, 0, Rule::Shift, Role::Follow).into())];
     let dir = crate::tempdir::TempDir::new("tangents-smoke-pattern");
     let r = (|| -> Res<f64> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -2674,7 +2674,7 @@ fn smoke_chords() -> Res<String> {
         let chord = scale.chord(4, Kind::Triad, Voicing::Shell).ok_or("no v")?;
         let maps = chords::maps(&scale, &chord, 0, Rule::Shift, Role::Follow);
         check("C4 shifts to G4", maps.strong[60] == 67)?;
-        s.chord_maps = vec![(s.synth, maps)];
+        s.chord_maps = vec![(s.synth, maps.into())];
         s.bounce(&b)?;
         let (wa, ra) = crate::recording::read_wav(&a)?;
         let (wb, _) = crate::recording::read_wav(&b)?;
@@ -2718,7 +2718,7 @@ fn smoke_parts() -> Res<String> {
             let sounding = run.at(f64::from(pass) * 4.0 + 0.5).ok_or("no step")?;
             let pick = sounding.pick.as_ref().ok_or("off")?;
             let (scale, c) = chords::realise(pick, sounding.root, &sounding.mode, Voicing::Shell).ok_or("no chord")?;
-            s.chord_maps = vec![(s.synth, chords::maps(&scale, &c, 0, Rule::Snap, Role::Follow))];
+            s.chord_maps = vec![(s.synth, chords::maps(&scale, &c, 0, Rule::Snap, Role::Follow).into())];
             let f = dir.join(format!("pass{pass}.wav"));
             s.bounce(&f)?;
             let (w, rate) = crate::recording::read_wav(&f)?;
@@ -2734,7 +2734,7 @@ fn smoke_parts() -> Res<String> {
             Ok(soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong })
         };
         let spb = s.samples_at(soundcraft_time::TICKS_PER_QUARTER) as f64;
-        let change = soundcraft_mix::PitchChange { at: (4.0 * spb).round() as i64, track: s.synth, maps: mapped(4)?, lead: None };
+        let change = soundcraft_mix::PitchChange { at: (4.0 * spb).round() as i64, track: s.synth, maps: mapped(4)?, notes: None, lead: None };
         let f = dir.join("cycle.wav");
         s.export_job(&f, 2, 0.5, &[])?.with_pitch_plan(&[(s.synth, mapped(0)?)], vec![change]).run().map_err(|e| e.to_string())?;
         let (w, rate) = crate::recording::read_wav(&f)?;
@@ -2844,7 +2844,7 @@ pub fn lead_demo(path: &std::path::Path, phrase: &LeadPhrase, lead: f64, held: b
         let beat = (b * 4) as f64;
         let at = (beat * spb).round() as i64;
         let lead = chords::lead_window(lead, 4.0, spb).map(|(len, steps)| soundcraft_mix::PitchLead { from: at - len, steps, scale: scale.mask(), held });
-        changes.push(soundcraft_mix::PitchChange { at, track: s.synth, maps: mapped(if b % 2 == 1 { 4 } else { 0 })?, lead });
+        changes.push(soundcraft_mix::PitchChange { at, track: s.synth, maps: mapped(if b % 2 == 1 { 4 } else { 0 })?, notes: None, lead });
     }
     s.export_job(path, passes, 0.5, &[])?.with_pitch_plan(&[(s.synth, mapped(0)?)], changes).run().map_err(|e| e.to_string())?;
     Ok(())

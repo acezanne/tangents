@@ -103,6 +103,8 @@ mod shape_live;
 mod shape_targets;
 mod the_one;
 #[cfg(test)]
+mod depth_tests;
+#[cfg(test)]
 mod drum_shape_tests;
 #[cfg(test)]
 mod mid_tests;
@@ -1069,6 +1071,12 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     // Manual micro-timing (`nudge:<hit|note|shape|audio>:<i>:<ms>`) and its marks
     // (`timing-marks:<all|manual|off>`, see `timing`).
     // Auto-automate's lane, made up (see `autoauto`).
+    // The arrangement `n` bars long.
+    if let Some(n) = name.strip_prefix("bars=").and_then(|n| n.parse::<i64>().ok()) {
+        let ok = app.studio.action("bars", |s, k| s.set_bars(k, n)).is_ok();
+        app.sync();
+        return ok;
+    }
     if let Some(what) = name.strip_prefix("auto:") {
         return app.look_auto(what);
     }

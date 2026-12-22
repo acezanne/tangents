@@ -104,7 +104,7 @@ struct Loop {
     swing: BTreeMap<u64, f64>,
     parts: BTreeMap<u64, PartWindow>,
     passes: BTreeMap<u64, u32>,
-    chords: BTreeMap<u64, crate::model::chords::Maps>,
+    chords: BTreeMap<u64, crate::model::depth::Voiced>,
     stopped: Vec<u64>,
     silent: Vec<u64>,
     locked: BTreeMap<u64, i64>,
@@ -126,7 +126,7 @@ impl Loop {
             swing: ids.iter().map(|t| (*t, f64::from(sw.amount_for(soundcraft_engine::model::TrackId(*t))))).collect(),
             parts: st.part_windows().into_iter().map(|(t, w)| (t.0, w)).collect(),
             passes: st.pattern_passes.iter().filter(|(_, n)| *n > 1).map(|(t, n)| (t.0, *n)).collect(),
-            chords: st.chord_maps.iter().filter(|(_, m)| !m.is_identity()).map(|(t, m)| (t.0, *m)).collect(),
+            chords: st.chord_maps.iter().filter(|(_, m)| !m.is_identity()).map(|(t, m)| (t.0, m.clone())).collect(),
             stopped: st.stopped_sounding().iter().map(|t| t.0).collect(),
             silent: st.silent.iter().map(|t| t.0).collect(),
             locked: st.locked_loops().into_iter().map(|(t, at)| (t.0, at)).collect(),
@@ -258,7 +258,9 @@ fn finish_notes(l: &Loop, t: &Track, p: &Piece, rows: &[(u64, Vec<bool>)], heard
             {
                 let on_t = l.ticks_f(p.from as f64 + at);
                 let strong = (on_t.round() as i64).rem_euclid(tpq) == 0 || n.length >= tpq;
-                n.pitch = if strong { m.strong[usize::from(n.pitch & 0x7F)] } else { m.weak[usize::from(n.pitch & 0x7F)] };
+                let (pitch, gain) = m.played(n.pitch & 0x7F, n.start, strong);
+                n.pitch = pitch;
+                n.velocity = soundcraft_mix::gained(n.velocity, gain);
             }
             Some((at, len, n))
         })

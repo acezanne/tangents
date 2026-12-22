@@ -454,7 +454,7 @@ impl Tangents {
     pub(super) fn editor_roll(&self) -> PianoRoll<'_> {
         // The scale hints follow the active instrument's own key, if it has one.
         let (root, mode) = self.key_of_active();
-        let chord = self.studio.chord_maps.iter().find(|(t, _)| *t == self.studio.synth).map(|(_, m)| *m);
+        let chord = self.studio.chord_maps.iter().find(|(t, _)| *t == self.studio.synth).map(|(_, m)| m.clone());
         PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
@@ -491,7 +491,7 @@ impl Tangents {
             marks: self.look.prefs.timing.marks,
             by_note: self.look.prefs.note_colours.by_note(),
             // Its notes and the shapes' sound through the chord the instrument follows.
-            sound: chord,
+            sound: chord.clone(),
             ghost_sound: chord,
             flags: self.loop_flags(self.studio.synth),
         }

@@ -117,6 +117,7 @@ impl Tangents {
             m.matrix = s.matrix.clone();
             m.sections = s.sections.clone();
             m.scratchpad = s.scratchpad.clone();
+            m.chords.depth = s.depth;
         }
         m
     }
@@ -322,6 +323,7 @@ impl Tangents {
         self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, matrix: m.matrix.clone(), sections: m.sections.clone(), scratchpad: m.scratchpad.clone(),
             group_muted: m.group_muted.clone(),
             group_soloed: m.group_soloed.clone(),
+            depth: m.chords.depth,
         });
         (serial, missing.into_iter().next())
     }

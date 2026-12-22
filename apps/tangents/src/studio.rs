@@ -202,7 +202,7 @@ pub struct Studio {
     pub(crate) silent: Vec<TrackId>,
     /// Instrument tracks the chord field re-pitches, and how (the latest chord, landed or not):
     /// what a bounce plays (see `app::chords`).
-    pub(crate) chord_maps: Vec<(TrackId, crate::model::chords::Maps)>,
+    pub(crate) chord_maps: Vec<(TrackId, crate::model::depth::Voiced)>,
     /// Tracks whose code pattern spans several passes, and how many (see
     /// `soundcraft_mix::FreeRun::set_passes`): what a bounce plays.
     pub(crate) pattern_passes: Vec<(TrackId, u32)>,
@@ -679,6 +679,28 @@ impl Studio {
     /// The active instrument's hand-drawn notes.
     pub fn notes(&self) -> Vec<NoteKey> {
         self.notes_of(self.synth_clip)
+    }
+
+    /// A clip's notes as the chord field moves them (all layers, but the pitches a code pattern
+    /// keeps to itself), each with where it sounds and shows: a part's in its window (the others
+    /// are not played), the rest where they are written.
+    pub fn chord_notes_of(&self, i: Inst) -> Vec<crate::model::depth::ClipNote> {
+        let window = self.part_windows().into_iter().find(|w| w.0 == i.track).map(|w| w.1);
+        let (view, total) = (self.views.get(&i.clip), self.total_ticks());
+        self.raw(i.clip)
+            .into_iter()
+            .filter(|r| r.channel != soundcraft_mix::VERBATIM_CHANNEL)
+            // Past the arrangement's end nothing plays (but a long pattern's later passes).
+            .filter(|r| window.is_some() || r.key.start < total || soundcraft_mix::PATTERN_CHANNELS.contains(&r.channel))
+            .filter(|r| window.is_none_or(|w| (w.from..w.from + w.len).contains(&r.key.start)))
+            .map(|r| crate::model::depth::ClipNote {
+                start: r.key.start,
+                pitch: r.key.pitch,
+                length: r.key.length,
+                at: window.map_or(r.key.start, |w| w.anchor + r.key.start - w.from),
+                shown: view.map_or_else(|| vec![r.key.start], |v| v.shown(r.key.start)),
+            })
+            .collect()
     }
 
     /// A clip's hand-drawn notes (a part's as the roll shows it: see `views`).
@@ -2209,7 +2231,15 @@ impl Studio {
             .chord_maps
             .iter()
             .filter(|(t, m)| !m.is_identity() && self.engine.session().track(*t).is_some())
-            .map(|(t, m)| (t.0.to_string(), json!(m.weak.iter().chain(&m.strong).collect::<Vec<_>>())))
+            .map(|(t, m)| (t.0.to_string(), json!(m.maps.weak.iter().chain(&m.maps.strong).collect::<Vec<_>>())))
+            .collect();
+        // And the notes it moves or not by itself, at its depth.
+        let pitch_notes: serde_json::Map<String, Value> = self
+            .chord_maps
+            .iter()
+            .filter(|(t, _)| self.engine.session().track(*t).is_some())
+            .filter_map(|(t, m)| Some((t, m.notes.as_ref()?)))
+            .map(|(t, n)| (t.0.to_string(), json!(n.notes().iter().map(|n| json!([n.start, n.pitch, n.to, n.gain])).collect::<Vec<_>>())))
             .collect();
         // And code patterns longer than the arrangement go on pass after pass.
         let pass = self.total_ticks();
@@ -2219,7 +2249,7 @@ impl Studio {
             .filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some())
             .map(|(t, n)| (t.0.to_string(), json!([n, pass])))
             .collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "cut_seams": cut_seams, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "evolve": evolve, "parts": parts});
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "cut_seams": cut_seams, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "pitch_notes": pitch_notes, "evolve": evolve, "parts": parts});
         let muted: Vec<(ClipId, u128)> =
             self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         if muted.is_empty() && self.stopped.is_empty() {

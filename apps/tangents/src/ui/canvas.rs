@@ -1641,8 +1641,9 @@ impl Canvas<'_> {
                     }
                 }
             }
+            let every = t.vp.stride(bar, 5.0);
             for i in t.vp.visible_lines(bar, a, b, 2 * t.total) {
-                if i * bar > t.total {
+                if i * bar > t.total && i % every == 0 {
                     timeline::hair_v(f, t.vp.x_of(i * bar), RULER_H, size.height, fade(theme::grid_bar(), 0.4));
                 }
             }
@@ -1662,6 +1663,7 @@ impl Canvas<'_> {
         while bar_px * every as f32 <= 28.0 && every < 1 << 20 {
             every *= 2;
         }
+        let ticks = t.vp.stride(bar, 5.0);
         f.with_clip(Rectangle { x: a, y: 0.0, width: b - a, height: RULER_H }, |f| {
             for i in t.vp.visible_lines(bar, a - bar_px, b, 2 * t.total) {
                 let k = i - t.total / bar;
@@ -1669,7 +1671,9 @@ impl Canvas<'_> {
                     continue;
                 }
                 let x = t.vp.x_of(i * bar);
-                timeline::vline(f, x, RULER_H - 8.0, RULER_H - 1.0, fade(theme::text_faint(), 0.5));
+                if k % ticks == 0 {
+                    timeline::vline(f, x, RULER_H - 8.0, RULER_H - 1.0, fade(theme::text_faint(), 0.5));
+                }
                 if k % every == 0 {
                     label(f, &(k + 1).to_string(), Point::new(x + 5.0, RULER_H / 2.0), 10.5, theme::text_faint(), Alignment::Left);
                 }

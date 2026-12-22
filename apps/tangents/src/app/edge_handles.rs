@@ -195,7 +195,7 @@ impl Tangents {
     fn fit_across(&mut self) {
         let total = self.studio.total_ticks();
         let beats = total as f32 / self.studio.ticks_per_beat().max(1) as f32;
-        let room = crate::model::viewport::grid_room(self.view.avail()) - 8.0;
+        let room = crate::model::viewport::grid_room(self.view.avail()) - crate::model::viewport::AIR;
         if beats > 0.0 && room > 0.0 {
             let (ppb, _) = super::zoom::clamp(room / beats, 1.0);
             self.end_glide();

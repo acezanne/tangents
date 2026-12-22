@@ -20,7 +20,7 @@ use crate::model::drums::ROW_H;
 use crate::model::notes::{NoteKey, RULER_H, initial_range};
 use crate::model::project::Visual;
 use crate::model::project::Zoom;
-use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport, grid_room};
+use crate::model::viewport::{AIR, GUTTER, LEAST_PX_PER_BEAT, MAX_PX_PER_BEAT, Viewport, floor_of, grid_room};
 use crate::model::zoom_glide::{DIRECT_PX, Glide, TAUS, TAUS_PX, beat_at, limit, wheel_ln};
 use crate::state::Editor;
 use crate::ui::icons::Icon;
@@ -42,10 +42,11 @@ pub const ROLL_ROW_H: f32 = 18.0;
 const H_SLIDER_W: f32 = 88.0;
 pub(super) const V_SLIDER_H: f32 = 72.0;
 
-/// `h` and `v` within their ranges.
+/// `h` and `v` within their ranges (how far out `h` goes depends on the arrangement and the room:
+/// see [`Tangents::h_floor`]).
 pub fn clamp(h: f32, v: f32) -> (f32, f32) {
     let ok = |x: f32, d: f32| if x.is_finite() { x } else { d };
-    (ok(h, crate::model::viewport::DEFAULT_PX_PER_BEAT).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT), ok(v, 1.0).clamp(V_MIN, V_MAX))
+    (ok(h, crate::model::viewport::DEFAULT_PX_PER_BEAT).clamp(LEAST_PX_PER_BEAT, MAX_PX_PER_BEAT), ok(v, 1.0).clamp(V_MIN, V_MAX))
 }
 
 pub fn roll_row_h(v: f32) -> f32 {
@@ -82,9 +83,14 @@ impl Tangents {
         canvas_row_h(self.view.roll_size.height, self.scale_map().len(), self.view.v_zoom * self.view.canvas_v)
     }
 
+    /// The widest zoom out across: the whole arrangement shows (see `viewport::floor`).
+    fn h_floor(&self) -> f32 {
+        floor_of(self.studio.total_ticks(), self.view.avail())
+    }
+
     pub(super) fn zoom_msg(&mut self, m: &Message) {
         match m {
-            Message::ZoomH(t) => self.set_h_zoom(at(*t, MIN_PX_PER_BEAT, MAX_PX_PER_BEAT)),
+            Message::ZoomH(t) => self.set_h_zoom(at(*t, self.h_floor(), MAX_PX_PER_BEAT)),
             Message::ZoomV(t) => self.set_v_zoom(at(*t, V_MIN, V_MAX)),
             Message::ZoomFit => self.fit_zoom(),
             _ => {}
@@ -100,6 +106,7 @@ impl Tangents {
     pub(super) fn zoom_wheel(&mut self, x: f32, dy: f32, lines: bool) {
         let (total, avail) = (self.studio.total_ticks(), self.view.avail());
         let vp = self.view.vp;
+        let floor = floor_of(total, avail);
         let x = x.max(GUTTER);
         let ln = wheel_ln(dy, lines);
         let mut g = match self.view.glide {
@@ -107,7 +114,7 @@ impl Tangents {
             Some(g) => Glide { x, beat: beat_at(vp, x), ..g },
             None => Glide::new(vp, vp.px_per_beat, x, Instant::now()),
         };
-        g.target = limit(f64::from(g.target) * ln.exp());
+        g.target = limit(f64::from(g.target) * ln.exp(), floor);
         // A notch, or precise scrolling in a step big enough to show (a smooth-scrolling
         // wheel's bursts): the zoom glides to the target.
         if lines || dy.abs() > DIRECT_PX {
@@ -117,8 +124,8 @@ impl Tangents {
         }
         // A trackpad's small steps: at once (a glide under way keeps what it had left, its
         // aim moved alike).
-        let shown = limit(f64::from(vp.px_per_beat) * ln.exp());
-        g.aim = limit(f64::from(g.aim) * ln.exp());
+        let shown = limit(f64::from(vp.px_per_beat) * ln.exp(), floor);
+        g.aim = limit(f64::from(g.aim) * ln.exp(), floor);
         self.view.vp = g.at(shown, total, avail);
         if self.view.glide.is_some() && shown != g.target {
             self.view.glide = Some(g);
@@ -230,7 +237,7 @@ impl Tangents {
     pub(super) fn fit_zoom(&mut self) {
         let total = self.studio.total_ticks();
         let beats = total as f32 / self.studio.ticks_per_beat().max(1) as f32;
-        let room = grid_room(self.view.avail()) - 8.0;
+        let room = grid_room(self.view.avail()) - AIR;
         if beats > 0.0 && room > 0.0 {
             let (ppb, _) = clamp(room / beats, 1.0);
             self.end_glide();
@@ -347,7 +354,7 @@ impl Tangents {
             .height(V_SLIDER_H)
             .width(12)
             .style(theme::zoom_slider);
-        let h = slider(0.0..=1.0, pos(self.view.vp.px_per_beat, MIN_PX_PER_BEAT, MAX_PX_PER_BEAT), Message::ZoomH)
+        let h = slider(0.0..=1.0, pos(self.view.vp.px_per_beat, self.h_floor(), MAX_PX_PER_BEAT), Message::ZoomH)
             .step(0.001_f32)
             .width(H_SLIDER_W)
             .style(theme::zoom_slider);
@@ -422,6 +429,31 @@ mod tests {
         assert_eq!((v.vp.px_per_beat, v.v_zoom, v.needs_fit), (MIN_PX_PER_BEAT * 1.25, V_MIN, false), "the gesture's zoom is kept too");
         let wild = crate::state::View::default().with_zoom(Some(crate::model::project::Zoom { h: f32::NAN, v: 99.0, drums: None, canvas: None }));
         assert_eq!((wild.vp.px_per_beat, wild.v_zoom), (crate::model::viewport::DEFAULT_PX_PER_BEAT, V_MAX));
+    }
+
+    #[test]
+    fn fit_and_the_sliders_end_show_the_whole_of_any_arrangement() {
+        for width in [960.0, 1440.0] {
+            for bars in [1, 16, 64, 999] {
+                let mut a = app();
+                a.view.avail_w = width;
+                a.studio.action("bars", |s, k| s.set_bars(k, bars)).unwrap();
+                let _ = a.update(Message::Tick(std::time::Instant::now()));
+                for m in [Message::ZoomFit, Message::ZoomH(0.0)] {
+                    let _ = a.update(Message::ZoomH(0.6));
+                    let _ = a.update(m);
+                    a.finish_glide();
+                    let (total, avail, vp) = (a.studio.total_ticks(), a.view.avail(), a.view.vp);
+                    let grid = a.view.block(total).grid_w;
+                    assert!(!vp.scrolls(total, avail) && vp.x_of(total) <= crate::model::viewport::GUTTER + grid + 0.5, "{bars} bars in {width}: {vp:?}");
+                }
+                // The wheel gets there too.
+                let _ = a.update(Message::ZoomH(0.5));
+                notch(&mut a, 400.0, -400.0, true);
+                a.finish_glide();
+                assert!(!a.view.vp.scrolls(a.studio.total_ticks(), a.view.avail()));
+            }
+        }
     }
 
     #[test]

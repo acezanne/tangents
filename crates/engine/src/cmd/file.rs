@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 crate::io::import_video_bytes(e, &path, bytes, at)
             }
         ),
-        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, cut_seams?: [track id], locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}, passes?: 1..1024 (looped as playback loops), tail?: seconds, free?: {track id: repeat true|false}, evolve?: {track id: [passes, ticks a pass]}}", always, bounce),
+        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, source?: main|bus name, normalize?: false, dither?: true, fold_down?: stereo, swing?: 0..1, swing_tracks?: {track id: 0..1}, grains?: {track id: [stretch 0.25..8, grain seconds]}, cut_seams?: [track id], locked?: {track id: anchor sample}, silent?: [track id], pitch_maps?: {track id: [256 pitches: weak notes 0..128, then strong]}, pitch_notes?: {track id: [[clip tick, pitch, sounding pitch, gain per mille]]}, passes?: 1..1024 (looped as playback loops), tail?: seconds, free?: {track id: repeat true|false}, evolve?: {track id: [passes, ticks a pass]}}", always, bounce),
         cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo}", has_tracks, |e, p| {
             let dir = str_param(p, "dir").ok_or_else(|| bad("file.bounce_stems", "`dir` required"))?.to_string();
             let r = range_param(e, "file.bounce_stems", p)?;
@@ -387,6 +387,17 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .flatten()
         .filter_map(|(k, v)| Some((soundcraft_model::TrackId(k.parse().ok()?), pitch_map(v)?)))
         .collect();
+    // tangents fork: single notes over those maps (`soundcraft_mix::NoteSounds`).
+    let pitch_notes: Vec<(soundcraft_model::TrackId, std::sync::Arc<soundcraft_mix::NoteSounds>)> = p
+        .get("pitch_notes")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| {
+            let notes = v.as_array()?.iter().filter_map(note_sound).collect();
+            Some((soundcraft_model::TrackId(k.parse().ok()?), std::sync::Arc::new(soundcraft_mix::NoteSounds::new(notes))))
+        })
+        .collect();
     // tangents fork: one-shots that keep playing across wraps (`soundcraft_mix::FreeRun`).
     let free: Vec<(soundcraft_model::TrackId, bool)> = p
         .get("free")
@@ -430,6 +441,7 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .with_parts(&parts)
         .with_silent(&silent)
         .with_pitch_maps(&pitch_maps)
+        .with_pitch_notes(pitch_notes)
         .with_stretches(e.stretches.clone())
         .with_variance(e.variance.clone())
         .with_modulation(e.modulation.clone());
@@ -438,6 +450,13 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         Some(n) => b.with_passes(u32::try_from(n).unwrap_or(1024), p.get("tail").and_then(Value::as_f64).unwrap_or(0.0)),
         None => Ok(b),
     }
+}
+
+/// `[clip tick, pitch, sounding pitch, gain per mille]` as a note over a pitch map.
+fn note_sound(v: &Value) -> Option<soundcraft_mix::NoteSound> {
+    let pitch = |i: usize| v.get(i)?.as_u64().filter(|n| *n < 128).map(|n| n as u8);
+    let gain = u16::try_from(v.get(3)?.as_u64()?).ok()?.min(soundcraft_mix::FULL_GAIN);
+    Some(soundcraft_mix::NoteSound { start: v.get(0)?.as_i64()?, pitch: pitch(1)?, to: pitch(2)?, gain })
 }
 
 /// 256 pitches (weak notes, then strong) as a pitch map; none unless all are there and in range.

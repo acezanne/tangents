@@ -15,7 +15,7 @@
 //! edge (the pointer runs on), or (zooming out of an arrangement that was scrolled) the far edge
 //! gives way. On release the block settles where it belongs (centred) with a short glide.
 
-use crate::model::viewport::{Block, GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, TAIL, Viewport, grid_room};
+use crate::model::viewport::{Block, GUTTER, MAX_PX_PER_BEAT, TAIL, Viewport, floor, grid_room};
 
 /// The narrowest the grid is dragged to (points).
 pub const MIN_SPAN: f32 = 24.0;
@@ -81,7 +81,7 @@ pub fn drag(g: &Grab, dx: f32, total_beats: f64, avail: f32) -> Placed {
         Side::Left => (g.far_x - x).max(MIN_SPAN),
     };
     let beats = (g.near_beat - g.far_beat).abs().max(1e-6);
-    let ppb = (f64::from(span) / beats).clamp(f64::from(MIN_PX_PER_BEAT), f64::from(MAX_PX_PER_BEAT)) as f32;
+    let ppb = (f64::from(span) / beats).clamp(f64::from(floor(total_beats, avail)), f64::from(MAX_PX_PER_BEAT)) as f32;
     // The room x of beat 0 that keeps the far edge's beat at its place.
     let origin = g.far_x - (g.far_beat * f64::from(ppb)) as f32;
     let w = (total_beats * f64::from(ppb)) as f32;

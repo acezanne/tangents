@@ -359,6 +359,8 @@ pub struct Bounce {
     /// [`Bounce::with_pitch_plan`]): a second pass (normalizing) starts from them again.
     pitch_init: Vec<(soundcraft_model::TrackId, soundcraft_mix::PitchMap)>,
     pitch_plan: Option<Arc<[soundcraft_mix::PitchChange]>>,
+    /// Single notes over the maps they start from (see [`Bounce::with_pitch_notes`]).
+    pitch_notes: Vec<(soundcraft_model::TrackId, Arc<soundcraft_mix::NoteSounds>)>,
     /// Passes of the range, looped as playback loops it, and the most tail after them in
     /// samples (tangents fork, see `soundcraft_mix::RangeRender::set_passes`; 0: a plain bounce).
     passes: u32,
@@ -446,6 +448,7 @@ impl Bounce {
             pitch_maps: None,
             pitch_init: Vec::new(),
             pitch_plan: None,
+            pitch_notes: Vec::new(),
             stretches: None,
             passes: 0,
             tail: 0,
@@ -544,17 +547,17 @@ impl Bounce {
     /// tangents fork: instrument tracks re-pitched as playback does (the chord field, see
     /// `soundcraft_mix::PitchMaps`): (track, its maps), playing from the start.
     pub fn with_pitch_maps(mut self, tracks: &[(soundcraft_model::TrackId, soundcraft_mix::PitchMap)]) -> Bounce {
-        let maps = (!tracks.is_empty()).then(|| {
-            let m = soundcraft_mix::PitchMaps::new();
-            for (t, map) in tracks {
-                m.set(*t, map, None);
-                m.land(*t, None);
-            }
-            Arc::new(m)
-        });
-        self.render.set_pitch_maps(maps.clone());
-        self.pitch_maps = maps;
-        self.pitch_init = tracks.to_vec();
+        self.set_pitch(tracks, None);
+        self
+    }
+
+    /// tangents fork: single notes over the maps the render starts from (see
+    /// `soundcraft_mix::NoteSounds`), of tracks that have maps: call after
+    /// [`Bounce::with_pitch_maps`] or [`Bounce::with_pitch_plan`].
+    pub fn with_pitch_notes(mut self, notes: Vec<(soundcraft_model::TrackId, Arc<soundcraft_mix::NoteSounds>)>) -> Bounce {
+        self.pitch_notes = notes;
+        let (init, plan) = (std::mem::take(&mut self.pitch_init), self.pitch_plan.take());
+        self.set_pitch(&init, plan);
         self
     }
 
@@ -581,7 +584,8 @@ impl Bounce {
         let maps = (!tracks.is_empty()).then(|| {
             let m = soundcraft_mix::PitchMaps::new();
             for (t, map) in tracks {
-                m.set(*t, map, None);
+                let notes = self.pitch_notes.iter().find(|n| n.0 == *t).map(|n| Arc::clone(&n.1));
+                m.set_noted(*t, (map, notes), None, None);
                 m.land(*t, None);
             }
             Arc::new(m)

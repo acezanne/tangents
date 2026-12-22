@@ -295,6 +295,10 @@ pub struct Field {
     /// Notes already sounding move through the lead-in too, struck again on each step (off by
     /// default: pads and basses hold, the moving notes walk).
     pub lead_held: bool,
+    /// How many of the notes the chord moves do move, and their dimming (see `model::depth`);
+    /// changing it is an undo step.
+    #[serde(flatten)]
+    pub depth: crate::model::depth::Depth,
 }
 
 impl Default for Field {
@@ -310,6 +314,7 @@ impl Default for Field {
             lead: LeadIn::Eighth,
             lead_custom: LEAD_CUSTOM_DEFAULT,
             lead_held: false,
+            depth: crate::model::depth::Depth::default(),
         }
     }
 }
@@ -962,6 +967,7 @@ mod tests {
             lead: LeadIn::Custom,
             lead_custom: 1.5,
             lead_held: true,
+            depth: crate::model::depth::Depth::default().at(40.0),
         };
         let text = serde_json::to_string(&f).unwrap();
         assert!(text.contains("\"shift-snap\"") && text.contains("\"thirteenth\""), "{text}");

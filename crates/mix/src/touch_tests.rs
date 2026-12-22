@@ -204,7 +204,7 @@ fn a_pitch_plan_changes_the_notes_on_their_exact_samples_across_the_passes() {
         PitchMap { weak: m, strong: m }
     };
     let plan: Vec<(i64, u8)> = vec![(0, 2), (6 * 24_000, 5), (LEN + 12_007, 7), (LEN + 6 * 24_000, 1), (LEN + 6 * 24_000 + 5, 3)];
-    let changes: Vec<PitchChange> = plan.iter().map(|(at, n)| PitchChange { at: *at, track: t, maps: up(*n), lead: None }).collect();
+    let changes: Vec<PitchChange> = plan.iter().map(|(at, n)| PitchChange { at: *at, track: t, maps: up(*n), notes: None, lead: None }).collect();
     let render = |planned: bool| {
         let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
         r.set_passes(2, 0);
@@ -251,7 +251,7 @@ fn a_lead_in_walks_new_notes_and_with_held_the_sounding_chord_too() {
     let render = |held: bool| {
         // Up two semitones on beat 2, approached from beat 1 in two steps, every semitone a tone.
         let lead = PitchLead { from: 24_000, steps: 2, scale: 0, held };
-        let changes = vec![PitchChange { at: 48_000, track: t, maps: up(2), lead: Some(lead) }];
+        let changes = vec![PitchChange { at: 48_000, track: t, maps: up(2), notes: None, lead: Some(lead) }];
         let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
         r.set_passes(1, 0);
         r.set_pitch_maps(None);

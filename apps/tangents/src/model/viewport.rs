@@ -16,7 +16,11 @@ pub const GUTTER: f32 = 64.0;
 /// Room right of the grid, where the "+ bar" and "− bar" buttons live: after the last bar, or
 /// pinned at the right edge while the arrangement scrolls.
 pub const TAIL: f32 = 64.0;
+/// The widest zoom out of an arrangement that fits there; a longer one zooms out until it all
+/// shows (see [`floor`]).
 pub const MIN_PX_PER_BEAT: f32 = 40.0;
+/// Under any zoom out (a zoom read from a file is kept above it).
+pub const LEAST_PX_PER_BEAT: f32 = 1e-5;
 pub const MAX_PX_PER_BEAT: f32 = 640.0;
 /// The opening zoom: a 4/4 bar is 512 points, comfortably wide without filling the window.
 pub const DEFAULT_PX_PER_BEAT: f32 = 128.0;
@@ -60,6 +64,28 @@ impl Block {
 /// The widest the grid can be in `avail`: all of it but the gutter and the tail.
 pub fn grid_room(avail: f32) -> f32 {
     (avail - GUTTER - TAIL).max(0.0)
+}
+
+/// Whether the room is known: before the first layout it is not (see `state::View::avail`).
+fn known(avail: f32) -> bool {
+    avail < 1e6 && grid_room(avail) > AIR
+}
+
+/// The air "fit" leaves right of the arrangement.
+pub const AIR: f32 = 8.0;
+
+/// The widest zoom out for an arrangement `beats` quarter notes long in `avail`: the zoom that
+/// shows all of it, or [`MIN_PX_PER_BEAT`] when that shows it already.
+pub fn floor(beats: f64, avail: f32) -> f32 {
+    if !known(avail) || beats <= 0.0 {
+        return MIN_PX_PER_BEAT;
+    }
+    ((f64::from(grid_room(avail) - AIR) / beats) as f32).clamp(LEAST_PX_PER_BEAT, MIN_PX_PER_BEAT)
+}
+
+/// [`floor`] of an arrangement in ticks.
+pub fn floor_of(total_ticks: i64, avail: f32) -> f32 {
+    floor(beats(total_ticks as f64), avail)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,8 +148,12 @@ impl Viewport {
         (self.width_of(total_ticks) - grid_room(avail)).max(0.0)
     }
 
-    /// Keeps the scroll inside the content.
-    pub fn clamped(self, total_ticks: i64, avail: f32) -> Viewport {
+    /// Keeps the scroll inside the content, and the zoom from going out past the whole of it
+    /// (bars removed, a wider window).
+    pub fn clamped(mut self, total_ticks: i64, avail: f32) -> Viewport {
+        if known(avail) {
+            self.px_per_beat = self.px_per_beat.max(floor_of(total_ticks, avail));
+        }
         Viewport { scroll_x: self.scroll_x.clamp(0.0, self.max_scroll(total_ticks, avail)), ..self }
     }
 
@@ -138,9 +168,9 @@ impl Viewport {
     /// [`Viewport::fitting`] with `top` as the opening zoom.
     pub fn fitting_to(self, total_ticks: i64, ticks_per_beat: i64, avail: f32, top: f32) -> Viewport {
         let beats = total_ticks as f32 / ticks_per_beat.max(1) as f32;
-        let room = grid_room(avail) - 8.0;
+        let room = grid_room(avail) - AIR;
         let ppb = if beats > 0.0 { (room / beats).min(top) } else { self.px_per_beat };
-        Viewport { px_per_beat: ppb.clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT), scroll_x: 0.0 }
+        Viewport { px_per_beat: ppb.clamp(floor_of(total_ticks, avail), MAX_PX_PER_BEAT), scroll_x: 0.0 }
     }
 
     /// Scrolls by `dx` pixels.
@@ -154,7 +184,7 @@ impl Viewport {
     pub fn zoomed_at(self, x: f32, factor: f32, total_ticks: i64, avail: f32) -> Viewport {
         let anchor = x.max(GUTTER);
         let beat = (anchor - GUTTER + self.scroll_x) / self.px_per_beat;
-        let ppb = (self.px_per_beat * factor).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
+        let ppb = (self.px_per_beat * factor).clamp(floor_of(total_ticks, avail), MAX_PX_PER_BEAT);
         Viewport { px_per_beat: ppb, scroll_x: beat * ppb - (anchor - GUTTER) }.clamped(total_ticks, avail)
     }
 
@@ -189,6 +219,17 @@ impl Viewport {
             return self;
         }
         Viewport { scroll_x: (px + self.scroll_x - 8.0).max(0.0), ..self }.clamped(total_ticks, avail)
+    }
+
+    /// How many `unit`s of ticks go by from one line drawn to the next, so that they stay `least`
+    /// points apart: a power of two.
+    pub fn stride(&self, unit: i64, least: f32) -> i64 {
+        let px = self.width_of(unit.max(1));
+        let mut every = 1;
+        while px * (every as f32) < least && every < 1 << 20 {
+            every *= 2;
+        }
+        every
     }
 
     /// First and last multiple of `unit` ticks visible between `x0` and `x1`, within the
@@ -396,8 +437,33 @@ mod tests {
         // Four bars in the same width: zoomed out to fit, nothing to scroll.
         let f = Viewport::default().fitting(BAR * 4, Q, 1200.0);
         assert!(f.px_per_beat < DEFAULT_PX_PER_BEAT && !f.scrolls(BAR * 4, 1200.0));
-        // Too long to fit even at the widest zoom out: as far out as it goes, and it scrolls.
+        // However long: all of it, under the zoom out a short one stops at.
         let g = Viewport::default().fitting(BAR * 64, Q, 1200.0);
-        assert!(g.px_per_beat == super::MIN_PX_PER_BEAT && g.scrolls(BAR * 64, 1200.0));
+        assert!(g.px_per_beat < super::MIN_PX_PER_BEAT && !g.scrolls(BAR * 64, 1200.0));
+    }
+
+    #[test]
+    fn zoomed_all_the_way_out_shows_the_whole_arrangement() {
+        for avail in [300.0, 960.0, 1440.0] {
+            for bars in [1, 16, 64, 999, 100_000] {
+                let total = bars * BAR;
+                let start = Viewport { scroll_x: 0.0, ..Viewport::default() }.clamped(total, avail);
+                for v in [start.zoomed_at(400.0, 1e-9, total, avail), start.fitting(total, Q, avail)] {
+                    assert!(v.scroll_x == 0.0 && !v.scrolls(total, avail), "{bars} bars in {avail}: {v:?}");
+                    let b = v.block(total, avail, 0.0);
+                    assert!(v.x_of(0) == GUTTER && v.x_of(total) <= GUTTER + b.grid_w + 0.5 && b.width() <= avail + 0.5);
+                    // The lines thin out: never more than the points can hold.
+                    let every = v.stride(BAR, 5.0);
+                    assert!(bars / every <= (avail / 5.0) as i64 + 1);
+                }
+                // Bars added while all the way out: the whole of the longer one is in reach.
+                let out = start.zoomed_at(400.0, 1e-9, total, avail).clamped(2 * total, avail).zoomed_at(400.0, 0.4, 2 * total, avail);
+                assert!(!out.scrolls(2 * total, avail));
+            }
+        }
+        // Bars removed: no further out than the shorter one needs. No room known yet: as it is.
+        let tiny = Viewport { px_per_beat: 0.5, scroll_x: 0.0 };
+        assert_eq!(tiny.clamped(BAR * 4, 1200.0).px_per_beat, super::MIN_PX_PER_BEAT);
+        assert_eq!(tiny.clamped(BAR * 4, f32::MAX / 4.0).px_per_beat, 0.5);
     }
 }

@@ -657,6 +657,8 @@ impl Tangents {
             est("mode") + 6.0 + est(&borrow) + 30.0 + if field.borrow.is_some() { 46.0 } else { 0.0 },
             group_w("voicing", &["shell", "full"], pad),
             group_w("rule", &["snap", "shift", "shift + snap strong"], pad),
+            est("depth") + 12.0 + super::chords::DEPTH_W + super::chords::DEPTH_VALUE_W,
+            est("velocity dimming") + 18.0,
             est("pin lowest to root") + 18.0,
             group_w("timing", &["now", "next beat", "next bar"], pad),
             group_w("lead-in", &["off", "1/8", "1/4", "custom"], pad) + 6.0 + 66.0,
@@ -1044,9 +1046,10 @@ impl Tangents {
             ),
         );
         let (lead, held) = self.lead_groups(pad);
+        let (depth, dim) = self.depth_groups();
         let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
         let hover = crate::ui::audio_header::tip(hover, "play on hover: a chord sounds when the pointer rests on it, stopped or playing");
-        vec![inversion, borrow_row.into(), voicing, rule, pin, timing, lead, held, hover]
+        vec![inversion, borrow_row.into(), voicing, rule, depth, dim, pin, timing, lead, held, hover]
     }
 }
 
@@ -1058,7 +1061,8 @@ impl Tangents {
     /// (degree from 0, a kind's name: triad, seventh, ninth …), `tab=<instrument>` the diagram's
     /// instrument, `drag=<d>,<kind>` that cell dragged over the scratchpad (landing second),
     /// `pulse=<i>` the scratchpad's ith chord pulsing (dragged in again), `lane` the lane on the
-    /// scratchpad, `pick=<i>` its ith chord chosen, `key=<root>:<mode>` the key, `closed` the panel folded
+    /// scratchpad, `pick=<i>` its ith chord chosen, `depth=<0..100>` the transposition depth, `dim` its velocity
+    /// dimming on, `key=<root>:<mode>` the key, `closed` the panel folded
     /// again (to see the lane alone), `menu=<i>` a scratchpad chord's menu, `roll` a piano roll
     /// instrument playing chords the roll recognises (its strip's chord blocks).
     pub(super) fn look_chord_panel(&mut self, spec: &str) -> bool {
@@ -1108,6 +1112,13 @@ impl Tangents {
             } else if let Some(i) = p.strip_prefix("pulse=") {
                 let Ok(i) = i.parse::<usize>() else { return false };
                 self.chords.panel.pulse = Some((i, Instant::now() - PULSE / 4));
+            } else if let Some(d) = p.strip_prefix("depth=") {
+                let Ok(d) = d.parse::<f32>() else { return false };
+                let depth = self.projects.meta.chords.depth.at(d);
+                self.projects.set_depth(depth);
+            } else if p == "dim" {
+                let depth = crate::model::depth::Depth { dim: true, ..self.projects.meta.chords.depth };
+                self.projects.set_depth(depth);
             } else if p == "lane" {
                 self.projects.set_lane_scratch(true);
             } else if let Some(i) = p.strip_prefix("pick=") {

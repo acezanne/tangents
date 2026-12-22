@@ -4,7 +4,7 @@
 //! canvas' quiet layer of every note its shapes render, at the pitch it sounds.
 
 use super::Tangents;
-use crate::model::chords::Maps;
+use crate::model::depth::Voiced;
 use crate::model::playing::Ear;
 use crate::ui::canvas::Sounding;
 use soundcraft_engine::model::TrackId;
@@ -143,13 +143,13 @@ impl Tangents {
     }
 
     /// Instrument `i`'s chord map, if the chord field changes what it plays.
-    pub(super) fn chord_map(&self, t: TrackId) -> Option<&Maps> {
+    pub(super) fn chord_map(&self, t: TrackId) -> Option<&Voiced> {
         self.studio.chord_maps.iter().find(|m| m.0 == t).map(|m| &m.1)
     }
 
     /// A note of instrument `i` on the canvas: its time in beats, its degree at the pitch it
     /// sounds (through the chord field, as chosen).
-    pub(super) fn mark(&self, i: usize, scale: &crate::model::render::ScaleMap, maps: Option<&Maps>, pitch: u8, start: i64, length: i64) -> Sounding {
+    pub(super) fn mark(&self, i: usize, scale: &crate::model::render::ScaleMap, maps: Option<&Voiced>, pitch: u8, start: i64, length: i64) -> Sounding {
         let q = TICKS_PER_QUARTER as f64;
         let pitch = maps.map_or(pitch, |m| m.heard(pitch, start, length));
         Sounding {
@@ -166,7 +166,7 @@ impl Tangents {
     pub(super) fn rendered_marks(&self) -> Vec<Sounding> {
         let insts = self.studio.instruments();
         let scales: Vec<_> = (0..insts.len()).map(|i| self.inst_scale(i)).collect();
-        let maps: Vec<Option<&Maps>> = insts.iter().map(|x| self.chord_map(x.track)).collect();
+        let maps: Vec<Option<&Voiced>> = insts.iter().map(|x| self.chord_map(x.track)).collect();
         self.canvas
             .rendered
             .iter()
@@ -297,7 +297,7 @@ mod tests {
         let mut m = Maps::identity();
         m.weak[usize::from(pitch)] = up;
         m.strong[usize::from(pitch)] = up;
-        a.studio.chord_maps = vec![(a.studio.synth, m)];
+        a.studio.chord_maps = vec![(a.studio.synth, m.into())];
         assert!(a.rendered_marks().iter().all(|m| (m.degree - 4.0).abs() < 1e-9));
         a.studio.chord_maps.clear();
         // Lit while heard: rendered and hand-placed alike; a muted instrument lights nothing.

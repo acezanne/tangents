@@ -19,11 +19,14 @@
 
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
+use crate::model::depth::{self, Voiced};
 use crate::model::chords::{self, Abs, Kind, LeadIn, Maps, Pick, Role, Rule, Timing, Voicing};
 use crate::model::sections::Label;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::caption;
+use crate::ui::fader;
+use crate::ui::knob::KnobInput;
 use crate::ui::theme;
 use iced::widget::{Row, button, column, container, mouse_area, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
@@ -54,6 +57,10 @@ pub enum ChordMsg {
     LeadCustom(i32),
     /// Held notes move through the lead-in too, or not.
     LeadHeld,
+    /// The transposition depth's slider (see `model::depth`).
+    Depth(KnobInput),
+    /// Its velocity dimming, on or off.
+    DepthDim,
     /// Fold or unfold the matrix.
     Open,
     /// An instrument's role (by track id; follow is the default).
@@ -67,7 +74,7 @@ pub enum ChordMsg {
 /// The player's pitch maps and what the app last told them.
 pub struct ChordState {
     pub maps: Arc<soundcraft_mix::PitchMaps>,
-    told: HashMap<TrackId, Maps>,
+    told: HashMap<TrackId, Voiced>,
     /// The free-clock sample the latest change waits for, while it waits.
     at: Option<i64>,
     /// Its lead-in (see `model::chords::lead_window`): the free-clock sample it starts at, its
@@ -81,6 +88,8 @@ pub struct ChordState {
     since: Instant,
     /// The matrix is unfolded (kept app-wide).
     pub open: bool,
+    /// The depth slider held: its travel, its gesture and mark.
+    depth_turn: Option<(f32, String, u64)>,
     /// The chord panel's passing state (see `chord_panel`).
     pub panel: super::chord_panel::PanelState,
 }
@@ -96,6 +105,7 @@ impl Default for ChordState {
             prev: None,
             since: Instant::now(),
             open: false,
+            depth_turn: None,
             panel: super::chord_panel::PanelState::default(),
         }
     }
@@ -204,6 +214,15 @@ impl Tangents {
                 field.lead_custom = chords::lead_stepped(field.lead_custom, by);
             }
             ChordMsg::LeadHeld => field.lead_held = !field.lead_held,
+            ChordMsg::Depth(i) => {
+                self.depth_input(i);
+                return;
+            }
+            ChordMsg::DepthDim => {
+                let d = self.projects.meta.chords.depth;
+                self.depth_step(depth::Depth { dim: !d.dim, ..d });
+                return;
+            }
             ChordMsg::Panel(_) => return,
             ChordMsg::Open => {
                 self.chords.open = !self.chords.open;
@@ -288,6 +307,55 @@ impl Tangents {
         self.apply_chords(false);
     }
 
+    /// The depth slider's input: a drag is one undo step, as is a wheel step or a reset (100 %).
+    fn depth_input(&mut self, i: KnobInput) {
+        let now = self.projects.meta.chords.depth;
+        match i {
+            KnobInput::Begin => {
+                self.studio.end_gesture();
+                let key = self.studio.gesture("transpose depth");
+                self.chords.depth_turn = Some((now.percent() / depth::FULL, key, self.new_mark()));
+            }
+            KnobInput::Drag { dy, fine } => {
+                let Some((n, key, mark)) = &mut self.chords.depth_turn else { return };
+                *n = fader::dragged(*n, dy, fine);
+                let (to, key, mark) = (now.at(*n * depth::FULL), key.clone(), *mark);
+                self.put_depth(to, &key, mark);
+            }
+            KnobInput::End => {
+                if self.chords.depth_turn.take().is_some() {
+                    self.studio.end_gesture();
+                }
+            }
+            KnobInput::Reset => self.depth_step(now.at(depth::FULL)),
+            KnobInput::Step { dir, fine } => self.depth_step(now.at(now.percent() + f32::from(dir) * if fine { 1.0 } else { 5.0 })),
+            // No automation yet.
+            KnobInput::Lane | KnobInput::Context(_) => {}
+        }
+    }
+
+    /// The transposition depth becomes `to`: one undo step.
+    fn depth_step(&mut self, to: depth::Depth) {
+        self.chords.depth_turn = None;
+        self.studio.end_gesture();
+        let key = self.studio.gesture("transpose depth");
+        let mark = self.new_mark();
+        self.put_depth(to, &key, mark);
+        self.studio.end_gesture();
+    }
+
+    /// Within gesture `key`, the depth becomes `to` under `mark` (see `mark_settings`); it is
+    /// heard at once.
+    fn put_depth(&mut self, to: depth::Depth, key: &str, mark: u64) {
+        if self.projects.meta.chords.depth == to {
+            return;
+        }
+        self.projects.set_depth(to);
+        let r = self.mark_settings(key, mark);
+        self.report(r);
+        self.apply_chords(false);
+    }
+
     /// The instrument track pinned to the bass tone, if any: of the canvas instruments and the
     /// piano roll instruments that take part (not ignoring the chords).
     pub(super) fn chord_lowest(&self) -> Option<TrackId> {
@@ -325,18 +393,30 @@ impl Tangents {
     /// sounds as the take recorded with it will play back: the take keeps the keys struck
     /// (snapped), and only the player moves them to the chord, once. A new chord comes in on
     /// its beat or bar as the canvas instruments' does; a snap change at once.
-    pub(super) fn wanted_maps(&self) -> Vec<(TrackId, Maps)> {
-        let mut want = self.chord_maps();
-        for t in self.studio.roll_tracks().iter().map(|i| i.track) {
-            want.push((t, self.roll_sound(t).unwrap_or_else(Maps::identity)));
+    ///
+    /// Under 100 % of the transposition depth, only some of the notes follow the chord, ranked
+    /// over all these tracks together (see `model::depth`); a roll's snap to scale always holds.
+    pub(super) fn wanted_maps(&self) -> Vec<(TrackId, Voiced)> {
+        let lowest = self.chord_lowest();
+        let (insts, rolls) = (self.studio.instruments(), self.studio.roll_tracks());
+        let full = insts.iter().map(|i| (*i, self.chord_maps_of(i.track, lowest))).chain(rolls.iter().map(|i| (*i, self.roll_maps(i.track, lowest))));
+        let set = self.projects.meta.chords.depth;
+        if set.percent() >= depth::FULL {
+            return full.map(|(i, m)| (i.track, m.into())).collect();
         }
-        want
+        let (ids, tracks): (Vec<TrackId>, Vec<depth::Track>) = full.map(|(i, full)| (i.track, self.depth_track(i, full))).unzip();
+        let voiced = depth::voiced(&tracks, &set, self.studio.ticks_per_beat(), self.studio.ticks_per_bar());
+        ids.into_iter().zip(voiced).collect()
     }
 
-    /// What each canvas instrument track plays of the chosen chord.
-    fn chord_maps(&self) -> Vec<(TrackId, Maps)> {
-        let lowest = self.chord_lowest();
-        self.studio.instruments().iter().map(|inst| (inst.track, self.chord_maps_of(inst.track, lowest))).collect()
+    /// Instrument `i` as the transposition depth ranks it: `full` its maps, all of the chord
+    /// applied.
+    fn depth_track(&self, i: crate::studio::Inst, full: Maps) -> depth::Track {
+        let base = self.roll_snap(i.track).map_or_else(Maps::identity, |s| Maps { weak: s, strong: s });
+        let (root, mode, _) = self.heard_key(i.track);
+        let voicing = self.projects.meta.chords.voicing;
+        let chord = self.sounding_pick().and_then(|p| chords::realise(p, root, &mode, voicing)).map(|(_, c)| c.full).unwrap_or_default();
+        depth::Track { notes: if full == base { Vec::new() } else { self.studio.chord_notes_of(i) }, base, full, chord }
     }
 
     /// Tells the player's table what the field asks for now. `timed`: a new choice, which waits
@@ -388,10 +468,10 @@ impl Tangents {
         let held = self.projects.meta.chords.lead_held;
         let mut changed = false;
         for (t, m) in &want {
-            let cur = self.chords.told.get(t).copied().unwrap_or_else(Maps::identity);
+            let cur = self.chords.told.get(t).cloned().unwrap_or_else(|| Maps::identity().into());
             let led = lead.map(|(from, steps)| soundcraft_mix::PitchLead { from, steps, scale: self.lead_scale(*t), held });
-            if cur != *m && self.chords.maps.set_led(*t, &soundcraft_mix::PitchMap { weak: m.weak, strong: m.strong }, at, led) {
-                self.chords.told.insert(*t, *m);
+            if cur != *m && self.chords.maps.set_noted(*t, (&soundcraft_mix::PitchMap { weak: m.maps.weak, strong: m.maps.strong }, m.notes.clone()), at, led) {
+                self.chords.told.insert(*t, m.clone());
                 changed = true;
             }
             if rolls.contains(t) {
@@ -709,6 +789,26 @@ impl Tangents {
         (row![caption("lead-in"), lead, stepper].spacing(6).align_y(Alignment::Center).into(), held)
     }
 
+    /// The transposition depth (see `model::depth`): its slider and percent, and the velocity
+    /// dimming's switch.
+    pub(super) fn depth_groups(&self) -> (Element<'_, Message>, Element<'_, Message>) {
+        let d = self.projects.meta.chords.depth;
+        let on = |i: KnobInput| Message::Chords(ChordMsg::Depth(i));
+        let words = format!("{:.0}%", d.percent());
+        let mut f = fader::Fader::new(d.percent() / depth::FULL, words.clone());
+        f.horizontal = true;
+        f.fill = true;
+        f.height = DEPTH_H;
+        let slider = container(fader::view(f, on)).width(DEPTH_W);
+        let value = container(text(words).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None)).width(DEPTH_VALUE_W);
+        let value = mouse_area(value).on_double_click(on(KnobInput::Reset));
+        let r = row![caption("depth"), slider, value].spacing(6).align_y(Alignment::Center);
+        let r = crate::ui::audio_header::tip(r.into(), "depth: how many of the notes the chord moves do move: first those landing on its root, then the fifth, the third, the rest");
+        let dim = controls::toggle("velocity dimming", d.dim, Some(Message::Chords(ChordMsg::DepthDim)));
+        let dim = crate::ui::audio_header::tip(dim, "velocity dimming: a note about to move plays quieter, and comes back once it has moved");
+        (r, dim)
+    }
+
     /// The inspector's chord role row for instrument track `t` (in the override section).
     pub(super) fn chord_role_row(&self, t: TrackId) -> Element<'_, Message> {
         let own = self.chord_role_of(t);
@@ -725,6 +825,10 @@ impl Tangents {
     }
 }
 
+/// The depth slider's size, and its percent's room.
+pub(super) const DEPTH_W: f32 = 120.0;
+const DEPTH_H: f32 = 18.0;
+pub(super) const DEPTH_VALUE_W: f32 = 32.0;
 /// The chevron's size.
 const CHEVRON: f32 = 20.0;
 
@@ -943,7 +1047,7 @@ mod tests {
         up.weak[60] = 72;
         assert!(a.chords.maps.set(lead, &up, Some(i64::MAX - 1)));
         assert!(a.chords.maps.pending(lead));
-        a.chords.told.insert(lead, Maps { weak: up.weak, strong: up.strong });
+        a.chords.told.insert(lead, Maps { weak: up.weak, strong: up.strong }.into());
         // Stopped, the tick lands it.
         a.chords_tick();
         assert!(!a.chords.maps.pending(lead));

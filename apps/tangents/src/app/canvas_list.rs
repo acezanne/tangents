@@ -28,7 +28,7 @@ use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
 use crate::model::shapes::Shape;
-use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport, grid_room};
+use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, Viewport, floor_of, grid_room};
 use crate::state::CanvasTool;
 use crate::ui::theme;
 use crate::ui::icons::{Icon, icon, icon_thin};
@@ -447,7 +447,7 @@ impl Tangents {
         let room = grid_room(avail) - 8.0;
         let beats = ((t1 - t0) as f32).max(0.25) * 1.1;
         if room > 0.0 {
-            let ppb = (room / beats).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT);
+            let ppb = (room / beats).clamp(floor_of(self.studio.total_ticks(), avail), MAX_PX_PER_BEAT);
             let scroll_x = (t0 as f32 * ppb - room * 0.05).max(0.0);
             self.end_glide();
             self.view.vp = Viewport { px_per_beat: ppb, scroll_x }.clamped(self.studio.total_ticks(), avail);

@@ -12,6 +12,7 @@
 //! octave 2 (c2 … b2), with three rows to spare above and below. The view is kept per track in
 //! the tangents file, never an undo step.
 
+use crate::model::depth::Voiced;
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::harmony;
@@ -319,20 +320,30 @@ impl Tangents {
     }
 
     /// What piano roll instrument `t`'s written pitches sound at: its snap to scale, then the
-    /// chord field as its role takes it (none: as written). The map the player plays it by.
-    pub(super) fn roll_sound(&self, t: TrackId) -> Option<crate::model::chords::Maps> {
+    /// chord field as its role takes it (none: as written). What the player plays it by (at a
+    /// transposition depth, as last told: see `chords::Tangents::wanted_maps`).
+    pub(super) fn roll_sound(&self, t: TrackId) -> Option<Voiced> {
         if !self.studio.is_roll_track(t) {
             return None;
         }
-        let chord = self.chord_maps_of(t, self.chord_lowest());
-        let m = match self.roll_snap(t) {
+        if self.projects.meta.chords.depth.percent() < crate::model::depth::FULL {
+            return self.chord_map(t).cloned();
+        }
+        let m = self.roll_maps(t, self.chord_lowest());
+        (!m.is_identity()).then(|| m.into())
+    }
+
+    /// Piano roll instrument `t`'s maps, all of the chord applied: its snap to scale, then the
+    /// chord field (`lowest` the track pinned to the bass tone).
+    pub(super) fn roll_maps(&self, t: TrackId, lowest: Option<TrackId>) -> crate::model::chords::Maps {
+        let chord = self.chord_maps_of(t, lowest);
+        match self.roll_snap(t) {
             Some(s) => crate::model::chords::Maps {
                 weak: std::array::from_fn(|p| chord.weak[usize::from(s[p] & 0x7F)]),
                 strong: std::array::from_fn(|p| chord.strong[usize::from(s[p] & 0x7F)]),
             },
             None => chord,
-        };
-        (!m.is_identity()).then_some(m)
+        }
     }
 
     /// Notes as they sound on piano roll instrument `t` (its snap to scale and the chord it
@@ -686,7 +697,7 @@ impl Tangents {
         });
         // Live input plays through the track's map (its snap, the chord): the weak one.
         let Some(m) = self.roll_sound(t) else { return held };
-        let mut p: Vec<u8> = held.iter().map(|x| m.weak[usize::from(*x & 0x7F)]).collect();
+        let mut p: Vec<u8> = held.iter().map(|x| m.maps.weak[usize::from(*x & 0x7F)]).collect();
         p.sort_unstable();
         p.dedup();
         p
@@ -936,7 +947,7 @@ impl Tangents {
         // Snapped or following the chord, where a note sounds is drawn faintly beside it (the
         // note stays where it is written, which is what is edited).
         let sound = self.roll_sound(t);
-        let ghosts: Vec<NoteKey> = match sound {
+        let ghosts: Vec<NoteKey> = match &sound {
             Some(m) => notes
                 .iter()
                 .filter_map(|n| {
@@ -1017,7 +1028,7 @@ struct Folded {
     muted: bool,
     /// By note: each in the colour of the pitch it sounds at (see `PianoRoll::ink_of`).
     by_note: bool,
-    sound: Option<crate::model::chords::Maps>,
+    sound: Option<Voiced>,
 }
 
 impl Folded {
@@ -1263,7 +1274,7 @@ struct Lane<'a> {
     marks: crate::model::timing::Marks,
     by_note: bool,
     /// What the notes sound at (see `Tangents::roll_sound`); the ghosts are drawn there already.
-    sound: Option<crate::model::chords::Maps>,
+    sound: Option<Voiced>,
     /// Where its part's loop begins anew (see `Tangents::loop_flags`).
     flags: Vec<i64>,
 }
@@ -1296,7 +1307,7 @@ impl Lane<'_> {
             timing: self.timing.clone(),
             marks: self.marks,
             by_note: self.by_note,
-            sound: self.sound,
+            sound: self.sound.clone(),
             ghost_sound: None,
             flags: self.flags.clone(),
             autorepeat: None,
@@ -1407,7 +1418,7 @@ pub fn snapped_pitches(notes: impl IntoIterator<Item = (NoteKey, u8)>, map: &[u8
 
 /// `notes` at the pitches they sound at through `maps` (a strong note by the strong map, see
 /// `chords::Maps::heard`), merged as [`snapped_pitches`] does.
-pub fn heard_pitches(notes: impl IntoIterator<Item = (NoteKey, u8)>, maps: &crate::model::chords::Maps) -> Vec<(NoteKey, u8)> {
+pub fn heard_pitches(notes: impl IntoIterator<Item = (NoteKey, u8)>, maps: &Voiced) -> Vec<(NoteKey, u8)> {
     merged(notes.into_iter().map(|(n, v)| (NoteKey { pitch: maps.heard(n.pitch, n.start, n.length), ..n }, v)).collect())
 }
 

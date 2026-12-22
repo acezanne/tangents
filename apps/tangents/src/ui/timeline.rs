@@ -97,8 +97,10 @@ pub fn grid(f: &mut Frame, t: &Time, y0: f32, y1: f32, width: f32) {
             }
         }
     }
-    for i in vp.visible_lines(t.bar, GUTTER, width, t.total) {
-        hair_v(f, vp.x_of(i * t.bar), y0, y1, theme::grid_bar());
+    // Bars too thin to tell apart: every second, fourth … one.
+    let bars = t.bar.max(1) * vp.stride(t.bar, 5.0);
+    for i in vp.visible_lines(bars, GUTTER, width, t.total) {
+        hair_v(f, vp.x_of(i * bars), y0, y1, theme::grid_bar());
     }
     // The end line, or the edge where the scrolled grid is cut off: kept inside the grid.
     let end = vp.x_of(t.total);

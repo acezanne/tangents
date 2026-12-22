@@ -204,7 +204,7 @@ impl RangeRender {
                 n = usize::try_from(tell - clock).unwrap_or(n).clamp(1, n);
                 break;
             }
-            maps.set_led(c.track, &c.maps, Some(at), lead);
+            maps.set_noted(c.track, (&c.maps, c.notes.clone()), Some(at), lead);
             if !again && k < told.len() {
                 told[k] = Some(c.track);
                 k += 1;

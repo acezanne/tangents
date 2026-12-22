@@ -280,6 +280,11 @@ impl Projects {
         }
     }
 
+    /// The chord field's transposition depth (an undo step, through the canvas' marks).
+    pub fn set_depth(&mut self, depth: crate::model::depth::Depth) {
+        self.set_chords(crate::model::chords::Field { depth, ..self.meta.chords.clone() });
+    }
+
     /// A file made from the project (a mixdown; see `model::artifacts`): recorded, not an undo
     /// step.
     pub fn add_artifact(&mut self, a: crate::model::artifacts::Artifact) {

@@ -22,7 +22,7 @@
 //! within the scroll's range (at the start or end of the arrangement the scroll stops and the
 //! beat slides, as the plain zoom does).
 
-use super::viewport::{GUTTER, MAX_PX_PER_BEAT, MIN_PX_PER_BEAT, Viewport};
+use super::viewport::{GUTTER, MAX_PX_PER_BEAT, Viewport, floor_of};
 use std::time::Instant;
 
 /// The time constant [`FINISH`] is given for, seconds.
@@ -59,9 +59,9 @@ pub fn rest(gap: f64, dt: f64, tau: f64) -> f64 {
     left.copysign(gap)
 }
 
-/// `ppb` within the zoom's limits.
-pub fn limit(ppb: f64) -> f32 {
-    (ppb as f32).clamp(MIN_PX_PER_BEAT, MAX_PX_PER_BEAT)
+/// `ppb` within the zoom's limits, `floor` the widest zoom out (see `viewport::floor`).
+pub fn limit(ppb: f64, floor: f32) -> f32 {
+    (ppb as f32).clamp(floor, MAX_PX_PER_BEAT)
 }
 
 /// A glide in progress.
@@ -110,13 +110,16 @@ impl Glide {
     /// One frame `dt` seconds on from `vp`: the new view, the new aim, and whether it has
     /// arrived.
     pub fn advance(&self, vp: Viewport, dt: f64, total_ticks: i64, avail: f32) -> (Viewport, f32, bool) {
+        // The widest zoom out may have changed under way (bars removed): it ends there.
+        let floor = floor_of(total_ticks, avail);
+        let (target, aim) = (self.target.max(floor), self.aim.max(floor));
         let ease = |from: f32, to: f32, tau: f64| {
             let left = rest(f64::from(to).ln() - f64::from(from).ln(), dt, tau);
-            if left == 0.0 { to } else { limit(f64::from(to) * (-left).exp()) }
+            if left == 0.0 { to } else { limit(f64::from(to) * (-left).exp(), floor) }
         };
-        let aim = ease(self.aim, self.target, self.taus[0]);
+        let aim = ease(aim, target, self.taus[0]);
         let ppb = ease(vp.px_per_beat, aim, self.taus[1]);
-        let done = aim == self.target && ppb == self.target;
+        let done = aim == target && ppb == target;
         (self.at(ppb, total_ticks, avail), aim, done)
     }
 }
@@ -129,6 +132,7 @@ pub fn beat_at(vp: Viewport, x: f32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::viewport::MIN_PX_PER_BEAT;
 
     const TOTAL: i64 = 64 * 960; // sixteen 4/4 bars
     const AVAIL: f32 = 1200.0;
@@ -168,7 +172,7 @@ mod tests {
         for dt in [1.0 / 120.0, 1.0 / 60.0, 1.0 / 30.0] {
             for k in [1.0, -1.0, 6.0, -6.0] {
                 let from = vp();
-                let target = limit(f64::from(from.px_per_beat) * NOTCH.powf(k));
+                let target = limit(f64::from(from.px_per_beat) * NOTCH.powf(k), MIN_PX_PER_BEAT);
                 let g = Glide::new(from, target, 700.0, Instant::now());
                 let (views, n) = run(&g, from, dt);
                 let gaps: Vec<f64> = views.iter().map(|v| (f64::from(target) - f64::from(v.px_per_beat)).abs()).collect();
@@ -187,7 +191,7 @@ mod tests {
         let from = vp();
         for x in [GUTTER + 10.0, 500.0, 1000.0] {
             let beat = beat_at(from, x);
-            let g = Glide::new(from, limit(f64::from(from.px_per_beat) * NOTCH.powi(8)), x, Instant::now());
+            let g = Glide::new(from, limit(f64::from(from.px_per_beat) * NOTCH.powi(8), MIN_PX_PER_BEAT), x, Instant::now());
             let (views, _) = run(&g, from, 1.0 / 60.0);
             for v in &views[1..] {
                 let px = (beat * f64::from(v.px_per_beat) - f64::from(v.scroll_x)) as f32 + GUTTER;
@@ -199,10 +203,10 @@ mod tests {
     #[test]
     fn retargeting_mid_glide_carries_on_from_where_it_is() {
         let from = vp();
-        let g = Glide::new(from, limit(f64::from(from.px_per_beat) * NOTCH.powi(3)), 600.0, Instant::now());
+        let g = Glide::new(from, limit(f64::from(from.px_per_beat) * NOTCH.powi(3), MIN_PX_PER_BEAT), 600.0, Instant::now());
         let (mid, aim, _) = g.advance(from, 0.03, TOTAL, AVAIL);
         // Another notch: the target moves, the zoom shown does not jump.
-        let g2 = Glide { target: limit(f64::from(g.target) * NOTCH), aim, ..g };
+        let g2 = Glide { target: limit(f64::from(g.target) * NOTCH, MIN_PX_PER_BEAT), aim, ..g };
         let (next, _, _) = g2.advance(mid, 1.0 / 120.0, TOTAL, AVAIL);
         let step = (next.px_per_beat / mid.px_per_beat).ln();
         assert!(step > 0.0 && step < 0.02, "a small further step, no restart: {step}");
@@ -222,7 +226,7 @@ mod tests {
     #[test]
     fn the_limits_clamp_without_bounce_and_the_scroll_stays_in_range() {
         let from = Viewport { px_per_beat: MAX_PX_PER_BEAT / 1.01, scroll_x: 0.0 };
-        let g = Glide::new(from, limit(f64::from(from.px_per_beat) * NOTCH.powi(20)), 300.0, Instant::now());
+        let g = Glide::new(from, limit(f64::from(from.px_per_beat) * NOTCH.powi(20), MIN_PX_PER_BEAT), 300.0, Instant::now());
         assert_eq!(g.target, MAX_PX_PER_BEAT);
         let (views, _) = run(&g, from, 1.0 / 60.0);
         assert!(views.iter().all(|v| v.px_per_beat <= MAX_PX_PER_BEAT && v.scroll_x >= 0.0));
@@ -247,7 +251,7 @@ mod tests {
         let (mut t, mut sent, mut shown) = (0.0, 0, vec![start.ln()]);
         for _ in 0..2000 {
             while sent < events && sent as f64 * every <= t + 1e-9 {
-                g.target = limit(f64::from(g.target) * ln.exp());
+                g.target = limit(f64::from(g.target) * ln.exp(), MIN_PX_PER_BEAT);
                 sent += 1;
             }
             let (next, aim, done) = g.advance(v, dt, TOTAL, AVAIL);

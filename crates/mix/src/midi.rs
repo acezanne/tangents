@@ -88,7 +88,7 @@ pub(crate) fn schedule_notes(
         let Some(m) = mark else { break };
         let at = usize::try_from(m - clock).unwrap_or(0);
         let here = pos.saturating_sub(offset).saturating_add(at as i64);
-        sounding.restrike(here, |w, strong| maps.map(t.id, w, strong, Some(m)), |old, new, vel| {
+        sounding.restrike(here, |w, strong, start| maps.sound(t.id, (w, Some(start)), strong, Some(m)), |old, new, vel| {
             if let Some(p) = old {
                 held.retain(|h| *h != p);
                 if !live.holds(p) {
@@ -212,9 +212,9 @@ fn schedule_piece(
             }
             if ((on >= first && on < end) || (chase && on < pos && off > pos)) && !super::NoteMutes::muted(muted, n0.pitch) {
                 let at = usize::try_from(on - pos).unwrap_or(0);
-                let p = pitch.filter(|_| n0.channel != super::VERBATIM_CHANNEL).map_or(n.pitch, |(maps, clock)| {
+                let (p, gain) = pitch.filter(|_| n0.channel != super::VERBATIM_CHANNEL).map_or((n.pitch, super::FULL_GAIN), |(maps, clock)| {
                     let strong = on_tick.rem_euclid(TICKS_PER_QUARTER) == 0 || n.length >= TICKS_PER_QUARTER;
-                    maps.map(t.id, n.pitch, strong, clock.map(|c| c.saturating_add(at as i64)))
+                    maps.sound(t.id, (n.pitch, Some(n0.start)), strong, clock.map(|c| c.saturating_add(at as i64)))
                 });
                 sounding.on(n.pitch, p);
                 sounding.ends_at(n.pitch, off);
@@ -223,9 +223,9 @@ fn schedule_piece(
                 let vel = mods.velocity(n0.pitch, velocity);
                 if pitch.is_some() {
                     let strong = on_tick.rem_euclid(TICKS_PER_QUARTER) == 0 || n.length >= TICKS_PER_QUARTER;
-                    sounding.struck(n.pitch, vel, strong);
+                    sounding.struck(n.pitch, vel, strong, n0.start);
                 }
-                inst.note_on_variant(at, p, vel, super::variation_of(n0.release_velocity));
+                inst.note_on_variant(at, p, super::gained(vel, gain), super::variation_of(n0.release_velocity));
                 if !held.contains(&p) && held.len() < 128 {
                     held.push(p);
                 }
@@ -284,6 +284,8 @@ pub(crate) struct Sounding {
     /// fork: a lead-in strikes held notes again, see [`schedule_notes`]); 0: not known.
     vel: [u8; 128],
     strong: u128,
+    /// Where each was written (its clip tick, see `pitch_maps::NoteSounds`).
+    start: [i64; 128],
 }
 
 const SILENT: u8 = u8::MAX;
@@ -291,7 +293,7 @@ const NO_END: Samples = Samples::MIN;
 
 impl Default for Sounding {
     fn default() -> Sounding {
-        Sounding { of: [SILENT; 128], count: [0; 128], until: [NO_END; 128], vel: [0; 128], strong: 0 }
+        Sounding { of: [SILENT; 128], count: [0; 128], until: [NO_END; 128], vel: [0; 128], strong: 0, start: [0; 128] }
     }
 }
 
@@ -332,9 +334,11 @@ impl Sounding {
         *self = Sounding::default();
     }
 
-    /// Written clip note `w` (struck just now) at velocity `vel`, strong or not.
-    pub(crate) fn struck(&mut self, w: u8, vel: u8, strong: bool) {
+    /// Written clip note `w` (struck just now) at velocity `vel`, strong or not, written at clip
+    /// tick `start`.
+    pub(crate) fn struck(&mut self, w: u8, vel: u8, strong: bool, start: i64) {
         let w = usize::from(w & 0x7F);
+        self.start[w] = start;
         self.vel[w] = vel.max(1);
         if strong {
             self.strong |= 1 << w;
@@ -344,16 +348,17 @@ impl Sounding {
     }
 
     /// Every clip note sounding at timeline sample `here` (struck with a known velocity, not
-    /// ending there) that `to` (written pitch, strong) now puts elsewhere moves there: `strike`
+    /// ending there) that `to` (written pitch, strong, written tick: pitch and gain) now puts elsewhere moves there: `strike`
     /// gets the pitch to let go (none while another note still sounds there), the new one and
     /// the velocity.
-    pub(crate) fn restrike(&mut self, here: Samples, to: impl Fn(u8, bool) -> u8, mut strike: impl FnMut(Option<u8>, u8, u8)) {
+    pub(crate) fn restrike(&mut self, here: Samples, to: impl Fn(u8, bool, i64) -> (u8, u16), mut strike: impl FnMut(Option<u8>, u8, u8)) {
         for w in 0..128usize {
             let (p, vel, until) = (self.of[w], self.vel[w], self.until[w]);
             if p == SILENT || vel == 0 || (until != NO_END && until <= here) {
                 continue;
             }
-            let q = to(w as u8, self.strong & (1 << w) != 0) & 0x7F;
+            let (q, gain) = to(w as u8, self.strong & (1 << w) != 0, self.start[w]);
+            let q = q & 0x7F;
             if q == p {
                 continue;
             }
@@ -363,7 +368,7 @@ impl Sounding {
             self.of[w] = q;
             let c = &mut self.count[usize::from(q)];
             *c = c.saturating_add(1);
-            strike(old, q, vel);
+            strike(old, q, super::gained(vel, gain));
         }
     }
 

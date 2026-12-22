@@ -204,6 +204,8 @@ fn the_extension_opens_near_the_end_widens_the_block_and_goes_on_release() {
 #[test]
 fn a_long_arrangement_scrolls_on_at_the_edge_into_the_extension() {
     let mut a = canvas(16, CanvasTool::Line);
+    // All the way out it would all show: zoomed in enough to scroll.
+    a.view.vp.px_per_beat = 40.0;
     let total = a.studio.total_ticks();
     let max = a.view.vp.max_scroll(total, a.view.avail());
     assert!(max > 0.0, "it scrolls");

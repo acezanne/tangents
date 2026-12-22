@@ -11,6 +11,7 @@ use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::artifacts::{self, Artifact, ArtifactKind};
 use crate::model::chords::{self, Maps};
+use crate::model::depth::Voiced;
 use crate::model::sections::{self, Run, Section};
 use crate::state::Popup;
 use crate::ui::menu::{self, caption};
@@ -18,7 +19,7 @@ use crate::ui::theme;
 use iced::widget::{column, row, space, text};
 use iced::{Alignment, Element, Length, Task};
 use soundcraft_engine::model::TrackId;
-use soundcraft_mix::{PitchChange, PitchLead, PitchMap};
+use soundcraft_mix::{NoteSounds, PitchChange, PitchLead, PitchMap};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -92,6 +93,9 @@ fn clock(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// A part's mixdown plan: the maps the tracks start from, their single notes, the changes.
+type Plan = (Vec<(TrackId, PitchMap)>, Vec<(TrackId, Arc<NoteSounds>)>, Vec<PitchChange>);
+
 impl Tangents {
     pub(super) fn export_msg(&mut self, m: ExportMsg) -> Task<Message> {
         match m {
@@ -163,8 +167,8 @@ impl Tangents {
         };
         let part_name = part.as_ref().map(|p| p.0.name.clone());
         if let Some((s, _, _)) = &part {
-            let (init, changes) = self.part_plan(s, passes);
-            job = job.with_pitch_plan(&init, changes);
+            let (init, notes, changes) = self.part_plan(s, passes);
+            job = job.with_pitch_plan(&init, changes).with_pitch_notes(notes);
         }
         let (progress, cancel, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (p, c, d) = (Arc::clone(&progress), Arc::clone(&cancel), Arc::clone(&done));
@@ -229,17 +233,18 @@ impl Tangents {
     }
 
     /// Part `s` over `passes` loops of the arrangement, from its first step at the mixdown's
-    /// start: the maps every instrument track starts from, and each change after, on the
+    /// start: the maps every instrument track starts from (and its single notes over them, at a
+    /// transposition depth: see `model::depth`), and each change after, on the
     /// sample the player would be told it (beats from the start times the samples a beat,
     /// rounded, as `app::sections` tells the live table), counted straight on across the loops.
-    pub(super) fn part_plan(&mut self, s: &Section, passes: u32) -> (Vec<(TrackId, PitchMap)>, Vec<PitchChange>) {
+    pub(super) fn part_plan(&mut self, s: &Section, passes: u32) -> Plan {
         let run = Run::of(s, 0.0);
         let beats = f64::from(passes.max(1)) * self.loop_beats();
         let spb = self.samples_per_beat().max(1.0);
         let mixed = |m: &Maps| PitchMap { weak: m.weak, strong: m.strong };
-        let mut init = Vec::new();
+        let (mut init, mut notes) = (Vec::new(), Vec::new());
         let mut changes = Vec::new();
-        let mut was: HashMap<TrackId, Maps> = HashMap::new();
+        let mut was: HashMap<TrackId, Voiced> = HashMap::new();
         let field = self.projects.meta.chords.clone();
         let mut came = 0.0;
         for (i, (b, sound)) in sections::changes(&run, beats).into_iter().enumerate() {
@@ -249,19 +254,20 @@ impl Tangents {
             let window = chords::lead_window(field.lead_beats(), b - came, spb).filter(|_| i > 0);
             came = b;
             let keep = self.sections.sounding.replace(sound);
-            let want: Vec<(TrackId, Maps, u16)> = self.wanted_maps().into_iter().map(|(t, m)| (t, m, self.lead_scale(t))).collect();
+            let want: Vec<(TrackId, Voiced, u16)> = self.wanted_maps().into_iter().map(|(t, m)| (t, m, self.lead_scale(t))).collect();
             self.sections.sounding = keep;
             for (t, m, scale) in want {
                 if i == 0 {
-                    init.push((t, mixed(&m)));
+                    init.push((t, mixed(&m.maps)));
+                    notes.extend(m.notes.clone().map(|n| (t, n)));
                 } else if was.get(&t) != Some(&m) {
                     let lead = window.map(|(len, steps)| PitchLead { from: at - len, steps, scale, held: field.lead_held });
-                    changes.push(PitchChange { at, track: t, maps: mixed(&m), lead });
+                    changes.push(PitchChange { at, track: t, maps: mixed(&m.maps), notes: m.notes.clone(), lead });
                 }
                 was.insert(t, m);
             }
         }
-        (init, changes)
+        (init, notes, changes)
     }
 
     // ---- view -------------------------------------------------------------------------------

@@ -142,7 +142,7 @@ pub use offline::{
 };
 pub use pan::itu_stereo_fold;
 use pan::{PanSpec, apply_matrix, apply_matrix_span, build_matrix};
-pub use pitch_maps::{Lead as PitchLead, Maps as PitchMap, PITCH_MAP_TRACKS, PitchChange, PitchMaps, passing as passing_tone};
+pub use pitch_maps::{Lead as PitchLead, Maps as PitchMap, PITCH_MAP_TRACKS, FULL_GAIN, NoteSound, NoteSounds, PitchChange, PitchMaps, gained, passing as passing_tone};
 pub use routing::solo_mutes;
 use routing::{any_solo, processing_order, structure_fingerprint};
 pub use stops::{FADE_IN_SECS, FADE_OUT_SECS, Phase, STOP_TRACKS, Stops, bar_line_in};
