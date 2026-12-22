@@ -152,7 +152,7 @@ impl Tangents {
         if let Some(h) = self.pick_hint() {
             layers = layers.push(h);
         }
-        if let Some(m) = self.movement_layer() {
+        if let Some(m) = self.movement_layer().filter(|_| !self.movement.sheet) {
             layers = layers.push(m);
         }
         if let Some(m) = self.context_layer() {

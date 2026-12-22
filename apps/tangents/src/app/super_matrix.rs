@@ -17,8 +17,18 @@
 //! sound on their own, held for their length, sent by a thread that keeps time ([`Solo`]); the
 //! song started under it takes it over. Stopping the song stops the row; so does a chord chosen
 //! by hand, and closing the window.
+//!
+//! **The options and the side panel.** The title's inversion, voicing, held notes and play on
+//! hover are the chord panel's own controls on the same settings; in the piano room they set its
+//! document's (see [`Tangents::super_room_chords`]). The side panel (see `super_panel`) has the
+//! key, the chord last shown, the transition and the display options
+//! ([`super_chords::SheetLook`]), these kept in the prefs. A right click on one of the
+//! automatable controls opens its move menu over this window (see `movement::MoveUi::sheet`).
 
-use super::key_panel::{self, KeyMsg};
+use super::bind::BoundEvent;
+use super::chords::ChordMsg;
+use super::key_panel::{self, KeyMsg, KeyPlay};
+use super::super_played::Played;
 use super::look_feel::LookMsg;
 use super::matrix_window;
 use super::nav::Screen;
@@ -27,25 +37,31 @@ use super::piano_room::midi_play::{Event, FilePlay, Out, Schedule};
 use super::piano_room::sound::{FROM_CHORDS, RoomLink};
 use super::scoped::Scoped;
 use super::{Message, Tangents, keys};
-use crate::model::chords::Abs;
+use crate::model::chords::{Abs, Scale};
 use crate::model::note_colour::System;
 use crate::model::progressions::{self, Progression, Snap};
 use crate::model::project::{ProjectFile, WindowPlace};
 use crate::model::sections::Section;
-use crate::model::{scales, super_chords};
+use crate::model::super_chords::{Knob, NameWeight, SheetLook};
+use crate::model::{scales, spelling, super_chords};
+use crate::ui::color_picker::{self, PickerInput};
+use crate::ui::key_panel::Part;
+use crate::ui::palette;
 use iced::{Point, Size, Task, window};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-pub const DEFAULT_SIZE: Size = Size::new(1080.0, 800.0);
-pub const MIN_SIZE: Size = Size::new(720.0, 460.0);
+/// Wide enough for the title's options, and for the grid beside the side panel.
+pub const DEFAULT_SIZE: Size = Size::new(1280.0, 860.0);
+pub const MIN_SIZE: Size = Size::new(1150.0, 600.0);
 /// Id of a row's name field.
 pub const NAME_ID: &str = "tangents-super-name";
 /// How far the pointer moves with the button down before a press is a drag.
 const DRAG_FROM: f32 = 4.0;
 const VELOCITY: u8 = 92;
-/// Modes in view in the key's popover (as tall as the twelve roots).
-pub const MODES_IN_VIEW: usize = 15;
+/// The scale preview's notes: each this long, the last (the octave) longer.
+const SCALE_NOTE: Duration = Duration::from_millis(300);
+const SCALE_LAST: f64 = 2.5;
 
 /// What the window is attached to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +79,8 @@ pub enum From {
     Pad(usize),
     /// A row's block.
     Block(u64, usize),
+    /// The played row's in this place (see `super_played`).
+    Played(usize),
 }
 
 /// Where a chord dropped now lands: before this place.
@@ -92,7 +110,8 @@ pub enum SuperMsg {
     /// A press on the title strip: move the window.
     Drag,
     Placed(window::Id, bool),
-    /// The key's popover, and what is in it (the toolbar's own columns).
+    /// The side panel opened or closed (`Toggle`), and the key's control in it (the key panel's
+    /// own).
     Key(KeyMsg),
     /// The chords outside the scale dimmed, or drawn like the others.
     Dim,
@@ -102,6 +121,25 @@ pub enum SuperMsg {
     Schemes,
     SchemesClose,
     Scheme(System),
+    /// The display options: a slider moved, let go, put back; the columns' order (chromatic)
+    /// and first root (c, else the key's);
+    /// the names' ink fixed or not, its picker opened or closed, a colour picked.
+    Knob(Knob, f32),
+    KnobDone,
+    KnobReset(Knob),
+    Chromatic(bool),
+    Absolute(bool),
+    InkFixed(bool),
+    /// The weight of the chords' names (`true`), or of their roots'; none: as the labels.
+    Weight(bool, Option<NameWeight>),
+    InkOpen,
+    Ink(PickerInput),
+    /// A right click on an automatable control here: its move menu, over this window.
+    Context(Box<BoundEvent>),
+    /// A chord option set in the piano room: its document's.
+    RoomChords(ChordMsg),
+    /// Something with no place here.
+    Nothing,
     Press(From),
     Click(From),
     Hover(From),
@@ -110,6 +148,8 @@ pub enum SuperMsg {
     Move(Point),
     Over(Option<Over>),
     Release,
+    /// The played row moved by this many chips (back: over 0).
+    Back(f32),
     /// A chord to the scratchpad's end.
     Add(Abs),
     /// A scratchpad chord or a block taken away.
@@ -146,6 +186,8 @@ pub struct Solo {
     bpm: f64,
     /// Beats into the row at which it began.
     from: f64,
+    /// It is a scale played up, not chords.
+    scale: bool,
 }
 
 impl Solo {
@@ -153,6 +195,11 @@ impl Solo {
     pub fn beat(&self) -> f64 {
         let total: f64 = self.voiced.iter().map(|v| v.1).sum();
         (self.from + self.play.position() * self.bpm / 60.0).rem_euclid(total.max(1e-9))
+    }
+
+    /// The note of a scale sounding (its place in it).
+    fn note(&self) -> Option<usize> {
+        self.scale.then(|| (self.beat() as usize).min(self.voiced.len().saturating_sub(1)))
     }
 
     /// The chord sounding.
@@ -176,11 +223,19 @@ pub struct SuperUi {
     /// The cells filled with their notes' colours (kept in the prefs too).
     pub bright: bool,
     pub schemes_open: bool,
+    /// The display options (kept in the prefs), the names' ink's picker open, its hue.
+    pub look: SheetLook,
+    pub ink_open: bool,
+    pub ink_hue: f32,
     pub owner: Option<Owner>,
     /// The key the grid is made for, and the grid: a row per quality, a cell per root.
     pub key: Option<(u8, String)>,
     pub cells: Vec<Vec<Cell>>,
-    pub key_open: bool,
+    /// The chord last hovered, chosen or played (what the info shows), the one last lit.
+    pub last: Option<Abs>,
+    lit: Option<Abs>,
+    /// Since when the pointer rests on a chord ("play on hover" waits, then sounds it).
+    dwell: Option<Instant>,
     pub list_top: usize,
     list_frac: f32,
     pub press: Option<From>,
@@ -193,17 +248,20 @@ pub struct SuperUi {
     mods: iced::keyboard::Modifiers,
     pub renaming: Option<(u64, String)>,
     pub solo: Option<Solo>,
+    /// The chords played, the project's (this one) and the piano room's.
+    pub played: [Played; 2],
+    played_in: Option<Owner>,
 }
 
 impl SuperUi {
     /// As the app's settings keep it.
     pub fn new(p: &crate::model::project::Prefs) -> SuperUi {
-        SuperUi { place: p.super_window, dim_off: p.super_dim_off, bright: p.super_bright, ..SuperUi::default() }
+        SuperUi { place: p.super_window, dim_off: p.super_dim_off, bright: p.super_bright, look: p.super_look.clone().checked(), ..SuperUi::default() }
     }
 
-    /// The window's size (its last known).
+    /// The window's size (its last known; never under its least, which it opens at).
     pub fn size(&self) -> Size {
-        self.place.map_or(DEFAULT_SIZE, |p| Size::new(p.w, p.h))
+        self.place.map_or(DEFAULT_SIZE, |p| Size::new(p.w.max(MIN_SIZE.width), p.h.max(MIN_SIZE.height)))
     }
 }
 
@@ -235,6 +293,13 @@ pub fn schedule(chords: &[(Vec<u8>, f64)], from: f64, bpm: f64) -> (Schedule, (f
     }
     let span = ((total - from) * secs, (2.0 * total - from) * secs);
     (Schedule { events, beats: Vec::new(), source: None }, span)
+}
+
+/// [`schedule`]'s first time through alone.
+fn once(chords: &[(Vec<u8>, f64)], from: f64, bpm: f64) -> Schedule {
+    let (mut s, span) = schedule(chords, from, bpm);
+    s.events.retain(|e| e.at < span.0 || (e.kind == 0x80 && e.at <= span.0));
+    s
 }
 
 impl Tangents {
@@ -317,6 +382,7 @@ impl Tangents {
         match s {
             From::Cell(a) => Some(a.clone()),
             From::Pad(i) => self.super_meta().scratchpad.get(*i).cloned(),
+            From::Played(i) => self.super_played().chords.get(*i).cloned(),
             From::Block(id, i) => self.super_row(*id)?.blocks.get(*i).map(|b| b.chord.clone()),
         }
     }
@@ -365,6 +431,11 @@ impl Tangents {
         let Some(owner) = self.super_owner() else { return Task::none() };
         let (id, open) = window::open(window_settings(self.super_ui.place));
         self.super_ui.window = Some(id);
+        // (Another project's row of chords played begins empty.)
+        if owner != Owner::Room && self.super_ui.played_in.as_ref() != Some(&owner) {
+            self.super_ui.played[0] = Played::default();
+            self.super_ui.played_in = Some(owner.clone());
+        }
         self.super_ui.owner = Some(owner);
         self.super_grid();
         // (On no screen now: see `matrix_window::Tangents::open_matrix`.)
@@ -388,8 +459,12 @@ impl Tangents {
     fn close_super(&mut self) -> Task<Message> {
         self.super_silence();
         self.keep_super_place();
+        // (A move menu over it goes with it; a take's helper goes on over the main window.)
+        if std::mem::take(&mut self.movement.sheet) {
+            self.movement.menu = None;
+        }
         let u = std::mem::take(&mut self.super_ui);
-        (self.super_ui.place, self.super_ui.dim_off, self.super_ui.bright) = (u.place, u.dim_off, u.bright);
+        self.super_ui = SuperUi { place: u.place, dim_off: u.dim_off, bright: u.bright, look: u.look, played: u.played, played_in: u.played_in, ..SuperUi::default() };
         u.window.map_or_else(Task::none, window::close)
     }
 
@@ -417,12 +492,13 @@ impl Tangents {
         self.keep_super_look();
     }
 
-    /// The two switches into the prefs.
+    /// The display options into the prefs.
     fn keep_super_look(&mut self) {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
             prefs.super_dim_off = self.super_ui.dim_off;
             prefs.super_bright = self.super_ui.bright;
+            prefs.super_look = self.super_ui.look.clone();
             let r = store.write_prefs(&prefs);
             self.report(r);
         }
@@ -431,7 +507,6 @@ impl Tangents {
     /// The window's own events.
     pub(super) fn super_window_msg(&mut self, m: Message) -> Task<Message> {
         use super::chord_panel::PanelMsg;
-        use super::chords::ChordMsg;
         match m {
             Message::Key(e) => self.super_keys(&e),
             Message::CloseRequested => self.close_super(),
@@ -460,24 +535,27 @@ impl Tangents {
     }
 
     /// Keys: the transport and undo as in the main window (the piano room's own keys in the
-    /// room), escape lets go of a drag, the name typed or the key's popover.
+    /// room), escape lets go of a drag, the name typed, or closes
+    /// a move menu or a list.
     fn super_keys(&mut self, e: &iced::keyboard::Event) -> Task<Message> {
         if let iced::keyboard::Event::ModifiersChanged(m) = e {
             self.super_ui.mods = *m;
             self.super_resize();
         }
         match keys::shortcut(e) {
+            Some(Message::Escape) if self.movement.sheet && self.move_escape() => Task::none(),
             Some(Message::Escape) => {
                 let u = &mut self.super_ui;
                 if u.press.take().is_some() | u.edge.take().is_some() {
                     (u.dragging, u.from, u.over) = (false, None, None);
                 } else if u.renaming.take().is_none() {
-                    (u.key_open, u.schemes_open) = (false, false);
+                    (u.ink_open, u.schemes_open) = (false, false);
                 }
                 Task::none()
             }
-            // The key's popover open: up and down its scale, with shift its root (as the toolbar's).
-            Some(Message::Nudge(n)) if self.super_ui.key_open && n.steps == 0 && n.beats == 0 && n.semitones != 0 => {
+            // The side panel open: up and down its scale, with shift its root (as the key panel's;
+            // not while a name is typed).
+            Some(Message::Nudge(n)) if self.super_ui.look.panel && self.super_ui.renaming.is_none() && n.steps == 0 && n.beats == 0 && n.semitones != 0 => {
                 let by = if n.semitones > 0 { -1 } else { 1 };
                 self.super_msg(SuperMsg::Key(if n.semitones.abs() >= 12 { KeyMsg::StepRoot(by) } else { KeyMsg::StepMode(by) }))
             }
@@ -497,15 +575,28 @@ impl Tangents {
             SuperMsg::Key(k) => return self.super_key_msg(k),
             SuperMsg::Dim => self.super_dim(),
             SuperMsg::Bright => self.super_bright(),
-            SuperMsg::Schemes => {
-                let u = &mut self.super_ui;
-                (u.schemes_open, u.key_open) = (!u.schemes_open, false);
-            }
+            SuperMsg::Schemes => self.super_ui.schemes_open = !self.super_ui.schemes_open,
             SuperMsg::SchemesClose => self.super_ui.schemes_open = false,
             SuperMsg::Scheme(s) => {
                 self.super_ui.schemes_open = false;
                 return self.update(Message::Look(LookMsg::System(s)));
             }
+            SuperMsg::Knob(..)
+            | SuperMsg::KnobDone
+            | SuperMsg::KnobReset(_)
+            | SuperMsg::Chromatic(_)
+            | SuperMsg::Absolute(_)
+            | SuperMsg::InkFixed(_)
+            | SuperMsg::Weight(..)
+            | SuperMsg::InkOpen
+            | SuperMsg::Ink(_) => self.super_display(m),
+            SuperMsg::Context(e) => {
+                let task = self.dispatch(Message::Bound(e));
+                self.movement.sheet = self.movement.menu.is_some();
+                return task;
+            }
+            SuperMsg::RoomChords(c) => self.super_room_chords(c),
+            SuperMsg::Nothing => {}
             SuperMsg::Press(s) => {
                 let u = &mut self.super_ui;
                 (u.press, u.dragging, u.from) = (Some(s), false, None);
@@ -519,25 +610,34 @@ impl Tangents {
                     if self.super_ui.mods.alt() && matches!(s, From::Cell(_)) {
                         self.super_add(a, None);
                     } else {
-                        self.super_choose(a);
+                        self.super_choose(a.clone());
+                        self.super_collect(&s, a);
                     }
                 }
             }
-            SuperMsg::Hover(s) => self.super_ui.hover = Some(s),
+            SuperMsg::Hover(s) => {
+                if let Some(a) = self.super_chord(&s) {
+                    self.super_ui.last = Some(a);
+                }
+                self.super_ui.hover = Some(s);
+                self.super_ui.dwell = Some(Instant::now());
+            }
             SuperMsg::HoverOut(s) => {
                 if self.super_ui.hover.as_ref() == Some(&s) {
                     self.super_ui.hover = None;
+                    self.super_ui.dwell = None;
                 }
             }
             SuperMsg::Move(at) => self.super_move(at),
             SuperMsg::Over(o) => self.super_ui.over = o,
             SuperMsg::Release => self.super_release(),
+            SuperMsg::Back(chips) => self.super_back(chips),
             SuperMsg::Add(a) => self.super_add(a, None),
             SuperMsg::Remove(s) => {
                 self.super_ui.press = None;
                 self.super_ui.hover = None;
                 match s {
-                    From::Cell(_) => {}
+                    From::Cell(_) | From::Played(_) => {}
                     From::Pad(i) => self.super_edit("scratchpad remove", |pad, _| {
                         if i < pad.len() {
                             pad.remove(i);
@@ -591,7 +691,113 @@ impl Tangents {
         Task::none()
     }
 
-    /// The key's popover: the toolbar's columns, set on what the window is attached to.
+    /// A display option changed; all but the columns' order are the bright cells' (left alone
+    /// while the cells are dark).
+    fn super_display(&mut self, m: SuperMsg) {
+        let ink = self.super_ink();
+        let u = &mut self.super_ui;
+        if !u.bright && !matches!(m, SuperMsg::Chromatic(_) | SuperMsg::Absolute(_)) {
+            return;
+        }
+        match m {
+            SuperMsg::Knob(k, v) => {
+                u.look.set(k, v);
+                return;
+            }
+            SuperMsg::KnobReset(k) => u.look.set(k, SheetLook::default().get(k)),
+            SuperMsg::Chromatic(on) => {
+                u.look.chromatic = on;
+                u.key = None;
+                self.super_grid();
+            }
+            SuperMsg::Absolute(on) => {
+                u.look.absolute = on;
+                u.key = None;
+                self.super_grid();
+            }
+            SuperMsg::InkFixed(on) => {
+                (u.look.ink_fixed, u.ink_open) = (on, on);
+                u.ink_hue = color_picker::hue_of(ink, u.ink_hue);
+            }
+            SuperMsg::Weight(true, w) => u.look.name_weight = w,
+            SuperMsg::Weight(false, w) => u.look.root_weight = w,
+            SuperMsg::InkOpen => {
+                u.ink_open = !u.ink_open;
+                u.ink_hue = color_picker::hue_of(ink, u.ink_hue);
+                return;
+            }
+            SuperMsg::Ink(i) => {
+                let c = match i {
+                    PickerInput::Hue(h) => {
+                        u.ink_hue = h;
+                        color_picker::pick_free_hue(ink, h)
+                    }
+                    PickerInput::Field(x, y) => color_picker::pick_free(u.ink_hue, x, y),
+                    PickerInput::Release => return self.keep_super_look(),
+                };
+                self.super_ui.look.ink = palette::hex(c);
+                return;
+            }
+            _ => {}
+        }
+        self.keep_super_look();
+    }
+
+    /// The names' own colour, while they are in one.
+    pub(super) fn super_ink(&self) -> iced::Color {
+        palette::parse_hex(&self.super_ui.look.ink).unwrap_or(iced::Color::WHITE)
+    }
+
+    /// The piano room's chords' inversion and voicing (its document's; it has no transition).
+    fn super_room_chords(&mut self, m: ChordMsg) {
+        let Some(p) = Scoped::alt_mut(&mut self.projects).filter(|_| self.super_ui.owner == Some(Owner::Room)) else { return };
+        let mut field = p.meta.chords.clone();
+        match m {
+            ChordMsg::Inversion(i) => field.inversion = i,
+            ChordMsg::Voicing(v) => field.voicing = v,
+            _ => return,
+        }
+        p.set_chords(field);
+        self.room.doc_changed = Some(Instant::now());
+    }
+
+    /// Whether the key's control shows here for the project (its preview plays on then).
+    pub(super) fn super_keys_shown(&self) -> bool {
+        self.super_ui.window.is_some() && self.super_ui.look.panel && !self.super_in_room()
+    }
+
+    /// The scale's preview, as the key's control here shows it: the project's, or the room's on
+    /// its own piano.
+    pub(super) fn super_key_play(&self) -> KeyPlay {
+        let (root, mode) = self.super_key();
+        if !self.super_in_room() {
+            return self.key_play((root, &mode));
+        }
+        let note = self.super_ui.solo.as_ref().and_then(Solo::note);
+        KeyPlay { can: self.room.sound.is_some(), on: note.is_some(), lit: note }
+    }
+
+    /// The scale played up on the room's piano, or stopped.
+    fn super_room_scale(&mut self) {
+        if self.super_ui.solo.take().is_some_and(|s| s.scale) {
+            return;
+        }
+        let Some(out) = self.room_out(FROM_CHORDS) else { return };
+        let (root, mode) = self.super_key();
+        let mut voiced: Vec<(Vec<u8>, f64)> = spelling::spell(root, &mode).unwrap_or_default().iter().map(|n| (vec![n.midi], 1.0)).collect();
+        let Some(last) = voiced.last_mut() else { return };
+        last.1 = SCALE_LAST;
+        let bpm = 60.0 / SCALE_NOTE.as_secs_f64();
+        let play = FilePlay::start(once(&voiced, 0.0, bpm), out);
+        self.super_ui.solo = Some(Solo { row: None, play, chords: Vec::new(), voiced, bpm, from: 0.0, scale: true });
+    }
+
+    /// The mode list's rows in view.
+    fn super_modes() -> usize {
+        key_panel::narrow_geo(super::super_panel::KEY_W).shown
+    }
+
+    /// The side panel, and the key's control in it: set on what the window is attached to.
     fn super_key_msg(&mut self, k: KeyMsg) -> Task<Message> {
         let names = scales::mode_names();
         let (root, mode) = self.super_key();
@@ -599,12 +805,17 @@ impl Tangents {
         let room = self.super_in_room();
         match k {
             KeyMsg::Toggle => {
-                self.super_ui.key_open = !self.super_ui.key_open;
-                self.super_ui.schemes_open = false;
-                let sel = names.iter().position(|m| *m == mode).unwrap_or(0);
-                self.super_ui.list_top = key_panel::keep_in_view(sel.saturating_sub(MODES_IN_VIEW / 2), sel, MODES_IN_VIEW, names.len());
+                let u = &mut self.super_ui;
+                u.look.panel = !u.look.panel;
+                (u.schemes_open, u.ink_open) = (false, false);
+                self.keep_super_look();
             }
-            KeyMsg::Close => self.super_ui.key_open = false,
+            KeyMsg::Preview if room => self.super_room_scale(),
+            KeyMsg::Preview | KeyMsg::Tab(_) => return self.key_msg(k),
+            KeyMsg::Part(p) => {
+                self.super_ui.look.tab = p == Part::Tab;
+                self.keep_super_look();
+            }
             KeyMsg::Root(r) if r % 12 != root => return self.update(set(room, Message::SetRoot(r % 12), RoomMsg::Root(r % 12))),
             KeyMsg::Mode(i) => {
                 if let Some(m) = names.get(i).filter(|m| **m != mode) {
@@ -615,13 +826,12 @@ impl Tangents {
             KeyMsg::StepMode(by) => {
                 let to = key_panel::step_mode(&names, &mode, by);
                 let sel = names.iter().position(|m| *m == to).unwrap_or(0);
-                self.super_ui.list_top = key_panel::keep_in_view(self.super_ui.list_top, sel, MODES_IN_VIEW, names.len());
                 return self.super_key_msg(KeyMsg::Mode(sel));
             }
             KeyMsg::Scroll(rows) => {
                 let f = self.super_ui.list_frac + rows;
                 self.super_ui.list_frac = f.fract();
-                let most = names.len().saturating_sub(MODES_IN_VIEW) as i64;
+                let most = names.len().saturating_sub(Self::super_modes()) as i64;
                 self.super_ui.list_top = (self.super_ui.list_top as i64 + f.trunc() as i64).clamp(0, most) as usize;
             }
             _ => {}
@@ -719,15 +929,51 @@ impl Tangents {
 
     /// A chord clicked.
     fn super_choose(&mut self, a: Abs) {
+        self.super_ui.last = Some(a.clone());
+        self.super_ui.dwell = None;
         self.super_ui.solo = None;
         if self.super_in_room() {
-            let (bpm, ..) = self.super_time();
-            // About a beat, as a preview is.
-            let secs = (60.0 / bpm.max(1.0)).clamp(0.25, 1.2);
-            self.super_solo(None, vec![(a, secs * bpm / 60.0)], 0.0);
+            self.super_strike(a);
         } else {
-            self.chord_click(super::chords::ChordMsg::Abs(a), true);
+            self.chord_click(ChordMsg::Abs(a), true);
         }
+    }
+
+    /// `a` struck once, for about a beat as a preview is.
+    fn super_strike(&mut self, a: Abs) {
+        let (bpm, ..) = self.super_time();
+        let secs = (60.0 / bpm.max(1.0)).clamp(0.25, 1.2);
+        self.super_solo(None, vec![(a, secs * bpm / 60.0)], 0.0);
+    }
+
+    /// "Play on hover": a chord the pointer has rested on sounds, as in the chord panel (in the
+    /// room on its piano, unless a row plays there).
+    fn super_dwell(&mut self, now: Instant) {
+        if self.super_ui.dwell.is_none_or(|at| now.saturating_duration_since(at) < super::chord_panel::DWELL) {
+            return;
+        }
+        self.super_ui.dwell = None;
+        let u = &self.super_ui;
+        if !self.chords.panel.hover_play || u.press.is_some() || u.edge.is_some() {
+            return;
+        }
+        let row = u.solo.as_ref().is_some_and(|s| s.row.is_some());
+        let Some(src) = u.hover.clone() else { return };
+        let Some(a) = self.super_chord(&src) else { return };
+        if self.super_in_room() {
+            if row {
+                return;
+            }
+            self.super_strike(a.clone());
+        } else {
+            self.chord_preview(&a);
+        }
+        self.super_collect(&src, a);
+    }
+
+    /// Whether "play on hover" waits (the quick tick runs then).
+    pub(super) fn super_waiting(&self) -> bool {
+        self.chords.panel.hover_play && self.super_ui.dwell.is_some()
     }
 
     /// Row `id` plays, or stops if it does.
@@ -773,13 +1019,15 @@ impl Tangents {
         let Some(out) = out else { return };
         let (bpm, ..) = self.super_time();
         let voiced = self.super_voiced(&chords);
-        let (mut s, span) = schedule(&voiced, from, bpm);
-        if row.is_none() {
-            s.events.retain(|e| e.at < span.0 || (e.kind == 0x80 && e.at <= span.0));
-        }
-        let play = FilePlay::start(s, out);
-        play.set_loop(row.map(|_| span));
-        self.super_ui.solo = Some(Solo { row, play, chords, voiced, bpm, from });
+        let play = if row.is_some() {
+            let (s, span) = schedule(&voiced, from, bpm);
+            let play = FilePlay::start(s, out);
+            play.set_loop(Some(span));
+            play
+        } else {
+            FilePlay::start(once(&voiced, from, bpm), out)
+        };
+        self.super_ui.solo = Some(Solo { row, play, chords, voiced, bpm, from, scale: false });
     }
 
     /// The way to the active instrument (none: no instrument, or a take would record it).
@@ -805,6 +1053,17 @@ impl Tangents {
 
     // ---- after every message ---------------------------------------------------------------
 
+    /// The chord the info shows: the one last hovered, chosen or played, else the key's tonic
+    /// triad.
+    pub(super) fn super_info(&self) -> super::chord_panel::Info {
+        let key = self.super_key();
+        let voicing = self.super_meta().chords.voicing;
+        let scale = Scale::of(key.0, &key.1);
+        let tonic = || scale.as_ref().and_then(|s| s.chord(0, crate::model::chords::Kind::Triad, voicing)).map(|c| Abs::of(&c));
+        let what = if self.super_ui.last.is_none() { "tonic" } else { "" };
+        super::chord_panel::Info { chord: self.super_ui.last.clone().or_else(tonic), scale, key, voicing, what }
+    }
+
     /// The grid for the key as it is.
     fn super_grid(&mut self) {
         let key = self.super_key();
@@ -816,14 +1075,19 @@ impl Tangents {
             let chord = super_chords::chord(root, k, &lit);
             Cell { name: chord.name().map(|_| chord.name_in(key.0, &key.1)), share: super_chords::share(&chord, &lit), chord }
         };
-        let columns = super_chords::columns(key.0);
+        let columns = super_chords::columns(key.0, self.super_ui.look.chromatic, self.super_ui.look.absolute);
         self.super_ui.cells = super_chords::QUALITIES.iter().map(|k| columns.iter().map(|r| cell(*r, k)).collect()).collect();
+        // The mode list keeps the scale in view.
+        let names = scales::mode_names();
+        if let Some(sel) = names.iter().position(|m| *m == key.1) {
+            self.super_ui.list_top = key_panel::keep_in_view(self.super_ui.list_top, sel, Self::super_modes(), names.len());
+        }
         self.super_ui.key = Some(key);
     }
 
     /// The window follows what it is attached to (closed when that is gone); what plays follows
     /// the row, the key, the tempo and the transport.
-    pub(super) fn super_follow(&mut self) -> Task<Message> {
+    pub(super) fn super_follow(&mut self, now: Instant) -> Task<Message> {
         if self.super_ui.window.is_none() {
             return Task::none();
         }
@@ -833,6 +1097,15 @@ impl Tangents {
         self.super_grid();
         self.super_follow_driven();
         self.super_follow_solo();
+        self.super_dwell(now);
+        // A chord that begins to sound (a row's next one, one chosen elsewhere) is the last.
+        let lit = self.super_lit();
+        if lit != self.super_ui.lit {
+            if lit.is_some() {
+                self.super_ui.last.clone_from(&lit);
+            }
+            self.super_ui.lit = lit;
+        }
         Task::none()
     }
 
@@ -879,7 +1152,10 @@ impl Tangents {
 
 impl Tangents {
     /// `super:<part>…`: the window open (in the piano room, the room's), with `demo` (four
-    /// scratchpad chords and two progression rows), `key` (the key's popover open),
+    /// scratchpad chords and two progression rows), `played=<n>` (that many chords played), `panel` (the side panel opened or closed), `tab`
+    /// (its key's tablature), `chromatic`, `absolute`, `ink=<hex>` (the names' colour), `dim-by=`, `global=`,
+    /// `font=`, `root-shade=`, `mix-shade=<value>` (the display sliders),
+    /// `root-weight=`, `name-weight=<light|…|bold>`,
     /// `dim` (the dimming switched), `schemes` (the note colours' list open),
     /// `hover=<quality>` (the pointer on that chord of the third column), `drag` (a chord over
     /// the first row's third place).
@@ -906,7 +1182,12 @@ impl Tangents {
                         }
                     });
                 }
-                "key" => {
+                "tab" => {
+                    let _ = self.super_msg(SuperMsg::Key(KeyMsg::Part(Part::Tab)));
+                }
+                "chromatic" => self.super_display(SuperMsg::Chromatic(true)),
+                "absolute" => self.super_display(SuperMsg::Absolute(true)),
+                "panel" => {
                     let _ = self.super_msg(SuperMsg::Key(KeyMsg::Toggle));
                 }
                 "dim" => self.super_dim(),
@@ -920,11 +1201,52 @@ impl Tangents {
                     (u.press, u.dragging, u.at, u.over) = (Some(From::Cell(a)), true, Some(Point::new(430.0, 640.0)), Some(Over::Row(1, 2)));
                 }
                 _ => {
+                    if let Some((k, v)) = p.split_once('=').filter(|(k, _)| *k != "hover") {
+                        if !self.look_display(k, v) {
+                            return false;
+                        }
+                        continue;
+                    }
                     let Some(q) = p.strip_prefix("hover=").and_then(|l| super_chords::QUALITIES.iter().position(|k| k.label == l)) else { return false };
-                    self.super_ui.hover = cell(q, 2).map(From::Cell);
+                    let a = cell(q, 2);
+                    self.super_ui.last.clone_from(&a);
+                    self.super_ui.hover = a.map(From::Cell);
                 }
             }
         }
+        true
+    }
+
+    /// A display option of [`Tangents::look_super`].
+    fn look_display(&mut self, k: &str, v: &str) -> bool {
+        if k == "ink" {
+            (self.super_ui.look.ink_fixed, self.super_ui.look.ink) = (true, v.to_string());
+            return true;
+        }
+        if k == "played" {
+            let Ok(n) = v.parse::<usize>() else { return false };
+            for i in 0..n {
+                let c = &self.super_ui.cells[i * 5 % 21][i * 7 % 12];
+                let a = c.chord.clone();
+                self.super_collect(&From::Cell(a.clone()), a);
+            }
+            return true;
+        }
+        if k == "root-weight" || k == "name-weight" {
+            let w = NameWeight::ALL.into_iter().find(|w| w.label() == v);
+            self.super_display(SuperMsg::Weight(k == "name-weight", w));
+            return w.is_some();
+        }
+        let knob = match k {
+            "dim-by" => Knob::DimBy,
+            "global" => Knob::GlobalDim,
+            "font" => Knob::Font,
+            "root-shade" => Knob::RootShade,
+            "mix-shade" => Knob::MixShade,
+            _ => return false,
+        };
+        let Ok(v) = v.parse() else { return false };
+        self.super_display(SuperMsg::Knob(knob, v));
         true
     }
 }

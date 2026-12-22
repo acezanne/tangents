@@ -93,7 +93,7 @@ impl Tangents {
     }
 
     /// The room's document in place until the guard goes (for its panel's controls).
-    pub(super) fn room_scope(&self) -> Scope {
+    pub(in crate::app) fn room_scope(&self) -> Scope {
         Scope::enter(&self.scope_on)
     }
 

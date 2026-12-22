@@ -44,7 +44,7 @@
 //! another project or another preview instrument ends what sounds.
 
 use crate::ui::theme::Typeset as _;
-use super::bright_block::{self, Colours};
+use super::bright_block::{self, BrightLook, Colours};
 use super::chords::{ChordMsg, plain_block, root_ink};
 use super::{Message, Tangents};
 use crate::model::chord_params::ChordParam;
@@ -81,16 +81,17 @@ pub(super) const ROW_GAP: f32 = 3.0;
 /// How much of its colours a chord from outside the scale keeps (the chord sheet's nearest too).
 pub(super) const OFF_NEAR: f32 = 0.45;
 
-/// How a matrix cell is drawn: how much of its colours it keeps, and whether they fill it.
+/// How a matrix cell is drawn: how much of its colours it keeps, and whether (and how) they fill
+/// it.
 #[derive(Clone, Copy)]
 pub(super) struct CellLook {
     pub near: f32,
-    pub bright: bool,
+    pub bright: Option<BrightLook>,
 }
 
 impl Default for CellLook {
     fn default() -> CellLook {
-        CellLook { near: 1.0, bright: false }
+        CellLook { near: 1.0, bright: None }
     }
 }
 /// What the hairline between the scale's rows and the off-scale ones takes, besides a row's gap.
@@ -119,7 +120,7 @@ const TRANS_HEAD_H: f32 = 18.0;
 const TRANS_GAP: f32 = 8.0;
 /// The transition block's inset round its content; at the right side's foot it reaches that far
 /// into the side's own padding, so its content keeps the side's width.
-const TRANS_INSET: f32 = 6.0;
+pub(super) const TRANS_INSET: f32 = 6.0;
 const TRANS_PADS: [f32; 3] = [7.0, 5.0, 3.0];
 const TRANS_PAD: f32 = 5.0;
 /// The same compact across the panel, where height is scarcest: the caption's height, the gap
@@ -135,7 +136,7 @@ const DEPTH_LEAST: f32 = 80.0;
 /// The scratchpad: its header's height, its blocks' height and widest, narrowest width.
 const PAD_HEAD_H: f32 = 18.0;
 const PAD_BLOCK_H: f32 = 24.0;
-const PAD_W: f32 = 62.0;
+pub(super) const PAD_W: f32 = 62.0;
 const PAD_MIN: f32 = 30.0;
 /// The gap under the scratchpad, and the info title's height.
 const PAD_GAP: f32 = 6.0;
@@ -493,6 +494,18 @@ impl Tangents {
         self.chords.panel.hover.clone().or_else(|| self.chosen_abs()).or_else(|| self.cell_abs(0, Kind::Triad))
     }
 
+    /// The info as the panel shows it.
+    fn panel_info(&self) -> Info {
+        let what = if self.chords.panel.hover.is_some() {
+            ""
+        } else if self.chosen_abs().is_some() {
+            "chosen"
+        } else {
+            "tonic"
+        };
+        Info { chord: self.info_chord(), key: self.panel_key(), scale: self.chord_scale(), voicing: self.chord_set().voicing, what }
+    }
+
     /// The off-scale rows for the key the panel reads (a row its scale has no sensible chords
     /// for is left out).
     pub(super) fn off_rows(&self) -> Vec<(Off, Vec<Abs>)> {
@@ -764,7 +777,7 @@ impl Tangents {
     /// them, their labels padded `pad`.
     fn option_widths(&self, pad: f32) -> Vec<f32> {
         let field = &self.projects.meta.chords;
-        let tones = self.chosen_abs().map_or(3, |a| a.tones(self.chord_set().voicing).len()).max(1);
+        let tones = self.chosen_tones();
         let mut widths = vec![group_w("inversion", &INVERSIONS[..tones.min(INVERSIONS.len())], pad), group_w("voicing", &["shell", "full"], pad), est("held notes") + 18.0, est("play on hover") + 18.0];
         if SHOW_MODE {
             let borrow = field.borrow.clone().unwrap_or_else(|| "own scale".into());
@@ -794,18 +807,14 @@ impl Tangents {
         let lines = n.max(1).div_ceil(pad_rows(if trans.strip { trans.w } else { inner }, n).0) as f32;
         let scratch_h = PAD_HEAD_H + lines * (PAD_BLOCK_H + 2.0) + 2.0 + PAD_GAP;
         let comp_w = inner.min(sheet::MOST_W);
-        let a = self.info_chord();
-        let voicing = self.chord_set().voicing;
-        let (key_root, key_mode) = self.panel_key();
-        let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
-        let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(67, |n| n.midi));
+        let info = self.panel_info();
         // The info has the right side but for the scratchpad and the block at its foot; as
         // strips those are over and under both sides.
         let others = scratch_h + trans.h;
         let (beside, across) = if trans.strip { (0.0, others) } else { (others, 0.0) };
         // The left side sets the panel's height: the info is drawn as tall as that leaves it.
         let left_h = self.left_h(&l, &trans);
-        let comp_h = sheet::boxes(comp_w, compact, span, left_h - beside).size.height;
+        let comp_h = info.height(comp_w, compact, left_h - beside);
         let body_h = left_h.max(comp_h + beside);
         let content_h = body_h + across;
         let comp = iced::Size::new(comp_w, comp_h);
@@ -856,7 +865,7 @@ impl Tangents {
         let options = container(self.panel_options(&l, &g.trans)).padding(Padding { left: OPT_INSET, ..Padding::ZERO });
         let left = column![grid, space().height(6), options].width(l.left);
         let (x, y) = info_place(g.room, g.comp);
-        let info = container(self.chord_info(g.comp, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
+        let info = container(self.chord_info(self.panel_info(), g.comp, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
         let strip = g.trans.strip;
         let scratch: Element<'_, Message> = container(self.scratchpad_view(if strip { g.trans.w } else { g.room.width })).height(g.scratch_h).into();
         // The scratchpad and the transition block, over and under the info or across the panel
@@ -924,17 +933,20 @@ impl Tangents {
     /// its notes) over the colours of `root` and `tones` (the root first); `near` below 1: a chord
     /// from outside the scale, its colours held back unless it is lit (`on`, at `glow`) or `hot`.
     /// Its words are the block's own: dim, white only lit or under the pointer. `bright`: filled
-    /// with its colours instead (see `bright_block`; `tones` are all of its notes then).
+    /// with its colours instead, its name without the root (see `bright_block`; `tones` are all of
+    /// its notes then).
     pub(super) fn matrix_block(&self, name: Option<&str>, root: u8, tones: &[u8], CellLook { near, bright }: CellLook, (on, glow, hot): (bool, f32, bool), size: (f32, f32)) -> Element<'static, Message> {
-        if bright {
+        if let Some(look) = bright {
             let by_note = self.look.prefs.note_colours.by_note();
             let notes: Vec<_> = tones.iter().filter(|_| by_note).map(|pc| root_ink(*pc)).collect();
-            let near = if on || hot { 1.0 } else { near };
-            let colours = Colours::new(&notes, theme::accent(), bright_block::complexity(root, tones), near, theme::panel_ground());
-            let label = chord_words(name, tones, bright_block::widths(size).1);
-            return bright_block::bright_block(bright_block::root_name(name, root), label, &colours, (on, glow, hot), size);
+            let near = if on || hot { 1.0 } else { look.kept(near) };
+            let colours = Colours::new(&notes, theme::accent(), bright_block::complexity(root, tones), near, theme::panel_ground(), &look);
+            // (The root is in its own block already.)
+            let rest = name.map(|n| bright_block::rest_name(n, root));
+            let label = chord_words(rest, tones.get(1..).unwrap_or_default(), bright_block::widths(size).1, look.font, theme::weighted(look.name_weight));
+            return bright_block::bright_block(bright_block::root_name(name, root), label, &colours, (on, glow, hot), size, &look);
         }
-        let label = chord_words(name, tones, size.0);
+        let label = chord_words(name, tones, size.0, 1.0, theme::body());
         let quiet = |c: iced::Color| if on || hot || near >= 1.0 { c } else { theme::fade(c, near) };
         let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
         let tint = Some(quiet(self.chord_tint(root).unwrap_or_else(theme::accent)));
@@ -1100,12 +1112,10 @@ impl Tangents {
 
     /// The info: the drawing, and over its staff the chord's name and numeral with its notes in
     /// their colours under them (side by side where the drawing is stacked); one composition.
-    fn chord_info<'a>(&'a self, size: iced::Size, compact: bool) -> Element<'a, Message> {
-        let (key_root, key_mode) = self.panel_key();
-        let voicing = self.chord_set().voicing;
-        let a = self.info_chord();
-        let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
-        let scale = self.chord_scale();
+    /// Here and in the chord sheet's side panel (see `super_panel`).
+    pub(super) fn chord_info<'a>(&'a self, info: Info, size: iced::Size, compact: bool) -> Element<'a, Message> {
+        let notes = info.notes();
+        let Info { chord: a, key: (key_root, key_mode), scale, voicing, what } = info;
         let symbol = a.as_ref().map_or_else(String::new, |a| a.name_in(key_root, &key_mode));
         let numeral = a.as_ref().zip(scale.as_ref()).and_then(|(a, s)| a.numeral(s)).unwrap_or_default();
         // Always seven slots for the notes' names (the widgets keep their shape on hover); an
@@ -1116,13 +1126,6 @@ impl Tangents {
             let gap = if s.is_empty() || k == 0 { 0.0 } else { 6.0 };
             names = names.push(container(text(s).type_size(theme::CAPTION).color(c).wrapping(text::Wrapping::None)).padding(Padding { left: gap, ..Padding::ZERO }));
         }
-        let what = if self.chords.panel.hover.is_some() {
-            ""
-        } else if self.chosen_abs().is_some() {
-            "chosen"
-        } else {
-            "tonic"
-        };
         let line = |r: Row<'a, Message>| r.align_y(Alignment::Center);
         let name = line(row![
             text(symbol).type_size(theme::TEXT_MD).font(theme::light()).color(theme::text()).wrapping(text::Wrapping::None),
@@ -1141,7 +1144,7 @@ impl Tangents {
     }
 
     /// The transition block (see [`Trans`]): its caption, then its groups' lines.
-    fn transition(&self, t: &Trans) -> Element<'_, Message> {
+    pub(super) fn transition(&self, t: &Trans) -> Element<'_, Message> {
         let groups = self.transition_groups([1.0, t.pad], t.slider);
         let note = quiet(if t.strip { self.options_note() } else { "" });
         let word = text("transition").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
@@ -1159,7 +1162,7 @@ impl Tangents {
     fn panel_options(&self, l: &Layout, t: &Trans) -> Element<'_, Message> {
         let pad = option_pad(l);
         let lines = flow(&self.option_widths(pad), l.options);
-        let col = option_lines(self.option_groups([1.0, pad]), &lines, t.line);
+        let col = option_lines(self.option_groups([1.0, pad], self.chosen_tones()), &lines, t.line);
         let (note, h) = if t.strip { ("", 0.0) } else { (self.options_note(), NOTE_H) };
         col.push(container(quiet(note)).height(h).clip(true)).into()
     }
@@ -1177,10 +1180,16 @@ impl Tangents {
         }
     }
 
-    /// How the chords are built, and play on hover.
-    fn option_groups(&self, pad: [f32; 2]) -> Vec<Element<'_, Message>> {
+    /// The chosen chord's tones as voiced (none chosen: a triad's): the inversions there are.
+    pub(super) fn chosen_tones(&self) -> usize {
+        self.chosen_abs().map_or(3, |a| a.tones(self.chord_set().voicing).len()).max(1)
+    }
+
+    /// How the chords are built (`tones`: the inversions offered), and play on hover: under the
+    /// matrix, and in the chord sheet's title.
+    pub(super) fn option_groups(&self, pad: [f32; 2], tones: usize) -> Vec<Element<'_, Message>> {
         let field = &self.projects.meta.chords;
-        let tones = self.chosen_abs().map_or(3, |a| a.tones(self.chord_set().voicing).len()).clamp(1, INVERSIONS.len());
+        let tones = tones.clamp(1, INVERSIONS.len());
         let inversion = captioned("inversion", self.chord_choice(ChordParam::Inversion, &INVERSIONS[..tones], field.inversion % tones, pad, ChordMsg::Inversion));
         let voicing = self.chord_choice(ChordParam::Voicing, &["shell", "full"], usize::from(field.voicing == Voicing::Full), pad, |k| {
             ChordMsg::Voicing(if k == 0 { Voicing::Shell } else { Voicing::Full })
@@ -1238,6 +1247,29 @@ impl Tangents {
         let (lead, _) = self.lead_groups(pad);
         let (depth, dim) = self.depth_groups(slider);
         vec![depth, dim, rule, pin, timing, lead]
+    }
+}
+
+/// What the info shows (see [`Tangents::chord_info`]): a chord, the key and scale it is read in,
+/// its voicing, a word on why it is this one.
+pub(super) struct Info {
+    pub chord: Option<Abs>,
+    pub key: (u8, String),
+    pub scale: Option<chords::Scale>,
+    pub voicing: Voicing,
+    pub what: &'static str,
+}
+
+impl Info {
+    fn notes(&self) -> Vec<Spelled> {
+        self.chord.as_ref().map(|a| spelling::spell_chord(self.key.0, &self.key.1, a, self.voicing)).unwrap_or_default()
+    }
+
+    /// How tall it is drawn `w` wide in `most` points of height.
+    pub fn height(&self, w: f32, compact: bool, most: f32) -> f32 {
+        let notes = self.notes();
+        let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(67, |n| n.midi));
+        sheet::boxes(w, compact, span, most).size.height
     }
 }
 
@@ -1414,18 +1446,22 @@ impl Tangents {
 }
 
 /// A matrix cell's words `w` wide: the chord's `name` where it fits, else a shorter one; none (no
-/// conventional name): its `tones`, run together where they must.
-fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32) -> Element<'a, Message> {
+/// conventional name): its `tones`, run together where they must. `font`: their size, a factor.
+fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32, size: f32, font: iced::Font) -> Element<'a, Message> {
+    // (What the words need at that size, as if they had their own in less room.)
+    let heavy = matches!(font.weight, iced::font::Weight::Semibold | iced::font::Weight::Bold);
+    let room = |pad: f32| (w - pad) / size / if heavy { 1.07 } else { 1.0 };
+    let words = |s: String, px: f32| text(s).type_size(size * px).font(font).wrapping(text::Wrapping::None).into();
     let tones = || tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
     match name {
-        Some(n) if est_block(n) * 0.95 <= w - 4.0 => {
-            text(n.to_string()).type_size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
+        Some(n) if est_block(n) * 0.95 <= room(4.0) => {
+            words(n.to_string(), if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM })
         }
-        Some(n) => text(short_name(n)).type_size(theme::CAPTION - 0.5).wrapping(text::Wrapping::None).into(),
+        Some(n) => words(short_name(n), theme::CAPTION - 0.5),
         None => {
             let t = tones();
-            let s = if w >= 50.0 { t.join(" ") } else { t.concat() };
-            text(s).type_size(theme::CAPTION).wrapping(text::Wrapping::None).into()
+            let s = if room(0.0) >= (17.0 * t.len() as f32).min(50.0) { t.join(" ") } else { t.concat() };
+            words(s, theme::CAPTION)
         }
     }
 }
@@ -1470,6 +1506,15 @@ fn off_label(r: Off, w: f32) -> (&'static str, f32) {
 /// A chord's name for a narrow cell: "maj" as "M", "m7b5" as "ø7" (Cmaj13 → CM13, Bm7b5 → Bø7).
 pub fn short_name(n: &str) -> String {
     n.replace("m7b5", "ø7").replace("maj", "M")
+}
+
+/// The least width of a block for `a`: what [`abs_label`] shows there, with a little padding.
+pub(super) fn abs_least(a: &Abs, name: &str, scale: &chords::Scale) -> f32 {
+    let numeral = a.numeral(scale);
+    let words = numeral.as_deref().unwrap_or(name);
+    // (An m or a sharp is wider than the letter counted on.)
+    let wide = words.chars().filter(|c| matches!(c, 'm' | '#')).count() as f32;
+    est_block(words) + 3.5 * wide + 10.0
 }
 
 /// An absolute chord's words in a block `w` wide: the numeral over… beside its name when both

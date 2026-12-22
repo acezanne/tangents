@@ -85,6 +85,8 @@ const NAME_MAX: usize = 34;
 pub struct MoveUi {
     pub menu: Option<Menu>,
     pub panel: Option<Panel>,
+    /// They are over the chord sheet's window, where the control is (else the main window's).
+    pub sheet: bool,
     /// A modulated control held (the hand wins): its targets.
     held: Vec<Target>,
 }
@@ -365,6 +367,7 @@ impl Tangents {
         }
         self.view.popup = None;
         self.ctx.menu = None;
+        self.movement.sheet = false;
         self.movement.menu = Some(Menu { spot, targets, links });
     }
 
@@ -744,7 +747,7 @@ impl Tangents {
         if let What::ChordSet { param } = t.what
             && !param.per_note()
         {
-            return self.chords.over.get(param);
+            return self.chords.over.get(param).filter(|_| !self.room_scoped());
         }
         if self.matrix.moved.is_empty() {
             return None;

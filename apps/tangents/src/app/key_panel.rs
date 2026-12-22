@@ -39,7 +39,7 @@ use crate::model::mode_info;
 use crate::model::scales::{self, COMMON_COUNT, NOTE_NAMES};
 use crate::model::spelling::{self, Spelled, TabInstrument};
 use crate::ui::icons::{Icon, icon};
-use crate::ui::key_panel::{self as draw, Sheet, SheetInput};
+use crate::ui::key_panel::{self as draw, Part, Sheet, SheetInput};
 use crate::ui::theme;
 use iced::widget::{Column, button, column, container, mouse_area, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -61,13 +61,14 @@ const MODE_H: f32 = 20.0;
 const HINT_H: f32 = 6.0 + 14.0;
 /// The modes' column, wide and narrow (under [`MODES_WIDE_FROM`] points of panel).
 const MODES_W: f32 = 172.0;
-const MODES_W_NARROW: f32 = 112.0;
+pub(super) const MODES_W_NARROW: f32 = 112.0;
 const MODES_WIDE_FROM: f32 = 700.0;
 /// The panel's edge, the secondary side's padding.
 const EDGE: f32 = 1.0;
 const SIDE_PAD: f32 = 10.0;
 /// The mode's words: at most this many lines, this tall.
 const ABOUT_LINES: usize = 3;
+const ABOUT_LINES_NARROW: usize = 5;
 const ABOUT_LINE_H: f32 = 14.0;
 /// The title line's height.
 const TITLE_H: f32 = 24.0;
@@ -96,6 +97,8 @@ pub enum KeyMsg {
     Scroll(f32),
     Preview,
     Tab(TabInstrument),
+    /// The notes on a staff or as tablature, where one shows at a time (the chord sheet's).
+    Part(Part),
 }
 
 /// The panel's measures at a width (see [`Tangents::key_geo`]).
@@ -108,6 +111,37 @@ pub struct KeyGeo {
     pub shown: usize,
     /// The roots' blocks less tall (a short window).
     pub compact: bool,
+}
+
+/// The key's control as one place shows it (see [`Tangents::key_body`]): the panel here, or the
+/// chord sheet's side panel.
+pub(super) struct KeyShow {
+    pub root: u8,
+    pub mode: String,
+    pub geo: KeyGeo,
+    pub mode_w: f32,
+    /// The mode list's first row in view.
+    pub top: usize,
+    /// Narrow: the staff or the tab at a time with their switch, the notes' names on a line of
+    /// their own, no close button. None: the panel, with both.
+    pub one: Option<Part>,
+    pub play: KeyPlay,
+}
+
+/// The preview as the control shows it: whether there is something to play it on, whether it
+/// plays, the note sounding (its place in the scale).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct KeyPlay {
+    pub can: bool,
+    pub on: bool,
+    pub lit: Option<usize>,
+}
+
+/// The narrow control's measures, `width` wide: as tall as the roots' column.
+pub(super) fn narrow_geo(width: f32) -> KeyGeo {
+    let left = PAD + roots_w() + PAD + 1.0 + PAD + MODES_W_NARROW + PAD;
+    let h = roots_h(false);
+    KeyGeo { info_w: width - left - 2.0 * SIDE_PAD, h: h + 2.0 * PAD, shown: ((h - HINT_H) / MODE_H).floor() as usize, compact: false }
 }
 
 /// The roots' column's height: twelve blocks and the gaps between.
@@ -294,6 +328,7 @@ impl Tangents {
                 }
             }
             KeyMsg::Tab(t) => self.set_tab_instrument(t),
+            KeyMsg::Part(_) => {}
         }
         Task::none()
     }
@@ -357,7 +392,7 @@ impl Tangents {
         }
         let Some(p) = &self.scale_preview else { return };
         let gone = self.studio.engine.session().track(p.track).is_none();
-        if !self.view.key_panel || gone {
+        if !(self.view.key_panel || self.super_keys_shown()) || gone {
             self.preview_stop();
         } else if p.key != key {
             self.preview_stop();
@@ -460,7 +495,7 @@ impl Tangents {
         let info_w = (width - EDGE - left - 2.0 * SIDE_PAD).max(100.0);
         let notes = spelling::spell(root, &mode).unwrap_or_default();
         let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(72, |n| n.midi));
-        let info_h = TITLE_H + 4.0 + ABOUT_LINES as f32 * ABOUT_LINE_H + 4.0 + draw::boxes(info_w, span).size.height;
+        let info_h = TITLE_H + 4.0 + ABOUT_LINES as f32 * ABOUT_LINE_H + 4.0 + draw::boxes(info_w, span, None).size.height;
         let content_h = roots_h(compact).max(info_h).max(MODES_SHOWN as f32 * MODE_H + HINT_H);
         let shown = (((content_h - HINT_H) / MODE_H).floor() as usize).max(MODES_SHOWN);
         KeyGeo { info_w, h: content_h + 2.0 * PAD + 2.0 * EDGE, shown, compact }
@@ -473,17 +508,39 @@ impl Tangents {
             return space().height(0).into();
         }
         let (root, mode) = self.studio.key();
-        let names = scales::mode_names();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
         let g = self.key_geo(width);
-        let left = row![self.roots_column(root, g.compact), vrule(), self.modes_column(&names, &mode, mode_w, g.shown, self.view.key_list_top)].spacing(PAD).padding(PAD).height(Length::Fill);
-        let right = container(self.info(root, &mode, g.info_w)).padding([PAD, SIDE_PAD]).width(Length::Fill).height(Length::Fill).style(theme::secondary_side);
-        let panel = container(row![left, right].height(Length::Fill))
+        let play = self.key_play((root, &mode));
+        let show = KeyShow { root, mode, geo: g, mode_w, top: self.view.key_list_top, one: None, play };
+        let panel = container(self.key_body(&show))
             .padding(Padding { top: EDGE, bottom: EDGE, left: 0.0, right: EDGE })
             .width(width)
             .height(g.h)
             .style(theme::panel);
         container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
+    }
+
+    /// The preview on the project's instrument, as the control for `key` shows it.
+    pub(super) fn key_play(&self, key: (u8, &str)) -> KeyPlay {
+        let p = self.scale_preview.as_ref();
+        KeyPlay { can: self.preview_track().is_some(), on: p.is_some(), lit: p.filter(|p| (p.key.0, p.key.1.as_str()) == key).and_then(Preview::lit) }
+    }
+
+    /// The control itself, here and in the chord sheet's side panel (see `super_panel`): the
+    /// roots and the modes, and on the secondary background what the scale is. Its messages are
+    /// [`Message::KeyPanel`]'s.
+    pub(super) fn key_body(&self, s: &KeyShow) -> Element<'_, Message> {
+        let g = s.geo;
+        let columns = row![self.roots_column(s.root, g.compact), vrule(), self.modes_column(&scales::mode_names(), &s.mode, s.mode_w, g.shown, s.top)];
+        // (Narrow, it is on the secondary ground already: the columns have the panel's own.)
+        let narrow = s.one.is_some();
+        let left = container(columns.spacing(PAD).padding(PAD)).height(Length::Fill).style(move |_| container::Style {
+            background: narrow.then(|| theme::panel_ground().into()),
+            ..container::Style::default()
+        });
+        let right = container(self.info(s)).padding([PAD, SIDE_PAD]).width(Length::Fill).height(Length::Fill);
+        let right = right.style(move |t| if narrow { container::Style::default() } else { theme::secondary_side(t) });
+        row![left, right].height(Length::Fill).into()
     }
 
     /// The twelve roots as blocks in one column (c, c♯, d … b, top to bottom; `compact` less
@@ -549,7 +606,9 @@ impl Tangents {
         column![list, space().height(Length::Fill), hint].width(w).into()
     }
 
-    fn info(&self, root: u8, mode: &str, w: f32) -> Element<'_, Message> {
+    fn info(&self, s: &KeyShow) -> Element<'_, Message> {
+        let (root, mode, w) = (s.root, s.mode.as_str(), s.geo.info_w);
+        let own_line = s.one.is_some();
         let notes: Vec<Spelled> = spelling::spell(root, mode).unwrap_or_default();
         let tonic = notes.first().map_or_else(|| NOTE_NAMES[usize::from(root % 12)].to_lowercase(), Spelled::name);
         let mut title =
@@ -559,62 +618,72 @@ impl Tangents {
         // The notes' names in their colours, where there is room for them (always the same
         // widgets: empty where there is none).
         let names_w = notes.iter().map(|n| n.name().chars().count() as f32 * 6.0 + 7.0).sum::<f32>();
-        let room = w - (tonic.len() + mode.len()) as f32 * 7.5 - 200.0 > names_w;
+        let room = own_line || w - (tonic.len() + mode.len()) as f32 * 7.5 - 200.0 > names_w;
         let row_notes = notes.iter().take(notes.len().saturating_sub(1)).fold(row![].spacing(7), |r, n| {
             r.push(text(if room { n.name() } else { String::new() }).type_size(theme::CAPTION).color(crate::ui::note_colour::of(i32::from(n.midi))))
         });
-        title = title.push(row_notes);
+        let mut under: Option<Element<'_, Message>> = None;
+        if own_line {
+            under = Some(row_notes.into());
+        } else {
+            title = title.push(row_notes);
+        }
         let narrow = w < 220.0;
-        let title = row![container(title).width(Length::Fill).clip(true), self.preview_button(narrow), close_button()].spacing(6).align_y(Alignment::Center).height(TITLE_H);
+        let mut title = row![container(title).width(Length::Fill).clip(true), preview_button(narrow, s.play)].spacing(6).align_y(Alignment::Center).height(TITLE_H);
+        if !own_line {
+            title = title.push(close_button());
+        }
         let words = mode_info::info(mode).unwrap_or("");
         let chars = ((w / 5.1) as usize).max(16);
-        let lines = wrap(words, chars, ABOUT_LINES);
-        let mut about = Column::new().spacing(1).height(ABOUT_LINES as f32 * ABOUT_LINE_H);
+        let most = if own_line { ABOUT_LINES_NARROW } else { ABOUT_LINES };
+        let lines = wrap(words, chars, most);
+        let mut about = Column::new().spacing(1).height(most as f32 * ABOUT_LINE_H);
         for l in lines {
             about = about.push(text(l).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
-        let lit = self.scale_preview.as_ref().filter(|p| p.key.0 == root && p.key.1 == mode).and_then(Preview::lit);
         let sheet = Sheet {
             tab: spelling::tab(self.view.tab_inst, &notes),
             notes,
             inst: self.view.tab_inst,
-            lit,
+            lit: s.play.lit,
             root,
             pcs: scales::pitch_classes(root, mode),
+            one: s.one,
         };
         let sheet = draw::view(sheet, w).map(|SheetInput::Tab(t)| Message::KeyPanel(KeyMsg::Tab(t)));
-        column![title, about, sheet].spacing(4).width(w).into()
+        let Some(part) = s.one else { return column![title, about, sheet].spacing(4).width(w).into() };
+        let option = |p: Part, words: &str| (words.to_string(), p == part, (p != part).then_some(Message::KeyPanel(KeyMsg::Part(p))));
+        let parts = crate::ui::controls::group_sm(vec![option(Part::Staff, "staff"), option(Part::Tab, "tab")], theme::CAPTION);
+        column![title, column![under], about, parts, sheet].spacing(5).width(w).into()
     }
+}
 
-    /// The preview's button (`narrow`: its icon alone, the words in its tip).
-    fn preview_button(&self, narrow: bool) -> Element<'_, Message> {
-        let playing = self.scale_preview.is_some();
-        let can = self.preview_track().is_some();
-        let ink = if !can {
-            theme::fade(theme::text_dim(), crate::ui::controls::DISABLED)
-        } else if playing {
-            theme::text()
-        } else {
-            theme::text_dim()
-        };
-        let words = if narrow { "" } else if playing { "stop" } else { "preview" };
-        let label = row![icon(if playing { Icon::Stop } else { Icon::Play }, 10.0, ink), text(words).type_size(theme::CAPTION).color(ink)]
-        .spacing(6)
-        .align_y(Alignment::Center);
-        let b = button(label)
-            .padding([3.0, if narrow { 6.0 } else { 10.0 }])
-            .height(22)
-            .style(theme::trigger(playing))
-            .on_press_maybe(can.then_some(Message::KeyPanel(KeyMsg::Preview)));
-        let tip = if !can {
-            "no instrument to play it on: add one"
-        } else if playing {
-            "stop the preview"
-        } else {
-            "play the scale up on the instrument"
-        };
-        tooltip(b, container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
-    }
+/// The preview's button (`narrow`: its icon alone, the words in its tip).
+fn preview_button<'a>(narrow: bool, KeyPlay { can, on: playing, .. }: KeyPlay) -> Element<'a, Message> {
+    let ink = if !can {
+        theme::fade(theme::text_dim(), crate::ui::controls::DISABLED)
+    } else if playing {
+        theme::text()
+    } else {
+        theme::text_dim()
+    };
+    let words = if narrow { "" } else if playing { "stop" } else { "preview" };
+    let label = row![icon(if playing { Icon::Stop } else { Icon::Play }, 10.0, ink), text(words).type_size(theme::CAPTION).color(ink)]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let b = button(label)
+        .padding([3.0, if narrow { 6.0 } else { 10.0 }])
+        .height(22)
+        .style(theme::trigger(playing))
+        .on_press_maybe(can.then_some(Message::KeyPanel(KeyMsg::Preview)));
+    let tip = if !can {
+        "no instrument to play it on: add one"
+    } else if playing {
+        "stop the preview"
+    } else {
+        "play the scale up on the instrument"
+    };
+    tooltip(b, container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
 }
 
 fn close_button<'a>() -> Element<'a, Message> {

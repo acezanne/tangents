@@ -39,6 +39,15 @@ pub struct Sheet {
     pub root: u8,
     /// The scale's pitch classes.
     pub pcs: [bool; 12],
+    /// Only the staff or only the tab, over the keyboard (none: both).
+    pub one: Option<Part>,
+}
+
+/// The two ways the notes are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Staff,
+    Tab,
 }
 
 /// What the drawing says: an instrument picked in the tab's switch.
@@ -49,7 +58,7 @@ pub enum SheetInput {
 
 /// The drawing `w` wide (as tall as its layout needs, see [`boxes`]).
 pub fn view<'a>(s: Sheet, w: f32) -> Element<'a, SheetInput> {
-    let h = boxes(w, s.span()).size.height;
+    let h = boxes(w, s.span(), s.one).size.height;
     canvas::Canvas::new(s).width(Length::Fill).height(h).into()
 }
 
@@ -71,11 +80,19 @@ pub struct Boxes {
     pub size: Size,
 }
 
-/// The layout `w` wide for notes from `span.0` to `span.1` (MIDI).
-pub fn boxes(w: f32, span: (u8, u8)) -> Boxes {
+/// The layout `w` wide for notes from `span.0` to `span.1` (MIDI); with `one` part, that one is
+/// where both would be (the other's box is empty), the drawing as tall whichever it is.
+pub fn boxes(w: f32, span: (u8, u8), one: Option<Part>) -> Boxes {
     let keys = keys_for(w, span.0, span.1, KEY_WHITE);
     let switch_h = 4.0 * SWITCH_ROW;
-    let (staff, tab, switch, top, sp, string_gap, label) = if w >= WIDE {
+    let (staff, tab, switch, top, sp, string_gap, label) = if let Some(part) = one {
+        let switch = Rectangle::new(Point::new(w - SWITCH_W, 0.0), Size::new(SWITCH_W, switch_h));
+        let tab = Rectangle::new(Point::ORIGIN, Size::new((w - SWITCH_W - 10.0).max(40.0), switch_h));
+        let staff = Rectangle::new(Point::ORIGIN, Size::new(w, switch_h));
+        let none = Rectangle::new(Point::ORIGIN, Size::ZERO);
+        let (staff, tab, switch) = if part == Part::Tab { (none, tab, switch) } else { (staff, none, none) };
+        (staff, tab, switch, switch_h + 10.0, 7.0, 10.0, 8.5)
+    } else if w >= WIDE {
         let sw = (w * 0.5).floor();
         let row = 76.0;
         let tab = Rectangle::new(Point::new(sw + 18.0, 0.0), Size::new(w - sw - 18.0 - SWITCH_W - 10.0, row));
@@ -508,23 +525,27 @@ impl canvas::Program<SheetInput> for Sheet {
     fn update(&self, _: &mut (), event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SheetInput>> {
         let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event else { return None };
         let at = cursor.position_in(bounds)?;
-        let b = boxes(bounds.width, self.span());
+        let b = boxes(bounds.width, self.span(), self.one);
         switch_rows(b.switch).into_iter().find(|(_, r)| r.contains(at)).map(|(t, _)| Action::publish(SheetInput::Tab(t)).and_capture())
     }
 
     fn draw(&self, _: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let b = boxes(bounds.width, self.span());
-        self.staff(&mut f, b.staff, b.sp);
-        self.tab(&mut f, b.tab, b.string_gap, b.label);
-        switch(&mut f, b.switch, self.inst);
+        let b = boxes(bounds.width, self.span(), self.one);
+        if self.one != Some(Part::Tab) {
+            self.staff(&mut f, b.staff, b.sp);
+        }
+        if self.one != Some(Part::Staff) {
+            self.tab(&mut f, b.tab, b.string_gap, b.label);
+            switch(&mut f, b.switch, self.inst);
+        }
         self.keys(&mut f, b.keys_at, &b.keys);
         vec![f.into_geometry()]
     }
 
     fn mouse_interaction(&self, _: &(), bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         let Some(at) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
-        let b = boxes(bounds.width, self.span());
+        let b = boxes(bounds.width, self.span(), self.one);
         if switch_rows(b.switch).iter().any(|(_, r)| r.contains(at)) { mouse::Interaction::Pointer } else { mouse::Interaction::default() }
     }
 }

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn the_parts_never_overlap_and_stay_inside() {
     for w in [150.0, 200.0, 240.0, 300.0, WIDE - 1.0, WIDE, 700.0, 1200.0] {
-        let b = boxes(w, (57, 69));
+        let b = boxes(w, (57, 69), None);
         let h = b.size.height;
         let keys = Rectangle::new(b.keys_at, Size::new(b.keys.width(), b.keys.height()));
         for r in [b.staff, b.tab, b.switch, keys] {
@@ -18,7 +18,7 @@ fn the_parts_never_overlap_and_stay_inside() {
 #[test]
 fn the_switch_is_stacked_right_of_the_tab() {
     for w in [180.0, 300.0, 700.0] {
-        let b = boxes(w, (57, 69));
+        let b = boxes(w, (57, 69), None);
         let rows = switch_rows(b.switch);
         assert_eq!(rows.len(), 4);
         for pair in rows.windows(2) {

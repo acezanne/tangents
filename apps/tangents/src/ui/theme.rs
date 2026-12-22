@@ -740,6 +740,20 @@ pub fn body() -> Font {
     typography().font(super::fonts::Role::Label)
 }
 
+/// Labels' font in the weights of `ui::fonts::WANTED` its typeface really has.
+pub fn weights() -> Vec<Font> {
+    let f = body();
+    match f.family {
+        iced::font::Family::Name(_) => super::fonts::WANTED.map(|weight| Font { weight, ..f }).to_vec(),
+        _ => super::fonts::system_weights().to_vec(),
+    }
+}
+
+/// Labels' font in `weight` (none, or one it does not have: their own).
+pub fn weighted(weight: Option<iced::font::Weight>) -> Font {
+    weight.and_then(|w| weights().into_iter().find(|f| f.weight == w)).unwrap_or_else(body)
+}
+
 /// Values' and figures' font (light by default).
 pub fn light() -> Font {
     typography().font(super::fonts::Role::Value)

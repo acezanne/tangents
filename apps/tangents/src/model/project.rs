@@ -91,6 +91,9 @@ pub struct Prefs {
     /// Its cells are filled with their notes' colours (see `app::bright_block`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub super_bright: bool,
+    /// Its display options and its side panel.
+    #[serde(default, skip_serializing_if = "crate::model::super_chords::SheetLook::is_default")]
+    pub super_look: crate::model::super_chords::SheetLook,
     /// Where the audio loop dialog was last, in the main window (see `app::loop_dialog`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_dialog: Option<WindowPlace>,
@@ -433,6 +436,7 @@ impl Default for Prefs {
             super_window: None,
             super_dim_off: false,
             super_bright: false,
+            super_look: Default::default(),
             loop_dialog: None,
             copy_audio_off: false,
             midi_inputs_off: Vec::new(),

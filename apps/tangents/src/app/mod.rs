@@ -86,6 +86,8 @@ mod margin_play;
 pub mod matrix;
 mod matrix_view;
 pub mod super_matrix;
+mod super_panel;
+mod super_played;
 mod super_view;
 mod bright_block;
 pub mod matrix_window;
@@ -2308,7 +2310,7 @@ impl Tangents {
         self.key_panel_follow();
         self.chord_panel_follow(std::time::Instant::now());
         // The super matrix follows what it is attached to (closed with it).
-        let task = if self.super_window().is_some() { Task::batch([task, self.super_follow()]) } else { task };
+        let task = if self.super_window().is_some() { Task::batch([task, self.super_follow(Instant::now())]) } else { task };
         // Room for the tracks under the canvas (see `fit_lanes`).
         self.lane_fit_follow();
         // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
@@ -2730,6 +2732,7 @@ impl Tangents {
             ("audition", self.audition.busy()),
             ("key preview", self.preview_live()),
             ("chord panel", self.chord_panel_live()),
+            ("chord sheet", self.super_waiting()),
             ("autosave", self.projects.pending()),
             ("project panel", self.project_panel_busy()),
             ("export", self.export.busy()),

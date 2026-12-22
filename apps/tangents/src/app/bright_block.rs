@@ -10,6 +10,7 @@ use crate::ui::note_colour::blend;
 use crate::ui::oklch::Oklch;
 use crate::ui::theme::{self, Typeset as _};
 use iced::border::{self, Radius};
+use iced::font::Weight;
 use iced::widget::{Row, column, container, row, space, stack, text};
 use iced::{Border, Color, Element, Length, Padding, Shadow, Vector};
 
@@ -32,6 +33,41 @@ const STEPS: usize = 4;
 /// the two parts stay apart.
 const PLAIN_MIX: f32 = 0.8;
 
+/// What the chord sheet's display options do to a bright cell (see `model::super_chords::SheetLook`).
+/// The default is the plain bright look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrightLook {
+    /// The names' size, a factor.
+    pub font: f32,
+    /// The root's name's weight, and the chord's (none: the labels').
+    pub root_weight: Option<Weight>,
+    pub name_weight: Option<Weight>,
+    /// The names' ink (none: black or white, by the ground).
+    pub ink: Option<Color>,
+    /// What a step of complexity takes, a factor: from the root's colour, from the mixed one.
+    pub root_shade: f32,
+    pub mix_shade: f32,
+    /// How far everything is blended towards the ground, 0 … 1.
+    pub dim: f32,
+}
+
+impl Default for BrightLook {
+    fn default() -> BrightLook {
+        BrightLook { font: 1.0, root_weight: None, name_weight: None, ink: None, root_shade: 1.0, mix_shade: 0.0, dim: 0.0 }
+    }
+}
+
+/// How much of the colours, and of the names' strength, the global dimming takes at its most.
+const DIM_COLOURS: f32 = 0.85;
+const DIM_NAMES: f32 = 0.6;
+
+impl BrightLook {
+    /// The share of its colours a cell keeps: `near` of them, less the global dimming.
+    pub fn kept(&self, near: f32) -> f32 {
+        near * (1.0 - DIM_COLOURS * self.dim)
+    }
+}
+
 /// How complex a chord of these `tones` (pitch classes) on `root` is: a step for each past
 /// three, and one for a fifth lowered or raised (dim, aug).
 pub fn complexity(root: u8, tones: &[u8]) -> usize {
@@ -39,13 +75,14 @@ pub fn complexity(root: u8, tones: &[u8]) -> usize {
     tones.len().saturating_sub(3) + usize::from(!has(7) && ((has(3) && has(6)) || (has(4) && has(8))))
 }
 
-/// The root's colour `steps` of complexity on: a little darker and duller each, up to [`STEPS`].
-pub fn shade(root: Color, steps: usize) -> Color {
-    if steps == 0 {
-        return root;
+/// Colour `c` `steps` of complexity on: a little darker and duller each, up to [`STEPS`], `by`
+/// times as much (0: as it is).
+pub fn shade(c: Color, steps: usize, by: f32) -> Color {
+    if steps == 0 || by <= 0.0 {
+        return c;
     }
-    let (o, n) = (Oklch::of(root), steps.min(STEPS) as f32);
-    Oklch { l: (o.l - STEP_L * n).max(0.0), c: o.c * (1.0 - STEP_C * n), ..o }.clamped()
+    let (o, n) = (Oklch::of(c), steps.min(STEPS) as f32 * by);
+    Oklch { l: (o.l - STEP_L * n).max(0.0), c: o.c * (1.0 - STEP_C * n).max(0.0), ..o }.clamped()
 }
 
 /// The even mix of `inks` (each next one blended in at its share).
@@ -67,19 +104,20 @@ pub struct Colours {
 
 impl Colours {
     /// The colours of a chord of `notes`, the root first (none: `accent`, not coloured by note),
-    /// `steps` complex, `near` of them kept over `ground`.
-    pub fn new(notes: &[Color], accent: Color, steps: usize, near: f32, ground: Color) -> Colours {
+    /// `steps` complex and shaded as `look` has it, `near` of them kept over `ground`.
+    pub fn new(notes: &[Color], accent: Color, steps: usize, near: f32, ground: Color, look: &BrightLook) -> Colours {
         let kept = |c: Color| theme::mix(ground, c, near);
         let (root, mix, line) = match notes.split_first() {
             Some((root, over)) => (*root, mixed(notes).unwrap_or(*root), over.iter().map(|c| kept(*c)).collect()),
             None => (accent, theme::mix(ground, accent, PLAIN_MIX), vec![kept(accent)]),
         };
-        Colours { root: kept(shade(root, steps)), mix: kept(mix), line }
+        Colours { root: kept(shade(root, steps, look.root_shade)), mix: kept(shade(mix, steps, look.mix_shade)), line }
     }
 
-    /// The root's name's ink and the chord's.
-    pub fn inks(&self) -> [Color; 2] {
-        [theme::fade(theme::ink_on(self.root), ROOT_NAME), theme::ink_on(self.mix)]
+    /// The root's name's ink and the chord's: `fixed`, or what reads on each.
+    pub fn inks(&self, fixed: Option<Color>) -> [Color; 2] {
+        let on = |c: Color| fixed.unwrap_or_else(|| theme::ink_on(c));
+        [theme::fade(on(self.root), ROOT_NAME), on(self.mix)]
     }
 }
 
@@ -101,6 +139,16 @@ pub fn root_name(name: Option<&str>, root: u8) -> String {
     n[..end].to_string()
 }
 
+/// The chord's `name` without its root, which its block has already ("m7", "sus2"; a plain major
+/// chord: "maj").
+pub fn rest_name(name: &str, root: u8) -> &str {
+    match name.strip_prefix(root_name(Some(name), root).as_str()) {
+        Some("") => "maj",
+        Some(rest) => rest,
+        None => name,
+    }
+}
+
 fn filled<'a>(c: Color, radius: impl Into<Radius>) -> container::Container<'a, Message> {
     let radius = radius.into();
     container(space()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
@@ -115,13 +163,14 @@ fn inked(ink: Color) -> impl Fn(&iced::Theme) -> container::Style {
 }
 
 /// The block: `root`, the root's name, and `label` over `colours`; `on` it sounds (framed and
-/// glowing, at `glow`), `hot` the pointer is on it (a thinner frame).
+/// glowing, at `glow`), `hot` the pointer is on it (a thinner frame); the names as `look` has them.
 pub fn bright_block<'a>(
     root: String,
     label: Element<'a, Message>,
     colours: &Colours,
     (on, glow, hot): (bool, f32, bool),
     size: (f32, f32),
+    look: &BrightLook,
 ) -> Element<'a, Message> {
     let r = theme::BLOCK_RADIUS;
     let (left, name_w) = widths(size);
@@ -134,9 +183,12 @@ pub fn bright_block<'a>(
     }));
     let right = stack![filled(colours.mix, border::right(r)), column![space().height(Length::Fill), line.height(line_h)]];
     let fill = row![filled(colours.root, border::left(r)).width(left), right.width(Length::Fill).height(Length::Fill)];
-    let [root_ink, ink] = colours.inks();
+    let names = if on || hot { 1.0 } else { 1.0 - DIM_NAMES * look.dim };
+    let [root_ink, ink] = colours.inks(look.ink).map(|c| theme::fade(c, names));
     let root_size = if name_w < 44.0 { theme::CAPTION } else { theme::TEXT_SM };
-    let root = text(root).type_size(root_size).wrapping(text::Wrapping::None);
+    // (Larger, as far as its block holds it.)
+    let root_size = (root_size * look.font).min(root_size.max(left * 0.72));
+    let root = text(root).type_size(root_size).font(theme::weighted(look.root_weight)).wrapping(text::Wrapping::None);
     let words = row![
         container(root).center_x(left).center_y(Length::Fill).style(inked(root_ink)),
         container(label)
@@ -195,15 +247,15 @@ mod tests {
 
     #[test]
     fn the_root_the_mix_and_a_segment_for_each_other_note() {
-        let c = Colours::new(&[RED, BLUE, GREEN], RED, 0, 1.0, GROUND);
+        let c = Colours::new(&[RED, BLUE, GREEN], RED, 0, 1.0, GROUND, &BrightLook::default());
         assert!(same(c.root, RED) && same(c.mix, mixed(&[RED, BLUE, GREEN]).unwrap()));
         assert!(c.line.len() == 2 && same(c.line[0], BLUE) && same(c.line[1], GREEN), "in the chord's order, the root left out");
         // Not by note: the accent, its two parts apart, one line.
-        let plain = Colours::new(&[], BLUE, 0, 1.0, GROUND);
+        let plain = Colours::new(&[], BLUE, 0, 1.0, GROUND, &BrightLook::default());
         assert!(same(plain.root, BLUE) && !same(plain.mix, BLUE) && plain.line.len() == 1);
         // Held back it nears the ground, all of it.
         let near = |n: f32| {
-            let c = Colours::new(&[GREEN, RED], GREEN, 0, n, GROUND);
+            let c = Colours::new(&[GREEN, RED], GREEN, 0, n, GROUND, &BrightLook::default());
             [c.root, c.mix, c.line[0]].map(|c| theme::contrast(c, GROUND))
         };
         assert!(near(1.0).iter().zip(near(0.45)).zip(near(0.27)).all(|((a, b), c)| *a > b && b > c && c > 1.0));
@@ -219,10 +271,10 @@ mod tests {
             for system in System::ALL {
                 let table: [Color; 12] = std::array::from_fn(|pc| note_colour::treated(system, 1.0, pc as u8));
                 for root in table {
-                    assert_eq!(shade(root, 0), root);
-                    let l: Vec<f32> = (0..=4).map(|n| Oklch::of(shade(root, n)).l).collect();
+                    assert_eq!(shade(root, 0, 1.0), root);
+                    let l: Vec<f32> = (0..=4).map(|n| Oklch::of(shade(root, n, 1.0)).l).collect();
                     assert!(l.windows(2).all(|w| w[1] < w[0]), "{mode:?} {system:?}: {l:?}");
-                    let (a, b) = (Oklch::of(root), Oklch::of(shade(root, 9)));
+                    let (a, b) = (Oklch::of(root), Oklch::of(shade(root, 9, 1.0)));
                     // (At the edge of sRGB, a pure blue, the darker one has less chroma to have.)
                     assert!(a.l - b.l < 0.1 && b.c > 0.75 * a.c, "{mode:?} {system:?}: {a:?} {b:?}");
                     let hue = (a.h - b.h).abs();
@@ -241,14 +293,40 @@ mod tests {
                     let tones: Vec<u8> = q.stack.iter().map(|s| (root + s) % 12).collect();
                     let notes: Vec<Color> = tones.iter().map(|t| note_colour::treated(system, 1.0, *t)).collect();
                     for near in [1.0, 0.45, 0.27] {
-                        let c = Colours::new(&notes, notes[0], complexity(root, &tones), near, ground);
-                        let [a, b] = c.inks();
+                        let c = Colours::new(&notes, notes[0], complexity(root, &tones), near, ground, &BrightLook::default());
+                        let [a, b] = c.inks(None);
                         let (a, b) = (theme::contrast(theme::over(a, c.root), c.root), theme::contrast(b, c.mix));
                         assert!(a >= 3.0 && b >= 4.0, "{mode:?} {system:?} {root} {} at {near}: {a} {b}", q.label);
                     }
                 }
             }
         });
+    }
+
+    #[test]
+    fn the_shades_go_from_none_to_clearly_visible_and_a_fixed_ink_is_kept() {
+        let with = |root_shade: f32, mix_shade: f32, steps: usize| {
+            Colours::new(&[RED, BLUE, GREEN], RED, steps, 1.0, GROUND, &BrightLook { root_shade, mix_shade, ..BrightLook::default() })
+        };
+        let plain = with(0.0, 0.0, 4);
+        assert!(same(plain.root, RED) && same(plain.mix, mixed(&[RED, BLUE, GREEN]).unwrap()));
+        assert_eq!(with(1.0, 0.0, 4), Colours::new(&[RED, BLUE, GREEN], RED, 4, 1.0, GROUND, &BrightLook::default()));
+        let l = |c: Color| Oklch::of(c).l;
+        let most = with(5.0, 5.0, 4);
+        assert!(l(plain.root) - l(most.root) > 0.25 && l(plain.mix) - l(most.mix) > 0.25);
+        assert!(with(5.0, 5.0, 0) == plain, "a plain triad has nothing to shade");
+        let [a, b] = plain.inks(Some(BLUE));
+        assert!(same(a, BLUE) && b == BLUE);
+        let dim = BrightLook { dim: 1.0, ..BrightLook::default() };
+        assert!((dim.kept(1.0) - 0.15).abs() < 1e-6 && dim.kept(0.45) < 0.1 && BrightLook::default().kept(0.45) == 0.45);
+    }
+
+    #[test]
+    fn the_name_is_left_without_its_root() {
+        let rest = [("C", "maj"), ("F#", "maj"), ("Bbm", "m"), ("Bdim", "dim"), ("Gsus2", "sus2"), ("E7", "7"), ("Dbmaj7", "maj7"), ("F#m7b5", "m7b5"), ("A5", "5")];
+        for (name, want) in rest {
+            assert_eq!(rest_name(name, 0), want, "{name}");
+        }
     }
 
     #[test]

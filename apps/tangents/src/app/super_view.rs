@@ -1,6 +1,8 @@
 //! The super matrix window's view (its state and messages: `super_matrix`): the title strip with
-//! the key, the grid (a row a chord quality, a column a root, by fifths from the tonic), and
-//! under it the scratchpad and the progression rows.
+//! the chord options and the key, the grid (a row a chord quality, a column a root, by fifths or
+//! semitones from the tonic), under it the chords played (see
+//! `super_played`), the scratchpad and the progression rows, and right of
+//! them the side panel while it is open (see `super_panel`).
 //!
 //! The cells are the chord panel's (see `Tangents::matrix_block`), as high as fills the window
 //! down to the scratchpad, on the panel's ground, their gaps and row labels the panel's too; those
@@ -8,21 +10,21 @@
 //! are in it (unless switched off). The scratchpad and the rows are on the secondary ground, as
 //! the panel's right side is. A chord sounding is lit wherever it is.
 
-use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, ROW_GAP, abs_label, insertion, pad_rows};
-use super::chords::{BLOCK_FOOT, plain_block, root_ink};
-use super::key_panel::{self, KeyMsg};
-use super::super_matrix::{Cell, Edge, From, MODES_IN_VIEW, Over, SuperMsg};
+use super::bright_block::BrightLook;
+use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, PAD_W, PanelMsg, ROW_GAP, abs_label, abs_least, insertion, pad_rows};
+use super::chords::{BLOCK_FOOT, ChordMsg, plain_block, root_ink};
+use super::key_panel::KeyMsg;
+use super::super_matrix::{Cell, Edge, From, Over, SuperMsg};
+use super::super_panel::PANEL_W;
 use super::{Message, Tangents};
 use crate::model::chords::{Abs, Scale};
-use crate::model::note_colour::System;
 use crate::model::progressions::Progression;
-use crate::model::scales::{NOTE_NAMES, mode_names};
-use crate::model::super_chords::QUALITIES;
+use crate::model::scales::NOTE_NAMES;
+use crate::model::super_chords::{self, NameWeight, QUALITIES, SheetLook};
 use crate::ui::backdrop::Backdrop;
 use crate::ui::controls;
-use crate::ui::icons::Icon;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
-use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, Typeset as _};
 use iced::mouse::Interaction;
 use iced::widget::tooltip::Position;
@@ -31,6 +33,9 @@ use iced::{Alignment, Element, Length, Padding};
 
 const TITLE_H: f32 = 44.0;
 const LIGHTS_W: f32 = if cfg!(target_os = "macos") { 78.0 } else { 18.0 };
+/// The title's options' padding, and the gap between their groups.
+const OPTION_PAD: [f32; 2] = [1.0, 7.0];
+const OPTION_GAP: f32 = 14.0;
 /// The window's sides, the row labels' column, a cell's least height and the gaps.
 const SIDE: f32 = 16.0;
 const LABEL_W: f32 = 58.0;
@@ -38,7 +43,7 @@ const CELL_MIN_H: f32 = 20.0;
 const GAP: f32 = ROW_GAP;
 const HEAD_H: f32 = 18.0;
 /// The scratchpad's blocks, a progression row's height, its name's and its buttons' room.
-const PAD_H: f32 = 32.0;
+pub(super) const PAD_H: f32 = 32.0;
 const ROW_H: f32 = 34.0;
 const NAME_W: f32 = 86.0;
 const TOOLS_W: f32 = 84.0;
@@ -49,11 +54,11 @@ const LOWER_SHARE: f32 = 0.5;
 /// The least bars a row shows room for.
 const LEAST_BARS: f64 = 4.0;
 
-fn msg(m: SuperMsg) -> Message {
+pub(super) fn msg(m: SuperMsg) -> Message {
     Message::Super(m)
 }
 
-fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Position) -> Element<'a, Message> {
+pub(super) fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Position) -> Element<'a, Message> {
     iced::widget::tooltip(e, container(text(s).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
 }
 
@@ -98,12 +103,24 @@ pub fn pad_insertion(n: usize, x: f32, y: f32, (per, bw): (usize, f32), h: f32) 
 }
 
 impl Tangents {
+    /// The width of the grid and of what is under it, beside the side panel.
+    pub(super) fn super_inner(&self) -> f32 {
+        let side = if self.super_ui.look.panel { PANEL_W } else { 0.0 };
+        self.super_ui.size().width - side - 2.0 * SIDE - theme::SCROLL_GUTTER
+    }
+
+    /// The least width of a block for `a` (see [`Tangents::super_block`]).
+    pub(super) fn super_least(&self, a: &Abs) -> f32 {
+        let (root, mode) = self.super_key();
+        Scale::of(root, &mode).map_or(PAD_W, |s| abs_least(a, &a.name_in(root, &mode), &s))
+    }
+
     pub(super) fn super_view(&self) -> Element<'_, Message> {
         let u = &self.super_ui;
         let size = u.size();
-        let inner = size.width - 2.0 * SIDE - theme::SCROLL_GUTTER;
+        let inner = self.super_inner();
         let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(SuperMsg::Drag));
-        let lower = column![self.super_pad(inner), self.super_progressions(inner)].spacing(10);
+        let lower = column![self.super_played_row(), self.super_pad(inner), self.super_progressions(inner)].spacing(10);
         let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
             .padding(Padding { top: 10.0, right: SIDE, bottom: SIDE, left: SIDE })
             .max_height((size.height - TITLE_H) * LOWER_SHARE)
@@ -122,13 +139,17 @@ impl Tangents {
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| container::Style { background: Some(theme::panel_fill().into()), ..container::Style::default() });
-        let content = mouse_area(column![self.super_title(), upper, lower]).on_move(|p| msg(SuperMsg::Move(p)));
+        let content = mouse_area(column![self.super_title(), row![column![upper, lower].width(Length::Fill), self.super_side()].height(Length::Fill)]).on_move(|p| msg(SuperMsg::Move(p)));
         // The chord dragged, under the pointer.
         let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging).and_then(|s| self.super_chord(s)), u.at) {
             (Some(a), Some(at)) => iced::widget::pin(self.super_block(&a, (62.0, 26.0), true, true)).x(at.x - 31.0).y(at.y - 13.0).into(),
             _ => iced::widget::pin(space()).into(),
         };
         let mut layers = stack![Backdrop, ground, strip, content, ghost];
+        // An automatable control's move menu, asked for here.
+        if let Some(m) = self.movement_layer().filter(|_| self.movement.sheet) {
+            layers = layers.push(m);
+        }
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).type_size(theme::TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -136,37 +157,24 @@ impl Tangents {
         container(layers).id(super::keys::SUPER_ROOT).width(Length::Fill).height(Length::Fill).into()
     }
 
-    /// The title, and the key's root and scale: the toolbar's triggers, and its columns in a
-    /// popover under them.
+    /// The title, the chord panel's own options, and the key: a press on it opens and closes the
+    /// side panel.
     fn super_title(&self) -> Element<'_, Message> {
-        let u = &self.super_ui;
+        let open = self.super_ui.look.panel;
         let (root, mode) = self.super_key();
-        let toggle = || msg(SuperMsg::Key(KeyMsg::Toggle));
-        let name = NOTE_NAMES[usize::from(root % 12)].to_lowercase();
-        let triggers =
-            row![menu::trigger(Some("key"), name, u.key_open, toggle()), menu::trigger(None, mode.clone(), u.key_open, toggle())].spacing(4);
-        let panel = u.key_open.then(|| {
-            let h = key_panel::roots_h(false);
-            let columns =
-                row![self.roots_column(root, false), key_panel::vrule(), self.modes_column(&mode_names(), &mode, 172.0, MODES_IN_VIEW, u.list_top)]
-                    .spacing(12)
-                    .height(h);
-            let columns = Element::from(columns).map(|m| match m {
-                Message::KeyPanel(k) => msg(SuperMsg::Key(k)),
-                m => m,
-            });
-            container(columns).padding(12).style(theme::popover).into()
-        });
-        let key = anchored(triggers, panel, Align::End, msg(SuperMsg::Key(KeyMsg::Close)));
+        let name = |s: String| text(s).type_size(theme::TEXT_MD).font(theme::light()).wrapping(text::Wrapping::None);
+        let chevron = icon(if open { Icon::ChevronRight } else { Icon::ChevronLeft }, 12.0, theme::text_dim());
+        let words = row![caption("key"), name(NOTE_NAMES[usize::from(root % 12)].to_lowercase()), name(mode), chevron].spacing(6).align_y(Alignment::Center);
+        let key = button(words).padding([6, 8]).height(30).style(theme::trigger(open)).on_press(msg(SuperMsg::Key(KeyMsg::Toggle)));
+        let key = tip(key, if open { "close the side panel" } else { "the key, the chord, the transition and the display options" }, Position::Bottom);
         let what = if self.super_in_room() { "piano room" } else { "" };
         let title = row![
             space().width(LIGHTS_W),
             text("chord sheet").type_size(theme::TEXT_MD).color(theme::text_dim()),
             text(what).type_size(theme::CAPTION).color(theme::text_faint()),
+            space().width(OPTION_GAP),
+            self.super_options(),
             space().width(Length::Fill),
-            self.super_bright_toggle(),
-            self.super_dim_toggle(),
-            self.super_schemes(),
             key
         ]
         .spacing(10)
@@ -174,43 +182,42 @@ impl Tangents {
         container(title.padding(Padding { right: SIDE, ..Padding::ZERO })).height(TITLE_H).center_y(TITLE_H).into()
     }
 
-    fn super_bright_toggle(&self) -> Element<'_, Message> {
-        let b = controls::toggle("bright", self.super_ui.bright, Some(msg(SuperMsg::Bright)));
-        tip(b, "chords filled with their notes' colours", Position::Bottom)
-    }
-
-    fn super_dim_toggle(&self) -> Element<'_, Message> {
-        let b = controls::toggle("dim off-scale", !self.super_ui.dim_off, Some(msg(SuperMsg::Dim)));
-        tip(b, "chords from outside the scale fainter, the fewer of their notes are in it", Position::Bottom)
-    }
-
-    /// The note colours' system: the look's setting (see `look_feel`), here too.
-    fn super_schemes(&self) -> Element<'_, Message> {
-        let look = self.look.prefs.note_colours;
-        let open = self.super_ui.schemes_open;
-        let list = open.then(|| {
-            let items = System::ALL.into_iter().map(|s| menu::item(s.label(), msg(SuperMsg::Scheme(s)), s == look.system)).collect();
-            menu::panel(menu::list(items, None, 120.0, 260.0))
-        });
-        let trigger = menu::trigger(Some("colours"), look.system.label().to_string(), open, msg(SuperMsg::Schemes));
-        let words = if look.by_note() {
-            "the note colours, as in the settings"
-        } else {
-            "the note colours, as in the settings (shown when colouring by note: the key n in the main window)"
-        };
-        anchored(tip(trigger, words, Position::Bottom), list, Align::End, msg(SuperMsg::SchemesClose)).into()
+    /// Inversion, voicing, held notes and play on hover: the chord panel's controls (see
+    /// `Tangents::option_groups`), in the piano room on its document's.
+    fn super_options(&self) -> Element<'_, Message> {
+        let row = |groups| Row::with_children(groups).spacing(OPTION_GAP).align_y(Alignment::Center);
+        if !self.super_in_room() {
+            return Element::from(row(self.option_groups(OPTION_PAD, self.chosen_tones()))).map(here);
+        }
+        let tones = self.super_ui.last.as_ref().map_or(3, |a| a.tones(self.super_meta().chords.voicing).len());
+        let _room = self.room_scope();
+        Element::from(row(self.option_groups(OPTION_PAD, tones))).map(in_room)
     }
 
     // ---- the grid --------------------------------------------------------------------------
 
-    /// The roots over their columns.
+    /// The roots over their columns, each with its degree in the key (one from outside it fainter).
+    /// Where they begin at c, the key's own is on a chip of its colour.
     fn super_head(&self, w: f32) -> Element<'_, Message> {
         let cw = cell_w(w);
+        let (root, mode) = self.super_key();
+        let scale = Scale::of(root, &mode);
         let mut head = Row::new().spacing(GAP).push(space().width(LABEL_W));
         // (The plain major chord's name is its root's, written as the key writes it.)
         for c in self.super_ui.cells.first().into_iter().flatten() {
             let name = c.name.clone().unwrap_or_default().to_lowercase();
-            head = head.push(container(text(name).type_size(theme::CAPTION).color(theme::text_faint())).center_x(cw));
+            let words = |s: String, ink| text(s).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+            let degree = scale.as_ref().and_then(|s| super_chords::degree(s, c.chord.root));
+            let chip = (self.super_ui.look.absolute && c.chord.root == root % 12).then(|| self.chord_tint(root).unwrap_or_else(theme::accent));
+            let on = chip.map(theme::ink_on);
+            let degree = degree.map(|(s, own)| words(s, on.unwrap_or_else(|| if own { theme::text_dim() } else { theme::text_faint() })));
+            let both = Row::new().spacing(5).push(words(name, on.unwrap_or_else(theme::text_faint))).push(degree);
+            let both = container(both).padding([1.0, if chip.is_some() { 6.0 } else { 0.0 }]).style(move |_| container::Style {
+                background: chip.map(Into::into),
+                border: iced::Border { radius: 4.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
+            head = head.push(container(both).center_x(cw));
         }
         container(head).height(HEAD_H).center_y(HEAD_H).into()
     }
@@ -219,6 +226,7 @@ impl Tangents {
     fn super_cells(&self, w: f32, h: f32) -> Element<'_, Message> {
         let lit = self.super_lit();
         let cw = cell_w(w);
+        let look = self.super_ui.bright.then(|| bright_look(&self.super_ui.look, self.super_ink()));
         let mut grid = Column::new().spacing(GAP);
         for ((k, cells), ch) in QUALITIES.iter().zip(&self.super_ui.cells).zip(row_heights(h, QUALITIES.len())) {
             let label = text(k.label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
@@ -228,28 +236,34 @@ impl Tangents {
             let label = container(label).center_x(LABEL_W).center_y(ch).padding(Padding { bottom: foot, ..Padding::ZERO });
             let mut line = Row::new().spacing(GAP).push(label);
             for c in cells {
-                line = line.push(self.super_cell(c, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
+                line = line.push(self.super_cell(c, look, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
             }
             grid = grid.push(line);
         }
         grid.into()
     }
 
-    fn super_cell(&self, c: &Cell, (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
+    /// A cell; `look`: bright, and how (none: the panel's dark one, which no display option but
+    /// the dimming's switch touches).
+    fn super_cell(&self, c: &Cell, look: Option<BrightLook>, (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
         let src = From::Cell(c.chord.clone());
         let hot = self.super_ui.hover.as_ref() == Some(&src);
-        let bright = self.super_ui.bright;
-        let near = if self.super_ui.dim_off { 1.0 } else { nearness(c.share) };
+        let bright = look.is_some();
+        let near = match look {
+            _ if self.super_ui.dim_off => 1.0,
+            Some(_) => nearness_by(c.share, self.super_ui.look.dim_by),
+            None => nearness(c.share),
+        };
         let tones = c.chord.tones(self.super_meta().chords.voicing);
         // (An off-scale chord's bar shows all its notes, as in the panel; a bright cell too.)
         let inks = if c.share >= 1.0 && !bright { tones } else { c.chord.full() };
-        let block = self.matrix_block(c.name.as_deref(), c.chord.root, &inks, CellLook { near, bright }, (on, 1.0, hot), (w, h));
+        let block = self.matrix_block(c.name.as_deref(), c.chord.root, &inks, CellLook { near, bright: look }, (on, 1.0, hot), (w, h));
         let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h, bright);
         pressed(stack![block, plus].width(w).height(h).into(), src)
     }
 
     /// A scratchpad chord's or a row's block: its numeral and name in the key.
-    fn super_block(&self, a: &Abs, size: (f32, f32), on: bool, hot: bool) -> Element<'_, Message> {
+    pub(super) fn super_block(&self, a: &Abs, size: (f32, f32), on: bool, hot: bool) -> Element<'_, Message> {
         let (root, mode) = self.super_key();
         let tint = self.chord_tint(a.root);
         let inks = if self.look.prefs.note_colours.by_note() {
@@ -454,6 +468,47 @@ pub fn nearness(share: f32) -> f32 {
     if share >= 1.0 { 1.0 } else { OFF_NEAR * (0.6 + 0.6 * share).min(1.0) }
 }
 
+/// [`nearness`] with the dimming's strength `by`: 0 none, one half as it is, 1 nearly all gone.
+pub fn nearness_by(share: f32, by: f32) -> f32 {
+    nearness(share).powf(2.0 * by)
+}
+
+pub fn font_weight(w: NameWeight) -> iced::font::Weight {
+    use iced::font::Weight;
+    match w {
+        NameWeight::Light => Weight::Light,
+        NameWeight::Regular => Weight::Normal,
+        NameWeight::Medium => Weight::Medium,
+        NameWeight::Semibold => Weight::Semibold,
+        NameWeight::Bold => Weight::Bold,
+    }
+}
+
+/// The display options as the bright cells take them. The shades' factors: a fifth of the
+/// slider is the plain bright look's.
+pub fn bright_look(l: &SheetLook, ink: iced::Color) -> BrightLook {
+    let weight = |w: Option<NameWeight>| w.map(font_weight);
+    BrightLook { font: l.font, root_weight: weight(l.root_weight), name_weight: weight(l.name_weight), ink: l.ink_fixed.then_some(ink), root_shade: 5.0 * l.root_shade, mix_shade: 5.0 * l.mix_shade, dim: l.global_dim }
+}
+
+/// A chord panel control's message from this window: a right click's move menu opens here.
+pub(super) fn here(m: Message) -> Message {
+    match m {
+        Message::Bound(e) if e.spot().is_some() => msg(SuperMsg::Context(e)),
+        m => m,
+    }
+}
+
+/// So, in the piano room: the edits are its document's; nothing there can be automated.
+fn in_room(m: Message) -> Message {
+    match m {
+        Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay)) => m,
+        Message::Bound(e) if e.spot().is_none() => e.apply.map_or_else(|| msg(SuperMsg::Nothing), |a| in_room(*a)),
+        Message::Chords(c) => msg(SuperMsg::RoomChords(c)),
+        _ => msg(SuperMsg::Nothing),
+    }
+}
+
 fn cell_w(w: f32) -> f32 {
     ((w - LABEL_W - 12.0 * GAP) / 12.0).floor().max(20.0)
 }
@@ -469,7 +524,7 @@ pub fn row_heights(h: f32, n: usize) -> impl Iterator<Item = f32> {
 
 /// A chord to click, drag and rest on; a right-click puts it in the scratchpad (from the grid)
 /// or takes it away (in the scratchpad).
-fn pressed(e: Element<'_, Message>, src: From) -> Element<'_, Message> {
+pub(super) fn pressed(e: Element<'_, Message>, src: From) -> Element<'_, Message> {
     let right = match &src {
         From::Cell(a) => SuperMsg::Add(a.clone()),
         _ => SuperMsg::Remove(src.clone()),
@@ -485,7 +540,7 @@ fn pressed(e: Element<'_, Message>, src: From) -> Element<'_, Message> {
 }
 
 /// The scratchpad's and a row's tray; `over`: a chord would drop in it.
-fn tray_style(over: bool) -> impl Fn(&iced::Theme) -> container::Style {
+pub(super) fn tray_style(over: bool) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
         border: iced::Border {
             color: if over { theme::fade(theme::accent(), 0.7) } else { theme::line() },

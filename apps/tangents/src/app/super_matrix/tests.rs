@@ -374,3 +374,364 @@ fn the_dimming_is_kept_and_the_scheme_is_the_looks() {
     let b = boot();
     assert!(b.super_ui.dim_off && b.super_ui.bright && b.look.prefs.note_colours.system == System::Castel, "after a restart");
 }
+
+// ---- the title's options, the side panel --------------------------------------------------------
+
+/// Where `words` stand in the window looked at.
+fn place_of(l: &mut crate::look::Look, words: &str) -> Vec<Point> {
+    struct Find<'a>(&'a str, Vec<Point>);
+    impl iced::advanced::widget::Operation for Find<'_> {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+            if text == self.0 {
+                self.1.push(bounds.center());
+            }
+        }
+    }
+    let mut f = Find(words, Vec::new());
+    l.operate(&mut f);
+    f.1
+}
+
+fn press(l: &mut crate::look::Look, button: &str, words: &str) {
+    let at = *place_of(l, words).first().unwrap_or_else(|| panic!("no `{words}`"));
+    l.step(&format!("{button}={},{}", at.x, at.y)).unwrap();
+}
+
+/// The sheet of a new project in C major, offscreen (none without a GPU).
+fn sheet(steps: &[&str]) -> Option<crate::look::Look> {
+    let mut l = crate::look::Look::new(Tangents::boot(None)).ok()?;
+    let _ = l.app.update(Message::SetRoot(0));
+    let _ = l.app.update(Message::SetMode("major".into()));
+    for s in ["size=1440x1000", "window=super"].iter().chain(steps) {
+        l.step(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+    }
+    Some(l)
+}
+
+#[test]
+fn the_side_panels_transition_and_the_titles_options_are_the_projects() {
+    use crate::model::chords::{Timing, Voicing};
+    let Some(mut l) = sheet(&[]) else { return };
+    assert!(place_of(&mut l, "transition").is_empty(), "collapsed at first");
+    // The key in the title opens the panel, and closes it.
+    press(&mut l, "click", "key");
+    assert!(l.app.super_ui.look.panel && !place_of(&mut l, "transition").is_empty());
+    let field = |l: &crate::look::Look| l.app.projects.meta.chords.clone();
+    assert!(field(&l).timing != Timing::Beat && !field(&l).depth.dim);
+    let n = undos(&l.app);
+    press(&mut l, "click", "next beat");
+    press(&mut l, "click", "velocity dimming");
+    press(&mut l, "click", "full");
+    let f = field(&l);
+    assert!(f.timing == Timing::Beat && f.depth.dim && f.voicing == Voicing::Full);
+    assert_eq!(undos(&l.app) - n, 3, "a step each");
+    // Set in the main window, shown here.
+    let depth = field(&l).depth.at(35.0);
+    l.app.projects.set_depth(depth);
+    assert!(l.texts().iter().any(|t| t == "35%"));
+    // A right click: the move menu, over this window; escape closes it.
+    press(&mut l, "rclick", "next bar");
+    assert!(l.app.movement.menu.is_some() && l.app.movement.sheet);
+    l.step("key=escape").unwrap();
+    assert!(l.app.movement.menu.is_none());
+    press(&mut l, "click", "key");
+    assert!(!l.app.super_ui.look.panel);
+}
+
+#[test]
+fn the_side_panels_key_is_the_projects_and_its_notes_show_one_way_at_a_time() {
+    let Some(mut l) = sheet(&["msg=super:panel"]) else { return };
+    press(&mut l, "click", "dorian");
+    press(&mut l, "click", "a#");
+    assert_eq!(l.app.studio.key(), (10, "dorian".into()));
+    let _ = l.app.update(Message::SetMode("minor".into()));
+    assert_eq!(l.app.super_key().1, "minor", "set in the main window");
+    press(&mut l, "click", "tab");
+    assert!(l.app.super_ui.look.tab);
+    // The preview runs with the panel, though the main window's key panel is closed.
+    if l.app.preview_track().is_some() {
+        send(&mut l.app, SuperMsg::Key(KeyMsg::Preview));
+        assert!(l.app.scale_preview.is_some());
+        send(&mut l.app, SuperMsg::Key(KeyMsg::Toggle));
+        assert!(l.app.scale_preview.is_none(), "collapsed: it stops");
+    }
+}
+
+#[test]
+fn the_dark_cells_take_none_of_the_bright_ones_options() {
+    let most = SheetLook {
+        dim_by: 1.0,
+        global_dim: 1.0,
+        font: 2.0,
+        ink_fixed: true,
+        ink: "#00ff00".into(),
+        root_weight: Some(NameWeight::Bold),
+        name_weight: Some(NameWeight::Light),
+        root_shade: 1.0,
+        mix_shade: 1.0,
+        ..SheetLook::default()
+    };
+    let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
+    let both = |l: &mut crate::look::Look| {
+        l.app.super_ui.look = SheetLook::default();
+        let plain = l.pixels();
+        l.app.super_ui.look = most.clone();
+        (plain, l.pixels())
+    };
+    let (a, b) = both(&mut l);
+    assert!(a == b, "the dark look changed");
+    l.app.super_ui.bright = true;
+    let (a, b) = both(&mut l);
+    assert!(a != b, "the bright one takes them");
+    // Nor can they be moved while the cells are dark; the columns' order can.
+    let mut a = open();
+    send(&mut a, SuperMsg::Knob(Knob::Font, 2.0));
+    send(&mut a, SuperMsg::InkFixed(true));
+    assert_eq!(a.super_ui.look, SheetLook::default());
+    send(&mut a, SuperMsg::Chromatic(true));
+    assert!(a.super_ui.look.chromatic);
+}
+
+#[test]
+fn the_default_options_are_the_plain_bright_look() {
+    use crate::app::bright_block::BrightLook;
+    use crate::app::super_view::{bright_look, nearness, nearness_by};
+    assert_eq!(bright_look(&SheetLook::default(), iced::Color::WHITE), BrightLook::default());
+    for share in [0.0, 1.0 / 3.0, 0.75, 1.0] {
+        assert_eq!(nearness_by(share, 0.5), nearness(share));
+        assert_eq!(nearness_by(share, 0.0), 1.0, "no dimming");
+    }
+    assert!(nearness_by(0.75, 1.0) < 0.25 && nearness_by(1.0, 1.0) == 1.0, "the scale's own never");
+}
+
+#[test]
+fn the_columns_go_by_fifths_or_semitones() {
+    let mut a = open();
+    let _ = a.update(Message::SetRoot(9));
+    let roots = |a: &Tangents| a.super_ui.cells[0].iter().map(|c| c.chord.root).collect::<Vec<_>>();
+    assert_eq!(roots(&a)[..4], [9, 4, 11, 6]);
+    send(&mut a, SuperMsg::Chromatic(true));
+    assert_eq!(roots(&a), [9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    // From c, whatever the key.
+    send(&mut a, SuperMsg::Absolute(true));
+    assert_eq!(roots(&a), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    send(&mut a, SuperMsg::Chromatic(false));
+    assert_eq!(roots(&a)[..4], [0, 7, 2, 9]);
+    let _ = a.update(Message::SetRoot(4));
+    assert_eq!(roots(&a)[..4], [0, 7, 2, 9]);
+    send(&mut a, SuperMsg::Absolute(false));
+    assert_eq!(roots(&a)[..4], [4, 11, 6, 1]);
+}
+
+#[test]
+fn the_columns_degrees_follow_the_key() {
+    let Some(mut l) = sheet(&[]) else { return };
+    assert!(["vii°", "V", "bII", "#iv"].iter().all(|w| place_of(&mut l, w).len() == 1));
+    let _ = l.app.update(Message::SetMode("minor".into()));
+    assert!(["ii°", "v", "#vii"].iter().all(|w| place_of(&mut l, w).len() == 1) && place_of(&mut l, "V").is_empty());
+    let _ = l.app.update(Message::SetMode("chromatic".into()));
+    assert!(["i", "I", "bII"].iter().all(|w| place_of(&mut l, w).is_empty()));
+}
+
+#[test]
+fn the_display_options_survive_closing_and_a_restart() {
+    let dir = crate::tempdir::TempDir::new("tangents-sheet-look");
+    let store = Store::new(dir.to_path_buf());
+    let boot = || {
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    };
+    let mut a = boot();
+    send(&mut a, SuperMsg::Open);
+    send(&mut a, SuperMsg::Key(KeyMsg::Toggle));
+    send(&mut a, SuperMsg::Key(KeyMsg::Part(Part::Tab)));
+    send(&mut a, SuperMsg::Bright);
+    send(&mut a, SuperMsg::Chromatic(true));
+    send(&mut a, SuperMsg::Absolute(true));
+    for (k, v) in Knob::ALL.into_iter().zip([0.8, 0.6, 1.4, 0.9, 0.3]) {
+        send(&mut a, SuperMsg::Knob(k, v));
+    }
+    send(&mut a, SuperMsg::KnobDone);
+    send(&mut a, SuperMsg::Weight(false, Some(NameWeight::Bold)));
+    send(&mut a, SuperMsg::Weight(true, Some(NameWeight::Light)));
+    send(&mut a, SuperMsg::InkFixed(true));
+    send(&mut a, SuperMsg::Ink(PickerInput::Field(0.5, 0.7)));
+    send(&mut a, SuperMsg::Ink(PickerInput::Release));
+    let want = a.super_ui.look.clone();
+    assert!(want.panel && want.tab && want.chromatic && want.absolute && (want.root_weight, want.name_weight) == (Some(NameWeight::Bold), Some(NameWeight::Light)) && want.ink_fixed && want.ink != "#ffffff");
+    assert_eq!(Knob::ALL.map(|k| want.get(k)), [0.8, 0.6, 1.4, 0.9, 0.3]);
+    let id = a.super_window().unwrap();
+    let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
+    assert_eq!(a.super_ui.look, want, "closed: kept");
+    drop(a);
+    assert_eq!(boot().super_ui.look, want, "after a restart");
+}
+
+#[test]
+fn play_on_hover_sounds_a_chord_rested_on_here_too_and_the_info_keeps_it() {
+    use crate::app::chord_panel::{DWELL, PanelMsg};
+    let mut a = open();
+    let e7 = From::Cell(cell(&a, 4, "7").chord);
+    let rest = |a: &mut Tangents| {
+        send(a, SuperMsg::Hover(e7.clone()));
+        let _ = a.super_follow(Instant::now() + DWELL);
+    };
+    rest(&mut a);
+    assert!(a.chords.panel.sound.is_none(), "switched off");
+    let _ = a.update(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay)));
+    send(&mut a, SuperMsg::Hover(e7.clone()));
+    assert!(a.chords.panel.sound.is_none() && a.super_waiting(), "not yet");
+    let _ = a.super_follow(Instant::now() + DWELL);
+    assert!(a.chords.panel.sound.is_some() && !a.super_waiting());
+    send(&mut a, SuperMsg::HoverOut(e7.clone()));
+    assert_eq!(a.super_info().chord, a.super_chord(&e7), "the last one");
+    // One chosen in the main window shows here.
+    let _ = a.update(Message::Chords(ChordMsg::Abs(triad(5, false))));
+    assert_eq!(a.super_info().chord, Some(triad(5, false)));
+}
+
+#[test]
+fn in_the_piano_room_the_options_are_its_documents_and_there_is_no_transition() {
+    use crate::model::chords::Voicing;
+    let mut a = open_in_room(None);
+    send(&mut a, SuperMsg::RoomChords(ChordMsg::Voicing(Voicing::Full)));
+    send(&mut a, SuperMsg::RoomChords(ChordMsg::Inversion(1)));
+    let f = &a.super_meta().chords;
+    assert_eq!((f.voicing, f.inversion), (Voicing::Full, 1));
+    let main = &Scoped::main(&a.projects).meta.chords;
+    assert_eq!((main.voicing, main.inversion), (Voicing::default(), 0), "not the project's");
+    // The scale played up on the room's piano, a note at a time, and stopped.
+    send(&mut a, SuperMsg::Key(KeyMsg::Preview));
+    assert!(a.super_key_play().on && a.super_lit().is_none());
+    send(&mut a, SuperMsg::Key(KeyMsg::Preview));
+    assert!(!a.super_key_play().on && !a.super_live());
+    let Ok(mut l) = crate::look::Look::new(a) else { return };
+    for s in ["size=1440x1000", "window=super", "msg=super:panel"] {
+        l.step(s).unwrap();
+    }
+    let texts = l.texts();
+    assert!(texts.iter().any(|t| t == "display") && !texts.iter().any(|t| t == "transition"));
+    press(&mut l, "click", "shell");
+    assert_eq!(l.app.super_meta().chords.voicing, Voicing::Shell);
+}
+
+#[test]
+fn from_c_the_keys_own_column_has_its_name_on_a_chip_of_its_colour() {
+    let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
+    let _ = l.app.update(Message::SetRoot(9));
+    // The colour just before the key's numeral, on its line.
+    let ground = |l: &mut crate::look::Look| {
+        let at = place_of(l, "I")[0];
+        let (w, _, rgba) = l.pixels();
+        let scale = w as f32 / 1440.0;
+        let i = ((at.y * scale) as usize * w as usize + ((at.x - 5.0) * scale) as usize) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    let plain = ground(&mut l);
+    send(&mut l.app, SuperMsg::Absolute(true));
+    let want = crate::app::chords::root_ink(9).into_rgba8();
+    let got = ground(&mut l);
+    assert!(got != plain && got.iter().zip(&want).all(|(a, b)| a.abs_diff(*b) < 6), "{got:?}, {want:?}");
+}
+
+#[test]
+fn every_weight_offered_is_a_face_of_its_own_and_only_the_bright_names_take_it() {
+    use crate::app::super_view::font_weight;
+    // Dark cells: not taken.
+    let mut a = open();
+    send(&mut a, SuperMsg::Weight(true, Some(NameWeight::Bold)));
+    assert_eq!(a.super_ui.look, SheetLook::default());
+    let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
+    send(&mut l.app, SuperMsg::Bright);
+    let plain = l.pixels();
+    for name in [false, true] {
+        let mut seen: Vec<_> = Vec::new();
+        let has = crate::ui::theme::weights();
+        for w in NameWeight::ALL.into_iter().filter(|w| has.iter().any(|f| f.weight == font_weight(*w))) {
+            send(&mut l.app, SuperMsg::Weight(name, Some(w)));
+            let p = l.pixels();
+            assert!(!seen.contains(&p), "{w:?} is drawn as another");
+            seen.push(p);
+        }
+        assert!(seen.contains(&plain), "regular is the default");
+        send(&mut l.app, SuperMsg::Weight(name, None));
+    }
+}
+
+// ---- the played row -----------------------------------------------------------------------------
+
+fn played(a: &Tangents) -> Vec<Abs> {
+    a.super_played().chords.iter().cloned().collect()
+}
+
+fn click_on(a: &mut Tangents, s: From) {
+    send(a, SuperMsg::Press(s.clone()));
+    send(a, SuperMsg::Click(s));
+}
+
+#[test]
+fn chords_played_by_click_and_by_hover_collect_and_undo_leaves_them() {
+    use crate::app::chord_panel::{DWELL, PanelMsg};
+    let mut a = open();
+    let (c, e7, f) = (cell(&a, 0, "major").chord, cell(&a, 4, "7").chord, cell(&a, 11, "major").chord);
+    let rest = |a: &mut Tangents, s: From| {
+        send(a, SuperMsg::Hover(s));
+        let _ = a.super_follow(Instant::now() + DWELL);
+    };
+    click_on(&mut a, From::Cell(c.clone()));
+    rest(&mut a, From::Cell(e7.clone()));
+    assert_eq!(played(&a), std::slice::from_ref(&c), "hovered, not played");
+    let _ = a.update(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay)));
+    rest(&mut a, From::Cell(e7.clone()));
+    rest(&mut a, From::Cell(e7.clone()));
+    click_on(&mut a, From::Cell(e7.clone()));
+    assert_eq!(played(&a), [c.clone(), e7.clone()], "the same again: once");
+    // From the scratchpad; not from the row itself.
+    send(&mut a, SuperMsg::Add(f.clone()));
+    assert_eq!(played(&a).len(), 2, "added, not played");
+    click_on(&mut a, From::Pad(0));
+    assert_eq!(played(&a), [c.clone(), e7, f]);
+    click_on(&mut a, From::Played(0));
+    rest(&mut a, From::Played(1));
+    assert_eq!(played(&a).len(), 3);
+    assert!(a.chosen_abs().is_some_and(|x| x.same(&c)), "but it plays");
+    let _ = a.update(Message::Undo);
+    assert_eq!(played(&a).len(), 3);
+    // Closed and opened again it is still there.
+    let id = a.super_window().unwrap();
+    let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
+    send(&mut a, SuperMsg::Open);
+    assert_eq!(played(&a).len(), 3);
+}
+
+#[test]
+fn the_piano_rooms_played_row_is_its_own() {
+    let mut a = open_in_room(None);
+    let c = cell(&a, 0, "major").chord;
+    click_on(&mut a, From::Cell(c.clone()));
+    assert_eq!(played(&a), [c]);
+    assert!(a.super_ui.played[0].chords.is_empty(), "not the project's");
+}
+
+#[test]
+fn a_full_played_row_scrolls_and_a_new_chord_brings_the_newest_back() {
+    let Some(mut l) = sheet(&["msg=super:played=120"]) else { return };
+    let at = place_of(&mut l, "played")[0];
+    let back = |l: &crate::look::Look| l.app.super_played().back;
+    l.step(&format!("wheel=600,{},3", at.y + 24.0)).unwrap();
+    let wheeled = back(&l);
+    assert!(wheeled > 0, "the wheel over it");
+    send(&mut l.app, SuperMsg::Back(1e6));
+    let far = back(&l);
+    assert!(far > wheeled && far < 120, "its first chips fill the row");
+    send(&mut l.app, SuperMsg::Back(-2.0));
+    assert_eq!(back(&l), far - 2);
+    let c = cell(&l.app, 0, "13").chord;
+    click_on(&mut l.app, From::Cell(c));
+    assert_eq!(back(&l), 0);
+}

@@ -92,6 +92,10 @@ impl Tangents {
 
     /// The stepped settings as the player was last told them.
     pub(super) fn chord_set(&self) -> Set {
+        // (The rows are the project's: they do not move the piano room's document.)
+        if self.room_scoped() {
+            return self.chord_base();
+        }
         self.chords.over.on(self.chord_base())
     }
 
