@@ -197,11 +197,6 @@ pub fn on_accent() -> Color {
     ink_on(current().accent)
 }
 
-/// The two inks for words on a fill: white, and the light mode's warm black.
-pub fn inks() -> [Color; 2] {
-    [Color::WHITE, LIGHT_INK]
-}
-
 /// Whichever of the two inks (white, the light mode's warm black) reads better on `ground`.
 pub fn ink_on(ground: Color) -> Color {
     if contrast(Color::WHITE, ground) >= contrast(LIGHT_INK, ground) { Color::WHITE } else { LIGHT_INK }

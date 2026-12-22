@@ -8,7 +8,7 @@
 //! are in it (unless switched off). The scratchpad and the rows are on the secondary ground, as
 //! the panel's right side is. A chord sounding is lit wherever it is.
 
-use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, ROW_GAP, abs_label, chord_words, insertion, pad_rows};
+use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, ROW_GAP, abs_label, insertion, pad_rows};
 use super::chords::{BLOCK_FOOT, plain_block, root_ink};
 use super::key_panel::{self, KeyMsg};
 use super::super_matrix::{Cell, Edge, From, MODES_IN_VIEW, Over, SuperMsg};
@@ -222,8 +222,10 @@ impl Tangents {
         let mut grid = Column::new().spacing(GAP);
         for ((k, cells), ch) in QUALITIES.iter().zip(&self.super_ui.cells).zip(row_heights(h, QUALITIES.len())) {
             let label = text(k.label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
-            // Centred, on the line of the cells' words, as the panel's.
-            let label = container(label).center_x(LABEL_W).center_y(ch).padding(Padding { bottom: BLOCK_FOOT, ..Padding::ZERO });
+            // Centred, on the line of the cells' words, as the panel's (a bright cell's are in
+            // its middle).
+            let foot = if self.super_ui.bright { 0.0 } else { BLOCK_FOOT };
+            let label = container(label).center_x(LABEL_W).center_y(ch).padding(Padding { bottom: foot, ..Padding::ZERO });
             let mut line = Row::new().spacing(GAP).push(label);
             for c in cells {
                 line = line.push(self.super_cell(c, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
@@ -239,10 +241,9 @@ impl Tangents {
         let bright = self.super_ui.bright;
         let near = if self.super_ui.dim_off { 1.0 } else { nearness(c.share) };
         let tones = c.chord.tones(self.super_meta().chords.voicing);
-        let label = chord_words(c.name.as_deref(), &tones, w);
-        // (An off-scale chord's bar shows all its notes, as in the panel.)
-        let inks = if c.share >= 1.0 { tones } else { c.chord.full() };
-        let block = self.matrix_block(label, c.chord.root, &inks, CellLook { near, bright }, (on, 1.0, hot), (w, h));
+        // (An off-scale chord's bar shows all its notes, as in the panel; a bright cell too.)
+        let inks = if c.share >= 1.0 && !bright { tones } else { c.chord.full() };
+        let block = self.matrix_block(c.name.as_deref(), c.chord.root, &inks, CellLook { near, bright }, (on, 1.0, hot), (w, h));
         let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h, bright);
         pressed(stack![block, plus].width(w).height(h).into(), src)
     }
