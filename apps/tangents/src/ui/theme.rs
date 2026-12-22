@@ -197,6 +197,11 @@ pub fn on_accent() -> Color {
     ink_on(current().accent)
 }
 
+/// The two inks for words on a fill: white, and the light mode's warm black.
+pub fn inks() -> [Color; 2] {
+    [Color::WHITE, LIGHT_INK]
+}
+
 /// Whichever of the two inks (white, the light mode's warm black) reads better on `ground`.
 pub fn ink_on(ground: Color) -> Color {
     if contrast(Color::WHITE, ground) >= contrast(LIGHT_INK, ground) { Color::WHITE } else { LIGHT_INK }
@@ -261,7 +266,12 @@ pub fn key_black_edge() -> Color {
 /// switcher's submenu strip, the recording helper): [`secondary_bg`] over the panel's ground over
 /// the background, the same colour the mixer shows.
 pub fn secondary_ground() -> Color {
-    over(secondary_bg(), over(panel_fill(), background()))
+    over(secondary_bg(), panel_ground())
+}
+
+/// A panel's ground as an opaque colour: its fill over the background.
+pub fn panel_ground() -> Color {
+    over(panel_fill(), background())
 }
 
 /// An xy pad's face (every pad: the tg- effects', the synth's, the sends', variance, the

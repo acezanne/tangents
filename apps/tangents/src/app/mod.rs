@@ -87,6 +87,7 @@ pub mod matrix;
 mod matrix_view;
 pub mod super_matrix;
 mod super_view;
+mod bright_block;
 pub mod matrix_window;
 mod midi;
 pub mod midi_drop;
@@ -2013,7 +2014,7 @@ impl Tangents {
         let events_state = events::EventsState::with(event_prefs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let super_prefs = projects.store.as_ref().map(|s| s.prefs());
-        let super_ui = super_matrix::SuperUi::new(super_prefs.as_ref().and_then(|p| p.super_window), super_prefs.is_some_and(|p| p.super_dim_off));
+        let super_ui = super_prefs.map_or_else(super_matrix::SuperUi::default, |p| super_matrix::SuperUi::new(&p));
         let loop_place = projects.store.as_ref().and_then(|s| s.prefs().loop_dialog);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());

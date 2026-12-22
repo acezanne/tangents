@@ -360,15 +360,17 @@ fn the_dimming_is_kept_and_the_scheme_is_the_looks() {
     let mut a = boot();
     assert!(!a.super_ui.dim_off, "dimmed at first");
     send(&mut a, SuperMsg::Open);
+    assert!(!a.super_ui.bright, "dark at first");
     send(&mut a, SuperMsg::Dim);
+    send(&mut a, SuperMsg::Bright);
     send(&mut a, SuperMsg::Schemes);
     send(&mut a, SuperMsg::Scheme(System::Castel));
     assert!(!a.super_ui.schemes_open);
     assert_eq!(a.look.prefs.note_colours.system, System::Castel);
     let id = a.super_window().unwrap();
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
-    assert!(a.super_ui.dim_off, "closed: kept");
+    assert!(a.super_ui.dim_off && a.super_ui.bright, "closed: kept");
     drop(a);
     let b = boot();
-    assert!(b.super_ui.dim_off && b.look.prefs.note_colours.system == System::Castel, "after a restart");
+    assert!(b.super_ui.dim_off && b.super_ui.bright && b.look.prefs.note_colours.system == System::Castel, "after a restart");
 }

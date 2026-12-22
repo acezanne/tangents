@@ -96,6 +96,8 @@ pub enum SuperMsg {
     Key(KeyMsg),
     /// The chords outside the scale dimmed, or drawn like the others.
     Dim,
+    /// The cells filled with their notes' colours, or dark.
+    Bright,
     /// The note colours' list opened or closed; closed; a system chosen (the look's own setting).
     Schemes,
     SchemesClose,
@@ -171,6 +173,8 @@ pub struct SuperUi {
     place_changed: bool,
     /// The chords outside the scale are not dimmed (kept in the prefs).
     pub dim_off: bool,
+    /// The cells filled with their notes' colours (kept in the prefs too).
+    pub bright: bool,
     pub schemes_open: bool,
     pub owner: Option<Owner>,
     /// The key the grid is made for, and the grid: a row per quality, a cell per root.
@@ -192,8 +196,9 @@ pub struct SuperUi {
 }
 
 impl SuperUi {
-    pub fn new(place: Option<WindowPlace>, dim_off: bool) -> SuperUi {
-        SuperUi { place, dim_off, ..SuperUi::default() }
+    /// As the app's settings keep it.
+    pub fn new(p: &crate::model::project::Prefs) -> SuperUi {
+        SuperUi { place: p.super_window, dim_off: p.super_dim_off, bright: p.super_bright, ..SuperUi::default() }
     }
 
     /// The window's size (its last known).
@@ -384,7 +389,7 @@ impl Tangents {
         self.super_silence();
         self.keep_super_place();
         let u = std::mem::take(&mut self.super_ui);
-        (self.super_ui.place, self.super_ui.dim_off) = (u.place, u.dim_off);
+        (self.super_ui.place, self.super_ui.dim_off, self.super_ui.bright) = (u.place, u.dim_off, u.bright);
         u.window.map_or_else(Task::none, window::close)
     }
 
@@ -401,12 +406,23 @@ impl Tangents {
         }
     }
 
-    /// The chords outside the scale dimmed or not, into the prefs.
+    /// The chords outside the scale dimmed or not.
     fn super_dim(&mut self) {
         self.super_ui.dim_off = !self.super_ui.dim_off;
+        self.keep_super_look();
+    }
+
+    fn super_bright(&mut self) {
+        self.super_ui.bright = !self.super_ui.bright;
+        self.keep_super_look();
+    }
+
+    /// The two switches into the prefs.
+    fn keep_super_look(&mut self) {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
             prefs.super_dim_off = self.super_ui.dim_off;
+            prefs.super_bright = self.super_ui.bright;
             let r = store.write_prefs(&prefs);
             self.report(r);
         }
@@ -480,6 +496,7 @@ impl Tangents {
             SuperMsg::Placed(id, on) => return self.super_placed(id, on),
             SuperMsg::Key(k) => return self.super_key_msg(k),
             SuperMsg::Dim => self.super_dim(),
+            SuperMsg::Bright => self.super_bright(),
             SuperMsg::Schemes => {
                 let u = &mut self.super_ui;
                 (u.schemes_open, u.key_open) = (!u.schemes_open, false);
@@ -893,6 +910,7 @@ impl Tangents {
                     let _ = self.super_msg(SuperMsg::Key(KeyMsg::Toggle));
                 }
                 "dim" => self.super_dim(),
+                "bright" => self.super_bright(),
                 "schemes" => {
                     let _ = self.super_msg(SuperMsg::Schemes);
                 }

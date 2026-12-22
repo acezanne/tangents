@@ -147,7 +147,7 @@
 //!   instrument playing chords the roll recognises (its strip's chord blocks; `move=` over one
 //!   shows its "+"), another key, the panel closed again;
 //! - the super matrix window (see `app::super_matrix`): `window=super` shows it (the piano
-//!   room's in the room), `msg=super[:demo][:key][:dim][:schemes][:hover=<quality>][:drag]` its states,
+//!   room's in the room), `msg=super[:demo][:key][:dim][:bright][:schemes][:hover=<quality>][:drag]` its states,
 //! - the key panel (see `app::key_panel`): `msg=key-panel[:<root>:<mode>][:tab=<guitar|bass|ukulele|banjo>][:preview=<i>]`,
 //!   open; on a root (`C`, `D#`...) and mode (dashes for spaces: `harmonic-minor`); its tab on
 //!   that instrument; a preview shown sounding its `i`th note (held there);

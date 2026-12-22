@@ -88,6 +88,9 @@ pub struct Prefs {
     /// Its chords from outside the scale are drawn like the others, not dimmed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub super_dim_off: bool,
+    /// Its cells are filled with their notes' colours (see `app::bright_block`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub super_bright: bool,
     /// Where the audio loop dialog was last, in the main window (see `app::loop_dialog`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_dialog: Option<WindowPlace>,
@@ -429,6 +432,7 @@ impl Default for Prefs {
             matrix_window: None,
             super_window: None,
             super_dim_off: false,
+            super_bright: false,
             loop_dialog: None,
             copy_audio_off: false,
             midi_inputs_off: Vec::new(),

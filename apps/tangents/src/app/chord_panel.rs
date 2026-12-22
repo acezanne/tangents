@@ -44,6 +44,7 @@
 //! another project or another preview instrument ends what sounds.
 
 use crate::ui::theme::Typeset as _;
+use super::bright_block::{Colours, bright_block};
 use super::chords::{ChordMsg, plain_block, root_ink};
 use super::{Message, Tangents};
 use crate::model::chord_params::ChordParam;
@@ -79,6 +80,19 @@ const ROW_COMPACT: f32 = 19.0;
 pub(super) const ROW_GAP: f32 = 3.0;
 /// How much of its colours a chord from outside the scale keeps (the chord sheet's nearest too).
 pub(super) const OFF_NEAR: f32 = 0.45;
+
+/// How a matrix cell is drawn: how much of its colours it keeps, and whether they fill it.
+#[derive(Clone, Copy)]
+pub(super) struct CellLook {
+    pub near: f32,
+    pub bright: bool,
+}
+
+impl Default for CellLook {
+    fn default() -> CellLook {
+        CellLook { near: 1.0, bright: false }
+    }
+}
 /// What the hairline between the scale's rows and the off-scale ones takes, besides a row's gap.
 const DIVIDER_H: f32 = 5.0;
 /// A matrix column's narrowest pitch.
@@ -909,8 +923,16 @@ impl Tangents {
     /// A matrix cell's block, here and in the chord sheet (see `super_view`): `label` over the
     /// colours of `root` and `tones`; `near` below 1: a chord from outside the scale, its colours
     /// held back unless it is lit (`on`, at `glow`) or `hot`. Its words are the block's own: dim,
-    /// white only lit or under the pointer.
-    pub(super) fn matrix_block<'a>(&self, label: Element<'a, Message>, root: u8, tones: &[u8], near: f32, (on, glow, hot): (bool, f32, bool), size: (f32, f32)) -> Element<'a, Message> {
+    /// white only lit or under the pointer. `bright`: filled with its colours instead (see
+    /// `bright_block`).
+    pub(super) fn matrix_block<'a>(&self, label: Element<'a, Message>, root: u8, tones: &[u8], CellLook { near, bright }: CellLook, (on, glow, hot): (bool, f32, bool), size: (f32, f32)) -> Element<'a, Message> {
+        if bright {
+            let by_note = self.look.prefs.note_colours.by_note();
+            let inks: Vec<_> = tones.iter().filter(|_| by_note).map(|pc| root_ink(*pc)).collect();
+            let near = if on || hot { 1.0 } else { near };
+            let colours = Colours::new(self.chord_tint(root).unwrap_or_else(theme::accent), &inks, near, theme::panel_ground());
+            return bright_block(label, &colours, (on, glow, hot), size);
+        }
         let quiet = |c: iced::Color| if on || hot || near >= 1.0 { c } else { theme::fade(c, near) };
         let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
         let tint = Some(quiet(self.chord_tint(root).unwrap_or_else(theme::accent)));
@@ -942,7 +964,7 @@ impl Tangents {
                 let a = Abs::of(c);
                 let hot = self.chords.panel.hover.as_ref() == Some(&a);
                 let label = cell_label(c, bw);
-                let b = self.matrix_block(label, scale.pc(d as i64), &c.tones, 1.0, (on, glow, hot), (bw, bh));
+                let b = self.matrix_block(label, scale.pc(d as i64), &c.tones, CellLook::default(), (on, glow, hot), (bw, bh));
                 let src = Source::Cell(d, r.kind);
                 let b = mouse_area(b)
                     .on_press(msg(PanelMsg::Press(src.clone())))
@@ -968,7 +990,7 @@ impl Tangents {
                 let hot = self.chords.panel.hover.as_ref() == Some(&a);
                 let name = a.name().map(|_| a.name_in(root, &mode));
                 let label = chord_words(name.as_deref(), &a.tones(self.chord_set().voicing), bw);
-                let b = self.matrix_block(label, a.root, &a.full(), OFF_NEAR, (on, glow, hot), (bw, bh));
+                let b = self.matrix_block(label, a.root, &a.full(), CellLook { near: OFF_NEAR, ..CellLook::default() }, (on, glow, hot), (bw, bh));
                 let src = Source::Chord(a.clone());
                 line = line.push(
                     mouse_area(b)

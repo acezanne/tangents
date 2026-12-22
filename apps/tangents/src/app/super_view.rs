@@ -8,7 +8,7 @@
 //! are in it (unless switched off). The scratchpad and the rows are on the secondary ground, as
 //! the panel's right side is. A chord sounding is lit wherever it is.
 
-use super::chord_panel::{OFF_NEAR, PAD_SLOT, ROW_GAP, abs_label, chord_words, insertion, pad_rows};
+use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, ROW_GAP, abs_label, chord_words, insertion, pad_rows};
 use super::chords::{BLOCK_FOOT, plain_block, root_ink};
 use super::key_panel::{self, KeyMsg};
 use super::super_matrix::{Cell, Edge, From, MODES_IN_VIEW, Over, SuperMsg};
@@ -59,7 +59,7 @@ fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Position) -> Elem
 
 /// A small button over a block's corner, there while the pointer is on the block (else an empty
 /// place of the same shape).
-fn corner<'a>(which: Icon, on: Option<SuperMsg>, h: f32) -> Element<'a, Message> {
+fn corner<'a>(which: Icon, on: Option<SuperMsg>, h: f32, solid: bool) -> Element<'a, Message> {
     let Some(m) = on else { return space().into() };
     let b = button(container(crate::ui::icons::icon(which, 8.0, theme::text())).center(Length::Fill))
         .width(13)
@@ -67,6 +67,11 @@ fn corner<'a>(which: Icon, on: Option<SuperMsg>, h: f32) -> Element<'a, Message>
         .padding(0)
         .style(theme::icon_button(true))
         .on_press(msg(m));
+    let b = container(b).style(move |_| container::Style {
+        background: solid.then(|| theme::panel_ground().into()),
+        border: iced::Border { radius: 999.0.into(), ..iced::Border::default() },
+        ..container::Style::default()
+    });
     container(b).width(Length::Fill).height(h).align_right(Length::Fill).padding(1).into()
 }
 
@@ -159,6 +164,7 @@ impl Tangents {
             text("chord sheet").type_size(theme::TEXT_MD).color(theme::text_dim()),
             text(what).type_size(theme::CAPTION).color(theme::text_faint()),
             space().width(Length::Fill),
+            self.super_bright_toggle(),
             self.super_dim_toggle(),
             self.super_schemes(),
             key
@@ -166,6 +172,11 @@ impl Tangents {
         .spacing(10)
         .align_y(Alignment::Center);
         container(title.padding(Padding { right: SIDE, ..Padding::ZERO })).height(TITLE_H).center_y(TITLE_H).into()
+    }
+
+    fn super_bright_toggle(&self) -> Element<'_, Message> {
+        let b = controls::toggle("bright", self.super_ui.bright, Some(msg(SuperMsg::Bright)));
+        tip(b, "chords filled with their notes' colours", Position::Bottom)
     }
 
     fn super_dim_toggle(&self) -> Element<'_, Message> {
@@ -225,13 +236,14 @@ impl Tangents {
     fn super_cell(&self, c: &Cell, (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
         let src = From::Cell(c.chord.clone());
         let hot = self.super_ui.hover.as_ref() == Some(&src);
+        let bright = self.super_ui.bright;
         let near = if self.super_ui.dim_off { 1.0 } else { nearness(c.share) };
         let tones = c.chord.tones(self.super_meta().chords.voicing);
         let label = chord_words(c.name.as_deref(), &tones, w);
         // (An off-scale chord's bar shows all its notes, as in the panel.)
         let inks = if c.share >= 1.0 { tones } else { c.chord.full() };
-        let block = self.matrix_block(label, c.chord.root, &inks, near, (on, 1.0, hot), (w, h));
-        let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h);
+        let block = self.matrix_block(label, c.chord.root, &inks, CellLook { near, bright }, (on, 1.0, hot), (w, h));
+        let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h, bright);
         pressed(stack![block, plus].width(w).height(h).into(), src)
     }
 
@@ -275,7 +287,7 @@ impl Tangents {
             let src = From::Pad(i);
             let hot = u.hover.as_ref() == Some(&src);
             let b = self.super_block(a, (bw, PAD_H), lit.as_ref().is_some_and(|l| l.same(a)), hot);
-            let off = corner(Icon::Reset, hot.then(|| SuperMsg::Remove(src.clone())), PAD_H);
+            let off = corner(Icon::Reset, hot.then(|| SuperMsg::Remove(src.clone())), PAD_H, false);
             blocks = blocks.push(pressed(stack![b, off].width(bw).height(PAD_H).into(), src));
         }
         blocks = blocks.push(super::chord_panel::drop_line(at == Some(n), PAD_SLOT));
@@ -412,7 +424,7 @@ impl Tangents {
         let src = From::Block(id, i);
         let hot = self.super_ui.hover.as_ref() == Some(&src);
         let body = self.super_block(a, ((w - 1.0).max(3.0), h), on, hot);
-        let off = corner(Icon::Reset, (hot && w > 30.0).then(|| SuperMsg::Remove(src.clone())), h);
+        let off = corner(Icon::Reset, (hot && w > 30.0).then(|| SuperMsg::Remove(src.clone())), h, false);
         // The edge under the pointer takes a press before the block does.
         let grip = mouse_area(space().width(EDGE_W.min(w / 2.0)).height(h))
             .on_press(msg(SuperMsg::Edge(id, i, scale)))
