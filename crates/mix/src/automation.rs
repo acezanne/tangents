@@ -192,6 +192,16 @@ pub(crate) fn pan_at(t: &Track, idx: usize, pos: Samples) -> f32 {
     base
 }
 
+/// Where the two channels of the track's strip go at `pos`. A mono instrument renders in stereo but has one panner: in
+/// the middle it leaves the channels left and right, and towards a side it brings both there.
+pub(crate) fn pan_pair(t: &Track, strip_channels: usize, pos: Samples) -> [f32; 2] {
+    let pan = pan_at(t, 0, pos);
+    if strip_channels == 2 && t.channels() == 1 {
+        return [(2.0 * pan - 1.0).max(-1.0), (2.0 * pan + 1.0).min(1.0)];
+    }
+    [pan, pan_at(t, 1, pos)]
+}
+
 /// Pan automation is read on a grid of [`PAN_STEP`] timeline samples rather than once per block,
 /// so playback (callback-sized blocks) and bounces (1024-frame blocks) pan identically.
 const PAN_STEP: Samples = 64;

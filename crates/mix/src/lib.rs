@@ -118,7 +118,7 @@ mod threads;
 pub mod timing;
 pub mod touch;
 
-use automation::{copy_with_gain, pan_at, pan_segment, send_level, transport_at, volume_level};
+use automation::{copy_with_gain, pan_at, pan_pair, pan_segment, send_level, transport_at, volume_level};
 pub use free_run::{FREE_RUN_TRACKS, FreeRun, PATTERN_CHANNELS, PartWindow, VERBATIM_CHANNEL, cycle_at, locked_at, pass_at};
 pub use variance::{
     BAR_HITS, INTENSITY as VARIANCE_INTENSITY, OTHER as VARIANCE_OTHER, PREDICT as VARIANCE_PREDICT, VARIANCE_LANE_SLOT, VARIANCE_ROWS,
@@ -1310,7 +1310,7 @@ impl MixEngine {
             let stereo = match mods.value(&ModParam::Pan) {
                 Some(p) if src.len() >= 2 => modulation::pans_for(p),
                 Some(p) => [p.clamp(-1.0, 1.0), pan_at(t, 1, at)],
-                None => [pan_at(t, 0, at), pan_at(t, 1, at)],
+                None => pan_pair(t, src.len(), at),
             };
             let spec = PanSpec { stereo, surround: t.mixer.surround.as_ref() };
             let m = build_matrix(src_fmt, src.len(), dst_fmt, dst.len(), &spec, law);
