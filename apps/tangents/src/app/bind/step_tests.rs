@@ -268,19 +268,14 @@ fn a_discarded_wave_lane_puts_the_wave_back() {
 
 // ---- tg-synth's voice switch (poly | mono) -------------------------------------------------
 
-fn output_row(a: &Tangents) -> crate::app::autoauto::RowAt {
-    use crate::app::hotspots::{RowKind, row_key};
-    crate::app::autoauto::RowAt { key: row_key(&a.chan_key(CH), &RowKind::Output), hot: false, ch: CH }
-}
-
-/// The voice switch as the output row sends it: `input` (a pick carries its edit).
+/// The voice switch as the oscillators' row sends it: `input` (a pick carries its edit).
 fn voice(a: &Tangents, input: super::BoundInput) -> Message {
     let axes = a.inst_axes(CH, &["voice"]);
     let apply = match input {
         super::BoundInput::Pick(i) => Some(Box::new(Message::Choice("voice", i as f32))),
         _ => None,
     };
-    Message::InRow(output_row(a), Box::new(Message::Bound(Box::new(super::BoundEvent { axes, input, host: None, apply }))))
+    Message::InRow(osc_row(a), Box::new(Message::Bound(Box::new(super::BoundEvent { axes, input, host: None, apply }))))
 }
 
 fn voice_now(a: &Tangents) -> f32 {
@@ -306,7 +301,7 @@ fn the_voice_switch_is_a_stepped_bound_target_its_right_click_the_move_menu() {
 }
 
 #[test]
-fn the_voice_switched_records_a_stepped_lane_under_the_output_row_and_keeps_one() {
+fn the_voice_switched_records_a_stepped_lane_under_the_oscillators_and_keeps_one() {
     let mut a = app();
     a.studio.reset_history();
     for i in [1, 0, 1] {
@@ -316,7 +311,7 @@ fn the_voice_switched_records_a_stepped_lane_under_the_output_row_and_keeps_one(
     }
     later(&mut a, GRACE.as_secs_f64() + 0.05);
     let l = a.auto.lane.as_ref().expect("the lane open");
-    assert_eq!(l.row, output_row(&a), "under the output row");
+    assert_eq!(l.row, osc_row(&a), "under the oscillators");
     assert_eq!(l.cap.steps[0], 1, "a switch: one step");
     assert!(l.cap.points.iter().all(|p| p.1[0] == 0.0 || p.1[0] == 1.0), "whole steps: {:?}", l.cap.points);
     pick_and(&mut a, true);

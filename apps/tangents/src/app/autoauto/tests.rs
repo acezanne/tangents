@@ -16,7 +16,7 @@ fn row(a: &App, kind: &RowKind) -> RowAt {
 }
 
 fn fader(a: &mut App, id: &'static str, input: KnobInput) {
-    let kind = if id == "osc_mix" { RowKind::Osc } else { RowKind::Output };
+    let kind = if matches!(id, "osc_mix" | "level") { RowKind::Osc } else { RowKind::Envs };
     let m = Message::InRow(row(a, &kind), Box::new(crate::app::bind::inst_knob(a, id, input)));
     let _ = a.update(m);
 }
@@ -68,7 +68,7 @@ fn a_moved_fader_opens_a_lane_that_captures_against_the_beat_and_stops_after_the
     gesture(&mut a);
     let l = a.auto.lane.as_ref().expect("open");
     assert_eq!(l.targets, vec![t]);
-    assert_eq!(l.row, row(&a, &RowKind::Output));
+    assert_eq!(l.row, row(&a, &RowKind::Osc));
     assert!(l.capturing(), "the grace runs");
     stop(&mut a);
     let l = a.auto.lane.as_ref().unwrap();

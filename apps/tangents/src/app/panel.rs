@@ -91,6 +91,11 @@ pub(super) const INSPECTOR_RIGHT: f32 = 22.0;
 /// thumb runs `RAIL_INSET` inside the panel's rounded edge (its ends inside the corners: the
 /// scrollable stops a panel padding above the foot, where the corner's curve begins).
 pub(super) const INSPECTOR_EDGE: f32 = 1.0;
+/// A wave row's label (1, 2) and the gap after it.
+const WAVE_LABEL: f32 = 10.0;
+const WAVE_GAP: f32 = 6.0;
+/// The inspector's left margin.
+const INSPECTOR_LEFT: f32 = theme::PANEL_PAD - 1.0;
 /// How far the scrollbar's (thick) thumb's right edge sits inside the panel's 1-point border.
 #[cfg(test)]
 pub(super) const RAIL_INSET: f32 = INSPECTOR_EDGE + (theme::SCROLL_RAIL + 2.0 * theme::SCROLL_MARGIN - theme::SCROLL_THUMB) / 2.0;
@@ -274,11 +279,14 @@ impl Tangents {
                 right: INSPECTOR_EDGE,
                 top: theme::PANEL_PAD - 5.0,
                 bottom: theme::PANEL_PAD - 1.0,
-                left: theme::PANEL_PAD - 1.0,
+                left: INSPECTOR_LEFT,
             })
             .width(Length::Fill)
             .height(Length::Fill);
-        container(column![top, self.tab_line(), bottom]).padding(1).width(self.view.pane_w).height(Length::Fill).style(theme::panel).into()
+        let panel = container(column![top, self.tab_line(), bottom]).padding(1).width(self.view.pane_w).height(Length::Fill).style(theme::panel);
+        // Its left edge, dragged: one column or two.
+        let edge = crate::ui::pane_snap::view(self.two_cols(), self.two_fits(), |two| Message::Insp(super::inspector_tabs::InspMsg::Columns(two)));
+        stack![panel, edge].into()
     }
 
     /// A column's width inside the panel's margins (the left one in two columns; the one).
@@ -359,11 +367,12 @@ impl Tangents {
             InspTab::Sound => (self.sound_content(), empty()),
             InspTab::Fx => (empty(), self.fx_content()),
         };
-        let switch: Element<'_, Message> = if main { empty() } else { container(self.insp_switch_row()).padding(Padding { right: INSPECTOR_RIGHT, ..Padding::ZERO }).into() };
-        let list = self.head_rows(true).push(switch).push(sound).push(fx);
-        column![self.head_block(false), theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill)]
-            .spacing(theme::CARD_GAP)
-            .into()
+        let switch: Element<'_, Message> = if main { empty() } else { hang(self.insp_switch_row((INSPECTOR_LEFT, INSPECTOR_RIGHT)), INSPECTOR_LEFT, 0.0) };
+        // The list reaches over the panel's left margin (its rows inside it as before), so that
+        // the tabs' lines run from edge to edge.
+        let list = container(self.head_rows(true).push(switch).push(sound).push(fx)).padding(Padding { left: INSPECTOR_LEFT, ..Padding::ZERO });
+        let list = theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill);
+        column![self.head_block(false), hang(list, INSPECTOR_LEFT, 0.0)].spacing(theme::CARD_GAP).into()
     }
 
     /// Two columns: the head across both (its name, actions and sends pad over the left column,
@@ -381,7 +390,7 @@ impl Tangents {
         let switch: Element<'_, Message> = if main {
             container(space()).height(0).width(Length::Fill).into()
         } else {
-            container(self.insp_switch_wide(lw - INSPECTOR_RIGHT, rw - INSPECTOR_RIGHT)).padding(right_pad).into()
+            hang(self.insp_switch_wide(lw - INSPECTOR_RIGHT, rw - INSPECTOR_RIGHT, (INSPECTOR_LEFT, INSPECTOR_RIGHT)), INSPECTOR_LEFT, 0.0)
         };
         let (sound, fx) = if main { (self.fx_content(), self.sound_content()) } else { (self.sound_content(), self.fx_content()) };
         let left = theme::scroll(self.head_rows(false).push(sound)).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).width(lw).height(Length::Fill);
@@ -1035,8 +1044,8 @@ impl Tangents {
             move |i| Message::Choice(p.id, i as f32),
         );
         let short = label.trim_start_matches("osc ");
-        row![container(text(short).type_size(theme::CAPTION).color(theme::text_dim())).width(10), seg]
-            .spacing(6)
+        row![container(text(short).type_size(theme::CAPTION).color(theme::text_dim())).width(WAVE_LABEL), seg]
+            .spacing(WAVE_GAP)
             .align_y(Alignment::Center)
             .into()
     }

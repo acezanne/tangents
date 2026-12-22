@@ -376,8 +376,6 @@ pub struct View {
     pub insp_tab: crate::app::inspector_tabs::InspTab,
     pub two_col: bool,
     pub hot_col: bool,
-    /// The sound / fx switch's cap sliding to its rest (none at rest).
-    pub insp_slide: Option<crate::app::inspector_tabs::InspSlide>,
     /// The settings panel's place at the main screen's right (see `app::settings_side`).
     pub settings_side: crate::app::settings_side::Side,
     pub col_w: f32,
@@ -484,7 +482,6 @@ impl Default for View {
             insp_tab: crate::app::inspector_tabs::InspTab::Sound,
             two_col: false,
             hot_col: false,
-            insp_slide: None,
             settings_side: crate::app::settings_side::Side::default(),
             col_w: 0.0,
             peek: crate::app::inspector_tabs::Peek::default(),

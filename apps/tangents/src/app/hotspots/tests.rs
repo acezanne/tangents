@@ -55,13 +55,13 @@ fn groups_follow_the_mixer_and_rows_their_inspector() {
     // Gathered backwards: the order is the mixer's and the inspectors', not the gathering's.
     hot(&mut a, audio, &RowKind::Fx(slot, "tg-space".into()));
     hot(&mut a, audio, &RowKind::Playback);
-    hot(&mut a, Channel::Inst(1), &RowKind::Output);
+    hot(&mut a, Channel::Inst(1), &RowKind::Osc);
     hot(&mut a, Channel::Inst(1), &RowKind::SynthPads);
     hot(&mut a, Channel::Drums, &RowKind::DrumPad);
     hot(&mut a, Channel::Inst(0), &RowKind::Osc);
     let got: Vec<Channel> = groups(&a).iter().map(|g| g.0).collect();
     assert_eq!(got, vec![Channel::Inst(0), Channel::Inst(1), audio, Channel::Drums]);
-    assert_eq!(groups(&a)[1].1, vec![RowKind::SynthPads, RowKind::Output]);
+    assert_eq!(groups(&a)[1].1, vec![RowKind::SynthPads, RowKind::Osc]);
     assert_eq!(groups(&a)[2].1, vec![RowKind::Playback, RowKind::Fx(slot, "tg-space".into())]);
     // A renamed track keeps its rows (they are known by its id).
     let t = a.studio.channel_track(Channel::Inst(1)).unwrap();
@@ -173,7 +173,7 @@ fn hotspots_and_folds_are_kept_with_the_project_and_an_old_one_has_none() {
     let json = serde_json::to_string(&a.projects.meta).unwrap();
     assert!(!json.contains("hotspots") && !json.contains("rows_folded") && !json.contains("hot_folded"));
     hot(&mut a, Channel::Inst(0), &RowKind::SynthPads);
-    hot(&mut a, Channel::Inst(0), &RowKind::Output);
+    hot(&mut a, Channel::Inst(0), &RowKind::Osc);
     let chan = a.chan_key(Channel::Inst(0));
     let _ = a.update(Message::Hot(HotMsg::Fold(row_key(&chan, &RowKind::Osc))));
     let _ = a.update(Message::Hot(HotMsg::HotFold(chan.clone())));
@@ -183,7 +183,7 @@ fn hotspots_and_folds_are_kept_with_the_project_and_an_old_one_has_none() {
     assert_eq!(b.projects.meta.hotspots, a.projects.meta.hotspots);
     assert!(b.projects.meta.rows_folded.contains(&row_key(&chan, &RowKind::Osc)));
     assert!(b.projects.meta.hot_folded.contains(&chan));
-    assert_eq!(b.hot_groups()[0].1, vec![RowKind::SynthPads, RowKind::Output]);
+    assert_eq!(b.hot_groups()[0].1, vec![RowKind::SynthPads, RowKind::Osc]);
     // A file from before hotspots: none, nothing folded.
     let old: crate::model::project::ProjectFile = serde_json::from_str(&json).unwrap();
     assert!(old.hotspots.is_empty() && old.rows_folded.is_empty() && old.hot_folded.is_empty());
@@ -305,7 +305,7 @@ mod window {
         let _ = a.update(Message::AddInstrument);
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Inst(1))));
         hot(a, Channel::Inst(0), &RowKind::SynthPads);
-        hot(a, Channel::Inst(0), &RowKind::Output);
+        hot(a, Channel::Inst(0), &RowKind::Osc);
         let _ = a.update(Message::Hot(HotMsg::Toggle));
         a.studio.reset_history();
         look.settle(&[]);
@@ -322,7 +322,7 @@ mod window {
         assert_eq!(look.app.studio.active, 1, "the inspected instrument stays the second");
         // A flame and a fold change the panel (nothing held): the next drag is a first press too.
         let chan = look.app.chan_key(Channel::Inst(0));
-        let _ = look.app.update(Message::Hot(HotMsg::HotFold(row_key(&chan, &RowKind::Output))));
+        let _ = look.app.update(Message::Hot(HotMsg::HotFold(row_key(&chan, &RowKind::Osc))));
         hot(&mut look.app, Channel::Inst(1), &RowKind::Osc);
         look.settle(&[]);
         let p = find_pad(&mut look).expect("still there");

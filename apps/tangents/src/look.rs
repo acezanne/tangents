@@ -111,7 +111,7 @@
 //!   its inspector), `msg=hot-collapse:<channel>[:<row>]` (a group's or a row's fold in the
 //!   hotspots panel). A channel: `i0` (an instrument), `a0` (an audio track, top first), `d0` (a
 //!   drum track), `r0` (a piano roll track), `drums`, `main`; a row: `synth.pads`, `synth.osc`,
-//!   `synth.env`, `synth.out`, `piano.pads`, `piano.touch`, `mid.sound`, `mid.pads`, `mid.env`,
+//!   `synth.env`, `piano.pads`, `piano.touch`, `mid.sound`, `mid.pads`, `mid.env`,
 //!   `plugin`, `drums.levels`, `drums.pad`, `audio.channels`, `audio.playback`, or `fx0`,
 //!   `fx1`... (its nth effect);
 //! - an xy pad's automation (see `app::xy_route`): `msg=xy-path:<both|one|sends|perf>`, the

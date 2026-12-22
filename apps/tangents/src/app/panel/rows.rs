@@ -23,6 +23,7 @@ use crate::ui::menu::caption;
 use crate::ui::pads;
 use crate::ui::synth_pane::{WAVES, readout};
 use crate::ui::theme::{self, TEXT_SM};
+use crate::app::panel::{WAVE_GAP, WAVE_LABEL};
 use iced::widget::{Column, Row, button, column, container, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_dsp::PluginInfo;
@@ -281,7 +282,7 @@ impl Tangents {
     fn row_body(&self, s: &Scope, kind: &RowKind) -> Element<'_, Message> {
         let info = self.studio.instrument(s.track).as_deref().and_then(soundcraft_dsp::plugin_info);
         match kind {
-            RowKind::SynthPads | RowKind::Osc | RowKind::Envs | RowKind::Output => match info {
+            RowKind::SynthPads | RowKind::Osc | RowKind::Envs => match info {
                 Some(info) if info.id == SYNTH => self.synth_row(info, s, kind),
                 _ => space().into(),
             },
@@ -384,8 +385,11 @@ impl Tangents {
                 pads::flanked(pads::inner(self.pane_w()), side, glide, pad(Which::Filter), pad(Which::Env), vel)
             }
             RowKind::Osc => {
-                // The waves at the left, pitch, detune, mix and level at the right.
-                let mut waves = Column::new().spacing(4);
+                // The voice (poly or mono) over the waves at the left, pitch, detune, mix and level at the right.
+                let own = value("voice").unwrap_or(0.0).round() as usize;
+                // (Its left edge the waves', after their labels.)
+                let voice = container(self.voice_switch(s, own)).padding(Padding { left: WAVE_LABEL + WAVE_GAP, ..Padding::ZERO });
+                let mut waves = Column::new().spacing(4).push(voice);
                 for (id, label) in WAVES {
                     if let Some(p) = info.param(id) {
                         waves = waves.push(self.waves(p, label, s.track));
@@ -396,7 +400,7 @@ impl Tangents {
                     faders(&[("osc2_semitones", "pitch"), ("osc2_detune", "detune"), ("osc_mix", "mix"), ("level", "level")]).into(),
                 )
             }
-            RowKind::Envs => {
+            _ => {
                 let env = |title: &'static str, ids: [&'static str; 4]| -> Element<'_, Message> {
                     let adsr = crate::ui::adsr::Shape { adsr: ids.map(travel), ink };
                     column![
@@ -412,17 +416,11 @@ impl Tangents {
                     env("amp env", ["amp_attack", "amp_decay", "amp_sustain", "amp_release"]),
                 )
             }
-            _ => {
-                // The voice row (above the oscillators; its key still the old output row's,
-                // `synth.out`, as saved projects know it): the voice switch alone.
-                let own = value("voice").unwrap_or(0.0).round() as usize;
-                self.voice_switch(s, own)
-            }
         }
     }
 
     /// tg-synth's voice switch, "poly | mono", as a bound choice (the move menu, pick mode, a
-    /// stepped lane under its row, controllers, its driven mark); `own` is its own setting.
+    /// stepped lane under the oscillators, controllers, its driven mark); `own` is its own setting.
     fn voice_switch(&self, s: &Scope, own: usize) -> Element<'_, Message> {
         const MODES: [&str; 2] = ["poly", "mono"];
         let seg = self.bound_segments(

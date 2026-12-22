@@ -37,7 +37,7 @@ const INSET: f32 = CAP_W / 2.0 + 3.0;
 /// How far the curves swing above and below the line.
 const SWING: f32 = 7.0;
 /// The words' size (capitals: a little smaller than the text round them).
-const WORDS: f32 = theme::TEXT_SM - 1.0;
+pub(super) const WORDS: f32 = theme::TEXT_SM - 1.0;
 /// The band's padding round the row.
 const BAND_PAD: [u16; 2] = [1, 6];
 
@@ -114,22 +114,6 @@ pub fn switch<'a, M: Clone + 'a>(f: Fader<'a>, on: impl Fn(FaderInput) -> M + 'a
     container(row![left, line, right].align_y(Alignment::Center)).padding(BAND_PAD).style(band).into()
 }
 
-/// The id of [`switch_over`]'s band (what the window's geometry tests measure).
-pub const BAND_ID: &str = "crossfader.band";
-/// A word's cell in [`switch_over`] (its word centred in it).
-const WORD_CELL: f32 = 72.0;
-
-/// The switch across two columns, `left` and `right` wide with the room between them the
-/// line's: the band spans both, each word centred over its own column, the line between them.
-/// A word's target runs from the band's end to the line.
-pub fn switch_over<'a, M: Clone + 'a>(f: Fader<'a>, left: f32, right: f32, on: impl Fn(FaderInput) -> M + 'a) -> Element<'a, M> {
-    let lead = |col: f32| (col / 2.0 - WORD_CELL / 2.0).max(0.0);
-    let cell = |col: f32| (Length::Fixed(lead(col) + WORD_CELL), lead(col));
-    let (l, line, r) = parts(f, [cell(left), cell(right)], on);
-    let r = row![l, line, r].align_y(Alignment::Center);
-    container(r).padding([BAND_PAD[0], 0]).width(Length::Fill).style(band).id(iced::advanced::widget::Id::new(BAND_ID)).into()
-}
-
 /// The words (each a target `cells[i].0` wide, the row's height, its word centred in what is
 /// left after `cells[i].1` at the band's end) and the line between them.
 fn parts<'a, M: Clone + 'a>(f: Fader<'a>, cells: [(Length, f32); 2], on: impl Fn(FaderInput) -> M + 'a) -> (Element<'a, M>, Element<'a, M>, Element<'a, M>) {
@@ -154,7 +138,7 @@ pub fn label(w: &str) -> String {
 }
 
 /// A word's button: no ground in any state.
-fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
+pub(super) fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
     button::Style::default()
 }
 

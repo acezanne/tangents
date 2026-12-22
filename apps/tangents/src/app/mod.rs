@@ -2697,7 +2697,6 @@ impl Tangents {
             ("scroll fade", self.scroll_fading()),
             ("slide", self.sliding()),
             ("peek slide", self.peek_sliding()),
-            ("inspector switch", self.view.insp_slide.is_some()),
             ("settings slide", self.settings_side_sliding()),
             ("piano room", self.room_frames()),
         ]
@@ -3117,7 +3116,6 @@ impl Tangents {
         self.nav_tick();
         self.quick_tick();
         self.peek_tick(now);
-        self.insp_slide_tick(now);
         self.settings_side_tick(now);
         self.room_tick(now);
         self.project_panel_tick(now);

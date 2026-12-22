@@ -5,6 +5,7 @@ use crate::app::mixer::MixMsg;
 use crate::app::{Message, Tangents};
 use crate::look::Look;
 use crate::model::mix::Channel;
+use crate::ui::crossfader::Rest;
 use iced::Rectangle;
 use iced::advanced::widget::{Id, Operation};
 use std::time::Instant;
@@ -146,7 +147,7 @@ impl Operation for Seen {
         self.texts.push((text.to_string(), bounds));
     }
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
-        if id == Some(&Id::new(crate::ui::crossfader::BAND_ID)) {
+        if id == Some(&Id::new(crate::ui::section_tabs::ROW_ID)) {
             self.bands.push(bounds);
         }
         if id == Some(&Id::new(crate::app::head_switch::SWITCH_ID)) {
@@ -412,69 +413,68 @@ fn the_playback_section_is_compact_its_waveform_first_its_controls_all_there_and
     assert!(s.texts.iter().any(|(t, _)| t.starts_with("plays once")), "unfolded");
 }
 
-// ---- the switch (a crossfader: sound, both, fx) --------------------------------------------
-
-fn fader(a: &mut Tangents, i: crate::ui::crossfader::FaderInput) {
-    insp(a, InspMsg::Fader(i));
-}
+// ---- the tabs (sound, both, fx) --------------------------------------------
 
 #[test]
-fn the_switch_has_three_rests_sound_both_fx_a_click_lands_at_once_a_drag_slides_in() {
-    use crate::ui::crossfader::{FaderInput::*, Rest};
+fn a_tab_shows_its_side_alone_the_edge_both() {
     let mut a = laid_out(1600.0);
     let one = a.view.pane_w;
-    assert_eq!((a.insp_rest(), a.insp_shown()), (Rest::Left, 0.0), "sound first");
-    assert!(a.insp_middle(), "two columns fit 1600 points: the middle is there");
-    fader(&mut a, Jump(Rest::Right));
+    assert_eq!(a.insp_rest(), Rest::Left, "sound first");
+    insp(&mut a, InspMsg::Show(InspTab::Fx));
     assert_eq!((a.view.insp_tab, a.insp_rest()), (InspTab::Fx, Rest::Right));
-    // A click: the cap there at once, no frames for it.
-    assert_eq!(a.insp_shown(), 1.0, "at once");
-    assert!(!a.frame_reasons().contains(&"inspector switch"), "no slide");
-    // A drag let go between rests: the cap slides on into its rest on the ticks, then rests.
-    fader(&mut a, Release { from: 0.2, to: Rest::Left });
-    assert!(a.frame_reasons().contains(&"inspector switch"));
-    let t0 = Instant::now();
-    a.insp_slide_tick(t0);
-    assert_eq!(a.insp_shown(), 0.2, "from where it was let go");
-    a.insp_slide_tick(t0 + super::SWITCH_SLIDE / 2);
-    assert!(a.insp_shown() > 0.0 && a.insp_shown() < 0.2, "on its way: {}", a.insp_shown());
-    a.insp_slide_tick(t0 + super::SWITCH_SLIDE);
-    assert_eq!(a.insp_shown(), 0.0);
-    assert!(!a.frame_reasons().contains(&"inspector switch"), "at rest: no frames");
-    // The middle: both side by side, the panel twice as wide.
-    fader(&mut a, Release { from: 0.55, to: Rest::Middle });
+    // Both side by side: the panel twice as wide; and back, the tab as it was.
+    insp(&mut a, InspMsg::Columns(true));
     assert!(a.two_cols() && a.insp_rest() == Rest::Middle);
     assert_eq!(a.view.pane_w, two_width(one));
-    assert_eq!(a.insp_shown(), 0.55, "from where it was let go");
-    // An end: one column again, that side.
-    fader(&mut a, Jump(Rest::Left));
+    insp(&mut a, InspMsg::Columns(false));
+    assert!(!a.two_cols() && a.insp_rest() == Rest::Right && a.view.pane_w == one);
+    // A tab in two columns: one column again, that side.
+    insp(&mut a, InspMsg::Columns(true));
+    insp(&mut a, InspMsg::Show(InspTab::Sound));
     assert!(!a.two_cols() && a.view.insp_tab == InspTab::Sound && a.view.pane_w == one);
-    // With the hotspots' column the ends switch sound and fx in it; the middle: back beside.
-    fader(&mut a, Jump(Rest::Middle));
+    // With the hotspots' column the tabs switch sound and fx in it.
+    insp(&mut a, InspMsg::Columns(true));
     insp(&mut a, InspMsg::HotColumn);
-    assert!(a.hot_column());
-    fader(&mut a, Jump(Rest::Right));
+    insp(&mut a, InspMsg::Show(InspTab::Fx));
     assert!(a.hot_column() && a.view.insp_tab == InspTab::Fx && a.insp_rest() == Rest::Right, "the hotspots kept");
-    fader(&mut a, Jump(Rest::Middle));
-    assert!(a.two_cols() && !a.hot_column() && a.insp_rest() == Rest::Middle);
+    // Where two do not fit: as it was.
+    let mut a = laid_out(1000.0);
+    insp(&mut a, InspMsg::Columns(true));
+    assert!(!a.two_cols() && !a.view.two_col && a.insp_rest() == Rest::Left);
 }
 
+/// In the window: the panel's left edge dragged out past the threshold snaps to two columns,
+/// back in to one; less does nothing; kept in the prefs.
 #[test]
-fn where_two_columns_do_not_fit_the_middle_is_not_there() {
-    use crate::ui::crossfader::{FaderInput::*, Rest};
-    let mut a = laid_out(1000.0);
-    assert!(!a.insp_middle());
-    fader(&mut a, Release { from: 0.6, to: Rest::Middle });
-    assert!(!a.two_cols() && !a.view.two_col, "no middle: not two columns");
-    assert_eq!(a.insp_rest(), Rest::Right, "the nearer end");
-    fader(&mut a, Jump(Rest::Middle));
-    assert_eq!(a.insp_rest(), Rest::Right, "a jump to the middle: the nearer end of where the cap is");
+fn the_panels_edge_dragged_snaps_between_one_and_two_columns() {
+    use crate::model::project::Store;
+    use crate::ui::pane_snap::SNAP;
+    let root = crate::tempdir::TempDir::new("insp-edge");
+    let store = || Store::new(root.to_path_buf());
+    let Some(mut look) = Look::new(Tangents::boot(Some(store()))).ok() else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    step(&mut look, "size=1440x900");
+    look.settle(&[]);
+    let mut drag = |by: f32| {
+        let x = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w + 3.0;
+        step(&mut look, &format!("drag={x},600,{},620", x + by));
+        look.settle(&[]);
+        let kept = store().prefs().inspector.unwrap_or_default().two_columns;
+        assert_eq!(kept, look.app.two_cols(), "kept in the prefs");
+        kept
+    };
+    assert!(!drag(-(SNAP - 4.0)), "a little: nothing");
+    assert!(!drag(SNAP + 20.0), "in, from one column: nothing");
+    assert!(drag(-(SNAP + 8.0)), "out: two");
+    assert!(drag(SNAP - 4.0), "a little back: nothing");
+    assert!(!drag(SNAP + 8.0), "in: one");
 }
 
 #[test]
 fn the_prefs_as_they_were_written_map_onto_the_rests() {
     use crate::model::project::{InspectorPrefs, Store};
-    use crate::ui::crossfader::Rest;
     let root = crate::tempdir::TempDir::new("insp-rests");
     let store = || Store::new(root.to_path_buf());
     for (p, wide, narrow) in [
@@ -494,7 +494,6 @@ fn the_prefs_as_they_were_written_map_onto_the_rests() {
             a.view.avail_w = room - a.view.pane_w;
             a.fit_pane();
             assert_eq!(a.insp_rest(), want, "{p:?} in {room}");
-            assert_eq!(a.insp_shown(), want.at(), "{p:?}: the cap at its rest");
         }
     }
 }
@@ -652,7 +651,7 @@ fn pressed(look: &mut Look, x: f32, y: f32, ids: &[&'static str]) -> Option<&'st
 }
 
 #[test]
-fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_oscillators_level_by_mix() {
+fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_waves_level_by_mix() {
     let Some(mut look) = window("1440x1100") else {
         eprintln!("no GPU: skipped");
         return;
@@ -669,9 +668,12 @@ fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_oscillators_level
     let left = (1..40).find_map(|k| pressed(&mut look, filter.x - 2.0 * k as f32, pad_mid, &all));
     let right = (1..40).find_map(|k| pressed(&mut look, env.x + side + 2.0 * k as f32, pad_mid, &all));
     assert_eq!((left, right), (Some("glide"), Some("velocity")), "glide · filter · filter env · vel");
-    // The voice switch above the oscillators.
-    let (voice, poly, osc) = (top("voice"), top("poly"), top("oscillators"));
-    assert!(filter.y < voice.y && voice.y < poly.y && poly.y < osc.y, "the voice switch above the oscillators");
+    // The voice switch under the oscillators' heading, over their waves (labelled 1 and 2), no
+    // section of its own.
+    let (poly, osc, envs) = (top("poly"), top("oscillators"), top("envelopes"));
+    let one = s.texts.iter().filter(|(t, r)| t == "1" && r.y > osc.y && r.y < envs.y).map(|(_, r)| *r).next().unwrap_or_else(|| panic!("the first wave's label"));
+    assert!(filter.y < osc.y && osc.y + osc.height <= poly.y && poly.y + poly.height <= one.y, "the voice over the waves: {osc:?} {poly:?} {one:?}");
+    assert_eq!(count(&s, "voice"), 0, "no voice section");
     // Along the oscillators' faders: pitch, detune, mix, then level.
     let x0 = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
     let order = [40.0, 60.0, 80.0].map(|d| osc.y + d).into_iter().find_map(|y| {
@@ -688,9 +690,10 @@ fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_oscillators_level
     assert_eq!(order, Some(vec!["osc2_semitones", "osc2_detune", "osc_mix", "level"]), "level next to mix");
 }
 
+/// In the window: each word's whole third is a target, the middle one is none; no tip on any.
 #[test]
-fn each_third_of_the_switch_is_a_target_over_its_whole_area() {
-    use crate::ui::crossfader::{HEIGHT, Rest};
+fn each_third_of_the_tabs_is_a_target_over_its_whole_area() {
+    use crate::ui::crossfader::HEIGHT;
     let Some(mut look) = window("1440x900") else {
         eprintln!("no GPU: skipped");
         return;
@@ -699,57 +702,37 @@ fn each_third_of_the_switch_is_a_target_over_its_whole_area() {
     let s = seen(&mut look);
     let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
     let y = l.center_y();
-    // Settled: the cap's slide done (the ticks drive it).
-    let settle = |look: &mut Look| {
-        let t = Instant::now();
-        look.app.insp_slide_tick(t);
-        look.app.insp_slide_tick(t + super::SWITCH_SLIDE);
-        look.settle(&[]);
-    };
-    // The left third, well off its word, near the row's foot: sound.
-    step(&mut look, &format!("click={},{}", l.x - 20.0, y + HEIGHT / 2.0 - 2.0));
-    settle(&mut look);
-    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Left, InspTab::Sound), "the left third");
-    // The right third, off its word, near the row's top: fx.
-    step(&mut look, &format!("click={},{}", r.x + r.width + 25.0, y - HEIGHT / 2.0 + 2.0));
-    settle(&mut look);
-    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Right, InspTab::Fx), "the right third");
-    // The middle third, away from the cap (at the right end now): both side by side.
     let mid = (l.center_x() + r.center_x()) / 2.0;
+    for x in [l.center_x(), mid, r.center_x()] {
+        step(&mut look, &format!("move={x},{y}"));
+        assert!(!look.texts().iter().any(|t| t.contains("sound or fx")), "no tip at {x}");
+    }
+    // Off the words, near the row's foot and top.
+    step(&mut look, &format!("click={},{}", l.x - 20.0, y + HEIGHT / 2.0 - 2.0));
+    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Left, InspTab::Sound), "the left third");
+    step(&mut look, &format!("click={},{}", r.x + r.width + 25.0, y - HEIGHT / 2.0 + 2.0));
+    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Right, InspTab::Fx), "the right third");
     step(&mut look, &format!("click={},{}", mid - 20.0, y + 4.0));
-    settle(&mut look);
-    assert!(look.app.two_cols() && look.app.insp_rest() == Rest::Middle, "the middle third");
-    // The cap still drags: from the middle to the left end.
+    assert!(!look.app.two_cols() && look.app.insp_rest() == Rest::Right, "between them: nothing");
+    step(&mut look, "msg=insp:two");
+    // A word over its column: that side alone again.
     let s = seen(&mut look);
-    let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
-    let [band] = s.bands[..] else { panic!("the band") };
-    let mid = band.x + band.width / 2.0;
-    step(&mut look, &format!("drag={mid},{},{},{}", l.center_y(), l.x + l.width + 30.0, l.center_y()));
-    settle(&mut look);
-    assert_eq!(look.app.insp_rest(), Rest::Left, "dragged to the left end: {l:?} {r:?}");
+    let l = *find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND"));
+    step(&mut look, &format!("click={},{}", l.center_x(), l.center_y()));
+    assert_eq!((look.app.insp_rest(), look.app.two_cols()), (Rest::Left, false));
 }
 
-/// In the window: a click on a word or on the line lands the cap at once (no slide, so no frame
-/// shows it between rests), and hovering the switch shows no tip.
+/// A project from when the voice was a row of its own: its hotspot is the oscillators' (once),
+/// its fold dropped.
 #[test]
-fn in_the_window_a_click_lands_the_cap_at_once_and_the_switch_has_no_tip() {
-    use crate::ui::crossfader::Rest;
-    let Some(mut look) = window("1440x900") else {
-        eprintln!("no GPU: skipped");
-        return;
-    };
-    let s = seen(&mut look);
-    let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
-    let y = l.center_y();
-    for (x, rest, at) in [(r.center_x(), Rest::Right, 1.0), (l.center_x(), Rest::Left, 0.0), ((l.center_x() + r.center_x()) / 2.0 - 20.0, Rest::Middle, 0.5)] {
-        step(&mut look, &format!("click={x},{y}"));
-        assert_eq!(look.app.insp_rest(), rest);
-        assert!(look.app.view.insp_slide.is_none() && !look.app.frame_reasons().contains(&"inspector switch"), "{rest:?}: no slide");
-        assert_eq!(look.app.insp_shown(), at, "{rest:?}: there at once");
-    }
-    for x in [l.center_x(), r.center_x(), (l.center_x() + r.center_x()) / 2.0] {
-        step(&mut look, &format!("move={x},{y}"));
-        let texts = look.texts();
-        assert!(!texts.iter().any(|t| t.contains("drag the cap") || t.contains("sound or fx")), "no tip at {x}: {texts:?}");
+fn an_old_voice_hotspot_is_the_oscillators() {
+    use crate::app::hotspots::{RowKind, row_key};
+    let mut a = laid_out(1600.0);
+    let chan = a.chan_key(Channel::Inst(0));
+    let osc = row_key(&chan, &RowKind::Osc);
+    for old in [vec![format!("{chan}:synth.out")], vec![osc.clone(), format!("{chan}:synth.out")]] {
+        a.projects.edit_rows(|hot, rows, _| (*hot, *rows) = (old.clone(), std::iter::once(format!("{chan}:synth.out")).collect()));
+        a.prune_rows();
+        assert_eq!((&a.projects.meta.hotspots, a.projects.meta.rows_folded.len()), (&vec![osc.clone()], 0));
     }
 }

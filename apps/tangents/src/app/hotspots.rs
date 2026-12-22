@@ -30,11 +30,10 @@ use soundcraft_engine::model::TrackId;
 /// A row of an inspector (see the module text).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowKind {
-    /// The built-in synth: its two pads, oscillators, envelopes, output.
+    /// The built-in synth: its two pads, oscillators (the voice switch over them), envelopes.
     SynthPads,
     Osc,
     Envs,
-    Output,
     /// tg-piano: its two pads; its touch sliders.
     PianoPads,
     Touch,
@@ -65,7 +64,6 @@ impl RowKind {
             RowKind::SynthPads => "synth.pads".into(),
             RowKind::Osc => "synth.osc".into(),
             RowKind::Envs => "synth.env".into(),
-            RowKind::Output => "synth.out".into(),
             RowKind::PianoPads => "piano.pads".into(),
             RowKind::Touch => "piano.touch".into(),
             RowKind::MidSound => "mid.sound".into(),
@@ -89,7 +87,6 @@ impl RowKind {
             RowKind::SynthPads => "pads",
             RowKind::Osc => "oscillators",
             RowKind::Envs => "envelopes",
-            RowKind::Output => "voice",
             RowKind::PianoPads => "pads",
             RowKind::Touch => "touch",
             RowKind::MidSound => "sound",
@@ -179,7 +176,7 @@ impl Tangents {
         let id = self.studio.instrument(t);
         match ch {
             Channel::Inst(_) | Channel::Roll(_) => match id.as_deref() {
-                Some(crate::studio::SYNTH) => vec![RowKind::SynthPads, RowKind::Output, RowKind::Osc, RowKind::Envs],
+                Some(crate::studio::SYNTH) => vec![RowKind::SynthPads, RowKind::Osc, RowKind::Envs],
                 Some(soundcraft_dsp::plugins::piano::PIANO_ID) => vec![RowKind::PianoPads, RowKind::Touch],
                 Some(soundcraft_dsp::plugins::mid::MID_ID) => vec![RowKind::MidSound, RowKind::MidPads, RowKind::MidShape],
                 Some(soundcraft_dsp::plugins::noise::NOISE_ID) => vec![RowKind::NoiseDeck, RowKind::NoiseUnder],
@@ -256,6 +253,15 @@ impl Tangents {
         let stale = m.hotspots.iter().chain(&m.rows_folded).chain(&m.hot_folded).any(|k| !valid.contains(k));
         if stale {
             self.projects.edit_rows(|hot, rows, groups| {
+                // The voice was a row of its own: a hotspot of it is the oscillators' now (its
+                // folds are gone).
+                for k in hot.iter_mut() {
+                    if let Some(chan) = k.strip_suffix(":synth.out") {
+                        *k = row_key(chan, &RowKind::Osc);
+                    }
+                }
+                let mut seen = std::collections::HashSet::new();
+                hot.retain(|k| seen.insert(k.clone()));
                 hot.retain(|k| valid.contains(k));
                 rows.retain(|k| valid.contains(k));
                 groups.retain(|k| valid.contains(k));

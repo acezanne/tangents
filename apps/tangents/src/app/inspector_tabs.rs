@@ -1,23 +1,24 @@
-//! The inspector's sound and fx: under the head's three-way switch a crossfader (the piano
-//! room's section switch, `ui::crossfader`, in thirds of the row) between "sound" (the sound
+//! The inspector's sound and fx: under the head's three-way switch two tabs
+//! (`ui::section_tabs`, in thirds of the row), "sound" (the sound
 //! chooser, the instrument's or drum sampler's panels, an audio track's playback, a group's
-//! submixer, main's aux returns) and "fx" (the channel's effects); at either end only that
+//! submixer, main's aux returns) and "fx" (the channel's effects); with one chosen only that
 //! side's content is built (the other's slot an empty one, so the widget tree keeps its
-//! shape). Where the cap rests is one choice for every channel, kept in the prefs (as the tab
-//! and the two columns always were: `fx` is the right end, `two_columns` the middle).
+//! shape). The side shown is one choice for every channel, kept in the prefs (as the tab
+//! and the two columns always were: `fx` is the right tab, `two_columns` both).
 //!
-//! **The middle: two columns**: the panel twice as wide, the head across both (the track's
+//! **Both: two columns** (the panel's left edge dragged out a little; dragged back in: one, see
+//! `ui::pane_snap`; a click on a tab: that side alone): the panel twice as wide, the head across both (the track's
 //! toggles and its three-way switch at the top right), the switch across both under it (each
 //! word over its own column), sound in the left column, fx in the right one, each scrolling on
 //! its own. Main has no switch: its inserts, and its aux sends (its sound side) beside or under
 //! them (see `panel`). Where the editors would keep less than
-//! [`panel::MIN_CENTRAL_W`](super::panel::MIN_CENTRAL_W), the middle is not there (a cap let
-//! go near it goes to the nearer end) and a wish for it shows as sound or fx. The mixer above
+//! [`panel::MIN_CENTRAL_W`](super::panel::MIN_CENTRAL_W), the edge does nothing and
+//! a wish for it shows as sound or fx. The mixer above
 //! spans the wide panel (its strips centred, as in one column).
 //!
 //! **The hotspots' column** (two columns only, its flame beside the switch): the hotspots in the
-//! left column for good, the head and the switch in the right one (its ends switch sound and
-//! fx there; its middle: back to sound beside fx).
+//! left column for good, the head and the switch in the right one (its words switch sound and
+//! fx there; the flame: back to sound beside fx).
 //!
 //! **Peek**: in full screen with the panel folded, the pointer resting at the window's right
 //! edge slides the panel in over the editors (not pushing them), in its layout, fully usable;
@@ -27,8 +28,9 @@
 
 use super::panel::MIN_CENTRAL_W;
 use super::{Message, Tangents};
-use crate::ui::crossfader::{self, Fader, FaderInput, Rest};
+use crate::ui::crossfader::Rest;
 use crate::ui::flame::{Flame, flame};
+use crate::ui::section_tabs::{self, Tabs};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::{Row, button, container, mouse_area, row, space, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -67,24 +69,14 @@ pub struct Peek {
     pub pressed: bool,
 }
 
-/// The switch's cap sliding to its rest: from where, since when (the first tick's), where it
-/// is now (see `ui::crossfader`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct InspSlide {
-    pub from: f32,
-    pub since: Option<Instant>,
-    pub shown: f32,
-}
-
-/// The switch's slide.
-pub const SWITCH_SLIDE: Duration = Duration::from_millis(220);
-
 #[derive(Clone, Debug)]
 pub enum InspMsg {
     Tab(InspTab),
     TwoColumns,
-    /// The crossfader: an end (sound, fx) or the middle (both side by side).
-    Fader(FaderInput),
+    /// A tab clicked: that side, in one column (the hotspots' column kept).
+    Show(InspTab),
+    /// The panel's edge dragged: two columns, or one.
+    Columns(bool),
     HotColumn,
     /// The pointer on the window's right edge (true) or off it.
     Edge(bool),
@@ -127,6 +119,16 @@ pub fn two_fit(col_w: f32, room: f32) -> bool {
     room > 0.0 && room - two_width(col_w) >= MIN_CENTRAL_W
 }
 
+/// A tab's click.
+fn tab_msg(r: Rest) -> Message {
+    Message::Insp(InspMsg::Show(if r == Rest::Right { InspTab::Fx } else { InspTab::Sound }))
+}
+
+/// Room at the left and the right.
+fn sides((left, right): (f32, f32)) -> Padding {
+    Padding { left, right, ..Padding::ZERO }
+}
+
 impl Tangents {
     /// Two columns show (wanted, and the window wide enough: see `panel::fit_pane`).
     pub(in crate::app) fn two_cols(&self) -> bool {
@@ -149,7 +151,7 @@ impl Tangents {
     }
 
     /// Whether two columns would fit the window now.
-    fn two_fits(&self) -> bool {
+    pub(super) fn two_fits(&self) -> bool {
         let col = if self.view.col_w > 0.0 { self.view.col_w } else { self.view.pane_w };
         two_fit(col, self.view.room)
     }
@@ -173,8 +175,16 @@ impl Tangents {
                 self.fit_pane();
                 self.save_inspector_prefs();
             }
-            InspMsg::Fader(FaderInput::Jump(to)) => return self.insp_switch(to, None),
-            InspMsg::Fader(FaderInput::Release { from, to }) => return self.insp_switch(to, Some(from)),
+            InspMsg::Show(to) => return self.insp_switch(to),
+            InspMsg::Columns(two) => {
+                if two && !self.two_fits() {
+                    return Task::none();
+                }
+                self.view.two_col = two;
+                self.view.popup = None;
+                self.fit_pane();
+                self.save_inspector_prefs();
+            }
             InspMsg::HotColumn => {
                 self.view.hot_col = !self.view.hot_col;
                 self.save_inspector_prefs();
@@ -196,8 +206,7 @@ impl Tangents {
         Task::none()
     }
 
-    /// Where the switch's cap rests: the middle while sound and fx show side by side, else the
-    /// tab's end.
+    /// What the tabs show: the middle while sound and fx are side by side, else the tab's side.
     pub(in crate::app) fn insp_rest(&self) -> Rest {
         if self.two_cols() && !self.view.hot_col {
             Rest::Middle
@@ -208,55 +217,20 @@ impl Tangents {
         }
     }
 
-    /// The switch's middle is there (two columns fit, or show).
-    pub(in crate::app) fn insp_middle(&self) -> bool {
-        self.two_fits() || self.two_cols()
-    }
-
-    /// The cap's place now (0 … 1; between rests while it slides).
-    pub(in crate::app) fn insp_shown(&self) -> f32 {
-        self.view.insp_slide.map_or_else(|| self.insp_rest().at(), |s| s.shown)
-    }
-
-    /// The switch to `to`: a click (`from` None) lands the cap there at once; a drag let go at
-    /// `from` slides it on into its rest. An end shows that side alone (the hotspots' column
-    /// kept), the middle both side by side; where the middle is not there, the nearer end.
-    fn insp_switch(&mut self, to: Rest, from: Option<f32>) -> Task<Message> {
-        let now = from.unwrap_or_else(|| self.insp_shown());
-        let to = if to == Rest::Middle && !self.insp_middle() { Rest::nearest(now, false) } else { to };
-        let tab = self.view.insp_tab;
-        match to {
-            Rest::Middle => (self.view.two_col, self.view.hot_col) = (true, false),
-            Rest::Left | Rest::Right => {
-                self.view.insp_tab = if to == Rest::Left { InspTab::Sound } else { InspTab::Fx };
-                if !self.hot_column() {
-                    self.view.two_col = false;
-                }
-            }
+    /// Shows `to` alone (the hotspots' column kept).
+    fn insp_switch(&mut self, to: InspTab) -> Task<Message> {
+        let tab = std::mem::replace(&mut self.view.insp_tab, to);
+        if !self.hot_column() {
+            self.view.two_col = false;
         }
         self.view.popup = None;
         self.fit_pane();
         self.save_inspector_prefs();
-        let target = self.insp_rest().at();
-        let from = from.unwrap_or(target);
-        self.view.insp_slide = ((from - target).abs() > 1e-4).then_some(InspSlide { from, since: None, shown: from });
         if self.view.insp_tab != tab {
             // The new side's content from its top.
             return iced::widget::operation::snap_to(super::autoauto::INSPECTOR_SCROLL, iced::widget::operation::RelativeOffset { x: 0.0, y: 0.0 });
         }
         Task::none()
-    }
-
-    /// Moves the switch's cap on at `now` (a frame while it slides).
-    pub(super) fn insp_slide_tick(&mut self, now: Instant) {
-        let target = self.insp_rest().at();
-        let Some(s) = &mut self.view.insp_slide else { return };
-        let since = *s.since.get_or_insert(now);
-        let t = now.saturating_duration_since(since).as_secs_f32() / SWITCH_SLIDE.as_secs_f32();
-        s.shown = s.from + (target - s.from) * crossfader::ease(t);
-        if t >= 1.0 {
-            self.view.insp_slide = None;
-        }
     }
 
     /// The fx tab shown (an effect was added: it shows there).
@@ -293,23 +267,28 @@ impl Tangents {
 
     // ---- the tabs ---------------------------------------------------------------------------
 
-    /// The switch as drawn now.
-    fn insp_fader(&self) -> Fader<'static> {
-        Fader { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), shown: self.insp_shown(), middle: self.insp_middle() }
+    fn insp_tabs(&self) -> Tabs<'static> {
+        Tabs { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest() }
     }
 
-    /// The switch, full width (its thirds: sound, the line, fx), and in two columns the
-    /// hotspots' column's flame after it (its cell empty otherwise: the row keeps its shape).
-    pub(super) fn insp_switch_row(&self) -> Element<'_, Message> {
-        let switch = crossfader::switch(self.insp_fader(), |i| Message::Insp(InspMsg::Fader(i)));
-        let hot: Element<'_, Message> = if self.two_cols() { row![space().width(6), self.hot_toggle()].align_y(Alignment::Center).into() } else { space().width(0).into() };
-        Row::new().push(container(switch).width(Length::Fill)).push(hot).align_y(Alignment::Center).into()
+    /// The tabs, full width (their thirds: sound, between them, fx), and in two columns the
+    /// hotspots' column's flame after them (its cell empty otherwise: the row keeps its shape);
+    /// `pad` inside the room their lines run through.
+    pub(super) fn insp_switch_row(&self, pad: (f32, f32)) -> Element<'_, Message> {
+        const GAP: f32 = 6.0;
+        let tabs = section_tabs::thirds(self.insp_tabs(), tab_msg);
+        let two = self.two_cols();
+        let hot: Element<'_, Message> = if two { row![space().width(GAP), self.hot_toggle()].align_y(Alignment::Center).into() } else { space().width(0).into() };
+        let row = Row::new().push(container(tabs).width(Length::Fill)).push(hot).align_y(Alignment::Center);
+        let beside = if two { GAP + TOGGLE } else { 0.0 };
+        section_tabs::lined(container(row).padding(sides(pad)).into(), self.insp_rest(), (pad.0, pad.1 + beside))
     }
 
-    /// Sound beside fx: the switch across both columns (`left` and `right` their contents'
-    /// widths), each word over its own column.
-    pub(super) fn insp_switch_wide(&self, left: f32, right: f32) -> Element<'_, Message> {
-        crossfader::switch_over(self.insp_fader(), left, right, |i| Message::Insp(InspMsg::Fader(i)))
+    /// Sound beside fx: the tabs across both columns (`left` and `right` their contents'
+    /// widths), each word over its own column; `pad` as [`Self::insp_switch_row`]'s.
+    pub(super) fn insp_switch_wide(&self, left: f32, right: f32, pad: (f32, f32)) -> Element<'_, Message> {
+        let tabs = section_tabs::over(self.insp_tabs(), left, right, tab_msg);
+        section_tabs::lined(container(tabs).padding(sides(pad)).into(), self.insp_rest(), pad)
     }
 
     /// The hotspots' column's toggle (two columns only): its flame.
