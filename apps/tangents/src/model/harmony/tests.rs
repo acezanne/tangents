@@ -165,7 +165,7 @@ fn a_labels_root_is_read_from_its_words() {
 #[test]
 fn a_labels_words_name_the_chord_fields_chords() {
     use crate::model::chords::{Abs, Kind, Voicing};
-    let abs = |r: u8, k: Kind, st: &[u8]| Some(Abs { root: r, kind: k, stack: st.to_vec() });
+    let abs = |r: u8, k: Kind, st: &[u8]| Some(Abs { root: r, kind: k, stack: st.to_vec(), implied: None });
     assert_eq!(abs_of("c"), abs(0, Kind::Triad, &[0, 4, 7]));
     assert_eq!(abs_of("am7"), abs(9, Kind::Seventh, &[0, 3, 7, 10]));
     assert_eq!(abs_of("c/e"), abs(0, Kind::Triad, &[0, 4, 7]), "the bass left out");

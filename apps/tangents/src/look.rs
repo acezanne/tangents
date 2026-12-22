@@ -145,6 +145,8 @@
 //!   the lane in scratchpad mode, scratchpad chord `i` chosen or its menu, a piano roll
 //!   instrument playing chords the roll recognises (its strip's chord blocks; `move=` over one
 //!   shows its "+"), another key, the panel closed again;
+//! - the super matrix window (see `app::super_matrix`): `window=super` shows it (the piano
+//!   room's in the room), `msg=super[:demo][:key][:hover=<quality>][:drag]` its states,
 //! - the key panel (see `app::key_panel`): `msg=key-panel[:<root>:<mode>][:tab=<guitar|bass|ukulele|banjo>][:preview=<i>]`,
 //!   open; on a root (`C`, `D#`...) and mode (dashes for spaces: `harmonic-minor`); its tab on
 //!   that instrument; a preview shown sounding its `i`th note (held there);
@@ -658,7 +660,13 @@ impl Look {
                         }
                         self.app.matrix_window().ok_or("the matrix window did not open")?
                     }
-                    _ => return Err("window=main or window=matrix".into()),
+                    "super" => {
+                        if self.app.super_window().is_none() {
+                            let _ = self.app.update(Message::Super(crate::app::super_matrix::SuperMsg::Open));
+                        }
+                        self.app.super_window().ok_or("the super matrix window did not open")?
+                    }
+                    _ => return Err("window=main, window=matrix or window=super".into()),
                 };
                 self.cache = None;
                 let _ = self.app.update(Message::In(self.window, Box::new(Message::Resized(self.size))));

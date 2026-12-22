@@ -5,6 +5,8 @@
 //! the basic row stacks every other scale note (1-3-5), the others add the 7th, 9th, 11th and
 //! 13th (guitar-style shell voicings by default), sus2 and sus4, the open fifth, quartal stacks
 //! and clusters. Rows that degenerate for a scale size, or repeat another row, are left out.
+//! The chord panel's grid shows the kinds of [`Kind::GRID`], then three rows of chords from
+//! outside the scale (see [`off`]); the other kinds are in the super matrix.
 //!
 //! A chosen chord ([`Pick`]) re-pitches a track by a map from written to sounding pitch
 //! ([`maps`]): "snap" moves each note to the nearest chord tone, "shift" moves it along the
@@ -12,6 +14,8 @@
 //! beat or a beat long (the engine tells them apart, so this has two maps: weak and strong). A
 //! track's role can make it play the chord's bass tone only, or leave it as written. Nothing
 //! here knows about time: a later stored stream of chord changes can drive the same maps.
+
+pub mod off;
 
 use crate::model::scales;
 use serde::{Deserialize, Serialize};
@@ -34,6 +38,9 @@ pub enum Kind {
 
 impl Kind {
     pub const ALL: [Kind; 10] = [Kind::Triad, Kind::Seventh, Kind::Ninth, Kind::Eleventh, Kind::Thirteenth, Kind::Sus2, Kind::Sus4, Kind::Fifth, Kind::Quartal, Kind::Cluster];
+
+    /// The kinds with a row in the chord panel's grid.
+    pub const GRID: [Kind; 7] = [Kind::Triad, Kind::Seventh, Kind::Ninth, Kind::Eleventh, Kind::Thirteenth, Kind::Sus2, Kind::Sus4];
 
     /// Notes stacked in thirds (every other scale note) for the stacked kinds, else none.
     fn stack(self) -> Option<usize> {
@@ -190,13 +197,54 @@ pub struct Abs {
     pub root: u8,
     pub kind: Kind,
     pub stack: Vec<u8>,
+    /// The scale it brings with it (a chord from outside the key, see [`off`]): shifting moves
+    /// notes into it. None: along the track's own scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implied: Option<Implied>,
+}
+
+/// The scale an off-scale chord implies: a mode on a root (pitch class).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Implied {
+    pub root: u8,
+    pub mode: String,
+}
+
+impl Implied {
+    pub fn of(root: u8, mode: &str) -> Implied {
+        Implied { root: root % 12, mode: mode.into() }
+    }
+
+    pub fn scale(&self) -> Option<Scale> {
+        Scale::of(self.root, &self.mode)
+    }
 }
 
 impl Abs {
     /// A chord of a scale made absolute.
     pub fn of(c: &Chord) -> Abs {
         let root = c.full.first().copied().unwrap_or(0) % 12;
-        Abs { root, kind: c.kind, stack: c.full.iter().map(|t| (12 + t % 12 - root) % 12).collect() }
+        Abs { root, kind: c.kind, stack: c.full.iter().map(|t| (12 + t % 12 - root) % 12).collect(), implied: None }
+    }
+
+    /// Whether it is the same chord as `o`, whatever scale either brings with it.
+    pub fn same(&self, o: &Abs) -> bool {
+        self.root == o.root && self.stack == o.stack
+    }
+
+    /// Its name with its root written as the key of `root` `mode` writes it, on the staff too
+    /// (see `spelling::spell_chord`); without a conventional name, its tones.
+    pub fn name_in(&self, root: u8, mode: &str) -> String {
+        let Some(n) = self.name() else { return self.symbol() };
+        let written = crate::model::spelling::spell_chord(root, mode, self, Voicing::Full).into_iter().find(|t| t.midi % 12 == self.root % 12 && t.acc.abs() <= 1);
+        let Some(t) = written else { return n };
+        let letter = crate::model::spelling::LETTERS[usize::from(t.letter % 7)].to_ascii_uppercase();
+        let sign = match t.acc {
+            1 => "#",
+            -1 => "b",
+            _ => "",
+        };
+        format!("{letter}{sign}{}", n.get(scales::NOTE_NAMES[usize::from(self.root % 12)].len()..).unwrap_or(""))
     }
 
     /// Its stack's pitch classes, root first.
@@ -249,7 +297,7 @@ impl Abs {
     pub fn chord(&self, scale: &Scale, voicing: Voicing) -> Chord {
         let below = |d: &usize| (i16::from(self.root) - i16::from(scale.pc(*d as i64))).rem_euclid(12);
         let degree = self.degree_in(scale).unwrap_or_else(|| (0..scale.len()).min_by_key(below).unwrap_or(0));
-        Chord { degree, kind: self.kind, tones: self.tones(voicing), full: self.full(), name: self.name() }
+        Chord { degree, kind: self.kind, tones: self.tones(voicing), full: self.full(), name: self.name(), implied: self.implied.as_ref().and_then(Implied::scale) }
     }
 
     /// Its roman numeral in `scale` ("V7", "vi", "ii°", "viiø7"), when its root is a degree of
@@ -390,7 +438,7 @@ impl Scale {
             _ => full.clone(),
         };
         let name = name(self.pc(d), kind, &full);
-        Some(Chord { degree, kind, tones, full, name })
+        Some(Chord { degree, kind, tones, full, name, implied: None })
     }
 
     /// The chord's notes as stacked: stacked kinds as far as the scale allows without repeating
@@ -418,12 +466,13 @@ impl Scale {
         (tones.len() == offsets.len()).then_some(tones)
     }
 
-    /// The field's rows for this scale: every kind that does not degenerate, without repeats.
+    /// The grid's in-scale rows: every kind of [`Kind::GRID`] that does not degenerate, without
+    /// repeats.
     pub fn matrix(&self, voicing: Voicing) -> Vec<Row> {
         let n = self.len();
         let mut rows: Vec<Row> = Vec::new();
         let mut last_stack = 0;
-        for kind in Kind::ALL {
+        for kind in Kind::GRID {
             let cells: Vec<Option<Chord>> = (0..n).map(|d| self.chord(d, kind, voicing)).collect();
             if cells.iter().any(Option::is_none) {
                 continue;
@@ -492,9 +541,20 @@ pub struct Chord {
     pub full: Vec<u8>,
     /// A conventional name ("G13", "Am7", "Bdim") where its intervals make one.
     pub name: Option<String>,
+    /// The scale it brings with it (see [`Abs::implied`]).
+    pub implied: Option<Scale>,
 }
 
 impl Chord {
+    /// Written pitch `p` of `scale` shifted to the chord: along the scale by its degree, or into
+    /// the scale it brings with it.
+    fn shifted(&self, p: u8, scale: &Scale) -> u8 {
+        match &self.implied {
+            Some(to) => off::shift_into(p, scale, to, self.full.first().copied().unwrap_or(0)),
+            None => shift(p, scale, self.degree),
+        }
+    }
+
     /// The tone in the bass for `inversion` (0: the root).
     pub fn bass(&self, inversion: usize) -> u8 {
         self.tones.get(inversion % self.tones.len().max(1)).copied().unwrap_or(0)
@@ -573,6 +633,9 @@ fn name(root: u8, kind: Kind, full: &[u8]) -> Option<String> {
                 [0, 2, 7] => "sus2",
                 [0, 5, 7] => "sus4",
                 [0, 7] => "5",
+                [0, 4, 7, 9] => "6",
+                [0, 3, 7, 9] => "m6",
+                [0, 2, 4, 7] => "add9",
                 _ => return None,
             };
             s.to_string()
@@ -714,11 +777,11 @@ pub fn maps(scale: &Scale, chord: &Chord, inversion: usize, rule: Rule, role: Ro
         }
         Role::Follow => {
             let snapped = each(&|p| snap(p, &chord.tones));
-            let shifted = each(&|p| shift(p, scale, chord.degree));
+            let shifted = each(&|p| chord.shifted(p, scale));
             match rule {
                 Rule::Snap => Maps { weak: snapped, strong: snapped },
                 Rule::Shift => Maps { weak: shifted, strong: shifted },
-                Rule::ShiftSnap => Maps { weak: shifted, strong: each(&|p| snap(shift(p, scale, chord.degree), &chord.tones)) },
+                Rule::ShiftSnap => Maps { weak: shifted, strong: each(&|p| snap(chord.shifted(p, scale), &chord.tones)) },
             }
         }
     }
@@ -817,7 +880,7 @@ mod tests {
         assert!(s.covered_by(&s.chord(4, Kind::Thirteenth, Voicing::Full).unwrap()));
         assert!(!s.covered_by(&s.chord(4, Kind::Thirteenth, Voicing::Shell).unwrap()));
         let labels: Vec<String> = s.matrix(Voicing::Shell).into_iter().map(|r| r.label).collect();
-        assert_eq!(labels, ["triad", "7th", "9th", "11th", "13th", "sus2", "sus4", "fifth", "quartal", "cluster"]);
+        assert_eq!(labels, ["triad", "7th", "9th", "11th", "13th", "sus2", "sus4"], "the open fifth, quartal and cluster are in the super matrix");
     }
 
     #[test]
@@ -845,8 +908,8 @@ mod tests {
         assert_eq!(cell(&s, 0, Kind::Thirteenth, Voicing::Full).0, "C E A D G");
         let rows = s.matrix(Voicing::Full);
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-        // sus2 = C D A; sus4 = C G A; quartal C G D… all distinct here. Cluster C D E.
-        assert_eq!(labels, ["3 notes", "4 notes", "5 notes", "sus2", "sus4", "fifth", "quartal", "cluster"]);
+        // sus2 = C D A; sus4 = C G A: distinct here.
+        assert_eq!(labels, ["3 notes", "4 notes", "5 notes", "sus2", "sus4"]);
         // Shell 9th: positions root, 3rd, 7th, 9th = C E D G (the 7th wraps to the 2nd).
         assert_eq!(cell(&s, 0, Kind::Ninth, Voicing::Shell).0, "C E D G");
         assert_eq!(s.numeral(0), "I", "plain: C E A is no conventional triad");
@@ -864,13 +927,12 @@ mod tests {
         assert_eq!(cell(&s, 4, Kind::Seventh, Voicing::Full), ("E G# B D#".into(), Some("Emaj7".into())));
         assert_eq!(cell(&s, 4, Kind::Thirteenth, Voicing::Shell), ("E G# D# C".into(), None));
         // Every row stands for a seven-note scale.
-        assert_eq!(s.matrix(Voicing::Shell).len(), 10);
-        // A six-note scale: whole tone. Its triads are augmented; quartal repeats (every third
-        // note of six comes back to the root) and goes.
+        assert_eq!(s.matrix(Voicing::Shell).len(), 7);
+        // A six-note scale: whole tone. Its triads are augmented.
         let w = Scale::of(0, "whole tone").unwrap();
         assert_eq!(cell(&w, 0, Kind::Triad, Voicing::Full), ("C E G#".into(), Some("Caug".into())));
         let labels: Vec<String> = w.matrix(Voicing::Full).into_iter().map(|r| r.label).collect();
-        assert_eq!(labels, ["3 notes", "sus2", "sus4", "fifth", "cluster"]);
+        assert_eq!(labels, ["3 notes", "sus2", "sus4"]);
     }
 
     #[test]

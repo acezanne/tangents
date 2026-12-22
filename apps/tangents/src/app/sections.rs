@@ -117,10 +117,16 @@ pub struct ChordTake {
     pub spans: Vec<ChordSpan>,
 }
 
-/// A part (or a take's pick) cued to play: which part (none: the pick), and how.
+/// The id a progression row has as a [`Section`] (parts' start at 1): it plays and is mixed down
+/// as a part does, but is none (see `super_matrix`).
+pub const ROW_PART: u64 = 0;
+
+/// A part (or a take's pick) cued to play: which part (none: the pick, or a progression row),
+/// which row of the super matrix' (see `super_matrix`), and how.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cued {
     pub id: Option<u64>,
+    pub row: Option<u64>,
     pub run: Run,
 }
 
@@ -163,6 +169,30 @@ impl Play {
     pub fn part_at(&self, song: f64) -> Option<(u64, f64)> {
         let c = self.next.as_ref().filter(|n| song >= n.0 - 1e-9).map_or(&self.now, |n| &n.1);
         c.id.map(|id| (id, song - c.run.anchor))
+    }
+
+    /// The progression row heard (or coming), if any.
+    pub fn row(&self) -> Option<u64> {
+        self.next.as_ref().map_or(self.now.row, |n| n.1.row)
+    }
+
+    /// The progression row heard at the last tick, and the beats since its first cycle began.
+    pub fn row_now(&self) -> Option<(u64, f64)> {
+        self.now.row.map(|id| (id, self.beat - self.now.run.anchor))
+    }
+
+    /// Progression row `id` plays on as `steps` over `beats` from now (it was changed), at the
+    /// place in it reached.
+    fn row_changed(&mut self, id: u64, steps: &[Step], beats: f64) {
+        let beat = self.beat;
+        for (c, coming) in std::iter::once((&mut self.now, false)).chain(self.next.as_mut().map(|n| (&mut n.1, true))) {
+            if c.row == Some(id) && (c.run.steps != steps || (c.run.beats - beats).abs() > 1e-9) {
+                if !coming {
+                    c.run.anchor = beat - c.run.phase(beat);
+                }
+                (c.run.steps, c.run.beats) = (steps.to_vec(), beats.max(1e-9));
+            }
+        }
     }
 
     /// The part heard (or coming), if any.
@@ -251,6 +281,39 @@ impl Tangents {
     /// The part playing or coming, if any.
     pub(super) fn part_playing(&self) -> Option<u64> {
         self.sections.play.as_ref().filter(|p| !p.preview).and_then(Play::part)
+    }
+
+    /// The progression row the chords follow, if one plays with the song.
+    pub(super) fn row_driving(&self) -> Option<u64> {
+        self.sections.play.as_ref().filter(|p| !p.preview).and_then(Play::row)
+    }
+
+    /// Progression row `s` (its id [`ROW_PART`]) of id `row` plays with the song as a part does;
+    /// the chord chosen by hand stays chosen under it. `at_once`: from the bar line just
+    /// passed (the song has only started), else by the chords' timing.
+    pub(super) fn row_play_with(&mut self, row: u64, s: &Section, at_once: bool) {
+        if self.sections.take.is_some() {
+            self.take_close();
+        }
+        // A part playing gives way (the hand's chord is off under it).
+        let before = self.hand_sounding();
+        self.play_cued(s, Some(row), before, at_once);
+    }
+
+    /// The row's chords as they are now (it, or the key, changed while it plays).
+    pub(super) fn row_play_changed(&mut self, row: u64, s: &Section) {
+        if let Some(p) = &mut self.sections.play {
+            p.row_changed(row, &s.steps, s.beats);
+        }
+    }
+
+    /// The row stops: the chord chosen by hand (or none) again, at its next beat or bar.
+    pub(super) fn row_play_stop(&mut self) {
+        if self.row_driving().is_some() {
+            self.sections.play = None;
+            self.sections.sounding = None;
+            self.apply_chords(true);
+        }
     }
 
     // ---- recording ------------------------------------------------------------------------
@@ -406,7 +469,7 @@ impl Tangents {
         let run = Run { steps: sec::from_take(&t.steps, r), beats: r.beats().max(1e-9), anchor: t.cap.origin + r.from };
         let song = t.song;
         self.sections.play = Some(Play {
-            now: Cued { id: None, run },
+            now: Cued { id: None, row: None, run },
             next: None,
             preview: true,
             song,
@@ -436,7 +499,7 @@ impl Tangents {
         let playing = self.sec_playing();
         let run = Run { steps, beats: beats.max(1e-9), anchor };
         self.sections.play = Some(Play {
-            now: Cued { id: None, run },
+            now: Cued { id: None, row: None, run },
             next: None,
             preview: true,
             song: Unwrap::new(self.lap_beats()),
@@ -616,6 +679,17 @@ impl Tangents {
         let before = self.hand_sounding();
         self.chords_off_quietly();
         let playing = self.sec_playing();
+        self.play_cued(&s, None, before, false);
+        if start && !playing && self.sections.fake.is_none() {
+            self.toggle_play();
+        }
+    }
+
+    /// Part `s` (or, with `row`, the progression row of that id) cued: at the chords' timing
+    /// while the song plays, on the bar line there when it does not (or `at_once`); `before`
+    /// holds until then.
+    fn play_cued(&mut self, s: &Section, row: Option<u64>, before: Sounding, at_once: bool) {
+        let playing = self.sec_playing();
         let pos = self.sec_beat();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
@@ -624,11 +698,11 @@ impl Tangents {
         let mut play = self.sections.play.take().filter(|p| !p.preview).unwrap_or_else(|| {
             // Until it comes in, what the hand chose holds.
             let hold = Run { steps: vec![Step { at: 0.0, sound: before }], beats: 1e9, anchor: 0.0 };
-            Play { now: Cued { id: None, run: hold }, next: None, preview: false, song: Unwrap::new(loop_len), told: None, pending: None, came: 0.0, beat: 0.0, was_playing: playing }
+            Play { now: Cued { id: None, row: None, run: hold }, next: None, preview: false, song: Unwrap::new(loop_len), told: None, pending: None, came: 0.0, beat: 0.0, was_playing: playing }
         });
         let song = play.song.beats(pos);
         let bar_line = ((song + 1e-9) / bar).floor() * bar;
-        let (anchor, from) = if !playing {
+        let (anchor, from) = if !playing || at_once {
             (bar_line, song)
         } else {
             match timing {
@@ -637,7 +711,7 @@ impl Tangents {
                 Timing::Now => (bar_line, song),
             }
         };
-        let cued = Cued { id: Some(id), run: Run::of(&s, anchor) };
+        let cued = Cued { id: row.is_none().then_some(s.id), row, run: Run::of(s, anchor) };
         if from <= song + 1e-9 {
             play.now = cued;
             play.next = None;
@@ -649,9 +723,6 @@ impl Tangents {
         play.preview = false;
         self.sections.play = Some(play);
         self.play_tick();
-        if start && !playing && self.sections.fake.is_none() {
-            self.toggle_play();
-        }
     }
 
     /// The part stops: the chord field off (at its next beat or bar), the arrangement as it is.
@@ -1129,7 +1200,7 @@ impl Tangents {
                 let run = Run::of(s, -s.beats / 2.0);
                 let song = Unwrap::new(self.lap_beats());
                 self.sections.play = Some(Play {
-                    now: Cued { id: Some(s.id), run },
+                    now: Cued { id: Some(s.id), row: None, run },
                     next: None,
                     preview: false,
                     song,

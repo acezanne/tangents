@@ -245,3 +245,21 @@ fn a_room_in_another_signature_counts_its_beats_in_quarters() {
     let f = made::fit(&t);
     assert_eq!(f.notes, vec![(60, 0, 480, 90)]);
 }
+
+#[test]
+fn a_project_made_has_the_rooms_scratchpad_and_progression_rows() {
+    use crate::model::chords::{Abs, Kind};
+    use crate::model::progressions;
+    let mut a = entered(None);
+    let e7 = Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10], implied: None };
+    let mut row = progressions::new_row(&[]);
+    row.insert(0, e7.clone(), 4.0);
+    let room = Scoped::alt_mut(&mut a.projects).unwrap();
+    room.set_scratchpad(vec![e7.clone()]);
+    room.set_progressions(vec![row.clone()]);
+    played(&mut a, 120.0, (4, 4), &[(4.0, 60, 1.0)], (1, 2));
+    a.room_make_project().unwrap();
+    let made = &Scoped::main(&a.projects).meta;
+    assert_eq!((&made.scratchpad, &made.progressions), (&vec![e7], &vec![row]));
+    assert!(made.sections.is_empty(), "the rows stay rows");
+}

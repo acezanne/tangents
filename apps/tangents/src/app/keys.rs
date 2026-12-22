@@ -219,6 +219,8 @@ pub fn unless_typing_in(root: &'static str, m: Message) -> Task<Message> {
 pub const MAIN_ROOT: &str = "tangents-main-root";
 pub const SCREENS_ROOT: &str = "tangents-screens-root";
 pub const MATRIX_ROOT: &str = "tangents-matrix-root";
+/// The super matrix window's root container.
+pub const SUPER_ROOT: &str = "tangents-super-root";
 
 /// Focuses field `id` within the window whose root is `root`, leaving the other window's focus
 /// alone (iced's own focus operation goes through every window).

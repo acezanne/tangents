@@ -333,6 +333,14 @@ impl Projects {
         }
     }
 
+    /// The progression rows changed (an undo step, through the canvas' marks).
+    pub fn set_progressions(&mut self, rows: Vec<crate::model::progressions::Progression>) {
+        if self.meta.progressions != rows {
+            self.meta.progressions = rows;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The chord lane's mode: the scratchpad's chords or the key's.
     pub fn set_lane_scratch(&mut self, on: bool) {
         if self.meta.lane_scratch != on {

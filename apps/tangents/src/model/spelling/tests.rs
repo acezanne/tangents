@@ -136,7 +136,7 @@ fn chords_are_spelled_in_thirds_in_their_key() {
     // Sus4 on its fourth's letter: c f g.
     assert_eq!(chord_names(0, "major", 0, Kind::Sus4), ["c", "f", "g"]);
     // A chord outside the key keeps its own simpler spelling: e♭ major in c major.
-    let eb = Abs { root: 3, kind: Kind::Triad, stack: vec![0, 4, 7] };
+    let eb = Abs { root: 3, kind: Kind::Triad, stack: vec![0, 4, 7], implied: None };
     let n: Vec<String> = spell_chord(0, "major", &eb, Voicing::Full).iter().map(Spelled::name).collect();
     assert_eq!(n, ["e♭", "g", "b♭"]);
     // The staff's steps rise and the pitches sound the chord.
@@ -144,7 +144,7 @@ fn chords_are_spelled_in_thirds_in_their_key() {
     assert!(s.windows(2).all(|w| w[0].step < w[1].step && w[0].midi < w[1].midi));
     assert_eq!(s.iter().map(|n| n.midi % 12).collect::<Vec<_>>(), [3, 7, 10]);
     // A shell 13th writes only its voiced tones (g b f e), still on their stack's letters.
-    let g13 = Abs { root: 7, kind: Kind::Thirteenth, stack: vec![0, 4, 7, 10, 2, 5, 9] };
+    let g13 = Abs { root: 7, kind: Kind::Thirteenth, stack: vec![0, 4, 7, 10, 2, 5, 9], implied: None };
     let n: Vec<String> = spell_chord(0, "major", &g13, Voicing::Shell).iter().map(Spelled::name).collect();
     assert_eq!(n, ["g", "b", "f", "e"]);
 }

@@ -93,8 +93,12 @@ pub const FROM_CODE: u8 = 254;
 /// (never snapped again, never captured again).
 pub const FROM_REPLAY: u8 = 253;
 
+/// The super matrix's chords and progression rows (see `super_matrix`): captured as played
+/// notes are, never snapped (a chord is what it says).
+pub const FROM_CHORDS: u8 = 252;
+
 pub fn from_device(port: u8) -> u8 {
-    port.saturating_add(1).min(252)
+    port.saturating_add(1).min(251)
 }
 
 /// A message that reached the piano, as the capture hears it: when, from where (see
@@ -156,7 +160,7 @@ impl Snap {
             // The same key again before its release: struck again.
             return Some(out);
         }
-        let map = if from == FROM_REPLAY {
+        let map = if from == FROM_REPLAY || from == FROM_CHORDS {
             None
         } else if played_back(from) {
             s.file

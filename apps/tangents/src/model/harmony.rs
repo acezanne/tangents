@@ -132,7 +132,7 @@ pub fn abs_of(words: &str) -> Option<crate::model::chords::Abs> {
         "maj9" => (Kind::Ninth, &[0, 4, 7, 11, 2]),
         _ => return None,
     };
-    Some(Abs { root, kind, stack: stack.to_vec() })
+    Some(Abs { root, kind, stack: stack.to_vec(), implied: None })
 }
 
 /// Whether a label's words name a single note ("e2", "f#3"), not a chord.

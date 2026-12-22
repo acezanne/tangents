@@ -287,8 +287,11 @@ impl Tangents {
         }
         let name = Self::made_name();
         let n = name.clone();
+        // The room's scratchpad and progression rows come along (the rows as rows).
+        let (pad, rows) = Scoped::alt(&self.projects).map(|p| (p.meta.scratchpad.clone(), p.meta.progressions.clone())).unwrap_or_default();
         self.install_new(studio, move |m| {
             m.name = n;
+            (m.scratchpad, m.progressions) = (pad, rows);
             let mut s = crate::model::settings::of(&m.tracks, track.0);
             (s.roll, s.roll_chords) = (true, true);
             crate::model::settings::put(&mut m.tracks, track.0, s);

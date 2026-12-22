@@ -23,7 +23,7 @@ fn click(a: &mut Tangents, s: Source) {
 }
 
 fn triad(root: u8, minor: bool) -> Abs {
-    Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7] }
+    Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7], implied: None }
 }
 
 fn held(a: &Tangents) -> Vec<u8> {
@@ -255,7 +255,7 @@ fn the_scratchpad_and_the_lanes_mode_are_saved_and_old_files_load() {
     assert!(!old.contains("scratchpad") && !old.contains("lane_scratch"), "nothing written while empty");
     let back: ProjectFile = serde_json::from_str(&old).unwrap();
     assert!(back.scratchpad.is_empty() && !back.lane_scratch, "an older file loads: empty, the key's chords");
-    p.scratchpad = vec![triad(10, false), Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10] }];
+    p.scratchpad = vec![triad(10, false), Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10], implied: None }];
     p.lane_scratch = true;
     let back: ProjectFile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
     assert_eq!(back, p);
@@ -264,7 +264,7 @@ fn the_scratchpad_and_the_lanes_mode_are_saved_and_old_files_load() {
 #[test]
 fn a_scratchpad_chord_keeps_its_identity_across_keys() {
     let mut a = panel();
-    let e7 = Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10] };
+    let e7 = Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10], implied: None };
     a.projects.set_scratchpad(vec![triad(0, false), e7.clone(), triad(10, false)]);
     let words = |a: &Tangents| -> Vec<String> {
         let (root, mode) = a.panel_key();
@@ -486,4 +486,36 @@ fn the_left_side_sets_the_panels_height_at_full_size() {
         // The right side fits in it: the info as tall as is left, or less.
         assert!(g.scratch_h + g.comp.height + g.trans.h <= g.content_h + 0.01, "{bars} bars: {g:?}");
     }
+}
+
+#[test]
+fn an_off_scale_cell_chooses_drags_and_draws_like_any_other() {
+    let mut a = panel();
+    let rows = a.off_rows();
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), Off::ALL);
+    assert!(rows.iter().all(|r| r.1.len() == 7), "one a degree");
+    // Borrowed vi: Ab, clicked: chosen as an absolute chord with its scale, heard, the notes
+    // moved to it.
+    let ab = rows[0].1[5].clone();
+    click(&mut a, Source::Chord(ab.clone()));
+    assert_eq!(a.projects.meta.chords.pick, Some(Pick::of_abs(ab.clone())));
+    assert_eq!(held(&a), vec![56, 60, 63], "Ab C Eb");
+    let t = a.studio.synth;
+    assert_eq!(a.chord_maps_of(t, None).weak[64], 63);
+    let c_minor = chords::Scale::of(0, "minor").unwrap().mask();
+    assert_eq!(a.lead_scale(t), c_minor, "a lead-in walks along the scale it brings");
+    let _ = a.update(Message::Chords(ChordMsg::Rule(Rule::Shift)));
+    assert_eq!([60, 64, 67].map(|p: usize| a.chord_maps_of(t, None).weak[p]), [68, 72, 75]);
+    // Dragged into the scratchpad it keeps its scale; the project's file keeps it all.
+    send(&mut a, PanelMsg::Press(Source::Chord(ab.clone())));
+    send(&mut a, PanelMsg::Move(Point::new(10.0, 10.0)));
+    send(&mut a, PanelMsg::Move(Point::new(40.0, 40.0)));
+    send(&mut a, PanelMsg::Over(Some(0)));
+    send(&mut a, PanelMsg::Release);
+    assert_eq!(a.projects.meta.scratchpad, vec![ab.clone()]);
+    let back: ProjectFile = serde_json::from_str(&serde_json::to_string(&a.projects.meta).unwrap()).unwrap();
+    assert_eq!((back.scratchpad, back.chords.pick), (vec![ab.clone()], Some(Pick::of_abs(ab))));
+    // A scale with no parallel leaves the borrowed row out.
+    let _ = a.update(Message::SetMode("whole tone".into()));
+    assert_eq!(a.off_rows().iter().map(|r| r.0).collect::<Vec<_>>(), [Off::Leading, Off::Opposite]);
 }

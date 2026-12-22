@@ -117,6 +117,7 @@ impl Tangents {
             m.matrix = s.matrix.clone();
             m.sections = s.sections.clone();
             m.scratchpad = s.scratchpad.clone();
+            m.progressions = s.progressions.clone();
             m.chords.depth = s.depth;
             m.chords = s.chord_set.onto(&m.chords);
         }
@@ -321,7 +322,7 @@ impl Tangents {
         if m.version < crate::model::project::VERSION {
             super::parts::repair_long_starts(&self.studio, &mut tracks);
         }
-        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, chord_set: crate::model::chord_params::Set::of(&m.chords), matrix: m.matrix.clone(), sections: m.sections.clone(), scratchpad: m.scratchpad.clone(),
+        self.canvas.keep(mark, Snapshot { shapes: m.shapes.clone(), grid: m.grid(), tracks, chord_set: crate::model::chord_params::Set::of(&m.chords), matrix: m.matrix.clone(), sections: m.sections.clone(), scratchpad: m.scratchpad.clone(), progressions: m.progressions.clone(),
             group_muted: m.group_muted.clone(),
             group_soloed: m.group_soloed.clone(),
             depth: m.chords.depth,

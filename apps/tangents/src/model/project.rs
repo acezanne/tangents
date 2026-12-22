@@ -82,6 +82,9 @@ pub struct Prefs {
     /// Where the matrix window was last (its place and size, in logical points).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_window: Option<WindowPlace>,
+    /// Where the super matrix window was last (see `app::super_matrix`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub super_window: Option<WindowPlace>,
     /// Where the audio loop dialog was last, in the main window (see `app::loop_dialog`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_dialog: Option<WindowPlace>,
@@ -421,6 +424,7 @@ impl Default for Prefs {
             brick_lufs: false,
             piano_room: None,
             matrix_window: None,
+            super_window: None,
             loop_dialog: None,
             copy_audio_off: false,
             midi_inputs_off: Vec::new(),
@@ -542,6 +546,10 @@ pub struct ProjectFile {
     /// `app::chord_panel`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scratchpad: Vec<crate::model::chords::Abs>,
+    /// The progression rows assembled in the super matrix window (see `model::progressions`).
+    /// Undoable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progressions: Vec<crate::model::progressions::Progression>,
     /// The chord lane shows the scratchpad's chords instead of the key's. A view of the project,
     /// saved with it; not an undo step.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -741,6 +749,7 @@ impl ProjectFile {
             chords: crate::model::chords::Field::default(),
             sections: Vec::new(),
             scratchpad: Vec::new(),
+            progressions: Vec::new(),
             lane_scratch: false,
             extract_grid: true,
             extract_scale: true,

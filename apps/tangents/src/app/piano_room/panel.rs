@@ -184,7 +184,7 @@ impl Tangents {
         let scale = tip(self.room_chooser_bare(r.scale.clone(), Popup::RoomScale, scales, 200.0), "the key's scale");
         let magnet = icon_toggle(Icon::Magnet, r.snap_live, Message::Room(RoomMsg::SnapLive(true)));
         let magnet = tip(magnet, "snap played notes: clicked, typed and midi notes go to the nearest note of the key");
-        row![octave, root, scale, space().width(Length::Fill), magnet].spacing(8).align_y(Alignment::Center).into()
+        row![octave, root, scale, space().width(Length::Fill), crate::app::super_view::open_button(), magnet].spacing(8).align_y(Alignment::Center).into()
     }
 
     /// The time: the tempo, the signature, the bar's beats, the pendulum (the metronome).

@@ -506,8 +506,8 @@ fn the_recognised_chords_are_blocks_and_one_not_kept_offers_its_plus() {
     let _ = a.update(Message::SetRoot(0));
     let _ = a.update(Message::SetMode("major".into()));
     c_then_am7(&mut a, t);
-    let c = Abs { root: 0, kind: Kind::Triad, stack: vec![0, 4, 7] };
-    let am7 = Abs { root: 9, kind: Kind::Seventh, stack: vec![0, 3, 7, 10] };
+    let c = Abs { root: 0, kind: Kind::Triad, stack: vec![0, 4, 7], implied: None };
+    let am7 = Abs { root: 9, kind: Kind::Seventh, stack: vec![0, 3, 7, 10], implied: None };
     let _ = a.update(Message::Chords(ChordMsg::Panel(PanelMsg::Add(c.clone()))));
     let notes = notes_of(&a, t);
     let strip = a.strip_of(t, &notes, false);

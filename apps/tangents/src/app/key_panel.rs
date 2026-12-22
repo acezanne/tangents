@@ -476,7 +476,7 @@ impl Tangents {
         let names = scales::mode_names();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
         let g = self.key_geo(width);
-        let left = row![self.roots_column(root, g.compact), vrule(), self.modes_column(&names, &mode, mode_w, g.shown)].spacing(PAD).padding(PAD).height(Length::Fill);
+        let left = row![self.roots_column(root, g.compact), vrule(), self.modes_column(&names, &mode, mode_w, g.shown, self.view.key_list_top)].spacing(PAD).padding(PAD).height(Length::Fill);
         let right = container(self.info(root, &mode, g.info_w)).padding([PAD, SIDE_PAD]).width(Length::Fill).height(Length::Fill).style(theme::secondary_side);
         let panel = container(row![left, right].height(Length::Fill))
             .padding(Padding { top: EDGE, bottom: EDGE, left: 0.0, right: EDGE })
@@ -489,7 +489,7 @@ impl Tangents {
     /// The twelve roots as blocks in one column (c, c♯, d … b, top to bottom; `compact` less
     /// tall): the chosen one washed in its note colour, the others just their name over their
     /// colour line.
-    fn roots_column(&self, root: u8, compact: bool) -> Element<'_, Message> {
+    pub(super) fn roots_column(&self, root: u8, compact: bool) -> Element<'_, Message> {
         let (h, gap) = if compact { (ROOT_H_COMPACT, ROOT_GAP_COMPACT) } else { (ROOT_H, ROOT_GAP) };
         let mut col = Column::new().spacing(gap).width(roots_w());
         for pc in 0..12u8 {
@@ -499,9 +499,9 @@ impl Tangents {
         col.into()
     }
 
-    /// The mode list, `shown` rows in view.
-    fn modes_column(&self, names: &[&'static str], mode: &str, w: f32, shown: usize) -> Element<'_, Message> {
-        let top = self.view.key_list_top.min(names.len().saturating_sub(shown));
+    /// The mode list, `shown` rows in view from row `top`.
+    pub(super) fn modes_column(&self, names: &[&'static str], mode: &str, w: f32, shown: usize, top: usize) -> Element<'_, Message> {
+        let top = top.min(names.len().saturating_sub(shown));
         let mut col = Column::new().width(Length::Fill);
         for i in top..top + shown {
             let Some(name) = names.get(i) else {
@@ -648,7 +648,7 @@ pub fn root_block<'a>(pc: u8, on: bool) -> button::Button<'a, Message> {
     })
 }
 
-fn vrule<'a>() -> Element<'a, Message> {
+pub(super) fn vrule<'a>() -> Element<'a, Message> {
     container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line())).into()
 }
 

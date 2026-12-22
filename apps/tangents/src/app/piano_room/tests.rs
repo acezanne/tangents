@@ -1247,7 +1247,7 @@ fn the_snap_counts_holders_per_source() {
     use super::sound::{FROM_CODE, FROM_FILE, FROM_HAND, Snap, from_device};
     let s = Snap::default();
     let srcs = [FROM_HAND, FROM_FILE, FROM_CODE, from_device(0), from_device(252)];
-    assert_eq!(from_device(255), 252, "no device is the file, the code or the room's own playback");
+    assert_eq!(from_device(255), 251, "no device is the file, the code or the room's own playback");
     assert_eq!(s.on(srcs[0], 60), Some(60), "the first strikes");
     for f in &srcs[1..] {
         assert_eq!(s.on(*f, 60), None, "the others hold it");

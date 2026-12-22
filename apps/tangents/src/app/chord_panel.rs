@@ -2,8 +2,8 @@
 //! `key_panel`), as wide as the canvas, under the chord lane, pushing the canvas down while it is
 //! open (the lane's chevron opens and closes it, as does its close button; escape closes it).
 //!
-//! **Left**, the matrix (a row per kind, a column per degree, each chord a block as the lane's)
-//! and its options. **Right**, the chord scratchpad on top and under it what the chord the
+//! **Left**, the matrix (a row per kind, a column per degree, each chord a block as the lane's;
+//! under a hairline three rows from outside the scale, see `model::chords::off`) and its options. **Right**, the chord scratchpad on top and under it what the chord the
 //! pointer is on is (else the chosen one, else the key's tonic chord): its name and roman
 //! numeral, its notes spelled in the key and stacked on a staff, a chord diagram for the key
 //! panel's fretted instrument (its switch here too; see `model::fretboard`) and a keyboard with
@@ -47,6 +47,7 @@ use crate::ui::theme::Typeset as _;
 use super::chords::{ChordMsg, plain_block, root_ink};
 use super::{Message, Tangents};
 use crate::model::chord_params::ChordParam;
+use crate::model::chords::off::Off;
 use crate::model::chords::{self, Abs, Kind, LeadIn, Pick, Rule, Timing, Voicing};
 use crate::model::sections::Fit;
 use crate::model::fretboard;
@@ -76,6 +77,8 @@ const EDGE: f32 = 1.0;
 const BLOCK_H_COMPACT: f32 = 17.0;
 const ROW_COMPACT: f32 = 19.0;
 const ROW_GAP: f32 = 3.0;
+/// What the hairline between the scale's rows and the off-scale ones takes, besides a row's gap.
+const DIVIDER_H: f32 = 5.0;
 /// A matrix column's narrowest pitch.
 const MIN_PITCH: f32 = 20.0;
 /// The options' left inset (in line with the row labels' words).
@@ -133,6 +136,8 @@ const VELOCITY: u8 = 92;
 pub enum Source {
     /// A matrix cell: its degree and kind.
     Cell(usize, Kind),
+    /// An off-scale row's chord.
+    Chord(Abs),
     /// A scratchpad chord by its place.
     Scratch(usize),
     /// The chord a block chord on the canvas plays (its popup's chord), by the shape's place.
@@ -219,7 +224,7 @@ pub fn pad_rows(w: f32, n: usize) -> (usize, f32) {
 }
 
 /// A drop line's width between scratchpad chords.
-const PAD_SLOT: f32 = 3.0;
+pub(super) const PAD_SLOT: f32 = 3.0;
 
 /// The pitches a chord's preview plays: its voiced tones from the inversion's on up, stacked
 /// from the octave under middle c (as the chord engine would land a track's notes on them).
@@ -404,7 +409,7 @@ impl Tangents {
     // ---- the scratchpad ------------------------------------------------------------------------
 
     /// The scratchpad as `pad`, one undo step `label`.
-    fn put_scratchpad(&mut self, label: &str, pad: Vec<Abs>) {
+    pub(super) fn put_scratchpad(&mut self, label: &str, pad: Vec<Abs>) {
         if pad == self.projects.meta.scratchpad {
             return;
         }
@@ -419,7 +424,7 @@ impl Tangents {
     /// Adds `a` at `at` (none: the end); one already there pulses instead. Whether it was added.
     pub(super) fn scratch_add(&mut self, a: Abs, at: Option<usize>) -> bool {
         let pad = &self.projects.meta.scratchpad;
-        if let Some(i) = pad.iter().position(|c| *c == a) {
+        if let Some(i) = pad.iter().position(|c| c.same(&a)) {
             self.chords.panel.pulse = Some((i, Instant::now()));
             return false;
         }
@@ -431,7 +436,7 @@ impl Tangents {
     }
 
     /// Moves chord `from` to land before place `to` (in the list as it is).
-    fn scratch_move(&mut self, from: usize, to: usize) {
+    pub(super) fn scratch_move(&mut self, from: usize, to: usize) {
         let mut pad = self.projects.meta.scratchpad.clone();
         if from >= pad.len() {
             return;
@@ -444,14 +449,14 @@ impl Tangents {
 
     /// Whether `a` is in the scratchpad.
     pub(super) fn in_scratchpad(&self, a: &Abs) -> bool {
-        self.projects.meta.scratchpad.contains(a)
+        self.projects.meta.scratchpad.iter().any(|c| c.same(a))
     }
 
     // ---- what the panel shows ------------------------------------------------------------------
 
     /// The key the panel reads the matrix in: the active instrument's (its root, the mode
     /// borrowed or its own).
-    fn panel_key(&self) -> (u8, String) {
+    pub(super) fn panel_key(&self) -> (u8, String) {
         let (root, mode) = self.key_of_active();
         (root, self.projects.meta.chords.borrow.clone().unwrap_or(mode))
     }
@@ -470,6 +475,14 @@ impl Tangents {
     /// What the info shows: the chord hovered, else the one chosen, else the tonic's triad.
     pub(super) fn info_chord(&self) -> Option<Abs> {
         self.chords.panel.hover.clone().or_else(|| self.chosen_abs()).or_else(|| self.cell_abs(0, Kind::Triad))
+    }
+
+    /// The off-scale rows for the key the panel reads (a row its scale has no sensible chords
+    /// for is left out).
+    pub(super) fn off_rows(&self) -> Vec<(Off, Vec<Abs>)> {
+        let (_, mode) = self.panel_key();
+        let Some(scale) = self.chord_scale() else { return Vec::new() };
+        Off::ALL.into_iter().filter_map(|r| scale.off_row(&mode, r).map(|c| (r, c))).collect()
     }
 
     // ---- messages ----------------------------------------------------------------------------
@@ -503,6 +516,7 @@ impl Tangents {
                 p.press = None;
                 match s {
                     Source::Cell(d, k) => self.chord_click(ChordMsg::Pick(Some((d, k))), true),
+                    Source::Chord(a) => self.chord_click(ChordMsg::Abs(a), true),
                     Source::Scratch(i) => {
                         if let Some(a) = self.projects.meta.scratchpad.get(i).cloned() {
                             self.chord_click(ChordMsg::Abs(a), true);
@@ -613,7 +627,7 @@ impl Tangents {
                 }
             }
             Source::Scratch(i) => self.scratch_move(i, at),
-            Source::Block(_) => {
+            Source::Chord(_) | Source::Block(_) => {
                 if let Some(a) = self.dragged_chord(&src) {
                     self.scratch_add(a, Some(at));
                 }
@@ -746,8 +760,8 @@ impl Tangents {
     /// The left side's height: the matrix, the options' lines and their note (beside the
     /// transition block's caption when that runs across the panel).
     fn left_h(&self, l: &Layout, t: &Trans) -> f32 {
-        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.chord_set().voicing).len()) as f32;
-        let grid = rows * l.row - (l.row - l.block.1);
+        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.chord_set().voicing).len()) + self.off_rows().len();
+        let grid = rows as f32 * l.row - (l.row - l.block.1) + DIVIDER_H;
         grid + 6.0 + flow(&self.option_widths(option_pad(l)), l.options).len() as f32 * t.line + if t.strip { 0.0 } else { NOTE_H }
     }
 
@@ -886,7 +900,8 @@ impl Tangents {
         } else {
             Vec::new()
         };
-        plain_block(abs_label(a, scale, size.0, tint), on, glow, tint, inks, size, hot)
+        let (root, mode) = self.panel_key();
+        plain_block(abs_label(a, a.name_in(root, &mode), scale, size.0, tint), on, glow, tint, inks, size, hot)
     }
 
     /// The matrix: a row per kind, its label in the column under the lane's "off", then a block
@@ -927,7 +942,39 @@ impl Tangents {
             }
             grid = grid.push(line);
         }
-        grid.into()
+        // The off-scale rows apart, under a hairline: quieter blocks, their colours held back.
+        let (root, mode) = self.panel_key();
+        let rule = container(container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line_strong()))).width(l.matrix_w).center_y(DIVIDER_H);
+        let mut off = Column::new().spacing(l.row - bh);
+        for (r, cells) in self.off_rows() {
+            let (words, size) = off_label(r, bw);
+            let words = text(words).type_size(size).color(theme::text_faint()).wrapping(text::Wrapping::None);
+            let words = container(words).width(bw).center_x(bw).center_y(bh).padding(Padding { bottom: super::chords::BLOCK_FOOT, ..Padding::ZERO }).clip(true);
+            let mut line = Row::new().spacing(l.gap).align_y(Alignment::Center).height(bh).push(words);
+            for a in cells {
+                let on = sounding.and_then(|p| p.abs.as_ref()).is_some_and(|b| b.same(&a));
+                let hot = self.chords.panel.hover.as_ref() == Some(&a);
+                let quiet = |c: iced::Color| if on || hot { c } else { theme::fade(c, 0.45) };
+                let name = a.name().map(|_| a.name_in(root, &mode));
+                let label = chord_words(name.as_deref(), &a.tones(self.chord_set().voicing), bw);
+                let inks = if self.look.prefs.note_colours.by_note() { a.full().iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
+                let tint = Some(quiet(self.chord_tint(a.root).unwrap_or_else(theme::accent)));
+                let b = plain_block(label, on, if on { glow } else { 1.0 }, tint, inks, (bw, bh), hot);
+                let src = Source::Chord(a.clone());
+                line = line.push(
+                    mouse_area(b)
+                        .on_press(msg(PanelMsg::Press(src.clone())))
+                        .on_release(msg(PanelMsg::Click(src)))
+                        .on_enter(msg(PanelMsg::Hover(a.clone())))
+                        .on_exit(msg(PanelMsg::HoverOut(a)))
+                        .interaction(iced::mouse::Interaction::Pointer),
+                );
+            }
+            off = off.push(line);
+        }
+        // (The column's own gap above the hairline and half of it under: in all a row's gap and
+        // the divider.)
+        column![grid, space().height((l.row - bh) / 2.0), rule, space().height((l.row - bh) / 2.0), off].into()
     }
 
     /// The scratchpad: its header (and the panel's close button), then its chords in a row,
@@ -937,7 +984,7 @@ impl Tangents {
         let pad = &self.projects.meta.scratchpad;
         let count = if pad.is_empty() { String::new() } else { format!("{}", pad.len()) };
         let head =
-            row![caption("scratchpad"), text(count).type_size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), close_button()]
+            row![caption("scratchpad"), text(count).type_size(theme::CAPTION).color(theme::text_faint()), space().width(Length::Fill), super::super_view::open_button(), close_button()]
                 .spacing(6)
                 .align_y(Alignment::Center)
                 .height(PAD_HEAD_H);
@@ -1028,7 +1075,7 @@ impl Tangents {
         let a = self.info_chord();
         let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
         let scale = self.chord_scale();
-        let symbol = a.as_ref().map_or_else(String::new, |a| a.name().unwrap_or_else(|| a.symbol()));
+        let symbol = a.as_ref().map_or_else(String::new, |a| a.name_in(key_root, &key_mode));
         let numeral = a.as_ref().zip(scale.as_ref()).and_then(|(a, s)| a.numeral(s)).unwrap_or_default();
         // Always seven slots for the notes' names (the widgets keep their shape on hover); an
         // empty one takes no room.
@@ -1211,6 +1258,14 @@ impl Tangents {
             let (d, k) = s.split_once(',')?;
             Some((d.parse().ok()?, kind(k)?))
         };
+        // `<d>,<kind>` or, in an off-scale row, `<d>,<borrowed|leading|opposite>`.
+        let source = |a: &Tangents, s: &str| -> Option<Source> {
+            let (d, k) = s.split_once(',')?;
+            match Off::ALL.into_iter().find(|o| o.label() == k) {
+                Some(o) => a.off_rows().into_iter().find(|r| r.0 == o)?.1.get(d.parse::<usize>().ok()?).cloned().map(Source::Chord),
+                None => cell(s).map(|(d, k)| Source::Cell(d, k)),
+            }
+        };
         let mut parts = spec.split(':').filter(|s| !s.is_empty()).peekable();
         while let Some(p) = parts.next() {
             if let Some(n) = p.strip_prefix("pad=") {
@@ -1229,17 +1284,17 @@ impl Tangents {
                 let pad: Vec<Abs> = order.iter().take(n).filter_map(|(d, k)| self.cell_abs(*d, *k)).collect();
                 self.projects.set_scratchpad(pad);
             } else if let Some(c) = p.strip_prefix("hover=") {
-                let Some((d, k)) = cell(c) else { return false };
-                self.chords.panel.hover = self.cell_abs(d, k);
+                let Some(s) = source(self, c) else { return false };
+                self.chords.panel.hover = self.dragged_chord(&s);
             } else if let Some(t) = p.strip_prefix("tab=") {
                 let Some(t) = TabInstrument::parse(t) else { return false };
                 self.view.tab_inst = t;
             } else if let Some(c) = p.strip_prefix("drag=") {
-                let Some((d, k)) = cell(c) else { return false };
+                let Some(s) = source(self, c) else { return false };
                 let l = self.panel_geo().l;
                 let x = l.left + SIDE_PAD + PAD_W;
                 let p = &mut self.chords.panel;
-                p.press = Some(Source::Cell(d, k));
+                p.press = Some(s);
                 p.dragging = true;
                 p.at = Some(Point::new(x, PAD + PAD_HEAD_H + PAD_BLOCK_H * 0.75));
                 p.drop_at = Some(1);
@@ -1329,10 +1384,15 @@ impl Tangents {
 
 /// A matrix cell's words: its name where it fits, else its tones run together.
 fn cell_label<'a>(c: &chords::Chord, w: f32) -> Element<'a, Message> {
-    let tones = || c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
-    match &c.name {
+    chord_words(c.name.as_deref(), &c.tones, w)
+}
+
+/// [`cell_label`] of a chord called `name` (none: no conventional name) with `tones`.
+pub(super) fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32) -> Element<'a, Message> {
+    let tones = || tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
+    match name {
         Some(n) if est_block(n) * 0.95 <= w - 4.0 => {
-            text(n.clone()).type_size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
+            text(n.to_string()).type_size(if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM }).wrapping(text::Wrapping::None).into()
         }
         Some(n) => text(short_name(n)).type_size(theme::CAPTION - 0.5).wrapping(text::Wrapping::None).into(),
         None => {
@@ -1355,14 +1415,29 @@ fn row_label(kind: Kind, label: &str, w: f32) -> (String, f32) {
     }
     let short = match kind {
         Kind::Triad => "tri",
-        Kind::Fifth => "5th",
-        Kind::Quartal => "4ths",
-        Kind::Cluster => "cl",
         Kind::Sus2 => "s2",
         Kind::Sus4 => "s4",
         _ => label,
     };
     (short.to_string(), 9.0)
+}
+
+/// An off-scale row's label, as [`row_label`]: whole where it fits, else short.
+fn off_label(r: Off, w: f32) -> (&'static str, f32) {
+    let l = r.label();
+    let n = l.len() as f32;
+    if n * 5.4 <= w - 4.0 {
+        return (l, theme::CAPTION);
+    }
+    if n * 4.7 <= w - 2.0 {
+        return (l, 9.0);
+    }
+    let short = match r {
+        Off::Borrowed => "borr",
+        Off::Leading => "lead",
+        Off::Opposite => "opp",
+    };
+    (short, 9.0)
 }
 
 /// A chord's name for a narrow cell: "maj" as "M", "m7b5" as "ø7" (Cmaj13 → CM13, Bm7b5 → Bø7).
@@ -1372,8 +1447,7 @@ pub fn short_name(n: &str) -> String {
 
 /// An absolute chord's words in a block `w` wide: the numeral over… beside its name when both
 /// fit, else the one that does (the numeral in the key, the symbol outside it).
-fn abs_label<'a>(a: &Abs, scale: &chords::Scale, w: f32, tint: Option<iced::Color>) -> Element<'a, Message> {
-    let name = a.name().unwrap_or_else(|| a.symbol());
+pub(super) fn abs_label<'a>(a: &Abs, name: String, scale: &chords::Scale, w: f32, tint: Option<iced::Color>) -> Element<'a, Message> {
     let numeral = a.numeral(scale);
     match numeral {
         Some(num) if est_block(&num) + est_block(&name) * 0.85 + 6.0 <= w - 6.0 => row![
@@ -1384,12 +1458,12 @@ fn abs_label<'a>(a: &Abs, scale: &chords::Scale, w: f32, tint: Option<iced::Colo
         .align_y(Alignment::End)
         .into(),
         Some(num) if est_block(&num) <= w - 4.0 => text(num).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None).into(),
-        _ => text(name).type_size(if est_block(&a.symbol()) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
+        _ => text(name.clone()).type_size(if est_block(&name) <= w - 4.0 { theme::TEXT_SM } else { theme::CAPTION }).wrapping(text::Wrapping::None).into(),
     }
 }
 
 /// Where a dragged chord would land: a thin accent line, else nothing (the same widget).
-fn drop_line<'a>(on: bool, w: f32) -> Element<'a, Message> {
+pub(super) fn drop_line<'a>(on: bool, w: f32) -> Element<'a, Message> {
     container(space())
         .width(w)
         .height(PAD_BLOCK_H - 4.0)

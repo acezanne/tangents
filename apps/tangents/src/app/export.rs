@@ -98,6 +98,11 @@ fn clock(secs: f64) -> String {
 /// A part's mixdown plan: the maps the tracks start from, their single notes, the changes.
 type Plan = (Vec<(TrackId, PitchMap)>, Vec<(TrackId, Arc<NoteSounds>)>, Vec<PitchChange>);
 
+/// Which part `s` is (none: a progression row, see `sections::ROW_PART`).
+fn part_id(s: &Section) -> Option<u64> {
+    (s.id != super::sections::ROW_PART).then_some(s.id)
+}
+
 impl Tangents {
     pub(super) fn export_msg(&mut self, m: ExportMsg) -> Task<Message> {
         match m {
@@ -178,7 +183,7 @@ impl Tangents {
             job = job.with_pitch_plan(&init, changes).with_pitch_notes(notes);
         }
         let pass = self.studio.samples_at(self.studio.total_ticks()) as f64;
-        job = job.with_pitch_depth(self.projects.meta.chords.depth.now()).with_mod_part(part.as_ref().map(|p| (p.0.id, pass)));
+        job = job.with_pitch_depth(self.projects.meta.chords.depth.now()).with_mod_part(part.as_ref().and_then(|p| part_id(&p.0)).map(|id| (id, pass)));
         let (progress, cancel, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (p, c, d) = (Arc::clone(&progress), Arc::clone(&cancel), Arc::clone(&done));
         std::thread::Builder::new()
@@ -233,8 +238,11 @@ impl Tangents {
     /// whole cycle of it takes, and whether the part ends with them (see
     /// `model::sections::mixdown_loops`).
     pub(super) fn mixdown_part(&self) -> Option<(Section, u32, bool)> {
-        let id = self.part_playing()?;
-        let s = self.projects.meta.sections.iter().find(|s| s.id == id)?.clone();
+        // (A progression row playing is mixed down as a part is: see `super_matrix`.)
+        let s = match self.part_playing() {
+            Some(id) => self.projects.meta.sections.iter().find(|s| s.id == id)?.clone(),
+            None => self.row_section(self.row_driving()?)?,
+        };
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let arrangement = self.loop_beats();
         let (loops, whole) = sections::mixdown_loops(s.beats, arrangement, self.studio.ticks_per_bar() as f64 / tpq);
@@ -247,7 +255,7 @@ impl Tangents {
     /// sample the player would be told it (beats from the start times the samples a beat,
     /// rounded, as `app::sections` tells the live table), counted straight on across the loops.
     pub(super) fn part_plan(&mut self, s: &Section, passes: u32) -> Plan {
-        self.chord_plan(&Run::of(s, 0.0), Some(s.id), passes)
+        self.chord_plan(&Run::of(s, 0.0), part_id(s), passes)
     }
 
     /// [`Self::part_plan`] of any run of chords (of part `part`, if it is one's), with the steps
@@ -323,7 +331,8 @@ impl Tangents {
             None => format!("{bars} bars · {time} + tail"),
             Some((s, loops, whole)) => {
                 let what = if whole { "whole cycles" } else { "cut at the cap" };
-                format!("part {} · {loops} loops a cycle ({what}) · {bars} bars · {time} + tail", s.name.to_lowercase())
+                let kind = if part_id(&s).is_some() { "part " } else { "" };
+                format!("{kind}{} · {loops} loops a cycle ({what}) · {bars} bars · {time} + tail", s.name.to_lowercase())
             }
         }
     }

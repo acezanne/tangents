@@ -353,6 +353,11 @@ fn the_sends_pad_with_its_lane_faded_rests() {
 }
 
 #[test]
+fn the_super_matrix_window_rests() {
+    rests("super matrix", |l| msg(l, "super:demo"));
+}
+
+#[test]
 fn a_matrix_curve_row_on_a_pad_rests() {
     rests("matrix shapes", |l| msg(l, "matrix-shapes:3"));
 }

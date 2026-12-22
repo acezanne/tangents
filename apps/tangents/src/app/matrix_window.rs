@@ -410,6 +410,8 @@ impl Tangents {
         crate::ui::theme::set_scroll_pinned(self.scroll_from_margin && self.scroll_fading());
         let content = if self.mx.window == Some(id) {
             self.matrix_view()
+        } else if self.super_ui.window == Some(id) {
+            self.super_view()
         } else {
             // The welcome screen or the main one, or both while they slide (see `slide`).
             self.screens()
@@ -419,7 +421,13 @@ impl Tangents {
     }
 
     pub fn title(&self, id: window::Id) -> String {
-        if self.mx.window == Some(id) { "tangents · matrix".into() } else { "tangents".into() }
+        if self.mx.window == Some(id) {
+            "tangents · matrix".into()
+        } else if self.super_ui.window == Some(id) {
+            "tangents · super matrix".into()
+        } else {
+            "tangents".into()
+        }
     }
 
     pub fn matrix_open(&self) -> bool {
@@ -428,6 +436,9 @@ impl Tangents {
 
     /// A window's own event: the matrix window's to it, the main window's as they always were.
     pub(super) fn window_msg(&mut self, id: window::Id, m: Message) -> Task<Message> {
+        if self.super_ui.window == Some(id) {
+            return self.super_window_msg(m);
+        }
         if self.mx.window != Some(id) {
             return match m {
                 Message::Resized(s) => {

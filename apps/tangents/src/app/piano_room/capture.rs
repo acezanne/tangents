@@ -120,6 +120,7 @@ fn source(from: u8) -> String {
     match from {
         sound::FROM_HAND => "hand".into(),
         sound::FROM_CODE => "code".into(),
+        sound::FROM_CHORDS => "chords".into(),
         d => format!("device {d}"),
     }
 }
@@ -410,7 +411,7 @@ impl Tangents {
             // Played by hand, a device or the code: a capture loaded goes, the view comes back
             // to now.
             // The library's search hears what is played by hand or on a device.
-            if live && e.kind == 0x90 && e.from != sound::FROM_CODE && self.room.find.open {
+            if live && e.kind == 0x90 && !matches!(e.from, sound::FROM_CODE | sound::FROM_CHORDS) && self.room.find.open {
                 self.find_heard(e.d1, e.at);
                 heard_notes = true;
             }

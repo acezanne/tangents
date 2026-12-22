@@ -84,6 +84,8 @@ mod margin;
 mod margin_play;
 pub mod matrix;
 mod matrix_view;
+pub mod super_matrix;
+mod super_view;
 pub mod matrix_window;
 mod midi;
 pub mod midi_drop;
@@ -526,6 +528,8 @@ pub enum Message {
     Resized(Size),
     /// The matrix window and what is in it (see `matrix_window`).
     Matrix(matrix_window::MatrixMsg),
+    /// The super matrix window (see `super_matrix`).
+    Super(super_matrix::SuperMsg),
     /// The controllers' settings (MIDI inputs, the gamepads' dead zone).
     Controls(controllers::ControlsMsg),
     /// A gamepad's general control pressed: its name and the button (see `pad_keys`).
@@ -758,6 +762,8 @@ pub struct Tangents {
     pub(crate) events: events::EventsState,
     /// The windows, and the matrix window's own state (see `matrix_window`).
     pub(crate) mx: matrix_window::MatrixUi,
+    /// The super matrix window (see `super_matrix`).
+    pub(crate) super_ui: super_matrix::SuperUi,
     /// The toolbar's add menu opening on hover (see `add_hover`).
     add_hover: add_hover::AddHover,
     /// Drum variance: the player's table and what feeds it (see `variance`).
@@ -1100,6 +1106,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     if let Some(what) = name.strip_prefix("key-panel") {
         return app.look_key_panel(what);
     }
+    // The super matrix window (see `super_matrix`).
+    if let Some(spec) = name.strip_prefix("super:") {
+        return app.look_super(spec);
+    }
     if let Some(spec) = name.strip_prefix("nudge:") {
         return app.look_nudge(spec);
     }
@@ -1329,6 +1339,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "perf-slider" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Slider)),
         "phone" => Message::Phone(phone::PhoneMsg::Toggle),
         "matrix" => Message::Matrix(matrix_window::MatrixMsg::Open),
+        "super" => Message::Super(super_matrix::SuperMsg::Open),
         // The matrix's picker on its "chords" kind (the chord and part selectors), a new curve
         // and the chord picked; `matrix-pick` alone: every kind.
         "matrix-pick" | "matrix-chords" => {
@@ -1991,6 +2002,7 @@ impl Tangents {
         let event_prefs = projects.store.as_ref().and_then(|s| s.prefs().events).unwrap_or_default();
         let events_state = events::EventsState::with(event_prefs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
+        let super_place = projects.store.as_ref().and_then(|s| s.prefs().super_window);
         let loop_place = projects.store.as_ref().and_then(|s| s.prefs().loop_dialog);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
@@ -2158,6 +2170,7 @@ impl Tangents {
             sections: sections::SectionState::default(),
             events: events_state,
             mx: matrix_window::MatrixUi::new(matrix_place),
+            super_ui: super_matrix::SuperUi::new(super_place),
             add_hover: add_hover::AddHover::default(),
             variance,
             editors_h: std::cell::Cell::new(0.0),
@@ -2281,6 +2294,8 @@ impl Tangents {
         self.carry_settle(false);
         self.key_panel_follow();
         self.chord_panel_follow(std::time::Instant::now());
+        // The super matrix follows what it is attached to (closed with it).
+        let task = if self.super_window().is_some() { Task::batch([task, self.super_follow()]) } else { task };
         // Room for the tracks under the canvas (see `fit_lanes`).
         self.lane_fit_follow();
         // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
@@ -2607,6 +2622,7 @@ impl Tangents {
             Message::In(id, m) => return self.window_msg(id, *m),
             Message::Moved(_) | Message::Resized(_) => {}
             Message::Matrix(m) => return self.matrix_msg(m),
+            Message::Super(m) => return self.super_msg(m),
             Message::Controls(m) => self.controls_msg(m),
             Message::PadKey(pad, button) => return self.pad_key(&pad, button),
             Message::CanvasInst(i) => self.canvas_inst(i),
@@ -2653,6 +2669,7 @@ impl Tangents {
             ("auto-automate lane", self.auto_live()),
             ("rec lane", self.rec_lane_live()),
             ("sections", self.sections_live()),
+            ("super matrix", self.super_live()),
             ("zoom glide", self.zoom_gliding()),
             ("draw edge scroll", self.wrap_scrolling()),
             ("scroll fade", self.scroll_fading()),
@@ -2770,6 +2787,9 @@ impl Tangents {
     fn close_requested(&mut self) -> Task<Message> {
         // The matrix window's place is kept for next time.
         self.keep_matrix_place();
+        // The super matrix' too, and what plays from it stops.
+        self.super_silence();
+        self.keep_super_place();
         // A session being recorded is ended and kept in the project.
         self.end_session(None, false);
         self.player.close_editors();

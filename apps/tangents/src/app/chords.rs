@@ -483,6 +483,10 @@ impl Tangents {
     /// borrowed mode on the track's root), else the key the track hears.
     pub(super) fn lead_scale(&self, t: TrackId) -> u16 {
         let (root, mode, _) = self.heard_key(t);
+        // A chord from outside the key: the scale it brings.
+        if let Some(s) = self.sounding_pick().and_then(|p| p.abs.as_ref()).and_then(|a| a.implied.as_ref()).and_then(chords::Implied::scale) {
+            return s.mask();
+        }
         let mode = self.sounding_pick().and_then(|p| p.mode.clone()).unwrap_or(mode);
         chords::Scale::of(root, &mode).map_or(0, |s| s.mask())
     }
@@ -672,11 +676,12 @@ impl Tangents {
         if scratch {
             let chosen = sounding.and_then(|p| p.abs.as_ref());
             let voicing = field.voicing;
+            let (key_root, key_mode) = self.panel_key();
             for a in pad {
                 let on = chosen == Some(a);
                 let root = tint(a.root);
                 let inks = if self.look.prefs.note_colours.by_note() { a.tones(voicing).iter().map(|pc| root_ink(*pc)).collect() } else { Vec::new() };
-                let name = a.name().unwrap_or_else(|| a.symbol());
+                let name = a.name_in(key_root, &key_mode);
                 let label = match a.numeral(&scale) {
                     Some(num) => label_for(num, name, root),
                     None if fit.label == Label::None => space().into(),

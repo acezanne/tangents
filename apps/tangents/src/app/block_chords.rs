@@ -35,6 +35,7 @@ impl Tangents {
     pub(super) fn dragged_chord(&self, src: &Source) -> Option<Abs> {
         match src {
             Source::Cell(d, k) => self.cell_abs(*d, *k),
+            Source::Chord(a) => Some(a.clone()),
             Source::Scratch(i) => self.projects.meta.scratchpad.get(*i).cloned(),
             Source::Block(i) => self.canvas.shapes.get(*i).and_then(|s| self.block_chord(s)),
         }

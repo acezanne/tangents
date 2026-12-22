@@ -1,0 +1,445 @@
+//! The super matrix window's view (its state and messages: `super_matrix`): the title strip with
+//! the key, the grid (a row a chord quality, a column a root, by fifths from the tonic), and
+//! under it the scratchpad and the progression rows.
+//!
+//! The key's chords stand out (their colour, full ink); the others are fainter the fewer of
+//! their notes are in the scale. A chord sounding is lit wherever it is.
+
+use super::chord_panel::{PAD_SLOT, abs_label, chord_words, insertion, pad_rows};
+use super::chords::{plain_block, root_ink};
+use super::key_panel::{self, KeyMsg};
+use super::super_matrix::{Cell, Edge, From, MODES_IN_VIEW, Over, SuperMsg};
+use super::{Message, Tangents};
+use crate::model::chords::{Abs, Scale};
+use crate::model::progressions::Progression;
+use crate::model::scales::{NOTE_NAMES, mode_names};
+use crate::model::super_chords::QUALITIES;
+use crate::ui::backdrop::Backdrop;
+use crate::ui::controls;
+use crate::ui::icons::Icon;
+use crate::ui::menu::{self, caption};
+use crate::ui::popover::{Align, anchored};
+use crate::ui::theme::{self, Typeset as _};
+use iced::mouse::Interaction;
+use iced::widget::tooltip::Position;
+use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, stack, text, text_input};
+use iced::{Alignment, Color, Element, Length, Padding};
+
+const TITLE_H: f32 = 44.0;
+const LIGHTS_W: f32 = if cfg!(target_os = "macos") { 78.0 } else { 18.0 };
+/// The window's sides, the row labels' column, a cell's height and the gaps.
+const SIDE: f32 = 16.0;
+const LABEL_W: f32 = 58.0;
+const CELL_H: f32 = 20.0;
+const GAP: f32 = 2.0;
+const HEAD_H: f32 = 18.0;
+/// The scratchpad's blocks, a progression row's height, its name's and its buttons' room.
+const PAD_H: f32 = 32.0;
+const ROW_H: f32 = 34.0;
+const NAME_W: f32 = 86.0;
+const TOOLS_W: f32 = 84.0;
+/// A block's edge to drag.
+const EDGE_W: f32 = 7.0;
+/// The most of the window's height the scratchpad and the rows take (they scroll past it).
+const LOWER_SHARE: f32 = 0.5;
+/// The least bars a row shows room for.
+const LEAST_BARS: f64 = 4.0;
+
+fn msg(m: SuperMsg) -> Message {
+    Message::Super(m)
+}
+
+fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Position) -> Element<'a, Message> {
+    iced::widget::tooltip(e, container(text(s).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
+}
+
+/// The button that opens the window (the chord panel's, the piano room's).
+pub(super) fn open_button<'a>() -> Element<'a, Message> {
+    tip(
+        menu::icon_button(Icon::Window, 11.0, Some(msg(SuperMsg::Open)), false),
+        "super matrix: every chord, the scratchpad and progressions, in a window of its own",
+        Position::Bottom,
+    )
+}
+
+/// A small button over a block's corner, there while the pointer is on the block (else an empty
+/// place of the same shape).
+fn corner<'a>(which: Icon, on: Option<SuperMsg>, h: f32) -> Element<'a, Message> {
+    let Some(m) = on else { return space().into() };
+    let b = button(container(crate::ui::icons::icon(which, 8.0, theme::text())).center(Length::Fill))
+        .width(13)
+        .height(13)
+        .padding(0)
+        .style(theme::icon_button(true))
+        .on_press(msg(m));
+    container(b).width(Length::Fill).height(h).align_right(Length::Fill).padding(1).into()
+}
+
+/// Points a beat takes in a row's lane `w` wide: the longest row fits, with room for a bar more,
+/// and [`LEAST_BARS`] at the least.
+pub fn per_beat(rows: &[Progression], w: f32, bar: f64) -> f32 {
+    let longest = rows.iter().map(Progression::beats).fold(0.0, f64::max);
+    w / (longest + bar).max(LEAST_BARS * bar).max(1.0) as f32
+}
+
+/// Where a chord dropped at `x` in a row's lane lands: before the block whose first half it is
+/// over.
+pub fn row_insertion(r: &Progression, x: f32, per_beat: f32) -> usize {
+    let beat = f64::from(x / per_beat.max(0.01));
+    (0..r.blocks.len()).find(|i| beat < r.start(*i) + r.blocks[*i].beats / 2.0).unwrap_or(r.blocks.len())
+}
+
+/// Where one dropped at (`x`, `y`) in the scratchpad's tray lands: `per` blocks `bw` wide a line.
+pub fn pad_insertion(n: usize, x: f32, y: f32, (per, bw): (usize, f32), h: f32) -> usize {
+    let pitch = bw + PAD_SLOT + 2.0;
+    let line = (y / h).max(0.0) as usize;
+    let i = ((x / pitch).max(0.0) as usize).min(per.saturating_sub(1));
+    (line * per + insertion(i, x - i as f32 * pitch, pitch)).min(n)
+}
+
+impl Tangents {
+    pub(super) fn super_view(&self) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        let size = u.size();
+        let inner = size.width - 2.0 * SIDE - theme::SCROLL_GUTTER;
+        let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(SuperMsg::Drag));
+        let lower = column![self.super_pad(inner), self.super_progressions(inner)].spacing(10);
+        let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
+            .max_height((size.height - TITLE_H) * LOWER_SHARE);
+        let grid =
+            theme::scroll(container(self.super_cells(inner)).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Fill);
+        let rule = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
+        let body = column![self.super_head(inner), grid, rule, lower]
+            .spacing(8)
+            .padding(Padding { top: 0.0, right: SIDE, bottom: SIDE, left: SIDE })
+            .height(Length::Fill);
+        let content = mouse_area(column![self.super_title(), body]).on_move(|p| msg(SuperMsg::Move(p)));
+        // The chord dragged, under the pointer.
+        let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging).and_then(|s| self.super_chord(s)), u.at) {
+            (Some(a), Some(at)) => iced::widget::pin(self.super_block(&a, (62.0, 26.0), true, true)).x(at.x - 31.0).y(at.y - 13.0).into(),
+            _ => iced::widget::pin(space()).into(),
+        };
+        let mut layers = stack![Backdrop, strip, content, ghost];
+        if let Some((s, _)) = &self.status {
+            let toast = container(text(s.clone()).type_size(theme::TEXT_SM)).padding([8, 16]).style(theme::toast);
+            layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
+        }
+        container(layers).id(super::keys::SUPER_ROOT).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    /// The title, and the key's root and scale: the toolbar's triggers, and its columns in a
+    /// popover under them.
+    fn super_title(&self) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        let (root, mode) = self.super_key();
+        let toggle = || msg(SuperMsg::Key(KeyMsg::Toggle));
+        let name = NOTE_NAMES[usize::from(root % 12)].to_lowercase();
+        let triggers =
+            row![menu::trigger(Some("key"), name, u.key_open, toggle()), menu::trigger(None, mode.clone(), u.key_open, toggle())].spacing(4);
+        let panel = u.key_open.then(|| {
+            let h = key_panel::roots_h(false);
+            let columns =
+                row![self.roots_column(root, false), key_panel::vrule(), self.modes_column(&mode_names(), &mode, 172.0, MODES_IN_VIEW, u.list_top)]
+                    .spacing(12)
+                    .height(h);
+            let columns = Element::from(columns).map(|m| match m {
+                Message::KeyPanel(k) => msg(SuperMsg::Key(k)),
+                m => m,
+            });
+            container(columns).padding(12).style(theme::popover).into()
+        });
+        let key = anchored(triggers, panel, Align::End, msg(SuperMsg::Key(KeyMsg::Close)));
+        let what = if self.super_in_room() { "piano room" } else { "" };
+        let title = row![
+            space().width(LIGHTS_W),
+            text("super matrix").type_size(theme::TEXT_MD).color(theme::text_dim()),
+            text(what).type_size(theme::CAPTION).color(theme::text_faint()),
+            space().width(Length::Fill),
+            key
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        container(title.padding(Padding { right: SIDE, ..Padding::ZERO })).height(TITLE_H).center_y(TITLE_H).into()
+    }
+
+    // ---- the grid --------------------------------------------------------------------------
+
+    /// The roots over their columns.
+    fn super_head(&self, w: f32) -> Element<'_, Message> {
+        let cw = cell_w(w);
+        let mut head = Row::new().spacing(GAP).push(space().width(LABEL_W));
+        // (The plain major chord's name is its root's, written as the key writes it.)
+        for c in self.super_ui.cells.first().into_iter().flatten() {
+            let name = c.name.clone().unwrap_or_default().to_lowercase();
+            let ink = if c.share >= 1.0 { theme::text_dim() } else { theme::text_faint() };
+            head = head.push(container(text(name).type_size(theme::CAPTION).color(ink)).center_x(cw));
+        }
+        container(head).height(HEAD_H).center_y(HEAD_H).into()
+    }
+
+    fn super_cells(&self, w: f32) -> Element<'_, Message> {
+        let lit = self.super_lit();
+        let cw = cell_w(w);
+        let mut grid = Column::new().spacing(GAP);
+        for (k, cells) in QUALITIES.iter().zip(&self.super_ui.cells) {
+            let label = text(k.label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+            let mut line = Row::new().spacing(GAP).push(container(label).width(LABEL_W).height(CELL_H).center_y(CELL_H));
+            for c in cells {
+                line = line.push(self.super_cell(c, cw, lit.as_ref().is_some_and(|a| a.same(&c.chord))));
+            }
+            grid = grid.push(line);
+        }
+        grid.into()
+    }
+
+    fn super_cell(&self, c: &Cell, w: f32, on: bool) -> Element<'_, Message> {
+        let src = From::Cell(c.chord.clone());
+        let hot = self.super_ui.hover.as_ref() == Some(&src);
+        let inside = c.share >= 1.0;
+        // Further from the key, fainter: its colour, its ink.
+        let near = if inside || on || hot { 1.0 } else { 0.1 + 0.4 * c.share };
+        let quiet = |c: Color| theme::fade(c, near);
+        let tint = quiet(self.chord_tint(c.chord.root).unwrap_or_else(theme::accent));
+        let voicing = self.super_meta().chords.voicing;
+        let tones = c.chord.tones(voicing);
+        let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
+        let ink = if inside || on || hot { theme::text() } else { theme::fade(theme::text(), 0.3 + 0.35 * c.share) };
+        let label = container(chord_words(c.name.as_deref(), &tones, w))
+            .style(move |_| container::Style { text_color: Some(ink), ..container::Style::default() });
+        let block = plain_block(label.into(), on, 1.0, Some(tint), inks, (w, CELL_H), inside || hot);
+        let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), CELL_H);
+        pressed(stack![block, plus].width(w).height(CELL_H).into(), src)
+    }
+
+    /// A scratchpad chord's or a row's block: its numeral and name in the key.
+    fn super_block(&self, a: &Abs, size: (f32, f32), on: bool, hot: bool) -> Element<'_, Message> {
+        let (root, mode) = self.super_key();
+        let tint = self.chord_tint(a.root);
+        let inks = if self.look.prefs.note_colours.by_note() {
+            a.tones(self.super_meta().chords.voicing).iter().map(|pc| root_ink(*pc)).collect()
+        } else {
+            Vec::new()
+        };
+        let label = match Scale::of(root, &mode) {
+            Some(s) => abs_label(a, a.name_in(root, &mode), &s, size.0, tint),
+            None => space().into(),
+        };
+        plain_block(label, on, 1.0, tint, inks, size, hot)
+    }
+
+    // ---- the scratchpad --------------------------------------------------------------------
+
+    fn super_pad(&self, w: f32) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        let pad = &self.super_meta().scratchpad;
+        let n = pad.len();
+        let fit = pad_rows(w, n);
+        let (per, bw) = fit;
+        let lit = self.super_lit();
+        let at = match u.over {
+            Some(Over::Pad(i)) if u.dragging => Some(i),
+            _ => None,
+        };
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
+        let line = || Row::new().spacing(1).align_y(Alignment::Center).height(PAD_H);
+        let mut blocks = line();
+        for (i, a) in pad.iter().enumerate() {
+            if i > 0 && i % per == 0 {
+                rows.push(std::mem::replace(&mut blocks, line()).into());
+            }
+            blocks = blocks.push(super::chord_panel::drop_line(at == Some(i), PAD_SLOT));
+            let src = From::Pad(i);
+            let hot = u.hover.as_ref() == Some(&src);
+            let b = self.super_block(a, (bw, PAD_H), lit.as_ref().is_some_and(|l| l.same(a)), hot);
+            let off = corner(Icon::Reset, hot.then(|| SuperMsg::Remove(src.clone())), PAD_H);
+            blocks = blocks.push(pressed(stack![b, off].width(bw).height(PAD_H).into(), src));
+        }
+        blocks = blocks.push(super::chord_panel::drop_line(at == Some(n), PAD_SLOT));
+        let hint = if n > 0 {
+            ""
+        } else if u.dragging {
+            "drop it here"
+        } else {
+            "drag chords here from the grid, or press the + on one"
+        };
+        blocks = blocks.push(text(hint).type_size(theme::CAPTION).color(theme::text_faint()));
+        rows.push(blocks.into());
+        let h = rows.len() as f32 * (PAD_H + 2.0) + 6.0;
+        let tray = container(Column::with_children(rows).spacing(2)).padding([4, 2]).width(Length::Fill).height(h).style(tray_style(at.is_some()));
+        let tray = mouse_area(tray)
+            .on_move(move |p| msg(SuperMsg::Over(Some(Over::Pad(pad_insertion(n, p.x - 2.0, p.y - 4.0, fit, PAD_H + 2.0))))))
+            .on_exit(msg(SuperMsg::Over(None)));
+        column![caption("scratchpad"), tray].spacing(4).into()
+    }
+
+    // ---- the progression rows --------------------------------------------------------------
+
+    fn super_progressions(&self, w: f32) -> Element<'_, Message> {
+        let rows = self.super_rows();
+        let (_, _, bar) = self.super_time();
+        let lane = (w - NAME_W - TOOLS_W - 30.0 - 24.0).max(80.0);
+        // (An edge held keeps the scale it was pressed at.)
+        let scale = self.super_ui.edge.as_ref().map_or_else(|| per_beat(&rows, lane, bar), |e| e.per_beat);
+        let playing = self.super_playing();
+        let add = tip(
+            controls::action("+ row", Some(msg(SuperMsg::AddRow))),
+            "another progression row: rows are alternatives, one plays at a time",
+            Position::Top,
+        );
+        let head = row![caption("progressions"), space().width(Length::Fill), add].align_y(Alignment::Center);
+        let mut col = column![head].spacing(4);
+        for r in rows {
+            let at = playing.filter(|p| p.0 == r.id).map(|p| p.1);
+            col = col.push(self.super_progression(r, lane, scale, bar, at));
+        }
+        col.into()
+    }
+
+    fn super_progression(&self, r: Progression, w: f32, scale: f32, bar: f64, at: Option<f64>) -> Element<'_, Message> {
+        let id = r.id;
+        let some = !r.blocks.is_empty();
+        let on = self.super_row_on(id);
+        let play = menu::icon_button(if on { Icon::Pause } else { Icon::Play }, 12.0, some.then_some(msg(SuperMsg::Play(id))), on);
+        let play = tip(play, "play this row round and round: with the song running the tracks follow it", Position::Top);
+        let name: Element<'_, Message> = match self.super_ui.renaming.as_ref().filter(|n| n.0 == id) {
+            Some((_, typed)) => text_input("name", typed)
+                .id(super::super_matrix::NAME_ID)
+                .on_input(|t| msg(SuperMsg::Name(t)))
+                .on_submit(msg(SuperMsg::NameDone))
+                .type_size(theme::TEXT_SM)
+                .padding([2, 4])
+                .style(theme::field)
+                .into(),
+            None => {
+                let words = text(r.name.clone())
+                    .type_size(theme::TEXT_SM)
+                    .color(if on { theme::text() } else { theme::text_dim() })
+                    .wrapping(text::Wrapping::None);
+                tip(
+                    mouse_area(container(words).width(NAME_W).clip(true)).on_press(msg(SuperMsg::Rename(id))).interaction(Interaction::Text),
+                    "rename",
+                    Position::Top,
+                )
+            }
+        };
+        let kept = !self.super_meta().progressions.is_empty();
+        let part: Element<'_, Message> = if self.super_in_room() {
+            space().into()
+        } else {
+            tip(controls::action("→ part", some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top)
+        };
+        let trash = tip(menu::icon_button(Icon::Trash, 12.0, kept.then_some(msg(SuperMsg::DeleteRow(id))), false), "delete the row", Position::Top);
+        let tools = row![space().width(Length::Fill), part, trash].spacing(4).align_y(Alignment::Center).width(TOOLS_W);
+        row![play, container(name).width(NAME_W), self.super_lane(r, w, scale, bar, at), tools]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .height(ROW_H)
+            .into()
+    }
+
+    /// A row's lane: its bar lines, its blocks as long as they last, where a chord dropped
+    /// lands, where it plays.
+    fn super_lane(&self, r: Progression, w: f32, scale: f32, bar: f64, at: Option<f64>) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        let h = ROW_H - 4.0;
+        let bar_w = bar as f32 * scale;
+        let bars = ((w / bar_w.max(1.0)) as usize).min(128);
+        let mut lines = Row::new();
+        for _ in 0..bars {
+            lines = lines
+                .push(space().width((bar_w - 1.0).max(0.0)))
+                .push(container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line())));
+        }
+        let edge = u.edge.as_ref().filter(|e| e.row == r.id);
+        let playing = at.and_then(|b| r.block_at(b));
+        let drop_at = match u.over {
+            Some(Over::Row(id, i)) if id == r.id && u.dragging => Some(i),
+            _ => None,
+        };
+        let mut blocks = Row::new().height(h);
+        for (i, b) in r.blocks.iter().enumerate() {
+            blocks = blocks.push(self.super_held(r.id, i, &b.chord, held(edge, i, b.beats), scale, playing == Some(i), drop_at == Some(i)));
+        }
+        blocks = blocks.push(super::chord_panel::drop_line(drop_at == Some(r.blocks.len()), PAD_SLOT));
+        let hint = if r.blocks.is_empty() { "drag chords here" } else { "" };
+        blocks = blocks.push(container(text(hint).type_size(theme::CAPTION).color(theme::text_faint())).center_y(h));
+        let x = at.map(|b| b as f32 * scale);
+        let head: Element<'_, Message> = match x {
+            Some(x) => row![space().width(x), container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::text()))].into(),
+            None => space().into(),
+        };
+        let lane = container(stack![container(lines).clip(true).width(w), blocks, head].width(w).height(h))
+            .width(w)
+            .height(h)
+            .clip(true)
+            .style(tray_style(drop_at.is_some()));
+        let id = r.id;
+        mouse_area(lane)
+            .on_move(move |p| msg(SuperMsg::Over(Some(Over::Row(id, row_insertion(&r, p.x, scale))))))
+            .on_exit(msg(SuperMsg::Over(None)))
+            .into()
+    }
+
+    /// Block `i` of row `id`, `beats` long, its right edge to drag.
+    #[allow(clippy::too_many_arguments)]
+    fn super_held(&self, id: u64, i: usize, a: &Abs, beats: f64, scale: f32, on: bool, drop: bool) -> Element<'_, Message> {
+        let w = (beats as f32 * scale).max(4.0);
+        let h = ROW_H - 4.0;
+        let src = From::Block(id, i);
+        let hot = self.super_ui.hover.as_ref() == Some(&src);
+        let body = self.super_block(a, ((w - 1.0).max(3.0), h), on, hot);
+        let off = corner(Icon::Reset, (hot && w > 30.0).then(|| SuperMsg::Remove(src.clone())), h);
+        // The edge under the pointer takes a press before the block does.
+        let grip = mouse_area(space().width(EDGE_W.min(w / 2.0)).height(h))
+            .on_press(msg(SuperMsg::Edge(id, i, scale)))
+            .interaction(Interaction::ResizingHorizontally);
+        let mark = super::chord_panel::drop_line(drop, PAD_SLOT);
+        let over = row![mark, container(off).width(Length::Fill), grip].height(h);
+        let b = stack![container(body).width(w), over].width(w).height(h);
+        mouse_area(b)
+            .on_press(msg(SuperMsg::Press(src.clone())))
+            .on_release(msg(SuperMsg::Click(src.clone())))
+            .on_right_press(msg(SuperMsg::Remove(src.clone())))
+            .on_enter(msg(SuperMsg::Hover(src.clone())))
+            .on_exit(msg(SuperMsg::HoverOut(src)))
+            .into()
+    }
+}
+
+/// A block's length as shown: the one held at its edge as dragged.
+fn held(edge: Option<&Edge>, i: usize, beats: f64) -> f64 {
+    edge.filter(|e| e.i == i).map_or(beats, |e| e.beats)
+}
+
+fn cell_w(w: f32) -> f32 {
+    ((w - LABEL_W - 12.0 * GAP) / 12.0).floor().max(20.0)
+}
+
+/// A chord to click, drag and rest on; a right-click puts it in the scratchpad (from the grid)
+/// or takes it away (in the scratchpad).
+fn pressed(e: Element<'_, Message>, src: From) -> Element<'_, Message> {
+    let right = match &src {
+        From::Cell(a) => SuperMsg::Add(a.clone()),
+        _ => SuperMsg::Remove(src.clone()),
+    };
+    mouse_area(e)
+        .on_press(msg(SuperMsg::Press(src.clone())))
+        .on_release(msg(SuperMsg::Click(src.clone())))
+        .on_right_press(msg(right))
+        .on_enter(msg(SuperMsg::Hover(src.clone())))
+        .on_exit(msg(SuperMsg::HoverOut(src)))
+        .interaction(Interaction::Pointer)
+        .into()
+}
+
+/// The scratchpad's and a row's tray; `over`: a chord would drop in it.
+fn tray_style(over: bool) -> impl Fn(&iced::Theme) -> container::Style {
+    move |_| container::Style {
+        border: iced::Border {
+            color: if over { theme::fade(theme::accent(), 0.7) } else { theme::line() },
+            width: 1.0,
+            radius: theme::RADIUS_SM.into(),
+        },
+        ..container::Style::default()
+    }
+}

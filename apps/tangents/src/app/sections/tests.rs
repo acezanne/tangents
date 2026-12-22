@@ -580,7 +580,7 @@ fn a_mixdown_with_lead_ins_plays_what_the_live_player_does() {
 
 /// A sounding of an absolute chord (a scratchpad's), in c major.
 fn abs_sound(root: u8, minor: bool) -> Sounding {
-    let a = chords::Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7] };
+    let a = chords::Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7], implied: None };
     Sounding { pick: Some(Pick::of_abs(a)), root: 0, mode: "major".into() }
 }
 
@@ -714,4 +714,92 @@ fn make_this_the_1_is_refused_while_a_part_plays_or_a_take_records_and_parts_sta
     assert!(r.a.status.is_none(), "{:?}", r.a.status);
     assert_ne!(r.a.studio.notes(), notes, "turned");
     assert_eq!(r.a.projects.meta.sections, parts);
+}
+
+#[test]
+fn a_progression_row_changes_the_chords_when_a_part_with_the_same_changes_does_and_so_does_its_mixdown() {
+    use crate::app::super_matrix::SuperMsg;
+    use crate::model::progressions::Progression;
+    let mut row = Progression { id: 3, name: "row 1".into(), blocks: Vec::new() };
+    for (root, minor, beats) in [(10, false, 4.0), (4, false, 2.0), (9, true, 2.5), (5, false, 3.5)] {
+        let chord = abs_sound(root, minor).pick.unwrap().abs.unwrap();
+        row.insert(usize::MAX, chord, beats);
+    }
+    let start = |by_row: bool| {
+        let mut r = rig(4);
+        let mut field = r.a.projects.meta.chords.clone();
+        field.timing = Timing::Now;
+        r.a.projects.set_chords(field);
+        if by_row {
+            r.a.projects.set_progressions(vec![row.clone()]);
+            let _ = r.a.update(Message::Super(SuperMsg::Play(3)));
+            assert_eq!((r.a.row_driving(), r.a.part_playing()), (Some(3), None), "a row is no part");
+        } else {
+            r.a.projects.set_sections(vec![Section { id: 9, name: "A".into(), beats: 12.0, steps: row.steps(0, "major") }]);
+            let _ = r.a.update(Message::Section(SectionMsg::Play(9)));
+        }
+        r
+    };
+    let (mut r, mut by_hand) = (start(true), start(false));
+    // The same changes in both mixdowns, on the same samples.
+    let (s, loops, _) = r.a.mixdown_part().unwrap();
+    let (part, part_loops, _) = by_hand.a.mixdown_part().unwrap();
+    assert_eq!(loops, part_loops);
+    let (init, _, changes) = r.a.part_plan(&s, loops);
+    let (part_init, _, part_changes) = by_hand.a.part_plan(&part, loops);
+    assert_eq!((init.len(), changes.len()), (part_init.len(), part_changes.len()));
+    assert!(changes.iter().zip(&part_changes).all(|(a, b)| a.at == b.at && a.maps == b.maps));
+    // And live, what sounds either side of each of them for three loops of the song.
+    let lead = r.lead;
+    let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
+    assert!(mine.len() >= 12, "{}", mine.len());
+    let (mut k, end) = (0, 48.0);
+    while r.beat < end {
+        let next = (r.beat + 0.05).min(end);
+        let to = F0 + (next * r.spb()).round() as i64;
+        while let Some(c) = mine.get(k).filter(|c| F0 + c.at < to) {
+            for p in [48u8, 60, 64, 65, 67, 70] {
+                let i = usize::from(p);
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at)), c.maps.strong[i], "on {}", c.at);
+                assert_eq!(by_hand.a.chords.maps.map(lead, p, true, Some(F0 + c.at)), c.maps.strong[i], "by hand on {}", c.at);
+            }
+            k += 1;
+        }
+        r.at(next);
+        by_hand.at(next);
+    }
+    assert_eq!(k, mine.len(), "every change met");
+}
+
+#[test]
+fn a_row_plays_over_the_hands_chord_follows_its_edits_and_gives_way_to_the_hand() {
+    use crate::app::super_matrix::SuperMsg;
+    let mut r = rig(4);
+    let mut row = crate::model::progressions::Progression { id: 1, name: "row 1".into(), blocks: Vec::new() };
+    row.insert(0, abs_sound(5, false).pick.unwrap().abs.unwrap(), 4.0);
+    r.a.projects.set_progressions(vec![row.clone()]);
+    r.pick(Some(4));
+    r.run(1.0);
+    let hand = r.a.projects.meta.chords.pick.clone();
+    let _ = r.a.update(Message::Super(SuperMsg::Play(1)));
+    r.run(5.0);
+    assert_eq!(r.c4_at(5.0), 60, "f major from the next bar (c is in it), not g's b");
+    assert_eq!(r.a.projects.meta.chords.pick, hand, "the hand's stays chosen under it");
+    // Its chord changed while it plays: heard.
+    row.blocks[0].chord = abs_sound(10, false).pick.unwrap().abs.unwrap();
+    r.a.projects.set_progressions(vec![row]);
+    let s = r.a.row_section(1).unwrap();
+    r.a.row_play_changed(1, &s);
+    r.run(6.0);
+    assert_eq!(r.c4_at(6.0), 58, "b flat's");
+    // Stopped: the hand's chord again.
+    let _ = r.a.update(Message::Super(SuperMsg::Play(1)));
+    assert_eq!(r.a.row_driving(), None);
+    r.run(9.0);
+    assert_eq!(r.c4_at(9.0), 59, "g's b");
+    // A chord by hand stops a row.
+    let _ = r.a.update(Message::Super(SuperMsg::Play(1)));
+    r.run(13.0);
+    r.pick(Some(3));
+    assert_eq!(r.a.row_driving(), None);
 }

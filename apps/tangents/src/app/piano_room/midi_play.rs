@@ -271,12 +271,14 @@ impl Out {
         }
     }
 
-    /// Every note let go and the pedal up.
+    /// Every note let go and the pedal up (chords have no pedal: the player's own stays).
     fn quiet(&self, sounding: &mut Vec<u8>) {
         for p in sounding.drain(..) {
             self.send(0x80, p, 0);
         }
-        self.send(0xB0, SUSTAIN, 0);
+        if self.from != super::sound::FROM_CHORDS {
+            self.send(0xB0, SUSTAIN, 0);
+        }
     }
 }
 

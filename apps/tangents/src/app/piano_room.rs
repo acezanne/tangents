@@ -1128,6 +1128,8 @@ impl Tangents {
     /// Escape or the way-back dot: every note lets go at once, the room slides away (its piano is
     /// freed when the slide ends, see [`Self::room_free`]).
     fn room_leave(&mut self) {
+        // The super matrix' chords let go while they are still heard (its window closes after).
+        self.super_silence();
         // A chooser of the room's panel closes (the project's would show it for another track).
         self.view.popup = None;
         self.find_close();
@@ -1542,7 +1544,7 @@ impl Tangents {
     }
 
     /// Where a file's or the code's notes go: the room's port, through the snap as `from`.
-    fn room_out(&self, from: u8) -> Option<midi_play::Out> {
+    pub(super) fn room_out(&self, from: u8) -> Option<midi_play::Out> {
         let s = self.room.sound.as_ref()?;
         Some(midi_play::Out {
             feed: Arc::clone(s.audition.feed()),
