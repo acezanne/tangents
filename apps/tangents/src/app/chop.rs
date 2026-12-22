@@ -157,6 +157,7 @@ impl Tangents {
                     targets: vec![ModLink { target, min: base, max: 1.0 }],
                     live,
                     driven: None,
+                    scope: soundcraft_mix::ModScope::default(),
                 })
             })
             .collect()

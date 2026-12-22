@@ -8,7 +8,7 @@
 //! report), "routing", "settings" and "ui only" ones stay as they are.
 //!
 //! A call counts as bound when its line calls a builder (`bound_pad(`, `bound_fader(`,
-//! `bound_range(`, `bound_knob(`, `bound_switch(`, `bound_segments(`, `bound_toggle(`): the
+//! `bound_range(`, `bound_knob(`, `bound_switch(`, `bound_segments(`, `bound_toggle(`, `bound_stepper(`): the
 //! builders take the widget drawn with the input mapping they give. The stepped controls drawn
 //! inside a builder's closure use the marked variants (`controls::toggle_marked`,
 //! `group_marked`), so a raw `controls::toggle(` or `group(` is always one not bound.
@@ -61,13 +61,9 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         6,
         "owner decision: an audio track's crossfade, keep pitch, follow key and chords, keep playing and repeat; settings: the recording helper's monitor and multi",
     ),
-    ("chord_panel.rs", "controls::toggle(", 2, "stage 5: chord options (pin lowest to root); ui only: play on hover"),
-    ("chord_panel.rs", "group_padded(", 4, "stage 5: chord options (inversion, voicing, borrow, role)"),
-    ("chords.rs", "controls::group(", 1, "stage 5: chord options (role)"),
-    ("chords.rs", "controls::stepper(", 1, "stage 5: chord options (the custom lead-in)"),
-    ("chords.rs", "controls::toggle(", 2, "stage 5: chord options (held notes, velocity dimming)"),
-    ("chords.rs", "fader::view(", 1, "stage 5: chord options (transposition depth: a static trial, the owner decides whether it is kept and bound)"),
-    ("chords.rs", "group_padded(", 1, "stage 5: chord options (lead-in)"),
+    ("chord_panel.rs", "controls::toggle(", 1, "ui only: play on hover"),
+    ("chords.rs", "controls::group(", 1, "routing: an instrument's chord role"),
+    ("chords.rs", "controls::toggle(", 1, "owner decision: the lead-in's held notes (they change the sound, and are not a target yet)"),
     ("device_view.rs", "controls::toggle(", 3, "routing: a midi device's send on open, drum notes, nrpn null"),
     ("devices.rs", "controls::group_sm(", 1, "settings: the audio device's rate (follow project · leave as is)"),
     ("drum_record.rs", "controls::group(", 2, "recording setting: a drum take's add or replace, and its timing played or grid"),
@@ -140,7 +136,7 @@ fn scanned(file: &str) -> bool {
 /// The raw calls on a line of code (its comment cut off), each once per occurrence.
 fn calls_on(line: &str) -> Vec<&'static str> {
     let code = line.split("//").next().unwrap_or("");
-    if ["bound_pad(", "bound_fader(", "bound_range(", "bound_hslider(", "bound_knob(", "bound_switch(", "bound_segments(", "bound_toggle("]
+    if ["bound_pad(", "bound_fader(", "bound_range(", "bound_hslider(", "bound_knob(", "bound_switch(", "bound_segments(", "bound_toggle(", "bound_stepper("]
         .iter()
         .any(|b| code.contains(b))
     {

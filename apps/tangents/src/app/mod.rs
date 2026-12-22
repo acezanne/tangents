@@ -46,6 +46,7 @@ pub(crate) mod piano_room;
 pub(crate) mod scoped;
 mod chop;
 pub mod chords;
+mod chord_auto;
 mod chord_drive;
 pub mod chord_panel;
 pub mod reveal;
@@ -1124,12 +1125,15 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
     if let Some(n) = name.strip_prefix("matrix-rows:") {
         let Ok(n) = n.parse::<usize>() else { return false };
         let track = app.studio.synth.0;
+        // With parts kept, every other row is tied to the first two of them.
+        let parts: Vec<u64> = app.projects.meta.sections.iter().take(2).map(|p| p.id).collect();
         app.edit_matrix("look-rows", |m| {
-            for _ in 0..n {
+            for k in 0..n {
                 let curve = m.add_curve();
                 let target = crate::model::matrix::Target { track, what: crate::model::matrix::What::Pan };
-                if m.add_row(crate::model::matrix::Source::Curve { id: curve }, vec![target]).is_none() {
-                    break;
+                let Some(id) = m.add_row(crate::model::matrix::Source::Curve { id: curve }, vec![target]) else { break };
+                if let Some(r) = m.row_mut(id).filter(|_| k % 2 == 1) {
+                    r.parts.clone_from(&parts);
                 }
             }
         });
@@ -1826,7 +1830,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "noise" | "noise-busy" | "noise-held" | "noise-pick" => return look_noise(app, name),
-        "events" | "events:open" | "events:menu" => return events::look::look(app, name),
+        "events" | "events:open" | "events:menu" | "events:chords" | "events:chords-menu" => return events::look::look(app, name),
         "duck" | "duck-pick" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
@@ -3111,7 +3115,9 @@ impl Tangents {
         }
         self.chords_tick();
         self.drive_tick();
+        self.chord_steps_tick();
         self.sections_tick();
+        self.mod_part_tick();
         self.events_tick();
         self.devices_tick();
         self.extract_tick();

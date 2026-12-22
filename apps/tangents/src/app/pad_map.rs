@@ -514,6 +514,7 @@ impl Tangents {
                     targets: vec![ModLink::full(target)],
                     live,
                     driven: None,
+                    scope: soundcraft_mix::ModScope::default(),
                 })
             })
             .collect();

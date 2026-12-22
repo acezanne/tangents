@@ -6,7 +6,9 @@
 //!
 //! One composition: the staff and the diagram side by side, the keyboard under them spanning
 //! its width. Narrower than [`LEAST_W`] the staff runs across the top and the diagram sits under
-//! it. Compact (a short window) the keyboard's keys are smaller, so it is less tall.
+//! it. Compact (a short window) the keyboard's keys are smaller, so it is less tall. Over the
+//! staff there is room for the chord's name and its notes (the panel writes them there). Given
+//! less height than it takes, the keyboard's keys are shorter ([`KEYS_LEAST`]).
 
 use crate::model::fretboard::{Diagram, Shape, pitch_at};
 use crate::model::spelling::{Spelled, TabInstrument};
@@ -25,6 +27,11 @@ pub const LEAST_STACKED_W: f32 = 120.0;
 /// The keyboard's white keys about this wide, and compact.
 const KEY_WHITE: f32 = 14.0;
 const KEY_WHITE_COMPACT: f32 = 10.5;
+/// The keyboard's least height.
+const KEYS_LEAST: f32 = 30.0;
+/// The lines over the staff: the chord's name, its notes.
+pub const NAME_H: f32 = 18.0;
+pub const NOTES_H: f32 = 14.0;
 
 pub struct ChordSheet {
     /// The voiced tones as written (ascending).
@@ -37,10 +44,9 @@ pub struct ChordSheet {
     pub compact: bool,
 }
 
-/// The drawing `w` wide (as tall as [`boxes`] needs).
-pub fn view<'a>(s: ChordSheet, w: f32) -> Element<'a, SheetInput> {
-    let h = boxes(w, s.compact, s.span()).size.height;
-    canvas::Canvas::new(s).width(w).height(h).into()
+/// The drawing at `size` (as tall as [`boxes`] makes it there).
+pub fn view<'a>(s: ChordSheet, size: Size) -> Element<'a, SheetInput> {
+    canvas::Canvas::new(s).width(size.width).height(size.height).into()
 }
 
 /// The parts' boxes at a width: staff, switch, diagram, keyboard.
@@ -63,27 +69,33 @@ impl Boxes {
 }
 
 /// The layout `w` wide (stacked under [`LEAST_W`]; `compact`: smaller keys) for tones from
-/// `span.0` to `span.1`.
-pub fn boxes(w: f32, compact: bool, span: (u8, u8)) -> Boxes {
+/// `span.0` to `span.1`, in `most` points of height (more where even its least is taller).
+pub fn boxes(w: f32, compact: bool, span: (u8, u8), most: f32) -> Boxes {
+    let over = NAME_H + NOTES_H;
     let switch_h = 4.0 * kp::SWITCH_ROW;
     let target = if compact { KEY_WHITE_COMPACT } else { KEY_WHITE };
     let (staff, diagram, switch, top, sp) = if w < LEAST_W {
-        let staff = Rectangle::new(Point::ORIGIN, Size::new(w, 50.0));
+        let staff = Rectangle::new(Point::new(0.0, over), Size::new(w, 50.0));
         let dw = (w - SWITCH_W - 6.0).clamp(40.0, 90.0);
         let x = ((w - dw - 6.0 - SWITCH_W) / 2.0).floor().max(0.0);
         let row = 84.0;
-        let diagram = Rectangle::new(Point::new(x, 54.0), Size::new(dw, row));
-        let switch = Rectangle::new(Point::new(x + dw + 6.0, 54.0 + ((row - switch_h) / 2.0).floor()), Size::new(SWITCH_W, switch_h));
-        (staff, diagram, switch, 54.0 + row + 8.0, 6.0)
+        let under = over + 54.0;
+        let diagram = Rectangle::new(Point::new(x, under), Size::new(dw, row));
+        let switch = Rectangle::new(Point::new(x + dw + 6.0, under + ((row - switch_h) / 2.0).floor()), Size::new(SWITCH_W, switch_h));
+        (staff, diagram, switch, under + row + 8.0, 6.0)
     } else {
         let row = 96.0;
         let dw = 84.0;
         let switch = Rectangle::new(Point::new(w - SWITCH_W, ((row - switch_h) / 2.0).floor()), Size::new(SWITCH_W, switch_h));
         let diagram = Rectangle::new(Point::new(switch.x - 4.0 - dw, 0.0), Size::new(dw, row));
-        let staff = Rectangle::new(Point::new(0.0, 4.0), Size::new((diagram.x - 12.0).max(40.0), row - 8.0));
-        (staff, diagram, switch, row + 10.0, 7.5)
+        let staff = Rectangle::new(Point::new(0.0, over), Size::new((diagram.x - 12.0).max(40.0), row - over));
+        (staff, diagram, switch, row + 8.0, 6.5)
     };
-    let keys = kp::keys_for(w, span.0, span.1, target);
+    let mut keys = kp::keys_for(w, span.0, span.1, target);
+    let room = (most - top - 1.0).floor();
+    if keys.height() > room {
+        keys.tall = Some(room.max(KEYS_LEAST).min(keys.height()));
+    }
     let keys_at = Point::new(((w - keys.width()) / 2.0).floor(), top);
     Boxes { staff, switch, diagram, keys_at, keys, sp, size: Size::new(w, top + keys.height() + 1.0) }
 }
@@ -247,7 +259,7 @@ impl canvas::Program<SheetInput> for ChordSheet {
     fn update(&self, _: &mut (), event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<SheetInput>> {
         let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event else { return None };
         let at = cursor.position_in(bounds)?;
-        switch_rows(boxes(bounds.width, self.compact, self.span()).switch)
+        switch_rows(boxes(bounds.width, self.compact, self.span(), bounds.height).switch)
             .into_iter()
             .find(|(_, r)| r.contains(at))
             .map(|(t, _)| Action::publish(SheetInput::Tab(t)).and_capture())
@@ -255,7 +267,7 @@ impl canvas::Program<SheetInput> for ChordSheet {
 
     fn draw(&self, _: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let b = boxes(bounds.width, self.compact, self.span());
+        let b = boxes(bounds.width, self.compact, self.span(), bounds.height);
         self.staff(&mut f, b.staff, b.sp);
         kp::switch(&mut f, b.switch, self.inst);
         self.diagram(&mut f, b.diagram);
@@ -265,7 +277,7 @@ impl canvas::Program<SheetInput> for ChordSheet {
 
     fn mouse_interaction(&self, _: &(), bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         let Some(at) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
-        if switch_rows(boxes(bounds.width, self.compact, self.span()).switch).iter().any(|(_, r)| r.contains(at)) {
+        if switch_rows(boxes(bounds.width, self.compact, self.span(), bounds.height).switch).iter().any(|(_, r)| r.contains(at)) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()
@@ -284,8 +296,8 @@ mod tests {
     #[test]
     fn the_parts_stay_inside_and_apart() {
         for (w, compact) in [(LEAST_W, false), (280.0, false), (MOST_W, false), (LEAST_STACKED_W, true), (180.0, true), (240.0, true)] {
-            for span in [(60, 67), (48, 74), (57, 64)] {
-                let b = boxes(w, compact, span);
+            for (span, most) in [(60, 67), (48, 74), (57, 64)].into_iter().flat_map(|s| [(s, 400.0), (s, 150.0)]) {
+                let b = boxes(w, compact, span, most);
                 let h = b.size.height;
                 for r in [b.staff, b.diagram, b.switch, b.keys_rect()] {
                     assert!(r.x >= -0.01 && r.x + r.width <= w + 0.01 && r.y >= 0.0 && r.y + r.height <= h + 0.01, "{w} {compact}: {r:?}");
@@ -303,7 +315,7 @@ mod tests {
     #[test]
     fn the_switch_is_stacked_right_of_the_diagram() {
         for (w, compact) in [(LEAST_W, false), (MOST_W, false), (LEAST_STACKED_W, true), (200.0, true)] {
-            let b = boxes(w, compact, (60, 67));
+            let b = boxes(w, compact, (60, 67), 400.0);
             let rows = switch_rows(b.switch);
             assert!(rows.windows(2).all(|p| p[0].1.x == p[1].1.x && p[1].1.y > p[0].1.y), "{w}: stacked");
             assert!(b.switch.x >= b.diagram.x + b.diagram.width, "{w}: right of the diagram");

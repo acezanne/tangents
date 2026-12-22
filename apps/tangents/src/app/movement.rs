@@ -397,6 +397,9 @@ impl Tangents {
             };
             return Some(crate::model::matrix::zone_middle(i, self.selector_options(&t.what)));
         }
+        if let What::ChordSet { param } = t.what {
+            return Some(param.range().travel(param.of(&self.projects.meta.chords)));
+        }
         let range = self.resolve_target(t).ok()?.range;
         let track = TrackId(t.track);
         let ch = self.channel_of_track(track);
@@ -422,7 +425,7 @@ impl Tangents {
                 return Some(if *which == 0 { intensity } else { predict });
             }
             What::Velocity { .. } => return Some(1.0),
-            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } => return None,
+            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
             What::BendRange => self.studio.bend_range(track) as f32,
         };
@@ -435,6 +438,9 @@ impl Tangents {
         if t.what.selector() {
             let k = self.selector_options(&t.what);
             return self.selector_word(&t.what, crate::model::matrix::zone(n, k, None));
+        }
+        if let What::ChordSet { param } = t.what {
+            return param.word(param.range().value(n));
         }
         let Ok(r) = self.resolve_target(t) else { return pct() };
         let v = r.range.value(n);
@@ -708,8 +714,8 @@ impl Tangents {
         if let Some(table) = self.matrix.table.as_ref().filter(|t| !t.is_empty() && self.playing()) {
             let (clock, _) = self.heard_now();
             let pos = self.shot_play.map_or_else(|| self.player.position(), |t| self.studio.samples_at(t));
-            let passes = table.passes_at(self.studio.engine.session(), pos, Some(self.lap_clock(clock)));
-            table.look(passes, &mut v);
+            let at = table.time_at(self.studio.engine.session(), pos, Some(self.lap_clock(clock)), Some(clock));
+            table.look(at, &mut v);
         }
         self.matrix.moved = v;
     }
@@ -732,7 +738,13 @@ impl Tangents {
     pub(super) fn moved_target(&self, t: &Target) -> Option<f32> {
         // Auto-automate's loop previewed moves its control (see `autoauto`).
         if let Some(n) = self.auto_preview_travel(t) {
-            return Some(self.resolve_target(t).ok()?.range.value(n));
+            let range = if let What::ChordSet { param } = t.what { param.range() } else { self.resolve_target(t).ok()?.range };
+            return Some(range.value(n));
+        }
+        if let What::ChordSet { param } = t.what
+            && !param.per_note()
+        {
+            return self.chords.over.get(param);
         }
         if self.matrix.moved.is_empty() {
             return None;

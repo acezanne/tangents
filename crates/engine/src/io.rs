@@ -355,6 +355,8 @@ pub struct Bounce {
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
     /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
     pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
+    /// The depth those maps play at (see `soundcraft_mix::PitchDepth`).
+    pitch_depth: soundcraft_mix::PitchDepth,
     /// The maps they start from, and the changes as the render plays (tangents fork, see
     /// [`Bounce::with_pitch_plan`]): a second pass (normalizing) starts from them again.
     pitch_init: Vec<(soundcraft_model::TrackId, soundcraft_mix::PitchMap)>,
@@ -446,6 +448,7 @@ impl Bounce {
             modulation: None,
             silent: None,
             pitch_maps: None,
+            pitch_depth: soundcraft_mix::PitchDepth::default(),
             pitch_init: Vec::new(),
             pitch_plan: None,
             pitch_notes: Vec::new(),
@@ -561,6 +564,16 @@ impl Bounce {
         self
     }
 
+    /// tangents fork: the depth the pitch maps play at where the modulation matrix does not set it
+    /// (see `soundcraft_mix::PitchDepth`): call after the maps.
+    pub fn with_pitch_depth(mut self, depth: soundcraft_mix::PitchDepth) -> Bounce {
+        self.pitch_depth = depth;
+        if let Some(m) = &self.pitch_maps {
+            m.set_depth(depth);
+        }
+        self
+    }
+
     /// tangents fork: instrument tracks re-pitched by a progression as it plays (the app's
     /// parts): the maps it starts from (`tracks`, as [`Bounce::with_pitch_maps`]), then each of
     /// `changes` from its render sample on (samples into the render, counted straight on across
@@ -583,6 +596,7 @@ impl Bounce {
     fn set_pitch(&mut self, tracks: &[(soundcraft_model::TrackId, soundcraft_mix::PitchMap)], plan: Option<Arc<[soundcraft_mix::PitchChange]>>) {
         let maps = (!tracks.is_empty()).then(|| {
             let m = soundcraft_mix::PitchMaps::new();
+            m.set_depth(self.pitch_depth);
             for (t, map) in tracks {
                 let notes = self.pitch_notes.iter().find(|n| n.0 == *t).map(|n| Arc::clone(&n.1));
                 m.set_noted(*t, (map, notes), None, None);
@@ -666,8 +680,19 @@ impl Bounce {
     /// A table with live (controller) values plays them held where they are now.
     pub fn with_modulation(mut self, modulation: Option<Arc<soundcraft_mix::Modulation>>) -> Bounce {
         let modulation = modulation.map(|m| if m.is_live() { Arc::new(m.frozen()) } else { m });
-        self.render.set_modulation(modulation.clone());
         self.modulation = modulation;
+        self.with_mod_part(None)
+    }
+
+    /// tangents fork: the song part playing all along, from the render's start, for what the
+    /// modulation matrix ties to parts (its id, and the samples of one arrangement pass; none:
+    /// no part). Call after [`Bounce::with_modulation`].
+    pub fn with_mod_part(mut self, part: Option<(u64, f64)>) -> Bounce {
+        if let Some(m) = self.modulation.as_ref().filter(|m| m.is_tied()) {
+            let now = part.map(|(id, pass)| soundcraft_mix::PartNow { id, from: self.range.start, pass });
+            self.modulation = Some(Arc::new(m.frozen().with_part(Arc::new(soundcraft_mix::PartCell::fixed(now)))));
+        }
+        self.render.set_modulation(self.modulation.clone());
         self
     }
 

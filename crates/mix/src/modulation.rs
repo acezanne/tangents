@@ -45,6 +45,14 @@
 //! control moving ([`PerfSlot::shown`]). Everything here is atomics and fixed arrays: no lock,
 //! no allocation. An offline render keeps the drivers (a frozen table plays the automation).
 //!
+//! **Parts** (the app's song parts). A connection or driver may be tied to one or more parts
+//! ([`ModScope`]): it counts only while one of them is the part playing, and while any tied one
+//! counts on a target the untied ones there wait. Which part plays, and from when on the
+//! straight-on free clock the next one does, is in a [`PartCell`] the host keeps up to date, so a
+//! handover falls on the grid cell the part's chords come in at. A tied connection marked
+//! [`ModScope::from_start`] counts its cycles from where its part started. A target with nothing
+//! driving it now follows its stored value ([`ModTarget::rest`] where the document has none).
+//!
 //! **Precedence.** A modulated parameter follows the matrix: its stored value (the knob) and an
 //! automation lane on it are ignored while it is connected, and come back when the last
 //! connection goes.
@@ -52,7 +60,7 @@
 use super::{Samples, Session};
 use soundcraft_model::TrackId;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 /// The grid (free-clock samples) the matrix is evaluated on.
 pub const MOD_STEP: Samples = 128;
@@ -84,6 +92,103 @@ pub enum ModParam {
     /// A track's bend range (semitones): the pitch bend a canvas slide is sent as to a plug-in
     /// or a MIDI device (tangents fork, see `slides`).
     BendRange,
+    /// On main's track: the chord field's transposition depth (percent) and its velocity dimming
+    /// (on from a half), read as each note starts (see `pitch_maps`).
+    ChordDepth,
+    ChordDim,
+}
+
+/// The parts a connection or driver is tied to (none: any part or none, always).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModScope {
+    pub parts: Option<Arc<[u64]>>,
+    /// Its cycles are counted from where its part started, not from the arrangement's start.
+    pub from_start: bool,
+}
+
+impl ModScope {
+    /// The passes to read a signal at now (none: another part plays, or none).
+    fn passes(&self, t: ModTime, part: Option<PartNow>) -> Option<f64> {
+        let Some(parts) = &self.parts else { return Some(t.passes) };
+        let p = part.filter(|p| parts.contains(&p.id))?;
+        Some(if self.from_start { t.clock.map_or(0.0, |c| c.saturating_sub(p.from) as f64 / p.pass) } else { t.passes })
+    }
+}
+
+/// A moment a table is read at: arrangement passes, and the free clock running straight on
+/// through a loop region's wraps too (none: stopped, or a plain bounce).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModTime {
+    pub passes: f64,
+    pub clock: Option<Samples>,
+}
+
+impl From<f64> for ModTime {
+    fn from(passes: f64) -> ModTime {
+        ModTime { passes, clock: None }
+    }
+}
+
+/// The part playing: its id, the free-clock sample its first cycle started at, and the samples
+/// of one arrangement pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartNow {
+    pub id: u64,
+    pub from: Samples,
+    pub pass: f64,
+}
+
+#[derive(Debug, Default)]
+struct PartSlot {
+    /// Ids plus one (0: none).
+    now: AtomicU64,
+    from: AtomicI64,
+    next: AtomicU64,
+    next_from: AtomicI64,
+    /// When the next plays.
+    at: AtomicI64,
+    pass: AtomicU64,
+}
+
+/// Which part plays, shared by the host with the tables: the host writes the slot not in use,
+/// then turns to it, so a reader never waits and never sees half a change.
+#[derive(Debug, Default)]
+pub struct PartCell {
+    slots: [PartSlot; 2],
+    cur: AtomicU8,
+}
+
+impl PartCell {
+    /// A cell where part `p` plays all along (a render).
+    pub fn fixed(p: Option<PartNow>) -> PartCell {
+        let c = PartCell::default();
+        c.set(p, None);
+        c
+    }
+
+    /// `now` plays, and from `next.0` on `next.1` (each none: no part).
+    pub fn set(&self, now: Option<PartNow>, next: Option<(Samples, Option<PartNow>)>) {
+        let other = self.cur.load(Ordering::Acquire) ^ 1;
+        let s = &self.slots[usize::from(other & 1)];
+        let id = |p: Option<PartNow>| p.map_or(0, |p| p.id.saturating_add(1));
+        s.now.store(id(now), Ordering::Relaxed);
+        s.from.store(now.map_or(0, |p| p.from), Ordering::Relaxed);
+        s.next.store(id(next.and_then(|n| n.1)), Ordering::Relaxed);
+        s.next_from.store(next.and_then(|n| n.1).map_or(0, |p| p.from), Ordering::Relaxed);
+        s.at.store(next.map_or(Samples::MAX, |n| n.0), Ordering::Relaxed);
+        let pass = now.or(next.and_then(|n| n.1)).map_or(1.0, |p| p.pass.max(1.0));
+        s.pass.store(pass.to_bits(), Ordering::Relaxed);
+        self.cur.store(other, Ordering::Release);
+    }
+
+    /// The part playing at `clock` (none: the one playing now).
+    pub fn at(&self, clock: Option<Samples>) -> Option<PartNow> {
+        let s = &self.slots[usize::from(self.cur.load(Ordering::Acquire) & 1)];
+        let over = clock.is_some_and(|c| c >= s.at.load(Ordering::Relaxed));
+        let (id, from) = if over { (&s.next, &s.next_from) } else { (&s.now, &s.from) };
+        let id = id.load(Ordering::Relaxed).checked_sub(1)?;
+        Some(PartNow { id, from: from.load(Ordering::Relaxed), pass: f64::from_bits(s.pass.load(Ordering::Relaxed)) })
+    }
 }
 
 /// How long the aux solo takes to take the dry signal out of main or bring it back (a short
@@ -165,6 +270,9 @@ pub struct ModTarget {
     pub track: TrackId,
     pub param: ModParam,
     pub range: ModRange,
+    /// Its value (in its units) while only connections tied to other parts are on it, where the
+    /// document stores none to follow (none: it follows the document).
+    pub rest: Option<f32>,
 }
 
 /// One connection as the host gives it.
@@ -184,6 +292,7 @@ pub struct ModConnection {
     /// A live connection fed by a driven slot: that slot's value while it has one and is not
     /// held (see the module notes).
     pub driven: Option<u8>,
+    pub scope: ModScope,
 }
 
 /// Performance slots (axes of performance controls) a table can drive.
@@ -200,6 +309,7 @@ pub struct ModDriver {
     pub slot: u8,
     pub min: f32,
     pub max: f32,
+    pub scope: ModScope,
 }
 
 /// One slot's cells, shared with the host: the hand on it, and its value as driven (NaN: not
@@ -261,6 +371,7 @@ struct Conn {
     ratio: f64,
     depth: f32,
     gain: f32,
+    scope: ModScope,
     /// Target index, window.
     targets: Vec<(usize, f32, f32)>,
 }
@@ -280,6 +391,8 @@ pub struct Modulation {
     drivers: Vec<ModDriver>,
     /// By slot number (at most [`MAX_SLOTS`]).
     slots: Vec<PerfSlot>,
+    /// The part playing (see the module notes).
+    part: Arc<PartCell>,
     /// Main's aux solo where nothing else decides it (no connection on it, no lane): the host's
     /// setting of it (see `ModParam::AuxSolo`). Carried by the table so playback and every
     /// render have it from the same place.
@@ -339,9 +452,10 @@ impl Modulation {
                 ratio: if c.ratio.is_finite() && c.ratio > 0.0 { c.ratio } else { 1.0 },
                 depth: if c.depth.is_finite() { c.depth.clamp(-1.0, 1.0) } else { 1.0 },
                 gain: if c.gain.is_finite() { c.gain.clamp(0.0, 64.0) } else { 1.0 },
+                scope: c.scope,
             })
             .collect();
-        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), aux_solo: false }
+        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), part: Arc::default(), aux_solo: false }
     }
 
     /// This table with `drivers` on `slots` (see the module notes; slots past [`MAX_SLOTS`]
@@ -367,9 +481,18 @@ impl Modulation {
 
     /// The slots' values at `passes` (NaN: not driven, or held), each echoed to its cell when
     /// `echo`.
-    fn driven(&self, passes: f64, echo: bool) -> [f32; MAX_SLOTS] {
+    fn driven(&self, t: ModTime, echo: bool) -> [f32; MAX_SLOTS] {
         let mut v = [f32::NAN; MAX_SLOTS];
+        let part = self.part.at(t.clock);
+        let mut tied = 0u32;
+        for d in self.drivers.iter().filter(|d| d.scope.parts.is_some()) {
+            tied |= u32::from(d.scope.passes(t, part).is_some()) << (d.slot & 31);
+        }
         for d in &self.drivers {
+            let Some(passes) = d.scope.passes(t, part) else { continue };
+            if d.scope.parts.is_none() && tied & (1 << (d.slot & 31)) != 0 {
+                continue;
+            }
             let o = shape(sample_signal(&d.signal, passes * d.ratio), d.depth, d.gain);
             let x = d.min + o * (d.max - d.min);
             let s = &mut v[usize::from(d.slot)];
@@ -391,6 +514,17 @@ impl Modulation {
         self
     }
 
+    /// This table reading the part playing from `part` (see the module notes).
+    pub fn with_part(mut self, part: Arc<PartCell>) -> Modulation {
+        self.part = part;
+        self
+    }
+
+    /// Whether anything in it is tied to a part.
+    pub fn is_tied(&self) -> bool {
+        self.conns.iter().map(|c| &c.scope).chain(self.drivers.iter().map(|d| &d.scope)).any(|s| s.parts.is_some())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.conns.is_empty() || self.targets.is_empty()
     }
@@ -410,8 +544,8 @@ impl Modulation {
             .conns
             .iter()
             .map(|c| match &c.live {
-                Some(cell) => Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, targets: c.targets.clone(), ..*c },
-                None => Conn { signal: Arc::clone(&c.signal), live: None, targets: c.targets.clone(), ..*c },
+                Some(cell) => Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
+                None => Conn { signal: Arc::clone(&c.signal), live: None, scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
             })
             .collect();
         // The drivers stay (the automation renders); nothing is held, and nothing echoes.
@@ -423,6 +557,7 @@ impl Modulation {
             targets: self.targets.clone(),
             drivers: self.drivers.clone(),
             slots,
+            part: Arc::clone(&self.part),
             aux_solo: self.aux_solo,
         }
     }
@@ -439,9 +574,14 @@ impl Modulation {
         pass as f64 + (ticks - self.start as f64) / self.len as f64
     }
 
+    /// [`Self::passes_at`] as the moment to read the table at, the straight-on clock at `straight`.
+    pub fn time_at(&self, s: &Session, pos: Samples, clock: Option<Samples>, straight: Option<Samples>) -> ModTime {
+        ModTime { passes: self.passes_at(s, pos, clock), clock: straight }
+    }
+
     /// Connection `i`'s output (0..1) after `passes` arrangement passes.
     pub fn output(&self, i: usize, passes: f64) -> Option<f32> {
-        let slots = self.driven(passes, true);
+        let slots = self.driven(passes.into(), true);
         self.output_with(i, passes, &slots)
     }
 
@@ -458,34 +598,47 @@ impl Modulation {
         Some(shape(v, c.depth, c.gain))
     }
 
-    /// Each target's value (in its units) at `passes`, into `out` (resized to the targets; keep
-    /// its capacity at [`MAX_CONNECTIONS`] × [`MAX_TARGETS`] and this never allocates).
-    pub fn evaluate(&self, passes: f64, out: &mut Vec<f32>) {
-        self.values(passes, out, true);
+    /// Each target's value (in its units) at `at`, into `out` (resized to the targets; keep
+    /// its capacity at [`MAX_CONNECTIONS`] × [`MAX_TARGETS`] and this never allocates). NaN: nothing
+    /// drives it now (see [`ModScope`]), it follows the document.
+    pub fn evaluate(&self, at: impl Into<ModTime>, out: &mut Vec<f32>) {
+        self.values(at.into(), out, true);
     }
 
     /// [`Self::evaluate`] for a display (the controls following their rows): the same values,
     /// without echoing the driven slots.
-    pub fn look(&self, passes: f64, out: &mut Vec<f32>) {
-        self.values(passes, out, false);
+    pub fn look(&self, at: impl Into<ModTime>, out: &mut Vec<f32>) {
+        self.values(at.into(), out, false);
     }
 
-    fn values(&self, passes: f64, out: &mut Vec<f32>, echo: bool) {
+    fn values(&self, t: ModTime, out: &mut Vec<f32>, echo: bool) {
         out.clear();
         // NaN: no connection has set the target yet.
         out.resize(self.targets.len(), f32::NAN);
-        let slots = self.driven(passes, echo);
+        let slots = self.driven(t, echo);
+        let part = self.part.at(t.clock);
+        // The targets a tied connection drives now, a bit each: the untied ones there wait.
+        let mut tied = [0u64; (MAX_CONNECTIONS * MAX_TARGETS).div_ceil(64)];
+        for c in self.conns.iter().filter(|c| c.scope.parts.is_some() && c.scope.passes(t, part).is_some()) {
+            for (k, ..) in &c.targets {
+                tied[k / 64] |= 1 << (k % 64);
+            }
+        }
         for (i, c) in self.conns.iter().enumerate() {
+            let Some(passes) = c.scope.passes(t, part) else { continue };
             let Some(o) = self.output_with(i, passes, &slots) else { continue };
-            for &(t, lo, hi) in &c.targets {
-                if let Some(v) = out.get_mut(t) {
-                    let x = lo + o * (hi - lo);
+            for &(k, lo, hi) in &c.targets {
+                if c.scope.parts.is_none() && tied[k / 64] & (1 << (k % 64)) != 0 {
+                    continue;
+                }
+                if let Some(v) = out.get_mut(k) {
+                    let x = lo + if o.is_nan() { 0.5 } else { o } * (hi - lo);
                     *v = if v.is_nan() { x } else { *v + x - (lo + hi) / 2.0 };
                 }
             }
         }
         for (v, t) in out.iter_mut().zip(&self.targets) {
-            *v = t.range.value(if v.is_nan() { 0.5 } else { v.clamp(0.0, 1.0) });
+            *v = if v.is_nan() { t.rest.unwrap_or(f32::NAN) } else { t.range.value(v.clamp(0.0, 1.0)) };
         }
     }
 }
@@ -511,6 +664,8 @@ fn kind(p: &ModParam) -> u8 {
         ModParam::Variance(_) => 5,
         ModParam::AuxSolo => 6,
         ModParam::BendRange => 7,
+        ModParam::ChordDepth => 8,
+        ModParam::ChordDim => 9,
     }
 }
 
@@ -542,11 +697,19 @@ impl<'a> Mods<'a> {
 
     /// The fader over the grid cell: its first sample, and the dB there and at its last.
     pub(crate) fn volume(&self) -> Option<(Samples, f32, f32)> {
-        self.find(&ModParam::Volume).map(|i| (self.cell, self.at[i], self.end[i]))
+        let i = self.find(&ModParam::Volume)?;
+        let at = self.driven(i)?;
+        // A handover inside the cell: at its end.
+        Some((self.cell, at, if self.end[i].is_nan() { at } else { self.end[i] }))
     }
 
     pub(crate) fn value(&self, p: &ModParam) -> Option<f32> {
-        self.find(p).map(|i| self.at[i])
+        self.driven(self.find(p)?)
+    }
+
+    /// Target `i`'s value now (none: nothing drives it).
+    fn driven(&self, i: usize) -> Option<f32> {
+        Some(self.at[i]).filter(|v| !v.is_nan())
     }
 
     /// The modulated parameters of plugin slot `slot`, by name.
@@ -560,8 +723,13 @@ impl<'a> Mods<'a> {
         self.slice(lo, hi)
     }
 
-    /// (parameter, value) of a slot's targets (see [`Mods::slot`]), in name order.
+    /// (parameter, value) of a slot's targets driven now (see [`Mods::slot`]), in name order.
     pub(crate) fn params(&self) -> impl Iterator<Item = (&'a str, f32)> + 'a {
+        self.all_params().filter(|p| !p.1.is_nan())
+    }
+
+    /// [`Self::params`] with those nothing drives now, at NaN.
+    pub(crate) fn all_params(&self) -> impl Iterator<Item = (&'a str, f32)> + 'a {
         let at = self.at;
         self.targets.iter().enumerate().filter_map(move |(i, t)| match &t.param {
             ModParam::Plugin { param, .. } => Some((param.as_str(), at[i])),
@@ -591,6 +759,7 @@ mod tests {
             targets: targets.iter().cloned().map(ModLink::full).collect(),
             live: None,
             driven: None,
+            scope: ModScope::default(),
         }
     }
 
@@ -611,6 +780,7 @@ mod tests {
             targets: vec![l],
             live: None,
             driven: None,
+            scope: ModScope::default(),
         };
         let mut out = Vec::new();
         // A window: 0.25 … 0.75 of the travel.
@@ -637,6 +807,7 @@ mod tests {
             targets: vec![ModLink::full(target(2, ModParam::Pan))],
             live: None,
             driven: None,
+            scope: ModScope::default(),
         };
         assert!(Modulation::new(0, 960, vec![none.clone()]).targets().is_empty());
         // A live value: read as it is now, whatever the time; frozen for an offline render.
@@ -657,7 +828,7 @@ mod tests {
     }
 
     fn target(track: u64, param: ModParam) -> ModTarget {
-        ModTarget { track: TrackId(track), param, range: ModRange::Linear { min: 0.0, max: 1.0 } }
+        ModTarget { track: TrackId(track), param, range: ModRange::Linear { min: 0.0, max: 1.0 }, rest: None }
     }
 
     #[test]
@@ -760,7 +931,7 @@ mod tests {
     fn a_driven_slot_feeds_its_live_rows_unless_held_and_renders_frozen() {
         let a = target(1, ModParam::Pan);
         // A curve rising over the pass drives slot 0 in the window 0 … 0.5.
-        let driver = ModDriver { signal: Arc::from([0.0f32, 1.0].as_slice()), ratio: 1.0, depth: 1.0, gain: 1.0, slot: 0, min: 0.0, max: 0.5 };
+        let driver = ModDriver { signal: Arc::from([0.0f32, 1.0].as_slice()), ratio: 1.0, depth: 1.0, gain: 1.0, slot: 0, min: 0.0, max: 0.5, scope: ModScope::default() };
         let cell = live_cell(0.9);
         let row = ModConnection {
             signal: Arc::from(Vec::<f32>::new()),
@@ -770,6 +941,7 @@ mod tests {
             targets: vec![ModLink::full(a)],
             live: Some(Arc::clone(&cell)),
             driven: Some(0),
+            scope: ModScope::default(),
         };
         let slot = PerfSlot::default();
         let table = Modulation::new(0, 960, vec![row]).with_drivers(vec![driver], vec![slot.clone()]);

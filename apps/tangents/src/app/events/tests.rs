@@ -414,6 +414,84 @@ fn a_bound_slider_moved_while_playing_is_kept_and_a_loop_of_it_becomes_its_autom
     assert!(takes(&a).is_empty(), "undone");
 }
 
+/// A bound chord control's input, as the chord panel sends it.
+fn chord_control(a: &mut Tangents, p: crate::model::chord_params::ChordParam, input: crate::app::bind::BoundInput, apply: ChordMsg) {
+    let axes = vec![vec![crate::app::chord_auto::target(p)]];
+    let _ = a.update(Message::Bound(Box::new(crate::app::bind::BoundEvent { axes, input, host: None, apply: Some(Box::new(Message::Chords(apply))) })));
+}
+
+/// The depth swept down and the rule stepped, over song beats 4 to 8.
+fn move_chord_settings(a: &mut Tangents) {
+    use crate::app::bind::BoundInput;
+    use crate::model::chord_params::ChordParam;
+    use crate::model::chords::Rule;
+    let depth = |a: &mut Tangents, i: KnobInput| chord_control(a, ChordParam::Depth, BoundInput::Knob(i), ChordMsg::Depth(i));
+    at(a, 4.0);
+    depth(a, KnobInput::Begin);
+    depth(a, KnobInput::Drag { dy: 40.0, fine: false });
+    at(a, 5.0);
+    depth(a, KnobInput::Drag { dy: 40.0, fine: false });
+    depth(a, KnobInput::End);
+    at(a, 6.0);
+    chord_control(a, ChordParam::Rule, BoundInput::Pick(1), ChordMsg::Rule(Rule::Shift));
+    at(a, 10.0);
+}
+
+#[test]
+fn chord_settings_moved_are_kept_beside_the_chords_and_a_loop_of_them_steps_and_curves() {
+    use crate::model::chord_params::ChordParam;
+    let mut a = rig();
+    move_chord_settings(&mut a);
+    let on = crate::app::chord_auto::target;
+    let keys: Vec<Target> = a.events.mem.controls.curves.iter().map(|c| c.key[0].clone()).collect();
+    assert_eq!(keys, [on(ChordParam::Depth), on(ChordParam::Rule)]);
+    assert!(a.events.body.curves.iter().filter(|l| l.0 == Cat::Controls.index()).count() >= 2, "both drawn");
+    pick_loop(&mut a, 4.0, 8.0);
+    assert!(!a.matrix.preview.is_empty(), "heard");
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert_eq!(takes(&a), vec![(4.0, vec![on(ChordParam::Depth)]), (4.0, vec![on(ChordParam::Rule)])]);
+    // Played back: the rule steps halfway, the depth has gone down by then.
+    let rule = |a: &mut Tangents, b: f64| {
+        at(a, b);
+        a.over_at(a.set_now(), true).get(ChordParam::Rule)
+    };
+    assert_eq!((rule(&mut a, 13.0), rule(&mut a, 15.0)), (Some(0.0), Some(1.0)));
+}
+
+#[test]
+fn while_a_part_plays_a_loops_curves_go_to_it_to_a_new_one_or_everywhere() {
+    use crate::app::sections::SectionMsg;
+    use crate::model::sections::{Section, Step};
+    let start = || {
+        let mut a = rig();
+        let sound = a.hand_sounding();
+        let one = |id: u64, name: &str| Section { id, name: name.into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: sound.clone() }] };
+        a.projects.set_sections(vec![one(1, "A"), one(2, "B")]);
+        a.edit_matrix("mark", |m| m.last_id += 1);
+        let _ = a.update(Message::Section(SectionMsg::Play(2)));
+        move_chord_settings(&mut a);
+        pick_loop(&mut a, 4.0, 8.0);
+        a
+    };
+    let a = start();
+    let words: Vec<String> = a.events_menu_items().into_iter().map(|i| i.label).collect();
+    assert_eq!(words, ["to part B · 2 curves", "new part C · chords and 2 curves", "global · 2 curves"]);
+    for (to, parts, sections) in [(ApplyTo::Part, vec![2], 2), (ApplyTo::New, vec![3], 3), (ApplyTo::Global, vec![], 2)] {
+        let mut a = start();
+        let undo = a.studio.engine.undo_history().len();
+        let _ = a.update(Message::Events(EventsMsg::Scoped(to)));
+        assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{to:?}: one undo step");
+        let rows = &a.projects.meta.matrix.rows;
+        assert!(rows.len() == 2 && rows.iter().all(|r| r.parts == parts && r.cycle.is_some_and(|c| c.beats == 4.0)), "{to:?}: {rows:?}");
+        if to == ApplyTo::New {
+            assert!(rows.iter().all(|r| r.cycle.is_some_and(|c| c.at == 0.0)), "from the new part's start");
+        }
+        assert_eq!(a.projects.meta.sections.len(), sections);
+        let _ = a.update(Message::Undo);
+        assert_eq!((a.projects.meta.matrix.rows.len(), a.projects.meta.sections.len()), (0, 2), "{to:?}: undone");
+    }
+}
+
 #[test]
 fn a_bound_slider_moved_while_stopped_lies_on_the_tempo_grid() {
     let mut a = rig();

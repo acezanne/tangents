@@ -110,6 +110,26 @@ struct Loop {
     locked: BTreeMap<u64, i64>,
     free: BTreeMap<u64, bool>,
     drums: BTreeMap<u64, &'static DrumMap>,
+    /// The matrix's table, where it moves the chord field's depth.
+    depth: Option<Depths>,
+}
+
+/// The chord field's depth as the matrix moved it (its curves; a controller where it rests).
+struct Depths {
+    table: Arc<Modulation>,
+    set: soundcraft_mix::PitchDepth,
+    session: Session,
+}
+
+impl Depths {
+    /// The depth `at` samples into piece `p`.
+    fn at(&self, p: &Piece, at: f64) -> soundcraft_mix::PitchDepth {
+        let d = at as i64;
+        let mut out = Vec::new();
+        self.table.look(self.table.passes_at(&self.session, p.from + d, Some(p.clock + d)), &mut out);
+        let of = |k: ModParam| self.table.targets().iter().position(|t| t.param == k).and_then(|i| out.get(i)).copied().filter(|v| !v.is_nan());
+        soundcraft_mix::PitchDepth { percent: of(ModParam::ChordDepth).unwrap_or(self.set.percent), dim: of(ModParam::ChordDim).map_or(self.set.dim, |v| v >= 0.5) }
+    }
 }
 
 impl Loop {
@@ -132,6 +152,7 @@ impl Loop {
             locked: st.locked_loops().into_iter().map(|(t, at)| (t.0, at)).collect(),
             free: super::audio::free_tracks(st, &a.projects.meta.tracks).into_iter().map(|(t, r)| (t.0, r)).collect(),
             drums: st.drum_tracks().iter().map(|d| (d.track.0, st.drum_map_of(d.track))).collect(),
+            depth: a.matrix.table.clone().filter(|_| a.depth_moves()).map(|table| Depths { table, set: st.chord_depth, session: s.clone() }),
             s,
         }
     }
@@ -258,7 +279,7 @@ fn finish_notes(l: &Loop, t: &Track, p: &Piece, rows: &[(u64, Vec<bool>)], heard
             {
                 let on_t = l.ticks_f(p.from as f64 + at);
                 let strong = (on_t.round() as i64).rem_euclid(tpq) == 0 || n.length >= tpq;
-                let (pitch, gain) = m.played(n.pitch & 0x7F, n.start, strong);
+                let (pitch, gain) = m.played(n.pitch & 0x7F, n.start, strong, l.depth.as_ref().map_or(m.depth, |d| d.at(p, at)));
                 n.pitch = pitch;
                 n.velocity = soundcraft_mix::gained(n.velocity, gain);
             }
@@ -369,7 +390,7 @@ fn lane_values(t: &Track, p: &ModParam, v: f32) -> Vec<(AutoParam, f32)> {
             vec![(soundcraft_mix::variance_param(which), v)]
         }
         ModParam::AuxSolo => vec![(soundcraft_mix::aux_solo_param(), v)],
-        ModParam::Velocity(_) | ModParam::BendRange => Vec::new(),
+        ModParam::Velocity(_) | ModParam::BendRange | ModParam::ChordDepth | ModParam::ChordDim => Vec::new(),
     }
 }
 
@@ -414,11 +435,14 @@ fn tile_lanes(l: &Loop, pieces: &[Piece], lanes: &mut Lanes) {
 /// it could not carry.
 fn matrix_lanes(a: &Tangents, l: &Loop, pieces: &[Piece], events: &[Event], lanes: &mut Lanes) -> Vec<String> {
     let mut lost = Vec::new();
-    let mut conns: Vec<ModConnection> = a.matrix_built().conns.into_iter().filter(|c| c.live.is_none()).collect();
+    let mut conns: Vec<ModConnection> = a.matrix_built().conns.into_iter().filter(|c| c.live.is_none() && c.scope.parts.is_none()).collect();
     let mut cells: Vec<(Arc<AtomicU32>, Vec<(u64, f32)>)> = Vec::new();
     let logged = un::cells(events);
     for r in a.projects.meta.matrix.rows.iter().filter(|r| r.enabled) {
         let crate::model::matrix::Source::Control { .. } = &r.source else { continue };
+        if !r.parts.is_empty() {
+            continue;
+        }
         let targets: Vec<ModLink> =
             r.targets.iter().filter_map(|k| a.resolve_target(&k.target).ok().map(|target| ModLink { target, min: k.min, max: k.max })).collect();
         let values = logged.get(&r.id).cloned().unwrap_or_default();
@@ -436,7 +460,11 @@ fn matrix_lanes(a: &Tangents, l: &Loop, pieces: &[Piece], events: &[Event], lane
             targets,
             live: Some(cell),
             driven: None,
+            scope: soundcraft_mix::ModScope::default(),
         });
+    }
+    if a.projects.meta.matrix.rows.iter().any(|r| r.enabled && !r.parts.is_empty()) {
+        lost.push("matrix rows tied to parts".to_string());
     }
     if !a.matrix_built().drivers.is_empty() {
         lost.push("the performance panel's drives of the matrix".to_string());

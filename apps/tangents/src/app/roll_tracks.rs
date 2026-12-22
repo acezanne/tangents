@@ -326,7 +326,7 @@ impl Tangents {
         if !self.studio.is_roll_track(t) {
             return None;
         }
-        if self.projects.meta.chords.depth.percent() < crate::model::depth::FULL {
+        if self.chords.moves || self.projects.meta.chords.depth.percent() < crate::model::depth::FULL {
             return self.chord_map(t).cloned();
         }
         let m = self.roll_maps(t, self.chord_lowest());

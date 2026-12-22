@@ -3258,7 +3258,7 @@ fn the_matrix_drives_the_aux_solo_over_its_setting() {
     let (wet, _) = aux_solo_session(false, true);
     let n = 2048;
     let row = |v: f32, set: bool| {
-        let target = crate::ModTarget { track: master, param: crate::ModParam::AuxSolo, range: crate::ModRange::Steps { min: 0.0, max: 1.0 } };
+        let target = crate::ModTarget { track: master, param: crate::ModParam::AuxSolo, range: crate::ModRange::Steps { min: 0.0, max: 1.0 }, rest: None };
         let conn = crate::ModConnection {
             signal: Arc::from([v].as_slice()),
             ratio: 1.0,
@@ -3267,6 +3267,7 @@ fn the_matrix_drives_the_aux_solo_over_its_setting() {
             targets: vec![crate::ModLink::full(target)],
             live: None,
             driven: None,
+            scope: crate::ModScope::default(),
         };
         Some(Arc::new(crate::Modulation::new(0, 48_000, vec![conn]).with_aux_solo(set)))
     };
@@ -3311,3 +3312,72 @@ fn moved_inserts_keep_their_instances_and_a_reorder_without_the_move_makes_new_o
 }
 
 const INSERT_SLOTS_FOR_TESTS: usize = soundcraft_model::INSERT_SLOTS;
+
+/// tangents fork: a depth moved by the matrix is read as each note starts, live in any block
+/// size as offline: the notes cross over in the order of their thresholds as it rises.
+#[test]
+fn a_moving_chord_depth_is_read_at_each_note_live_as_offline() {
+    use crate::{ModConnection, ModLink, ModParam, ModRange, ModScope, ModTarget, Modulation, NoteSounds, PitchMap, PitchMaps};
+    use soundcraft_midi::{Note, Sequence};
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    let mut seq = Sequence::default();
+    // Eight notes over two beats (48 000 samples), the depth from 0 to 100 % across them.
+    for (i, pitch) in [60u8, 62, 60, 62, 60, 62, 60, 62].into_iter().enumerate() {
+        seq.notes.push(Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start: i as i64 * 240, length: 120 });
+    }
+    let cid = s.new_clip_id();
+    let tr = s.track_mut(t).unwrap();
+    tr.playlist_mut().unwrap().clips.push(Clip::midi(cid, "n", 0, 48_000, seq));
+    tr.instrument = Some(Insert::new("subtractive_synth"));
+    let mut full = PitchMap::identity();
+    (full.strong[60], full.weak[60], full.strong[62], full.weak[62]) = (64, 64, 67, 67);
+    // 60 moves from 30 %, 62 from 60 %.
+    let mut limits = PitchMap { weak: [0; 128], strong: [0; 128] };
+    (limits.strong[60], limits.weak[60], limits.strong[62], limits.weak[62]) = (30, 30, 60, 60);
+    let maps = Arc::new(PitchMaps::new());
+    maps.set_noted(t, (&full, Some(Arc::new(NoteSounds::new(PitchMap::identity(), limits, Vec::new())))), None, None);
+    let target = ModTarget { track: t, param: ModParam::ChordDepth, range: ModRange::Linear { min: 0.0, max: 100.0 }, rest: None };
+    let signal: Arc<[f32]> = (0..1000).map(|i| i as f32 / 1000.0).collect();
+    let conn = ModConnection { signal, ratio: 1.0, depth: 1.0, gain: 1.0, targets: vec![ModLink::full(target)], live: None, driven: None, scope: ModScope::default() };
+    let table = Arc::new(Modulation::new(0, 1920, vec![conn]));
+    let live = |block: usize| {
+        let mut eng = MixEngine::new(48_000.0, block);
+        eng.pitch_maps = Some(Arc::clone(&maps));
+        eng.modulation = Some(Arc::clone(&table));
+        let mut got = Vec::new();
+        while got.len() < 48_000 {
+            let n = block.min(48_000 - got.len());
+            let mut o = vec![vec![0.0f32; n]; 2];
+            eng.free_clock = Some(got.len() as i64);
+            eng.render(&s, got.len() as i64, n, &mut o);
+            got.extend_from_slice(&o[0]);
+        }
+        got
+    };
+    let want = live(480);
+    // The same written out: at 0, 12.5, 25 … 87.5 % the notes from their thresholds on.
+    let mut plain = s.clone();
+    let mut seq = Sequence::default();
+    for (i, pitch) in [60u8, 62, 60, 62, 64, 67, 64, 67].into_iter().enumerate() {
+        seq.notes.push(Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start: i as i64 * 240, length: 120 });
+    }
+    plain.track_mut(t).unwrap().playlist_mut().unwrap().clips = vec![Clip::midi(cid, "n", 0, 48_000, seq)];
+    let mut eng = MixEngine::new(48_000.0, 480);
+    let mut got = Vec::new();
+    for pos in (0..48_000).step_by(480) {
+        let mut o = vec![vec![0.0f32; 480]; 2];
+        eng.free_clock = Some(pos);
+        eng.render(&plain, pos, 480, &mut o);
+        got.extend_from_slice(&o[0]);
+    }
+    assert!(got.iter().any(|x| x.abs() > 0.01) && got == want, "each note at the depth it starts at");
+    let mut r = RangeRender::new(&s, None, Range::new(0, 48_000), 480);
+    r.set_pitch_maps(Some(Arc::new(maps.snapshot())));
+    r.set_modulation(Some(Arc::clone(&table)));
+    let mut off = Vec::new();
+    while let Some((b, n)) = r.next_block(&s) {
+        off.extend_from_slice(&b[0][..n]);
+    }
+    assert!(off[..48_000] == want[..], "offline as live");
+}

@@ -5,7 +5,9 @@
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
 //! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
-//! 1…9 the chord field's basic chord of degree 1…9, shift ` the field off.
+//! 1…9 the chord field's basic chord of degree 1…9 (the scratchpad's chord in that place while
+//! the chord lane shows the scratchpad), shift ` the field off · alt 1…9 the song part in that
+//! place (as a click on it), alt ` no part; not while typing in a field.
 //!
 //! n track or note colours (canvas and arrangement).
 //!
@@ -97,6 +99,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if cmd && latin.and_then(|c| cmd_letter(c, shift)).is_some() => latin.and_then(|c| cmd_letter(c, shift)),
         _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
         _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
+        _ if !cmd && !modifiers.control() && modifiers.alt() && !shift => part_key(physical_key),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
             // Shift and 1…9: the chord field's basic chords; shift and `: off.
             if shift {
@@ -136,6 +139,15 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         }
         _ => None,
     }
+}
+
+/// Alt and 1…9 (by the key's place): that song part; alt and `: none.
+fn part_key(physical: &Physical) -> Option<Message> {
+    let part = |i| Some(Message::Section(super::sections::SectionMsg::Key(i)));
+    if matches!(physical, Physical::Code(Code::Backquote)) {
+        return part(None);
+    }
+    part(Some(usize::from(digit(physical).filter(|d| *d > 0)? - 1)))
 }
 
 /// Cmd (and shift) and a letter: select all, group and ungroup (shift), the loop switch, and the edit letters.
@@ -335,6 +347,12 @@ mod tests {
         assert!(matches!(ch("(", Code::Digit9, Modifiers::SHIFT), Some(Message::Chords(ChordMsg::Key(Some(8))))));
         assert!(matches!(ch("~", Code::Backquote, Modifiers::SHIFT), Some(Message::Chords(ChordMsg::Key(None)))));
         assert!(!matches!(ch(")", Code::Digit0, Modifiers::SHIFT), Some(Message::Chords(_))));
+        // Alt and a digit: a song part; alt and `: none; alt 0 and alt shift 1 nothing.
+        use crate::app::sections::SectionMsg;
+        assert!(matches!(ch("¡", Code::Digit1, Modifiers::ALT), Some(Message::Section(SectionMsg::Key(Some(0))))));
+        assert!(matches!(ch("ª", Code::Digit9, Modifiers::ALT), Some(Message::Section(SectionMsg::Key(Some(8))))));
+        assert!(matches!(ch("`", Code::Backquote, Modifiers::ALT), Some(Message::Section(SectionMsg::Key(None)))));
+        assert!(ch("º", Code::Digit0, Modifiers::ALT).is_none() && ch("⁄", Code::Digit1, Modifiers::ALT | Modifiers::SHIFT).is_none());
         for m in [Modifiers::COMMAND, Modifiers::CTRL, Modifiers::ALT] {
             assert!(!matches!(ch("0", Code::Digit0, m), Some(Message::ToggleRowMute(_))));
         }

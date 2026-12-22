@@ -333,7 +333,32 @@ nudge: pushing moves the value along, let go it stays",
         if r.targets.len() < MAX_TARGETS {
             col = col.push(controls::action("+ target", Some(msg(MatrixMsg::AddTargets(id)))));
         }
-        col.into()
+        col.push(self.parts_line(r)).into()
+    }
+
+    /// The parts row `r` plays in: "all", or the ones picked (several may be); nothing while
+    /// the project has no parts.
+    fn parts_line(&self, r: &RowView) -> Element<'_, Message> {
+        let sections = &self.projects.meta.sections;
+        if sections.is_empty() && r.parts.is_empty() {
+            return space().height(0).into();
+        }
+        if !r.scoped {
+            let words = small("parts: all", theme::text_faint());
+            return tip(words, "drawn into the notes beforehand: the same in every part", Position::Bottom);
+        }
+        let id = r.id;
+        let chip = |label: String, on: bool, part: Option<u64>| -> Element<'_, Message> {
+            let ink = if on { theme::text() } else { theme::text_faint() };
+            let words = text(label).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+            button(words).padding([1, 6]).style(controls::toggle_style(on)).on_press(msg(MatrixMsg::Parts(id, part))).into()
+        };
+        let mut chips = row![small("parts", theme::text_faint()), chip("all".into(), r.parts.is_empty(), None)].spacing(2).align_y(Alignment::Center);
+        for s in sections {
+            chips = chips.push(chip(s.name.clone(), r.parts.contains(&s.id), Some(s.id)));
+        }
+        let chips = container(chips.wrap().vertical_spacing(2)).width(TARGET_W);
+        tip(chips, "the parts this row plays in: all, or only those picked; while none of them plays, its targets follow their other rows, else their own values", Position::Bottom)
     }
 
     /// A curve's rectangle, its tools beside it.

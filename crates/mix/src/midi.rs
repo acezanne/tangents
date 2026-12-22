@@ -62,7 +62,7 @@ pub(crate) fn schedule_notes(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
+    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
     (floor, until): (Samples, Samples),
     mods: super::Mods<'_>,
@@ -114,7 +114,7 @@ fn schedule_piece(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
+    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
     (floor, until): (Samples, Samples),
     mods: super::Mods<'_>,
@@ -606,7 +606,7 @@ pub(crate) fn schedule_part(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(&super::PitchMaps, Option<Samples>)>, usize),
+    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     mods: super::Mods<'_>,
 ) {
     // Playing through, on the free clock (offline, none: the timeline).

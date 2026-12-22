@@ -42,7 +42,7 @@ fn white_keys_have_a_real_pianos_proportions() {
 
 #[test]
 fn black_keys_sit_where_a_real_keyboard_has_them() {
-    let k = Keys { from: 60, to: 83, white: 20.0 };
+    let k = Keys { from: 60, to: 83, white: 20.0, tall: None };
     let rects = k.rects(Point::ORIGIN);
     let get = |p: u8| rects.iter().find(|(q, _)| *q == p).map(|(_, r)| *r).unwrap();
     let white = get(60);

@@ -60,7 +60,9 @@
 //!   three-way switch open (see `app::head_switch`); `msg=midi-out:drums`: the drums inspected,
 //!   midi out on, on a made-up port;
 //! - `msg=events`, `msg=events:open`, `msg=events:menu`: the events lane with made-up content in
-//!   every category (folded; a lane per category; a loop picked, ✓'s menu open);
+//!   every category (folded; a lane per category; a loop picked, ✓'s menu open); `events:chords`,
+//!   `events:chords-menu`: chords and the chord field's settings moved (after
+//!   `msg=chords:playing:B:3` the menu says where they go);
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tool:<name>`: a canvas
@@ -136,7 +138,7 @@
 //!   switch faint); `now` timing now (the word that it leaves no lead-in). The parts end on the
 //!   canvas's right edge and the chevron sits in the tail beside the row, over the bar buttons
 //!   (`size=960x640` for the crowded row, `msg=theme:light` for the light look);
-//!   `msg=chords:panel[:pad=<n>][:hover=<d>,<kind>][:tab=<instrument>][:drag=<d>,<kind>][:pulse=<i>][:lane][:pick=<i>][:menu=<i>][:roll][:key=<root>:<mode>][:closed]`:
+//!   `msg=chords:panel[:pad=<n>][:hover=<d>,<kind>][:tab=<instrument>][:drag=<d>,<kind>][:pulse=<i>][:lane][:pick=<i>][:menu=<i>][:roll][:key=<root>:<mode>][:closed][:auto]`:
 //!   the chord panel (see `app::chord_panel`) open in c major, V chosen: `n` chords in the
 //!   scratchpad, a cell hovered (its info on the right: staff, keys, fretboard), the tab
 //!   instrument, a cell dragged over the scratchpad's second place, a scratchpad chord pulsing,

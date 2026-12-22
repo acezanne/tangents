@@ -1147,7 +1147,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             [self.color.r, self.color.g, self.color.b].map(f32::to_bits).hash(h);
             self.by_note.hash(h);
             for m in [&self.sound, &self.ghost_sound] {
-                m.as_ref().map(|m| (m.maps.weak, m.maps.strong, m.shown.as_ref().or(m.notes.as_ref()))).hash(h);
+                m.as_ref().map(crate::model::depth::Voiced::drawn).hash(h);
             }
         });
         let hovered_key = match state.hover {

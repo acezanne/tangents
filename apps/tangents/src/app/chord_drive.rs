@@ -42,12 +42,15 @@ pub struct Drive {
     st: Standard,
     min: f32,
     max: f32,
+    scope: soundcraft_mix::ModScope,
 }
 
 #[derive(Default)]
 pub struct DriveState {
     /// Per selector, the option it is on as last read (none: not read yet).
     pub held: [Option<usize>; 2],
+    /// The row that decided it then.
+    by: [Option<u64>; 2],
     rows: Vec<Drive>,
 }
 
@@ -59,7 +62,9 @@ impl Tangents {
         for r in self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && self.source_status(&r.source).is_none()) {
             for l in &r.targets {
                 let Some(which) = SELECTORS.iter().position(|w| *w == l.target.what) else { continue };
-                if rows.iter().any(|d| d.which == which) {
+                // The first of those tied to the same parts (see `model::matrix::Row::parts`).
+                let scope = self.row_scope(r);
+                if rows.iter().any(|d| d.which == which && d.scope.parts == scope.parts) {
                     continue;
                 }
                 let signal = match r.source {
@@ -69,17 +74,30 @@ impl Tangents {
                         None => continue,
                     },
                 };
-                rows.push(Drive { which, row: r.id, signal, ratio: self.row_ratio(r), st: r.standard(), min: l.min, max: l.max });
-            }
-        }
-        // A selector left without a row (or with another one) starts over.
-        for (which, held) in self.matrix.drive.held.iter_mut().enumerate() {
-            let was = self.matrix.drive.rows.iter().find(|d| d.which == which).map(|d| d.row);
-            if was != rows.iter().find(|d| d.which == which).map(|d| d.row) {
-                *held = None;
+                rows.push(Drive { which, row: r.id, signal, ratio: self.row_ratio(r), st: r.standard(), min: l.min, max: l.max, scope });
             }
         }
         self.matrix.drive.rows = rows;
+        // A selector left without a row (or with another one) starts over.
+        for which in 0..SELECTORS.len() {
+            self.drive_row(which);
+        }
+    }
+
+    /// The row deciding selector `which` now: the first tied to the part playing, else the first
+    /// tied to none; another than before starts over.
+    fn drive_row(&mut self, which: usize) -> Option<Drive> {
+        // (Asked only where a row could be tied to it.)
+        let part = self.matrix.drive.rows.iter().any(|d| d.which == which && d.scope.parts.is_some()).then(|| self.set_now().part.map(|p| p.0)).flatten();
+        let on = |d: &&Drive| d.which == which && d.scope.parts.as_ref().is_some_and(|p| part.is_some_and(|id| p.contains(&id)));
+        let rows = &self.matrix.drive.rows;
+        let row = rows.iter().find(on).or_else(|| rows.iter().find(|d| d.which == which && d.scope.parts.is_none())).cloned();
+        let id = row.as_ref().map(|r| r.row);
+        if self.matrix.drive.by[which] != id {
+            self.matrix.drive.by[which] = id;
+            self.matrix.drive.held[which] = None;
+        }
+        row
     }
 
     /// How many options selector `which` has now: off, and the chords of the scale or the parts.
@@ -128,6 +146,9 @@ impl Tangents {
                 let (clock, _) = self.heard_now();
                 let pos = self.shot_play.map_or_else(|| self.player.position(), |t| self.studio.samples_at(t));
                 let passes = table.passes_at(self.studio.engine.session(), pos, Some(self.lap_clock(clock)));
+                // Tied to a part, a loop is counted from the part's start.
+                let since = (d.scope.parts.is_some() && d.scope.from_start).then(|| self.set_now().part).flatten();
+                let passes = since.map_or(passes, |(_, b)| b / self.arrangement_beats().max(1e-9));
                 soundcraft_mix::sample_signal(sig, passes * d.ratio)
             }
         };
@@ -139,7 +160,7 @@ impl Tangents {
         if self.matrix.drive.rows.is_empty() {
             return;
         }
-        for d in self.matrix.drive.rows.clone() {
+        for d in (0..SELECTORS.len()).filter_map(|k| self.drive_row(k)).collect::<Vec<_>>() {
             let what = &SELECTORS[d.which];
             let Some(v) = self.drive_value(&d) else {
                 // A curve between plays chooses again from the first tick it plays.

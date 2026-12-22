@@ -12,6 +12,7 @@ pub mod bend;
 pub mod block;
 pub mod canvas;
 pub mod capture;
+pub mod chord_params;
 pub mod chords;
 pub mod depth;
 pub mod events;

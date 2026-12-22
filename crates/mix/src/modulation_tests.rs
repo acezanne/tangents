@@ -45,6 +45,7 @@ fn table(s: &Session, signal: Arc<[f32]>, ratio: f64, targets: Vec<ModTarget>) -
             targets: targets.into_iter().map(ModLink::full).collect(),
             live: None,
             driven: None,
+            scope: crate::ModScope::default(),
         }],
     ))
 }
@@ -72,7 +73,7 @@ fn play(s: &Session, m: Option<Arc<Modulation>>, block: usize, total: usize) -> 
 }
 
 fn fader(t: TrackId) -> ModTarget {
-    ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } }
+    ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 }, rest: None }
 }
 
 #[test]
@@ -101,7 +102,7 @@ fn any_block_size_and_a_bounce_render_the_same() {
     let sig: Arc<[f32]> = (0..64).map(|i| if i % 2 == 0 { 0.2 } else { 0.9 }).collect();
     let targets = vec![
         fader(t),
-        ModTarget { track: t, param: ModParam::Plugin { slot: 0, param: "gain".into() }, range: ModRange::Linear { min: -24.0, max: 0.0 } },
+        ModTarget { track: t, param: ModParam::Plugin { slot: 0, param: "gain".into() }, range: ModRange::Linear { min: -24.0, max: 0.0 }, rest: None },
     ];
     let m = table(&s, sig, 2.0, targets);
     let a = play(&s, Some(Arc::clone(&m)), 256, 2 * LEN as usize);
@@ -127,7 +128,7 @@ fn any_block_size_and_a_bounce_render_the_same() {
 fn a_slow_curve_goes_on_across_passes() {
     let (s, t) = dc_session(LEN);
     // Over two passes: the first pass climbs to the middle, the second on to the top.
-    let m = table(&s, ramp(1000), 0.5, vec![ModTarget { track: t, param: ModParam::Volume, range: ModRange::Linear { min: -40.0, max: 0.0 } }]);
+    let m = table(&s, ramp(1000), 0.5, vec![ModTarget { track: t, param: ModParam::Volume, range: ModRange::Linear { min: -40.0, max: 0.0 }, rest: None }]);
     let out = play(&s, Some(m), 512, 2 * LEN as usize);
     let plain = play(&s, None, 512, 2 * LEN as usize);
     let db = |i: usize| 20.0 * (out[i].abs() / plain[i].abs()).log10();
@@ -150,11 +151,46 @@ fn pan_and_a_missing_track_and_no_matrix() {
         &s,
         Arc::from([0.0f32].as_slice()),
         1.0,
-        vec![ModTarget { track: t, param: ModParam::Pan, range: ModRange::Linear { min: -1.0, max: 1.0 } }],
+        vec![ModTarget { track: t, param: ModParam::Pan, range: ModRange::Linear { min: -1.0, max: 1.0 }, rest: None }],
     );
     let mut eng = MixEngine::new(SR as f32, 256);
     eng.modulation = Some(left);
     let mut out = vec![vec![0.0; 256]; 2];
     eng.render(&s, 0, 256, &mut out);
     assert!(out[0][200].abs() > 0.3 && out[1][200].abs() < 1e-3, "left {} right {}", out[0][200], out[1][200]);
+}
+
+fn tied(signal: Arc<[f32]>, t: ModTarget, parts: Option<&[u64]>, from_start: bool) -> ModConnection {
+    let scope = crate::ModScope { parts: parts.map(Into::into), from_start };
+    ModConnection { signal, ratio: 1.0, depth: 1.0, gain: 1.0, targets: vec![ModLink::full(t)], live: None, driven: None, scope }
+}
+
+#[test]
+fn a_connection_tied_to_parts_counts_only_there_over_the_others_and_from_its_start() {
+    use crate::{PartCell, PartNow};
+    let (s, t) = dc_session(LEN);
+    let flat: Arc<[f32]> = vec![0.25; 4].into();
+    let conns = vec![tied(flat, fader(t), None, false), tied(ramp(1000), fader(t), Some(&[7]), true)];
+    let cell = Arc::new(PartCell::default());
+    let m = Modulation::new(0, len_ticks(&s), conns).with_part(Arc::clone(&cell));
+    let at = |clock: i64| {
+        let mut v = Vec::new();
+        m.evaluate(m.time_at(&s, clock % LEN, Some(clock), Some(clock)), &mut v);
+        v[0]
+    };
+    let global = fader(t).range.value(0.25);
+    assert_eq!(at(1000), global);
+    let from = LEN / 4;
+    cell.set(None, Some((from, Some(PartNow { id: 7, from, pass: LEN as f64 }))));
+    assert_eq!((at(from - 1), at(from)), (global, fader(t).range.value(0.0)), "handed over on the sample, its curve from its start");
+    assert!((at(from + LEN / 2) - fader(t).range.value(0.5)).abs() < 0.01);
+    cell.set(Some(PartNow { id: 8, from, pass: LEN as f64 }), None);
+    assert_eq!(at(from + 10), global, "another part");
+}
+
+#[test]
+fn a_target_moved_only_in_other_parts_plays_as_without_the_matrix() {
+    let (s, t) = dc_session(LEN);
+    let m = Modulation::new(0, len_ticks(&s), vec![tied(ramp(1000), fader(t), Some(&[7]), false)]);
+    assert_eq!(play(&s, Some(Arc::new(m)), 256, LEN as usize), play(&s, None, 256, LEN as usize));
 }

@@ -203,6 +203,8 @@ pub struct Studio {
     /// Instrument tracks the chord field re-pitches, and how (the latest chord, landed or not):
     /// what a bounce plays (see `app::chords`).
     pub(crate) chord_maps: Vec<(TrackId, crate::model::depth::Voiced)>,
+    /// The depth they are set to (what moves it is the matrix's, see `app::chord_auto`).
+    pub(crate) chord_depth: soundcraft_mix::PitchDepth,
     /// Tracks whose code pattern spans several passes, and how many (see
     /// `soundcraft_mix::FreeRun::set_passes`): what a bounce plays.
     pub(crate) pattern_passes: Vec<(TrackId, u32)>,
@@ -395,6 +397,7 @@ impl Studio {
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
             chord_maps: Vec::new(),
+            chord_depth: soundcraft_mix::PitchDepth::default(),
             pattern_passes: Vec::new(),
             stopped: Vec::new(),
             stops: Arc::default(),
@@ -647,6 +650,7 @@ impl Studio {
             targets: Arc::new(soundcraft_mix::LiveTargets::new(AUDITION_PORT)),
             silent: Vec::new(),
             chord_maps: Vec::new(),
+            chord_depth: soundcraft_mix::PitchDepth::default(),
             pattern_passes: Vec::new(),
             stopped: Vec::new(),
             stops: Arc::default(),
@@ -2239,7 +2243,11 @@ impl Studio {
             .iter()
             .filter(|(t, _)| self.engine.session().track(*t).is_some())
             .filter_map(|(t, m)| Some((t, m.notes.as_ref()?)))
-            .map(|(t, n)| (t.0.to_string(), json!(n.notes().iter().map(|n| json!([n.start, n.pitch, n.to, n.gain])).collect::<Vec<_>>())))
+            .map(|(t, n)| {
+                let flat = |m: &soundcraft_mix::PitchMap| m.weak.iter().chain(&m.strong).copied().collect::<Vec<u8>>();
+                let notes: Vec<Value> = n.notes().iter().map(|n| json!([n.start, n.pitch, n.was, n.to, n.limit])).collect();
+                (t.0.to_string(), json!({"base": flat(n.base()), "limits": flat(n.limits()), "notes": notes}))
+            })
             .collect();
         // And code patterns longer than the arrangement go on pass after pass.
         let pass = self.total_ticks();
@@ -2249,7 +2257,7 @@ impl Studio {
             .filter(|(t, n)| *n > 1 && self.engine.session().track(*t).is_some())
             .map(|(t, n)| (t.0.to_string(), json!([n, pass])))
             .collect();
-        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "cut_seams": cut_seams, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "pitch_notes": pitch_notes, "evolve": evolve, "parts": parts});
+        let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "cut_seams": cut_seams, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "pitch_notes": pitch_notes, "pitch_depth": [self.chord_depth.percent, self.chord_depth.dim], "evolve": evolve, "parts": parts});
         let muted: Vec<(ClipId, u128)> =
             self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
         if muted.is_empty() && self.stopped.is_empty() {

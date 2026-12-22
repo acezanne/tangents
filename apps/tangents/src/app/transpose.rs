@@ -47,23 +47,23 @@ impl Tangents {
     /// The chord field's root movement for a loop in key `root` `mode`: the bass of the chord in
     /// force against the root, the nearer way (none: the field is off).
     fn chord_shift(&self, root: u8, mode: &str) -> Option<i8> {
-        let field = &self.projects.meta.chords;
         // The chord sounding: a part's, else the field's choice.
         let pick = self.sounding_pick()?;
-        let (_, chord) = chords::realise(pick, root, mode, field.voicing)?;
-        Some(nearer(i32::from(chord.bass(field.inversion)) - i32::from(root)))
+        let set = self.chord_set();
+        let (_, chord) = chords::realise(pick, root, mode, set.voicing)?;
+        Some(nearer(i32::from(chord.bass(set.inversion)) - i32::from(root)))
     }
 
     /// Every root movement the field can choose now (its matrix at the inversion in force), the
     /// smallest first.
     fn chord_shifts(&self, root: u8, mode: &str) -> Vec<i8> {
-        let field = &self.projects.meta.chords;
+        let (field, set) = (&self.projects.meta.chords, self.chord_set());
         let Some(scale) = chords::Scale::of(root, field.borrow.as_deref().unwrap_or(mode)) else { return Vec::new() };
         let mut out: Vec<i8> = vec![0];
         for kind in Kind::ALL {
             for d in 0..scale.len() {
-                if let Some(c) = scale.chord(d, kind, field.voicing) {
-                    let s = nearer(i32::from(c.bass(field.inversion)) - i32::from(root));
+                if let Some(c) = scale.chord(d, kind, set.voicing) {
+                    let s = nearer(i32::from(c.bass(set.inversion)) - i32::from(root));
                     if !out.contains(&s) {
                         out.push(s);
                     }

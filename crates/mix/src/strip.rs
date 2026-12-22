@@ -354,7 +354,7 @@ pub(crate) struct LiveInput<'a> {
     /// Tracks stopped or armed to start on the bar (tangents fork, see `stops`).
     pub(crate) stops: Option<&'a super::Stops>,
     /// Instrument tracks re-pitched by the chord field (tangents fork, see `pitch_maps`).
-    pub(crate) pitch_maps: Option<&'a super::PitchMaps>,
+    pub(crate) pitch_maps: Option<super::PitchesAt<'a>>,
     /// Audio clips are silent from here on (tangents fork, an export's tail).
     pub(crate) clips_until: Option<Samples>,
     /// Drum tracks playing a variation (tangents fork, see `variance`).
@@ -1071,7 +1071,7 @@ pub(crate) fn apply_params(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
 /// in its own state) when they changed since last time (tangents fork).
 fn apply_modded(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mods: super::Mods<'_>) {
     let mut j = 0usize;
-    for (k, v) in mods.params() {
+    for (k, v) in mods.all_params() {
         if ins.params.contains_key(k) {
             continue;
         }
@@ -1079,7 +1079,9 @@ fn apply_modded(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mods: sup
             slot.modded.push(f32::NAN);
         }
         if slot.modded[j].to_bits() != v.to_bits() {
-            slot.plugin.set_param(k, v);
+            if !v.is_nan() {
+                slot.plugin.set_param(k, v);
+            }
             slot.modded[j] = v;
         }
         j += 1;

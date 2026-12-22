@@ -1113,6 +1113,12 @@ pub fn panel(_theme: &Theme) -> container::Style {
     floating(panel_fill(), RADIUS_PANEL)
 }
 
+/// A block set into a panel's right side on the panel's own ground (the chord panel's
+/// transition block, on the matrix's).
+pub fn matrix_inset(_theme: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(panel_fill())), border: border(line(), 1.0, RADIUS_SM + 2.0), ..container::Style::default() }
+}
+
 /// A floating panel's right side on the secondary background (see [`secondary_bg`]): inside the
 /// panel's edge (the panel padded by its 1-point edge), its right corners following the panel's,
 /// square on the left where it meets the panel's own ground: one full-height region.

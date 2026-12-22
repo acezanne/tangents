@@ -726,18 +726,35 @@ impl Tangents {
         let title = if names.len() > 1 { super::movement::common_prefix(&names) } else { names[0].clone() };
         let what = format!("auto-automate · {}", title.trim());
         let takes = links.into_iter().zip(names).enumerate().map(|(k, (a, n))| LoopTake { links: a, name: n, curve: lp.curves.get(k).cloned(), cycle: Cycle { beats: lp.beats, at: lp.at } }).collect();
-        self.put_loop_takes(&what, takes);
+        self.put_loop_takes(&what, takes, &[]);
         self.auto_close(false);
     }
 
     /// Loops as auto-automate keeps them, one undo step `what` (the events lane applies its
     /// loops this way too, see `events`): per take, an earlier auto-automate take on its targets
     /// goes (other rows stay), and its curve goes on them, cycling.
-    pub(super) fn put_loop_takes(&mut self, what: &str, takes: Vec<LoopTake>) {
+    ///
+    /// `parts`: the song parts they are tied to (none: they always count). They replace only
+    /// earlier takes tied alike; one tied to more parts goes on in the others.
+    pub(super) fn put_loop_takes(&mut self, what: &str, takes: Vec<LoopTake>, parts: &[u64]) {
+        let free: Vec<bool> = takes.iter().map(|t| t.links.iter().any(|l| self.part_scopes(l))).collect();
         self.edit_matrix(what, |m| {
-            for t in takes {
+            for (t, scoped) in takes.into_iter().zip(free) {
+                let parts = if scoped { parts } else { &[] };
                 // An earlier auto-automate take on it goes; other rows stay.
-                let old = earlier_takes(m, &t.links);
+                let mut old = earlier_takes(m, &t.links);
+                old.retain(|(row, _)| {
+                    let Some(r) = m.row_mut(*row) else { return false };
+                    if parts.is_empty() || r.parts.is_empty() {
+                        return parts.is_empty() == r.parts.is_empty();
+                    }
+                    let left: Vec<u64> = r.parts.iter().copied().filter(|p| !parts.contains(p)).collect();
+                    let gone = left.is_empty();
+                    if !gone {
+                        r.parts = left;
+                    }
+                    gone
+                });
                 m.rows.retain(|r| !old.iter().any(|(row, _)| *row == r.id));
                 m.curves.retain(|c| !old.iter().any(|(_, curve)| *curve == c.id));
                 let Some(stroke) = t.curve.as_ref().and_then(|pts| mv::stroke(&mv::thin(pts, THIN))) else { continue };
@@ -751,6 +768,7 @@ impl Tangents {
                     && let Some(r) = m.row_mut(row)
                 {
                     r.cycle = Some(t.cycle);
+                    r.parts = parts.to_vec();
                 }
             }
         });

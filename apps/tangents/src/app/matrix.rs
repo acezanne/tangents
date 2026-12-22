@@ -29,7 +29,8 @@ use super::Tangents;
 use crate::model::matrix::{self, Link, Matrix, Row, Slot, Source, Target, What};
 use soundcraft_dsp::{ParamInfo, Taper, Unit};
 use soundcraft_engine::model::{Route, Track, TrackId, TrackKind};
-use soundcraft_mix::{INSTRUMENT_SLOT, ModConnection, ModDriver, ModLink, ModParam, ModRange, ModTarget, Modulation, PerfSlot};
+use crate::model::chord_params::ChordParam;
+use soundcraft_mix::{ModScope, INSTRUMENT_SLOT, ModConnection, ModDriver, ModLink, ModParam, ModRange, ModTarget, Modulation, PerfSlot};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
@@ -58,6 +59,10 @@ pub struct MatrixState {
     pub moved: Vec<f32>,
     /// Main's aux solo in the last table (see `aux_solo`).
     solo: bool,
+    /// The part playing, as the mixer reads it for the rows tied to parts, and what it was last
+    /// told (see `chord_auto`).
+    pub part: Arc<soundcraft_mix::PartCell>,
+    pub part_told: PartTold,
     /// The rows driving the chord and the part (see `chord_drive`).
     pub drive: super::chord_drive::DriveState,
     /// Counts the tables built: what the xy pads' routes were worked out from (see `xy_route`).
@@ -68,6 +73,9 @@ pub struct MatrixState {
     /// `shape_targets::Overlay`).
     pub overlay: Vec<super::shape_targets::Overlay>,
 }
+
+/// The part playing, and the one to come from a sample on.
+pub type PartTold = (Option<soundcraft_mix::PartNow>, Option<(i64, Option<soundcraft_mix::PartNow>)>);
 
 /// The engine's side of the matrix: connections, drivers of performance controls, and the
 /// slots they drive (by control and axis).
@@ -197,6 +205,10 @@ impl Tangents {
         // The chord field's chord and the part playing (selectors, see `chord_drive`).
         for (thing, param, what) in [("chord field", "chord", What::Chord), ("parts", "part", What::Part)] {
             out.push(Offer { track: "chords".into(), thing: thing.into(), param: param.into(), kind: Kind::Chords, target: Target { track: 0, what } });
+        }
+        for p in ChordParam::ALL {
+            let target = super::chord_auto::target(p);
+            out.push(Offer { track: "chords".into(), thing: "chord field".into(), param: p.label().into(), kind: Kind::Chords, target });
         }
         // The performance panel's controls, last.
         for c in &self.projects.meta.matrix.perf {
@@ -364,6 +376,17 @@ impl Tangents {
         if target.what.selector() {
             return Err(SELECTOR_TARGET);
         }
+        if let What::ChordSet { param } = target.what {
+            // The mixer reads it whatever track it is on: main's, or the first there is.
+            let first = || self.studio.engine.session().tracks.first().map(|t| t.id);
+            let main = self.studio.main_track().or_else(first).ok_or("no main")?;
+            let mix = match param {
+                ChordParam::Depth => ModParam::ChordDepth,
+                ChordParam::Dim => ModParam::ChordDim,
+                _ => return Err(STEPPED_TARGET),
+            };
+            return Ok(ModTarget { track: main, param: mix, range: param.range(), rest: None });
+        }
         let s = self.studio.engine.session();
         let t = s.track(TrackId(target.track)).ok_or("track gone")?;
         let (param, range) = match &target.what {
@@ -407,11 +430,12 @@ impl Tangents {
             What::Physics { .. } => return Err(PHYSICS_TARGET),
             What::ShapeXf { .. } => return Err(super::shape_targets::SHAPE_TARGET),
             What::Chord | What::Part => return Err(SELECTOR_TARGET),
+            What::ChordSet { .. } => return Err(STEPPED_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
             What::BendRange => (ModParam::BendRange, ModRange::Steps { min: soundcraft_mix::BEND_RANGE_MIN, max: soundcraft_mix::BEND_RANGE_MAX }),
         };
-        Ok(ModTarget { track: t.id, param, range })
+        Ok(ModTarget { track: t.id, param, range, rest: None })
     }
 
     /// Why `target` does not play (None: it does, or it is a send not made yet: connecting
@@ -430,7 +454,7 @@ impl Tangents {
                 Some(_) => None,
             };
         }
-        if target.what.selector() {
+        if target.what.selector() || matches!(target.what, What::ChordSet { .. }) {
             return None;
         }
         self.resolve_target(target).err().filter(|e| *e != NO_SEND_YET)
@@ -451,6 +475,7 @@ impl Tangents {
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
             What::AuxSolo => "aux solo".to_string(),
             What::BendRange => "bend range".to_string(),
+            What::ChordSet { param } => return format!("chords · chord field · {}", param.label()),
             What::Chord => return "chords · chord field · chord".into(),
             What::Part => return "chords · parts · part".into(),
             What::Perf { axis, .. } => return format!("performance · gone · {}", if *axis == 0 { "across" } else { "up" }),
@@ -627,6 +652,7 @@ impl Tangents {
             What::AuxSolo => "aux solo".into(),
             What::BendRange => "bend range".into(),
             What::ShapeXf { field, .. } => field.label().into(),
+            What::ChordSet { param } => param.label().into(),
             What::Chord => "chord".into(),
             What::Part => "part".into(),
             What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map_or("physics", |p| p.name()).into(),
@@ -673,6 +699,7 @@ impl Tangents {
                     slot,
                     min: l.min,
                     max: l.max,
+                    scope: self.row_scope(r),
                 });
             }
         }
@@ -701,10 +728,10 @@ impl Tangents {
                         }
                         _ => None,
                     };
-                    return Some(ModConnection { signal: Arc::from(Vec::new()), ratio: 1.0, depth: st.depth, gain: st.gain, targets, live, driven });
+                    return Some(ModConnection { signal: Arc::from(Vec::new()), ratio: 1.0, depth: st.depth, gain: st.gain, targets, live, driven, scope: self.row_scope(r) });
                 }
                 let (ratio, depth, gain) = (self.row_ratio(r), st.depth, st.gain);
-                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None, driven: None })
+                Some(ModConnection { signal: self.row_signal(r)?.into(), ratio, depth, gain, targets, live: None, driven: None, scope: self.row_scope(r) })
             })
             .collect();
         // A device panel's gamepad layout: each binding has its parameter alone.
@@ -724,6 +751,7 @@ impl Tangents {
                         targets: vec![ModLink::full(target)],
                         live: Some(Arc::clone(cell)),
                         driven: None,
+                        scope: ModScope::default(),
                     },
                 );
             }
@@ -741,10 +769,53 @@ impl Tangents {
                     targets: vec![ModLink::full(target)],
                     live: Some(Arc::clone(cell)),
                     driven: None,
+                    scope: ModScope::default(),
                 });
             }
         }
+        self.rest_values(&mut conns);
         Built { conns, drivers, slots }
+    }
+
+    /// A parameter moved only by rows tied to parts needs its own value where the document
+    /// stores none (an instrument's or an effect's at its default): the mixer goes back to it
+    /// when no part of theirs plays.
+    fn rest_values(&self, conns: &mut [ModConnection]) {
+        for l in conns.iter_mut().filter(|c| c.scope.parts.is_some()).flat_map(|c| &mut c.targets) {
+            let ModParam::Plugin { slot, param } = &l.target.param else { continue };
+            let Some(t) = self.studio.engine.session().track(l.target.track) else { continue };
+            let (plugin, params, lane) = if *slot == INSTRUMENT_SLOT {
+                let Some(i) = &t.instrument else { continue };
+                (&i.plugin, &i.params, soundcraft_mix::instrument_param(param))
+            } else {
+                let Some(i) = t.mixer.inserts.get(*slot).and_then(Option::as_ref) else { continue };
+                (&i.plugin, &i.params, soundcraft_engine::model::AutoParam::Plugin { slot: u8::try_from(*slot).unwrap_or(u8::MAX), param: param.clone() })
+            };
+            if !params.contains_key(param.as_str()) && !t.automation.iter().any(|a| a.param == lane) {
+                l.target.rest = find_param(plugin, param).map(|p| p.default);
+            }
+        }
+    }
+
+    /// Whether a row on `t` can be tied to parts: not on what the app draws into the notes or a
+    /// ball's path beforehand (canvas shapes, physics settings), which it moves always.
+    pub fn part_scopes(&self, t: &Target) -> bool {
+        !matches!(t.what, What::ShapeXf { .. } | What::Physics { .. })
+    }
+
+    /// Row `row` tied to part `part` or no longer (none: tied to none, as every row at first).
+    pub(super) fn tie_row(&mut self, row: u64, part: Option<u64>) {
+        self.edit_matrix("matrix-parts", |m| {
+            let Some(r) = m.row_mut(row) else { return };
+            match part {
+                None => r.parts.clear(),
+                Some(p) if r.parts.contains(&p) => r.parts.retain(|x| *x != p),
+                Some(p) => {
+                    r.parts.push(p);
+                    r.parts.sort_unstable();
+                }
+            }
+        });
     }
 
     /// Builds the matrix's table and hands it to the player and the engine, when it changed.
@@ -755,6 +826,7 @@ impl Tangents {
         self.serve_controls();
         // The selectors' rows (see `chord_drive`).
         self.drive_build();
+        self.chord_rows_build();
         let len = self.studio.total_ticks();
         let Built { conns, drivers, slots } = self.matrix_built();
         // Main's aux solo where nothing else decides it travels with the table (see `aux_solo`).
@@ -770,7 +842,7 @@ impl Tangents {
         }
         self.matrix.generation += 1;
         let cells: Vec<PerfSlot> = slots.iter().map(|k| self.matrix.slots.entry(*k).or_default().clone()).collect();
-        let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells).with_aux_solo(solo));
+        let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells).with_part(Arc::clone(&self.matrix.part)).with_aux_solo(solo));
         self.matrix.built = Some((len, conns, drivers, slots));
         self.matrix.solo = solo;
         self.player.set_modulation(Arc::clone(&table));
@@ -875,6 +947,7 @@ fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {
                 && x.targets == y.targets
                 && (Arc::ptr_eq(&x.signal, &y.signal) || x.signal == y.signal)
                 && x.driven == y.driven
+                && x.scope == y.scope
                 && match (&x.live, &y.live) {
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                     (None, None) => true,
@@ -887,6 +960,7 @@ fn same_drivers(a: &[ModDriver], b: &[ModDriver]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(x, y)| {
             (x.ratio, x.depth, x.gain, x.slot, x.min, x.max) == (y.ratio, y.depth, y.gain, y.slot, y.min, y.max)
+                && x.scope == y.scope
                 && (Arc::ptr_eq(&x.signal, &y.signal) || x.signal == y.signal)
         })
 }
@@ -900,6 +974,10 @@ const PHYSICS_TARGET: Missing = "a physics setting";
 /// The chord or the part as a target: not one the engine sets (the app chooses, see
 /// `chord_drive`).
 const SELECTOR_TARGET: Missing = "a selector";
+
+/// A chord setting that changes in steps: not one the engine sets (the app tells it the notes'
+/// pitches, see `chord_auto`).
+const STEPPED_TARGET: Missing = "a chord setting";
 
 /// A send a track has not made yet (connecting makes it; not a missing target).
 const NO_SEND_YET: Missing = "send not made yet";

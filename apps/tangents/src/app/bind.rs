@@ -34,8 +34,8 @@
 //! [`BoundInput::Pick`], a right click anywhere on it the move menu), [`Tangents::bound_toggle`]
 //! (an LED toggle: a choice of two); driven, the option it sounds as is lit in the accent and
 //! its own setting marked quietly (`controls::Mark`). Auto-automate keeps them in whole steps
-//! (see `model::autoauto`). A stepper (`bound_stepper`, [`BoundInput::Step`]) comes with the
-//! first sound parameter that has one. Each gives, by construction:
+//! (see `model::autoauto`). [`Tangents::bound_stepper`]: a stepper's − and +
+//! ([`BoundInput::Step`]). Each gives, by construction:
 //! its readout; the driven value while rows (or a loop being tried) act on it, with its own
 //! setting as a quiet mark drawn in the control's own canvas (the widget tree keeps its shape);
 //! a double-click resets it; shift is finer; the wheel steps; a press to its release is one undo
@@ -45,6 +45,7 @@ use crate::ui::theme::Typeset as _;
 use super::autoauto::{HostAt, Touch};
 use super::{Message, Tangents};
 use crate::model::binding::{Axis, Binding, Drive, Spec};
+use crate::model::chord_params::ChordParam;
 use crate::model::matrix::{Slot, Target, What};
 use crate::model::mix::Channel;
 use crate::model::shape_xf::{self, Field};
@@ -66,7 +67,6 @@ pub enum BoundInput {
     /// A switch's.
     Switch(SwitchInput),
     /// A stepper's − or +.
-    #[allow(dead_code, reason = "stage 2: bound_stepper")]
     Step(i8),
     /// A choice picked (segments).
     Pick(usize),
@@ -164,6 +164,8 @@ pub enum IoKind {
     Rendered,
     /// The chord or the part (see `chord_drive`).
     Selector,
+    /// A chord setting that changes in steps (see `chord_auto`).
+    Stepped,
     /// A physics setting, baked into its ball's path (see `physics`).
     Baked,
     /// A performance control (see `perf`).
@@ -224,6 +226,7 @@ impl Tangents {
         match t.what {
             What::ShapeXf { .. } => IoKind::Rendered,
             What::Chord | What::Part => IoKind::Selector,
+            What::ChordSet { param } if !param.per_note() => IoKind::Stepped,
             What::Physics { .. } => IoKind::Baked,
             What::Perf { .. } => IoKind::Perf,
             _ => IoKind::Engine,
@@ -244,6 +247,10 @@ impl Tangents {
                 super::matrix::find_param(&plugin, param).map(Spec::of_param)
             }
             What::Physics { param, .. } => soundcraft_mix::physics::Param::from_index(*param).map(Spec::of_physics),
+            What::ChordSet { param } => {
+                let unit = if *param == ChordParam::Depth { "%" } else { "" };
+                Some(Spec::of_range(param.range(), f64::from(param.of(&crate::model::chords::Field::default())), 0, unit))
+            }
             What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo | What::BendRange => {
                 let range = self.resolve_target(t).ok()?.range;
                 let (default, decimals, unit) = match t.what {
@@ -742,6 +749,22 @@ impl Tangents {
         )
     }
 
+    /// A stepper as a bound control on `axes`: `draw` makes it with the message of a step down
+    /// (-1) or up (1) it is given, each carrying `apply` of it, the edit; a right click on it
+    /// opens the move menu. Pick mode outlines it.
+    pub(super) fn bound_stepper<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        draw: impl FnOnce(StepOn<'a>) -> Element<'a, Message>,
+        apply: impl Fn(i8) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let (axes2, host2) = (axes.clone(), host.clone());
+        let step = move |by: i8| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Step(by), host: host.clone(), apply: Some(Box::new(apply(by))) }));
+        let body = draw(Box::new(step));
+        self.pickable(context_menu(body, axes2, host2))
+    }
+
     /// The shapes' field `f` as a binding: on the selected shapes that have it (None: none
     /// has), named by the field.
     pub(super) fn shape_binding(&self, shapes: &[u64], f: Field) -> Option<Binding> {
@@ -806,6 +829,9 @@ pub(crate) fn aux_switch(a: &Tangents, i: SwitchInput, host: Option<HostAt>) -> 
 
 /// A bound choice's pick mapping (see [`Tangents::bound_segments`]).
 pub(super) type SegOn<'a> = Box<dyn Fn(usize) -> Message + 'a>;
+
+/// A bound stepper's step mapping (see [`Tangents::bound_stepper`]).
+pub(super) type StepOn<'a> = Box<dyn Fn(i8) -> Message + 'a>;
 
 /// `body` with a right click on it as a bound control's on `axes` (the move menu opens there).
 fn context_menu<'a>(body: Element<'a, Message>, axes: Vec<Vec<Target>>, host: Option<HostAt>) -> Element<'a, Message> {

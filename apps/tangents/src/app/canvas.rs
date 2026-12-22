@@ -62,6 +62,8 @@ pub struct Snapshot {
     pub group_soloed: Vec<u64>,
     /// The chord field's transposition depth (see `model::depth`).
     pub depth: crate::model::depth::Depth,
+    /// Its other settings (see `model::chord_params`).
+    pub chord_set: crate::model::chord_params::Set,
 }
 
 #[derive(Clone, Debug)]
@@ -183,6 +185,7 @@ impl CanvasState {
             group_muted: m.group_muted.clone(),
             group_soloed: m.group_soloed.clone(),
             depth: m.chords.depth,
+            chord_set: crate::model::chord_params::Set::of(&m.chords),
         };
         let mut history = HashMap::new();
         history.insert(mark, snap);
@@ -1012,6 +1015,7 @@ impl Tangents {
                 group_muted: self.projects.meta.group_muted.clone(),
                 group_soloed: self.projects.meta.group_soloed.clone(),
                 depth: self.projects.meta.chords.depth,
+                chord_set: crate::model::chord_params::Set::of(&self.projects.meta.chords),
             },
         );
         self.canvas.mark = mark;
@@ -1058,6 +1062,7 @@ impl Tangents {
                 group_muted: self.projects.meta.group_muted.clone(),
                 group_soloed: self.projects.meta.group_soloed.clone(),
                 depth: self.projects.meta.chords.depth,
+                chord_set: crate::model::chord_params::Set::of(&self.projects.meta.chords),
             },
         );
         self.canvas.shapes = shapes;
@@ -1131,6 +1136,8 @@ impl Tangents {
             self.projects.set_scratchpad(snap.scratchpad);
             self.projects.set_group_flags(snap.group_muted, snap.group_soloed);
             self.projects.set_depth(snap.depth);
+            let field = snap.chord_set.onto(&self.projects.meta.chords);
+            self.projects.set_chords(field);
             self.projects.set_shapes(&self.canvas.shapes);
         }
         self.canvas.curve = None;

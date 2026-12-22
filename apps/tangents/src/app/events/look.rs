@@ -1,4 +1,4 @@
-//! The look steps (`msg=events`, `events:open`, `events:menu`): the lane with made-up content
+//! The look steps (`msg=events`, `events:open`, `events:menu`, `events:chords[-menu]`): the lane with made-up content
 //! in every category, stopped, on a made-up wall clock.
 
 use super::super::{Message, Tangents};
@@ -16,15 +16,18 @@ fn cc(n: u8) -> crate::controls::Control {
 
 /// Whether `name` was one of the events lane's look steps (and it was done).
 pub fn look(app: &mut Tangents, name: &str) -> bool {
-    if !matches!(name, "events" | "events:open" | "events:menu") {
+    if !matches!(name, "events" | "events:open" | "events:menu" | "events:chords" | "events:chords-menu") {
         return false;
     }
     app.events.fake_secs = Some(0.0);
     fill(app);
+    if name.starts_with("events:chords") {
+        fill_chord_settings(app);
+    }
     app.events.prefs.open = name == "events:open";
     app.events.shown = None;
     app.events_refresh();
-    if name == "events:menu" {
+    if name.ends_with("menu") {
         let (o, end) = (app.events.cap.origin, app.events.mem.newest().unwrap_or(0.0));
         let (a, b) = (end - 30.0 - o, end - 14.0 - o);
         let _ = app.update(Message::Events(EventsMsg::Lane(LaneInput::Pick { a, b, bars: true })));
@@ -32,6 +35,32 @@ pub fn look(app: &mut Tangents, name: &str) -> bool {
         let _ = app.update(Message::Events(EventsMsg::Apply));
     }
     true
+}
+
+/// The chords and the chord field's settings alone: the depth coming up and down again, the rule,
+/// the timing and the inversion stepping.
+fn fill_chord_settings(app: &mut Tangents) {
+    use crate::model::chord_params::ChordParam;
+    let mem = &mut app.events.mem;
+    mem.notes = Default::default();
+    mem.controllers = Default::default();
+    mem.controls = Default::default();
+    let mut put = |p: ChordParam, at: f64, v: f32| mem.controls.push(&vec![super::super::chord_auto::target(p)], at, 0.0, CurvePoint { v, song: None });
+    for i in 0..=48 {
+        let t = f64::from(i) / 48.0;
+        put(ChordParam::Depth, 64.0 + 24.0 * t, (std::f64::consts::PI * t).sin().powi(2) as f32);
+    }
+    for (p, steps) in [
+        (ChordParam::Rule, [(66.0, 0.0f32, 0.5f32), (74.0, 0.5, 1.0), (82.0, 1.0, 0.0)]),
+        (ChordParam::Timing, [(70.0, 1.0, 0.5), (78.0, 0.5, 1.0), (90.0, 1.0, 0.0)]),
+        (ChordParam::Inversion, [(68.0, 0.0, 0.33), (80.0, 0.33, 0.67), (88.0, 0.67, 0.0)]),
+    ] {
+        for (at, from, to) in steps {
+            put(p, at - 1.0 / 32.0, from);
+            put(p, at, to);
+        }
+    }
+    mem.serial += 1;
 }
 
 /// `status:<words>` (`_` for spaces): an action's message, as after an action (see

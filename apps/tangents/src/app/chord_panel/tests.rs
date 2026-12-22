@@ -473,3 +473,17 @@ fn the_transition_block_stands_at_the_right_sides_foot_or_across_a_narrow_panel(
         assert!(t.slider >= DEPTH_LEAST, "{t:?}");
     }
 }
+
+#[test]
+fn the_left_side_sets_the_panels_height_at_full_size() {
+    let mut a = panel();
+    let room = 1440.0 - crate::ui::theme::RAIL_W - a.view.pane_w;
+    for bars in [1, 4] {
+        at_size(&mut a, room, bars);
+        let g = a.panel_geo_at(false);
+        assert!(!g.trans.strip);
+        assert_eq!(g.content_h, a.left_h(&g.l, &g.trans), "{bars} bars: {g:?}");
+        // The right side fits in it: the info as tall as is left, or less.
+        assert!(g.scratch_h + g.comp.height + g.trans.h <= g.content_h + 0.01, "{bars} bars: {g:?}");
+    }
+}

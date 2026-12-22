@@ -86,8 +86,17 @@ const PILL_CH: f32 = 5.8;
 /// How often what is too old is let go (seconds).
 const EXPIRE_EVERY: f64 = 1.0;
 
+/// Where the loop's curves go, applied while a part plays (see `curves`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyTo {
+    Part,
+    New,
+    Global,
+}
+
 #[derive(Debug, Clone)]
 pub enum EventsMsg {
+    Scoped(ApplyTo),
     Lane(LaneInput),
     /// A category's dot: on or off.
     Toggle(usize),
@@ -513,6 +522,7 @@ impl Tangents {
             EventsMsg::Step(d) => self.events_step(d),
             EventsMsg::Menu(open) => self.events.menu = open && self.events.region.is_some(),
             EventsMsg::ApplyChords => self.events_apply_chords(),
+            EventsMsg::Scoped(to) => self.events_scoped_apply(to),
             EventsMsg::NotesNew => self.events_notes_apply(None),
             EventsMsg::NotesReplace(t) => self.events_notes_apply(Some(soundcraft_engine::model::TrackId(t))),
             EventsMsg::Curves(i) => {

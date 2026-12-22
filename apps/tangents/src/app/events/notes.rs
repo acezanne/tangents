@@ -239,8 +239,10 @@ impl Tangents {
         use crate::ui::menu::item;
         let Some(r) = self.events.region else { return Vec::new() };
         let m = |e: EventsMsg| Message::Events(e);
-        let mut items = Vec::new();
-        if !self.events_loop_steps(r).is_empty() {
+        // While a part plays: where the curves (and with a new part the chords) go.
+        let mut items = self.events_scope_items(r);
+        let scoped = !items.is_empty();
+        if !scoped && !self.events_loop_steps(r).is_empty() {
             let names: Vec<&str> = self.projects.meta.sections.iter().map(|s| s.name.as_str()).collect();
             items.push(item(format!("chords → part {}", crate::model::sections::next_name(&names)), m(EventsMsg::ApplyChords), false));
         }
@@ -254,7 +256,9 @@ impl Tangents {
         for c in [Cat::Controls, Cat::Controllers] {
             let (takes, unmapped) = self.events_loop_takes(r, c);
             let n = takes.len();
-            if n > 0 {
+            if n > 0 && scoped {
+                // (Offered above.)
+            } else if n > 0 {
                 let rest = if unmapped > 0 { format!(" ({unmapped} not mapped, left out)") } else { String::new() };
                 items.push(item(format!("{} → automation · {n}{rest}", c.word()), m(EventsMsg::Curves(c.index())), false));
             } else if unmapped > 0 {

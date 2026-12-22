@@ -37,6 +37,8 @@
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
+use super::chord_auto::SetAt;
+use crate::model::chord_params::{Over, Set};
 use crate::model::chords::{self, Timing};
 use crate::model::sections::{self as sec, Fit, Run, Section, Sounding, Step};
 use crate::state::Popup;
@@ -58,7 +60,7 @@ const EASE: f64 = 0.12;
 const OPEN: Duration = Duration::from_millis(200);
 /// A part's next chord is told to the player this long before it comes in (seconds): more than
 /// a frame or two, less than any chord lasts.
-const AHEAD: f64 = 0.15;
+pub(super) const AHEAD: f64 = 0.15;
 /// The rename field's id.
 pub const NAME_ID: &str = "tangents-part-name";
 /// The stop button's width beside the parts.
@@ -66,6 +68,8 @@ pub const CANCEL_W: f32 = 22.0;
 
 #[derive(Debug, Clone)]
 pub enum SectionMsg {
+    /// The part in place i (from 0), or none, by its key (see `keys`).
+    Key(Option<usize>),
     Lane(LaneInput),
     /// The take's stop button.
     Stop,
@@ -153,6 +157,12 @@ impl Play {
             Some((_, c)) => c.run.next_change(song),
             None => own,
         }
+    }
+
+    /// The part playing at song beat `song`, and the beats since its first cycle began.
+    pub fn part_at(&self, song: f64) -> Option<(u64, f64)> {
+        let c = self.next.as_ref().filter(|n| song >= n.0 - 1e-9).map_or(&self.now, |n| &n.1);
+        c.id.map(|id| (id, song - c.run.anchor))
     }
 
     /// The part heard (or coming), if any.
@@ -332,7 +342,7 @@ impl Tangents {
     /// take's end), named, in its colour; a modulation named with its key.
     fn take_spans(&mut self) {
         let Some(t) = &self.sections.take else { return };
-        let voicing = self.projects.meta.chords.voicing;
+        let voicing = self.chord_set().voicing;
         let first_key = t.steps.first().map(|s| (s.sound.root, s.sound.mode.clone()));
         let end = t.cap.end().max(t.head.unwrap_or(0.0));
         let spans: Vec<ChordSpan> = t
@@ -547,13 +557,20 @@ impl Tangents {
 
     /// A new part of `beats` with `steps` (one undo step), named next: its id and name.
     pub(super) fn new_part(&mut self, beats: f64, steps: Vec<Step>) -> (u64, String) {
+        let (all, id, name) = self.with_part(beats, steps);
+        self.put_sections(&format!("part {name}"), all);
+        (id, name)
+    }
+
+    /// The parts with a new one of `beats` with `steps`, named next: its id and name. (Not the
+    /// id of a part deleted that a row could still be tied to: see `SectionMsg::Delete`.)
+    pub(super) fn with_part(&self, beats: f64, steps: Vec<Step>) -> (Vec<Section>, u64, String) {
         let mut all = self.projects.meta.sections.clone();
         let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
         let name = sec::next_name(&names);
         let id = all.iter().map(|s| s.id).max().unwrap_or(0) + 1;
         all.push(Section { id, name: name.clone(), beats, steps });
-        self.put_sections(&format!("part {name}"), all);
-        (id, name)
+        (all, id, name)
     }
 
     /// The parts as `all`, one undo step `label`.
@@ -602,7 +619,7 @@ impl Tangents {
         let pos = self.sec_beat();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
-        let timing = self.projects.meta.chords.timing;
+        let timing = self.timing_now();
         let loop_len = self.lap_beats();
         let mut play = self.sections.play.take().filter(|p| !p.preview).unwrap_or_else(|| {
             // Until it comes in, what the hand chose holds.
@@ -649,9 +666,10 @@ impl Tangents {
     }
 
     /// Each tick: what plays told to the player a little ahead of when it comes in (ahead of
-    /// its lead-in, with one: see `model::chords::lead_window`).
+    /// its lead-in, with one: see `model::chords::lead_window`), and with it the chord
+    /// settings a row moves in steps (see `chord_auto`): a step between two chords is told as
+    /// a change of its own, with no lead-in.
     fn play_tick(&mut self) {
-        let lead_beats = self.projects.meta.chords.lead_beats();
         let playing = self.sec_playing();
         let pos = self.sec_beat();
         let spb = self.samples_per_beat().max(1.0);
@@ -659,7 +677,9 @@ impl Tangents {
         let free = self.sec_free();
         let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let lap = self.lap_beats();
-        let Some(p) = &mut self.sections.play else { return };
+        let set_beat = self.set_now().beat;
+        let Some(mut play) = self.sections.play.take() else { return };
+        let p = &mut play;
         p.song.len = lap;
         let song = p.song.beats(pos);
         p.beat = song;
@@ -683,29 +703,48 @@ impl Tangents {
         {
             p.now = c;
         }
+        let set_at = |p: &Play, b: f64| SetAt { beat: set_beat + (b - song), part: p.part_at(b) };
+        let was = self.chords.over;
+        let now = self.over_at(set_at(p, song), playing || self.shot_play.is_some());
         let want = p.at(song);
-        let mut tell: Option<(Sounding, Option<i64>, Option<(i64, u8)>)> = None;
-        if p.pending.is_none() && want.is_some() && p.told != want {
-            tell = want.clone().map(|w| (w, None, None));
+        let mut tell: Option<(Sounding, Over, Option<i64>, Option<(i64, u8)>)> = None;
+        if p.pending.is_none() && want.is_some() && (p.told != want || now != was) {
+            tell = want.clone().map(|w| (w, now, None, None));
             p.told = want;
             p.came = song;
         } else if p.pending.is_none() && playing {
             let b = p.next_change(song);
-            let window = chords::lead_window(lead_beats, b - p.came, spb);
-            let early = window.map_or(0.0, |w| w.0 as f64);
-            if ((b - song) * spb - early) / rate < AHEAD {
-                let then = p.at(b + 1e-6);
-                if then.is_some() && then != p.told {
-                    let at = free + ((b - song) * spb).round() as i64;
-                    tell = then.clone().map(|w| (w, Some(at), window.map(|(len, steps)| (at - len, steps))));
-                    p.told = then;
-                    p.pending = Some(b);
-                    p.came = b;
+            // A step before the chord's change comes first.
+            let step = self.next_step(set_at(p, song), &now, (b - song).min(AHEAD * rate / spb)).filter(|s| s.0 < b - song - 1e-6);
+            if let Some((d, over)) = step {
+                let at = free + (d * spb).round() as i64;
+                tell = want.map(|w| (w, over, Some(at), None));
+                p.pending = Some(song + d);
+                p.came = song + d;
+            } else {
+                let base = Set::of(&self.projects.meta.chords);
+                let over = self.over_at(set_at(p, b + 1e-6), true);
+                let window = chords::lead_window(over.on(base).lead_beats(), b - p.came, spb);
+                let early = window.map_or(0.0, |w| w.0 as f64);
+                // (Not past a step still to come before the change.)
+                let clear = self.next_step(set_at(p, song), &now, b - song - 1e-6).is_none_or(|s| s.0 >= b - song - 1e-6);
+                if ((b - song) * spb - early) / rate < AHEAD && clear {
+                    let then = p.at(b + 1e-6);
+                    if then.is_some() && (then != p.told || over != now) {
+                        let at = free + ((b - song) * spb).round() as i64;
+                        let window = window.filter(|_| then != p.told);
+                        tell = then.clone().map(|w| (w, over, Some(at), window.map(|(len, steps)| (at - len, steps))));
+                        p.told = then;
+                        p.pending = Some(b);
+                        p.came = b;
+                    }
                 }
             }
         }
-        if let Some((s, at, lead)) = tell {
+        self.sections.play = Some(play);
+        if let Some((s, over, at, lead)) = tell {
             self.sections.sounding = Some(s);
+            self.chords.over = over;
             self.apply_chords_led(at, lead);
         }
     }
@@ -778,6 +817,14 @@ impl Tangents {
                 self.part_play(id);
             }
             SectionMsg::Cancel => self.part_cancel(),
+            // Alt and a digit: the part of that place, if there is one; alt `: none.
+            SectionMsg::Key(Some(i)) => {
+                if let Some(id) = self.projects.meta.sections.get(i).map(|s| s.id) {
+                    self.part_play(id);
+                }
+            }
+            SectionMsg::Key(None) if self.part_playing().is_some() => self.part_cancel(),
+            SectionMsg::Key(None) => {}
             SectionMsg::Menu(id) => {
                 self.view.popup = if self.view.popup == Some(Popup::PartMenu(id)) { None } else { Some(Popup::PartMenu(id)) };
             }
@@ -810,7 +857,17 @@ impl Tangents {
                 let mut all = self.projects.meta.sections.clone();
                 let name = all.iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
                 all.retain(|s| s.id != id);
-                self.put_sections(&format!("delete part {name}"), all);
+                let label = format!("delete part {name}");
+                if self.projects.meta.matrix.rows.iter().any(|r| r.parts.contains(&id)) {
+                    // The rows tied to it alone go with it (one step), the others lose the tie.
+                    self.projects.set_sections(all);
+                    self.edit_matrix(&label, |m| {
+                        m.rows.retain(|r| r.parts != [id]);
+                        m.rows.iter_mut().for_each(|r| r.parts.retain(|p| *p != id));
+                    });
+                } else {
+                    self.put_sections(&label, all);
+                }
                 if self.part_playing() == Some(id) {
                     self.part_cancel();
                 }
@@ -824,14 +881,14 @@ impl Tangents {
     /// A sounding's colour: its root's by note (the look's switch), the accent by track; off
     /// none.
     pub(super) fn sounding_ink(&self, s: &Sounding) -> Option<iced::Color> {
-        let (root, _) = sounding_words(s, self.projects.meta.chords.voicing);
+        let (root, _) = sounding_words(s, self.chord_set().voicing);
         root.map(|pc| self.chord_tint(pc).unwrap_or_else(theme::accent))
     }
 
     /// A sounding's other tones' colours (after its root), by note; by track or off none.
     pub(super) fn sounding_tones(&self, s: &Sounding) -> Vec<iced::Color> {
         let Some(p) = &s.pick else { return Vec::new() };
-        chords::realise(p, s.root, &s.mode, self.projects.meta.chords.voicing).map_or_else(Vec::new, |(_, c)| self.chord_inks(&c).into_iter().skip(1).collect())
+        chords::realise(p, s.root, &s.mode, self.chord_set().voicing).map_or_else(Vec::new, |(_, c)| self.chord_inks(&c).into_iter().skip(1).collect())
     }
 
     /// The take's lane's height now (it slides out).
@@ -969,7 +1026,7 @@ impl Tangents {
                 120.0,
             ))
         });
-        let what = format!("part {} · {} · click plays it, right-click renames or deletes", s.name, bars_words(Region { from: 0.0, to: s.beats, unit: 1.0 }, self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64));
+        let what = format!("part {} · {} · click plays it (alt and its place's digit too), right-click renames or deletes", s.name, bars_words(Region { from: 0.0, to: s.beats, unit: 1.0 }, self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64));
         let tipped = tooltip(block, container(text(what).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
         anchored(tipped, menu, Align::End, Message::Dismiss).into()
     }

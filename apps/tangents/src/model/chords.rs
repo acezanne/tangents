@@ -319,15 +319,11 @@ impl Default for Field {
     }
 }
 
+#[cfg(test)]
 impl Field {
-    /// The lead-in's length, beats (0: off).
+    /// The lead-in's length as set, beats (0: off).
     pub fn lead_beats(&self) -> f64 {
-        match self.lead {
-            LeadIn::Off => 0.0,
-            LeadIn::Eighth => 0.5,
-            LeadIn::Quarter => 1.0,
-            LeadIn::Custom => lead_stepped(self.lead_custom, 0),
-        }
+        crate::model::chord_params::Set::of(self).lead_beats()
     }
 }
 
@@ -691,14 +687,18 @@ impl Maps {
         *self == Maps::identity()
     }
 
+    /// Whether a note starting at tick `start` and `length` long is strong (see [`Self::heard`]).
+    pub fn strong(start: i64, length: i64) -> bool {
+        let q = soundcraft_time::TICKS_PER_QUARTER;
+        start.rem_euclid(q) == 0 || length >= q
+    }
+
     /// The pitch a note written at `pitch`, starting at tick `start` and `length` long, sounds
     /// at: strong notes (on a beat, or a beat long or longer, as the player tells them) take the
     /// strong map.
     pub fn heard(&self, pitch: u8, start: i64, length: i64) -> u8 {
-        let q = soundcraft_time::TICKS_PER_QUARTER;
-        let strong = start.rem_euclid(q) == 0 || length >= q;
         let i = usize::from(pitch & 0x7F);
-        if strong { self.strong[i] } else { self.weak[i] }
+        if Maps::strong(start, length) { self.strong[i] } else { self.weak[i] }
     }
 }
 

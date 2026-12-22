@@ -75,6 +75,8 @@ pub enum MatrixMsg {
     /// A row on or off (bypassed), removed.
     Enable(u64),
     Remove(u64),
+    /// A row tied to a part or no longer (none: "all", tied to none).
+    Parts(u64, Option<u64>),
     /// A row's pad (speed across, depth up).
     Pad(u64, XyInput),
     Tangent(u64),
@@ -352,6 +354,9 @@ pub struct RowView {
     pub targets: Vec<LinkView>,
     /// Its physics transformer's settings, if it has one (see `physics`).
     pub physics: Option<crate::model::physics::Settings>,
+    /// The parts it is tied to (none: all), and whether it can be (see `part_scopes`).
+    pub parts: Vec<u64>,
+    pub scoped: bool,
 }
 
 /// A row's target as the window shows it.
@@ -589,7 +594,11 @@ impl Tangents {
             .map(|r| {
                 let st = r.standard();
                 let ratio = self.row_ratio(r);
-                let read = passes * ratio;
+                // Tied to parts: it reads only while one plays, a loop from the part's start.
+                let playing = self.set_now().part.filter(|p| r.parts.contains(&p.0));
+                let since = playing.filter(|_| r.cycle.is_some()).map(|p| p.1 / self.arrangement_beats().max(1e-9));
+                let active = r.parts.is_empty() || playing.is_some();
+                let read = since.unwrap_or(passes) * ratio;
                 let source_missing = self.source_status(&r.source);
                 let control = r.source.control().cloned();
                 let out = match control {
@@ -607,7 +616,7 @@ impl Tangents {
                     .map(|l| {
                         let missing = self.link_status(r, &l.target);
                         let shared = m.rows.iter().filter(|o| o.targets.iter().any(|x| x.target == l.target)).count() > 1;
-                        let value = out.filter(|_| r.enabled && missing.is_none()).map(|o| l.map(o));
+                        let value = out.filter(|_| r.enabled && active && missing.is_none()).map(|o| l.map(o));
                         LinkView { label: label(&l.target), missing, min: l.min, max: l.max, value, shared }
                     })
                     .collect();
@@ -632,6 +641,8 @@ impl Tangents {
                     out,
                     targets,
                     physics: r.physics(),
+                    parts: r.parts.clone(),
+                    scoped: r.targets.is_empty() || r.targets.iter().any(|l| self.part_scopes(&l.target)),
                 }
             })
             .collect()
@@ -759,6 +770,7 @@ impl Tangents {
                 }
                 self.edit_matrix("matrix-remove", |m| m.rows.retain(|r| r.id != id));
             }
+            MatrixMsg::Parts(id, part) => self.tie_row(id, part),
             MatrixMsg::Pad(id, input) => self.matrix_pad(id, input),
             MatrixMsg::Tangent(id) => self.edit_matrix("matrix-tangent", |m| {
                 if let Some(r) = m.row_mut(id) {

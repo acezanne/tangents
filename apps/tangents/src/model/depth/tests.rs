@@ -1,4 +1,5 @@
 use super::*;
+use soundcraft_mix::{DIM_FLOOR, dimming};
 use crate::model::chords::{self, Kind, Role, Rule, Scale, Voicing};
 
 const BEAT: i64 = 960;
@@ -17,7 +18,7 @@ fn track(notes: Vec<ClipNote>, degree: usize, kind: Kind) -> Track {
 }
 
 fn at(tracks: &[Track], depth: f32, dim: bool) -> Vec<Voiced> {
-    voiced(tracks, &Depth { amount: Some(depth), dim }, BEAT, BAR)
+    voiced(tracks, &Depth { amount: Some(depth), dim }, false, BEAT, BAR)
 }
 
 /// A bar of every pitch from C3 up, on many places and lengths, over a bass.
@@ -40,7 +41,7 @@ fn gone(tracks: &[Track], v: &[Voiced]) -> Vec<(usize, i64, u8)> {
 fn the_ends_are_the_maps_themselves() {
     let t = phrase();
     for dim in [false, true] {
-        let full = voiced(&t, &Depth { amount: None, dim }, BEAT, BAR);
+        let full = voiced(&t, &Depth { amount: None, dim }, false, BEAT, BAR);
         assert_eq!(full, t.iter().map(|t| Voiced::from(t.full)).collect::<Vec<_>>());
         assert_eq!(at(&t, 100.0, dim), full);
         assert!(at(&t, 0.0, dim).iter().all(Voiced::is_identity));
@@ -132,7 +133,10 @@ fn dimming_falls_to_the_floor_at_the_threshold_and_comes_back() {
     assert!(f(55.0) < f(60.0) && f(60.0) < f(65.0));
     // Off, no gain; on, only the notes the chord moves.
     let t = phrase();
-    let gains = |dim| at(&t, 50.0, dim).iter().flat_map(|v| v.notes.as_ref().unwrap().notes().to_vec()).map(|n| n.gain).collect::<Vec<_>>();
+    let gains = |dim| {
+        let v = at(&t, 50.0, dim);
+        v.iter().flat_map(|v| v.notes.as_ref().unwrap().notes().iter().map(|n| v.played(n.pitch, n.start, true, v.depth).1)).collect::<Vec<_>>()
+    };
     assert!(gains(false).iter().all(|g| *g == FULL_GAIN));
     assert!(gains(true).iter().any(|g| *g < 500) && gains(true).contains(&FULL_GAIN));
     assert_eq!(gains(true).len(), gone(&t, &at(&t, 100.0, false)).len());
@@ -145,8 +149,8 @@ fn a_part_shown_elsewhere_follows_its_written_notes() {
     let t = [track(vec![n], 0, Kind::Triad)];
     // One note: it moves at 100, so at 99 it is as written though its pitch alone would... not.
     let v = &at(&t, 99.0, true)[0];
-    assert_eq!((v.played(61, BAR, true).0, v.heard(61, 0, BEAT), v.heard(61, 2 * BAR, BEAT)), (61, 61, 61));
-    assert!(v.played(61, BAR, true).1 < 400, "about to move");
+    assert_eq!((v.played(61, BAR, true, v.depth).0, v.heard(61, 0, BEAT), v.heard(61, 2 * BAR, BEAT)), (61, 61, 61));
+    assert!(v.played(61, BAR, true, v.depth).1 < 400, "about to move");
 }
 
 #[test]

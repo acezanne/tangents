@@ -23,9 +23,11 @@
 //! too, struck again at each step's start and at the change ([`PitchMaps::next_mark`], see
 //! `midi::schedule_notes`). Without a lead-in nothing differs from before.
 //!
-//! **Single notes** ([`NoteSounds`]). A set can carry a table of notes that sound otherwise than
-//! its maps say, each by its written place: its pitch and how loud (the app's transposition
-//! depth moves some of a pitch's notes and not others). A set without one plays as before.
+//! **Depth** ([`NoteSounds`]). A set can carry a table of thresholds: at a depth ([`PitchDepth`])
+//! under 100 % a note moves to the set's maps only once the depth has reached its threshold, and
+//! else plays as without the chord. It is decided when the note starts, from the depth then (the
+//! table's own, [`PitchMaps::set_depth`], or the modulation matrix's, `ModParam::ChordDepth`).
+//! A set without a table plays its maps whatever the depth.
 //!
 //! Lock-free: the app writes the set that is not playing and then says when it plays; the audio
 //! thread reads, and turns the next into the current once its moment has passed. (A set's note
@@ -33,7 +35,7 @@
 
 use soundcraft_model::TrackId;
 use std::sync::{Arc, RwLock};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 /// Tracks the table holds.
 pub const PITCH_MAP_TRACKS: usize = 16;
@@ -45,40 +47,109 @@ const NONE: i64 = i64::MAX;
 /// A note's gain when it plays at its own velocity (per mille).
 pub const FULL_GAIN: u16 = 1000;
 
-/// One note of a [`NoteSounds`]: written at clip tick `start` and `pitch`, it sounds at `to`, its
-/// velocity times `gain` per mille.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Every note moves (percent).
+pub const FULL_DEPTH: f32 = 100.0;
+/// How quiet dimming makes a note at its threshold (of its own velocity).
+pub const DIM_FLOOR: f32 = 0.35;
+/// How far from its threshold (points of depth, either side) dimming reaches.
+pub const DIM_REACH: f32 = 20.0;
+
+/// Whether a note with `threshold` has moved at `depth`.
+pub fn moved(depth: f32, threshold: f32) -> bool {
+    depth >= threshold
+}
+
+/// Dimming's part of a note's velocity at `depth`, for its `threshold`: 1 far from it, falling to
+/// [`DIM_FLOOR`] as the depth comes up to it, and rising back to 1 past it, over [`DIM_REACH`]
+/// either side, or less where the range ends sooner: exactly 1 at 0 and at 100.
+pub fn dimming(depth: f32, threshold: f32) -> f32 {
+    if depth <= 0.0 || depth >= FULL_DEPTH {
+        return 1.0;
+    }
+    let room = if moved(depth, threshold) { FULL_DEPTH - threshold } else { threshold };
+    let reach = room.min(DIM_REACH);
+    let far = (depth - threshold).abs();
+    if far >= reach { 1.0 } else { DIM_FLOOR + (1.0 - DIM_FLOOR) * far / reach }
+}
+
+/// How far the maps apply now: percent, and whether a note near its threshold plays quieter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PitchDepth {
+    pub percent: f32,
+    pub dim: bool,
+}
+
+impl Default for PitchDepth {
+    fn default() -> PitchDepth {
+        PitchDepth { percent: FULL_DEPTH, dim: false }
+    }
+}
+
+/// One note of a [`NoteSounds`]: written at clip tick `start` and `pitch`, it sounds at `was`
+/// until the depth reaches `limit` (percent), then at `to`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteSound {
     pub start: i64,
     pub pitch: u8,
+    pub was: u8,
     pub to: u8,
-    pub gain: u16,
+    pub limit: f32,
 }
 
-/// What single notes of a track sound at, over its maps (see the module notes).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct NoteSounds(Vec<NoteSound>);
+/// What a track's notes sound at under its maps' full depth (see the module notes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteSounds {
+    /// The maps at no depth at all.
+    base: Maps,
+    /// The thresholds of what is not in the table (keys played live), by written pitch: weak, strong.
+    limits: Maps,
+    notes: Vec<NoteSound>,
+}
 
 impl NoteSounds {
-    /// The table of `notes` (of two at one place, the first).
-    pub fn new(mut notes: Vec<NoteSound>) -> NoteSounds {
+    /// The table of `notes` (of two at one place, the first) over `base` and `limits`.
+    pub fn new(base: Maps, limits: Maps, mut notes: Vec<NoteSound>) -> NoteSounds {
         notes.sort_by_key(|n| (n.start, n.pitch));
         notes.dedup_by_key(|n| (n.start, n.pitch));
-        NoteSounds(notes)
+        NoteSounds { base, limits, notes }
     }
 
     pub fn notes(&self) -> &[NoteSound] {
-        &self.0
+        &self.notes
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn base(&self) -> &Maps {
+        &self.base
     }
 
-    /// The pitch and gain of the note written at `start` and `pitch`, if it is in the table.
-    pub fn get(&self, start: i64, pitch: u8) -> Option<(u8, u16)> {
-        let i = self.0.binary_search_by_key(&(start, pitch), |n| (n.start, n.pitch)).ok()?;
-        self.0.get(i).map(|n| (n.to & 0x7F, n.gain))
+    pub fn limits(&self) -> &Maps {
+        &self.limits
+    }
+
+    pub fn get(&self, start: i64, pitch: u8) -> Option<&NoteSound> {
+        let i = self.notes.binary_search_by_key(&(start, pitch), |n| (n.start, n.pitch)).ok()?;
+        self.notes.get(i)
+    }
+
+    /// The pitch and gain (per mille) at depth `d` of the note written at `pitch` (and clip tick
+    /// `start`), which the full maps put at `full`.
+    pub fn sound(&self, (pitch, start): (u8, Option<i64>), strong: bool, full: u8, d: PitchDepth) -> (u8, u16) {
+        let i = usize::from(pitch & 0x7F);
+        let of = |m: &Maps| if strong { m.strong[i] } else { m.weak[i] } & 0x7F;
+        // NaN: as at none.
+        if d.percent >= FULL_DEPTH {
+            return (full, FULL_GAIN);
+        }
+        if d.percent.is_nan() || d.percent <= 0.0 {
+            return (of(&self.base), FULL_GAIN);
+        }
+        match start.and_then(|s| self.get(s, pitch)) {
+            Some(n) => {
+                let gain = if d.dim { (dimming(d.percent, n.limit) * f32::from(FULL_GAIN)).round() as u16 } else { FULL_GAIN };
+                (if moved(d.percent, n.limit) { n.to } else { n.was } & 0x7F, gain)
+            }
+            None => (if moved(d.percent, f32::from(of(&self.limits))) { full } else { of(&self.base) }, FULL_GAIN),
+        }
     }
 }
 
@@ -142,9 +213,14 @@ impl Slot {
         drop(old);
     }
 
-    /// What set `i` says of the note written at `start` and `pitch` (never waits).
-    fn note_of(&self, i: u8, start: i64, pitch: u8) -> Option<(u8, u16)> {
-        self.notes[usize::from(i & 1)].try_read().ok()?.as_ref()?.get(start, pitch)
+    /// What set `i` makes of `note` (written pitch and clip tick) at depth `d` (never waits).
+    fn note_of(&self, i: u8, note: (u8, Option<i64>), strong: bool, d: PitchDepth) -> (u8, u16) {
+        let k = usize::from(note.0 & 0x7F) + if strong { 128 } else { 0 };
+        let full = self.set_of(i).get(k).map_or(note.0, |v| v.load(Ordering::Relaxed) & 0x7F);
+        match self.notes[usize::from(i & 1)].try_read().ok().as_ref().and_then(|t| t.as_ref()) {
+            Some(t) => t.sound(note, strong, full, d),
+            None => (full, FULL_GAIN),
+        }
     }
 
     /// The waiting change's lead-in, if it has one: (its start, the change, its steps).
@@ -237,12 +313,15 @@ impl Maps {
 
 pub struct PitchMaps {
     slots: Vec<Slot>,
+    /// The depth where the modulation matrix does not set it ([`PitchDepth`]; `f32` bits).
+    depth: AtomicU32,
+    dim: AtomicBool,
 }
 
 /// A change of a track's maps at render sample `at` (samples into an offline render: 0 is the
 /// range's start on its first pass, counted straight on across the passes, as the free clock
 /// runs): a note starting there or later plays `maps`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PitchChange {
     pub at: i64,
     pub track: TrackId,
@@ -255,7 +334,11 @@ pub struct PitchChange {
 
 impl Default for PitchMaps {
     fn default() -> PitchMaps {
-        PitchMaps { slots: (0..PITCH_MAP_TRACKS).map(|_| Slot::default()).collect() }
+        PitchMaps {
+            slots: (0..PITCH_MAP_TRACKS).map(|_| Slot::default()).collect(),
+            depth: AtomicU32::new(FULL_DEPTH.to_bits()),
+            dim: AtomicBool::new(false),
+        }
     }
 }
 
@@ -268,6 +351,21 @@ impl std::fmt::Debug for PitchMaps {
 impl PitchMaps {
     pub fn new() -> PitchMaps {
         PitchMaps::default()
+    }
+
+    /// The depth the notes starting from now on play at (where the matrix does not set it).
+    pub fn set_depth(&self, d: PitchDepth) {
+        self.depth.store(d.percent.to_bits(), Ordering::Release);
+        self.dim.store(d.dim, Ordering::Release);
+    }
+
+    pub fn depth(&self) -> PitchDepth {
+        PitchDepth { percent: f32::from_bits(self.depth.load(Ordering::Acquire)), dim: self.dim.load(Ordering::Acquire) }
+    }
+
+    /// The table read at depth `depth`.
+    pub fn at(&self, depth: PitchDepth) -> PitchesAt<'_> {
+        PitchesAt { maps: self, depth }
     }
 
     fn slot(&self, track: TrackId) -> Option<&Slot> {
@@ -342,11 +440,15 @@ impl PitchMaps {
     /// The map live input on `track` plays through, when it does ([`Self::set_live`]). Each
     /// key keeps the pitch it was struck at (see `live_midi`).
     pub fn live_map(&self, track: TrackId) -> Option<[u8; 128]> {
+        self.live_map_at(track, self.depth())
+    }
+
+    fn live_map_at(&self, track: TrackId, d: PitchDepth) -> Option<[u8; 128]> {
         let s = self.slot(track)?;
         if !s.live.load(Ordering::Acquire) {
             return None;
         }
-        Some(std::array::from_fn(|p| self.map(track, p as u8, false, None)))
+        Some(std::array::from_fn(|p| self.sound_at(track, (p as u8, None), false, None, d).0))
     }
 
     /// Frees the slots of the tracks `keep` says no to.
@@ -372,15 +474,15 @@ impl PitchMaps {
 
     /// The pitch and gain (per mille, see [`gained`]) of a note written at `pitch` and, for a
     /// clip's note, clip tick `start` (none: the maps alone), as [`Self::map`] otherwise.
-    pub fn sound(&self, track: TrackId, (pitch, start): (u8, Option<i64>), strong: bool, at: Option<i64>) -> (u8, u16) {
-        let Some(s) = self.slot(track) else { return (pitch, FULL_GAIN) };
+    pub fn sound(&self, track: TrackId, note: (u8, Option<i64>), strong: bool, at: Option<i64>) -> (u8, u16) {
+        self.sound_at(track, note, strong, at, self.depth())
+    }
+
+    fn sound_at(&self, track: TrackId, note: (u8, Option<i64>), strong: bool, at: Option<i64>, d: PitchDepth) -> (u8, u16) {
+        let Some(s) = self.slot(track) else { return (note.0, FULL_GAIN) };
         let next = s.next_at.load(Ordering::Acquire);
         let mut set = s.cur.load(Ordering::Acquire);
-        let i = usize::from(pitch & 0x7F) + if strong { 128 } else { 0 };
-        let read = |set: u8| {
-            let noted = start.and_then(|start| s.note_of(set, start, pitch));
-            noted.unwrap_or_else(|| (s.set_of(set).get(i).map_or(pitch, |v| v.load(Ordering::Relaxed) & 0x7F), FULL_GAIN))
-        };
+        let read = |set: u8| s.note_of(set, note, strong, d);
         if next != NONE && at.is_none_or(|a| a >= next) {
             set ^= 1;
         } else if let (Some(a), Some((from, next, steps))) = (at, s.lead()) {
@@ -431,6 +533,7 @@ impl PitchMaps {
     /// A copy with every track's latest maps playing (for a bounce: the chord chosen now).
     pub fn snapshot(&self) -> PitchMaps {
         let out = PitchMaps::new();
+        out.set_depth(self.depth());
         for s in &self.slots {
             let t = s.track.load(Ordering::Acquire);
             if t == FREE {
@@ -447,6 +550,37 @@ impl PitchMaps {
             out.land(TrackId(t), None);
         }
         out
+    }
+}
+
+/// A [`PitchMaps`] read at one depth, as the scheduler reads it (see `midi::schedule_notes`).
+#[derive(Clone, Copy)]
+pub struct PitchesAt<'a> {
+    maps: &'a PitchMaps,
+    depth: PitchDepth,
+}
+
+impl PitchesAt<'_> {
+    /// See [`PitchMaps::sound`].
+    pub fn sound(&self, track: TrackId, note: (u8, Option<i64>), strong: bool, at: Option<i64>) -> (u8, u16) {
+        self.maps.sound_at(track, note, strong, at, self.depth)
+    }
+
+    /// See [`PitchMaps::live_map`].
+    pub fn live_map(&self, track: TrackId) -> Option<[u8; 128]> {
+        self.maps.live_map_at(track, self.depth)
+    }
+
+    pub(crate) fn held_lead(&self, track: TrackId) -> bool {
+        self.maps.held_lead(track)
+    }
+
+    pub(crate) fn next_mark(&self, track: TrackId, at: i64, end: i64) -> Option<i64> {
+        self.maps.next_mark(track, at, end)
+    }
+
+    pub(crate) fn land(&self, track: TrackId, end: Option<i64>) {
+        self.maps.land(track, end);
     }
 }
 
@@ -500,16 +634,22 @@ mod tests {
     fn single_notes_sound_over_their_sets_maps() {
         let p = PitchMaps::new();
         let t = TrackId(5);
-        let table = |to, gain| Some(Arc::new(NoteSounds::new(vec![NoteSound { start: 480, pitch: 60, to, gain }])));
-        assert!(p.set_noted(t, (&up(2), table(60, 400)), None, None));
+        let limits = |l: u8| Maps { weak: [l; 128], strong: [l; 128] };
+        let table = |to, limit| Some(Arc::new(NoteSounds::new(Maps::identity(), limits(25), vec![NoteSound { start: 480, pitch: 60, was: 60, to, limit }])));
+        assert!(p.set_noted(t, (&up(2), table(62, 50.0)), None, None));
         p.land(t, None);
+        p.set_depth(PitchDepth { percent: 40.0, dim: true });
         let at = |start: Option<i64>, a: i64| p.sound(t, (60, start), false, Some(a));
-        assert_eq!(at(Some(480), 0), (60, 400));
+        assert_eq!(at(Some(480), 0), (60, 675));
         assert_eq!((at(Some(0), 0), at(None, 0), p.map(t, 60, false, Some(0))), ((62, FULL_GAIN), (62, FULL_GAIN), 62), "others by the maps");
         // The next set's table waits with it, and goes when a set without one comes.
-        assert!(p.set_noted(t, (&up(3), table(70, 900)), Some(1000), None));
-        assert_eq!((at(Some(480), 999), at(Some(480), 1000)), ((60, 400), (70, 900)));
-        assert_eq!(p.snapshot().sound(t, (60, Some(480)), false, None), (70, 900));
+        assert!(p.set_noted(t, (&up(3), table(70, 30.0)), Some(1000), None));
+        assert_eq!((at(Some(480), 999), at(Some(480), 1000)), ((60, 675), (70, 675)));
+        assert_eq!(p.snapshot().sound(t, (60, Some(480)), false, None), (70, 675));
+        // The depth is read as a note starts; its ends are the maps and none of them.
+        let deep = |percent| p.at(PitchDepth { percent, dim: true }).sound(t, (60, Some(480)), false, Some(1000));
+        assert_eq!([0.0, 1.0, 30.0, 100.0].map(|d| deep(d).0), [60, 60, 70, 63]);
+        assert_eq!((deep(0.0).1, deep(100.0).1, deep(30.0).1), (FULL_GAIN, FULL_GAIN, 350));
         assert!(p.set(t, &up(1), None));
         assert_eq!(at(Some(480), 0), (61, FULL_GAIN));
         assert_eq!((gained(97, FULL_GAIN), gained(100, 350), gained(1, 350)), (97, 35, 1));

@@ -9,26 +9,25 @@
 //! then the lowest voice at its start first, then the stronger place in the bar, then the longer
 //! note. The thresholds are the ranks in that order, spread evenly over the range.
 //!
-//! **Velocity dimming** ([`dimming`], optional): a note about to move plays quieter the nearer
+//! The player holds the thresholds and decides as each note starts, by the depth then (it can be
+//! automated); a note already sounding stays where it began.
+//!
+//! **Velocity dimming** (`soundcraft_mix::dimming`, optional): a note about to move plays quieter the nearer
 //! the depth is to its threshold, and once moved comes back to its own velocity. Stored
 //! velocities never change.
 //!
-//! What plays is a [`Voiced`]: maps for every pitch, and over them the single notes that differ
-//! at this depth (`soundcraft_mix::NoteSounds`).
+//! What plays is a [`Voiced`]: maps for every pitch, and the thresholds under them
+//! (`soundcraft_mix::NoteSounds`).
 
 use crate::model::chords::Maps;
 use serde::{Deserialize, Serialize};
-use soundcraft_mix::{FULL_GAIN, NoteSound, NoteSounds};
+use soundcraft_mix::{FULL_GAIN, NoteSound, NoteSounds, PitchDepth, PitchMap};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 /// Every note moves.
-pub const FULL: f32 = 100.0;
-/// How quiet dimming makes a note at its threshold (of its own velocity).
-pub const DIM_FLOOR: f32 = 0.35;
-/// How far from its threshold (points of depth, either side) dimming reaches.
-pub const DIM_REACH: f32 = 20.0;
+pub const FULL: f32 = soundcraft_mix::FULL_DEPTH;
 
 /// The depth and its dimming, as the chord field stores them (absent: 100 %, off).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -45,6 +44,11 @@ impl Depth {
     /// Percent, 0 to 100.
     pub fn percent(&self) -> f32 {
         self.amount.filter(|a| a.is_finite()).map_or(FULL, |a| a.clamp(0.0, FULL))
+    }
+
+    /// As the player reads it.
+    pub fn now(&self) -> PitchDepth {
+        PitchDepth { percent: self.percent(), dim: self.dim }
     }
 
     /// The depth at `percent`, whole percents (100: none stored).
@@ -84,12 +88,12 @@ impl Landing {
 
     /// The threshold of a pitch with no note to rank (a key played live): its group's end, the
     /// four sharing the range evenly.
-    pub fn threshold(self) -> f32 {
+    pub fn threshold(self) -> u8 {
         match self {
-            Landing::Root => 25.0,
-            Landing::Fifth => 50.0,
-            Landing::Third => 75.0,
-            Landing::Other => FULL,
+            Landing::Root => 25,
+            Landing::Fifth => 50,
+            Landing::Third => 75,
+            Landing::Other => 100,
         }
     }
 }
@@ -160,37 +164,23 @@ pub fn thresholds(voices: &[Voice], beat: i64, bar: i64) -> Vec<Option<f32>> {
     out
 }
 
-/// Whether a note with `threshold` has moved at `depth`.
-pub fn moved(depth: f32, threshold: f32) -> bool {
-    depth >= threshold
-}
-
-/// Dimming's part of a note's velocity at `depth`, for its `threshold`: 1 far from it, falling to
-/// [`DIM_FLOOR`] as the depth comes up to it, and rising back to 1 past it, over [`DIM_REACH`]
-/// either side, or less where the range ends sooner: exactly 1 at 0 and at 100.
-pub fn dimming(depth: f32, threshold: f32) -> f32 {
-    if depth <= 0.0 || depth >= FULL {
-        return 1.0;
-    }
-    let room = if moved(depth, threshold) { FULL - threshold } else { threshold };
-    let reach = room.min(DIM_REACH);
-    let far = (depth - threshold).abs();
-    if far >= reach { 1.0 } else { DIM_FLOOR + (1.0 - DIM_FLOOR) * far / reach }
-}
-
-/// What a track's notes sound at: by the maps, but for the single notes in the table.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a track's notes sound at: by the maps, at a depth by the thresholds in the table.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Voiced {
+    /// All of the chord applied (with no table: what plays, whatever the depth).
     pub maps: Maps,
+    /// Each note's threshold (see `soundcraft_mix::NoteSounds`).
     pub notes: Option<Arc<NoteSounds>>,
     /// The same notes where the roll shows them, for a part whose window shows elsewhere than
     /// it is written (see `model::part_view`).
     pub shown: Option<Arc<NoteSounds>>,
+    /// The depth it is read at (the player reads its own as each note starts).
+    pub depth: PitchDepth,
 }
 
 impl From<Maps> for Voiced {
     fn from(maps: Maps) -> Voiced {
-        Voiced { maps, notes: None, shown: None }
+        Voiced { maps, notes: None, shown: None, depth: PitchDepth::default() }
     }
 }
 
@@ -199,18 +189,38 @@ impl Voiced {
         self.notes.is_none() && self.maps.is_identity()
     }
 
+    /// Whether the player is told the same by both (it has the depth apart).
+    pub fn same_told(&self, other: &Voiced) -> bool {
+        self.maps == other.maps && self.notes == other.notes
+    }
+
+    /// What it is drawn by, as a number (equal: drawn the same), for a cached drawing.
+    pub fn drawn(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.maps.weak, self.maps.strong).hash(&mut h);
+        if let Some(t) = self.shown.as_ref().or(self.notes.as_ref()) {
+            (t.base().weak, t.base().strong, t.limits().weak, t.limits().strong, self.depth.percent.to_bits()).hash(&mut h);
+            for n in t.notes() {
+                (n.start, n.pitch, n.was, n.to, n.limit.to_bits()).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
     /// The pitch the note shown at `pitch`, `start` and `length` sounds at (see `Maps::heard`).
     pub fn heard(&self, pitch: u8, start: i64, length: i64) -> u8 {
-        let noted = self.shown.as_ref().or(self.notes.as_ref()).and_then(|n| n.get(start, pitch));
-        noted.map_or_else(|| self.maps.heard(pitch, start, length), |n| n.0)
+        let full = self.maps.heard(pitch, start, length);
+        let Some(table) = self.shown.as_ref().or(self.notes.as_ref()) else { return full };
+        table.sound((pitch, Some(start)), Maps::strong(start, length), full, self.depth).0
     }
 
     /// The pitch and gain (per mille) of the clip note written at `pitch` and `start`, as the
-    /// player plays it.
-    pub fn played(&self, pitch: u8, start: i64, strong: bool) -> (u8, u16) {
+    /// player plays it at depth `d`.
+    pub fn played(&self, pitch: u8, start: i64, strong: bool, d: PitchDepth) -> (u8, u16) {
         let i = usize::from(pitch & 0x7F);
-        let noted = self.notes.as_ref().and_then(|n| n.get(start, pitch));
-        noted.unwrap_or_else(|| (if strong { self.maps.strong[i] } else { self.maps.weak[i] }, FULL_GAIN))
+        let full = if strong { self.maps.strong[i] } else { self.maps.weak[i] };
+        self.notes.as_ref().map_or((full, FULL_GAIN), |n| n.sound((pitch, Some(start)), strong, full, d))
     }
 }
 
@@ -235,13 +245,14 @@ pub struct Track {
 }
 
 /// What each of `tracks` plays at `depth`, ranked together (see the module notes). At 100 % the
-/// full maps, at 0 % the ones without the chord, and no single notes.
-pub fn voiced(tracks: &[Track], depth: &Depth, beat: i64, bar: i64) -> Vec<Voiced> {
+/// full maps, at 0 % the ones without the chord, and no thresholds; but with a depth that `moves`
+/// (automated) the thresholds always.
+pub fn voiced(tracks: &[Track], depth: &Depth, moves: bool, beat: i64, bar: i64) -> Vec<Voiced> {
     let d = depth.percent();
-    if d >= FULL {
+    if d >= FULL && !moves {
         return tracks.iter().map(|t| t.full.into()).collect();
     }
-    if d <= 0.0 {
+    if d <= 0.0 && !moves {
         return tracks.iter().map(|t| t.base.into()).collect();
     }
     let voices: Vec<Voice> = tracks
@@ -260,26 +271,29 @@ pub fn voiced(tracks: &[Track], depth: &Depth, beat: i64, bar: i64) -> Vec<Voice
             let (mut notes, mut shown) = (Vec::new(), Vec::new());
             for (n, limit) in t.notes.iter().zip(limits.by_ref()) {
                 let Some(limit) = limit else { continue };
-                let by = if moved(d, limit) { &t.full } else { &t.base };
-                let gain = if depth.dim { (dimming(d, limit) * f32::from(FULL_GAIN)).round() as u16 } else { FULL_GAIN };
-                let s = NoteSound { start: n.start, pitch: n.pitch, to: by.heard(n.pitch, n.start, n.length), gain };
+                let by = |m: &Maps| m.heard(n.pitch, n.start, n.length);
+                let s = NoteSound { start: n.start, pitch: n.pitch, was: by(&t.base), to: by(&t.full), limit };
                 notes.push(s);
                 shown.extend(n.shown.iter().map(|start| NoteSound { start: *start, ..s }));
             }
             let elsewhere = shown != notes;
-            let table = |n: Vec<NoteSound>| (!n.is_empty()).then(|| Arc::new(NoteSounds::new(n)));
-            Voiced { maps: unranked(t, d), notes: table(notes), shown: if elsewhere { table(shown) } else { None } }
+            let table = |n: Vec<NoteSound>| Arc::new(NoteSounds::new(mixed(&t.base), unranked(t), n));
+            let some = t.full != t.base;
+            Voiced { maps: t.full, notes: some.then(|| table(notes)), shown: (some && elsewhere).then(|| table(shown)), depth: depth.now() }
         })
         .collect()
 }
 
-/// `t`'s maps at `depth` for what has no rank (keys played live): each pitch moves by what it
-/// lands on alone.
-fn unranked(t: &Track, depth: f32) -> Maps {
-    let mix = |base: &[u8; 128], full: &[u8; 128]| -> [u8; 128] {
-        std::array::from_fn(|p| if moved(depth, Landing::of(full[p], &t.chord).threshold()) { full[p] } else { base[p] })
-    };
-    Maps { weak: mix(&t.base.weak, &t.full.weak), strong: mix(&t.base.strong, &t.full.strong) }
+/// `t`'s thresholds for what has no rank (keys played live), by written pitch: each moves by what
+/// it lands on alone.
+fn unranked(t: &Track) -> PitchMap {
+    let of = |full: &[u8; 128]| -> [u8; 128] { std::array::from_fn(|p| Landing::of(full[p], &t.chord).threshold()) };
+    PitchMap { weak: of(&t.full.weak), strong: of(&t.full.strong) }
+}
+
+/// `m` as the player takes it.
+pub fn mixed(m: &Maps) -> PitchMap {
+    PitchMap { weak: m.weak, strong: m.strong }
 }
 
 #[cfg(test)]

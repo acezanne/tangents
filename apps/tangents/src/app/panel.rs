@@ -2250,7 +2250,7 @@ pub(super) fn variation_fold(labels: &[&str], active: usize, room: f32, open: bo
 
 /// Option `k` of a bound choice's [`controls::Mark`]: lit as it sounds while driven, its own
 /// setting `own` marked quietly under that.
-fn seg_mark(driven: Option<usize>, own: usize, k: usize) -> controls::Mark {
+pub(super) fn seg_mark(driven: Option<usize>, own: usize, k: usize) -> controls::Mark {
     match driven {
         Some(d) if d == k => controls::Mark::Driven,
         Some(_) if k == own => controls::Mark::Own,

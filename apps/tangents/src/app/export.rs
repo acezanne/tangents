@@ -11,6 +11,8 @@ use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::artifacts::{self, Artifact, ArtifactKind};
 use crate::model::chords::{self, Maps};
+use super::chord_auto::SetAt;
+use crate::model::chord_params::Over;
 use crate::model::depth::Voiced;
 use crate::model::sections::{self, Run, Section};
 use crate::state::Popup;
@@ -169,7 +171,14 @@ impl Tangents {
         if let Some((s, _, _)) = &part {
             let (init, notes, changes) = self.part_plan(s, passes);
             job = job.with_pitch_plan(&init, changes).with_pitch_notes(notes);
+        } else if self.chord_curves() {
+            // The chord chosen by hand, its settings stepping under it (see `chord_auto`).
+            let hold = Run { steps: vec![sections::Step { at: 0.0, sound: self.hand_sounding() }], beats: 1e9, anchor: 0.0 };
+            let (init, notes, changes) = self.chord_plan(&hold, None, passes);
+            job = job.with_pitch_plan(&init, changes).with_pitch_notes(notes);
         }
+        let pass = self.studio.samples_at(self.studio.total_ticks()) as f64;
+        job = job.with_pitch_depth(self.projects.meta.chords.depth.now()).with_mod_part(part.as_ref().map(|p| (p.0.id, pass)));
         let (progress, cancel, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (p, c, d) = (Arc::clone(&progress), Arc::clone(&cancel), Arc::clone(&done));
         std::thread::Builder::new()
@@ -238,7 +247,12 @@ impl Tangents {
     /// sample the player would be told it (beats from the start times the samples a beat,
     /// rounded, as `app::sections` tells the live table), counted straight on across the loops.
     pub(super) fn part_plan(&mut self, s: &Section, passes: u32) -> Plan {
-        let run = Run::of(s, 0.0);
+        self.chord_plan(&Run::of(s, 0.0), Some(s.id), passes)
+    }
+
+    /// [`Self::part_plan`] of any run of chords (of part `part`, if it is one's), with the steps
+    /// of the chord settings that rows move (see `chord_auto`), each a change with no lead-in.
+    fn chord_plan(&mut self, run: &Run, part: Option<u64>, passes: u32) -> Plan {
         let beats = f64::from(passes.max(1)) * self.loop_beats();
         let spb = self.samples_per_beat().max(1.0);
         let mixed = |m: &Maps| PitchMap { weak: m.weak, strong: m.strong };
@@ -247,11 +261,14 @@ impl Tangents {
         let mut was: HashMap<TrackId, Voiced> = HashMap::new();
         let field = self.projects.meta.chords.clone();
         let mut came = 0.0;
-        for (i, (b, sound)) in sections::changes(&run, beats).into_iter().enumerate() {
+        let told = self.chords.over;
+        let moments = self.with_steps(sections::changes(run, beats), part, beats);
+        for (i, (b, sound, over, chord)) in moments.into_iter().enumerate() {
             let at = (b * spb).round() as i64;
+            self.chords.over = over;
             // Its lead-in, as the live player is told it: back from the change, never past the
             // change before.
-            let window = chords::lead_window(field.lead_beats(), b - came, spb).filter(|_| i > 0);
+            let window = chords::lead_window(self.chord_set().lead_beats(), b - came, spb).filter(|_| i > 0 && chord);
             came = b;
             let keep = self.sections.sounding.replace(sound);
             let want: Vec<(TrackId, Voiced, u16)> = self.wanted_maps().into_iter().map(|(t, m)| (t, m, self.lead_scale(t))).collect();
@@ -267,7 +284,28 @@ impl Tangents {
                 was.insert(t, m);
             }
         }
+        self.chords.over = told;
         (init, notes, changes)
+    }
+
+    /// `chords` (beats from the start, what sounds from there) with the chord settings as the
+    /// rows have them at each, and the steps between: (beat, what sounds, the settings, whether
+    /// the chord changes there).
+    fn with_steps(&self, chords: Vec<(f64, sections::Sounding)>, part: Option<u64>, beats: f64) -> Vec<(f64, sections::Sounding, Over, bool)> {
+        let place = |b: f64| SetAt { beat: b, part: part.map(|id| (id, b)) };
+        let mut out = Vec::new();
+        for (i, (b, sound)) in chords.iter().enumerate() {
+            let end = chords.get(i + 1).map_or(beats, |c| c.0);
+            let mut over = self.over_at(place(*b + 1e-6), true);
+            out.push((*b, sound.clone(), over, true));
+            let mut at = *b;
+            while let Some((d, next)) = self.next_step(place(at), &over, end - at - 1e-6) {
+                at += d;
+                over = next;
+                out.push((at, sound.clone(), over, false));
+            }
+        }
+        out
     }
 
     // ---- view -------------------------------------------------------------------------------

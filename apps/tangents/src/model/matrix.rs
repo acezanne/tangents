@@ -281,6 +281,9 @@ pub enum What {
     /// A track's bend range (semitones): the pitch bend its canvas slides are sent as to a
     /// plug-in or a MIDI device (see `soundcraft_mix::slides`).
     BendRange,
+    /// A setting of the chord field (its target's track is 0): the depth and its dimming the
+    /// mixer reads at each note, the others change in steps (see `app::chord_auto`).
+    ChordSet { param: crate::model::chord_params::ChordParam },
 }
 
 impl What {
@@ -391,6 +394,10 @@ pub struct Row {
     /// A physics transformer (a ball following the source, see `model::physics`), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<crate::model::physics::Settings>,
+    /// The song parts it is tied to (their ids, see `model::sections`): it counts only while one
+    /// of them plays, over the rows tied to none. Empty: always.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<u64>,
 }
 
 /// A row whose curve spans a loop of `beats` instead of a pass of the arrangement (made by
@@ -429,7 +436,7 @@ fn yes() -> bool {
 impl Row {
     pub fn new(id: u64, source: Source, targets: Vec<Target>) -> Row {
         let targets = targets.into_iter().take(MAX_TARGETS).map(Link::full).collect();
-        Row { id, source, chain: vec![Transformer::Standard(Standard::default())], targets, enabled: true, cycle: None, physics: None }
+        Row { id, source, chain: vec![Transformer::Standard(Standard::default())], targets, enabled: true, cycle: None, physics: None, parts: Vec::new() }
     }
 
     /// The standard transformer (every row has one; a default if a file lost it).

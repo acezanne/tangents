@@ -46,6 +46,7 @@
 use crate::ui::theme::Typeset as _;
 use super::chords::{ChordMsg, plain_block, root_ink};
 use super::{Message, Tangents};
+use crate::model::chord_params::ChordParam;
 use crate::model::chords::{self, Abs, Kind, LeadIn, Pick, Rule, Timing, Voicing};
 use crate::model::sections::Fit;
 use crate::model::fretboard;
@@ -91,16 +92,20 @@ const NOTE_H: f32 = 14.0;
 /// The options narrower than this (one line of them) have less padding.
 const OPTIONS_ROOMY: f32 = 440.0;
 /// The mode borrowed is hidden for now; its stored value works on.
+const INVERSIONS: [&str; 7] = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"];
 const SHOW_MODE: bool = false;
 /// The transition block: its caption's height, the gap over it, its groups' padding (the
 /// roomiest that keeps each row on one line, else [`TRANS_PAD`]), its depth slider's least.
-const TRANS_HEAD_H: f32 = 16.0;
+const TRANS_HEAD_H: f32 = 18.0;
 const TRANS_GAP: f32 = 8.0;
+/// The transition block's inset round its content; at the right side's foot it reaches that far
+/// into the side's own padding, so its content keeps the side's width.
+const TRANS_INSET: f32 = 6.0;
 const TRANS_PADS: [f32; 3] = [7.0, 5.0, 3.0];
 const TRANS_PAD: f32 = 5.0;
 /// The same compact across the panel, where height is scarcest: the caption's height, the gap
 /// over it, a line's height, the matrix's row pitch, the panel's padding above and below.
-const STRIP_HEAD_H: f32 = 14.0;
+const STRIP_HEAD_H: f32 = 16.0;
 const STRIP_GAP: f32 = 6.0;
 const STRIP_LINE_H: f32 = 20.0;
 const STRIP_ROW: f32 = 18.0;
@@ -115,7 +120,6 @@ const PAD_W: f32 = 62.0;
 const PAD_MIN: f32 = 30.0;
 /// The gap under the scratchpad, and the info title's height.
 const PAD_GAP: f32 = 6.0;
-const TITLE_H: f32 = 24.0;
 /// How long the pointer rests on a chord before "play on hover" sounds it.
 pub const DWELL: Duration = Duration::from_millis(120);
 /// How long a chord dragged in again pulses where it already is.
@@ -369,7 +373,7 @@ impl Trans {
             (true, false) => (TRANS_GAP, TRANS_HEAD_H, OPTION_H_COMPACT),
             _ => (TRANS_GAP, TRANS_HEAD_H, OPTION_H),
         };
-        let h = gap + head + lines.len() as f32 * line;
+        let h = gap + if strip { 0.0 } else { TRANS_INSET } + head + lines.len() as f32 * line;
         Trans { strip, w, lines, h, line, head, gap, pad, slider }
     }
 }
@@ -454,13 +458,13 @@ impl Tangents {
 
     /// The chord a matrix cell plays, absolute.
     pub(super) fn cell_abs(&self, degree: usize, kind: Kind) -> Option<Abs> {
-        self.chord_scale().and_then(|s| s.chord(degree, kind, self.projects.meta.chords.voicing)).map(|c| Abs::of(&c))
+        self.chord_scale().and_then(|s| s.chord(degree, kind, self.chord_set().voicing)).map(|c| Abs::of(&c))
     }
 
     /// The chord sounding now, absolute (in the active instrument's key).
     pub(super) fn chosen_abs(&self) -> Option<Abs> {
         let (root, mode) = self.key_of_active();
-        self.sounding_pick().and_then(|p| p.absolute(root, &mode, self.projects.meta.chords.voicing))
+        self.sounding_pick().and_then(|p| p.absolute(root, &mode, self.chord_set().voicing))
     }
 
     /// What the info shows: the chord hovered, else the one chosen, else the tonic's triad.
@@ -730,9 +734,8 @@ impl Tangents {
     /// them, their labels padded `pad`.
     fn option_widths(&self, pad: f32) -> Vec<f32> {
         let field = &self.projects.meta.chords;
-        let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
-        let inv: Vec<&str> = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"].into_iter().take(tones).collect();
-        let mut widths = vec![group_w("inversion", &inv, pad), group_w("voicing", &["shell", "full"], pad), est("held notes") + 18.0, est("play on hover") + 18.0];
+        let tones = self.chosen_abs().map_or(3, |a| a.tones(self.chord_set().voicing).len()).max(1);
+        let mut widths = vec![group_w("inversion", &INVERSIONS[..tones.min(INVERSIONS.len())], pad), group_w("voicing", &["shell", "full"], pad), est("held notes") + 18.0, est("play on hover") + 18.0];
         if SHOW_MODE {
             let borrow = field.borrow.clone().unwrap_or_else(|| "own scale".into());
             widths.push(est("mode") + 6.0 + est(&borrow) + 30.0 + if field.borrow.is_some() { 46.0 } else { 0.0 });
@@ -743,7 +746,7 @@ impl Tangents {
     /// The left side's height: the matrix, the options' lines and their note (beside the
     /// transition block's caption when that runs across the panel).
     fn left_h(&self, l: &Layout, t: &Trans) -> f32 {
-        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.projects.meta.chords.voicing).len()) as f32;
+        let rows = self.chord_scale().map_or(0, |s| s.matrix(self.chord_set().voicing).len()) as f32;
         let grid = rows * l.row - (l.row - l.block.1);
         grid + 6.0 + flow(&self.option_widths(option_pad(l)), l.options).len() as f32 * t.line + if t.strip { 0.0 } else { NOTE_H }
     }
@@ -762,16 +765,18 @@ impl Tangents {
         let scratch_h = PAD_HEAD_H + lines * (PAD_BLOCK_H + 2.0) + 2.0 + PAD_GAP;
         let comp_w = inner.min(sheet::MOST_W);
         let a = self.info_chord();
-        let voicing = self.projects.meta.chords.voicing;
+        let voicing = self.chord_set().voicing;
         let (key_root, key_mode) = self.panel_key();
         let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
         let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(67, |n| n.midi));
-        let comp_h = TITLE_H + 4.0 + sheet::boxes(comp_w, compact, span).size.height;
         // The info has the right side but for the scratchpad and the block at its foot; as
         // strips those are over and under both sides.
         let others = scratch_h + trans.h;
         let (beside, across) = if trans.strip { (0.0, others) } else { (others, 0.0) };
-        let body_h = self.left_h(&l, &trans).max(comp_h + beside);
+        // The left side sets the panel's height: the info is drawn as tall as that leaves it.
+        let left_h = self.left_h(&l, &trans);
+        let comp_h = sheet::boxes(comp_w, compact, span, left_h - beside).size.height;
+        let body_h = left_h.max(comp_h + beside);
         let content_h = body_h + across;
         let comp = iced::Size::new(comp_w, comp_h);
         Geo { l, content_h, scratch_h, comp, room: iced::Size::new(inner, body_h - beside), trans }
@@ -821,7 +826,7 @@ impl Tangents {
         let options = container(self.panel_options(&l, &g.trans)).padding(Padding { left: OPT_INSET, ..Padding::ZERO });
         let left = column![grid, space().height(6), options].width(l.left);
         let (x, y) = info_place(g.room, g.comp);
-        let info = container(self.chord_info(g.comp.width, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
+        let info = container(self.chord_info(g.comp, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
         let strip = g.trans.strip;
         let scratch: Element<'_, Message> = container(self.scratchpad_view(if strip { g.trans.w } else { g.room.width })).height(g.scratch_h).into();
         // The scratchpad and the transition block, over and under the info or across the panel
@@ -832,7 +837,11 @@ impl Tangents {
         let pad = g.pad();
         let side_pad = if strip { 0.0 } else { pad };
         let left = left.padding(Padding { top: side_pad, ..Padding::ZERO });
-        let right = column![head, info, foot].padding([side_pad, SIDE_PAD]);
+        // The transition block's inset reaches into the side's padding, on three sides.
+        let bleed = if strip { 0.0 } else { TRANS_INSET };
+        let upper = column![head, info].padding([0.0, SIDE_PAD]);
+        let foot = container(foot).padding(Padding { left: SIDE_PAD - bleed, ..Padding::ZERO });
+        let right = column![upper, foot].padding(Padding { top: side_pad, bottom: (side_pad - bleed).max(0.0), ..Padding::ZERO });
         let right = container(right).width(l.right).height(Length::Fill).style(move |t| {
             let mut s = theme::secondary_side(t);
             if strip {
@@ -873,7 +882,7 @@ impl Tangents {
     pub(super) fn abs_block(&self, a: &Abs, scale: &chords::Scale, size: (f32, f32), on: bool, glow: f32, hot: bool) -> Element<'_, Message> {
         let tint = self.chord_tint(a.root);
         let inks = if self.look.prefs.note_colours.by_note() {
-            a.tones(self.projects.meta.chords.voicing).iter().map(|pc| root_ink(*pc)).collect()
+            a.tones(self.chord_set().voicing).iter().map(|pc| root_ink(*pc)).collect()
         } else {
             Vec::new()
         };
@@ -890,7 +899,7 @@ impl Tangents {
         let glow = if self.chords_pending() { self.pending_pulse() } else { 1.0 };
         let msg = |m: PanelMsg| Message::Chords(ChordMsg::Panel(m));
         let mut grid = Column::new().spacing(l.row - bh);
-        for r in scale.matrix(field.voicing) {
+        for r in scale.matrix(self.chord_set().voicing) {
             let mut line = Row::new().spacing(l.gap).align_y(Alignment::Center).height(bh);
             let (words, size) = row_label(r.kind, &r.label, bw);
             let words = text(words).type_size(size).color(theme::text_faint()).wrapping(text::Wrapping::None);
@@ -1011,11 +1020,11 @@ impl Tangents {
         anchored(b, menu, Align::Start, Message::Dismiss).into()
     }
 
-    /// The info: the chord's name and numeral, its notes in their colours, then the drawing; one
-    /// composition `w` wide.
-    fn chord_info(&self, w: f32, compact: bool) -> Element<'_, Message> {
+    /// The info: the drawing, and over its staff the chord's name and numeral with its notes in
+    /// their colours under them (side by side where the drawing is stacked); one composition.
+    fn chord_info<'a>(&'a self, size: iced::Size, compact: bool) -> Element<'a, Message> {
         let (key_root, key_mode) = self.panel_key();
-        let voicing = self.projects.meta.chords.voicing;
+        let voicing = self.chord_set().voicing;
         let a = self.info_chord();
         let notes: Vec<Spelled> = a.as_ref().map(|a| spelling::spell_chord(key_root, &key_mode, a, voicing)).unwrap_or_default();
         let scale = self.chord_scale();
@@ -1036,28 +1045,35 @@ impl Tangents {
         } else {
             "tonic"
         };
-        let title = row![
+        let line = |r: Row<'a, Message>| r.align_y(Alignment::Center);
+        let name = line(row![
             text(symbol).type_size(theme::TEXT_MD).font(theme::light()).color(theme::text()).wrapping(text::Wrapping::None),
             text(numeral).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None),
-            names,
             text(what).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        let title = container(title).center_x(w).height(TITLE_H).align_y(Alignment::Center).clip(true);
+        ])
+        .spacing(8)
+        .height(sheet::NAME_H);
+        let names = names.align_y(Alignment::Center).height(sheet::NOTES_H);
         let inst = self.view.tab_inst;
         let diagram = a.as_ref().and_then(|a| fretboard::diagram(inst, &a.tones(voicing)));
         let s = ChordSheet { notes, root: a.as_ref().map_or(key_root, |a| a.root), inst, diagram, compact };
-        let drawing = sheet::view(s, w).map(|SheetInput::Tab(t)| Message::Chords(ChordMsg::Panel(PanelMsg::Tab(t))));
-        column![title, space().height(4), drawing].width(w).into()
+        let title = container(column![name, names]).width(sheet::boxes(size.width, compact, s.span(), size.height).staff.width).clip(true);
+        let drawing = sheet::view(s, size).map(|SheetInput::Tab(t)| Message::Chords(ChordMsg::Panel(PanelMsg::Tab(t))));
+        stack![drawing, title].width(size.width).height(size.height).into()
     }
 
     /// The transition block (see [`Trans`]): its caption, then its groups' lines.
     fn transition(&self, t: &Trans) -> Element<'_, Message> {
         let groups = self.transition_groups([1.0, t.pad], t.slider);
         let note = quiet(if t.strip { self.options_note() } else { "" });
-        let head = container(row![caption("transition"), note].spacing(GROUP_GAP)).height(t.head).clip(true);
-        column![space().height(t.gap), head, option_lines(groups, &t.lines, t.line)].width(t.w).into()
+        let word = text("transition").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
+        let head = container(row![word, note].spacing(GROUP_GAP).align_y(Alignment::Center)).height(t.head).clip(true);
+        // At the right side's foot it is inset on the matrix's ground; across the panel it is on
+        // that ground already.
+        let (pad, ground) = if t.strip { (0.0, false) } else { (TRANS_INSET, true) };
+        let body = container(column![head, option_lines(groups, &t.lines, t.line)]).padding(pad).width(t.w + 2.0 * pad);
+        let body = body.style(move |t| if ground { theme::matrix_inset(t) } else { container::Style::default() });
+        column![space().height(t.gap), body].into()
     }
 
     /// The options: groups of one of a few and toggles, flowed into lines (see [`flow`]); a
@@ -1071,7 +1087,7 @@ impl Tangents {
     }
 
     fn options_note(&self) -> &'static str {
-        let field = &self.projects.meta.chords;
+        let field = self.chord_set();
         let (root, mode) = self.key_of_active();
         let chosen = self.sounding_pick().and_then(|p| chords::realise(p, root, &mode, field.voicing));
         if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
@@ -1086,22 +1102,12 @@ impl Tangents {
     /// How the chords are built, and play on hover.
     fn option_groups(&self, pad: [f32; 2]) -> Vec<Element<'_, Message>> {
         let field = &self.projects.meta.chords;
-        let msg = Message::Chords;
-        let opt = |label: &str, on: bool, m: ChordMsg| (label.to_string(), on, Some(msg(m)));
-        let tones = self.chosen_abs().map_or(3, |a| a.tones(field.voicing).len()).max(1);
-        let words = ["root", "1st", "2nd", "3rd", "4th", "5th", "6th"];
-        let inversion = (0..tones).map(|i| opt(words[i.min(6)], field.inversion % tones == i, ChordMsg::Inversion(i))).collect();
-        let inversion = captioned("inversion", controls::group_padded(inversion, pad));
-        let voicing = captioned(
-            "voicing",
-            controls::group_padded(
-                vec![
-                    opt("shell", field.voicing == Voicing::Shell, ChordMsg::Voicing(Voicing::Shell)),
-                    opt("full", field.voicing == Voicing::Full, ChordMsg::Voicing(Voicing::Full)),
-                ],
-                pad,
-            ),
-        );
+        let tones = self.chosen_abs().map_or(3, |a| a.tones(self.chord_set().voicing).len()).clamp(1, INVERSIONS.len());
+        let inversion = captioned("inversion", self.chord_choice(ChordParam::Inversion, &INVERSIONS[..tones], field.inversion % tones, pad, ChordMsg::Inversion));
+        let voicing = self.chord_choice(ChordParam::Voicing, &["shell", "full"], usize::from(field.voicing == Voicing::Full), pad, |k| {
+            ChordMsg::Voicing(if k == 0 { Voicing::Shell } else { Voicing::Full })
+        });
+        let voicing = captioned("voicing", voicing);
         let (_, held) = self.lead_groups(pad);
         let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
         let hover = crate::ui::audio_header::tip(hover, "play on hover: a chord sounds when the pointer rests on it, stopped or playing");
@@ -1144,31 +1150,13 @@ impl Tangents {
     /// timing, lead-in.
     fn transition_groups(&self, pad: [f32; 2], slider: f32) -> Vec<Element<'_, Message>> {
         let field = &self.projects.meta.chords;
-        let msg = Message::Chords;
-        let opt = |label: &str, on: bool, m: ChordMsg| (label.to_string(), on, Some(msg(m)));
-        let rule = captioned(
-            "rule",
-            controls::group_padded(
-                vec![
-                    opt("snap", field.rule == Rule::Snap, ChordMsg::Rule(Rule::Snap)),
-                    opt("shift", field.rule == Rule::Shift, ChordMsg::Rule(Rule::Shift)),
-                    opt("shift + snap strong", field.rule == Rule::ShiftSnap, ChordMsg::Rule(Rule::ShiftSnap)),
-                ],
-                pad,
-            ),
-        );
-        let pin = controls::toggle("pin lowest to root", field.pin_lowest, Some(msg(ChordMsg::PinLowest)));
-        let timing = captioned(
-            "timing",
-            controls::group_padded(
-                vec![
-                    opt("now", field.timing == Timing::Now, ChordMsg::Timing(Timing::Now)),
-                    opt("next beat", field.timing == Timing::Beat, ChordMsg::Timing(Timing::Beat)),
-                    opt("next bar", field.timing == Timing::Bar, ChordMsg::Timing(Timing::Bar)),
-                ],
-                pad,
-            ),
-        );
+        const RULES: [Rule; 3] = [Rule::Snap, Rule::Shift, Rule::ShiftSnap];
+        const TIMINGS: [Timing; 3] = [Timing::Now, Timing::Beat, Timing::Bar];
+        let at = RULES.iter().position(|r| *r == field.rule).unwrap_or(0);
+        let rule = captioned("rule", self.chord_choice(ChordParam::Rule, &["snap", "shift", "shift + snap strong"], at, pad, |k| ChordMsg::Rule(RULES[k.min(2)])));
+        let pin = self.chord_switch(ChordParam::PinLowest, "pin lowest to root", field.pin_lowest, ChordMsg::PinLowest);
+        let at = TIMINGS.iter().position(|t| *t == field.timing).unwrap_or(0);
+        let timing = captioned("timing", self.chord_choice(ChordParam::Timing, &["now", "next beat", "next bar"], at, pad, |k| ChordMsg::Timing(TIMINGS[k.min(2)])));
         let (lead, _) = self.lead_groups(pad);
         let (depth, dim) = self.depth_groups(slider);
         vec![depth, dim, rule, pin, timing, lead]
@@ -1208,7 +1196,7 @@ impl Tangents {
     /// instrument, `drag=<d>,<kind>` that cell dragged over the scratchpad (landing second),
     /// `pulse=<i>` the scratchpad's ith chord pulsing (dragged in again), `lane` the lane on the
     /// scratchpad, `pick=<i>` its ith chord chosen, `depth=<0..100>` the transposition depth, `dim` its velocity
-    /// dimming on, `key=<root>:<mode>` the key, `closed` the panel folded
+    /// dimming on, `auto` the depth, rule and timing moved by matrix rows, `key=<root>:<mode>` the key, `closed` the panel folded
     /// again (to see the lane alone), `menu=<i>` a scratchpad chord's menu, `roll` a piano roll
     /// instrument playing chords the roll recognises (its strip's chord blocks).
     pub(super) fn look_chord_panel(&mut self, spec: &str) -> bool {
@@ -1302,6 +1290,19 @@ impl Tangents {
                 let mut field = self.projects.meta.chords.clone();
                 field.pick = None;
                 self.projects.set_chords(field);
+            } else if p == "auto" {
+                // The transition's depth, rule and timing moved by rows, shown playing part way.
+                use crate::model::matrix::Source as RowSource;
+                self.edit_matrix("look", |m| {
+                    for (p, pts) in [(ChordParam::Depth, [(0.0, 0.1), (1.0, 0.9)]), (ChordParam::Rule, [(0.0, 0.5), (1.0, 0.5)]), (ChordParam::Timing, [(0.0, 0.5), (1.0, 0.5)])] {
+                        let c = m.add_curve();
+                        if let Some(c) = m.curve_mut(c) {
+                            c.strokes = crate::model::movement::stroke(&pts).into_iter().collect();
+                        }
+                        m.add_row(RowSource::Curve { id: c }, vec![super::chord_auto::target(p)]);
+                    }
+                });
+                self.shot_play = Some(self.studio.total_ticks() * 2 / 5);
             } else if p == "closed" {
                 self.chords.open = false;
             } else if let Some(r) = p.strip_prefix("key=") {

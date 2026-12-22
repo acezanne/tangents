@@ -259,6 +259,8 @@ pub struct Keys {
     pub from: u8,
     pub to: u8,
     pub white: f32,
+    /// The white keys' length where it is not their width's (a low panel's).
+    pub tall: Option<f32>,
 }
 
 impl Keys {
@@ -271,7 +273,7 @@ impl Keys {
     }
 
     pub fn height(&self) -> f32 {
-        (self.white * KEY_RATIO).round()
+        self.tall.unwrap_or_else(|| (self.white * KEY_RATIO).round())
     }
 
     /// Its keys' boxes with its top left at `at`: the white keys left to right, then the black
@@ -336,7 +338,7 @@ pub fn keys_for(width: f32, lo: u8, hi: u8, target: f32) -> Keys {
         below = !below;
     }
     let n = count(from, to).max(1);
-    Keys { from, to, white: (width / n as f32).floor().max(1.0) }
+    Keys { from, to, white: (width / n as f32).floor().max(1.0), tall: None }
 }
 
 /// Keyboard `k` with its top left at `at`: the keys `inside` in their note colours (a white key a

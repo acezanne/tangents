@@ -9,6 +9,9 @@
 //! undo step). Controller data reaches targets through the matrix rows that read its source:
 //! data no row reads is shown (dimmer) but not applied. Its raw value goes on the row's targets
 //! (the row's own range and transformers are not applied to it). Gamepads are not kept yet.
+//!
+//! **While a part plays** the menu offers instead where the curves go: tied to that part, a new
+//! part of the loop's chords with the curves tied to it, or global (see `model::matrix::Row::parts`).
 
 use super::super::autoauto::LoopTake;
 use super::super::{Message, Tangents};
@@ -193,8 +196,89 @@ impl Tangents {
         }
         let n = takes.len();
         let what = format!("events · {} · {}", cat.word(), aa::beats_text(r.beats()));
-        self.put_loop_takes(&what, takes);
+        self.put_loop_takes(&what, takes, &[]);
         self.status = Some((format!("{n} {} → automation", if n == 1 { "curve" } else { "curves" }), std::time::Instant::now()));
         self.events_clear();
+    }
+
+    /// The loop's curves of both kinds (controls, and controllers that are mapped).
+    fn events_all_takes(&self, r: Region) -> Vec<LoopTake> {
+        [Cat::Controls, Cat::Controllers].into_iter().flat_map(|c| self.events_loop_takes(r, c).0).collect()
+    }
+
+    /// The beats from the start of the part playing to loop `r`'s start.
+    fn events_part_beat(&self, r: Region) -> Option<f64> {
+        let p = self.sections.play.as_ref()?;
+        let (_, now) = p.part_at(p.beat)?;
+        let near = now - (self.events.mem.clock.last() - r.from);
+        // Where the loop was in the song says it to the sample; the clock which pass it was.
+        let fine = self.events_song_at(r) + now - p.beat;
+        let lap = self.lap_beats().max(1e-9);
+        Some(fine + ((near - fine) / lap).round() * lap)
+    }
+
+    /// The loop's curves applied while part `id` plays: tied to that part (its chords stay), or
+    /// with the loop's chords as a new part they are tied to, or everywhere. One undo step.
+    pub(in crate::app) fn events_scoped_apply(&mut self, to: super::ApplyTo) {
+        use super::ApplyTo;
+        let Some(r) = self.events.region else { return };
+        self.events.menu = false;
+        let mut takes = self.events_all_takes(r);
+        let n = takes.len();
+        let curves = format!("{n} {}", if n == 1 { "curve" } else { "curves" });
+        let turned = |takes: &mut Vec<LoopTake>, at: f64| takes.iter_mut().for_each(|t| t.cycle.at = at.rem_euclid(t.cycle.beats.max(1e-9)));
+        let len = aa::beats_text(r.beats());
+        let done = match to {
+            ApplyTo::Part => {
+                let Some(id) = self.part_playing() else { return };
+                let name = self.projects.meta.sections.iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
+                let at = self.events_part_beat(r).unwrap_or(0.0);
+                turned(&mut takes, at);
+                self.put_loop_takes(&format!("events · part {name} · {len}"), takes, &[id]);
+                format!("{curves} → part {name}")
+            }
+            ApplyTo::New => {
+                let mut steps = self.events_loop_steps(r);
+                if steps.is_empty() {
+                    let sound = self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding());
+                    steps.push(crate::model::sections::Step { at: 0.0, sound });
+                }
+                turned(&mut takes, 0.0);
+                // One step: the matrix's edit keeps the parts as they then are too.
+                let (all, id, name) = self.with_part(r.beats(), steps);
+                self.projects.set_sections(all);
+                self.put_loop_takes(&format!("part {name} · {len}"), takes, &[id]);
+                format!("kept as part {name} · {curves}")
+            }
+            ApplyTo::Global => {
+                self.put_loop_takes(&format!("events · {len}"), takes, &[]);
+                format!("{curves} → automation")
+            }
+        };
+        self.status = Some((done, std::time::Instant::now()));
+        self.events_clear();
+    }
+
+    /// The menu's choices while a part plays and the loop holds curves (none otherwise): to the
+    /// part, a new part, everywhere.
+    pub(super) fn events_scope_items(&self, r: Region) -> Vec<crate::ui::menu::Item> {
+        use super::{ApplyTo, EventsMsg};
+        use crate::ui::menu::item;
+        let Some(id) = self.part_playing() else { return Vec::new() };
+        let n = self.events_all_takes(r).len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let sections = &self.projects.meta.sections;
+        let name = sections.iter().find(|s| s.id == id).map_or("", |s| s.name.as_str());
+        let names: Vec<&str> = sections.iter().map(|s| s.name.as_str()).collect();
+        let next = crate::model::sections::next_name(&names);
+        let curves = if n == 1 { "1 curve".to_string() } else { format!("{n} curves") };
+        let m = |to: ApplyTo| Message::Events(EventsMsg::Scoped(to));
+        vec![
+            item(format!("to part {name} · {curves}"), m(ApplyTo::Part), false),
+            item(format!("new part {next} · chords and {curves}"), m(ApplyTo::New), false),
+            item(format!("global · {curves}"), m(ApplyTo::Global), false),
+        ]
     }
 }

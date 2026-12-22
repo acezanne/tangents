@@ -1566,7 +1566,7 @@ fn smoke_matrix() -> Res<String> {
         ..Default::default()
     };
     let signal = matrix::curve_signal(&[rise], matrix::points_for(beats));
-    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
+    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 }, rest: None };
     let conn = ModConnection {
         signal: signal.into(),
         ratio: matrix::speed_ratio(2),
@@ -1575,6 +1575,7 @@ fn smoke_matrix() -> Res<String> {
         targets: vec![soundcraft_mix::ModLink::full(target)],
         live: None,
         driven: None,
+        scope: soundcraft_mix::ModScope::default(),
     };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
@@ -1636,7 +1637,7 @@ fn smoke_movement() -> Res<String> {
     let stroke = mv::stroke(&thin).ok_or("no stroke")?;
     let beats = s.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
     let signal: std::sync::Arc<[f32]> = matrix::curve_signal(&[stroke], matrix::points_for(beats)).into();
-    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
+    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 }, rest: None };
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();
     let bounce = |s: &mut Studio, name: &str| -> Res<Vec<f32>> {
         let wav = dir.join(name);
@@ -1653,6 +1654,7 @@ fn smoke_movement() -> Res<String> {
         targets: vec![ModLink::full(target.clone())],
         live: None,
         driven: None,
+        scope: soundcraft_mix::ModScope::default(),
     };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![row])));
     let direct = bounce(&mut s, "direct.wav")?;
@@ -1660,7 +1662,7 @@ fn smoke_movement() -> Res<String> {
     check(&format!("the fader follows the take ({loud:.1} → {low:.1} → {back:.1} dB)"), loud - low > 30.0 && back - low > 30.0)?;
     // The same curve on a performance slider; a controller row from it on the fader (its live
     // cell elsewhere: the driven slot wins).
-    let driver = ModDriver { signal, ratio: 1.0, depth: 1.0, gain: 1.0, slot: 0, min: 0.0, max: 1.0 };
+    let driver = ModDriver { signal, ratio: 1.0, depth: 1.0, gain: 1.0, slot: 0, min: 0.0, max: 1.0, scope: soundcraft_mix::ModScope::default() };
     let fed = ModConnection {
         signal: std::sync::Arc::from(Vec::new()),
         ratio: 1.0,
@@ -1669,6 +1671,7 @@ fn smoke_movement() -> Res<String> {
         targets: vec![ModLink::full(target)],
         live: Some(live_cell(0.0)),
         driven: Some(0),
+        scope: soundcraft_mix::ModScope::default(),
     };
     let table = Modulation::new(0, s.total_ticks(), vec![fed]).with_drivers(vec![driver], vec![PerfSlot::default()]);
     s.engine.modulation = Some(std::sync::Arc::new(table));
@@ -1701,7 +1704,7 @@ fn smoke_controllers() -> Res<String> {
     let pad = Control::Panel { id: 1, axis: 0 };
     let cell = live_cell(0.5);
     let feed = |slew| [Feed { row: 1, control: pad.clone(), slew, rate: false, cell: std::sync::Arc::clone(&cell), offset: 0.0, lift: None, physics: None }];
-    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 } };
+    let target = ModTarget { track: t, param: ModParam::Volume, range: ModRange::Fader { low: -60.0, high: 0.0 }, rest: None };
     let conn = ModConnection {
         signal: std::sync::Arc::from(Vec::new()),
         ratio: 1.0,
@@ -1710,6 +1713,7 @@ fn smoke_controllers() -> Res<String> {
         targets: vec![soundcraft_mix::ModLink::full(target)],
         live: Some(std::sync::Arc::clone(&cell)),
         driven: None,
+        scope: soundcraft_mix::ModScope::default(),
     };
     s.engine.modulation = Some(std::sync::Arc::new(Modulation::new(0, s.total_ticks(), vec![conn])));
     let db = |x: &[f32]| 10.0 * (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).max(1e-20).log10();

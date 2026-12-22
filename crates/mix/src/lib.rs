@@ -134,7 +134,7 @@ pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 use modulation::Mods;
 pub use modulation::{
     MAX_CONNECTIONS as MOD_MAX_CONNECTIONS, MAX_TARGETS as MOD_MAX_TARGETS, MOD_STEP, ModConnection, ModDriver, ModLink, ModParam, ModRange,
-    ModTarget, Modulation, PerfSlot, live_cell, live_value, sample_signal, shape as mod_shape,
+    ModScope, ModTarget, ModTime, Modulation, PartCell, PartNow, PerfSlot, live_cell, live_value, sample_signal, shape as mod_shape,
 };
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use offline::{
@@ -142,7 +142,7 @@ pub use offline::{
 };
 pub use pan::itu_stereo_fold;
 use pan::{PanSpec, apply_matrix, apply_matrix_span, build_matrix};
-pub use pitch_maps::{Lead as PitchLead, Maps as PitchMap, PITCH_MAP_TRACKS, FULL_GAIN, NoteSound, NoteSounds, PitchChange, PitchMaps, gained, passing as passing_tone};
+pub use pitch_maps::{Lead as PitchLead, Maps as PitchMap, PITCH_MAP_TRACKS, DIM_FLOOR, DIM_REACH, FULL_DEPTH, FULL_GAIN, NoteSound, NoteSounds, PitchChange, PitchDepth, PitchMaps, PitchesAt, dimming, gained, moved, passing as passing_tone};
 pub use routing::solo_mutes;
 use routing::{any_solo, processing_order, structure_fingerprint};
 pub use stops::{FADE_IN_SECS, FADE_OUT_SECS, Phase, STOP_TRACKS, Stops, bar_line_in};
@@ -724,9 +724,11 @@ impl MixEngine {
             // every block size sets the same values at the same samples.
             let back = c.rem_euclid(MOD_STEP);
             let (cell, cell_clock) = (p.saturating_sub(back), self.free_clock.map(|k| k.saturating_sub(back)));
-            table.evaluate(table.passes_at(s, cell, cell_clock), &mut self.mod_at);
+            let region_back = self.region_back;
+            let time = |pos: Samples, k: Option<Samples>| table.time_at(s, pos, k, k.map(|k| k.saturating_add(region_back)));
+            table.evaluate(time(cell, cell_clock), &mut self.mod_at);
             let last_of = |x: Samples| x.saturating_add(MOD_STEP - 1);
-            table.evaluate(table.passes_at(s, last_of(cell), cell_clock.map(last_of)), &mut self.mod_end);
+            table.evaluate(time(last_of(cell), cell_clock.map(last_of)), &mut self.mod_end);
             self.mod_cell = cell;
             self.mod_live = true;
             self.render_piece(s, p, n, out, done);
@@ -800,6 +802,15 @@ impl MixEngine {
         }
     }
 
+    /// The chord field's depth for the piece being rendered: the matrix's where it sets it (the
+    /// targets sit on main's track), else `set`.
+    fn pitch_depth(&self, set: PitchDepth) -> PitchDepth {
+        let mods = self.mods();
+        let percent = mods.value(&ModParam::ChordDepth).unwrap_or(set.percent);
+        let dim = mods.value(&ModParam::ChordDim).map_or(set.dim, |v| v >= 0.5);
+        PitchDepth { percent, dim }
+    }
+
     /// The live audio and MIDI input of the block.
     fn live_input(&self) -> LiveInput<'_> {
         LiveInput {
@@ -823,7 +834,7 @@ impl MixEngine {
             grains: self.grains.as_deref(),
             stretches: self.stretches.as_deref(),
             stops: self.stops.as_deref(),
-            pitch_maps: self.pitch_maps.as_deref(),
+            pitch_maps: self.pitch_maps.as_deref().map(|m| m.at(self.pitch_depth(m.depth()))),
             clips_until: self.clips_until,
             variance: self.variance.as_deref(),
             mods: self.mods(),

@@ -167,7 +167,9 @@ fn the_picker_filters_and_groups() {
     assert_eq!(vols.len(), channels, "one volume a track");
     // The chord and part selectors: their own kind and branch.
     let sel = filter_offers(&offers, "", Some(Kind::Chords), None);
-    assert_eq!(sel.iter().map(|o| o.label()).collect::<Vec<_>>(), ["chords · chord field · chord", "chords · parts · part"]);
+    let settings = crate::model::chord_params::ChordParam::ALL.map(|p| format!("chords · chord field · {}", p.label()));
+    let want: Vec<String> = ["chords · chord field · chord", "chords · parts · part"].map(String::from).into_iter().chain(settings).collect();
+    assert_eq!(sel.iter().map(|o| o.label()).collect::<Vec<_>>(), want, "and the chord field's settings");
     assert!(filter_offers(&offers, "nothing like this", None, None).is_empty());
     // The tree: each track once, its things in order, every offer in it.
     let all: Vec<&Offer> = offers.iter().collect();
@@ -507,4 +509,30 @@ fn a_curve_wave_has_the_canvas_handles_distort_and_shape_menu() {
         let _ = a.update(Message::Undo);
         strokes(&a)[1].drawing()
     });
+}
+
+#[test]
+fn a_rows_parts_are_picked_in_the_window_one_undo_step_each() {
+    use crate::model::sections::Section;
+    let mut a = crate::app::roll::tests_support::app();
+    let part = |id: u64, name: &str| Section { id, name: name.into(), beats: 4.0, steps: Vec::new() };
+    a.projects.set_sections(vec![part(1, "A"), part(2, "B")]);
+    let t = Target { track: a.studio.synth.0, what: What::Volume };
+    a.edit_matrix("row", |m| {
+        let c = m.add_curve();
+        m.add_row(Source::Curve { id: c }, vec![t]);
+    });
+    let id = a.projects.meta.matrix.rows[0].id;
+    let text = |a: &Tangents| serde_json::to_string(&a.projects.meta.matrix).unwrap();
+    assert!(!text(&a).contains("parts"), "tied to none: written as before");
+    let undo = a.studio.engine.undo_history().len();
+    for (p, want) in [(Some(2), vec![2]), (Some(1), vec![1, 2]), (Some(2), vec![1]), (None, vec![])] {
+        let _ = a.matrix_msg(MatrixMsg::Parts(id, p));
+        assert_eq!(a.matrix_rows(0.0)[0].parts, want);
+    }
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 4);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.matrix.rows[0].parts, [1]);
+    let back: crate::model::matrix::Matrix = serde_json::from_str(&text(&a)).unwrap();
+    assert_eq!(back, a.projects.meta.matrix);
 }

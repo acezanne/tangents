@@ -5,6 +5,8 @@ use crate::model::chords::{Kind, Pick};
 use crate::model::notes::NoteKey;
 use soundcraft_engine::model::TrackId;
 
+mod auto;
+
 /// The free clock's sample at song beat 0 of the first pass (made up).
 const F0: i64 = 1_000_000;
 
