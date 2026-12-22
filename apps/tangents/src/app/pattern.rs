@@ -226,7 +226,7 @@ impl Tangents {
             return 0;
         }
         let (_, end) = self.studio.loop_range();
-        crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end).rem_euclid(i64::from(passes))
+        crate::model::audio::pass_of(self.player.lap_position(), self.player.position(), end).rem_euclid(i64::from(passes))
     }
 
     /// Track `t`'s generated notes in the pass sounding now, placed in the arrangement.

@@ -150,7 +150,7 @@ impl Tangents {
         let s = self.studio.engine.session();
         let pos = self.shot_play.map_or_else(|| self.player.position(), |t| self.studio.samples_at(t));
         match self.matrix.table.as_ref() {
-            Some(t) => t.passes_at(s, pos, self.player.is_playing().then(|| self.heard_now().0)),
+            Some(t) => t.passes_at(s, pos, self.player.is_playing().then(|| self.lap_clock(self.heard_now().0))),
             None => self.studio.ticks_at(pos) as f64 / self.studio.total_ticks().max(1) as f64,
         }
     }

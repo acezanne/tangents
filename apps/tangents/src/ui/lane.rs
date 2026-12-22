@@ -237,6 +237,7 @@ impl Lane<'_> {
             let rect = Path::rectangle(Point::new(r.x.round() + 0.5, r.y.round() + 0.5), Size::new(r.width.round(), r.height.round()));
             f.stroke(&rect, Stroke { line_dash: dash, ..Stroke::default().with_width(1.0).with_color(ink(140)) });
         }
+        crate::ui::region::dim(f, &self.time, (0.0, size.height), size.width);
         timeline::playhead(f, &self.time, Head { marker: false, ..self.head }, (0.0, size.height), size.width);
         if let Some(msg) = self.unavailable {
             label(f, msg, Point::new(GUTTER + 12.0, size.height / 2.0), theme::TEXT_SM, theme::text_dim(), Alignment::Left);

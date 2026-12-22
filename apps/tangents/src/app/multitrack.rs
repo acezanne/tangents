@@ -242,6 +242,9 @@ impl Tangents {
         let per_block = soundcraft_playback::record::LIVE_BLOCK as f64 * f64::from(session_rate) / f64::from(r.sample_rate.max(1));
         // (Samples, as the free clock's.)
         let (ls, le) = self.studio.loop_range();
+        let region = self.studio.looped_region();
+        // (Whole passes played before the take began.)
+        let passes = (take.start - take.origin).div_euclid((le - ls).max(1)) * (le - ls);
         let live = r.live_take(t)?;
         let skip = (((take.start - first) as f64 / per_block).floor().max(0.0)) as usize;
         let out = live
@@ -256,6 +259,7 @@ impl Tangents {
                     .map(|(j, g)| {
                         let p = first + ((skip + j * group) as f64 * per_block).round() as i64;
                         let at = crate::multitrack::arranged(p, take.origin, (ls, le - ls));
+                        let at = region.map_or(at, |(a, b)| crate::model::region::fold((p - take.origin - passes) as f64, (a as f64, b as f64)) as i64);
                         let (lo, hi) = g.iter().fold((0.0f32, 0.0f32), |(lo, hi), &(a, b)| (lo.min(a), hi.max(b)));
                         (self.studio.ticks_at(at), lo, hi)
                     })

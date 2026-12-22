@@ -379,7 +379,7 @@ impl Tangents {
             return;
         }
         // Where the loop started: the playhead now less what was recorded since.
-        let (start, end) = self.studio.loop_range();
+        let (start, end) = self.studio.lap_range();
         let len = (end - start).max(1);
         let pos = start + (self.player.position() - i64::try_from(live.cap.frames()).unwrap_or(0) - start).rem_euclid(len);
         self.begin_log(pos);
@@ -410,9 +410,7 @@ impl Tangents {
         if !moved && !playing {
             return;
         }
-        let (start, end) = self.studio.loop_range();
-        let at = self.player.position();
-        let from = if (start..end).contains(&at) { at } else { start };
+        let from = self.start_at(self.player.position());
         if !playing {
             self.toggle_play();
         }

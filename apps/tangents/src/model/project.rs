@@ -502,6 +502,12 @@ pub struct ProjectFile {
     /// out of the session and its undo history (see `track_stops`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<u64>,
+    /// The loop switched off, and the loop region in ticks (see `app::loop_region`): transport
+    /// state, not undo steps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loop_off: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_region: Option<(i64, i64)>,
     /// Canvas instruments whose shapes are locked (not selected, moved, cut or erased) and
     /// hidden (not drawn, still heard), by track id: view settings, not undo steps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -723,6 +729,8 @@ impl ProjectFile {
             drum_mutes: std::collections::BTreeMap::new(),
             hide_unused: Vec::new(),
             stopped: Vec::new(),
+            loop_off: false,
+            loop_region: None,
             locked: Vec::new(),
             hidden: Vec::new(),
             group_muted: Vec::new(),

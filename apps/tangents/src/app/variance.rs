@@ -174,7 +174,7 @@ impl Tangents {
             return j;
         }
         let (_, end) = self.studio.loop_range();
-        crate::model::audio::pass_of(self.player.free_position(), pos, end) * bars + j
+        crate::model::audio::pass_of(self.player.lap_position(), pos, end) * bars + j
     }
 
     /// The bar track `t`'s phrase counts from: where it came in on the bar (or comes in, armed),

@@ -365,7 +365,7 @@ impl Tangents {
             // Bar-locked on the free clock: where it begins anew in the pass playing (stopped,
             // the first), as the lane draws that pass.
             let (_, end) = self.studio.loop_range();
-            let n = if self.player.is_playing() { crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end) } else { 0 };
+            let n = if self.player.is_playing() { crate::model::audio::pass_of(self.player.lap_position(), self.player.position(), end) } else { 0 };
             let at = (-start - n * total).rem_euclid(w);
             return if at < total { vec![at] } else { Vec::new() };
         }

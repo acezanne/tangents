@@ -28,6 +28,23 @@ pub fn loops(range: Range) -> bool {
     range.len() > 64
 }
 
+/// tangents fork: where playback goes round, or ends (see [`Player::set_bounds`]): all of the
+/// arrangement, or a region of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// The arrangement, or its region.
+    pub range: Range,
+    /// Round `range` as a loop; else playback ends where it ends (a playhead already past a
+    /// region plays on to `whole`).
+    pub looped: bool,
+    /// `range` is a region: each wrap plays the same stretch again, whatever counts passes of
+    /// the arrangement (longer loops, patterns, variations) staying on its pass. Set behind the
+    /// playhead, the playhead goes into it on the same beat.
+    pub region: bool,
+    /// Where the arrangement ends.
+    pub whole: Samples,
+}
+
 /// tangents fork: when blocks are heard and takes captured, on one clock.
 pub mod beats;
 pub mod clock;
@@ -202,6 +219,8 @@ enum Cmd {
     /// tangents fork: new loop bounds for a looping transport (the arrangement got longer or
     /// shorter while playing).
     Loop(Option<Range>),
+    /// tangents fork: where playback goes round or ends (see [`Player::set_bounds`]).
+    Bounds(Bounds),
     /// Tracks the latest session no longer has (worked out on the UI thread): their meters go.
     Forget(Vec<TrackId>),
     /// tangents fork: the next session is another document; its instances are made anew (see
@@ -211,6 +230,9 @@ enum Cmd {
 
 struct Shared {
     position: AtomicI64,
+    /// tangents fork: how far a loop region's wraps sent the pass-counting clock back (see
+    /// [`Player::lap_position`]).
+    region_back: AtomicI64,
     /// tangents fork: the free-running tracks' clock (see `soundcraft_mix::FreeRun`).
     free_position: AtomicI64,
     /// tangents fork: when the free clock's latest block is heard (see `clock`).
@@ -356,6 +378,7 @@ impl Player {
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
             free_position: AtomicI64::new(0),
+            region_back: AtomicI64::new(0),
             heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
             resets: AtomicU64::new(0),
@@ -391,6 +414,7 @@ impl Player {
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
             free_position: AtomicI64::new(0),
+            region_back: AtomicI64::new(0),
             heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
             resets: AtomicU64::new(0),
@@ -470,6 +494,7 @@ impl Player {
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
             free_position: AtomicI64::new(0),
+            region_back: AtomicI64::new(0),
             heard: clock::Heard::default(),
             playing: AtomicBool::new(false),
             resets: AtomicU64::new(0),
@@ -764,6 +789,7 @@ impl Player {
         // that is where it is, and what was heard before is stale (see `clock::Heard::hold`).
         self.shared.heard.hold();
         self.shared.free_position.store(from, Ordering::Relaxed);
+        self.shared.region_back.store(0, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Play { from, end, looped });
     }
@@ -777,6 +803,7 @@ impl Player {
         self.shared.position.store(from, Ordering::Relaxed);
         self.shared.heard.hold();
         self.shared.free_position.store(from, Ordering::Relaxed);
+        self.shared.region_back.store(0, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::PlayAt { from, end, looped, at_ns });
     }
@@ -791,6 +818,12 @@ impl Player {
     /// new end it wraps at once). Playback to an end, or none, is left alone.
     pub fn set_loop(&self, looped: Option<Range>) {
         let _ = self.tx.send(Cmd::Loop(looped));
+    }
+
+    /// tangents fork: while playing, go round or end as `b` says from now on, without a seek
+    /// (see [`Bounds`]). Nothing while stopped.
+    pub fn set_bounds(&self, b: Bounds) {
+        let _ = self.tx.send(Cmd::Bounds(b));
     }
 
     /// Feed live input (from a `record::Recorder`) into the mix for input monitoring.
@@ -1073,6 +1106,7 @@ impl Player {
         // tangents fork: the free clock moves too (as `play`).
         self.shared.heard.hold();
         self.shared.free_position.store(at, Ordering::Relaxed);
+        self.shared.region_back.store(0, Ordering::Relaxed);
         let _ = self.tx.send(Cmd::Locate(at));
     }
 
@@ -1103,6 +1137,19 @@ impl Player {
     /// playback started plus what has played since, straight through loop wraps.
     pub fn free_position(&self) -> Samples {
         self.shared.free_position.load(Ordering::Relaxed)
+    }
+
+    /// tangents fork: the clock passes of the arrangement are counted on: the free clock less what
+    /// a loop region's wraps sent the timeline back ([`Player::region_back`]). Without a region,
+    /// the free clock.
+    pub fn lap_position(&self) -> Samples {
+        self.free_position() - self.region_back()
+    }
+
+    /// tangents fork: how far the wraps of a loop region sent the timeline back since playback
+    /// started (0 without one; see [`Bounds`]).
+    pub fn region_back(&self) -> Samples {
+        self.shared.region_back.load(Ordering::Relaxed)
     }
 
     /// tangents fork: (free-clock position, when it was heard on [`clock::now_ns`]) of the latest

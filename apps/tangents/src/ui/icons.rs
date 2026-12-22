@@ -82,6 +82,8 @@ pub enum Icon {
     LoopPick,
     /// Back to the start: a bar with a triangle pointing at it.
     ToStart,
+    /// The arrangement loops: a rounded track, an arrowhead on its top.
+    Loop,
     /// Stop: a small solid square.
     Stop,
     /// Pause: two upright bars.
@@ -204,6 +206,14 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(18.5, 5.5), (18.5, 18.5), (9.0, 12.0)]);
             b.close();
             fill = true;
+        }
+        Icon::Loop => {
+            // The track, open at its top right; the arrowhead leads into the opening.
+            poly(b, &[(12.5, 7.5), (8.5, 7.5)]);
+            arc(b, (8.5, 12.0), 4.5, 270.0, 90.0);
+            poly(b, &[(8.5, 16.5), (15.5, 16.5)]);
+            arc(b, (15.5, 12.0), 4.5, 90.0, -60.0);
+            poly(b, &[(10.5, 4.8), (13.2, 7.5), (10.5, 10.2)]);
         }
         Icon::Stop => {
             b.rounded_rectangle(p(7.0, 7.0), Size::new(10.0, 10.0), 1.5.into());

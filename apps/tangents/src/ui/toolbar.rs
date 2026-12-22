@@ -3,7 +3,7 @@
 //! redo and the history's clock (its timeline runs down from it while open, see `ui::rewind`).
 //! The transport in the middle, the play button on the window's centre line whatever is beside
 //! it: the session record left of it (armed or recording: its readout and cancel beside it), "to
-//! the start" right of it. Between the history and the record button, centred in that room, the
+//! the start" and the loop switch right of it. Between the history and the record button, centred in that room, the
 //! making group: the add "+" (its menu also opens on hover, see `app::add_hover`), the matrix
 //! window's ring of jacks, and the performance panel's button once it exists. A project with
 //! sessions shows their count after export, a list under it. On the right the
@@ -45,6 +45,8 @@ pub struct Toolbar<'a> {
     pub rewind: bool,
     /// Whether "to start" may jump now (not while a take records).
     pub can_jump: bool,
+    /// The loop switch (see `app::loop_region`).
+    pub looping: bool,
     pub name: &'a str,
     pub root: u8,
     pub mode: &'a str,
@@ -130,11 +132,15 @@ pub struct Centre {
     pub round: f32,
     /// Between the making group's buttons.
     pub gap: f32,
+    /// Between "to the start" and the loop switch.
+    pub near: f32,
+    /// Either side of the right end's hairlines.
+    pub sep: f32,
 }
 
 /// The sizes the centre has room for from a little over the least width up, and below that.
-pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0, gap: 8.0 };
-pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0, gap: 6.0 };
+pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0, gap: 8.0, near: 6.0, sep: theme::GROUP_GAP / 2.0 + 2.0 };
+pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0, gap: 6.0, near: 2.0, sep: 6.0 };
 /// Between the making group and the record button, at the least (it is centred in its room, so
 /// it is mostly more).
 const MAKE_MIN: f32 = 12.0;
@@ -186,6 +192,8 @@ const SESSION_W: f32 = CANCEL_D + 8.0 + READOUT_W + 8.0;
 /// play button's box: what the window's geometry test measures (one centre line).
 pub const LEFT_ID: &str = "toolbar.left";
 pub const PLAY_ID: &str = "toolbar.play";
+/// The loop switch's box.
+pub const LOOP_ID: &str = "toolbar.loop";
 
 fn text_w(s: &str, ch: f32) -> f32 {
     s.chars().count() as f32 * ch
@@ -227,10 +235,11 @@ pub fn clock_x(width: f32, name: &str, key: &str, mode: &str, grid: &str, record
 
 /// The centre's reach left and right of the window's centre: on the left the record button (a
 /// session's readout beside it), the least gap, then the making group, which sits centred in
-/// the room between the history and the record button; on the right "to the start".
+/// the room between the history and the record button; on the right "to the start" and the loop
+/// switch.
 pub fn centre_reach(recording: bool, c: Centre) -> (f32, f32) {
     let elapsed = if recording { SESSION_W } else { 0.0 };
-    (c.play / 2.0 + CENTRE_GAP + c.round + elapsed + MAKE_MIN + c.make_w(), c.play / 2.0 + CENTRE_GAP + c.round)
+    (c.play / 2.0 + CENTRE_GAP + c.round + elapsed + MAKE_MIN + c.make_w(), c.play / 2.0 + CENTRE_GAP + 2.0 * c.round + c.near)
 }
 
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
@@ -245,12 +254,12 @@ fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
     let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", CH_CAP) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
     // The corner: light/dark, fullscreen (where it fits), settings.
     let window = 31.0 + if f.light { 30.0 + item } else { 0.0 } + if f.fullscreen { 30.0 + item } else { 0.0 };
-    let sep = 1.0 + 2.0 * (theme::GROUP_GAP / 2.0 + 2.0);
+    let sep = 1.0 + 2.0 * f.centre().sep;
     key + item + mode + sep + tempo + item + grid + item + snap + shuffle + sep + window
 }
 
-/// What fits at window width `width`: the right end gives way first by its captions, then the
-/// shuffle's slider, its caption, the fullscreen button, and a shorter mode name (the light/dark
+/// What fits at window width `width`: the right end gives way first by the shuffle's caption
+/// (its tooltip names it then), then the others, the shuffle's slider, the fullscreen button, and a shorter mode name (the light/dark
 /// button last of all, where keeping it would cut the scale's name short); the project's
 /// name narrows to what is left of the centre cluster; at the least widths the new project button
 /// gives way, then the centre's buttons take their smaller sizes.
@@ -271,19 +280,19 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
     };
     let steps = [
         full,
-        Fit { captions: false, ..full },
-        Fit { captions: false, shuffle_slider: false, ..full },
+        Fit { shuffle_caption: false, ..full },
+        Fit { captions: false, shuffle_caption: false, ..full },
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, ..full },
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, ..full },
         Fit { captions: false, shuffle_slider: false, shuffle_caption: false, fullscreen: false, mode_w: MODE_MIN_W, ..full },
     ];
     // The right end's room and step with the centre at `c`'s sizes.
     let room_r = |c: Centre| width / 2.0 - centre_reach(recording, c).1 - MIN_GAP - TOOLBAR_RIGHT;
-    let step = |c: Centre| steps.iter().position(|f| right_w(f, key, mode, grid) <= room_r(c)).unwrap_or(steps.len() - 1);
+    let step = |c: Centre| steps.iter().position(|f| right_w(&Fit { compact: c == CENTRE_COMPACT, ..*f }, key, mode, grid) <= room_r(c)).unwrap_or(steps.len() - 1);
     // At the last step the scale's name takes what the rest of the right end leaves it.
     let last = steps.len() - 1;
     // (Unclamped, with the light/dark button or without it.)
-    let mode_raw = |c: Centre, light, snap| room_r(c) - right_w(&Fit { mode_w: 0.0, light, snap, ..steps[last] }, key, mode, grid);
+    let mode_raw = |c: Centre, light, snap| room_r(c) - right_w(&Fit { mode_w: 0.0, light, snap, compact: c == CENTRE_COMPACT, ..steps[last] }, key, mode, grid);
     let mode_room = |c: Centre| mode_raw(c, false, false).clamp(MODE_MIN_W, MODE_MAX_W);
     // Smaller centre buttons when the name has no room, or when they leave the right end more
     // (the scale's name would be cut short beside the full ones).
@@ -371,7 +380,8 @@ impl<'a> Toolbar<'a> {
             .align_y(Alignment::Center)
             .width(Length::Fill)
             .padding(Padding { left: theme::TOOLBAR_LEFT, ..Padding::ZERO });
-        let east = row![to_start, space().width(Length::Fill), right]
+        let looping = container(loop_button(self.looping, self.can_jump, c.round)).id(LOOP_ID);
+        let east = row![to_start, space().width(c.near), looping, space().width(Length::Fill), right]
             .align_y(Alignment::Center)
             .width(Length::Fill)
             .padding(Padding { right: TOOLBAR_RIGHT, ..Padding::ZERO });
@@ -587,7 +597,7 @@ impl<'a> Toolbar<'a> {
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
         row![group(vec![root, mode.into()]), sep(), group(vec![tempo.into(), container(grid).id(GRID_ID).into(), snap, container(shuffle).id(SHUFFLE_ID).into()]), sep(), group(window)]
-            .spacing(theme::GROUP_GAP / 2.0 + 2.0)
+            .spacing(f.centre().sep)
             .align_y(Alignment::Center)
             .into()
     }
@@ -653,6 +663,25 @@ fn to_start_button<'a>(can_jump: bool, d: f32) -> Element<'a, Message> {
         .style(theme::rail_round)
         .on_press_maybe(can_jump.then_some(Message::ToStart));
     tipped(b.into(), if can_jump { "to the start  home" } else { "to the start (not while a take records)" }, iced::widget::tooltip::Position::Bottom)
+}
+
+/// The loop switch, a round like "to the start" beside it: lit while the arrangement (or its
+/// region) loops.
+fn loop_button<'a>(on: bool, can_change: bool, d: f32) -> Element<'a, Message> {
+    let ink = if on { theme::accent() } else { theme::text_dim() };
+    let ink = if can_change { ink } else { theme::fade(ink, crate::ui::controls::DISABLED) };
+    let b = button(container(icon(Icon::Loop, (d * 0.6).round(), ink)).center(Length::Fill))
+        .width(d)
+        .height(d)
+        .padding(0)
+        .style(theme::rail_round)
+        .on_press_maybe(can_change.then_some(Message::ToggleLoop));
+    let tip = match (can_change, on) {
+        (false, _) => "loop (not while a take records)",
+        (_, true) => "loop on  cmd l",
+        (_, false) => "loop off: plays to the end, then stops  cmd l",
+    };
+    tipped(b.into(), tip, iced::widget::tooltip::Position::Bottom)
 }
 
 /// The performance panel's button: a small pad with its puck; lit while the panel is open.

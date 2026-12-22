@@ -124,6 +124,7 @@ impl Projects {
         }
         studio.set_active(meta.active);
         studio.set_stopped_tracks(&meta.stopped);
+        (studio.looping, studio.region) = (!meta.loop_off, meta.loop_region);
         studio.set_swing(meta.swing as f32);
         super::settings::apply_swings(&mut studio, &meta.tracks);
         super::settings::apply_grains(&mut studio, &meta.tracks);
@@ -390,6 +391,15 @@ impl Projects {
         let ids = studio.stopped_ids();
         if self.meta.stopped != ids {
             self.meta.stopped = ids;
+            self.meta_dirty = true;
+        }
+    }
+
+    /// The loop switch or region changed (saved in the tangents file; not an undo step).
+    pub fn note_loop(&mut self, studio: &Studio) {
+        let now = (!studio.looping, studio.region);
+        if (self.meta.loop_off, self.meta.loop_region) != now {
+            (self.meta.loop_off, self.meta.loop_region) = now;
             self.meta_dirty = true;
         }
     }

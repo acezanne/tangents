@@ -246,13 +246,13 @@ fn shadow(s: &Session, src: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live:
         if len == 0 {
             continue;
         }
-        piece(s, src, plugin, f, live, (at, len, d), key);
+        piece(s, src, plugin, f, live, (at, len, d), blk.pos, key);
         f.next = Some(at.saturating_add(len as i64));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, (pos, frames, d): (Samples, usize, Samples), key: bool) {
+fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, (pos, frames, d): (Samples, usize, Samples), at_block: Samples, key: bool) {
     // The source's gate, without its side effects: a stopped or armed track strikes nothing.
     // (An armed track's first hits on the bar it comes in on are not anticipated.)
     let running = live.free_clock.is_some();
@@ -262,7 +262,8 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
         Some(Phase::Landed { origin, ahead }) if running => Some((origin, ahead)),
         _ => None,
     };
-    let clock = live.free_clock.map(|c| c.saturating_add(d));
+    // (Past a region's end the clock goes back with the timeline, see `MixEngine::region_back`.)
+    let clock = live.free_clock.map(|c| c.saturating_add(if live.region { pos - at_block } else { d }));
     let at = LiveInput { free_clock: clock, ..*live };
     // Row mutes silence the source, not its schedule (see the module text).
     let muted = 0;

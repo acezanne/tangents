@@ -255,7 +255,7 @@ impl Tangents {
 
     /// The capture beat now.
     pub(super) fn events_beat(&mut self) -> f64 {
-        let song = self.sec_playing().then(|| (self.sec_beat(), self.loop_beats()));
+        let song = self.sec_playing().then(|| (self.sec_beat(), self.lap_beats()));
         let n = Now { secs: self.events_secs(), bpm: self.studio.bpm(), bar: self.events_bar().0, song };
         self.events.mem.clock.beat(n)
     }

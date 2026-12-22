@@ -144,6 +144,7 @@ fn spike_session(spike_at: usize) -> (Arc<Shared>, AudioState, std::sync::mpsc::
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -259,6 +260,7 @@ fn a_block_that_panics_goes_silent_and_is_reported_once() {
     let shared = Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(true),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -356,6 +358,7 @@ fn audio_state_plays_and_stops_at_end() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -379,6 +382,7 @@ fn short_device_callbacks_render_short_mix_blocks() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -408,6 +412,7 @@ fn audio_output_state(format: soundcraft_model::ChannelFormat, channels: Vec<Vec
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -521,6 +526,7 @@ fn surround_main_maps_to_device_channels_or_folds_down() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -559,6 +565,7 @@ fn instances_arrive_with_the_session_and_leave_through_the_return_channel() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -606,6 +613,7 @@ fn another_document_gets_instances_of_its_own() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -754,6 +762,7 @@ fn replaced_sessions_are_freed_on_the_ui_thread() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -788,6 +797,7 @@ fn looping_wraps() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -825,6 +835,7 @@ fn locate_while_playing_drops_the_old_position_audio() {
         let shared = Arc::new(Shared {
             position: AtomicI64::new(0),
             free_position: AtomicI64::new(0),
+            region_back: AtomicI64::new(0),
             heard: crate::clock::Heard::default(),
             playing: AtomicBool::new(false),
             resets: std::sync::atomic::AtomicU64::new(0),
@@ -861,6 +872,7 @@ fn armed_tracks_are_heard_and_metered_after_playback_stops() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -894,6 +906,7 @@ fn keyboard_session() -> (AudioState, std::sync::mpsc::Sender<Cmd>, Arc<midi::Mi
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -1044,6 +1057,7 @@ fn live_midi_keeps_its_order_and_its_time_at_another_device_rate() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -1211,6 +1225,7 @@ fn the_age_of_a_midi_event_is_counted_at_the_transport_speed() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -2226,6 +2241,7 @@ fn plain_shared() -> Arc<Shared> {
     Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -2419,6 +2435,7 @@ fn burst_state(verb: bool) -> (AudioState, std::sync::mpsc::Sender<Cmd>) {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),
@@ -2503,6 +2520,7 @@ fn a_shift_moves_the_playhead_and_the_free_clock_back_in_the_loop() {
     let shared = Arc::new(Shared {
         position: AtomicI64::new(0),
         free_position: AtomicI64::new(0),
+        region_back: AtomicI64::new(0),
         heard: crate::clock::Heard::default(),
         playing: AtomicBool::new(false),
         resets: std::sync::atomic::AtomicU64::new(0),

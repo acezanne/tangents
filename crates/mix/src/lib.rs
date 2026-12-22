@@ -275,6 +275,14 @@ pub struct MixEngine {
     /// speed whatever the tempo, so a tempo change that moves the free clock leaves theirs
     /// running on (tangents fork; 0 until the tempo changes while playing).
     pub free_shift: Samples,
+    /// How far the wraps of a loop region (a part of the arrangement looping, see
+    /// `soundcraft_playback::Bounds`) sent `free_clock` back with the timeline, so what counts
+    /// passes on it goes round the same stretch again. What must run straight on whatever loops
+    /// (keep-playing one-shots, chord and pitch changes waiting for their moment) reads the
+    /// clock with this added (tangents fork; 0 without a region).
+    pub region_back: Samples,
+    /// The loop is a region of the arrangement, not all of it (tangents fork).
+    pub region: bool,
     /// The loop the transport goes round, if it does: set by the playback engine (tangents
     /// fork, so tg-duck's lookahead goes round it too).
     pub looped: Option<Range>,
@@ -361,6 +369,8 @@ impl MixEngine {
             free_run: None,
             free_clock: None,
             free_shift: 0,
+            region_back: 0,
+            region: false,
             looped: None,
             wrap: None,
             grains: None,
@@ -808,6 +818,8 @@ impl MixEngine {
             free_run: self.free_run.as_deref(),
             free_clock: self.free_clock,
             free_shift: self.free_shift,
+            region_back: self.region_back,
+            region: self.region,
             grains: self.grains.as_deref(),
             stretches: self.stretches.as_deref(),
             stops: self.stops.as_deref(),

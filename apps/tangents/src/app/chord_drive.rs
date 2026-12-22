@@ -127,7 +127,7 @@ impl Tangents {
                 let table = self.matrix.table.as_ref()?;
                 let (clock, _) = self.heard_now();
                 let pos = self.shot_play.map_or_else(|| self.player.position(), |t| self.studio.samples_at(t));
-                let passes = table.passes_at(self.studio.engine.session(), pos, Some(clock));
+                let passes = table.passes_at(self.studio.engine.session(), pos, Some(self.lap_clock(clock)));
                 soundcraft_mix::sample_signal(sig, passes * d.ratio)
             }
         };

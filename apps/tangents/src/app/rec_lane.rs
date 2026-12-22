@@ -126,10 +126,21 @@ pub struct RecLane {
     pub(super) opened: Instant,
     pub head: Option<f64>,
     song: Unwrap,
+    /// The loop region the transport went round as it was recorded (song beats, see
+    /// `app::loop_region`): what came in after its first round belongs back in it.
+    fold: Option<(f64, f64)>,
     drag_from: Option<Region>,
 }
 
 impl RecLane {
+    /// What to add to `tick` (song ticks counted straight on) for where it was heard: 0, but in
+    /// a loop region's later rounds.
+    pub fn folded_by(&self, tick: i64) -> i64 {
+        let Some((a, b)) = self.fold else { return 0 };
+        let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+        (crate::model::region::fold(tick as f64, (a * tpq, b * tpq)) - tick as f64).round() as i64
+    }
+
     pub fn capturing(&self) -> bool {
         self.stage == Stage::Capturing
     }
@@ -230,10 +241,12 @@ impl Tangents {
         let now = Instant::now();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
+        let fold = self.studio.looped_region().map(|_| self.studio.lap_ticks()).map(|(a, b)| (a as f64 / tpq, b as f64 / tpq));
+        // An audio take counts on the free clock: from the pass it began in.
+        let origin = if fold.is_some() { origin.rem_euclid(self.arrangement_beats().max(1e-9)) } else { origin };
         let mut cap = Capture::new(1, [0.0; 2], origin, true, self.arrangement_beats(), bar, beat);
         cap.push(0.0, [0.0; 2]);
-        let (a, b) = self.studio.loop_range();
-        let mut song = Unwrap::new((self.studio.ticks_at(b) - self.studio.ticks_at(a)) as f64 / tpq);
+        let mut song = Unwrap::new(self.lap_beats());
         let _ = song.beats(self.timeline_beat());
         let span = cap.span();
         let drums = roll && self.is_drum_track(t);
@@ -258,6 +271,7 @@ impl Tangents {
             files: Vec::new(),
             dirty: false,
             kept: None,
+            fold,
             warning: None,
             phone: false,
             span,

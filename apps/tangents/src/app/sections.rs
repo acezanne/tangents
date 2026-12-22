@@ -301,7 +301,7 @@ impl Tangents {
         }
         let until = self.beats_until(at);
         let pos = self.sec_beat();
-        let mut song = Unwrap::new(self.loop_beats());
+        let mut song = Unwrap::new(self.lap_beats());
         let origin = song.beats(pos);
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
@@ -429,7 +429,7 @@ impl Tangents {
             now: Cued { id: None, run },
             next: None,
             preview: true,
-            song: Unwrap::new(self.loop_beats()),
+            song: Unwrap::new(self.lap_beats()),
             told: None,
             pending: None,
             came: 0.0,
@@ -603,7 +603,7 @@ impl Tangents {
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
         let timing = self.projects.meta.chords.timing;
-        let loop_len = self.loop_beats();
+        let loop_len = self.lap_beats();
         let mut play = self.sections.play.take().filter(|p| !p.preview).unwrap_or_else(|| {
             // Until it comes in, what the hand chose holds.
             let hold = Run { steps: vec![Step { at: 0.0, sound: before }], beats: 1e9, anchor: 0.0 };
@@ -658,7 +658,9 @@ impl Tangents {
         let rate = f64::from(self.studio.engine.session().sample_rate.hz().max(1));
         let free = self.sec_free();
         let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        let lap = self.lap_beats();
         let Some(p) = &mut self.sections.play else { return };
+        p.song.len = lap;
         let song = p.song.beats(pos);
         p.beat = song;
         // Played again after a stop: a part starts over on the bar line there.
@@ -723,7 +725,9 @@ impl Tangents {
         let now = Instant::now();
         let playing = self.sec_playing() || self.shot_play.is_some();
         let pos = self.sec_beat();
+        let lap = self.lap_beats();
         let Some(t) = &mut self.sections.take else { return };
+        t.song.len = lap;
         if t.stage == Stage::Capturing {
             // The transport stopped another way: so does the take.
             if !playing {
@@ -1009,7 +1013,7 @@ impl Tangents {
             "recording" | "stopped" => {
                 let origin = bar / 2.0;
                 let now = Instant::now().checked_sub(OPEN).unwrap_or_else(Instant::now);
-                let mut song = Unwrap::new(self.loop_beats());
+                let mut song = Unwrap::new(self.lap_beats());
                 let _ = song.beats(origin);
                 let mut cap = Capture::new(1, [0.0; 2], origin, true, self.arrangement_beats(), bar, 1.0);
                 let len = if stage == "recording" { 13.0 } else { 18.5 };
@@ -1066,7 +1070,7 @@ impl Tangents {
                 let Some(s) = all.get(which.min(all.len() - 1)) else { return false };
                 // Half way through it.
                 let run = Run::of(s, -s.beats / 2.0);
-                let song = Unwrap::new(self.loop_beats());
+                let song = Unwrap::new(self.lap_beats());
                 self.sections.play = Some(Play {
                     now: Cued { id: Some(s.id), run },
                     next: None,

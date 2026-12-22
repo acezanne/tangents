@@ -708,7 +708,7 @@ impl Tangents {
         if let Some(table) = self.matrix.table.as_ref().filter(|t| !t.is_empty() && self.playing()) {
             let (clock, _) = self.heard_now();
             let pos = self.shot_play.map_or_else(|| self.player.position(), |t| self.studio.samples_at(t));
-            let passes = table.passes_at(self.studio.engine.session(), pos, Some(clock));
+            let passes = table.passes_at(self.studio.engine.session(), pos, Some(self.lap_clock(clock)));
             table.look(passes, &mut v);
         }
         self.matrix.moved = v;
@@ -864,7 +864,7 @@ impl Tangents {
         let from = self.studio.samples_at(ticks.div_euclid(bar) * bar);
         let (start, end) = self.studio.loop_range();
         self.player.update_session(self.studio.engine.session_arc());
-        self.player.play(from.clamp(start, end), None, Some(soundcraft_time::Range::new(start, end)));
+        super::loop_region::play_from(&self.player, &self.studio, self.start_at(from.clamp(start, end)));
     }
 
     fn hold_perf(&mut self, targets: &[Target], on: bool) {

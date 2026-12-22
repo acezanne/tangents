@@ -409,3 +409,29 @@ fn a_take_longer_than_the_arrangement_begins_at_the_top() {
     assert_eq!((part.len, part.window, part.anchor, part.start()), (4 * bt, 4 * bt, 0, 0));
     assert_eq!(r.a.free_run.part(r.t).map(|w| (w.anchor, w.free)), Some((0, true)));
 }
+
+/// Recorded round a loop region (bar 2 of two): what a later round plays shows, and is kept,
+/// where it was heard.
+#[test]
+fn a_take_round_a_loop_region_keeps_a_later_round_where_it_was_heard() {
+    let mut r = rig(false);
+    let (bar, bt, q) = (r.bar, r.bar_ticks, r.q);
+    r.a.studio.region = Some((bt, 2 * bt));
+    r.start(bar);
+    let wrap = r.wrap();
+    let played = vec![r.ev(bar, true, 60), r.ev(bar + bar / 4, false, 60), wrap, r.ev(bar + bar / 4, true, 64), r.ev(bar + bar / 2, false, 64)];
+    r.to(2 * bar - bar / 8);
+    r.a.roll_rec.take.as_mut().unwrap().events.clone_from(&played);
+    r.to(bar + bar * 3 / 4);
+    assert_eq!(r.a.provisional_notes(r.t).iter().map(|n| (n.start, n.pitch)).collect::<Vec<_>>(), [(bt, 60), (bt + q, 64)]);
+    // The switch and the header hold still meanwhile.
+    let _ = r.a.update(Message::ToggleLoop);
+    assert!(r.a.studio.looping);
+    r.to(2 * bar - 1);
+    r.to(bar);
+    r.stop(played);
+    r.a.place_roll_selection(Region { from: 4.0, to: 8.0, unit: 4.0 }).unwrap();
+    assert_eq!(r.notes(), [(q, 64, q)]);
+    let part = r.a.settings_of(r.t).part.unwrap();
+    assert_eq!((part.len, part.anchor), (bt, 0), "on bar 2's second beat, as heard");
+}

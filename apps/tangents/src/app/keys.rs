@@ -138,11 +138,12 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
     }
 }
 
-/// Cmd (and shift) and a letter: select all, group and ungroup (shift), and the edit letters.
+/// Cmd (and shift) and a letter: select all, group and ungroup (shift), the loop switch, and the edit letters.
 fn cmd_letter(c: char, shift: bool) -> Option<Message> {
     match c {
         'a' => Some(Message::SelectAll),
         'g' => Some(Message::Group(!shift)),
+        'l' if !shift => Some(Message::ToggleLoop),
         // Shift cmd t: create a to-do (see `todo_pick`).
         't' if shift => Some(Message::Todo(super::todo_pick::TodoMsg::Start)),
         _ if shift => None,
@@ -263,6 +264,7 @@ mod tests {
         assert!(matches!(ch("я", Code::KeyZ, Modifiers::COMMAND), Some(Message::Undo)), "Cyrillic layout, physical Z");
         assert!(ch("z", Code::KeyZ, Modifiers::empty()).is_none());
         assert!(matches!(ch("a", Code::KeyA, Modifiers::empty()), Some(Message::Toggle(crate::state::Popup::Add))), "a: the add menu");
+        assert!(matches!(ch("l", Code::KeyL, Modifiers::COMMAND), Some(Message::ToggleLoop)));
         assert!(matches!(ch("a", Code::KeyA, Modifiers::COMMAND), Some(Message::SelectAll)));
         assert!(matches!(ch("d", Code::KeyD, Modifiers::empty()), Some(Message::SetTool(Tool::Draw))));
         assert!(matches!(ch("v", key::Code::KeyV, Modifiers::empty()), Some(Message::SetTool(Tool::Select))));

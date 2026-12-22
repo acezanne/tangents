@@ -144,6 +144,7 @@ mod note_handles;
 mod note_len;
 mod points;
 mod projects;
+pub mod loop_region;
 pub mod rec_lane;
 pub mod record;
 pub mod rewind;
@@ -414,6 +415,8 @@ pub enum Message {
     /// The arrangement's context menu and pick mode (see `context`).
     Ctx(context::CtxMsg),
     ToggleSnap,
+    /// The loop switch (see `loop_region`).
+    ToggleLoop,
     /// Track or note colours on the canvas and in the arrangement (see `look_feel`).
     ToggleNoteColours,
     /// Add an instrument (and make it active). With [`Message::AddDrumTrack`] and
@@ -813,6 +816,8 @@ pub struct Tangents {
     pub(crate) scroll_from_margin: bool,
     /// The slide between the welcome and main screens, while it runs (see `slide`).
     pub(crate) slide: Option<slide::Slide>,
+    /// A press held in the timeline header (see `loop_region`).
+    pub(crate) header: loop_region::HeaderState,
     /// Where the screens' way-back dots were laid out (see `lead`).
     pub(crate) dots: lead::Dots,
     /// The project panel's own state (see `project_panel`).
@@ -833,8 +838,7 @@ pub struct Tangents {
 pub(crate) fn hand_session(player: &Player, studio: &Studio) {
     player.update_session(studio.engine.session_arc());
     if player.is_playing() {
-        let (start, end) = studio.loop_hold.unwrap_or_else(|| studio.loop_range());
-        player.set_loop(Some(soundcraft_time::Range::new(start, end)));
+        player.set_bounds(studio.bounds());
     }
 }
 
@@ -2100,6 +2104,7 @@ impl Tangents {
             stacks: std::collections::HashMap::new(),
             audio_drag: None,
             rec: record::RecState::default(),
+            header: loop_region::HeaderState::default(),
             roll_rec: roll_record::RollRec::default(),
             take_drag: roll_take::TakeDrag::default(),
             part_drag: None,
@@ -2613,6 +2618,7 @@ impl Tangents {
             Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::Edge(m) => self.edge_msg(m),
             Message::ToStart => self.jump_to_start(),
+            Message::ToggleLoop => self.toggle_loop(),
             Message::NextVisual => self.next_visual(),
             other => return self.edit(other),
         }
@@ -3000,15 +3006,13 @@ impl Tangents {
             self.player.stop();
             return;
         }
-        let (start, end) = self.studio.loop_range();
-        let pos = self.player.position();
-        let from = if (start..end).contains(&pos) { pos } else { start };
+        let from = self.start_at(self.player.position());
         // What sounds: a preview's session while there is one (see `shape_targets`).
         match &self.canvas.preview {
             Some(p) => self.player.update_session(std::sync::Arc::clone(&p.session)),
             None => self.player.update_session(self.studio.engine.session_arc()),
         }
-        self.player.play(from, None, Some(soundcraft_time::Range::new(start, end)));
+        loop_region::play_from(&self.player, &self.studio, from);
     }
 
     /// Services plugin editor windows, as SoundCraft's own UI does every frame: `idle` keeps them

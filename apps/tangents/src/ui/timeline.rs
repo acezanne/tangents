@@ -22,6 +22,10 @@ pub struct Time {
     pub beat: i64,
     pub bar: i64,
     pub total: i64,
+    /// The loop region (ticks), and whether the loop is on (see `ui::region`: drawn live, not in
+    /// the cached layers).
+    pub region: Option<(i64, i64)>,
+    pub looping: bool,
 }
 
 impl Time {

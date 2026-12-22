@@ -215,6 +215,10 @@ pub struct Studio {
     /// While a piano roll take loops a window of its own or plays through, the range the
     /// transport loops instead of the arrangement (see `app::roll_record`).
     pub loop_hold: Option<(i64, i64)>,
+    /// The loop switch, and the loop region (ticks; see `app::loop_region`): transport state, never
+    /// a bounce's.
+    pub looping: bool,
+    pub region: Option<(i64, i64)>,
 }
 
 fn run(e: &mut Engine, id: &str, params: &Value) -> Res<Value> {
@@ -396,6 +400,8 @@ impl Studio {
             stops: Arc::default(),
             rolls: Vec::new(),
             loop_hold: None,
+            looping: true,
+            region: None,
         };
         let first = *studio.instruments().first().ok_or("the session has no synth track")?;
         (studio.synth, studio.synth_clip) = (first.track, first.clip);
@@ -646,6 +652,8 @@ impl Studio {
             stops: Arc::default(),
             rolls: Vec::new(),
             loop_hold: None,
+            looping: true,
+            region: None,
         }
     }
 

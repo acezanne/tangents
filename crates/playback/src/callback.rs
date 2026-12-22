@@ -146,6 +146,12 @@ pub(crate) struct AudioState {
     playing: bool,
     end: Option<Samples>,
     looped: Option<Range>,
+    /// tangents fork: the loop is a region of the arrangement; how far its wraps sent the
+    /// pass-counting clock back (see `MixEngine::region_back`); playing to an end, the region's
+    /// and the whole arrangement's (see [`super::Bounds`]).
+    region: bool,
+    region_back: Samples,
+    ends: Option<(Samples, Samples)>,
     /// Rendered frames waiting to be consumed (planar, main channels) and the fractional read index.
     pending: Vec<Vec<f32>>,
     /// Stereo fold-down gains per main channel (used when the device has fewer channels).
@@ -275,6 +281,9 @@ impl AudioState {
             playing: false,
             end: None,
             looped: None,
+            region: false,
+            region_back: 0,
+            ends: None,
             pending: vec![vec![0.0; BLOCK]; nch],
             hist: vec![[0.0; HISTORY]; nch],
             pending_len: 0,
@@ -457,6 +466,7 @@ impl AudioState {
                         self.looped = looped.filter(|r| super::loops(*r));
                     }
                 }
+                Cmd::Bounds(b) => self.set_bounds(&b),
                 Cmd::Stop => self.stop_now(),
                 Cmd::Silence => {
                     self.tail = 0;
@@ -474,6 +484,10 @@ impl AudioState {
                     self.midi_stopped = None;
                     self.pos = at;
                     self.free_pos = at;
+                    self.set_region_back(0);
+                    if let Some((end, whole)) = self.ends {
+                        self.end = Some(if at >= end { whole } else { end });
+                    }
                     self.shared.free_position.store(at, Ordering::Relaxed);
                     self.shared.heard.landed();
                     self.mix.free_shift = 0;
@@ -506,6 +520,7 @@ impl AudioState {
         self.quiet = 0;
         self.playing = false;
         self.end = None;
+        self.ends = None;
         self.looped = None;
         self.reset_mix(!tails);
         // The meters read the stop at once (what the tail renders comes after).
@@ -526,7 +541,10 @@ impl AudioState {
         self.shared.heard.landed();
         self.mix.free_shift = 0;
         self.end = end;
+        self.ends = None;
         self.looped = looped.filter(|r| super::loops(*r));
+        self.region = false;
+        self.set_region_back(0);
         self.midi_wraps = 0;
         self.midi_stopped = None;
         self.playing = true;
@@ -537,6 +555,38 @@ impl AudioState {
         self.tail = 0;
         self.reset_mix(false);
         (self.wait, self.stop_in) = (0, None);
+    }
+
+    fn set_region_back(&mut self, back: Samples) {
+        self.region_back = back;
+        self.shared.region_back.store(back, Ordering::Relaxed);
+    }
+
+    /// Where playback goes round or ends from now on (`Cmd::Bounds`; see [`super::Bounds`]). Not
+    /// a seek: nothing sounding is cut.
+    fn set_bounds(&mut self, b: &super::Bounds) {
+        if !self.playing {
+            return;
+        }
+        let r = b.range;
+        self.looped = Some(r).filter(|r| b.looped && super::loops(*r));
+        self.region = b.region && self.looped.is_some();
+        self.ends = (!b.looped).then_some((r.end, b.whole));
+        self.end = self.ends.map(|(end, whole)| if self.pos > end { whole } else { end });
+        // Past a region set behind the playhead: into it, on the same beat.
+        if self.region && self.pos > r.end {
+            self.go_round(r.start + (self.pos - r.start).rem_euclid(r.end - r.start));
+        }
+    }
+
+    /// Round the loop to `to`: seamless, not a seek (nothing sounding is cut). A region's wrap
+    /// takes the pass-counting clock back too.
+    fn go_round(&mut self, to: Samples) {
+        self.mix.loop_wrap(self.pos, to);
+        if self.region {
+            self.set_region_back(self.region_back + self.pos - to);
+        }
+        self.pos = to;
     }
 
     /// The instruments silenced (every note ends), the effects too when `effects`; counted (see
@@ -566,6 +616,8 @@ impl AudioState {
         self.looped = self.looped.map(|l| Range { start: map(l.start), end: map(l.end) }).filter(|r| super::loops(*r));
         self.end = self.end.map(map);
         let free = map(self.free_pos);
+        self.set_region_back(free - map(self.free_pos - self.region_back));
+        self.ends = self.ends.map(|(a, b)| (map(a), map(b)));
         self.mix.free_shift = self.mix.free_shift.saturating_add(self.free_pos.saturating_sub(free));
         self.free_pos = free;
         if let Some((at, ns)) = self.shared.heard.get() {
@@ -591,6 +643,9 @@ impl AudioState {
             Some(r) if r.end > r.start => r.start + (self.pos - by - r.start).rem_euclid(r.end - r.start),
             _ => self.pos - by,
         };
+        if self.region {
+            self.set_region_back(self.region_back + self.pos - by - pos);
+        }
         self.mix.moved(self.pos, pos);
         self.pos = pos;
         let map = |at: Samples| at - by;
@@ -904,9 +959,7 @@ impl AudioState {
         if let Some(l) = self.looped
             && self.pos >= l.end
         {
-            // Round the loop: seamless, not a seek (nothing sounding is cut).
-            self.mix.loop_wrap(self.pos, l.start);
-            self.pos = l.start;
+            self.go_round(l.start);
             // A cued session capture begins here; a running one counts the pass (tangents fork).
             if let Some(tap) = &self.session_tap {
                 tap.cue(true);
@@ -926,6 +979,7 @@ impl AudioState {
                 }
                 self.playing = false;
                 self.end = None;
+                self.ends = None;
                 self.shared.playing.store(false, Ordering::Relaxed);
                 // Its effects' tails ring out as after a stop (tangents fork).
                 self.tail = self.tail_blocks(TAIL_MOST_S);
@@ -955,7 +1009,9 @@ impl AudioState {
         self.due_midi(n);
         self.mix.monitor_only = !self.playing;
         self.mix.recording = self.recording;
-        self.mix.free_clock = self.playing.then_some(self.free_pos);
+        self.mix.free_clock = self.playing.then_some(self.free_pos - self.region_back);
+        self.mix.region_back = self.region_back;
+        self.mix.region = self.region;
         self.mix.looped = self.looped.filter(|_| self.playing);
         // When this block is heard (tangents fork, for MIDI out): the free clock heard at the
         // device's last callback, moved on to where this block starts.

@@ -165,7 +165,7 @@ impl Tangents {
         feed.begin_pass();
         self.player.set_recording(true);
         let start = self.timeline_now();
-        let (a, b) = self.studio.loop_range();
+        let (a, b) = if self.studio.looping { self.studio.lap_range() } else { self.studio.loop_range() };
         self.roll_rec.take = Some(RollTake { track: t, start, wrap: b - a, events: Vec::new(), uncollected: 0, stopping: None, plan: self.roll_plan() });
         self.roll_rec.note = None;
         let origin = self.studio.ticks_at(start) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
@@ -310,7 +310,11 @@ impl Tangents {
         let s0 = ((lane.cap.origin + r.from) * tpq).round() as i64;
         let l = (r.beats() * tpq).round().max(1.0) as i64;
         let early = (rec_take::EARLY * self.studio.ticks_per_bar() as f64).round() as i64;
-        let new = rec_take::in_selection(&lane.played, s0, l, early);
+        let mut new = rec_take::in_selection(&lane.played, s0, l, early);
+        // Heard in a loop region's later round: back where it sounded.
+        let by = lane.folded_by(s0);
+        new.iter_mut().for_each(|(n, _)| n.start += by);
+        let s0 = s0 + by;
         let (add, repeat) = (lane.add, self.rec_repeat());
         let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the piano roll instrument is gone")?.clip;
         let total = self.studio.total_ticks();
@@ -371,6 +375,7 @@ impl Tangents {
             .iter()
             .map(|&(a, b, pitch)| {
                 let start = ((l.cap.origin + a) * tpq).round() as i64;
+                let start = start + l.folded_by(start);
                 NoteKey { pitch, start: start.rem_euclid(total), length: (((b - a) * tpq).round() as i64).max(1) }
             })
             .collect()

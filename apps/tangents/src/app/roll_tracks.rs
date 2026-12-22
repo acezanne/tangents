@@ -514,7 +514,7 @@ impl Tangents {
                 let factor = (1.0 - dy * 0.004).clamp(0.5, 2.0);
                 self.zoom_rows(t, v, v.1 * factor, at.y);
             }
-            RollInput::Bars(_) | RollInput::AutoRepeat => {}
+            RollInput::Bars(_) | RollInput::AutoRepeat | RollInput::Header { .. } => {}
             RollInput::CarryOver { at, window } => self.carry_over(super::carry::Dest::Lane(t.0), at, window),
             RollInput::CarryDrop { at, copy } => self.carry_drop(super::carry::Dest::Lane(t.0), at, copy),
             RollInput::Hover(k) => self.hover_item(super::margin::Owner::Lane(t.0), k.map(super::tips::Item::Note)),
@@ -1051,6 +1051,7 @@ impl canvas::Program<Message> for Folded {
             }
         });
         timeline::gutter(&mut f, 0.0, size.height);
+        crate::ui::region::dim(&mut f, &self.time, (0.0, size.height), size.width);
         timeline::playhead(&mut f, &self.time, timeline::Head { marker: false, ..self.head }, (0.0, size.height), size.width);
         vec![f.into_geometry()]
     }

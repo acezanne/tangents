@@ -228,6 +228,7 @@ impl Tangents {
             can_rewind: self.projects.history.is_some() && self.sess.arr.is_none() && self.sess.page.is_none(),
             rewind: self.hist.rewind.is_some(),
             can_jump: self.can_jump(),
+            looping: self.studio.looping,
             name: &self.projects.meta.name,
             root,
             mode,
@@ -433,6 +434,8 @@ impl Tangents {
             beat: self.studio.ticks_per_beat(),
             bar: self.studio.ticks_per_bar(),
             total: self.studio.total_ticks(),
+            region: self.studio.region_now(),
+            looping: self.studio.looping,
         }
     }
 

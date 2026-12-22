@@ -21,7 +21,10 @@ impl Tangents {
         }
         let (heard, at) = self.heard_head()?;
         let (_, end) = self.studio.loop_range();
-        let pass = crate::model::audio::pass_of(heard, at, end);
+        // In a region the playhead may still be heard before the wrap the player has made:
+        // counted there straight on.
+        let on = if self.studio.looped_region().is_some() { self.player.position() - (self.player.free_position() - heard).max(0) } else { at };
+        let pass = crate::model::audio::pass_of(self.lap_clock(heard), on, end);
         Some(Ear::new(self.studio.ticks_at(at) as f64, pass, total, bpm))
     }
 
@@ -37,7 +40,15 @@ impl Tangents {
         let (free, pos) = (self.player.free_position(), self.player.position());
         let heard = self.heard_now().0.min(free);
         let (_, end) = self.studio.loop_range();
-        let at = if end > 0 { (pos - (free - heard).max(0)).rem_euclid(end) } else { 0 };
+        let at = pos - (free - heard).max(0);
+        let at = match self.studio.looped_region() {
+            // Round the region (once it has gone round: before, playback comes from before it).
+            Some((a, b)) if self.player.region_back() > 0 && pos >= a && at < a => at + (b - a),
+            Some(_) => at.max(0),
+            None if !self.studio.looping => at.clamp(0, end),
+            None if end > 0 => at.rem_euclid(end),
+            None => 0,
+        };
         Some((heard, at))
     }
 

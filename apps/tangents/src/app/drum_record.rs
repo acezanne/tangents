@@ -261,7 +261,8 @@ impl Tangents {
             return;
         }
         let total = self.studio.total_ticks();
-        let new = dt::kept(heard, (0, i64::MAX / 4), total, 0.0, false);
+        let heard: Vec<(Hit, f64)> = heard.iter().map(|(h, at)| (Hit { start: h.start + l.folded_by(h.start), ..*h }, *at)).collect();
+        let new = dt::kept(&heard, (0, i64::MAX / 4), total, 0.0, false);
         let res = self.drum_placed(t, add, &new, true);
         self.report(res.map(drop));
     }
@@ -328,7 +329,11 @@ impl Tangents {
         let add = lane.add;
         let repeat = !add || self.rec_repeat();
         let g = self.drum_take_grid(t);
-        let take: Vec<(Hit, f64)> = self.roll_rec.drum.struck.iter().map(|s| (dt::quantise(s, &g), s.at)).collect();
+        // Heard in a loop region's later round: back where it sounded.
+        let by = lane.folded_by(s0);
+        let s0 = s0 + by;
+        let take: Vec<(Hit, f64)> =
+            self.roll_rec.drum.struck.iter().map(|s| (dt::quantise(s, &g), s.at)).map(|(h, at)| (Hit { start: h.start + by, ..h }, at + by as f64)).collect();
         let new = dt::kept(&take, (s0, l), self.studio.total_ticks(), early, repeat);
         if !self.is_drum_track(t) {
             return Err("the drum track is gone".into());

@@ -653,7 +653,7 @@ impl Tangents {
         if at.y < RULER_H {
             if at.x >= GUTTER {
                 self.canvas.drag = Some(CanvasDrag::Ruler);
-                self.seek(at.x);
+                self.header_press(at);
             }
             return;
         }
@@ -705,7 +705,7 @@ impl Tangents {
         }
         match self.canvas.drag.take() {
             Some(CanvasDrag::Ruler) => {
-                self.seek(at.x);
+                self.header_drag(at.x, mods.alt);
                 self.canvas.drag = Some(CanvasDrag::Ruler);
             }
             Some(CanvasDrag::Knife { from, .. }) => self.canvas.drag = Some(CanvasDrag::Knife { from, to: at, fine: mods.ctrl }),
@@ -746,6 +746,7 @@ impl Tangents {
 
     fn canvas_release(&mut self, _at: Point) {
         match self.canvas.drag.take() {
+            Some(CanvasDrag::Ruler) => self.header_release(),
             Some(CanvasDrag::Brush { pts, times, .. }) => self.finish_brush(&pts, &times),
             Some(CanvasDrag::Knife { from, to, fine }) => self.knife_cut(from, to, fine),
             Some(CanvasDrag::Line { from, to }) => {

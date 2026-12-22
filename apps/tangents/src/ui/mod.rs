@@ -68,6 +68,7 @@ pub mod popover;
 pub mod qr;
 pub mod range;
 pub mod ring;
+pub mod region;
 pub mod rewind;
 pub mod ripples;
 pub mod rolling;

@@ -341,7 +341,7 @@ impl Tangents {
             self.toggle_play();
         }
         let (now, _) = self.heard_now();
-        let origin = self.studio.samples_at(self.studio.loop_range().0);
+        let origin = self.studio.samples_at(self.studio.loop_range().0) + self.player.region_back();
         let raw = self.takes_dir().join(format!("raw-{}-{}.wav", t.0, crate::model::project::new_id()));
         let files = TakeFiles { samples: soundcraft_engine::io::take_file_samples(rate, session_rate), part: soundcraft_engine::io::take_part };
         let recorder = self.rec.recorder.as_mut().ok_or("no audio input")?;
@@ -533,7 +533,11 @@ impl Tangents {
         }
         let bars = r.beats() * f64::from(reps) / bar;
         let arrangement = self.studio.total_ticks() as f64 / self.studio.ticks_per_bar().max(1) as f64;
-        let phase = rec_take::audio_phase((lane.cap.origin + r.from) / bar, bars, arrangement);
+        let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let at = lane.cap.origin + r.from;
+        // Heard in a loop region's later round: back where it sounded.
+        let at = at + lane.folded_by((at * tpq).round() as i64) as f64 / tpq;
+        let phase = rec_take::audio_phase(at / bar, bars, arrangement);
         let multi = c.multi.clone();
         let r = self.place_audio_take(t, &paths, multi.as_deref(), bars, phase);
         if r.is_err() {

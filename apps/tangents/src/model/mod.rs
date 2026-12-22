@@ -41,6 +41,7 @@ pub mod jottings;
 pub mod note_grips;
 pub mod note_len;
 pub mod refit;
+pub mod region;
 pub mod notes;
 pub mod physics;
 pub mod part_view;

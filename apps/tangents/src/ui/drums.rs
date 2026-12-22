@@ -685,6 +685,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             }
         }
         let h = if self.collapsed { size.height } else { size.height.min(self.body_h()) };
+        crate::ui::region::dim(&mut live, &self.time, (0.0, h), size.width);
         timeline::playhead(&mut live, &self.time, Head { marker: false, ..self.head }, (0.0, h), size.width);
         out.push(live.into_geometry());
         out

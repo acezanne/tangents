@@ -486,6 +486,7 @@ impl canvas::Program<AudioInput> for AudioLane<'_> {
                 timeline::loop_flag(&mut live, &self.time, at, (0.0, size.height), size.width, self.color);
             }
         }
+        crate::ui::region::dim(&mut live, &self.time, (0.0, size.height), size.width);
         timeline::playhead(&mut live, &self.time, Head { marker: false, ..self.head }, (0.0, size.height), size.width);
         vec![wave, live.into_geometry()]
     }
@@ -568,7 +569,7 @@ mod tests {
             onsets: &[],
             color: theme::accent(),
             muted: false,
-            time: Time { vp: Viewport::default(), steps: Steps::per_cycle(16), beat: 480, bar: 1920, total: 1920 },
+            time: Time { vp: Viewport::default(), steps: Steps::per_cycle(16), beat: 480, bar: 1920, total: 1920, region: None, looping: true },
             head: Head { ticks: head, playing: true, marker: false },
             collapsed: false,
             keep: Some(true),

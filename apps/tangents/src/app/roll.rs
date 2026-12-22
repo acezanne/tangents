@@ -101,6 +101,7 @@ impl Tangents {
                 self.drag = Some(Drag::Marquee { from: at, to: at, base, shift });
             }
             RollInput::Drag { at, shift } => self.drag_to(at, shift),
+            RollInput::Header { x, free } => self.header_drag(x, free),
             RollInput::Release { at } => self.release(at),
             RollInput::Wheel { at, dx, dy, zoom, lines } => self.wheel(at, dx, dy, zoom, lines),
             RollInput::Bars(step) => self.bar_step(step),
@@ -149,7 +150,7 @@ impl Tangents {
         if at.y < self.view.roll_top {
             if at.x >= GUTTER {
                 self.drag = Some(Drag::Ruler);
-                self.seek(at.x);
+                self.header_press(at);
             }
             return;
         }
@@ -265,7 +266,7 @@ impl Tangents {
         let v = self.view.roll();
         match self.drag.take() {
             Some(Drag::Ruler) => {
-                self.seek(at.x);
+                self.header_drag(at.x, false);
                 self.drag = Some(Drag::Ruler);
             }
             Some(Drag::Keys) => {
@@ -366,6 +367,7 @@ impl Tangents {
     fn release(&mut self, _at: Point) {
         match self.drag.take() {
             Some(Drag::Keys) => self.hold_key(None),
+            Some(Drag::Ruler) => self.header_release(),
             Some(Drag::Marquee { from, to, shift, .. }) if !shift && from.distance(to) < DRAG_THRESHOLD => {
                 self.view.selection.clear();
                 // A click on the empty grid while stopped: the playhead there (where a paste

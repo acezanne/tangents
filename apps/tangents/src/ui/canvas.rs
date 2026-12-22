@@ -1405,6 +1405,8 @@ impl Canvas<'_> {
         if self.wrap.is_none() {
             draw_folding_buttons(f, self.bars, size, self.bars_open, hot);
         }
+        crate::ui::region::dim(f, &self.time, (RULER_H, size.height), size.width);
+        crate::ui::region::bar(f, &self.time, size.width);
         self.draw_playhead(f, size);
     }
 

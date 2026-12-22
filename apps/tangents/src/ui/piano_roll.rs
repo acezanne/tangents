@@ -15,6 +15,7 @@ use crate::model::viewport::{GUTTER, TAIL};
 use crate::state::Tool;
 use crate::ui::margin;
 use crate::ui::theme::{self, fade, ink};
+use crate::ui::region;
 use crate::ui::timeline::{self, Head, Time, hair_h, hline, rounded, vline};
 use iced::alignment::Vertical;
 use iced::keyboard;
@@ -58,6 +59,11 @@ pub enum RollInput {
     },
     Release {
         at: Point,
+    },
+    /// A drag that began in the ruler, now at `x` (`free`: alt held, off the grid).
+    Header {
+        x: f32,
+        free: bool,
     },
     /// Wheel or trackpad: `zoom` with cmd/ctrl held; `dx`/`dy` in pixels.
     Wheel {
@@ -329,6 +335,8 @@ pub struct Pointer {
     /// A lane's "more" opened (its folded controls beside it).
     more: bool,
     pressed: bool,
+    /// The press began in the ruler (see `app::loop_region`).
+    ruler: bool,
     hover: Hover,
     shift: bool,
     /// cmd or ctrl held: the wheel zooms.
@@ -919,6 +927,10 @@ impl PianoRoll<'_> {
         for &at in &self.flags {
             timeline::loop_flag(f, &self.time, at, (self.view.top, size.height), size.width, self.color);
         }
+        region::dim(f, &self.time, (self.view.top, size.height), size.width);
+        if !self.lane {
+            region::bar(f, &self.time, size.width);
+        }
         timeline::playhead(f, &self.time, self.head, (0.0, size.height), size.width);
     }
 }
@@ -1030,6 +1042,7 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
                     return Some(Action::publish(RollInput::AltPress { note }).and_capture());
                 }
                 state.pressed = true;
+                state.ruler = self.hover_at(at, size) == Hover::Ruler;
                 if self.lane && state.alt && matches!(self.hover_at(at, size), Hover::Note(..)) {
                     return Some(Action::publish(RollInput::VelocityPress { at }).and_capture());
                 }
@@ -1063,6 +1076,9 @@ impl canvas::Program<RollInput> for PianoRoll<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
                 let p = cursor.position()?;
+                if state.ruler {
+                    return Some(Action::publish(RollInput::Header { x: p.x - bounds.x, free: state.alt }).and_capture());
+                }
                 Some(Action::publish(RollInput::Drag { at: Point::new(p.x - bounds.x, p.y - bounds.y), shift: state.shift }).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {

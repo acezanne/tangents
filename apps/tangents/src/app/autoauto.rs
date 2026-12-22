@@ -423,7 +423,7 @@ impl Tangents {
         let bar = self.studio.ticks_per_bar() as f64 / tpq;
         let beat = self.studio.ticks_per_beat() as f64 / tpq;
         let (origin, unwrap) = if playing {
-            let mut u = Unwrap::new(song);
+            let mut u = Unwrap::new(self.lap_beats());
             (u.beats(self.song_beat()), Some(u))
         } else {
             (0.0, None)

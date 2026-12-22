@@ -96,7 +96,7 @@ impl Tangents {
         let pass = keep.filter(|_| self.player.is_playing()).and_then(|repeat| {
             let clip = s.track(first)?.clips().iter().find(|c| c.is_audio())?;
             let (_, end) = self.studio.loop_range();
-            let n = crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end);
+            let n = crate::model::audio::pass_of(self.player.lap_position(), self.player.position(), end);
             let free = match locked {
                 Some(anchor) => crate::model::audio::Free::Locked { anchor },
                 None => crate::model::audio::Free::Cycle { repeat },

@@ -251,8 +251,7 @@ impl Tangents {
         self.room_click_stop();
         match self.room_open_made(studio, track, &take, &fitted) {
             Ok(_) => {
-                let (from, to) = self.studio.loop_range();
-                self.player.play(from, None, Some(soundcraft_time::Range::new(from, to)));
+                super::super::loop_region::play_from(&self.player, &self.studio, 0);
                 let why = fallback.unwrap_or_default();
                 self.status = Some((format!("the project starts at its first bar ({why})"), Instant::now()));
             }

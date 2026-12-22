@@ -462,7 +462,7 @@ impl Tangents {
     /// the curve tools. Nothing else acts here.
     fn matrix_key(&mut self, e: &iced::keyboard::Event) -> Task<Message> {
         match keys::shortcut(e) {
-            Some(m @ (Message::TogglePlay | Message::ToStart | Message::Undo | Message::Redo)) => self.update(m),
+            Some(m @ (Message::TogglePlay | Message::ToStart | Message::ToggleLoop | Message::Undo | Message::Redo)) => self.update(m),
             Some(Message::Escape) => {
                 self.ctl.controls.hub.learn(None);
                 if self.mx.curve.placing.take().is_none() && self.mx.picker.take().is_none() {
@@ -572,7 +572,7 @@ impl Tangents {
         let at = (self.head_ticks() as f64 / len as f64).clamp(0.0, 1.0);
         let pass = if self.player.is_playing() {
             let (_, end) = self.studio.loop_range();
-            crate::model::audio::pass_of(self.player.free_position(), self.player.position(), end)
+            crate::model::audio::pass_of(self.player.lap_position(), self.player.position(), end)
         } else {
             0
         };

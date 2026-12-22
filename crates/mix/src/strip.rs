@@ -344,6 +344,9 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) free_run: Option<&'a super::FreeRun>,
     pub(crate) free_clock: Option<Samples>,
     pub(crate) free_shift: Samples,
+    /// A loop region's wraps (tangents fork, see `MixEngine::region_back`).
+    pub(crate) region_back: Samples,
+    pub(crate) region: bool,
     /// Time-stretched audio tracks (tangents fork, see `grains`).
     pub(crate) grains: Option<&'a super::Grains>,
     /// Audio loops that keep their pitch (tangents fork, see `stretch`).
@@ -360,6 +363,14 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) mods: super::Mods<'a>,
     /// The loop the transport goes round, if it does (tangents fork, for `duck`).
     pub(crate) looped: Option<(Samples, Samples)>,
+}
+
+impl LiveInput<'_> {
+    /// The free clock running straight on through a loop region's wraps too (see
+    /// `MixEngine::region_back`): what waits for a moment (chord and pitch changes) reads it.
+    fn straight_clock(&self) -> Option<Samples> {
+        self.free_clock.map(|c| c.saturating_add(self.region_back))
+    }
 }
 
 /// How a block's drum variation plays (tangents fork, see `variance`): the muted pitches,
@@ -453,7 +464,7 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     // on the free clock from its origin (tangents fork, see `stops`).
     // Keep-playing one-shots run on their own speed's clock (see `MixEngine::free_shift`).
     let one_shot = live.free_run.is_some_and(|f| f.locked(t.id).is_none() && f.mode(t.id).is_some());
-    let clock = live.free_clock.map(|c| if one_shot { c.saturating_add(live.free_shift) } else { c });
+    let clock = live.free_clock.map(|c| if one_shot { c.saturating_add(live.free_shift).saturating_add(live.region_back) } else { c });
     let gate = super::stops::gate(live.stops, s, t.id, pos, frames, clock);
     if strip.fade.silent(gate) {
         strip.jumps.rest();
@@ -473,7 +484,7 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     };
     // A loop keeping its pitch reads its stretched audio; a one-shot may stretch in grains.
     let fade = (super::Stretches::FADE_SECS * f64::from(live.sample_rate)).round() as i64;
-    let speed = match (live.stretches.and_then(|k| k.plan(t.id, clock, frames, fade)), live.grains.and_then(|g| g.get(t.id))) {
+    let speed = match (live.stretches.and_then(|k| k.plan(t.id, if one_shot { clock } else { live.straight_clock() }, frames, fade)), live.grains.and_then(|g| g.get(t.id))) {
         (Some(k), _) => Speed::Kept(k),
         (None, Some(g)) => Speed::Grains(g),
         (None, None) => Speed::Plain,
@@ -641,7 +652,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 }
             }
             if let Some(m) = live.pitch_maps {
-                m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
+                m.land(t.id, live.straight_clock().map(|c| c.saturating_add(frames as i64)));
             }
         } else if let super::stops::Gate::Play { from, origin } = gate {
             // Coming in (on the bar): notes already under way there are not struck.
@@ -649,7 +660,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             let chase = chase && from == 0 && !came_in;
             let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
             let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
-            let pitch = live.pitch_maps.map(|m| (m, live.free_clock));
+            let pitch = live.pitch_maps.map(|m| (m, live.straight_clock()));
             // A code pattern's passes (tangents fork, see `free_run`): the one this pass plays.
             let passes = live.free_run.and_then(|f| f.passes(t.id)).map(|(n, ticks)| {
                 let len = s.tempo.tick_to_samples(ticks, s.sample_rate);
@@ -699,7 +710,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 );
             }
             if let Some(m) = live.pitch_maps {
-                m.land(t.id, live.free_clock.map(|c| c.saturating_add(frames as i64)));
+                m.land(t.id, live.straight_clock().map(|c| c.saturating_add(frames as i64)));
             }
             strip.clips_played = true;
         } else {
