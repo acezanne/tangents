@@ -13,6 +13,8 @@ pub enum Icon {
     Plus,
     Expand,
     Shrink,
+    /// The bug from above: its shell with the seam, its head, antennae, six legs.
+    Bug,
     /// Light mode: a small sun, its rays round it.
     Sun,
     /// Dark mode: a crescent moon.
@@ -304,6 +306,24 @@ fn shape(icon: Icon) -> (Path, bool) {
                 ((20.0, 15.0), (20.0, 20.0), (15.0, 20.0)),
             ] {
                 poly(b, &[a, c, d]);
+            }
+        }
+        Icon::Bug => {
+            let shell: Vec<(f32, f32)> = (0..=32)
+                .map(|i| {
+                    let (s, c) = (std::f32::consts::TAU * i as f32 / 32.0).sin_cos();
+                    (12.0 + 5.5 * c, 14.0 + 6.0 * s)
+                })
+                .collect();
+            poly(b, &shell);
+            poly(b, &[(12.0, 11.5), (12.0, 20.0)]);
+            arc(b, (12.0, 8.0), 2.8, 180.0, 360.0);
+            for s in [-1.0, 1.0] {
+                let x = |d: f32| 12.0 + s * d;
+                poly(b, &[(x(1.6), 5.6), (x(3.6), 2.8)]);
+                poly(b, &[(x(5.0), 11.0), (x(9.5), 7.5)]);
+                poly(b, &[(x(5.5), 14.0), (x(10.5), 14.0)]);
+                poly(b, &[(x(5.0), 17.0), (x(9.5), 20.5)]);
             }
         }
         Icon::Shrink => {

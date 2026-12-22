@@ -312,11 +312,33 @@ fn the_rooms_chords_are_in_its_capture_lane_as_played() {
     assert!(a.room.roll.pedal.iter().all(|p| p.1 != 0), "the player's pedal ({SUSTAIN}) is left alone");
 }
 
+/// A chord in the scale is the same cell here and in the chord panel: its name, its notes'
+/// colours, nothing held back; out of the scale, the panel's off-scale look, fainter further out.
+#[test]
+fn a_chord_is_the_same_cell_as_in_the_chord_panel() {
+    use crate::app::chord_panel::OFF_NEAR;
+    use crate::app::super_view::nearness;
+    let a = open();
+    let voicing = a.super_meta().chords.voicing;
+    let scale = crate::model::chords::Scale::of(0, "major").unwrap();
+    let mut seen = 0;
+    for c in scale.matrix(voicing).iter().flat_map(|r| r.cells.iter().flatten()) {
+        let small = Abs::of(c);
+        let Some(big) = a.super_ui.cells.iter().flatten().find(|b| b.chord.same(&small)) else { continue };
+        assert_eq!((big.name.as_ref(), big.chord.tones(voicing)), (c.name.as_ref(), c.tones.clone()));
+        assert_eq!(nearness(big.share), 1.0, "{:?}", big.name);
+        seen += 1;
+    }
+    assert!(seen > 30, "{seen} chords in both");
+    assert_eq!((nearness(2.0 / 3.0), nearness(0.75)), (OFF_NEAR, OFF_NEAR), "a note out: the panel's");
+    assert!(nearness(0.0) < nearness(1.0 / 3.0) && nearness(0.0) > 0.25);
+}
+
 #[test]
 fn the_rows_fill_the_room_and_scroll_below_the_least() {
     use crate::app::super_view::row_heights;
     let n = super_chords::QUALITIES.len();
-    let total = |h: f32| row_heights(h, n).sum::<f32>() + 2.0 * (n - 1) as f32;
+    let total = |h: f32| row_heights(h, n).sum::<f32>() + 3.0 * (n - 1) as f32;
     for h in [560.0, 701.0, 1200.0] {
         assert_eq!(total(h), h);
         let (least, most) = row_heights(h, n).fold((f32::MAX, 0.0_f32), |(a, b), r| (a.min(r), b.max(r)));

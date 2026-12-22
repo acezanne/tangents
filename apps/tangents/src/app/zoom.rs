@@ -4,7 +4,7 @@
 //! factor (`View::v_zoom`) for the canvas' line spacing, the piano roll's rows and the drum
 //! rows. Both are view settings: kept in the tangents file, never undo steps.
 //!
-//! In the bottom-left corner: a vertical slider (vertical zoom) over "fit", and beside "fit" a
+//! In the bottom-left corner: the bug's button (see `bug`), a vertical slider (vertical zoom) over "fit", and beside "fit" a
 //! horizontal slider (horizontal zoom), then the button of the picture behind the window. The sliders run on a log
 //! scale, so each step looks alike. Horizontal zoom keeps the playhead where it is when it is in
 //! view, else the middle of the view; vertical zoom keeps the middle of the canvas or piano roll.
@@ -381,7 +381,8 @@ impl Tangents {
         let up = container(tip(v.into(), "zoom up and down")).center_x(theme::RAIL_BUTTON);
         let corner = container(tip(fit.into(), "fit the arrangement")).center_x(theme::RAIL_BUTTON);
         let across = row![corner, tip(h.into(), "zoom across  ⌘ + / −"), space().width(SWITCH_GAP), switch].spacing(10).align_y(Alignment::Center);
-        column![up, across].spacing(10).align_x(Alignment::Start).width(Length::Shrink).into()
+        let bug = container(tip(self.bug_button(), if self.bug { "put the bug away" } else { "the bug" })).center_x(theme::RAIL_BUTTON);
+        column![bug, up, across].spacing(10).align_x(Alignment::Start).width(Length::Shrink).into()
     }
 }
 

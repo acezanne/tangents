@@ -594,6 +594,20 @@ fn the_floating_object_rests() {
     });
 }
 
+/// The bug standing still, after a flick, and once a dance has faded out.
+#[test]
+fn the_bug_rests_when_stopped() {
+    rests("bug out", |l| msg(l, "bug"));
+    rests("bug spun", |l| {
+        msg(l, "bug");
+        step(l, "drag=735,430,800,434,860,438");
+    });
+    rests_driven("bug after a dance", |l, d| {
+        msg(l, "bug");
+        play_then_pause(l, d, 0.6);
+    });
+}
+
 #[test]
 fn both_themes_rest() {
     rests("light", |l| msg(l, "theme:light"));

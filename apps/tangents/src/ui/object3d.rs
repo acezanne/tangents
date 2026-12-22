@@ -95,7 +95,7 @@ fn linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-fn rgb(c: Color) -> [f32; 3] {
+pub fn rgb(c: Color) -> [f32; 3] {
     [linear(c.r), linear(c.g), linear(c.b)]
 }
 
@@ -144,7 +144,7 @@ impl<M> shader::Program<M> for Object {
     fn update(&self, state: &mut State, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
         match event {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.shift = m.shift();
+                state.modifiers(*m);
                 None
             }
             iced::Event::Window(window::Event::RedrawRequested(now)) => {
@@ -154,7 +154,7 @@ impl<M> shader::Program<M> for Object {
                 state.camera.step(*now);
                 Some(Action::request_redraw())
             }
-            iced::Event::Mouse(e) => mouse_event(state, e, bounds, cursor),
+            iced::Event::Mouse(e) => mouse_event(state, e, bounds.height, cursor.position_over(bounds)),
             _ => None,
         }
     }
@@ -164,20 +164,38 @@ impl<M> shader::Program<M> for Object {
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        match state.grip {
-            Some((Grip::Turn, _)) => mouse::Interaction::Grabbing,
-            Some((Grip::Pan, _)) => mouse::Interaction::Move,
-            None if cursor.is_over(bounds) => mouse::Interaction::Grab,
-            None => mouse::Interaction::None,
-        }
+        state.interaction(|| cursor.is_over(bounds))
     }
 }
 
-fn mouse_event<M>(state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
+impl State {
+    /// A view of its own home.
+    pub fn new(camera: Camera) -> State {
+        State { camera, ..State::default() }
+    }
+
+    /// The pointer's shape, `over`: whether it is on the object.
+    pub fn interaction(&self, over: impl FnOnce() -> bool) -> mouse::Interaction {
+        match self.grip {
+            Some((Grip::Turn, _)) => mouse::Interaction::Grabbing,
+            Some((Grip::Pan, _)) => mouse::Interaction::Move,
+            None if over() => mouse::Interaction::Grab,
+            None => mouse::Interaction::None,
+        }
+    }
+
+    pub fn modifiers(&mut self, m: keyboard::Modifiers) {
+        self.shift = m.shift();
+    }
+}
+
+/// The hand's controls, in a view `height` points tall; `over`: the pointer, if it is on the
+/// object (a press or a scroll anywhere else is not the object's; a drag begun on it is).
+pub fn mouse_event<M>(state: &mut State, e: &mouse::Event, height: f32, over: Option<Point>) -> Option<Action<M>> {
     let now = Instant::now();
     match e {
         mouse::Event::ButtonPressed(b @ (mouse::Button::Left | mouse::Button::Right)) => {
-            let p = cursor.position_over(bounds)?;
+            let p = over?;
             if *b == mouse::Button::Left && state.last_press.is_some_and(|(t, q)| now.duration_since(t) < DOUBLE && p.distance(q) < 6.0) {
                 state.last_press = None;
                 state.grip = None;
@@ -195,7 +213,7 @@ fn mouse_event<M>(state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor
             let (dx, dy) = (position.x - from.x, position.y - from.y);
             match grip {
                 Grip::Turn => state.camera.drag(dx, dy, now),
-                Grip::Pan => state.camera.pan_by(dx, dy, bounds.height),
+                Grip::Pan => state.camera.pan_by(dx, dy, height),
             }
             state.grip = Some((grip, *position));
             Some(Action::request_redraw().and_capture())
@@ -206,7 +224,7 @@ fn mouse_event<M>(state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor
             Some(if state.camera.moving() { Action::request_redraw().and_capture() } else { Action::capture() })
         }
         mouse::Event::WheelScrolled { delta } => {
-            cursor.position_over(bounds)?;
+            over?;
             let (dy, lines) = match delta {
                 mouse::ScrollDelta::Lines { y, .. } => (-y * crate::model::zoom_glide::LINE_PX, true),
                 mouse::ScrollDelta::Pixels { y, .. } => (-y, false),

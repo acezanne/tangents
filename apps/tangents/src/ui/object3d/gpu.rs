@@ -19,11 +19,11 @@ use iced::widget::shader::{self, Viewport};
 
 /// The offscreen targets' formats and sample count (4× is supported for these formats on every
 /// wgpu backend that meets WebGPU's baseline).
-const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const SAMPLES: u32 = 4;
 /// The uniform block's size, bytes (two matrices, six vectors).
-const UNIFORM_BYTES: u64 = 64 * 2 + 16 * 6;
+pub const UNIFORM_BYTES: u64 = 64 * 2 + 16 * 6;
 
 /// What one frame draws: everything the shader reads, ready to write.
 #[derive(Debug, Clone)]
@@ -41,7 +41,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn bytes(&self, srgb: bool, origin: [f32; 2]) -> Vec<u8> {
+    pub fn bytes(&self, srgb: bool, origin: [f32; 2]) -> Vec<u8> {
         let s = &self.shadow;
         let floats: Vec<f32> = self
             .view_proj
@@ -72,12 +72,13 @@ fn physical(bounds: &Rectangle, scale: f32, max: u32) -> (i32, i32, u32, u32) {
     (x, y, w, h)
 }
 
-struct Targets {
-    size: (u32, u32),
-    msaa: wgpu::TextureView,
-    depth: wgpu::TextureView,
-    resolve: wgpu::TextureView,
-    blit_group: wgpu::BindGroup,
+/// What the object is drawn into, and the composite's bindings (`ui::bug3d`'s too).
+pub struct Targets {
+    pub size: (u32, u32),
+    pub msaa: wgpu::TextureView,
+    pub depth: wgpu::TextureView,
+    pub resolve: wgpu::TextureView,
+    pub blit_group: wgpu::BindGroup,
 }
 
 pub struct Pipeline {
@@ -100,7 +101,7 @@ fn premultiplied(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> 
     Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })
 }
 
-fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
+pub fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding: 0,
         visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -109,14 +110,14 @@ fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-struct Shared<'a> {
-    device: &'a wgpu::Device,
-    module: &'a wgpu::ShaderModule,
-    layout: &'a wgpu::PipelineLayout,
+pub struct Shared<'a> {
+    pub device: &'a wgpu::Device,
+    pub module: &'a wgpu::ShaderModule,
+    pub layout: &'a wgpu::PipelineLayout,
 }
 
 impl Shared<'_> {
-    fn pipeline(&self, vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout<'_>], cull: bool, depth: Option<bool>) -> wgpu::RenderPipeline {
+    pub fn pipeline(&self, vs: &str, fs: &str, buffers: &[wgpu::VertexBufferLayout<'_>], cull: bool, depth: Option<bool>) -> wgpu::RenderPipeline {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(vs),
             layout: Some(self.layout),
@@ -147,6 +148,119 @@ impl Shared<'_> {
     }
 }
 
+/// The composite over the frame (`vs_blit`, `fs_blit` in `module`): its bindings' layout and pipeline.
+pub fn composite(device: &wgpu::Device, module: &wgpu::ShaderModule, format: wgpu::TextureFormat) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+    let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("object3d composite"),
+        entries: &[
+            uniform_entry(),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ],
+    });
+    let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("object3d composite"),
+        bind_group_layouts: &[&blit_layout],
+        push_constant_ranges: &[],
+    });
+    let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("object3d composite"),
+        layout: Some(&blit_pipeline_layout),
+        vertex: wgpu::VertexState { module, entry_point: Some("vs_blit"), compilation_options: Default::default(), buffers: &[] },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_blit"),
+            compilation_options: Default::default(),
+            targets: &[premultiplied(format)],
+        }),
+        multiview: None,
+        cache: None,
+    });
+    (blit_layout, blit)
+}
+
+impl Targets {
+    pub fn new(device: &wgpu::Device, blit_layout: &wgpu::BindGroupLayout, uniforms: &wgpu::Buffer, size: (u32, u32)) -> Targets {
+        let texture = |label: &str, format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let msaa = texture("object3d msaa", COLOR, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let depth = texture("object3d depth", DEPTH, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let resolve = texture("object3d resolve", COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let blit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("object3d composite"),
+            layout: blit_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
+            ],
+        });
+        Targets { size, msaa, depth, resolve, blit_group }
+    }
+
+    /// The pass the object is drawn in.
+    pub fn pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("object3d"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.msaa,
+                depth_slice: None,
+                resolve_target: Some(&self.resolve),
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Discard },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        })
+    }
+
+    /// The picture over the frame.
+    pub fn composite(&self, blit: &wgpu::RenderPipeline, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clip: &Rectangle<u32>) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("object3d composite"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
+        pass.set_pipeline(blit);
+        pass.set_bind_group(0, &self.blit_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
 impl shader::Pipeline for Pipeline {
     /// After each frame: a frame that did not draw the object frees its targets (tens of
     /// megabytes at scale 2), so a put-away object costs no GPU memory but its mesh.
@@ -164,22 +278,6 @@ impl shader::Pipeline for Pipeline {
         });
         let layout0 =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("object3d uniforms"), entries: &[uniform_entry()] });
-        let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("object3d composite"),
-            entries: &[
-                uniform_entry(),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
-        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("object3d"),
             bind_group_layouts: &[&layout0],
@@ -190,27 +288,7 @@ impl shader::Pipeline for Pipeline {
         let vertex_layout = wgpu::VertexBufferLayout { array_stride: STRIDE, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes };
         let object = shared.pipeline("vs_main", "fs_main", &[vertex_layout], true, Some(true));
         let shadow = shared.pipeline("vs_shadow", "fs_shadow", &[], false, Some(false));
-        let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("object3d composite"),
-            bind_group_layouts: &[&blit_layout],
-            push_constant_ranges: &[],
-        });
-        let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("object3d composite"),
-            layout: Some(&blit_pipeline_layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_blit"), compilation_options: Default::default(), buffers: &[] },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_blit"),
-                compilation_options: Default::default(),
-                targets: &[premultiplied(format)],
-            }),
-            multiview: None,
-            cache: None,
-        });
+        let (blit_layout, blit) = composite(device, &module, format);
         let mesh: Mesh = mesh::ribbon();
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("object3d vertices"),
@@ -255,32 +333,7 @@ impl Pipeline {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let texture = |label: &str, format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let msaa = texture("object3d msaa", COLOR, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let depth = texture("object3d depth", DEPTH, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let resolve = texture("object3d resolve", COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let blit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("object3d composite"),
-            layout: &self.blit_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
-            ],
-        });
-        self.targets = Some(Targets { size, msaa, depth, resolve, blit_group });
+        self.targets = Some(Targets::new(device, &self.blit_layout, &self.uniforms, size));
     }
 }
 
@@ -298,22 +351,7 @@ impl shader::Primitive for Draw {
     fn render(&self, pipeline: &Pipeline, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clip: &Rectangle<u32>) {
         let Some(t) = &pipeline.targets else { return };
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("object3d"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.msaa,
-                    depth_slice: None,
-                    resolve_target: Some(&t.resolve),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Discard },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
+            let mut pass = t.pass(encoder);
             pass.set_bind_group(0, &pipeline.group, &[]);
             pass.set_pipeline(&pipeline.shadow);
             pass.draw(0..6, 0..1);
@@ -322,21 +360,6 @@ impl shader::Primitive for Draw {
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..pipeline.index_count, 0, 0..1);
         }
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("object3d composite"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
-        pass.set_pipeline(&pipeline.blit);
-        pass.set_bind_group(0, &t.blit_group, &[]);
-        pass.draw(0..3, 0..1);
+        t.composite(&pipeline.blit, encoder, target, clip);
     }
 }

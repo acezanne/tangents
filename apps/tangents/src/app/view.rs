@@ -175,6 +175,8 @@ impl Tangents {
         let guarded = crate::ui::guard::guard(layers, top, |e| Message::Todo(super::todo_pick::TodoMsg::Pick(e)))
             .mode(self.todo_mode())
             .live(live)
+            // The bug over all of it (see `bug`).
+            .fore(self.bug_fore())
             .root(super::keys::MAIN_ROOT)
             .on_right(self.todo_offered().then_some(|p| Message::Todo(super::todo_pick::TodoMsg::Menu(p))));
         // The root has an id so focus operations can keep to this window (see `keys`).

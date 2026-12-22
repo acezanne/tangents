@@ -45,6 +45,10 @@ pub struct Camera {
     last_move: Option<Instant>,
     last_step: Option<Instant>,
     homing: bool,
+    /// Where a reset goes: yaw, pitch.
+    home: [f32; 2],
+    /// The farthest a pan goes, across and up.
+    pub reach: [f32; 2],
 }
 
 impl Default for Camera {
@@ -62,6 +66,8 @@ impl Default for Camera {
             last_move: None,
             last_step: None,
             homing: false,
+            home: [HOME_YAW, HOME_PITCH],
+            reach: [3.0, 3.0],
         }
     }
 }
@@ -71,6 +77,11 @@ fn limits() -> (f64, f64) {
 }
 
 impl Camera {
+    /// A view whose home is turned so.
+    pub fn homed(yaw: f32, pitch: f32) -> Camera {
+        Camera { yaw, pitch, home: [yaw, pitch], ..Camera::default() }
+    }
+
     pub fn distance(&self) -> f32 {
         self.dist_ln.exp() as f32
     }
@@ -118,8 +129,8 @@ impl Camera {
     /// Pans by `dx`, `dy` points, in a view `h` points tall: the object follows the hand.
     pub fn pan_by(&mut self, dx: f32, dy: f32, h: f32) {
         let per = 2.0 * self.distance() * (FOV_Y * 0.5).tan() / h.max(1.0);
-        self.pan[0] = (self.pan[0] + dx * per).clamp(-3.0, 3.0);
-        self.pan[1] = (self.pan[1] - dy * per).clamp(-3.0, 3.0);
+        self.pan[0] = (self.pan[0] + dx * per).clamp(-self.reach[0], self.reach[0]);
+        self.pan[1] = (self.pan[1] - dy * per).clamp(-self.reach[1], self.reach[1]);
         self.homing = false;
     }
 
@@ -135,7 +146,7 @@ impl Camera {
         self.homing = true;
         self.target_ln = f64::from(HOME_DIST).ln();
         // The nearest turn of home: never more than half a turn back.
-        let turns = ((self.yaw - HOME_YAW) / std::f32::consts::TAU).round();
+        let turns = ((self.yaw - self.home[0]) / std::f32::consts::TAU).round();
         self.yaw -= turns * std::f32::consts::TAU;
         self.last_step = None;
     }
@@ -156,10 +167,11 @@ impl Camera {
         self.dist_ln = self.aim_ln - rest(self.aim_ln - self.dist_ln, dt, TAUS[1]);
         if self.homing {
             let home = |x: f32, h: f32| h + rest(f64::from(x - h), dt, HOME_TAU) as f32;
-            self.yaw = home(self.yaw, HOME_YAW);
-            self.pitch = home(self.pitch, HOME_PITCH);
+            let [yaw, pitch] = self.home;
+            self.yaw = home(self.yaw, yaw);
+            self.pitch = home(self.pitch, pitch);
             self.pan = [home(self.pan[0], 0.0), home(self.pan[1], 0.0)];
-            self.homing = self.yaw != HOME_YAW || self.pitch != HOME_PITCH || self.pan != [0.0, 0.0];
+            self.homing = self.yaw != yaw || self.pitch != pitch || self.pan != [0.0, 0.0];
         }
     }
 

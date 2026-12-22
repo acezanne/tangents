@@ -76,7 +76,9 @@ const EDGE: f32 = 1.0;
 /// A compact matrix's blocks' height and row pitch (else the lane's blocks', a gap apart).
 const BLOCK_H_COMPACT: f32 = 17.0;
 const ROW_COMPACT: f32 = 19.0;
-const ROW_GAP: f32 = 3.0;
+pub(super) const ROW_GAP: f32 = 3.0;
+/// How much of its colours a chord from outside the scale keeps (the chord sheet's nearest too).
+pub(super) const OFF_NEAR: f32 = 0.45;
 /// What the hairline between the scale's rows and the off-scale ones takes, besides a row's gap.
 const DIVIDER_H: f32 = 5.0;
 /// A matrix column's narrowest pitch.
@@ -966,7 +968,7 @@ impl Tangents {
                 let hot = self.chords.panel.hover.as_ref() == Some(&a);
                 let name = a.name().map(|_| a.name_in(root, &mode));
                 let label = chord_words(name.as_deref(), &a.tones(self.chord_set().voicing), bw);
-                let b = self.matrix_block(label, a.root, &a.full(), 0.45, (on, glow, hot), (bw, bh));
+                let b = self.matrix_block(label, a.root, &a.full(), OFF_NEAR, (on, glow, hot), (bw, bh));
                 let src = Source::Chord(a.clone());
                 line = line.push(
                     mouse_area(b)

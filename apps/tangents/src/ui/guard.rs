@@ -8,6 +8,9 @@
 //! - **Pick mode**: the pointer is a crosshair over the whole window and nothing underneath gets
 //!   any input (no press, no key, no wheel); a drag publishes the rectangle (drawn as a thin
 //!   glowing outline while dragging), a click its point, a right click or escape cancels.
+//! - The **fore** (the bug: see `ui::bug3d`), while there is one, is drawn over the open panels
+//!   too, under the top layer. It gets the pointer first, and keeps only what it captures; where
+//!   it shows no pointer of its own the window under it is as without it.
 //! - **Modal**: only the top layer's own controls get input (the to-do's text field); escape
 //!   cancels; nothing underneath is pressed and no shortcut acts.
 
@@ -50,6 +53,7 @@ pub struct TopMark;
 pub struct Guard<'a, M> {
     content: Element<'a, M>,
     top: Element<'a, M>,
+    fore: Option<Element<'a, M>>,
     mode: Mode,
     top_live: bool,
     on_right: Option<Box<dyn Fn(Point) -> M + 'a>>,
@@ -60,12 +64,18 @@ pub struct Guard<'a, M> {
 /// `content` under `top` (drawn only while `top_live` or in pick or modal mode); `on_pick`
 /// makes pick mode's messages.
 pub fn guard<'a, M: 'a>(content: impl Into<Element<'a, M>>, top: impl Into<Element<'a, M>>, on_pick: impl Fn(PickEvent) -> M + 'a) -> Guard<'a, M> {
-    Guard { content: content.into(), top: top.into(), mode: Mode::Off, top_live: false, on_right: None, on_pick: Box::new(on_pick), root: None }
+    Guard { content: content.into(), top: top.into(), fore: None, mode: Mode::Off, top_live: false, on_right: None, on_pick: Box::new(on_pick), root: None }
 }
 
 impl<'a, M> Guard<'a, M> {
     pub fn mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    /// What is drawn over the content and its open panels, taking the pointer where it wants it.
+    pub fn fore(mut self, fore: Option<Element<'a, M>>) -> Self {
+        self.fore = fore;
         self
     }
 
@@ -106,11 +116,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Guard<'_, M> {
     }
 
     fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content), Tree::new(&self.top)]
+        [&self.content, &self.top].into_iter().chain(&self.fore).map(Tree::new).collect()
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(&[&self.content, &self.top]);
+        let kids: Vec<_> = [&self.content, &self.top].into_iter().chain(&self.fore).collect();
+        tree.diff_children(&kids);
     }
 
     fn size(&self) -> Size<Length> {
@@ -189,19 +200,21 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Guard<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        let Guard { content, top, mode, top_live, on_right, on_pick, root } = self;
+        let Guard { content, top, fore, mode, top_live, on_right, on_pick, root } = self;
         let (on_right, on_pick, root): (&'b Option<_>, &'b Box<_>, &'b Option<widget::Id>) = (on_right, on_pick, root);
         let state = tree.state.downcast_mut::<State>();
-        let [content_tree, top_tree] = &mut tree.children[..] else { return None };
+        let [content_tree, top_tree, fore_tree @ ..] = &mut tree.children[..] else { return None };
+        let fore = fore.as_mut().zip(fore_tree.first_mut());
         let inner_layout = layout.children().next()?;
         let inner = content.as_widget_mut().overlay(content_tree, inner_layout, renderer, viewport, translation);
-        if inner.is_none() && *mode == Mode::Off && !*top_live {
+        if inner.is_none() && *mode == Mode::Off && !*top_live && fore.is_none() {
             return None;
         }
         Some(overlay::Element::new(Box::new(Top {
             inner,
             top,
             tree: top_tree,
+            fore,
             state,
             mode: *mode,
             live: *top_live,
@@ -223,6 +236,8 @@ struct Top<'a, 'b, M> {
     inner: Option<overlay::Element<'b, M, Theme, Renderer>>,
     top: &'b mut Element<'a, M>,
     tree: &'b mut Tree,
+    /// The fore and its tree.
+    fore: Option<(&'b mut Element<'a, M>, &'b mut Tree)>,
     state: &'b mut State,
     mode: Mode,
     live: bool,
@@ -283,7 +298,11 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Top<'_, '_, M> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
         let inner = self.inner.as_mut().map_or_else(|| layout::Node::new(Size::ZERO), |o| o.as_overlay_mut().layout(renderer, bounds));
         let top = self.top.as_widget_mut().layout(self.tree, renderer, &layout::Limits::new(Size::ZERO, bounds));
-        layout::Node::with_children(bounds, vec![inner, top])
+        let mut kids = vec![inner, top];
+        if let Some((fore, tree)) = &mut self.fore {
+            kids.push(fore.as_widget_mut().layout(tree, renderer, &layout::Limits::new(Size::ZERO, bounds)));
+        }
+        layout::Node::with_children(bounds, kids)
     }
 
     fn draw(&self, renderer: &mut Renderer, theme: &Theme, style: &renderer::Style, layout: Layout<'_>, cursor: mouse::Cursor) {
@@ -293,6 +312,9 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Top<'_, '_, M> {
         let under = if self.mode == Mode::Off { cursor } else { mouse::Cursor::Unavailable };
         if let Some(inner) = &self.inner {
             inner.as_overlay().draw(renderer, theme, style, il, under);
+        }
+        if let Some(((fore, tree), fl)) = self.fore.as_ref().zip(kids.next()) {
+            renderer.with_layer(bounds, |r| fore.as_widget().draw(tree, r, theme, style, fl, under, &bounds));
         }
         if self.mode == Mode::Off && !self.live {
             return;
@@ -364,6 +386,16 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Top<'_, '_, M> {
                 }
             }
             Mode::Off => {
+                let mut cursor = cursor;
+                if let Some(((fore, tree), fl)) = self.fore.as_mut().zip(kids.next()) {
+                    fore.as_widget_mut().update(tree, event, fl, cursor, renderer, clipboard, shell, &window);
+                    if shell.is_event_captured() {
+                        return;
+                    }
+                    if self.inner.is_some() && fore.as_widget().mouse_interaction(tree, fl, cursor, &window, renderer) != mouse::Interaction::None {
+                        cursor = mouse::Cursor::Unavailable;
+                    }
+                }
                 let Some(inner) = self.inner.as_mut() else { return };
                 let mut local = Vec::new();
                 let mut sh = Shell::new(&mut local);
@@ -392,7 +424,15 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Top<'_, '_, M> {
                 mouse::Interaction::None => mouse::Interaction::Idle,
                 i => i,
             },
-            Mode::Off => self.inner.as_ref().map_or(mouse::Interaction::None, |o| o.as_overlay().mouse_interaction(il, cursor, renderer)),
+            Mode::Off => {
+                let fore = self.fore.as_ref().zip(kids.next());
+                match fore.map(|((f, tree), fl)| f.as_widget().mouse_interaction(tree, fl, cursor, &layout.bounds(), renderer)) {
+                    None | Some(mouse::Interaction::None) => {
+                        self.inner.as_ref().map_or(mouse::Interaction::None, |o| o.as_overlay().mouse_interaction(il, cursor, renderer))
+                    }
+                    Some(i) => i,
+                }
+            }
         }
     }
 

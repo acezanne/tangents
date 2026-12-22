@@ -41,6 +41,7 @@ mod carry;
 mod canvas_edit;
 pub mod corner;
 pub mod credits;
+mod bug;
 mod object;
 pub(crate) mod piano_room;
 pub(crate) mod scoped;
@@ -133,6 +134,8 @@ mod inspector_tests;
 mod glow_tests;
 #[cfg(test)]
 mod object_tests;
+#[cfg(test)]
+mod bug_tests;
 pub mod inst_switch;
 pub mod drum_switch;
 mod panel;
@@ -466,6 +469,8 @@ pub enum Message {
     Setup(setup_view::SetupMsg),
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
+    /// The bug, out or away (see `bug`).
+    Bug,
     /// The piano room (see `piano_room`).
     Room(piano_room::RoomMsg),
     /// tg-piano's hd samples switch (its panel).
@@ -734,6 +739,8 @@ pub struct Tangents {
     pub(crate) setup: setup_view::SetupState,
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
+    /// The bug is out (see `bug`).
+    pub(crate) bug: bool,
     /// The piano room (see `piano_room`).
     pub(crate) room: piano_room::RoomState,
     /// The phone link (see `phone`).
@@ -1451,6 +1458,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "object-section" | "object" => return app.look_object(name),
         // The piano room (see `piano_room::look_room`).
         _ if name.starts_with("piano-room") => return app.look_room(name),
+        // The bug (see `bug::look_bug`).
+        "bug" => return app.look_bug(None),
+        _ if name.starts_with("bug:") => return app.look_bug(Some(&name["bug:".len()..])),
         _ if name.starts_with("object:") => return app.look_object(name),
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
         "session-unrolled" => return app.look_session_unrolled(),
@@ -2156,6 +2166,7 @@ impl Tangents {
             credits: credits::CreditsState::default(),
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
+            bug: false,
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
@@ -2597,6 +2608,7 @@ impl Tangents {
             Message::Credits(m) => self.credits_msg(m),
             Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
+            Message::Bug => self.bug = !self.bug,
             Message::Room(m) => return self.room_msg(m),
             Message::PianoHd(i) => self.piano_hd_msg(i),
             Message::Phone(m) => self.phone_msg(m),

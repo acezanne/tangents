@@ -104,13 +104,13 @@ impl Tangents {
     }
 
     /// The most height the panel shows from its top before it scrolls: down to the zoom corner
-    /// (its upright slider over "fit"), clear of it.
+    /// (the bug's button and the upright slider over "fit"), clear of it.
     pub(super) fn panel_room(&self) -> f32 {
         let wh = self.view.window_h;
         if wh <= 0.0 {
             return f32::MAX;
         }
-        let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::zoom::V_SLIDER_H);
+        let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::zoom::V_SLIDER_H + 10.0 + super::bug::BUTTON);
         (corner - CLEAR - self.panel_top()).max(120.0)
     }
 

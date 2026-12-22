@@ -63,6 +63,7 @@
 //!   every category (folded; a lane per category; a loop picked, ✓'s menu open); `events:chords`,
 //!   `events:chords-menu`: chords and the chord field's settings moved (after
 //!   `msg=chords:playing:B:3` the menu says where they go);
+//! - `msg=bug`: the bug out, or away; `msg=bug:<beat>`: out, dancing as if playing there;
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tool:<name>`: a canvas

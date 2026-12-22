@@ -3,11 +3,13 @@
 //! under it the scratchpad and the progression rows.
 //!
 //! The cells are the chord panel's (see `Tangents::matrix_block`), as high as fills the window
-//! down to the scratchpad; the colours of those outside the scale are fainter the fewer of their
-//! notes are in it (unless switched off). A chord sounding is lit wherever it is.
+//! down to the scratchpad, on the panel's ground, their gaps and row labels the panel's too; those
+//! outside the scale are its off-scale ones, their colours fainter still the fewer of their notes
+//! are in it (unless switched off). The scratchpad and the rows are on the secondary ground, as
+//! the panel's right side is. A chord sounding is lit wherever it is.
 
-use super::chord_panel::{PAD_SLOT, abs_label, chord_words, insertion, pad_rows};
-use super::chords::{plain_block, root_ink};
+use super::chord_panel::{OFF_NEAR, PAD_SLOT, ROW_GAP, abs_label, chord_words, insertion, pad_rows};
+use super::chords::{BLOCK_FOOT, plain_block, root_ink};
 use super::key_panel::{self, KeyMsg};
 use super::super_matrix::{Cell, Edge, From, MODES_IN_VIEW, Over, SuperMsg};
 use super::{Message, Tangents};
@@ -33,7 +35,7 @@ const LIGHTS_W: f32 = if cfg!(target_os = "macos") { 78.0 } else { 18.0 };
 const SIDE: f32 = 16.0;
 const LABEL_W: f32 = 58.0;
 const CELL_MIN_H: f32 = 20.0;
-const GAP: f32 = 2.0;
+const GAP: f32 = ROW_GAP;
 const HEAD_H: f32 = 18.0;
 /// The scratchpad's blocks, a progression row's height, its name's and its buttons' room.
 const PAD_H: f32 = 32.0;
@@ -98,24 +100,30 @@ impl Tangents {
         let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(SuperMsg::Drag));
         let lower = column![self.super_pad(inner), self.super_progressions(inner)].spacing(10);
         let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
-            .max_height((size.height - TITLE_H) * LOWER_SHARE);
+            .padding(Padding { top: 10.0, right: SIDE, bottom: SIDE, left: SIDE })
+            .max_height((size.height - TITLE_H) * LOWER_SHARE)
+            .width(Length::Fill)
+            .style(|_| container::Style { background: Some(theme::secondary_bg().into()), ..container::Style::default() });
         let grid = iced::widget::responsive(move |room| {
             theme::scroll(container(self.super_cells(inner, room.height)).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO }))
                 .height(Length::Fill)
                 .into()
         });
-        let rule = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
-        let body = column![self.super_head(inner), grid, rule, lower]
+        let upper = column![self.super_head(inner), grid]
             .spacing(8)
-            .padding(Padding { top: 0.0, right: SIDE, bottom: SIDE, left: SIDE })
+            .padding(Padding { top: 0.0, right: SIDE, bottom: 10.0, left: SIDE })
             .height(Length::Fill);
-        let content = mouse_area(column![self.super_title(), body]).on_move(|p| msg(SuperMsg::Move(p)));
+        let ground = container(space())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| container::Style { background: Some(theme::panel_fill().into()), ..container::Style::default() });
+        let content = mouse_area(column![self.super_title(), upper, lower]).on_move(|p| msg(SuperMsg::Move(p)));
         // The chord dragged, under the pointer.
         let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging).and_then(|s| self.super_chord(s)), u.at) {
             (Some(a), Some(at)) => iced::widget::pin(self.super_block(&a, (62.0, 26.0), true, true)).x(at.x - 31.0).y(at.y - 13.0).into(),
             _ => iced::widget::pin(space()).into(),
         };
-        let mut layers = stack![Backdrop, strip, content, ghost];
+        let mut layers = stack![Backdrop, ground, strip, content, ghost];
         if let Some((s, _)) = &self.status {
             let toast = container(text(s.clone()).type_size(theme::TEXT_SM)).padding([8, 16]).style(theme::toast);
             layers = layers.push(container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22));
@@ -191,8 +199,7 @@ impl Tangents {
         // (The plain major chord's name is its root's, written as the key writes it.)
         for c in self.super_ui.cells.first().into_iter().flatten() {
             let name = c.name.clone().unwrap_or_default().to_lowercase();
-            let ink = if c.share >= 1.0 || self.super_ui.dim_off { theme::text_dim() } else { theme::text_faint() };
-            head = head.push(container(text(name).type_size(theme::CAPTION).color(ink)).center_x(cw));
+            head = head.push(container(text(name).type_size(theme::CAPTION).color(theme::text_faint())).center_x(cw));
         }
         container(head).height(HEAD_H).center_y(HEAD_H).into()
     }
@@ -204,7 +211,9 @@ impl Tangents {
         let mut grid = Column::new().spacing(GAP);
         for ((k, cells), ch) in QUALITIES.iter().zip(&self.super_ui.cells).zip(row_heights(h, QUALITIES.len())) {
             let label = text(k.label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
-            let mut line = Row::new().spacing(GAP).push(container(label).width(LABEL_W).height(ch).center_y(ch));
+            // Centred, on the line of the cells' words, as the panel's.
+            let label = container(label).center_x(LABEL_W).center_y(ch).padding(Padding { bottom: BLOCK_FOOT, ..Padding::ZERO });
+            let mut line = Row::new().spacing(GAP).push(label);
             for c in cells {
                 line = line.push(self.super_cell(c, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
             }
@@ -216,11 +225,12 @@ impl Tangents {
     fn super_cell(&self, c: &Cell, (w, h): (f32, f32), on: bool) -> Element<'_, Message> {
         let src = From::Cell(c.chord.clone());
         let hot = self.super_ui.hover.as_ref() == Some(&src);
-        // Further from the key, fainter.
-        let near = if c.share >= 1.0 || self.super_ui.dim_off { 1.0 } else { 0.1 + 0.4 * c.share };
+        let near = if self.super_ui.dim_off { 1.0 } else { nearness(c.share) };
         let tones = c.chord.tones(self.super_meta().chords.voicing);
         let label = chord_words(c.name.as_deref(), &tones, w);
-        let block = self.matrix_block(label, c.chord.root, &tones, near, (on, 1.0, hot), (w, h));
+        // (An off-scale chord's bar shows all its notes, as in the panel.)
+        let inks = if c.share >= 1.0 { tones } else { c.chord.full() };
+        let block = self.matrix_block(label, c.chord.root, &inks, near, (on, 1.0, hot), (w, h));
         let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h);
         pressed(stack![block, plus].width(w).height(h).into(), src)
     }
@@ -423,6 +433,12 @@ impl Tangents {
 /// A block's length as shown: the one held at its edge as dragged.
 fn held(edge: Option<&Edge>, i: usize, beats: f64) -> f64 {
     edge.filter(|e| e.i == i).map_or(beats, |e| e.beats)
+}
+
+/// How much of its colours a chord with `share` of its notes in the scale keeps: all in it; out of
+/// it the panel's off-scale rows' ([`OFF_NEAR`]) with one note out, down to three fifths of that.
+pub fn nearness(share: f32) -> f32 {
+    if share >= 1.0 { 1.0 } else { OFF_NEAR * (0.6 + 0.6 * share).min(1.0) }
 }
 
 fn cell_w(w: f32) -> f32 {

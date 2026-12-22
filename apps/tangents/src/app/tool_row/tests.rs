@@ -131,7 +131,7 @@ fn in_the_window_the_panel_stands_by_the_canvas_and_the_row_picks_its_tools() {
         assert!((panel.x + panel.width - edge).abs() < 0.5, "{size}: the panel to {}, the line at {edge}", panel.x + panel.width);
         // Down to the zoom corner, clear of it (what shows of it: taller, it scrolls).
         let wh = look.app.view.window_h;
-        let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::super::zoom::V_SLIDER_H);
+        let corner = wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::super::zoom::V_SLIDER_H + 10.0 + super::super::bug::BUTTON);
         let shown = panel.height.min(look.app.panel_room());
         assert!(panel.y + shown <= corner, "{size}: clear of the corner at {corner}: {panel:?}");
         eprintln!("{size}: panel {panel:?}, shows {shown} of it, canvas from {ox}");
