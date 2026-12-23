@@ -28,8 +28,8 @@ use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 /// The panel's inner width (a slider's): the head's steps and transform line, just (it measures
-/// about 95.6 points; a test holds it to that). Before: 132.
-pub const SLIDER_W: f32 = 96.0;
+/// about 101 points; a test holds it to that).
+pub const SLIDER_W: f32 = 102.0;
 /// The panel's inner padding (every side).
 pub const PANEL_PAD: f32 = 10.0;
 /// The width the layout keeps room for left of the canvas (see `state::PANEL_ROOM`): the inner

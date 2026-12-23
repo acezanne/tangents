@@ -12,10 +12,10 @@ use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector, mouse};
 
 /// The grid tile's width.
-pub const TILE_W: f32 = 236.0;
+pub const TILE_W: f32 = 249.0;
 /// Each half's height of a grid tile: the picture above, the words below (five lines and their
 /// padding).
-pub const HALF_H: f32 = 116.0;
+pub const HALF_H: f32 = 124.0;
 /// Every welcome tile's height (a project's, the new project's, the entries').
 pub const GRID_H: f32 = 2.0 * HALF_H;
 /// The padding round a tile's words.

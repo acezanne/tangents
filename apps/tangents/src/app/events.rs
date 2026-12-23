@@ -82,7 +82,6 @@ const GAP: f32 = 2.0;
 const STATUS_FADE_IN: f32 = 0.18;
 const STATUS_FADE_OUT: f32 = 0.5;
 const PILL_PAD_X: f32 = 14.0;
-const PILL_CH: f32 = 5.8;
 /// How often what is too old is let go (seconds).
 const EXPIRE_EVERY: f64 = 1.0;
 
@@ -824,8 +823,7 @@ impl Tangents {
     fn status_pill(&self, room: f32) -> Element<'_, Message> {
         let Some((words, _)) = &self.status else { return space().width(0).height(0).into() };
         let a = self.status_alpha();
-        let fits = ((room - 2.0 * PILL_PAD_X - 12.0) / PILL_CH).max(8.0) as usize;
-        let words = crate::ui::toolbar::cut_to(words, fits);
+        let words = crate::ui::toolbar::cut_in(words, (room - 2.0 * PILL_PAD_X - 12.0).max(46.0), |s| theme::text_w(s, theme::TEXT_SM));
         let pill = text(words).type_size(theme::TEXT_SM).color(theme::fade(theme::text(), a)).wrapping(text::Wrapping::None);
         container(pill)
             .padding([5.0, PILL_PAD_X])

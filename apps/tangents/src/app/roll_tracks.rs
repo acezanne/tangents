@@ -41,7 +41,7 @@ pub const STRIP_H: f32 = 20.0;
 /// paddings; a part's badge; a caption's letter.
 const SNAP_ROW_REST: f32 = 380.0;
 const PART_BADGE_W: f32 = 60.0;
-const CAPTION_CH: f32 = 4.4;
+const CAPTION_CH: f32 = 5.8;
 /// How long the live display keeps what was played after the keys went up.
 pub const LINGER: std::time::Duration = std::time::Duration::from_millis(1200);
 /// The rows a default view shows: an octave and its top note, three to spare on each side.
@@ -645,7 +645,7 @@ impl Tangents {
         let keys = self.rolls_ui.keys.on;
         let hint = (keys && self.studio.synth == t).then(|| self.keys_hint());
         // What the rest of the row takes (estimated), so the scale's words leave it its room.
-        let taken = SNAP_ROW_REST + if badged { PART_BADGE_W } else { 0.0 } + hint.as_ref().map_or(0.0, |h| h.chars().count() as f32 * CAPTION_CH + 8.0);
+        let taken = SNAP_ROW_REST + if badged { PART_BADGE_W } else { 0.0 } + hint.as_ref().map_or(0.0, |h| theme::text_w(h, theme::CAPTION) + 8.0);
         if let Some(h) = hint {
             r = r.push(text(h).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }

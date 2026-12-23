@@ -1,7 +1,7 @@
 //! The chord sheet's side panel (see `super_matrix`, `super_view`), down the window's right: the
 //! key panel's control in a narrow form (`Tangents::key_body`), the chord panel's info and
 //! transition block (`Tangents::chord_info`, `Tangents::transition`: the same controls on the
-//! same bound settings), and the sheet's display options. It scrolls where the window is short.
+//! same bound settings), and the sheet's display options (but the three in its title). It scrolls where the window is short.
 //! In the piano room, which has no transition, that block is left out.
 
 use super::chord_panel::{TRANS_INSET, Trans};
@@ -102,21 +102,11 @@ impl Tangents {
         let u = &self.super_ui;
         let bright = u.bright;
         let head = text("display").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
-        let on = tip(controls::toggle("bright", bright, Some(msg(SuperMsg::Bright))), "chords filled with their notes' colours", Position::Top);
-        let dim = tip(
-            controls::toggle("dim off-scale", !u.dim_off, Some(msg(SuperMsg::Dim))),
-            "chords from outside the scale fainter, the fewer of their notes are in it",
-            Position::Top,
-        );
-        let order = |chromatic: bool, words: &str| (words.to_string(), u.look.chromatic == chromatic, Some(msg(SuperMsg::Chromatic(chromatic))));
-        let order = controls::group(vec![order(false, "fifths"), order(true, "chromatic")]);
         let first = |absolute: bool, words: &str| (words.to_string(), u.look.absolute == absolute, Some(msg(SuperMsg::Absolute(absolute))));
         let first = tip(controls::group(vec![first(false, "relative"), first(true, "absolute")]), "the first column: the key's root, or always c", Position::Top);
         let note = if bright { "" } else { "the options below are for the bright chords" };
         column![
             head,
-            row![on, dim].spacing(14).align_y(Alignment::Center).height(ROW_H),
-            line(label("order", true), order),
             line(label("start", true), first),
             line(label("colours", true), self.side_schemes()),
             text(note).type_size(theme::CAPTION).color(theme::text_faint()),

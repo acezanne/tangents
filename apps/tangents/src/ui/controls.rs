@@ -197,6 +197,28 @@ pub fn option_style_mark(on: bool, live: bool, mark: Mark) -> impl Fn(&Theme, bu
     }
 }
 
+/// The least padding round an option's words: with it every group is as high as an action beside
+/// it (see [`action`]), and no word crowds a hairline or the capsule's round ends.
+const OPTION_PAD: [f32; 2] = [2.75, 7.0];
+/// The least where a line is lower than an action, or its width scarce (asked for with 1 point
+/// above and below, with 5 or fewer beside).
+const TIGHT_PAD: [f32; 2] = [1.25, 5.0];
+
+/// A group's options' padding, asked for as `pad`: [`OPTION_PAD`] at the least, or
+/// [`TIGHT_PAD`] where it is asked for.
+pub fn option_pad(pad: [f32; 2]) -> [f32; 2] {
+    let y = if pad[0] <= 1.0 { TIGHT_PAD[0] } else { pad[0].max(OPTION_PAD[0]) };
+    let x = if pad[1] <= TIGHT_PAD[1] { TIGHT_PAD[1] } else { pad[1].max(OPTION_PAD[1]) };
+    [y, x]
+}
+
+/// The hairline between two options: none (its place kept) beside the `lit` one, whose pill
+/// parts them already.
+fn between<'a, M: 'a>(lit: bool, size: f32) -> Element<'a, M> {
+    let c = if lit { Color::TRANSPARENT } else { line_strong() };
+    container(space()).width(1).height((theme::sz(size) * 0.9).round()).style(theme::hairline(c)).into()
+}
+
 /// One of a few: `options` (label, chosen, press) in one hairline capsule, hairlines between.
 pub fn group<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>) -> Element<'a, M> {
     group_padded(options, [2.0, 9.0])
@@ -221,25 +243,25 @@ pub fn group_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
 fn group_sized<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2], marks: &[Mark], size: f32) -> Element<'a, M> {
     let n = options.len();
     let live = options.iter().any(|o| o.2.is_some());
+    let lit: Vec<bool> = options.iter().map(|o| o.1).collect();
+    let pad = option_pad(pad);
     let mut r = Row::new().align_y(Alignment::Center);
     for (i, (label, on, press)) in options.into_iter().enumerate() {
         let b = button(text(label).type_size(size).wrapping(text::Wrapping::None)).padding(pad);
         let mark = marks.get(i).copied().unwrap_or_default();
         r = r.push(b.style(option_style_mark(on, live, mark)).on_press_maybe(press));
         if i + 1 < n {
-            r = r.push(container(space()).width(1).height(if size > theme::CAPTION { 12.0 } else { 10.0 }).style(theme::hairline(line_strong())));
+            r = r.push(between(lit[i] || lit[i + 1], size));
         }
     }
     container(r).padding(1).style(capsule).into()
 }
 
-/// A caption character's width, about (for laying out a [`group`] before it is drawn).
-const CAPTION_CHAR_W: f32 = 5.0;
-
-/// The width a [`group_padded`] of `labels` takes, about (its options, the hairlines between,
-/// its frame).
+/// The width a [`group_padded`] of `labels` takes (its options, the hairlines between, its
+/// frame).
 pub fn group_width(labels: &[&str], pad_x: f32) -> f32 {
-    let options: f32 = labels.iter().map(|l| l.chars().count() as f32 * CAPTION_CHAR_W + 2.0 * pad_x).sum();
+    let pad_x = option_pad([0.0, pad_x])[1];
+    let options: f32 = labels.iter().map(|l| theme::text_w(l, theme::CAPTION) + 2.0 * pad_x).sum();
     options + labels.len().saturating_sub(1) as f32 + 2.0
 }
 
@@ -273,13 +295,15 @@ pub fn group_tipped<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, St
 /// [`group_tipped`] with each option's [`Mark`] (`marks[i]`, none past its end).
 pub fn group_tipped_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, String)>, pad: [f32; 2], rows: &[usize], marks: &[Mark]) -> Element<'a, M> {
     let live = options.iter().any(|o| o.2.is_some());
+    let lit: Vec<bool> = options.iter().map(|o| o.1).collect();
+    let pad = option_pad(pad);
     let mut options = options.into_iter().enumerate();
     let mut col = iced::widget::Column::new().spacing(4);
     for &count in rows {
         let mut r = Row::new().align_y(Alignment::Center);
         for (i, (k, (label, on, press, tip))) in options.by_ref().take(count).enumerate() {
             if i > 0 {
-                r = r.push(container(space()).width(1).height(10).style(theme::hairline(line_strong())));
+                r = r.push(between(lit[k - 1] || lit[k], theme::CAPTION));
             }
             let mark = marks.get(k).copied().unwrap_or_default();
             let b = button(text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_mark(on, live, mark)).on_press_maybe(press);
@@ -311,10 +335,13 @@ pub fn action_style(primary: bool) -> impl Fn(&Theme, button::Status) -> button:
     }
 }
 
+/// An action's padding: as high as a group's capsule.
+const ACTION_PAD: [f32; 2] = [OPTION_PAD[0] + 1.0, 11.0];
+
 /// An action: an outlined pill with `label`; `press` none: disabled.
 pub fn action<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> Element<'a, M> {
     button(text(label.into()).type_size(theme::CAPTION).wrapping(text::Wrapping::None))
-        .padding([2, 10])
+        .padding(ACTION_PAD)
         .style(action_style(false))
         .on_press_maybe(press)
         .into()
@@ -323,7 +350,7 @@ pub fn action<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> 
 /// [`action`] with its text at `size` (the settings': see `app::settings_panel`).
 pub fn action_sm<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>, size: f32) -> Element<'a, M> {
     button(text(label.into()).type_size(size).wrapping(text::Wrapping::None))
-        .padding([3, 12])
+        .padding([4, 12])
         .style(action_style(false))
         .on_press_maybe(press)
         .into()
@@ -341,7 +368,7 @@ pub fn action_lg<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>, 
 /// A panel's main action, in the accent outline.
 pub fn primary<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> Element<'a, M> {
     button(text(label.into()).type_size(theme::CAPTION).wrapping(text::Wrapping::None))
-        .padding([2, 10])
+        .padding(ACTION_PAD)
         .style(action_style(true))
         .on_press_maybe(press)
         .into()
@@ -374,3 +401,7 @@ pub fn caret<'a, M: 'a>(open: bool) -> Element<'a, M> {
 pub fn with_caret<'a, M: 'a>(label: impl Into<Element<'a, M>>, open: bool) -> Element<'a, M> {
     row![label.into(), caret(open)].spacing(4).align_y(Alignment::Center).into()
 }
+
+#[cfg(test)]
+#[path = "controls/tests.rs"]
+mod tests;

@@ -58,12 +58,17 @@ fn family_ground(left: bool, right: bool) -> container::Style {
     }
 }
 
+/// The welcome page's texts, against the rest of the app's: what 115 % was where 105 % was the
+/// base.
+pub const WELCOME_TEXT: f32 = 115.0 / 105.0;
+
 /// The welcome grid's page padding at each side.
 const PAGE_X: f32 = 40.0;
 
-/// How many tiles the welcome grid has across in `w` points, the entries' column included.
+/// How many tiles the welcome grid has across in `w` points, the entries' column included (each
+/// has half the gap at either side).
 fn grid_cols(w: f32) -> usize {
-    (((w + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5)
+    ((w / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5)
 }
 
 /// The right edge of the welcome grid's tiles, from the window's left, in a window `w` wide (the
@@ -943,7 +948,15 @@ impl Tangents {
     }
 
     /// The welcome screen: the wordmark and the quote of the day, the tiles, a line of keys.
+    /// Its texts are [`WELCOME_TEXT`] as large as elsewhere (but the window's corner's, the
+    /// settings opened from it).
     pub(super) fn welcome_view(&self) -> Element<'_, Message> {
+        let corner = self.window_corner(false);
+        let page = theme::page_text(WELCOME_TEXT, || self.welcome_page());
+        stack![page, corner].width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn welcome_page(&self) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
         let cells = self.gallery_cells();
         let first_run = cells.len() == 1;
@@ -951,7 +964,8 @@ impl Tangents {
         let total = self.gallery.listed.len();
         let cols_cell = &self.gallery.cols;
         let all = w.all;
-        let grid = iced::widget::responsive(move |size| {
+        // (Built when it is laid out: the page's texts' size again.)
+        let grid = iced::widget::responsive(move |size| theme::page_text(WELCOME_TEXT, || {
             // The first column is the entries' (see `entry`); the projects fill the rest.
             let cols = grid_cols(size.width) - 1;
             cols_cell.set(cols);
@@ -994,7 +1008,7 @@ impl Tangents {
             theme::scroll(container(inner).center_x(Length::Fill).padding(Padding { top, bottom: 24.0, ..Padding::ZERO }))
                 .height(Length::Fill)
                 .into()
-        });
+        }));
         let mut foot = row![].spacing(18).align_y(Alignment::Center);
         if !w.all && total > RECENT {
             foot = foot.push(crate::ui::controls::action(format!("all projects… {total}"), Some(g(GalleryMsg::All))));
@@ -1034,8 +1048,6 @@ impl Tangents {
         // No title bar: a press on the background (the wordmark's band but for its handles,
         // around and between the tiles) moves the window, as the toolbar's band does in the
         // editor.
-        // The corner (light/dark, fullscreen, settings) over it all, where the editor's toolbar
-        // has it.
         // The version, quiet in the bottom right corner (faint, at the settings' floor size).
         let version = container(text(crate::version::version_string()).type_size(TEXT_SM).color(theme::text_faint()))
             .width(Length::Fill)
@@ -1044,7 +1056,7 @@ impl Tangents {
             .align_bottom(Length::Fill)
             .padding(Padding { right: 16.0, bottom: 12.0, ..Padding::ZERO });
         // The piano room's first entrance fades the background to the room's (see `entrance`).
-        stack![Backdrop, self.entrance_veil(), super::view::window_drag(Length::Fill, Length::Fill), logo, page, version, self.window_corner(false)]
+        stack![Backdrop, self.entrance_veil(), super::view::window_drag(Length::Fill, Length::Fill), logo, page, version]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()

@@ -236,10 +236,9 @@ const MIDI_DETAIL_GAP: f32 = 8.0;
 /// The "midi out" toggle's words sit this far inside its ground (its padding): pulled out by as
 /// much, they end on the words' column's right edge, beside the sends pad.
 const TOGGLE_INSET: f32 = 6.0;
-/// Mute and solo on the name's line, about as wide as they show (see `Tangents::mute_solo`),
-/// and the name's letters (15 pt, a little generous): what a long name is cut short to.
+/// Mute and solo on the name's line, about as wide as they show (see `Tangents::mute_solo`): a
+/// long name is cut short to them.
 const MUTE_SOLO_W: f32 = 96.0;
-const HEAD_NAME_CH: f32 = 8.5;
 
 /// The inspector's tabs with their room above ([`section_tabs::ABOVE`], the column's own gap a part
 /// of it), out over its left margin.
@@ -859,7 +858,7 @@ impl Tangents {
         let toggles = if split { None } else { self.mute_solo(ch) };
         let words_w = pads::inner(self.pane_w()) - xy::WIDTH - 12.0;
         let room = words_w - if toggles.is_some() { MUTE_SOLO_W + 8.0 } else { 0.0 };
-        let shown = crate::ui::toolbar::cut_to(&self.channel_name(ch), (room / HEAD_NAME_CH).floor().max(1.0) as usize);
+        let shown = crate::ui::toolbar::cut_in(&self.channel_name(ch), room, |s| theme::text_w_in(s, 15.0, theme::name()));
         let mut name = row![text(shown).type_size(15).font(theme::name()).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
         // Parameters of this track the matrix drives: a small mark, what they are under it.
         let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
@@ -1660,7 +1659,7 @@ impl Tangents {
             move |driven, pick| {
                 let shown = driven.map_or(pre, |k| k >= 1);
                 let marks = [driven.is_some() && !shown, driven.is_some() && shown].map(|d| if d { controls::Mark::Driven } else { controls::Mark::None });
-                let tap = controls::group_marked(vec![("pre".into(), shown, Some(pick(1))), ("post".into(), !shown, Some(pick(0)))], [1.0, 7.0], &marks);
+                let tap = controls::group_marked(vec![("pre".into(), shown, Some(pick(1))), ("post".into(), !shown, Some(pick(0)))], [2.0, 7.0], &marks);
                 crate::ui::audio_header::tip(tap, "where the sends are fed from: before the channel fader (at the level beside), or after it")
             },
             move |k| super::basics::set(ch, slot, "send.pre", k as f32),

@@ -698,8 +698,13 @@ pub struct Type {
 }
 
 impl Type {
-    pub const TODAY: Type =
-        Type { face: crate::model::typography::Face::System, weight: crate::model::typography::Weight::Regular, scale: 1.0, kerning: false };
+    /// The default as it draws without the trial fonts.
+    pub const PLAIN: Type = Type {
+        face: crate::model::typography::Face::System,
+        weight: crate::model::typography::Weight::Regular,
+        scale: crate::model::typography::BASE,
+        kerning: false,
+    };
 
     /// What `t` draws as when `installed` holds the trial fonts it has.
     pub fn of(t: crate::model::typography::Typography, installed: super::fonts::Installed) -> Type {
@@ -714,10 +719,20 @@ impl Type {
 }
 
 thread_local! {
-    static TYPE: Cell<Type> = const { Cell::new(Type::TODAY) };
+    static TYPE: Cell<Type> = const { Cell::new(Type::PLAIN) };
+    static PAGE: Cell<f32> = const { Cell::new(1.0) };
 }
 
-/// The typography installed now (today's until one is).
+/// Builds with `f` a page whose every text is `k` times as large as elsewhere: [`sz`] has it
+/// while `f` runs (what a page builds later, in a `responsive`, needs it again there).
+pub fn page_text<R>(k: f32, f: impl FnOnce() -> R) -> R {
+    let old = PAGE.with(|p| p.replace(k));
+    let r = f();
+    PAGE.with(|p| p.set(old));
+    r
+}
+
+/// The typography installed now ([`Type::PLAIN`] until one is).
 pub fn typography() -> Type {
     TYPE.with(Cell::get)
 }
@@ -734,10 +749,50 @@ pub fn install_type(t: crate::model::typography::Typography) -> bool {
     true
 }
 
-/// A text size: `px` at the typography's scale (exactly `px` at 100 %).
+/// A text size: `px` at the typography's scale (and the page's: see [`page_text`]).
 pub fn sz(px: f32) -> f32 {
-    let s = typography().scale;
-    if s == 1.0 { px } else { (px * s).clamp(1.0, 512.0) }
+    (px * typography().scale * PAGE.with(Cell::get)).clamp(1.0, 512.0)
+}
+
+/// How wide `s` is drawn on one line at `px` (at the typography's scale) in `font`: measured, and
+/// remembered. For laying out by what words take before they are drawn.
+pub fn text_w_in(s: &str, px: f32, font: Font) -> f32 {
+    use iced::advanced::text::{Paragraph as _, Text};
+    type Widths = std::collections::HashMap<(String, u32, Font), f32>;
+    thread_local! {
+        static WIDTHS: std::cell::RefCell<Widths> = std::cell::RefCell::default();
+    }
+    let size = sz(px);
+    let key = (s.to_string(), size.to_bits(), font);
+    if let Some(w) = WIDTHS.with(|m| m.borrow().get(&key).copied()) {
+        return w;
+    }
+    let w = iced::advanced::graphics::text::Paragraph::with_text(Text {
+        content: s,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: iced::widget::text::LineHeight::default(),
+        font,
+        align_x: iced::widget::text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: shaping(),
+        wrapping: iced::widget::text::Wrapping::None,
+    })
+    .min_bounds()
+    .width;
+    WIDTHS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 4000 {
+            m.clear();
+        }
+        m.insert(key, w);
+    });
+    w
+}
+
+/// [`text_w_in`] in the labels' font.
+pub fn text_w(s: &str, px: f32) -> f32 {
+    text_w_in(s, px, body())
 }
 
 /// Labels' font (and everything's that names no other): the system's by default.
@@ -749,10 +804,11 @@ pub fn body() -> Font {
 pub fn weights() -> Vec<Font> {
     use super::fonts::{Family, Role, WANTED, family_of, system_fonts};
     let f = body();
-    if family_of(typography().face, Role::Label) == Family::System {
+    let family = family_of(typography().face, Role::Label);
+    if family == Family::System {
         return system_fonts().iter().filter(|f| WANTED.contains(&f.weight)).copied().collect();
     }
-    WANTED.map(|weight| Font { weight, ..f }).to_vec()
+    WANTED.into_iter().filter(|w| family.weights().contains(w)).map(|weight| Font { weight, ..f }).collect()
 }
 
 /// Labels' font in `weight` (none, or one it does not have: their own).

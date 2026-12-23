@@ -249,7 +249,7 @@ fn the_entry_column_is_left_of_the_projects_and_only_the_piano_tile_acts() {
     for (size, w) in [("size=1440x900", 1440.0), ("size=960x640", 960.0)] {
         l.step(size).unwrap();
         // The projects' columns: one fewer than the tiles across.
-        let total = (((w - 80.0 + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5);
+        let total = (((w - 80.0) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5);
         assert_eq!(l.app.gallery.cols.get(), total - 1, "{size}");
     }
     // Find the piano tile with the pointer: in the leftmost column, under the heading.
@@ -326,4 +326,32 @@ fn in_the_window_the_glow_pad_ends_where_the_tiles_do() {
         assert!(grab(&mut l, edge - 2.0) && !grab(&mut l, edge + 2.0), "{size}: the pad's right edge at {edge}");
         assert!(grab(&mut l, edge - crate::ui::glow_pad::SIDE + 2.0), "{size}: its whole width shows");
     }
+}
+
+/// The welcome page's words are set by one factor over the app's; nothing after the page is.
+#[test]
+fn in_the_window_the_welcome_pages_words_are_larger_by_its_factor() {
+    use crate::ui::theme;
+    #[derive(Default)]
+    struct Words(Vec<(String, f32)>);
+    impl iced::advanced::widget::Operation for Words {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _: Option<&iced::advanced::widget::Id>, r: iced::Rectangle, s: &str) {
+            self.0.push((s.to_string(), r.height));
+        }
+    }
+    let Ok(mut l) = crate::look::Look::new(Tangents::boot_welcome(None)) else { return };
+    l.step("size=1440x900").unwrap();
+    let mut w = Words::default();
+    l.operate(&mut w);
+    let high = |px: f32| theme::sz(px) * 1.3;
+    let sizes = [9.5, theme::CAPTION, theme::TEXT_SM, theme::TEXT_MD, 15.0];
+    for s in ["piano room", "play, loop bars, keep them", "new project", "tutorial"] {
+        let h = w.0.iter().find(|t| t.0 == s).unwrap_or_else(|| panic!("no `{s}`")).1;
+        let by = |k: f32| sizes.iter().any(|px| (h - high(*px) * k).abs() < 0.05);
+        assert!(by(super::WELCOME_TEXT), "{s}: {h}");
+    }
+    assert!((theme::sz(10.0) - 10.0 * crate::model::typography::BASE).abs() < 1e-3, "the factor ends with the page");
 }

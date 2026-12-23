@@ -295,7 +295,7 @@ fn a_drum_pads_dot_chooses_it_and_its_line_drops_from_the_chosen_dot_only() {
         // The pads in view (a short window scrolls the inspector to them: the wheel on its rail).
         let (list, _) = where_(&mut look).list.expect("the inspector's list");
         if h < 800.0 {
-            look.step(&format!("wheel={},{},-2.2", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
+            look.step(&format!("wheel={},{},-2.8", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
         }
         // From the panel's foot up: the first click that chooses hh is its dot.
         let mut y = h - 30.0;

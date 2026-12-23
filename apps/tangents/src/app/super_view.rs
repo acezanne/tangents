@@ -1,5 +1,5 @@
 //! The super matrix window's view (its state and messages: `super_matrix`): the title strip with
-//! the chord options and the key, the grid (a row a chord quality, a column a root, by fifths or
+//! the chord options, what the grid shows (bright, dim off-scale, its columns' order) and the key, the grid (a row a chord quality, a column a root, by fifths or
 //! semitones from the tonic), under it the chords played (see
 //! `super_played`), the scratchpad, the progression rows and the structures (see
 //! `super_structures`), and right of
@@ -36,8 +36,11 @@ use iced::{Alignment, Element, Length, Padding};
 const TITLE_H: f32 = 44.0;
 const LIGHTS_W: f32 = if cfg!(target_os = "macos") { 78.0 } else { 18.0 };
 /// The title's options' padding, and the gap between their groups.
-const OPTION_PAD: [f32; 2] = [1.0, 7.0];
+const OPTION_PAD: [f32; 2] = [2.0, 7.0];
 const OPTION_GAP: f32 = 14.0;
+/// In a window narrower than this the title gives way to its options: the first two groups go
+/// without their names, and in the piano room "piano room" stands for "chord sheet".
+const TITLE_WIDE: f32 = 1300.0;
 /// The window's sides, the row labels' column, a cell's least height and the gaps.
 const SIDE: f32 = 16.0;
 const LABEL_W: f32 = 58.0;
@@ -169,14 +172,20 @@ impl Tangents {
         let words = row![caption("key"), name(NOTE_NAMES[usize::from(root % 12)].to_lowercase()), name(mode), chevron].spacing(6).align_y(Alignment::Center);
         let key = button(words).padding([6, 8]).height(30).style(theme::trigger(open)).on_press(msg(SuperMsg::Key(KeyMsg::Toggle)));
         let key = tip(key, if open { "close the side panel" } else { "the key, the chord, the transition and the display options" }, Position::Bottom);
-        let what = if self.super_in_room() { "piano room" } else { "" };
+        let wide = self.super_ui.size().width >= TITLE_WIDE;
+        let (title, what) = match (self.super_in_room(), wide) {
+            (true, true) => ("chord sheet", "piano room"),
+            (true, false) => ("piano room", ""),
+            (false, _) => ("chord sheet", ""),
+        };
         let title = row![
             space().width(LIGHTS_W),
-            text("chord sheet").type_size(theme::TEXT_MD).color(theme::text_dim()),
+            text(title).type_size(theme::TEXT_MD).color(theme::text_dim()),
             text(what).type_size(theme::CAPTION).color(theme::text_faint()),
-            space().width(OPTION_GAP),
-            self.super_options(),
+            space().width(if wide { OPTION_GAP } else { 0.0 }),
+            self.super_options(wide),
             tip(controls::toggle("midi in", self.super_ui.look.midi_in, Some(msg(SuperMsg::MidiIn))), "midi in: the notes you hold light the chords that have them", Position::Bottom),
+            self.super_shows(),
             space().width(Length::Fill),
             key
         ]
@@ -187,14 +196,30 @@ impl Tangents {
 
     /// Inversion, voicing, held notes and play on hover: the chord panel's controls (see
     /// `Tangents::option_groups`), in the piano room on its document's.
-    fn super_options(&self) -> Element<'_, Message> {
+    fn super_options(&self, named: bool) -> Element<'_, Message> {
         let row = |groups| Row::with_children(groups).spacing(OPTION_GAP).align_y(Alignment::Center);
         if !self.super_in_room() {
-            return Element::from(row(self.option_groups(OPTION_PAD, self.chosen_tones()))).map(here);
+            return Element::from(row(self.option_groups(OPTION_PAD, self.chosen_tones(), named))).map(here);
         }
         let tones = self.super_ui.last.as_ref().map_or(3, |a| a.tones(self.super_meta().chords.voicing).len());
         let _room = self.room_scope();
-        Element::from(row(self.option_groups(OPTION_PAD, tones))).map(in_room)
+        Element::from(row(self.option_groups(OPTION_PAD, tones, named))).map(in_room)
+    }
+
+    /// What the grid shows: its chords bright, those from outside the scale dimmed, its columns'
+    /// order (the display options in the side panel are the rest: see `super_panel`).
+    fn super_shows(&self) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        let bright = tip(controls::toggle("bright", u.bright, Some(msg(SuperMsg::Bright))), "chords filled with their notes' colours", Position::Bottom);
+        let dim = tip(
+            controls::toggle("dim off-scale", !u.dim_off, Some(msg(SuperMsg::Dim))),
+            "chords from outside the scale fainter, the fewer of their notes are in it",
+            Position::Bottom,
+        );
+        let order = |chromatic: bool, words: &str| (words.to_string(), u.look.chromatic == chromatic, Some(msg(SuperMsg::Chromatic(chromatic))));
+        let order = controls::group_padded(vec![order(false, "fifths"), order(true, "chromatic")], OPTION_PAD);
+        let order = tip(order, "the columns' order: by fifths, or up by semitones", Position::Bottom);
+        row![bright, dim, order].spacing(10).align_y(Alignment::Center).into()
     }
 
     // ---- the grid --------------------------------------------------------------------------

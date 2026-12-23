@@ -38,6 +38,8 @@ pub struct Header<'a> {
     /// Its mixer channel (solo is the mixer's).
     pub channel: crate::model::mix::Channel,
     pub choices: Option<Element<'a, Message>>,
+    /// The header's width (0: not laid out yet).
+    pub room: f32,
     /// With the kit group on "custom": the chosen kit's name (none chosen: `None`), and the
     /// chooser's panel while it is open.
     pub custom: Option<(Option<String>, Option<Element<'a, Message>>)>,
@@ -48,7 +50,19 @@ pub struct Header<'a> {
     pub recording: bool,
 }
 
+/// The line of buttons at the right, the gaps and the paddings: what the header's words have not.
+const FIXED_W: f32 = 240.0;
+const KIT_PAD: [f32; 2] = [2.0, 9.0];
+
 impl<'a> Header<'a> {
+    /// Whether the kits' switch fits between the words and the buttons.
+    fn kit_fits(&self) -> bool {
+        let Some((labels, _)) = &self.kit else { return true };
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let words = theme::text_w_in(&self.name, theme::TEXT_MD, theme::name()) + theme::text_w(&self.instrument, TEXT_SM);
+        FIXED_W + words + controls::group_width(&labels, KIT_PAD[1]) <= self.room
+    }
+
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
@@ -80,8 +94,10 @@ impl<'a> Header<'a> {
                     .on_press(Message::OpenEditor(Part::Drums)),
             );
         }
-        if let Some((labels, current)) = self.kit.take() {
-            let seg = controls::group(labels.into_iter().enumerate().map(|(i, l)| (l, i == current, Some(Message::DrumKit(i as f32)))).collect());
+        // Too narrow for it, the kits' switch is left to the inspector (which has the same one).
+        let fits = self.kit_fits();
+        if let Some((labels, current)) = self.kit.take().filter(|_| fits) {
+            let seg = controls::group_padded(labels.into_iter().enumerate().map(|(i, l)| (l, i == current, Some(Message::DrumKit(i as f32)))).collect(), KIT_PAD);
             r = r.push(row![caption("kit"), seg].spacing(6).align_y(Alignment::Center));
         }
         if let Some((name, panel)) = self.custom.take() {

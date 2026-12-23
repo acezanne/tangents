@@ -164,11 +164,12 @@ pub struct Colours {
 
 impl Colours {
     /// The colours of a chord of `notes`, the root first (none: `accent`, not coloured by note),
-    /// `steps` complex and shaded as `look` has it, `near` of them kept over `ground`.
-    pub fn new(notes: &[Color], accent: Color, steps: usize, near: f32, ground: Color, look: &BrightLook) -> Colours {
+    /// `mix` the colours it is mixed of (the same but in the chromatic system: see
+    /// `note_colour::System::mix_pc`), `steps` complex and shaded as `look` has it, `near` of them kept over `ground`.
+    pub fn new(notes: &[Color], mix: &[Color], accent: Color, steps: usize, near: f32, ground: Color, look: &BrightLook) -> Colours {
         let kept = |c: Color| theme::mix(ground, c, near);
         let (pure, mix) = match notes.first() {
-            Some(root) => (*root, mixed(notes).unwrap_or(*root)),
+            Some(root) => (*root, mixed(mix).unwrap_or(*root)),
             None => (accent, theme::mix(ground, accent, PLAIN_MIX)),
         };
         let mix = kept(shade(mix, steps, look.mix_shade));
@@ -314,6 +315,50 @@ mod tests {
         (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() < 1e-3
     }
 
+    /// The colours of a chord mixed of its notes' own.
+    fn own(notes: &[Color], accent: Color, steps: usize, near: f32, ground: Color, look: &BrightLook) -> Colours {
+        Colours::new(notes, notes, accent, steps, near, ground, look)
+    }
+
+    /// Those of the chord of `tones` on `root` in `system`, as the sheet makes them.
+    fn of(system: System, root: u8, tones: &[u8], steps: usize, near: f32, ground: Color, look: &BrightLook) -> Colours {
+        let ink = |pc: u8| note_colour::treated(system, 1.0, pc);
+        let notes: Vec<Color> = tones.iter().map(|t| ink(*t)).collect();
+        let mix: Vec<Color> = tones.iter().map(|t| ink(system.mix_pc(root, *t))).collect();
+        Colours::new(&notes, &mix, notes[0], steps, near, ground, look)
+    }
+
+    #[test]
+    fn a_chromatic_chord_is_filled_as_its_like_by_fifths_and_not_grey() {
+        in_both_modes(|mode| {
+            let fill = |system: System, root: u8, stack: &[u8]| {
+                let tones: Vec<u8> = stack.iter().map(|s| (root + s) % 12).collect();
+                of(system, root, &tones, 0, 1.0, GROUND, &BrightLook::default())
+            };
+            for q in QUALITIES {
+                // C as C; C# as G, a step round the wheel.
+                for (chromatic, fifths) in [(0, 0), (1, 7), (2, 2), (5, 11)] {
+                    let (a, b) = (fill(System::Chromatic, chromatic, q.stack), fill(System::Fifths, fifths, q.stack));
+                    assert!(same(a.root, b.root) && same(a.mix, b.mix), "{mode:?} {}: {a:?} {b:?}", q.label);
+                }
+            }
+            for stack in [&[0u8, 4, 7], &[0, 3, 7]] {
+                for root in 0..12 {
+                    let c = Oklch::of(fill(System::Chromatic, root, stack).mix).c;
+                    let own: Vec<Color> = stack.iter().map(|s| note_colour::treated(System::Chromatic, 1.0, (root + s) % 12)).collect();
+                    let was = Oklch::of(mixed(&own).unwrap()).c;
+                    assert!(c > 0.07 && c > was, "{mode:?} {root}: {c}, of its own colours {was}");
+                }
+            }
+            // The lines keep the notes' own colours (as far as they are told from the fill).
+            let c = fill(System::Chromatic, 0, &[0, 4, 7]);
+            for (line, pc) in c.roll.iter().zip([0, 4, 7]) {
+                let want = note_colour::treated(System::Chromatic, 1.0, pc);
+                assert!(same(*line, apart(want, c.mix)), "{mode:?} {pc}");
+            }
+        });
+    }
+
     fn in_both_modes(f: impl Fn(Mode)) {
         for mode in [Mode::Dark, Mode::Light] {
             theme::scoped(theme::Palette::defaults(mode), || f(mode));
@@ -322,15 +367,15 @@ mod tests {
 
     #[test]
     fn the_root_the_mix_and_a_line_for_each_note() {
-        let c = Colours::new(&[RED, BLUE, GREEN], RED, 0, 1.0, GROUND, &BrightLook::default());
+        let c = own(&[RED, BLUE, GREEN], RED, 0, 1.0, GROUND, &BrightLook::default());
         assert!(same(c.root, RED) && same(c.mix, mixed(&[RED, BLUE, GREEN]).unwrap()));
         assert!(c.roll.len() == 3 && same(c.roll[0], RED) && same(c.roll[1], BLUE) && same(c.roll[2], GREEN), "in the chord's order, the root too");
         // Not by note: the accent, its two parts apart, one line.
-        let plain = Colours::new(&[], BLUE, 0, 1.0, GROUND, &BrightLook::default());
+        let plain = own(&[], BLUE, 0, 1.0, GROUND, &BrightLook::default());
         assert!(same(plain.root, BLUE) && !same(plain.mix, BLUE) && plain.roll.len() == 1);
         // Held back it nears the ground, all of it.
         let near = |n: f32| {
-            let c = Colours::new(&[GREEN, RED], GREEN, 0, n, GROUND, &BrightLook::default());
+            let c = own(&[GREEN, RED], GREEN, 0, n, GROUND, &BrightLook::default());
             [c.root, c.mix].map(|c| theme::contrast(c, GROUND))
         };
         assert!(near(1.0).iter().zip(near(0.45)).zip(near(0.27)).all(|((a, b), c)| *a > b && b > c && c > 1.0));
@@ -366,9 +411,8 @@ mod tests {
             for system in System::ALL {
                 for (root, q) in (0..12u8).flat_map(|r| QUALITIES.iter().map(move |q| (r, q))) {
                     let tones: Vec<u8> = q.stack.iter().map(|s| (root + s) % 12).collect();
-                    let notes: Vec<Color> = tones.iter().map(|t| note_colour::treated(system, 1.0, *t)).collect();
                     for near in [1.0, 0.45, 0.27] {
-                        let c = Colours::new(&notes, notes[0], complexity(root, &tones), near, ground, &BrightLook::default());
+                        let c = of(system, root, &tones, complexity(root, &tones), near, ground, &BrightLook::default());
                         let [a, b] = c.inks(Ink::Contrast);
                         let (a, b) = (theme::contrast(theme::over(a, c.root), c.root), theme::contrast(b, c.mix));
                         assert!(a >= 3.0 && b >= 4.0, "{mode:?} {system:?} {root} {} at {near}: {a} {b}", q.label);
@@ -381,11 +425,11 @@ mod tests {
     #[test]
     fn the_shades_go_from_none_to_clearly_visible_and_a_fixed_ink_is_kept() {
         let with = |root_shade: f32, mix_shade: f32, steps: usize| {
-            Colours::new(&[RED, BLUE, GREEN], RED, steps, 1.0, GROUND, &BrightLook { root_shade, mix_shade, ..BrightLook::default() })
+            own(&[RED, BLUE, GREEN], RED, steps, 1.0, GROUND, &BrightLook { root_shade, mix_shade, ..BrightLook::default() })
         };
         let plain = with(0.0, 0.0, 4);
         assert!(same(plain.root, RED) && same(plain.mix, mixed(&[RED, BLUE, GREEN]).unwrap()));
-        assert_eq!(with(1.0, 0.0, 4), Colours::new(&[RED, BLUE, GREEN], RED, 4, 1.0, GROUND, &BrightLook::default()));
+        assert_eq!(with(1.0, 0.0, 4), own(&[RED, BLUE, GREEN], RED, 4, 1.0, GROUND, &BrightLook::default()));
         let l = |c: Color| Oklch::of(c).l;
         let most = with(5.0, 5.0, 4);
         assert!(l(plain.root) - l(most.root) > 0.25 && l(plain.mix) - l(most.mix) > 0.25);
@@ -477,7 +521,7 @@ mod tests {
 
     #[test]
     fn the_names_flip_at_the_threshold_to_the_roots_dark_tint() {
-        let c = Colours::new(&[GREEN, BLUE], GREEN, 0, 1.0, GROUND, &BrightLook::default());
+        let c = own(&[GREEN, BLUE], GREEN, 0, 1.0, GROUND, &BrightLook::default());
         let (root, mix) = (Oklch::of(c.root).l, Oklch::of(c.mix).l);
         assert!(root > mix);
         // (The root's name is a little see-through.)
@@ -496,8 +540,7 @@ mod tests {
             for system in System::ALL {
                 for (root, q) in (0..12u8).flat_map(|r| QUALITIES.iter().map(move |q| (r, q))) {
                     let tones: Vec<u8> = q.stack.iter().map(|s| (root + s) % 12).collect();
-                    let notes: Vec<Color> = tones.iter().map(|t| note_colour::treated(system, 1.0, *t)).collect();
-                    let c = Colours::new(&notes, notes[0], complexity(root, &tones), 1.0, theme::panel_ground(), &BrightLook::default());
+                    let c = of(system, root, &tones, complexity(root, &tones), 1.0, theme::panel_ground(), &BrightLook::default());
                     for line in &c.roll {
                         let (a, b) = (Oklch::of(*line), Oklch::of(c.mix));
                         let at = |o: Oklch| (o.l, o.c * o.h.to_radians().cos(), o.c * o.h.to_radians().sin());

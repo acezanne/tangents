@@ -121,7 +121,7 @@ const TRANS_GAP: f32 = 8.0;
 /// The transition block's inset round its content; at the right side's foot it reaches that far
 /// into the side's own padding, so its content keeps the side's width.
 pub(super) const TRANS_INSET: f32 = 6.0;
-const TRANS_PADS: [f32; 3] = [7.0, 5.0, 3.0];
+const TRANS_PADS: [f32; 2] = [7.0, TRANS_PAD];
 const TRANS_PAD: f32 = 5.0;
 /// The same compact across the panel, where height is scarcest: the caption's height, the gap
 /// over it, a line's height, the matrix's row pitch, the panel's padding above and below.
@@ -279,19 +279,19 @@ pub fn flow(widths: &[f32], width: f32) -> Vec<Vec<usize>> {
     lines.into_iter().map(|(l, _)| l).collect()
 }
 
-/// About how wide a caption's words are (a little over, so a line never overflows).
+/// How wide a caption's words are.
 fn est(s: &str) -> f32 {
-    s.chars().count() as f32 * 4.4
+    theme::text_w(s, theme::CAPTION)
 }
 
-/// About how wide a block's words are (generous: a block's words must never touch its edges).
+/// How wide a block's words are, and a little over (they must never touch its edges).
 fn est_block(s: &str) -> f32 {
-    s.chars().count() as f32 * 5.9
+    1.1 * theme::text_w(s, theme::TEXT_SM)
 }
 
 /// A segmented group's width for these labels after a caption, each label padded `pad` a side.
 fn group_w(caption: &str, labels: &[&str], pad: f32) -> f32 {
-    est(caption) + 6.0 + labels.iter().map(|l| est(l) + 2.0 * pad).sum::<f32>() + 8.0
+    est(caption) + 6.0 + controls::group_width(labels, pad)
 }
 
 /// The insertion place in a list of `n` scratchpad blocks for a pointer at `x` in block `i`
@@ -939,8 +939,10 @@ impl Tangents {
         if let Some(look) = bright {
             let by_note = self.look.prefs.note_colours.by_note();
             let notes: Vec<_> = tones.iter().filter(|_| by_note).map(|pc| root_ink(*pc)).collect();
+            let system = self.look.prefs.note_colours.system;
+            let mix: Vec<_> = tones.iter().filter(|_| by_note).map(|pc| root_ink(system.mix_pc(root, *pc))).collect();
             let near = if on || hot { 1.0 } else { look.kept(near) };
-            let colours = Colours::new(&notes, theme::accent(), bright_block::complexity(root, tones), near, theme::panel_ground(), &look);
+            let colours = Colours::new(&notes, &mix, theme::accent(), bright_block::complexity(root, tones), near, theme::panel_ground(), &look);
             // (The root is in its own block already.)
             let rest = name.map(|n| bright_block::rest_name(n, root));
             let label = bright_words(rest, tones.get(1..).unwrap_or_default(), bright_block::name_w(size, &look), look.font, theme::weighted(look.name_weight));
@@ -1145,7 +1147,7 @@ impl Tangents {
 
     /// The transition block (see [`Trans`]): its caption, then its groups' lines.
     pub(super) fn transition(&self, t: &Trans) -> Element<'_, Message> {
-        let groups = self.transition_groups([1.0, t.pad], t.slider);
+        let groups = self.transition_groups([line_pad(t.line), t.pad], t.slider);
         let note = quiet(if t.strip { self.options_note() } else { "" });
         let word = text("transition").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
         let head = container(row![word, note].spacing(GROUP_GAP).align_y(Alignment::Center)).height(t.head).clip(true);
@@ -1162,7 +1164,7 @@ impl Tangents {
     fn panel_options(&self, l: &Layout, t: &Trans) -> Element<'_, Message> {
         let pad = option_pad(l);
         let lines = flow(&self.option_widths(pad), l.options);
-        let col = option_lines(self.option_groups([1.0, pad], self.chosen_tones()), &lines, t.line);
+        let col = option_lines(self.option_groups([line_pad(t.line), pad], self.chosen_tones(), true), &lines, t.line);
         let (note, h) = if t.strip { ("", 0.0) } else { (self.options_note(), NOTE_H) };
         col.push(container(quiet(note)).height(h).clip(true)).into()
     }
@@ -1187,14 +1189,16 @@ impl Tangents {
 
     /// How the chords are built (`tones`: the inversions offered), and play on hover: under the
     /// matrix, and in the chord sheet's title.
-    pub(super) fn option_groups(&self, pad: [f32; 2], tones: usize) -> Vec<Element<'_, Message>> {
+    /// `named`: the first two with their names before them (else only in their tips).
+    pub(super) fn option_groups(&self, pad: [f32; 2], tones: usize, named: bool) -> Vec<Element<'_, Message>> {
         let field = &self.projects.meta.chords;
         let tones = tones.clamp(1, INVERSIONS.len());
-        let inversion = captioned("inversion", self.chord_choice(ChordParam::Inversion, &INVERSIONS[..tones], field.inversion % tones, pad, ChordMsg::Inversion));
+        let name = |c: &'static str, e| if named { captioned(c, e) } else { crate::ui::audio_header::tip(e, c) };
+        let inversion = name("inversion", self.chord_choice(ChordParam::Inversion, &INVERSIONS[..tones], field.inversion % tones, pad, ChordMsg::Inversion));
         let voicing = self.chord_choice(ChordParam::Voicing, &["shell", "full"], usize::from(field.voicing == Voicing::Full), pad, |k| {
             ChordMsg::Voicing(if k == 0 { Voicing::Shell } else { Voicing::Full })
         });
-        let voicing = captioned("voicing", voicing);
+        let voicing = name("voicing", voicing);
         let (_, held) = self.lead_groups(pad);
         let hover = controls::toggle("play on hover", self.chords.panel.hover_play, Some(Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay))));
         let hover = crate::ui::audio_header::tip(hover, "play on hover: a chord sounds when the pointer rests on it, stopped or playing");
@@ -1276,6 +1280,11 @@ impl Info {
 /// The options' labels' padding for their width.
 fn option_pad(l: &Layout) -> f32 {
     if l.compact || l.options < OPTIONS_ROOMY { 5.0 } else { 7.0 }
+}
+
+/// The options' labels' padding above and below on lines `h` high.
+fn line_pad(h: f32) -> f32 {
+    if h < OPTION_H { 1.0 } else { 2.0 }
 }
 
 /// A faint line of words.
@@ -1448,36 +1457,41 @@ impl Tangents {
 /// A matrix cell's words `w` wide: the chord's `name` where it fits, else a shorter one; none (no
 /// conventional name): its `tones`, run together where they must.
 fn chord_words<'a>(name: Option<&str>, tones: &[u8], w: f32) -> Element<'a, Message> {
-    let room = |pad: f32| w - pad;
-    let words = |s: String, px: f32| text(s).type_size(px).wrapping(text::Wrapping::None).into();
-    let tones = || tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect::<Vec<_>>();
-    match name {
-        Some(n) if est_block(n) * 0.95 <= room(4.0) => {
-            words(n.to_string(), if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM })
-        }
-        Some(n) => words(short_name(n), theme::CAPTION - 0.5),
-        None => {
-            let t = tones();
-            let s = if room(0.0) >= (17.0 * t.len() as f32).min(50.0) { t.join(" ") } else { t.concat() };
-            words(s, theme::CAPTION)
-        }
-    }
+    let (s, px) = chord_fit(name, tones, w);
+    text(s).type_size(px).wrapping(text::Wrapping::None).into()
 }
 
-/// About how wide `s` is at 1 px.
-fn est_em(s: &str) -> f32 {
-    let em = |c: char| match c {
-        'i' | 'j' | '1' | '(' | ')' | ' ' => 0.33,
-        'm' | 'M' => 0.88,
-        '#' | '°' | 'ø' | '+' => 0.62,
-        _ => 0.56,
+fn chord_fit(name: Option<&str>, tones: &[u8], w: f32) -> (String, f32) {
+    let room = w - 3.0;
+    let least = theme::CAPTION - 0.5;
+    let Some(n) = name else {
+        let t: Vec<_> = tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
+        return cut_fit(&[(t.join(" "), theme::CAPTION), (t.concat(), theme::CAPTION), (t.concat(), SHORT_LEAST)], room, theme::body());
     };
-    s.chars().map(em).sum()
+    let short = short_name(n);
+    let least_name = short.replace("sus", "s").replace("dim", "°");
+    let most = if w < 44.0 { theme::CAPTION } else { theme::TEXT_SM };
+    cut_fit(&[(n.to_string(), most), (short.clone(), least), (short.clone(), SHORT_LEAST), (least_name.clone(), SHORT_LEAST), (least_name, 7.5)], room, theme::body())
 }
+
+/// The first of `tries` (words and their size) that fits `w` in `font`; none: the last, cut
+/// short with "…".
+fn cut_fit(tries: &[(String, f32)], w: f32, font: iced::Font) -> (String, f32) {
+    let fits = |s: &str, px: f32| theme::text_w_in(s, px, font) <= w;
+    if let Some(t) = tries.iter().find(|(s, px)| fits(s, *px)) {
+        return t.clone();
+    }
+    let Some((mut s, px)) = tries.last().cloned() else { return (String::new(), theme::CAPTION) };
+    while s.pop().is_some() && !s.is_empty() && !fits(&format!("{s}…"), px) {}
+    (if s.is_empty() { s } else { format!("{s}…") }, px)
+}
+
+/// The least a short name is set in before it is cut.
+const SHORT_LEAST: f32 = 8.5;
 
 /// A bright cell's words, its root left out, for a room `w` wide: `name` (none: `tones`) whole,
 /// a little smaller, short ("M7", "s4"), or as much of that as there is room for.
-fn bright_fit(name: Option<&str>, tones: &[u8], w: f32, size: f32) -> (String, f32) {
+fn bright_fit(name: Option<&str>, tones: &[u8], w: f32, size: f32, font: iced::Font) -> (String, f32) {
     let tone = |t: &u8| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase();
     let tones: Vec<String> = tones.iter().map(tone).collect();
     let (long, short) = match name {
@@ -1485,22 +1499,14 @@ fn bright_fit(name: Option<&str>, tones: &[u8], w: f32, size: f32) -> (String, f
         None => (tones.join(" "), tones.concat()),
     };
     let most = if name.is_some() { theme::TEXT_SM } else { theme::CAPTION };
-    let fits = |s: &str, px: f32| est_em(s) * theme::sz(px * size) <= w;
     let least = theme::CAPTION - 0.5;
-    for (s, px) in [(&long, most), (&long, theme::CAPTION), (&short, theme::CAPTION), (&short, least)] {
-        if fits(s, px) {
-            return (s.clone(), px * size);
-        }
-    }
-    let mut s = short;
-    while s.pop().is_some() && !s.is_empty() && !fits(&format!("{s}…"), least) {}
-    (if s.is_empty() { s } else { format!("{s}…") }, least * size)
+    let tries = [(long.clone(), most), (long, theme::CAPTION), (short.clone(), theme::CAPTION), (short.clone(), least), (short, SHORT_LEAST)];
+    cut_fit(&tries.map(|(s, px)| (s, px * size)), w, font)
 }
 
 /// See [`bright_fit`]; `size`: a factor.
 fn bright_words<'a>(name: Option<&str>, tones: &[u8], w: f32, size: f32, font: iced::Font) -> Element<'a, Message> {
-    let heavy = matches!(font.weight, iced::font::Weight::Semibold | iced::font::Weight::Bold);
-    let (s, px) = bright_fit(name, tones, if heavy { w / 1.07 } else { w }, size);
+    let (s, px) = bright_fit(name, tones, w, size, font);
     text(s).type_size(px).font(font).wrapping(text::Wrapping::None).into()
 }
 

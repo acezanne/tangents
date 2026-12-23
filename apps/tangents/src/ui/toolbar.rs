@@ -173,16 +173,10 @@ impl Centre {
     }
 }
 
-/// Rough text widths (light 13 pt and 10.5 pt captions, a little generous).
-const CH_MD: f32 = 7.2;
-const CH_CAP: f32 = 6.0;
 /// The scale's name: as wide as it is up to the longest built-in name ("neapolitan major
 /// pentatonic"); narrower windows give it what the right end has left, down to the least, a
 /// longer name ending in "…".
-const MODE_MAX_W: f32 = 27.0 * CH_MODE;
-/// The scale's name's letters (lowercase words: narrower than [`CH_MD`]'s every-glyph estimate,
-/// still a little generous for the light 13 pt face).
-const CH_MODE: f32 = 6.0;
+const MODE_MAX_W: f32 = 180.0;
 const MODE_MIN_W: f32 = 56.0;
 /// A chooser's caret and the gap before it (see `controls`).
 const CARET_W: f32 = 9.0 + 6.0;
@@ -214,8 +208,14 @@ pub const LOOP_ID: &str = "toolbar.loop";
 /// The follow toggle's.
 pub const FOLLOW_ID: &str = "toolbar.follow";
 
-fn text_w(s: &str, ch: f32) -> f32 {
-    s.chars().count() as f32 * ch
+/// How wide `s` is at `px`, in whole points (measured: no letter is clipped).
+fn text_w(s: &str, px: f32) -> f32 {
+    theme::text_w(s, px).ceil()
+}
+
+/// The scale's name's (it is set light).
+fn mode_text_w(s: &str) -> f32 {
+    theme::text_w_in(s, theme::TEXT_MD, theme::light()).ceil()
 }
 
 /// The left group's width without the project's name. While a session is armed or recording,
@@ -264,13 +264,13 @@ pub fn centre_reach(recording: bool, c: Centre) -> (f32, f32) {
 /// The right group's width with `f`'s choices, the key `key` and the grid `grid`.
 fn right_w(f: &Fit, key: &str, mode: &str, grid: &str) -> f32 {
     let item = theme::ITEM_GAP / 2.0;
-    let cap = |c: &str| if f.captions { text_w(c, CH_CAP) + 6.0 } else { 0.0 };
-    let key = 16.0 + text_w(key, CH_MD) + cap("key") + CARET_W;
-    let mode = 16.0 + text_w(mode, CH_MODE).min(f.mode_w) + CARET_W;
-    let tempo = TEMPO_W + 6.0 + if f.bpm { text_w("bpm", CH_CAP) } else { STEP_W } + lock_w(f);
-    let grid = 16.0 + text_w(grid, CH_MD) + cap("grid") + if grid_caret(f) { CARET_W } else { 0.0 };
+    let cap = |c: &str| if f.captions { text_w(c, theme::CAPTION) + 6.0 } else { 0.0 };
+    let key = 16.0 + text_w(key, theme::TEXT_MD) + cap("key") + CARET_W;
+    let mode = 16.0 + mode_text_w(mode).min(f.mode_w) + CARET_W;
+    let tempo = TEMPO_W + 6.0 + if f.bpm { text_w("bpm", theme::CAPTION) } else { STEP_W } + lock_w(f);
+    let grid = 16.0 + text_w(grid, theme::TEXT_MD) + cap("grid") + if grid_caret(f) { CARET_W } else { 0.0 };
     let snap = if f.snap { SNAP_D + item } else { 0.0 };
-    let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", CH_CAP) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
+    let shuffle = 32.0 + if f.shuffle_caption { text_w("shuffle", theme::CAPTION) + 8.0 } else { 0.0 } + if f.shuffle_slider { 64.0 + 8.0 } else { 0.0 };
     // The corner: light/dark, fullscreen (where it fits), settings.
     let window = 31.0 + if f.light { 30.0 + item } else { 0.0 } + if f.fullscreen { 30.0 + item } else { 0.0 };
     let sep = 1.0 + 2.0 * f.centre().sep;
@@ -317,7 +317,7 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
     let mode_raw = |c: Centre, light, snap| room_r(c) - right_w(&Fit { mode_w: 0.0, light, snap, compact: c != CENTRE_FULL, tight: c == CENTRE_TIGHT, ..steps[last] }, key, mode, grid);
     let mode_room = |c: Centre| mode_raw(c, false, false).clamp(MODE_MIN_W, MODE_MAX_W);
     // The scale's name whole, as far as it may ever show.
-    let whole = text_w(mode, CH_MODE).min(MODE_MAX_W);
+    let whole = mode_text_w(mode).min(MODE_MAX_W);
     // Smaller centre buttons when the name has no room, or when they leave the right end more
     // (the scale's name would be cut short beside the full ones, or the snap or light/dark button
     // go).
@@ -338,9 +338,9 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
         f.snap = mode_raw(centre, false, true) >= whole;
         f.light = f.snap && mode_raw(centre, true, true) >= whole;
         f.mode_w = if f.light {
-            mode_raw(centre, true, true).min(MODE_MAX_W)
+            mode_raw(centre, true, true).min(whole.max(MODE_MIN_W))
         } else if f.snap {
-            mode_raw(centre, false, true).min(MODE_MAX_W)
+            mode_raw(centre, false, true).min(whole.max(MODE_MIN_W))
         } else {
             mode_room(centre).min(whole.max(MODE_MIN_W))
         };
@@ -349,7 +349,7 @@ pub fn fit(width: f32, name: &str, key: &str, mode: &str, grid: &str, recording:
     f.new_button = recording || room(centre, true, true) >= NAME_MIN_W;
     f.folder = room(centre, f.new_button, true) >= NAME_MIN_W;
     let room_l = room(centre, f.new_button, f.folder);
-    f.name_w = text_w(name, CH_MD).min(room_l).max(NAME_MIN_W);
+    f.name_w = text_w(name, theme::TEXT_MD).min(room_l).max(NAME_MIN_W);
     f
 }
 
@@ -363,9 +363,15 @@ fn sep<'a>() -> Element<'a, Message> {
     container(space()).width(1).height(18).style(theme::hairline(theme::line_strong())).into()
 }
 
-/// `s` as it shows in `w` (by the estimated widths): whole, or cut short with "…".
+/// `s`, `width` wide as shown, in `w`: whole, or cut short with "…".
+pub fn cut_in(s: &str, w: f32, width: impl Fn(&str) -> f32) -> String {
+    let n = s.chars().count();
+    (1..=n).rev().map(|k| cut_to(s, k)).find(|t| width(t) <= w).unwrap_or_else(|| cut_to(s, 1))
+}
+
+/// The scale's name as it shows in `w`.
 pub fn ellipsized(s: &str, w: f32) -> String {
-    cut_to(s, (w / CH_MODE).floor() as usize)
+    cut_in(s, w, mode_text_w)
 }
 
 /// `s` in `n` letters at the most: whole, or its first ones and "…".
@@ -459,7 +465,7 @@ impl<'a> Toolbar<'a> {
                 // it gives way.
                 space().width(if f.folder { theme::FOLDER_BOX } else { 0.0 }),
                 space().width(if f.folder { 8.0 } else { 0.0 }),
-                clipped(text(self.name.to_string()).type_size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
+                clipped(text(cut_in(self.name, f.name_w, |t| text_w(t, theme::TEXT_MD))).type_size(theme::TEXT_MD).color(theme::text_dim()), f.name_w, self.rewind),
                 space().width(8),
                 crate::ui::controls::caret(open)
             ]
@@ -909,7 +915,7 @@ pub fn rec_button_with<'a>(lamp: Lamp, pulse: f32, press: Message, d: f32, brigh
 #[cfg(test)]
 mod tests {
     use super::{
-        CENTRE_COMPACT, CENTRE_FULL, CH_MD, CH_MODE, MIN_GAP, MIN_WINDOW_W, MODE_MAX_W, TOOLBAR_RIGHT, centre_reach, ellipsized, fit, left_fixed,
+        CENTRE_COMPACT, CENTRE_FULL, MIN_GAP, MIN_WINDOW_W, MODE_MAX_W, TOOLBAR_RIGHT, centre_reach, ellipsized, fit, left_fixed, mode_text_w,
         right_at, text_w,
     };
     use crate::model::scales;
@@ -943,9 +949,9 @@ mod tests {
     #[test]
     fn every_built_in_scale_shows_whole_at_1440_and_the_longest_as_far_as_it_fits() {
         for m in scales::mode_names() {
-            assert!(text_w(m, CH_MODE) <= MODE_MAX_W, "{m} wider than the most");
+            assert!(mode_text_w(m) <= MODE_MAX_W, "{m} wider than the most");
             let f = fit(1440.0, "untitled", "c#", m, "1/16t", false);
-            assert!(f.mode_w >= text_w(m, CH_MODE), "{m} cut at 1440: {f:?}");
+            assert!(f.mode_w >= mode_text_w(m), "{m} cut at 1440: {f:?}");
             assert_eq!(ellipsized(m, f.mode_w), m);
         }
         // The least window: the longest name takes what the right end leaves it, more than the
@@ -953,7 +959,7 @@ mod tests {
         let (mode, key, grid) = worst();
         let f = fit(MIN_WINDOW_W, "untitled", key, &mode, grid, false);
         let shown = ellipsized(&mode, f.mode_w);
-        assert!(text_w(&shown, CH_MODE) <= f.mode_w + 0.01 && shown.ends_with('…'), "{shown} in {}", f.mode_w);
+        assert!(mode_text_w(&shown) <= f.mode_w + 0.01 && shown.ends_with('…'), "{shown} in {}", f.mode_w);
         assert!(f.mode_w > 56.0, "{f:?}");
         // The church modes whole at the least width too; longer names as far as they fit.
         for m in ["major", "minor", "dorian", "phrygian", "lydian", "mixolydian", "locrian"] {
@@ -961,7 +967,7 @@ mod tests {
             assert_eq!(ellipsized(m, f.mode_w), m, "{f:?}");
         }
         assert_eq!(ellipsized("minor", 56.0), "minor");
-        assert_eq!(ellipsized("harmonic minor", 60.0), "harmonic…");
+        assert_eq!(ellipsized("harmonic minor", mode_text_w("harmonic…")), "harmonic…");
     }
 
     #[test]
@@ -992,7 +998,7 @@ mod tests {
             );
             last = f;
         }
-        assert_eq!(fit(1400.0, "untitled", key, "minor", grid, false).name_w, text_w("untitled", CH_MD), "a short name whole");
+        assert_eq!(fit(1400.0, "untitled", key, "minor", grid, false).name_w, text_w("untitled", theme::TEXT_MD), "a short name whole");
     }
 
     #[test]

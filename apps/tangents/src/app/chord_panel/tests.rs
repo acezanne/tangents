@@ -470,16 +470,17 @@ fn the_options_flow_into_lines_within_the_width() {
 #[test]
 fn the_transition_block_stands_at_the_right_sides_foot_or_across_a_narrow_panel() {
     // Wide: three rows of two, in order; narrower: a line per group, the two switches
-    // sharing one; the
-    // side too narrow for the lead-in: across the panel, timing and lead-in a line each.
+    // sharing one; the side too narrow for the lead-in: across the panel, timing and lead-in a line each.
     let rows = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
     let wide = Trans::of(420.0, 900.0, false);
     assert!(!wide.strip && wide.lines == rows, "{wide:?}");
-    let narrow = Trans::of(226.0, 512.0, false);
+    let narrow = Trans::of(250.0, 512.0, false);
     assert_eq!((narrow.strip, narrow.lines.clone()), (false, vec![vec![0], vec![1, 3], vec![2], vec![4], vec![5]]));
     let strip = Trans::of(127.0, 365.0, true);
     assert!(strip.strip && strip.lines == [vec![0, 1], vec![2, 3], vec![4], vec![5]], "{strip:?}");
-    for t in [wide, narrow, strip] {
+    let across = Trans::of(226.0, 512.0, false);
+    assert!(across.strip && across.lines == [vec![0, 1], vec![2, 3], vec![4, 5]], "{across:?}");
+    for t in [wide, narrow, strip, across] {
         assert!(t.slider >= DEPTH_LEAST, "{t:?}");
     }
 }
@@ -488,7 +489,10 @@ fn the_transition_block_stands_at_the_right_sides_foot_or_across_a_narrow_panel(
 fn the_left_side_sets_the_panels_height_at_full_size() {
     let mut a = panel();
     let room = 1440.0 - crate::ui::theme::RAIL_W - a.view.pane_w;
-    for bars in [1, 4] {
+    // (A one-bar grid's side is too narrow for the transition block: it runs across, below.)
+    at_size(&mut a, room, 1);
+    assert!(a.panel_geo_at(false).trans.strip);
+    for bars in [2, 4] {
         at_size(&mut a, room, bars);
         let g = a.panel_geo_at(false);
         assert!(!g.trans.strip);
@@ -536,11 +540,12 @@ fn a_bright_cells_words_end_before_its_notes() {
     for q in QUALITIES {
         let name = q.label;
         for (w, size) in [(80.0, 1.0), (40.0, 1.0), (24.0, 1.0), (12.0, 1.0), (40.0, 1.6), (4.0, 1.6)] {
-            let (s, px) = bright_fit(Some(name), &[4, 7, 11], w, size);
-            assert!(s.is_empty() || est_em(&s) * px <= w + 0.01, "{name} in {w}: {s} at {px}");
+            let (s, px) = bright_fit(Some(name), &[4, 7, 11], w, size, theme::body());
+            assert!(s.is_empty() || theme::text_w(&s, px) <= w + 0.01, "{name} in {w}: {s} at {px}");
         }
     }
-    assert_eq!(bright_fit(Some("maj13"), &[], 80.0, 1.0).0, "maj13");
-    assert_eq!(bright_fit(Some("maj13"), &[], 26.0, 1.0).0, "M13");
-    assert!(bright_fit(Some("maj13"), &[], 16.0, 1.0).0.ends_with('…'));
+    assert_eq!(bright_fit(Some("maj13"), &[], 80.0, 1.0, theme::body()).0, "maj13");
+    assert_eq!(bright_fit(Some("maj13"), &[], 26.0, 1.0, theme::body()).0, "M13");
+    let cut = theme::text_w("M…", SHORT_LEAST) + 0.1;
+    assert!(theme::text_w("M13", SHORT_LEAST) <= cut || bright_fit(Some("maj13"), &[], cut, 1.0, theme::body()).0.ends_with('…'));
 }

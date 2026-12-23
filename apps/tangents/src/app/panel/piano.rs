@@ -28,7 +28,7 @@ use soundcraft_dsp::plugins::piano::{comp_curve, gate_threshold};
 pub(crate) const RANGE: [&str; 2] = ["range_lo", "range_hi"];
 pub(crate) const AUTOTOUCH: &str = soundcraft_dsp::plugins::piano::AUTOTOUCH;
 /// The labels' column.
-const LABEL_W: f32 = 74.0;
+const LABEL_W: f32 = 86.0;
 /// The values' column.
 const VALUE_W: f32 = 46.0;
 

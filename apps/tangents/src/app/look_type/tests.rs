@@ -1,4 +1,4 @@
-//! The typography trial in the drawn window: today's look untouched by default (and after a
+//! The typography trial in the drawn window: its default (and what a reset
 //! reset), the size reaching widget and canvas text, every setting drawing every screen without
 //! a panic, the settings dialog still closing and resetting at the largest size.
 
@@ -58,26 +58,31 @@ fn old_prefs_load_with_todays_typography_and_new_ones_round_trip() {
 #[test]
 fn without_the_fonts_every_face_draws_in_the_system_font() {
     for face in Face::ALL {
-        let t = Typography { face, size: 120, ..Typography::default() };
+        let t = Typography { face, ..Typography::default() }.stepped(true);
         let ty = Type::of(t, Installed::default());
         assert_eq!(ty.face, Face::System, "{face:?}");
-        assert_eq!(ty.scale, 1.2);
+        assert_eq!(ty.scale, t.scale());
     }
-    assert_eq!(Type::of(Typography::default(), Installed::of(|_| true)), Type::TODAY);
+    // The default: satoshi, without its files the system's at the same size.
+    let d = Typography::default();
+    assert_eq!(Type::of(d, Installed::default()), Type::PLAIN);
+    assert_eq!(Type::of(d, Installed::of(|_| true)), Type { face: Face::Satoshi, ..Type::PLAIN });
 }
 
 #[test]
-fn the_size_goes_through_one_function_and_today_is_exact() {
-    assert_eq!(theme::sz(13.0), 13.0);
-    theme::install_type(Typography { size: 140, ..Typography::default() });
-    assert!((theme::sz(10.0) - 14.0).abs() < 1e-4);
-    theme::install_type(Typography { size: 80, ..Typography::default() });
-    assert!((theme::sz(10.0) - 8.0).abs() < 1e-4);
+fn the_size_goes_through_one_function_the_pages_factor_too() {
+    let base = crate::model::typography::BASE;
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} {b}");
+    near(theme::sz(10.0), 10.0 * base);
+    theme::install_type(Typography { size: 120, ..Typography::default() });
+    near(theme::sz(10.0), 12.0 * base);
+    near(theme::page_text(1.5, || theme::sz(10.0)), 18.0 * base);
+    near(theme::sz(10.0), 12.0 * base);
     let g = theme::generation();
     assert!(theme::install_type(Typography::default()), "a change moves the generation on");
     assert_eq!(theme::generation(), g + 1);
     assert!(!theme::install_type(Typography::default()), "the same: nothing redrawn");
-    assert_eq!(theme::sz(13.0), 13.0);
+    near(theme::sz(10.0), 10.0 * base);
 }
 
 #[test]
@@ -103,15 +108,15 @@ fn the_size_reaches_widget_text_and_canvas_text() {
         return;
     };
     // The project's name in the toolbar (a text widget) and the piano roll's pitch labels
-    // (drawn on its canvas), at 80 % and at 140 %.
+    // (drawn on its canvas), at 75 % and at 135 %.
     let name = (80, 30, 160, 62);
     // (Right of the room kept for the canvas' panel.)
     let ox = look.app.canvas_origin().0 as u32;
     let g = crate::model::viewport::GUTTER as u32;
     let pitches = (ox + g - 26, 130, ox + g - 2, 580);
-    step(&mut look, "msg=type:size=80");
+    step(&mut look, "msg=type:size=75");
     let small = look.pixels();
-    step(&mut look, "msg=type:size=140");
+    step(&mut look, "msg=type:size=135");
     let large = look.pixels();
     let (a, b) = (ink(&small, name), ink(&large, name));
     assert!(b as f32 > a as f32 * 1.5, "widget text grows: {a} → {b}");
@@ -125,15 +130,15 @@ fn the_size_reaches_widget_text_and_canvas_text() {
 #[test]
 fn extreme_settings_draw_every_screen() {
     let settings = [
-        "type:size=80",
-        "type:font=quicksand,size=140,weight=semibold,kerning=on",
-        "type:font=clash-quicksand,size=140,weight=light,spacing=15",
-        "type:font=clash,size=80,weight=medium,spacing=-5",
+        "type:size=75",
+        "type:font=quicksand,size=135,weight=semibold,kerning=on",
+        "type:font=clash-quicksand,size=135,weight=light,spacing=15",
+        "type:font=clash,size=75,weight=medium,spacing=-5",
         "type:font=satoshi,size=100",
-        "type:font=karma,size=140",
+        "type:font=karma,size=135",
         "type:font=roundo,size=100,weight=semibold",
-        "type:font=sora,size=140,weight=light,kerning=on",
-        "type:font=synonym,size=80",
+        "type:font=sora,size=135,weight=light,kerning=on",
+        "type:font=synonym,size=75",
     ];
     for scene in [Scene::Populated, Scene::Menu] {
         let Some(mut look) = window(scene) else {
@@ -163,7 +168,7 @@ fn at_the_largest_size_the_settings_still_close_and_reset() {
         eprintln!("no graphics adapter: skipped");
         return;
     };
-    step(&mut look, "msg=type:size=140");
+    step(&mut look, "msg=type:size=135");
     step(&mut look, "msg=settings");
     step(&mut look, "msg=settings-tab:look");
     assert_eq!(look.app.view.popup, Some(crate::state::Popup::Settings));
@@ -172,7 +177,7 @@ fn at_the_largest_size_the_settings_still_close_and_reset() {
     let _ = look.app.update(crate::app::Message::Look(crate::app::look_feel::LookMsg::Type(super::TypeMsg::Reset)));
     look.settle(&[]);
     assert!(look.app.look.prefs.typography.is_default());
-    assert_eq!(theme::typography(), Type::TODAY);
+    assert_eq!(theme::typography(), Type::of(Typography::default(), fonts::installed()));
     step(&mut look, "key=escape");
     assert_eq!(look.app.view.popup, None, "esc closes the settings");
 }

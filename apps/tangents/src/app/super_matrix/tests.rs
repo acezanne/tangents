@@ -441,6 +441,31 @@ fn the_side_panels_transition_and_the_titles_options_are_the_projects() {
     assert!(!l.app.super_ui.look.panel);
 }
 
+/// Bright, dim off-scale and the columns' order are in the title, at the least width too, and
+/// nowhere else.
+#[test]
+fn what_the_grid_shows_is_switched_in_the_title() {
+    let Some(mut l) = sheet(&["size=1150x600"]) else { return };
+    press(&mut l, "click", "key");
+    assert!(l.app.super_ui.look.panel);
+    let first = |l: &crate::look::Look| (l.app.super_ui.bright, l.app.super_ui.dim_off, l.app.super_ui.look.chromatic);
+    let (bright, dim_off, chromatic) = first(&l);
+    assert!(!chromatic);
+    let key = place_of(&mut l, "key")[0].x;
+    for words in ["bright", "dim off-scale", "chromatic", "fifths"] {
+        let at = place_of(&mut l, words);
+        assert_eq!(at.iter().filter(|p| p.y < 44.0 && p.x < key).count(), 1, "{words}: once in the title: {at:?}");
+        // ("chromatic" is a scale's name too, in the key section's list.)
+        assert!(at.len() == 1 || words == "chromatic", "{words}: nowhere else: {at:?}");
+    }
+    for words in ["bright", "dim off-scale", "chromatic"] {
+        press(&mut l, "click", words);
+    }
+    assert_eq!(first(&l), (!bright, !dim_off, true));
+    press(&mut l, "click", "fifths");
+    assert!(!l.app.super_ui.look.chromatic);
+}
+
 #[test]
 fn the_side_panels_key_is_the_projects_and_its_notes_show_one_way_at_a_time() {
     let Some(mut l) = sheet(&["msg=super:panel"]) else { return };
@@ -553,6 +578,8 @@ fn the_display_options_survive_closing_and_a_restart() {
     send(&mut a, SuperMsg::Key(KeyMsg::Toggle));
     send(&mut a, SuperMsg::Key(KeyMsg::Part(Part::Tab)));
     send(&mut a, SuperMsg::Bright);
+    send(&mut a, SuperMsg::Dim);
+    let shows = (a.super_ui.bright, a.super_ui.dim_off);
     send(&mut a, SuperMsg::Chromatic(true));
     send(&mut a, SuperMsg::Absolute(true));
     for (k, v) in Knob::ALL.into_iter().zip([0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45]) {
@@ -572,7 +599,9 @@ fn the_display_options_survive_closing_and_a_restart() {
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
     assert_eq!(a.super_ui.look, want, "closed: kept");
     drop(a);
-    assert_eq!(boot().super_ui.look, want, "after a restart");
+    let a = boot();
+    assert_eq!(a.super_ui.look, want, "after a restart");
+    assert_eq!((a.super_ui.bright, a.super_ui.dim_off), shows);
 }
 
 #[test]

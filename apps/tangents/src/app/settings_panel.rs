@@ -48,7 +48,7 @@ const _: () = assert!(SMALL >= 12.0 && BODY > SMALL && TLDR > BODY && TAB > TLDR
 /// The grid: every row's inset at both sides, the label column, the value column, the space
 /// between columns; one indent step for sub-options; the space between rows and between groups.
 pub const INSET: f32 = 8.0;
-pub const LABEL_W: f32 = 100.0;
+pub const LABEL_W: f32 = 122.0;
 pub const VALUE_W: f32 = 44.0;
 pub const COL_GAP: f32 = 10.0;
 pub const INDENT: f32 = 16.0;

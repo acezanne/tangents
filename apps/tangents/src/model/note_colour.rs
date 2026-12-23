@@ -70,6 +70,17 @@ impl System {
         System::ALL.into_iter().find(|x| x.label() == s)
     }
 
+    /// The pitch class whose colour note `pc` gives to the mixed colour of a chord on `root`: its
+    /// own, but in the chromatic system. There a chord's notes lie far apart on the wheel (a
+    /// triad's by thirds of it) and would mix to grey, so each counts as far from the root as it
+    /// is by fifths: the chords mix as in [`System::Fifths`], from their own root's colour on.
+    pub fn mix_pc(self, root: u8, pc: u8) -> u8 {
+        match self {
+            System::Chromatic => (root % 12 + fifths_index(pc % 12 + 12 - root % 12)) % 12,
+            _ => pc % 12,
+        }
+    }
+
     /// Pitch class `pc`'s colour as defined (sRGB, 0..1).
     pub fn rgb(self, pc: u8) -> [f32; 3] {
         let pc = pc % 12;
@@ -186,6 +197,22 @@ mod tests {
 
     fn row(s: System) -> Vec<String> {
         (0..12).map(|pc| hex(s.rgb(pc))).collect()
+    }
+
+    #[test]
+    fn a_chromatic_chord_mixes_the_colours_its_like_has_by_fifths() {
+        // The root's place on the wheel names the chord by fifths it is like: C# as G, D as D …
+        for root in 0..12u8 {
+            let like = fifths_index(root);
+            assert_eq!(System::Chromatic.rgb(root), System::Fifths.rgb(like));
+            for step in 0..12 {
+                let c = System::Chromatic.rgb(System::Chromatic.mix_pc(root, root + step));
+                let f = System::Fifths.rgb(System::Fifths.mix_pc(like, like + step));
+                assert!(c.iter().zip(f).all(|(a, b)| (a - b).abs() < 1e-5), "{root} + {step}: {c:?} {f:?}");
+            }
+        }
+        assert_eq!([0, 4, 7].map(|pc| System::Chromatic.mix_pc(0, pc)), [0, 4, 1]);
+        assert_eq!([1, 5, 8].map(|pc| System::Castel.mix_pc(1, pc)), [1, 5, 8], "the others: each note its own");
     }
 
     #[test]

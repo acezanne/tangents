@@ -94,7 +94,7 @@ impl Tangents {
             .push(sp::setting("spacing", spacing))
             .push(sp::note(NO_SPACING))
             .push(sp::setting("kerning", kerning))
-            .push(sp::note("on: the fonts' own kerning (full text shaping). off: today's, unkerned."))
+            .push(sp::note("on: the fonts' own kerning (full text shaping). off: unkerned."))
             .push(sp::inset(controls::action_sm("reset typography", (!t.is_default()).then(|| msg(TypeMsg::Reset)), sp::SMALL)))
             .push(sp::inset(specimen()));
         column![fold, rows].spacing(sp::ROW_GAP + 4.0).into()

@@ -8,7 +8,8 @@ use iced::widget::button::Status;
 fn a_grid_tile_is_two_equal_halves_and_its_words_fit_the_lower_one() {
     assert_eq!(GRID_H, 2.0 * HALF_H);
     // Five lines at most: the name, the facts, the counts, the lineage, the sessions.
-    let lines = 1.3 * (TEXT_SM + 1.0) + 2.0 * 1.3 * CAPTION + 2.0 * GLYPH_H + 4.0 * 3.0;
+    let px = |p: f32| theme::page_text(crate::app::gallery::WELCOME_TEXT, || theme::sz(p));
+    let lines = 1.3 * px(TEXT_SM + 1.0) + 2.0 * 1.3 * px(CAPTION) + 2.0 * GLYPH_H + 4.0 * 3.0;
     assert!(lines + 2.0 * WORDS_PAD <= HALF_H, "{lines} and the padding in {HALF_H}");
     assert_eq!(CORNER, RADIUS - EDGE, "the picture's corners follow the tile's, inside its edge");
 }

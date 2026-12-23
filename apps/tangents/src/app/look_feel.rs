@@ -424,9 +424,9 @@ impl Tangents {
                      tab again fills every bar after. the piano roll's toggle is under its bar buttons.",
                 ),
                 sp::setting("wrap round", wrap),
-                sp::note("draw on past the end: a faint extension follows, and on release\nwhat lies past the end wraps round to the start."),
+                sp::note("draw on past the end: a faint extension follows, and on release what lies past the end wraps round to the start."),
                 sp::setting("shapes from notes", from_notes),
-                sp::note("midi and audio extract and the canvas margin: a smooth curve with\nthe fewest points that plays the same notes, or steps."),
+                sp::note("midi and audio extract and the canvas margin: a smooth curve with the fewest points that plays the same notes, or steps."),
                 sp::setting_valued("selection colour", colour_swatches(self.look.prefs.selection_colour, LookMsg::SelectionColour), self.look.prefs.selection_colour.name(theme::is_dark())),
                 sp::note("the canvas selection's dotted box, its grips and the marquee."),
                 sp::setting_valued("ghost note opacity", ghost, format!("{:.0} %", self.look.prefs.ghost() * 100.0)),
@@ -480,7 +480,7 @@ impl Tangents {
             vec![
                 line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples),
                 line("sound", !self.look.prefs.chime_off, LookMsg::Chime),
-                sp::note("calm rings across the window and a soft run up the key, on the\nscale preview's instrument."),
+                sp::note("calm rings across the window and a soft run up the key, on the scale preview's instrument."),
             ],
         )
     }

@@ -217,9 +217,6 @@ pub struct SliderLook {
     pub stacked: bool,
 }
 
-/// A caption's letters, a little generous (what a cut readout is cut to).
-const CAPTION_CH: f32 = 6.0;
-
 impl Tangents {
     /// How `t` is read and written.
     pub(super) fn io_kind(&self, t: &Target) -> IoKind {
@@ -506,7 +503,7 @@ impl Tangents {
             None => name,
         };
         let colour = if a.driven.is_some() { theme::accent() } else { theme::text() };
-        let readout = if look.cut { crate::ui::toolbar::cut_to(&a.readout(), (look.value_w / CAPTION_CH).floor() as usize) } else { a.readout() };
+        let readout = if look.cut { crate::ui::toolbar::cut_in(&a.readout(), look.value_w, |s| crate::ui::theme::text_w(s, crate::ui::theme::CAPTION)) } else { a.readout() };
         if look.stacked {
             // (The name's box is the line's rest: a double-click anywhere on it resets.)
             let head = super::shape_panel::HEAD_H;

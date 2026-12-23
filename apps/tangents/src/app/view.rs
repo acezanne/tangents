@@ -833,6 +833,7 @@ impl Tangents {
             missing: (0..crate::model::drums::ROWS.len()).any(|r| !map_for(id.as_deref().unwrap_or(DRUM_SYNTH)).sounds(r)),
             muted: self.studio.muted(t),
             soloed: self.studio.soloed(t),
+            room: self.view.avail_w,
             channel: if t == self.studio.base_drums { crate::model::mix::Channel::Drums } else { crate::model::mix::Channel::DrumTrack(t.0) },
             choices: (mine && self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
             custom: self.on_custom(t).then(|| {

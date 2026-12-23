@@ -82,13 +82,13 @@ fn the_panel_and_the_rail_stand_left_of_the_margin_wherever_they_fit() {
     let rail = theme::OUTER + theme::RAIL_W;
     for (margin_x, under, want) in [
         // The least room (the canvas right of the rail).
-        (116.0, 400.0, Stand::Over),
-        (176.0, 400.0, Stand::Over),
-        (178.0, 400.0, Stand::Under),
-        (178.0, 200.0, Stand::Row),
-        (240.0, 400.0, Stand::Under),
-        (242.0, 400.0, Stand::Beside),
-        (242.0, 0.0, Stand::Beside),
+        (122.0, 400.0, Stand::Over),
+        (182.0, 400.0, Stand::Over),
+        (184.0, 400.0, Stand::Under),
+        (184.0, 200.0, Stand::Row),
+        (246.0, 400.0, Stand::Under),
+        (248.0, 400.0, Stand::Beside),
+        (248.0, 0.0, Stand::Beside),
         // The owner's window.
         (296.0, 400.0, Stand::Beside),
         (700.0, 400.0, Stand::Beside),
