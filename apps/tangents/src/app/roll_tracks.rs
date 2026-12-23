@@ -652,7 +652,7 @@ impl Tangents {
         }
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
-            "caps lock turns note input on: the letter rows play the scale, ↑ ↓ octave, ← → velocity",
+            "caps lock turns note input on: the letter rows play the scale, ↑ ↓ octave, ← → velocity, held with a note alt repeats it on the grid, ctrl at half the rate, shift in triplets",
         ));
         r = r.push(self.snap_toggle(t, ((width - taken) / CAPTION_CH).floor().max(8.0) as usize));
         r = r.push(self.repeat_toggle());

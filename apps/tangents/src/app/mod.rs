@@ -105,6 +105,7 @@ pub mod movement;
 mod multitrack;
 mod note_clip;
 mod note_links;
+mod note_repeat;
 mod shape_clip;
 pub(crate) mod shape_panel;
 mod new_mix;
@@ -2474,6 +2475,7 @@ impl Tangents {
             }
             Message::Key(event) => {
                 self.lock_follow(Some(&event));
+                self.repeat_mods(&event);
                 // The quick tool switch: its key let go ends it, escape puts it away.
                 if self.quick_key_up(&event) {
                     return Task::none();
@@ -2485,7 +2487,7 @@ impl Tangents {
                     return Task::none();
                 }
                 // The keys between the screens, on every screen (see `nav`).
-                if let Some(n) = nav::nav_key(&event) {
+                if let Some(n) = nav::nav_key(&event).filter(|_| !self.repeat_holds(&event)) {
                     return self.nav_pressed(n);
                 }
                 // A key let go ends its note wherever focus went meanwhile.
@@ -2570,6 +2572,10 @@ impl Tangents {
                         }
                         _ => {}
                     }
+                    return Task::none();
+                }
+                // A note key down and a modifier repeating it: no shortcut acts (see `note_repeat`).
+                if self.repeat_press(&event).is_some() {
                     return Task::none();
                 }
                 // The aux solo's hold key (as the switch's control input, see `aux_solo`).

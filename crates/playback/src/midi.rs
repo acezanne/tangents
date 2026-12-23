@@ -154,6 +154,8 @@ pub struct MidiFeed {
     ports: Arc<MidiPorts>,
     /// tangents fork: what else hears the devices (see [`MidiFeed::set_tap`]).
     tap: Mutex<Option<MidiTap>>,
+    /// tangents fork: the keys held to repeat (see [`crate::repeat`]).
+    repeat: crate::repeat::RepeatKeys,
     incoming: Ring,
     /// Device threads write one at a time. Holds the ports ([`midi_port_bit`]) whose loss from
     /// a full queue is not written into the queue yet.
@@ -207,6 +209,7 @@ impl Default for MidiFeed {
         MidiFeed {
             ports: Arc::new(MidiPorts::default()),
             tap: Mutex::new(None),
+            repeat: crate::repeat::RepeatKeys::default(),
             incoming: Ring::new(INCOMING),
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
@@ -238,6 +241,11 @@ impl MidiFeed {
     /// Names of the ports events come from, by [`LiveMidi::port`].
     pub fn ports(&self) -> &Arc<MidiPorts> {
         &self.ports
+    }
+
+    /// tangents fork: the keys held to repeat on a grid (see [`crate::repeat`]).
+    pub fn repeat(&self) -> &crate::repeat::RepeatKeys {
+        &self.repeat
     }
 
     /// How many input ports are open.

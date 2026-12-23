@@ -965,6 +965,53 @@ fn a_midi_keyboard_plays_and_records_through_a_record_enabled_instrument() {
     assert_eq!(feed.take_recorded_lost(), 0);
 }
 
+/// tangents fork: keys held on a grid (see `repeat`), sixteenths at 120 bpm: 6000 frames.
+#[test]
+fn repeated_keys_are_heard_and_recorded_as_separate_notes_on_their_lines() {
+    let (mut st, tx, feed, ..) = keyboard_session();
+    feed.set_clock(1);
+    let grid = crate::repeat::RepeatGrid { n: 64, cycle: 15_360 };
+    tx.send(Cmd::Recording(true, 0)).unwrap();
+    // A loop of a beat: the lines go on round it.
+    tx.send(Cmd::Play { from: 1000, end: None, looped: Some(Range::new(0, 24_000)) }).unwrap();
+    let mut out = vec![0.0f32; 2048];
+    let mut now = 1i64;
+    let mut run = |st: &mut AudioState, n: usize| {
+        for _ in 0..n {
+            st.fill(&mut out, 2);
+            now += 1024 * 1_000_000 / 48_000;
+            feed.set_clock(now);
+        }
+    };
+    run(&mut st, 1);
+    feed.repeat().set_grid(Some(grid));
+    feed.repeat().hold(0, 0, 60, 90, false);
+    run(&mut st, 28);
+    feed.repeat().let_go(0, 60);
+    feed.receive(0, &[0x80, 60, 0]);
+    run(&mut st, 3);
+    let mut rec = Vec::new();
+    feed.take_recorded(&mut rec);
+    let ons: Vec<i64> = rec.iter().filter(|e| e.status == 0x90).map(|e| e.at).collect();
+    assert_eq!(ons, [6000, 12_000, 18_000, 0, 6000], "on the lines, to the sample: {rec:?}");
+    let offs: Vec<i64> = rec.iter().filter(|e| e.status == 0x80).map(|e| e.at).take(4).collect();
+    assert_eq!(offs, [9000, 15_000, 21_000, 3000], "half a step each");
+    let wrap = rec.iter().position(midi::RecordedMidi::is_wrap).unwrap();
+    assert_eq!(rec[..wrap].iter().filter(|e| e.status == 0x90).count(), 3, "the round's mark is in its place");
+    assert_eq!(rec.last().map(|e| e.status), Some(0x80), "the last one is let go");
+    // Stopped: heard at once at the session's tempo, and nothing hangs once let go.
+    tx.send(Cmd::Recording(false, 0)).unwrap();
+    tx.send(Cmd::Stop).unwrap();
+    assert!(!heard(&mut st, 60));
+    feed.repeat().hold(0, 0, 64, 100, false);
+    assert!(heard(&mut st, 2), "at once");
+    feed.repeat().let_go(0, 64);
+    assert!(!heard(&mut st, 60), "and ends");
+    rec.clear();
+    feed.take_recorded(&mut rec);
+    assert!(rec.is_empty(), "nothing is recorded while stopped");
+}
+
 #[test]
 fn a_full_midi_queue_releases_the_held_note_and_the_pedal_of_its_port_only() {
     // Either queue overflows: the one from the device (1024 events) and the audio thread's own

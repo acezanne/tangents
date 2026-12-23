@@ -66,10 +66,11 @@ const MODES_WIDE_FROM: f32 = 700.0;
 /// The panel's edge, the secondary side's padding.
 const EDGE: f32 = 1.0;
 const SIDE_PAD: f32 = 10.0;
-/// The mode's words: at most this many lines, this tall.
+/// The mode's haiku: its lines, each this tall.
 const ABOUT_LINES: usize = 3;
-const ABOUT_LINES_NARROW: usize = 5;
 const ABOUT_LINE_H: f32 = 14.0;
+/// Room for the longest line of a haiku.
+const HAIKU_W: f32 = 200.0;
 /// The title line's height.
 const TITLE_H: f32 = 24.0;
 /// Rows of the mode list in view at the least (the panel's height may hold more, see
@@ -145,6 +146,14 @@ pub(super) fn narrow_geo(width: f32) -> KeyGeo {
     KeyGeo { info_w: width - left - 2.0 * SIDE_PAD, h: h + 2.0 * PAD, shown: ((h - HINT_H) / MODE_H).floor() as usize, compact: true }
 }
 
+/// How wide the panel is over a grid `grid` wide: as wide, but where that would cut a haiku's
+/// lines (a small window) some way into the margin at its right.
+pub(super) fn panel_w(grid: f32) -> f32 {
+    let left = PAD + roots_w() + PAD + 1.0 + PAD + MODES_W_NARROW + PAD;
+    let least = left + EDGE + 2.0 * SIDE_PAD + HAIKU_W;
+    grid.max(least.min(grid + crate::model::viewport::TAIL))
+}
+
 /// The roots' column's height: twelve blocks and the gaps between.
 pub fn roots_h(compact: bool) -> f32 {
     if compact { 12.0 * ROOT_H_COMPACT + 11.0 * ROOT_GAP_COMPACT } else { 12.0 * ROOT_H + 11.0 * ROOT_GAP }
@@ -211,35 +220,6 @@ pub fn preview_target(tab: Channel, synth: TrackId, instruments: &[TrackId]) -> 
 /// the matrix open) and not opened by hand since.
 pub fn shown_folded(user: &[u64], hold: bool, except: &[u64], t: u64) -> bool {
     user.contains(&t) || (hold && !except.contains(&t))
-}
-
-/// `words` in lines of at most `chars` characters, at most `lines` of them (the last ends with
-/// "…" when there was more).
-pub fn wrap(words: &str, chars: usize, lines: usize) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
-    for w in words.split_whitespace() {
-        if !line.is_empty() && line.chars().count() + 1 + w.chars().count() > chars {
-            out.push(std::mem::take(&mut line));
-        }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(w);
-    }
-    if !line.is_empty() {
-        out.push(line);
-    }
-    if out.len() > lines {
-        out.truncate(lines);
-        if let Some(l) = out.last_mut() {
-            while l.chars().count() + 1 > chars {
-                l.pop();
-            }
-            l.push('…');
-        }
-    }
-    out
 }
 
 impl Tangents {
@@ -490,6 +470,7 @@ impl Tangents {
     /// (the roots' column's or the info's, whichever is taller); the mode list's rows (as many
     /// as that height holds, never fewer than [`MODES_SHOWN`]).
     fn key_geo_at(&self, width: f32, compact: bool) -> KeyGeo {
+        let width = panel_w(width);
         let (root, mode) = self.studio.key();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
         let left = PAD + roots_w() + PAD + 1.0 + PAD + mode_w + PAD;
@@ -502,8 +483,8 @@ impl Tangents {
         KeyGeo { info_w, h: content_h + 2.0 * PAD + 2.0 * EDGE, shown, compact }
     }
 
-    /// The panel, `width` wide (the canvas's grid); while closed an empty slot (the column keeps
-    /// its shape).
+    /// The panel over the canvas's grid, `width` wide (see [`panel_w`]); while closed an empty
+    /// slot (the column keeps its shape).
     pub(super) fn key_panel(&self, width: f32) -> Element<'_, Message> {
         if !self.view.key_panel {
             return space().height(0).into();
@@ -515,7 +496,7 @@ impl Tangents {
         let show = KeyShow { root, mode, geo: g, mode_w, top: self.view.key_list_top, one: None, play };
         let panel = container(self.key_body(&show))
             .padding(Padding { top: EDGE, bottom: EDGE, left: 0.0, right: EDGE })
-            .width(width)
+            .width(panel_w(width))
             .height(g.h)
             .style(theme::panel);
         container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
@@ -634,13 +615,9 @@ impl Tangents {
         if !own_line {
             title = title.push(close_button());
         }
-        let words = mode_info::info(mode).unwrap_or("");
-        let chars = ((w / 5.1) as usize).max(16);
-        let most = if own_line { ABOUT_LINES_NARROW } else { ABOUT_LINES };
-        let lines = wrap(words, chars, most);
-        let mut about = Column::new().spacing(1).height(most as f32 * ABOUT_LINE_H);
-        for l in lines {
-            about = about.push(text(l).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
+        let mut about = Column::new().spacing(1).height(ABOUT_LINES as f32 * ABOUT_LINE_H + if own_line { 6.0 } else { 0.0 });
+        for l in mode_info::haiku(mode).unwrap_or(&[""; ABOUT_LINES]) {
+            about = about.push(text(*l).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
         }
         let sheet = Sheet {
             tab: spelling::tab(self.view.tab_inst, &notes),

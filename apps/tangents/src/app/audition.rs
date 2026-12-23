@@ -219,7 +219,22 @@ impl Audition {
         self.send(&[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
     }
 
+    /// The keys held to repeat, as the audio thread strikes them.
+    pub fn repeat(&self) -> &soundcraft_playback::repeat::RepeatKeys {
+        self.feed.repeat()
+    }
+
+    /// A key of the computer keyboard is held to repeat (see `note_repeat`); `sounds`: its note
+    /// was struck already ([`Audition::key_down`]).
+    pub fn key_repeat(&mut self, channel: u8, pitch: u8, velocity: u8, sounds: bool) {
+        self.repeat().hold(self.port, channel.clamp(1, 16) - 1, pitch, velocity, sounds);
+        self.held.hear(self.port, &[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
+    }
+
+    /// A key let go, repeating or not. (The repeat first: its last strike is then before the
+    /// note-off.)
     pub fn key_up(&mut self, channel: u8, pitch: u8) {
+        self.repeat().let_go(channel.clamp(1, 16) - 1, pitch);
         self.send(&[status(0x80, channel), pitch & 0x7f, 0]);
     }
 

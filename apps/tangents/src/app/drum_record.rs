@@ -132,6 +132,11 @@ impl Tangents {
         }
     }
 
+    /// Whether key `code` is a pad of an armed drum track.
+    pub(super) fn drum_takes(&self, code: Code) -> bool {
+        self.drum_armed().is_some() && dt::key_row(code).is_some()
+    }
+
     /// Row `row` of drum track `t` struck from key `code`: its variation named, its note on the
     /// app's port (the realtime path, as the piano roll's computer keyboard).
     fn drum_strike(&mut self, t: TrackId, code: Code, row: usize, velocity: u8) {

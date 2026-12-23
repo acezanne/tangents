@@ -5,9 +5,9 @@
 //! root nearest c3, the row over it (q … ]) the same an octave up, the bottom row (z … /) an
 //! octave down. ↑ and ↓ move all three by an octave, ← and → the velocity by 8.
 //!
-//! While it is on those keys play and none of their shortcuts act; with cmd, ctrl or alt they
-//! are shortcuts as ever, and the digits (the drum row mutes), space, escape and delete keep
-//! theirs. A focused text field takes its typing first: nothing plays then.
+//! While it is on those keys play and none of their shortcuts act; with cmd they are shortcuts
+//! as ever, and the digits (the drum row mutes), space, escape and delete keep theirs. Alt, ctrl
+//! and shift repeat the note on the grid (see `note_repeat`). A focused text field takes its typing first: nothing plays then.
 //!
 //! The notes go to the instrument being edited (`Studio::synth`: the piano roll instrument
 //! being edited, else the canvas instrument in front), on the app's own MIDI port like the
@@ -145,6 +145,17 @@ impl Feel {
     }
 }
 
+/// A key down.
+#[derive(Clone, Copy, Debug)]
+pub struct Down {
+    code: Code,
+    pub(super) pitch: u8,
+    /// 1-based.
+    pub(super) channel: u8,
+    /// Its note was struck as it was pressed (one that began repeating is struck on the grid).
+    pub(super) sounds: bool,
+}
+
 /// Reads whether caps lock is on (none where the system cannot say).
 pub type LockReader = Box<dyn Fn() -> Option<bool>>;
 
@@ -155,16 +166,17 @@ pub struct ComputerKeys {
     /// The system's caps lock (none in tests and the look-only instance: then the lock's key
     /// presses are followed).
     pub lock: Option<LockReader>,
-    /// Keys down: (key, pitch, channel 1-based).
-    held: Vec<(Code, u8, u8)>,
+    pub(super) held: Vec<Down>,
+    /// The modifiers held (see `note_repeat`).
+    pub(super) mods: keyboard::Modifiers,
     /// The instrument the held notes play on.
-    track: Option<TrackId>,
+    pub(super) track: Option<TrackId>,
 }
 
 impl ComputerKeys {
     #[cfg(test)]
     pub fn held(&self) -> Vec<u8> {
-        self.held.iter().map(|h| h.1).collect()
+        self.held.iter().map(|h| h.pitch).collect()
     }
 }
 
@@ -210,10 +222,11 @@ impl Tangents {
 
     /// Ends every note the computer keyboard holds.
     pub(super) fn release_computer_keys(&mut self) {
-        for (_, pitch, channel) in std::mem::take(&mut self.rolls_ui.keys.held) {
-            self.audition.key_up(channel, pitch);
+        for k in std::mem::take(&mut self.rolls_ui.keys.held) {
+            self.audition.key_up(k.channel, k.pitch);
         }
         self.rolls_ui.keys.track = None;
+        self.repeat_follow();
     }
 
     /// The hint by the icon: "a plays c3 · velocity 100".
@@ -225,32 +238,47 @@ impl Tangents {
     pub(super) fn computer_key(&mut self, event: &keyboard::Event) -> Option<()> {
         match event {
             keyboard::Event::KeyReleased { physical_key: Physical::Code(code), .. } => self.key_let_go(*code),
-            keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, repeat, .. } => {
-                if !self.rolls_ui.keys.on || modifiers.command() || modifiers.control() || modifiers.alt() {
+            keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, .. } => {
+                if !self.rolls_ui.keys.on {
                     return None;
                 }
-                match act(*code)? {
-                    KeyAct::Note { .. } | KeyAct::Octave(_) if *repeat => {}
-                    KeyAct::Note { octave, step } => self.key_note(*code, octave, step),
-                    a => {
-                        self.rolls_ui.keys.feel.step(a);
-                        self.say_keys("");
-                    }
+                if modifiers.command() || modifiers.control() || modifiers.alt() {
+                    // (An armed drum track's pads are not played by the instrument.)
+                    let begins = Self::repeat_begins(*modifiers, act(*code)?) && !self.drum_takes(*code);
+                    begins.then_some(())?;
                 }
-                Some(())
+                self.key_act(event)
             }
             _ => None,
         }
     }
 
+    /// A pressed key's note, or its step of the octave or the velocity.
+    pub(super) fn key_act(&mut self, event: &keyboard::Event) -> Option<()> {
+        let keyboard::Event::KeyPressed { physical_key: Physical::Code(code), repeat, .. } = event else { return None };
+        match act(*code)? {
+            KeyAct::Note { .. } | KeyAct::Octave(_) if *repeat => {}
+            KeyAct::Note { octave, step } => self.key_note(*code, octave, step),
+            a => {
+                self.rolls_ui.keys.feel.step(a);
+                if self.audition.repeat().grid().is_some() {
+                    self.repeat_held();
+                }
+                self.say_keys("");
+            }
+        }
+        Some(())
+    }
+
     /// Key `code`'s note ends (not while another key holds the same one).
     fn key_let_go(&mut self, code: Code) -> Option<()> {
         let held = &mut self.rolls_ui.keys.held;
-        let i = held.iter().position(|h| h.0 == code)?;
-        let (_, pitch, channel) = held.swap_remove(i);
-        if !held.iter().any(|h| (h.1, h.2) == (pitch, channel)) {
-            self.audition.key_up(channel, pitch);
+        let i = held.iter().position(|h| h.code == code)?;
+        let k = held.swap_remove(i);
+        if !held.iter().any(|h| (h.pitch, h.channel) == (k.pitch, k.channel)) {
+            self.audition.key_up(k.channel, k.pitch);
         }
+        self.repeat_follow();
         Some(())
     }
 
@@ -269,10 +297,15 @@ impl Tangents {
         let (root, mode) = self.studio.key();
         let Some(pitch) = pitch(root, &mode, feel.octave + octave, step) else { return };
         let channel = self.studio.audition_channel(t);
-        self.audition.key_down(channel, pitch, feel.velocity);
-        let k = &mut self.rolls_ui.keys;
-        k.held.push((code, pitch, channel));
-        k.track = Some(t);
+        self.rolls_ui.keys.track = Some(t);
+        // Repeating, its first strike is the grid's too.
+        let lines = self.repeat_lines();
+        match lines {
+            Some(_) => self.audition.key_repeat(channel, pitch, feel.velocity, false),
+            None => self.audition.key_down(channel, pitch, feel.velocity),
+        }
+        self.rolls_ui.keys.held.push(Down { code, pitch, channel, sounds: lines.is_none() });
+        self.repeat_follow();
     }
 
     /// The instrument being edited changed, or the transport stopped: the held notes end.
@@ -280,6 +313,8 @@ impl Tangents {
         if self.rolls_ui.keys.track.is_some_and(|h| h != self.studio.synth) {
             self.release_computer_keys();
         }
+        // The grid may be another.
+        self.repeat_follow();
     }
 
     /// A name typed while caps lock plays notes is lowercase, as the app's names are.

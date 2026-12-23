@@ -190,6 +190,8 @@ pub(crate) struct AudioState {
     /// Times loop recording went back to the start of the loop since the take was last written
     /// to. A short loop goes round several times in one callback.
     midi_wraps: u8,
+    /// tangents fork: held keys struck on a grid (see `repeat`).
+    repeater: super::repeat::Repeater,
     /// tangents fork: the free-running tracks' clock (see `soundcraft_mix::FreeRun`): where
     /// playback started plus what has played since, straight through loop wraps.
     free_pos: Samples,
@@ -301,6 +303,7 @@ impl AudioState {
             midi_flag_seen: [i64::MIN; 64],
             midi_speed: 1.0,
             midi_wraps: 0,
+            repeater: super::repeat::Repeater::default(),
             free_pos: 0,
             midi_ended: None,
             midi_stopped: None,
@@ -627,6 +630,7 @@ impl AudioState {
             let free_run = self.mix.free_run.as_deref();
             stops.retime(map, |t| free_run.is_some_and(|f| f.locked(t).is_none() && f.mode(t).is_some()));
         }
+        self.repeater.retime(map);
         self.shared.position.store(self.pos, Ordering::Relaxed);
         self.shared.free_position.store(self.free_pos, Ordering::Relaxed);
     }
@@ -866,6 +870,8 @@ impl AudioState {
                     marks &= !bit;
                 }
             }
+            // What the repeated keys played before it (tangents fork, see `repeat`).
+            take.repeated(&mut self.repeater, take_age, take_now, per_us);
             // Asked for every event: a pass may begin while the queue is being read.
             take.event(stamp, take_age, &e);
             // From before its port's loss: its release may be among what was lost.
@@ -884,6 +890,8 @@ impl AudioState {
                 unplayed |= midi_port_bit(e.port);
             }
         }
+        take.repeated(&mut self.repeater, i64::MIN, take_now, per_us);
+        self.repeater.forget_logged();
         if record {
             // Nothing arrived after these losses: their marks close the callback's events.
             while let Some((bit, at)) = next_mark(&lost_time, marks, i64::MAX) {
@@ -1007,6 +1015,10 @@ impl AudioState {
             ring.pop_into(&mut self.mix.input, n, self.session.sample_rate.hz());
         }
         self.due_midi(n);
+        if let Some(feed) = &self.midi {
+            let block = super::repeat::Block { pos: self.pos, frames: n as i64, playing: self.playing };
+            self.repeater.block(feed.repeat(), &self.session, block, &mut self.mix.midi);
+        }
         self.mix.monitor_only = !self.playing;
         self.mix.recording = self.recording;
         self.mix.free_clock = self.playing.then_some(self.free_pos - self.region_back);
@@ -1343,6 +1355,17 @@ impl TakeWriter<'_> {
         if self.within(stamp) {
             let at = self.at(age);
             self.feed.record(at, e);
+        }
+    }
+
+    /// tangents fork: write down what the repeated keys (see `repeat`) played at least `age`
+    /// session frames ago. They were played at a place of the timeline, so their age is exact;
+    /// the time they are part of the pass by is that age before `now`, at `per_us` frames a
+    /// microsecond.
+    fn repeated(&mut self, r: &mut super::repeat::Repeater, age: i64, now: i64, per_us: f64) {
+        while let Some((old, e)) = r.next_logged(age) {
+            let ago = if per_us > 0.0 { (old.max(0) as f64 / per_us) as i64 } else { 0 };
+            self.event(now.saturating_sub(ago), old, &e);
         }
     }
 

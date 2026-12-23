@@ -214,10 +214,14 @@ fn drum_and_audio_tracks_fold_while_the_panel_or_the_matrix_is_open() {
 }
 
 #[test]
-fn long_words_wrap_into_at_most_the_lines_given() {
-    let l = wrap("one two three four five six seven", 10, 2);
-    assert_eq!(l.len(), 2);
-    assert!(l.iter().all(|x| x.chars().count() <= 10), "{l:?}");
-    assert!(l[1].ends_with('…'));
-    assert_eq!(wrap("short", 10, 3), vec!["short"]);
+fn every_haiku_fits_the_chord_sheets_column_and_the_panel_line_by_line() {
+    let w = super::narrow_geo(crate::app::super_panel::KEY_W).info_w.min(HAIKU_W);
+    assert!(panel_w(364.0) > 364.0 && panel_w(364.0) <= 364.0 + crate::model::viewport::TAIL, "wider over a small grid, within its margin");
+    assert_eq!(panel_w(600.0), 600.0, "as wide as the grid where that is room enough");
+    for m in crate::model::scales::mode_names() {
+        for l in crate::model::mode_info::haiku(m).unwrap() {
+            let has = crate::ui::theme::text_w(l, crate::ui::theme::CAPTION);
+            assert!(has <= w, "{m}: \"{l}\" is {has} wide, the column {w}");
+        }
+    }
 }

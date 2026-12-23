@@ -52,6 +52,7 @@ pub mod devices;
 pub mod midi;
 pub mod midi_out;
 pub mod record;
+pub mod repeat;
 // tangents fork: the latest samples of the main output.
 pub mod scope;
 pub mod session_rec;
