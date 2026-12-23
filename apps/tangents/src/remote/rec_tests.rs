@@ -8,7 +8,7 @@ const TOKEN: &str = "R3c-_abcdefghijklmnopqr";
 
 fn server() -> Server {
     let sink: Sink = Arc::new(|_, _| {});
-    Server::start_with(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), sink, TOKEN.into()).unwrap()
+    Server::start_with(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), sink, Jam::silent(), TOKEN.into()).unwrap()
 }
 
 fn device(s: &Server) -> Device {

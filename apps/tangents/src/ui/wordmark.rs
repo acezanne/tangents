@@ -216,6 +216,18 @@ pub fn rest() -> &'static [Vec<Pt>] {
     })
 }
 
+/// The line at rest as an SVG path (design units, whole ones), for the phone's page.
+pub fn svg_path() -> String {
+    let mut out = String::new();
+    for s in STROKES {
+        out += &format!("M{:.0} {:.0}", s[0].0, s[0].1);
+        for [_, b, c, d] in segments(s) {
+            out += &format!("C{:.0} {:.0} {:.0} {:.0} {:.0} {:.0}", b.0, b.1, c.0, c.1, d.0, d.1);
+        }
+    }
+    out
+}
+
 /// The word's box at rest: (left top, right bottom).
 pub fn extent() -> (Pt, Pt) {
     rest()

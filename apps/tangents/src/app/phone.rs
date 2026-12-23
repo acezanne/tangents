@@ -10,7 +10,8 @@
 //! devices sent, so nothing echoes back) go to the server. While the link is on the app ticks
 //! often, so a phone's move shows on the panel within a few tens of milliseconds.
 //!
-//! An open recording helper is mirrored at the top of every device's page (see `rec`).
+//! An open recording helper is mirrored on every device's page (see `rec`), and the mobile
+//! canvas plays an instrument from there (see `mobile_canvas`).
 
 use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
@@ -59,6 +60,7 @@ pub struct PhoneState {
     sent: BTreeMap<u64, [f32; 2]>,
     /// When the network's address was last looked at (it may change while the link is on).
     checked: Option<std::time::Instant>,
+    canvas: mobile_canvas::Canvas,
     /// Tests: a link on loopback follows the "network" too.
     #[cfg(test)]
     follow_loopback: bool,
@@ -99,12 +101,17 @@ impl Tangents {
             hub.set(Control::Panel { id, axis: 1 }, v[1]);
             waker.ping();
         });
-        match Server::start(ip, sink) {
+        let waker = self.wake.waker();
+        let jam = remote::Jam::new(Arc::new(self.audition.sender()), Arc::new(move || waker.ping()));
+        match Server::start(ip, sink, jam) {
             Ok(s) => {
                 self.phone.link = s.url();
                 self.phone.qr = QrCode::encode(self.phone.link.as_bytes());
                 self.phone.sent.clear();
                 self.phone.error = None;
+                s.set_look(mobile_canvas::look());
+                // (What a phone left untried on the link before is gone with its lane.)
+                self.phone_canvas_drop();
                 self.phone.server = Some(s);
                 self.phone_tick();
             }
@@ -113,6 +120,7 @@ impl Tangents {
     }
 
     pub(super) fn phone_stop(&mut self) {
+        self.phone_canvas_drop();
         self.phone.server = None;
         self.phone.stand_in = None;
         self.phone.qr = None;
@@ -168,6 +176,7 @@ impl Tangents {
         }
         self.phone.sent.extend(changed);
         self.phone_rec_tick();
+        self.phone_canvas_tick();
     }
 
     /// The LED and its word, for the panel's header.
@@ -247,6 +256,7 @@ impl Tangents {
     }
 }
 
+pub(super) mod mobile_canvas;
 mod rec;
 
 #[cfg(test)]

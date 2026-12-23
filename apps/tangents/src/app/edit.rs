@@ -756,6 +756,7 @@ impl Tangents {
         // The computer keyboard stays on; its notes end. The play strip's rounds go.
         self.release_computer_keys();
         self.strip_forget();
+        self.phone_canvas_forget();
         let keys = std::mem::take(&mut self.rolls_ui.keys);
         self.rolls_ui = super::roll_tracks::RollsUi::default();
         self.rolls_ui.keys = keys;

@@ -145,6 +145,15 @@ impl Audition {
         self.held.hear(self.port, bytes);
     }
 
+    /// Sends on the app's own port from any thread (the phone's notes, see `remote::jam`).
+    pub fn sender(&self) -> impl Fn(&[u8]) + Send + Sync + 'static {
+        let (feed, port, held) = (Arc::clone(&self.feed), self.port, Arc::clone(&self.held));
+        move |bytes| {
+            feed.receive(port, bytes);
+            held.hear(port, bytes);
+        }
+    }
+
     /// The app's own port (auditions, the computer keyboard) on the feed.
     pub fn port(&self) -> u8 {
         self.port

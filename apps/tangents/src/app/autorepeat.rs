@@ -183,6 +183,13 @@ impl Tangents {
         }
     }
 
+    /// The canvas' shapes as they are now: none of them waits to be suggested from (a loop placed
+    /// from the phone repeats already).
+    pub(super) fn autorepeat_seen(&mut self) {
+        self.ar.ids = self.canvas.shapes.iter().map(|s| s.id).collect();
+        self.ar.pending = None;
+    }
+
     /// A shape finished drawing (shape `id`): its repeats (see `model::autorepeat::shape_plan`).
     fn suggest_shape(&mut self, id: u64) {
         self.suggest_shapes(&[id]);

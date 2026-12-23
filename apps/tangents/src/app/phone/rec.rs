@@ -37,7 +37,9 @@ impl Tangents {
         let mine = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
         match a {
             RecAction::Start => {
-                if self.rec.lane.is_none() {
+                if self.rec.lane.as_ref().is_some_and(|l| l.phone_loop.is_some()) {
+                    self.rec.note = Some("a loop from the canvas is being tried: apply or discard it first".into());
+                } else if self.rec.lane.is_none() {
                     let r = self.start_take(t);
                     if let Err(e) = r {
                         self.rec.note = Some(e);
@@ -74,7 +76,7 @@ impl Tangents {
         let t = self.rec.open?;
         let rec = self.rec_of(t);
         let name = self.studio.engine.session().track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase());
-        let c = self.audio_color(t);
+        let c = crate::ui::theme::track_ink(self.audio_color(t));
         let color = [c.r, c.g, c.b].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
         Some(RecView { track: t.0, name, color, take: self.phone_take_view(), monitor: rec.monitor, note: self.rec.note.clone() })
     }
@@ -82,7 +84,8 @@ impl Tangents {
     /// Where the take is, in whole bars and seconds (so the devices hear of it as often as that
     /// changes, not every tick).
     fn phone_take_view(&self) -> TakeView {
-        let Some(l) = &self.rec.lane else { return TakeView::Idle };
+        // (Another track's lane, as a loop tried from the mobile canvas, is not this helper's.)
+        let Some(l) = self.rec.lane.as_ref().filter(|l| Some(l.track) == self.rec.open) else { return TakeView::Idle };
         if !l.capturing() {
             return TakeView::Keeping;
         }

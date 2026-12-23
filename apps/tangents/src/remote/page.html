@@ -4,171 +4,208 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="{{bar}}">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#04050b">
+<meta name="theme-color" content="{{ground}}">
 <title>tangents</title>
 <style>
-  :root { --red: #b84e4d; --line: rgba(255,255,255,.34); --faint: rgba(255,255,255,.44); --dim: rgba(255,255,255,.65); }
+  /* The colours are the app's (see `remote::Look`): the same tokens as its theme. */
+  :root { color-scheme: {{scheme}}; {{vars}} }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* One plain ground everywhere: the phone's status bar takes it from the page. */
+  html, body { background: var(--bg); }
   html, body {
     position: fixed; inset: 0; overflow: hidden; height: 100%;
-    background: radial-gradient(120% 90% at 50% 0%, #10132a 0%, #070814 55%, #03040a 100%);
-    color: #fff; font: 13px/1.3 -apple-system, system-ui, "Helvetica Neue", sans-serif;
+    color: var(--text); font: 13px/1.3 -apple-system, system-ui, "Helvetica Neue", sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
     touch-action: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent;
   }
-  body { display: flex; flex-direction: column; }
+  body { display: flex; flex-direction: column; --side: max(12px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* The app's controls: hairline capsules, the chosen option on a lighter ground; a small
+     light for a switch; outlined pills for actions. */
+  button, select { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  button:focus-visible, select:focus-visible, canvas:focus-visible, .pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { cursor: default; }
+  .cap { display: block; margin: 0 0 4px 2px; color: var(--dim); font-size: 11px; }
+  .seg { display: flex; height: 34px; border: 1px solid var(--line2); border-radius: 999px; overflow: hidden; }
+  .seg button { flex: 1; min-width: 0; padding: 0 2px; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .seg button + button { border-left: 1px solid var(--line2); }
+  .seg button[aria-pressed="true"] { background: var(--s3); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .seg button:focus-visible { outline-offset: -3px; border-radius: 12px; }
+  .pill { height: 30px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  .pill:active { background: var(--s2); }
+  .pill.main { border-color: var(--accent2); color: var(--accent); }
+  .pill:disabled { color: var(--faint); border-color: var(--line); }
+  .round { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line2); border-radius: 50%; font-size: 17px; font-weight: 300; }
+  .round:active { background: var(--s2); }
+  .round:disabled { color: var(--faint); border-color: var(--line); }
+  .tog { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--dim); }
+  .tog::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--edge); }
+  .tog[aria-pressed="true"] { color: var(--text); }
+  .tog[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .tog b { font-weight: 400; color: var(--dim); font-size: 11px; }
+
   header {
-    position: relative; flex: none; height: calc(40px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
-    display: flex; align-items: center; gap: 10px; letter-spacing: .04em;
+    flex: none; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--side) 0;
+    display: flex; align-items: center; gap: 12px;
   }
-  header b { font-weight: 300; font-size: 15px; letter-spacing: .12em; }
-  header .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--faint); }
-  header .dot.on { background: var(--red); border-color: var(--red); box-shadow: 0 0 8px var(--red); }
-  header span { color: var(--faint); font-size: 11px; }
+  header h1 { flex: none; height: 26px; }
+  header svg.logo { display: block; height: 26px; width: auto; fill: none; stroke: var(--text); stroke-width: 26; stroke-linecap: round; stroke-linejoin: round; }
+  header .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--edge); }
+  header .dot.on { background: var(--sig); border-color: var(--sig); box-shadow: 0 0 8px var(--sig); }
+  header .link { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--dim); font-size: 11px; white-space: nowrap; }
+  .tabs { margin-left: auto; display: flex; gap: 6px; }
+  .tabs button { display: grid; place-items: center; width: 40px; height: 36px; border: 1px solid transparent; border-radius: 999px; color: var(--dim); }
+  .tabs button[aria-selected="true"] { color: var(--text); background: var(--wash); border-color: var(--accent2); }
+  .tabs svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+  #tabrec circle + circle { fill: var(--rec); stroke: none; }
+  .tab { flex: 1; min-height: 0; }
+
+  /* The mobile canvas. */
+  #jam { display: flex; flex-direction: column; gap: 8px; padding: 4px var(--side) max(10px, env(safe-area-inset-bottom)); }
+  .tools { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+  .who { grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .pick { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 999px; }
+  .pick i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--faint); }
+  .pick select { flex: 1; min-width: 0; height: 100%; outline: none; text-overflow: ellipsis; }
+  .pick option { background: var(--pop); color: var(--text); }
+  .pick select:disabled { color: var(--dim); opacity: 1; }
+  .pick svg { flex: none; width: 10px; height: 10px; fill: none; stroke: var(--dim); stroke-width: 1.5; pointer-events: none; }
+  .who output { min-width: 40px; text-align: center; color: var(--dim); font-size: 11px; }
+  .lane { flex: none; display: flex; gap: 8px; height: 76px; }
+  .scope { position: relative; flex: 1; min-width: 0; border: 1px solid var(--rail); border-radius: 4px; background: var(--field); overflow: hidden; }
+  .scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .scope p { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 14px; color: var(--dim); font-size: 11px; text-align: center; pointer-events: none; }
+  #bars { position: absolute; inset: 0; display: flex; }
+  #bars button { flex: 1; min-width: 0; touch-action: none; }
+  #bars button:focus-visible { outline-offset: -3px; }
+  .lane .acts { flex: none; width: 78px; display: flex; flex-direction: column; justify-content: space-between; }
+  .lane .acts .pill { height: 35px; padding: 0; }
+  #jnote { flex: none; color: var(--err); font-size: 12px; }
+  .field { position: relative; flex: 1; min-height: 0; border: 1px solid var(--rail); border-radius: 6px; background: var(--field); overflow: hidden; }
+  .field canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  .field canvas:focus-visible { outline-offset: -2px; }
+  .field p { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 24px; color: var(--dim); text-align: center; pointer-events: none; }
+
+  /* The controller. */
   main {
-    position: relative; flex: 1; min-height: 0;
-    padding: 8px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    position: relative; padding: 8px var(--side) max(16px, env(safe-area-inset-bottom));
     display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 18px;
   }
   .ctl { display: flex; flex-direction: column; gap: 6px; }
   .ctl .name { color: var(--dim); font-size: 12px; text-transform: lowercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ctl .read { color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
-  .surface { position: relative; border: 1px solid var(--line); border-radius: 10px; touch-action: none; }
-  .surface .h, .surface .v { position: absolute; background: rgba(255,255,255,.10); }
+  .ctl .read { color: var(--dim); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .surface { position: relative; border: 1px solid var(--line2); border-radius: 6px; background: var(--s1); touch-action: none; }
+  .surface .h, .surface .v { position: absolute; background: var(--line); }
   .surface .h { left: 0; right: 0; height: 1px; }
   .surface .v { top: 0; bottom: 0; width: 1px; }
-  .surface .track { position: absolute; top: 14px; bottom: 14px; left: 50%; width: 1px; background: var(--line); }
+  .surface .track { position: absolute; top: 14px; bottom: 14px; left: 50%; width: 1px; background: var(--line2); }
   .puck {
     position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
-    background: var(--red); box-shadow: 0 0 14px rgba(184,78,77,.75); pointer-events: none;
+    background: var(--sig); box-shadow: 0 0 14px var(--sig); pointer-events: none;
   }
   .slider .puck { width: 34px; height: 14px; margin: -7px 0 0 -17px; border-radius: 7px; }
-  .held { border-color: rgba(255,255,255,.75); }
-  .empty { color: var(--faint); text-align: center; max-width: 280px; line-height: 1.6; }
-  body.recording .empty { display: none; }
+  .held { border-color: var(--edge); }
+  .empty { color: var(--dim); text-align: center; max-width: 280px; line-height: 1.6; }
 
-  /* The recording remote: the open recording helper, on top. */
-  :root { --rec: #ff6b78; --recdeep: #c23446; --mint: hsl(167, 68%, 72%); }
-  #rec {
-    flex: none; display: grid; gap: 12px 16px;
-    grid-template-columns: 1fr; grid-template-areas: "head" "state" "go" "set";
-    margin: 2px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
-    padding: 14px 14px 16px; border: 1px solid var(--line); border-radius: 18px;
-    background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
-  }
-  #rec[hidden] { display: none; }
-  #rec.live { border-color: rgba(255,107,120,.7); box-shadow: 0 0 0 1px rgba(255,107,120,.25), 0 0 28px rgba(194,52,70,.35); }
-  .rhead { grid-area: head; display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .rhead .sw { flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--mint); }
-  .rhead .trk { font-size: 15px; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .rhead .tag { margin-left: auto; flex: none; color: var(--dim); font-size: 11px; letter-spacing: .08em; text-transform: lowercase; }
-  .rstate { grid-area: state; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  .rstate .big { font-size: 24px; font-weight: 300; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
-  .rstate .big b { font-weight: 600; }
-  .rstate .big .lamp { display: inline-block; width: .62em; height: .62em; margin-right: .35em; border-radius: 50%; background: var(--rec); box-shadow: 0 0 10px var(--rec); vertical-align: .02em; animation: beat 1.2s ease-in-out infinite; }
-  .prog.idle { visibility: hidden; }
+  /* The recording helper, as the app's: a card on the secondary ground. */
+  #rec { display: grid; align-content: center; overflow-y: auto; touch-action: pan-y; padding: 8px var(--side) max(16px, env(safe-area-inset-bottom)); }
+  .card { display: grid; gap: 16px; padding: 16px; border: 1px solid var(--line2); border-radius: 12px; background: var(--card); }
+  .rhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .rhead .sw { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--faint); }
+  .rhead .trk { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rhead .tag { margin-left: auto; flex: none; color: var(--dim); font-size: 11px; }
+  .rstate { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .rstate .big { font-size: 22px; font-weight: 300; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .rstate .big b { font-weight: 500; }
+  .rstate .big .lamp { display: inline-block; width: .5em; height: .5em; margin-right: .4em; border-radius: 50%; background: var(--rec); box-shadow: 0 0 10px var(--rec); vertical-align: .08em; animation: beat 1.2s ease-in-out infinite; }
   .rstate .sub { color: var(--dim); font-size: 12px; min-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .prog { position: relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
-  .prog i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--rec); }
-  .prog.until i { width: 100% !important; background: repeating-linear-gradient(90deg, var(--rec) 0 14px, rgba(255,107,120,.45) 14px 28px); }
   .meter { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .meter[hidden] { display: none; }
-  .meter .bar { position: relative; flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.10); overflow: hidden; }
-  .meter .lv { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #4fbf8f 0%, #4fbf8f 70%, #e8c35a 83%, #ff6b78 92%); background-size: var(--mw, 300px) 100%; }
-  .meter .pk { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; opacity: .8; }
-  .meter .zero { position: absolute; top: 0; bottom: 0; left: 83.33%; width: 1px; background: rgba(255,255,255,.22); }
+  .meter .bar { position: relative; flex: 1; height: 6px; border-radius: 3px; background: var(--s2); overflow: hidden; }
+  .meter .lv { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--accent) 0%, var(--accent) 80%, var(--rec) 90%); background-size: var(--mw, 300px) 100%; }
+  .meter .pk { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
+  .meter .zero { position: absolute; top: 0; bottom: 0; left: 83.33%; width: 1px; background: var(--edge); }
   .meter .db { width: 52px; text-align: right; }
-  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; -webkit-appearance: none; appearance: none; }
-  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   .go {
-    grid-area: go; position: relative; display: flex; align-items: center; justify-content: center; gap: 16px;
-    min-height: 96px; border-radius: 16px; background: var(--recdeep); color: #fff;
-    box-shadow: 0 6px 22px rgba(194,52,70,.45), inset 0 1px 0 rgba(255,255,255,.18);
-    font-size: 26px; font-weight: 500; letter-spacing: .06em; text-transform: lowercase;
-    transition: transform .06s ease, filter .06s ease;
+    display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 76px;
+    border: 1px solid var(--recring); border-radius: 999px; font-size: 20px; font-weight: 400;
   }
-  .go.down { transform: scale(.98); filter: brightness(1.15); }
-  .go .glyph { width: 34px; height: 34px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255,255,255,.22); }
-  .go.stop { background: #1b1d2b; border: 2px solid var(--rec); box-shadow: 0 0 26px rgba(255,107,120,.35); }
-  .go.stop .glyph { border-radius: 5px; background: var(--rec); box-shadow: none; width: 30px; height: 30px; }
-  .go:disabled { background: #1b1d2b; border: 2px dashed var(--line); box-shadow: none; color: var(--dim); cursor: default; }
-  .go:disabled .glyph { background: none; border: 3px solid var(--dim); border-top-color: transparent; border-radius: 50%; box-shadow: none; animation: spin 1s linear infinite; width: 28px; height: 28px; }
-  .go .gw { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
-  .go .gw small { font-size: 12px; font-weight: 400; letter-spacing: .04em; opacity: .75; }
+  .go.down { background: var(--s2); }
+  .go .glyph { width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid var(--text); display: grid; place-items: center; }
+  .go .glyph::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--rec); }
+  .go.stop { background: var(--s1); }
+  .go.stop .glyph::before { border-radius: 3px; box-shadow: 0 0 10px var(--rec); }
+  .go .gw { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
+  .go .gw small { font-size: 12px; color: var(--dim); }
+  .rset { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-height: 40px; }
   @keyframes beat { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .lamp, .go:disabled .glyph { animation: none !important; } }
-  .rset { grid-area: set; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
-  .fld { display: flex; align-items: center; gap: 8px; }
-  .fld > span { color: var(--dim); font-size: 12px; min-width: 40px; }
-  .fld[hidden] { display: none; }
-  .step { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .step button { width: 46px; height: 44px; font-size: 22px; font-weight: 300; }
-  .step button:active, .seg button:active, .tog:active { background: rgba(255,255,255,.14); }
-  .step button:disabled { opacity: .3; }
-  .step output { min-width: 62px; text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; border-left: 1px solid var(--line); border-right: 1px solid var(--line); line-height: 44px; }
-  .seg { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .seg button { height: 44px; padding: 0 12px; font-size: 13px; color: var(--dim); }
-  .seg button + button { border-left: 1px solid var(--line); }
-  .seg button[aria-pressed="true"] { background: rgba(255,255,255,.16); color: #fff; }
-  .tog { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--dim); }
-  .tog::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--faint); }
-  .tog[aria-pressed="true"] { color: #fff; border-color: rgba(255,255,255,.7); background: rgba(255,255,255,.08); }
-  .tog[aria-pressed="true"]::before { background: var(--mint); border-color: var(--mint); box-shadow: 0 0 8px var(--mint); }
-  .tog b { font-weight: 400; color: var(--faint); font-size: 11px; }
-  .tog[aria-pressed="true"] b { color: var(--dim); }
-  .discard { height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); color: var(--dim); font-size: 13px; }
-  .discard[hidden] { display: none; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  /* Wide and low (a phone on its side, a tablet): the button on the left, the rest beside it. */
-  @media (min-aspect-ratio: 4/3) and (min-width: 560px) {
-    #rec { grid-template-columns: minmax(200px, 32%) 1fr; grid-template-areas: "go head" "go state" "go set"; align-items: center; }
-    .go { height: 100%; min-height: 120px; flex-direction: column; gap: 12px; }
-    .go .gw { align-items: center; }
-  }
-  /* Low (a phone on its side): the helper beside the controls, not over them, and compact. */
+  @media (prefers-reduced-motion: reduce) { .lamp { animation: none !important; } }
+
+  /* A phone on its side: the canvas' tools on one line, the recording card in two columns. */
   @media (min-aspect-ratio: 4/3) and (max-height: 520px) {
-    body.recording { display: grid; grid-template-columns: minmax(340px, 50%) 1fr; grid-template-rows: auto 1fr; }
-    body.recording header { grid-column: 1 / 3; }
-    body.recording #rec { margin-right: 4px; margin-bottom: max(8px, env(safe-area-inset-bottom)); min-height: 0; overflow-y: auto; touch-action: pan-y; }
-    #rec { grid-template-columns: 1fr; grid-template-areas: "head" "state" "go" "set"; padding: 10px 12px; gap: 8px; align-items: stretch; }
-    .go { height: auto; min-height: 72px; flex-direction: row; gap: 14px; font-size: 22px; }
-    .go .gw { align-items: flex-start; }
-    .rstate { gap: 5px; }
-    .rstate .big { font-size: 18px; }
-    .rset { gap: 8px; }
-    .fld { gap: 6px; } .fld > span { min-width: 0; }
-    .step button { width: 38px; height: 38px; font-size: 20px; } .step output { line-height: 38px; min-width: 54px; font-size: 13px; }
-    .seg button, .tog, .discard { height: 38px; font-size: 12px; padding: 0 10px; }
+    header { height: calc(42px + env(safe-area-inset-top)); }
+    #jam { gap: 6px; padding-top: 0; }
+    .tools { grid-template-columns: 1.3fr 1fr 1fr; align-items: end; }
+    .who { grid-column: auto; }
+    .cap { margin-bottom: 2px; }
+    .seg, .pick { height: 32px; } .round { width: 32px; height: 32px; }
+    .lane { height: 60px; } .lane .acts .pill { height: 28px; }
+    .card { grid-template-columns: 1fr 1fr; align-items: center; }
+    .rhead { grid-column: 1 / 3; }
   }
 </style>
 </head>
 <body>
-<header><div class="dot" id="dot"></div><b>tangents</b><span id="state">connecting…</span></header>
-<section id="rec" hidden aria-label="recording helper">
-  <div class="rhead"><span class="sw" id="rsw"></span><span class="trk" id="rtrk">audio</span><span class="tag">recording helper</span></div>
-  <div class="rstate">
-    <div class="big" id="rbig">ready</div>
-    <div class="prog" id="rprog" role="progressbar" aria-label="take" aria-valuemin="0" aria-valuemax="100"><i id="rfill"></i></div>
-    <div class="sub" id="rsub"></div>
-    <div class="meter" id="rmeter" hidden><span>input</span><div class="bar"><div class="lv" id="mlv"></div><div class="zero"></div><div class="pk" id="mpk"></div></div><span class="db" id="mdb">off</span></div>
+<header>
+  <h1><svg class="logo" viewBox="{{logo-box}}" role="img" aria-label="tangents"><path d="{{logo}}"/></svg></h1>
+  <div class="link" role="status"><div class="dot" id="dot"></div><span id="state">connecting…</span></div>
+  <div class="tabs" role="tablist" aria-label="view">
+    <button type="button" role="tab" id="tabjam" aria-controls="jam" aria-label="canvas"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5H18M2 10H6M14 10H18M2 15H18"/><circle cx="10" cy="10" r="2.6"/></svg></button>
+    <button type="button" role="tab" id="tabmain" aria-controls="main" aria-label="controller"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2V9M5 14V18M10 2V4M10 9V18M15 2V11M15 16V18"/><circle cx="5" cy="11.5" r="2.2"/><circle cx="10" cy="6.5" r="2.2"/><circle cx="15" cy="13.5" r="2.2"/></svg></button>
+    <button type="button" role="tab" id="tabrec" aria-controls="rec" aria-label="recording helper" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="4"/></svg></button>
   </div>
-  <button class="go" id="rgo" type="button"><span class="glyph"></span><span class="gw"><span id="rgw">start</span><small id="rgs"></small></span></button>
-  <div class="rset">
-    <button type="button" class="tog" id="tmon" aria-pressed="false">monitor <b id="tmonw">off</b></button>
-    <button type="button" class="discard" id="rdis" hidden>discard take</button>
+</header>
+<section class="tab" id="jam" role="tabpanel" aria-labelledby="tabjam">
+  <div class="tools">
+    <div class="who">
+      <label class="pick"><i id="jsw"></i><span class="sr">instrument</span><select id="jinst"></select><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></label>
+      <button type="button" class="round" id="jdown" aria-label="octave down">−</button><output id="joct" aria-label="lowest note"></output><button type="button" class="round" id="jup" aria-label="octave up">+</button>
+    </div>
+    <div><span class="cap" id="lrep">repeat</span><div class="seg" id="jrep" role="group" aria-labelledby="lrep"></div></div>
+    <div><span class="cap" id="lqua">quantise</span><div class="seg" id="jqua" role="group" aria-labelledby="lqua"></div></div>
+  </div>
+  <div class="lane">
+    <div class="scope" id="scope"><canvas id="lcan" aria-hidden="true"></canvas><p id="lhint"></p><div id="bars" role="group" aria-label="played bars"></div></div>
+    <div class="acts"><button type="button" class="pill main" id="japply" disabled>apply</button><button type="button" class="pill" id="jdis" disabled>clear</button></div>
+  </div>
+  <div id="jnote" hidden></div>
+  <div class="field"><canvas id="play" tabindex="0" role="application" aria-label="playing area: tap or slide on the lines; with a keyboard, up and down choose a line, space plays it"></canvas><p id="jnone" hidden>no instrument to play yet: add one in tangents</p></div>
+</section>
+<main class="tab" id="main" role="tabpanel" aria-labelledby="tabmain" hidden></main>
+<section class="tab" id="rec" role="tabpanel" aria-labelledby="tabrec" hidden>
+  <div class="card">
+    <div class="rhead"><span class="sw" id="rsw"></span><span class="trk" id="rtrk">audio</span><span class="tag">recording helper</span></div>
+    <div class="rstate">
+      <div class="big" id="rbig">ready</div>
+      <div class="sub" id="rsub"></div>
+      <div class="meter" id="rmeter" hidden><span>input</span><div class="bar"><div class="lv" id="mlv"></div><div class="zero"></div><div class="pk" id="mpk"></div></div><span class="db" id="mdb">off</span></div>
+    </div>
+    <button class="go" id="rgo" type="button"><span class="glyph"></span><span class="gw"><span id="rgw">start</span><small id="rgs"></small></span></button>
+    <div class="rset">
+      <button type="button" class="tog" id="tmon" aria-pressed="false">monitor <b id="tmonw">off</b></button>
+      <button type="button" class="pill" id="rdis" hidden>discard take</button>
+    </div>
   </div>
 </section>
-<main id="main"></main>
 <div class="sr" id="live" aria-live="polite"></div>
 <script>
 (function () {
   "use strict";
-  var main = document.getElementById("main");
-  var dot = document.getElementById("dot");
-  var stateEl = document.getElementById("state");
+  function $(id) { return document.getElementById(id); }
+  var main = $("main"), dot = $("dot"), stateEl = $("state");
   var controls = [];          /* {id, name, pad, v:[x,y], el, puck, read, surface} */
   var byId = {};
   var owner = {};             /* pointerId -> control id */
@@ -200,7 +237,7 @@
   }
 
   function build(list) {
-    if (sameShape(list)) {
+    if (list.length && sameShape(list)) {
       list.forEach(function (d, i) {
         var c = controls[i];
         c.name = d.name; c.nameEl.textContent = d.name || (c.pad ? "pad" : "slider");
@@ -243,7 +280,7 @@
 
   /* Sizes: pads as large as fit, sliders a third of a pad wide, everything on screen. */
   function fit() {
-    if (!controls.length) return;
+    if (!controls.length || main.hidden) return;
     var W = main.clientWidth - 32, H = main.clientHeight - 24;
     var s = Math.min(W, H - 40);
     for (; s > 60; s *= 0.95) {
@@ -314,8 +351,7 @@
   /* The recording remote: the open recording helper as the app last said, the settings this
      device just changed shown at once (the app's word follows within a tick). */
   var rec = null, said = "", locked = 0;
-  function $(id) { return document.getElementById(id); }
-  var recEl = $("rec"), go = $("rgo");
+  var go = $("rgo");
 
   function bars(n) { return n + (n === 1 ? " bar" : " bars"); }
   function clock(s) { s = Math.max(0, s | 0); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
@@ -330,18 +366,18 @@
 
   function showRec() {
     var on = !!rec;
-    if (recEl.hidden === on) { recEl.hidden = !on; document.body.classList.toggle("recording", on); setTimeout(fit, 0); }
+    if ($("tabrec").hidden === on) {
+      $("tabrec").hidden = !on;
+      if (on) { back = tab; open("rec"); } else if (tab === "rec") open(back);
+    }
     if (!on) { said = ""; return; }
-    var k = rec.take || { s: "idle" }, big, sub = "", gw, gs = "", cls = "go", fill = 0, word;
+    var k = rec.take || { s: "idle" }, big, sub = "", gw, gs = "", cls = "go", word;
     $("rtrk").textContent = rec.name || "audio";
     $("rsw").style.background = rec.color || "";
-    recEl.classList.toggle("live", k.s === "recording" || k.s === "keeping");
-    $("rprog").classList.toggle("until", k.s === "recording");
-    $("rprog").classList.toggle("idle", k.s !== "recording");
     if (k.s === "recording") {
       big = ["recording · ", bars(k.bars)];
       word = "recording"; sub = clock(k.secs) + (rec.monitor ? " · monitoring" : "");
-      gw = "stop"; gs = "keeps the whole bars"; cls = "go stop live"; fill = 100;
+      gw = "stop"; gs = "keeps the whole bars"; cls = "go stop";
     } else if (k.s === "keeping") {
       big = ["keeping the take"]; word = "keeping the take"; sub = "pick a piece in the app, or it keeps the whole bars";
       gw = "keep"; gs = "the whole bars"; cls = "go";
@@ -354,8 +390,6 @@
     if (k.s === "recording") { var lamp = document.createElement("i"); lamp.className = "lamp"; el.appendChild(lamp); }
     big.forEach(function (t, i) { var e = document.createElement(i % 2 ? "b" : "span"); e.textContent = t; el.appendChild(e); });
     $("rsub").textContent = sub;
-    $("rfill").style.width = fill + "%";
-    $("rprog").setAttribute("aria-valuenow", String(fill));
     go.className = cls + (go.classList.contains("down") ? " down" : "");
     $("rgw").textContent = gw; $("rgs").textContent = gs;
     go.setAttribute("aria-label", gw + (gs ? ", " + gs : "") + ", " + (rec.name || "audio"));
@@ -388,6 +422,360 @@
   setting("tmon", function () { rec.monitor = !rec.monitor; return ask("monitor", rec.monitor); });
   setting("rdis", function () { return ask("cancel"); });
 
+
+  /* The tabs: one view at a time. The recording helper's is there while the helper is open in
+     the app; it opens with it, and the view before comes back when it closes. */
+  var tab = "jam", back = "jam", names = ["jam", "main", "rec"];
+  function open(t) {
+    tab = t;
+    letGo();
+    names.forEach(function (n) {
+      $(n).hidden = n !== t;
+      $("tab" + n).setAttribute("aria-selected", String(n === t));
+      $("tab" + n).tabIndex = n === t ? 0 : -1;
+    });
+    if (t === "main") fit();
+    if (t === "jam") { size(); }
+  }
+  names.forEach(function (n) {
+    var b = $("tab" + n);
+    b.addEventListener("click", function () { open(n); });
+    b.addEventListener("keydown", function (e) {
+      var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      var there = names.filter(function (x) { return !$("tab" + x).hidden; });
+      var to = there[(there.indexOf(n) + d + there.length) % there.length];
+      open(to); $("tab" + to).focus();
+    });
+  });
+
+  /* ---- the mobile canvas -------------------------------------------------------------- */
+
+  var play = $("play"), lcan = $("lcan");
+  var jam = { insts: [], lines: [], choices: [] };   /* as the app last said */
+  var lane = { bars: 0 }, clk = { playing: false, at: 0, rate: 0, round: null, got: 0 };
+  var low = 0, shown = 0;             /* the lowest line on screen, how many */
+  var fingers = {};                   /* pointerId -> {n, line, x} */
+  var cursor = -1, keyed = false;     /* the keyboard's line */
+  var lit = {};                       /* pitch -> how bright (0 to 1), and whether held */
+  var sent = "[]", moved = 0, anim = 0, last = 0, drag = null;
+  var still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var WORDS = { "1/4": "quarter notes", "1/8": "eighth notes", "1/8t": "eighth triplets", "1/16": "sixteenth notes" };
+
+  function tell(a, v) {
+    if (!sock || sock.readyState !== 1) return;
+    sock.send(JSON.stringify({ t: "jam", a: a, v: v === undefined ? null : v }));
+  }
+  function css(n) { return getComputedStyle(document.documentElement).getPropertyValue("--" + n).trim(); }
+  var ink = {};
+  function inks() { ["text", "dim", "faint", "rail", "line2", "accent", "s2", "field"].forEach(function (n) { ink[n] = css(n); }); }
+
+  /* Which notes the fingers hold: all of them each time, sent when that changes. */
+  function hold() {
+    var v = [];
+    Object.keys(fingers).forEach(function (k) {
+      var f = fingers[k], l = jam.lines[f.line];
+      if (l) v.push([f.n, l[0]]);
+    });
+    if (keyed && jam.lines[cursor]) v.push([99, jam.lines[cursor][0]]);
+    var m = JSON.stringify(v);
+    if (m !== sent) { sent = m; tell("play", v); }
+    v.forEach(function (x) { lit[x[1]] = 1; });
+    wakeUp();
+  }
+  function letGo() { fingers = {}; keyed = false; if (sent !== "[]") hold(); }
+
+  /* The lines: the lowest at the bottom, each in the middle of its own strip. */
+  function row() { return play.clientHeight / Math.max(1, shown); }
+  function yOf(i) { return play.clientHeight - (i - low + 0.5) * row(); }
+  function lineAt(y, was) {
+    var f = low + (play.clientHeight - y) / row();
+    /* A finger keeps its line until it is well over the next one's strip. */
+    if (was >= 0 && f > was - 0.12 && f < was + 1.12) return was;
+    return Math.min(low + shown - 1, Math.max(low, Math.floor(f)));
+  }
+  function octave() {
+    for (var i = 1; i < jam.lines.length; i++) if (jam.lines[i][0] === jam.lines[0][0] + 12) return i;
+    return 7;
+  }
+  function layLines(pitch) {
+    var h = play.clientHeight;
+    if (!h) return;
+    shown = Math.min(jam.lines.length, Math.max(8, Math.min(24, Math.round(h / 28))));
+    var i = 0;
+    while (i < jam.lines.length - 1 && jam.lines[i][0] < pitch) i++;
+    low = Math.max(0, Math.min(jam.lines.length - shown, i));
+    foot();
+  }
+  function foot() {
+    $("joct").textContent = jam.lines[low] ? jam.lines[low][1] : "";
+    $("jdown").disabled = low <= 0; $("jup").disabled = low >= jam.lines.length - shown;
+  }
+  function shift(d) {
+    letGo();
+    low = Math.max(0, Math.min(jam.lines.length - shown, low + d * octave()));
+    foot(); drawField();
+  }
+  $("jdown").addEventListener("click", function () { shift(-1); });
+  $("jup").addEventListener("click", function () { shift(1); });
+
+  function fingerAt(e) {
+    var r = play.getBoundingClientRect(), f = fingers[e.pointerId];
+    f.x = e.clientX - r.left;
+    f.line = lineAt(e.clientY - r.top, f.line);
+  }
+  play.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    if (!jam.lines.length) return;
+    try { play.setPointerCapture(e.pointerId); } catch (_) {}
+    var used = Object.keys(fingers).map(function (k) { return fingers[k].n; }), n = 0;
+    while (used.indexOf(n) >= 0) n++;
+    fingers[e.pointerId] = { n: n, line: -1, x: 0 };
+    fingerAt(e); hold(); keepAwake();
+  });
+  play.addEventListener("pointermove", function (e) {
+    if (!fingers[e.pointerId]) return;
+    e.preventDefault(); fingerAt(e);
+    if (!moved) moved = requestAnimationFrame(function () { moved = 0; hold(); });
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (k) {
+    play.addEventListener(k, function (e) { if (fingers[e.pointerId]) { delete fingers[e.pointerId]; hold(); } });
+  });
+  play.addEventListener("keydown", function (e) {
+    var d = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
+    if (d) {
+      e.preventDefault();
+      cursor = cursor < 0 ? low : Math.max(0, Math.min(jam.lines.length - 1, cursor + d));
+      if (cursor < low) low = cursor;
+      if (cursor >= low + shown) low = cursor - shown + 1;
+      foot(); hold();
+      if (jam.lines[cursor]) $("live").textContent = jam.lines[cursor][1];
+    } else if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      if (!e.repeat) { if (cursor < 0) cursor = low; keyed = true; hold(); }
+    }
+  });
+  play.addEventListener("keyup", function (e) { if (e.key === " " || e.key === "Enter") { keyed = false; hold(); } });
+  play.addEventListener("blur", function () { keyed = false; cursor = -1; hold(); });
+
+  function fitCanvas(c) {
+    var k = Math.min(3, window.devicePixelRatio || 1), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    var g = c.getContext("2d");
+    g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, c.clientWidth, c.clientHeight);
+    return g;
+  }
+
+  /* Thin lines in their notes' colours; a note played thickens its line and it glows. */
+  function drawField() {
+    if (tab !== "jam") return;
+    var g = fitCanvas(play), w = play.clientWidth, i, l, y, e, r = row();
+    g.lineCap = "round"; g.font = "10px -apple-system, system-ui, sans-serif"; g.textBaseline = "middle";
+    for (i = low; i < Math.min(jam.lines.length, low + shown); i++) {
+      l = jam.lines[i]; y = Math.round(yOf(i)) + 0.5; e = lit[l[0]] || 0;
+      g.strokeStyle = l[2]; g.fillStyle = l[2];
+      if (e > 0) {
+        g.save();
+        g.shadowColor = l[2]; g.shadowBlur = 16 * e; g.lineWidth = 1 + Math.min(5, r * 0.2) * e;
+        g.beginPath(); g.moveTo(34, y); g.lineTo(w - 10, y); g.stroke();
+        g.restore();
+      } else {
+        g.lineWidth = l[3] ? 1.5 : 1;
+        g.beginPath(); g.moveTo(34, y); g.lineTo(w - 10, y); g.stroke();
+      }
+      g.globalAlpha = 1;
+      if (r > 13 || l[3]) { g.fillStyle = l[3] || e > 0 ? ink.text : ink.dim; g.fillText(l[1], 9, y); }
+      if (i === cursor) { g.strokeStyle = ink.accent; g.lineWidth = 1.5; g.strokeRect(4, y - r / 2 + 2, w - 8, r - 4); }
+    }
+    Object.keys(fingers).forEach(function (k) {
+      var f = fingers[k], c = jam.lines[f.line];
+      if (!c) return;
+      g.save(); g.fillStyle = c[2]; g.shadowColor = c[2]; g.shadowBlur = 18;
+      g.beginPath(); g.arc(f.x, yOf(f.line) + 0.5, 9, 0, 7); g.fill(); g.restore();
+    });
+  }
+
+  /* ---- its lane ---- */
+  function now() { return clk.at + (clk.playing ? (performance.now() - clk.got) / 1000 * clk.rate : 0); }
+  function head() {
+    var t = now(), r = clk.round;
+    if (!clk.playing || !lane.bars || (!r && !lane.live)) return null;
+    if (r) t = r[0] + (((t - r[0]) % (r[1] - r[0])) + r[1] - r[0]) % (r[1] - r[0]);
+    t = (t - lane.from) / (lane.bar * lane.bars);
+    return t >= 0 && t <= 1 ? t : null;
+  }
+  function colour() {
+    var i = jam.insts.filter(function (x) { return x[0] === jam.inst; })[0];
+    return i ? i[2] : ink.text;
+  }
+  function drawLane() {
+    if (tab !== "jam") return;
+    var g = fitCanvas(lcan), w = lcan.clientWidth, h = lcan.clientHeight, i, x;
+    if (!lane.bars) return;
+    var span = lane.bar * lane.bars, X = function (t) { return t / span * w; };
+    var sel = drag ? [lane.from + drag.a * lane.bar, lane.from + (drag.b + 1) * lane.bar] : lane.pick, c = colour();
+    if (sel) { g.fillStyle = ink.s2; g.fillRect(X(sel[0] - lane.from), 0, X(sel[1] - sel[0]), h); }
+    g.strokeStyle = ink.rail; g.lineWidth = 1;
+    for (i = 0; i * lane.beat < span; i++) {
+      x = Math.round(X(i * lane.beat)) + 0.5;
+      var bar = i * lane.beat % lane.bar === 0;
+      if (!bar && X(lane.beat) < 5) continue;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, bar ? h : 4); g.stroke();
+    }
+    g.font = "9px -apple-system, system-ui, sans-serif"; g.fillStyle = ink.dim; g.textBaseline = "alphabetic";
+    for (i = 0; i < lane.bars; i++) if (X(lane.bar) > 14 || i % 2 === 0) g.fillText(String(lane.nums[i]), X(i * lane.bar) + 3, h - 4);
+    var ps = lane.notes.map(function (n) { return n[0]; }), lo = Math.min.apply(null, ps), hi = Math.max.apply(null, ps);
+    var mid = (lo + hi) / 2, half = Math.max(6, (hi - lo) / 2 + 1), top = 9, room = h - 26;
+    g.strokeStyle = c; g.lineWidth = 2; g.lineCap = "round"; g.shadowColor = c; g.shadowBlur = 5;
+    lane.notes.forEach(function (n) {
+      var y = top + room * (0.5 - (n[0] - mid) / (2 * half));
+      var out = sel && (n[1] + lane.from < sel[0] || n[1] + lane.from >= sel[1]);
+      g.globalAlpha = out ? 0.35 : 1;
+      g.beginPath(); g.moveTo(X(n[1]) + 1.5, y); g.lineTo(Math.max(X(n[1]) + 2, X(n[2]) - 1.5), y); g.stroke();
+    });
+    g.globalAlpha = 1; g.shadowBlur = 0;
+    if (sel) {
+      g.strokeStyle = ink.accent; g.lineWidth = 1.5;
+      g.strokeRect(X(sel[0] - lane.from) + 1, 1, X(sel[1] - sel[0]) - 2, h - 2);
+    }
+    x = head();
+    if (x !== null) { g.strokeStyle = ink.text; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x * w, 0); g.lineTo(x * w, h); g.stroke(); }
+  }
+
+  /* Frames only while something moves: a line fading, the playhead in the lane. */
+  function wakeUp() { if (!anim && tab === "jam" && !document.hidden) { last = performance.now(); anim = requestAnimationFrame(turn); } }
+  function turn(t) {
+    anim = 0;
+    var dt = Math.max(0, t - last) / 1000, held = {}, busy = false;
+    last = t;
+    Object.keys(fingers).forEach(function (k) { var l = jam.lines[fingers[k].line]; if (l) held[l[0]] = 1; });
+    if (keyed && jam.lines[cursor]) held[jam.lines[cursor][0]] = 1;
+    Object.keys(lit).forEach(function (p) {
+      if (held[p]) return;
+      lit[p] -= still ? 1 : dt * 4;
+      if (lit[p] <= 0) delete lit[p]; else busy = true;
+    });
+    drawField(); drawLane();
+    if ((busy || head() !== null) && !document.hidden && tab === "jam") anim = requestAnimationFrame(turn);
+  }
+  function size() { layLines(jam.lines[low] ? jam.lines[low][0] : 48); drawField(); drawLane(); wakeUp(); }
+
+  /* Picking bars: a tap, or a drag over several; heard as the finger lifts. */
+  function pickBars(a, b) { tell("pick", [lane.from + a * lane.bar, lane.from + (b + 1) * lane.bar]); }
+  var barsEl = $("bars");
+  function barAt(e) {
+    var r = barsEl.getBoundingClientRect();
+    return Math.max(0, Math.min(lane.bars - 1, Math.floor((e.clientX - r.left) / r.width * lane.bars)));
+  }
+  barsEl.addEventListener("pointerdown", function (e) {
+    if (!lane.bars) return;
+    try { barsEl.setPointerCapture(e.pointerId); } catch (_) {}
+    var k = barAt(e); drag = { id: e.pointerId, from: k, a: k, b: k, at: lane.from }; drawLane();
+  });
+  barsEl.addEventListener("pointermove", function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var k = barAt(e); drag.a = Math.min(k, drag.from); drag.b = Math.max(k, drag.from); drawLane();
+  });
+  barsEl.addEventListener("pointerup", function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var d = drag; drag = null; pickBars(d.a, d.b);
+  });
+  barsEl.addEventListener("pointercancel", function () { drag = null; drawLane(); });
+  function barButtons() {
+    var had = barsEl.children.length;
+    while (barsEl.children.length > lane.bars) barsEl.removeChild(barsEl.lastChild);
+    for (; had < lane.bars; had++) (function (i) {
+      var b = document.createElement("button"); b.type = "button";
+      /* (A pointer picks through the strip under them; this is the keyboard's.) */
+      b.addEventListener("click", function (e) {
+        if (e.detail !== 0) return;
+        var p = lane.pick && e.shiftKey ? [(lane.pick[0] - lane.from) / lane.bar, (lane.pick[1] - lane.from) / lane.bar - 1] : [i, i];
+        pickBars(Math.min(i, p[0]), Math.max(i, p[1]));
+      });
+      barsEl.appendChild(b);
+    })(had);
+    for (var i = 0; i < lane.bars; i++) {
+      var t = lane.from + i * lane.bar, on = !!lane.pick && t >= lane.pick[0] && t < lane.pick[1];
+      barsEl.children[i].setAttribute("aria-label", "bar " + lane.nums[i]);
+      barsEl.children[i].setAttribute("aria-pressed", String(on));
+    }
+  }
+
+  function segments(el, list, on, act) {
+    el.textContent = "";
+    list.forEach(function (g) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = g;
+      b.setAttribute("aria-pressed", String(g === on));
+      b.setAttribute("aria-label", g + ", " + (WORDS[g] || "the project's grid"));
+      b.addEventListener("click", function () { act(g, g === on); });
+      el.appendChild(b);
+    });
+  }
+  function refocus(el, f) {
+    var i = Array.prototype.indexOf.call(el.children, document.activeElement);
+    f();
+    if (i >= 0 && el.children[i]) el.children[i].focus();
+  }
+
+  function showJam(d) {
+    var was = jam, base = was.lines.length ? (was.lines[low] || [48])[0] : null;
+    jam = d; jam.choices = d.choices || [];
+    var list = $("jinst"), same = JSON.stringify(was.insts) === JSON.stringify(d.insts);
+    if (!same) {
+      list.textContent = "";
+      d.insts.forEach(function (i) { var o = document.createElement("option"); o.value = String(i[0]); o.textContent = i[1]; list.appendChild(o); });
+    }
+    list.value = String(d.inst); list.disabled = !!d.trying || !d.insts.length;
+    $("jsw").style.background = colour();
+    refocus($("jrep"), function () { segments($("jrep"), jam.choices, d.repeat, function (g, on) { tell("repeat", on ? null : g); }); });
+    var q = jam.choices.slice();
+    if (d.project && q.indexOf(d.project) < 0) q.push(d.project);
+    refocus($("jqua"), function () { segments($("jqua"), q, d.quant, function (g) { tell("quant", g === d.project ? null : g); }); });
+    $("jnone").hidden = d.insts.length > 0;
+    var n = d.note || "";
+    if ($("jnote").textContent !== n) { $("jnote").textContent = n; if (n) $("live").textContent = n; }
+    $("jnote").hidden = !n;
+    if (JSON.stringify(was.lines) !== JSON.stringify(d.lines)) {
+      if (was.lines.length) letGo();
+      /* From the key's own note, about an octave under the middle of the keys. */
+      var start = 48;
+      d.lines.some(function (l) { if (l[3] && l[0] >= 45) { start = l[0]; return true; } return false; });
+      layLines(base === null ? start : base);
+    }
+    acts(); drawField(); drawLane();
+  }
+  function acts() {
+    var trying = !!lane.pick;
+    $("japply").disabled = !trying; $("jdis").disabled = !lane.bars;
+    $("jdis").textContent = trying ? "discard" : "clear";
+    $("lhint").textContent = lane.bars ? "" : clk.playing ? "play: your notes land here" : "while the song plays, your notes land here";
+  }
+  function showLane(d) {
+    var had = lane;
+    lane = d; lane.notes = d.notes || []; lane.nums = d.nums || []; lane.pick = d.pick || null;
+    if (drag && (had.from !== d.from || had.bars !== d.bars)) {
+      /* The lane grew under the finger: the bars it is on stay. */
+      var k = Math.round(((had.from || 0) - (d.from || 0)) / (d.bar || 1));
+      ["from", "a", "b"].forEach(function (n) { drag[n] = Math.max(0, Math.min(d.bars - 1, drag[n] + k)); });
+    }
+    barButtons(); acts(); drawLane(); wakeUp();
+    var p = lane.pick, o = had.pick;
+    if (p && (!o || o[0] !== p[0] || o[1] !== p[1])) $("live").textContent = "looping " + bars((p[1] - p[0]) / lane.bar);
+    else if (!p && o) $("live").textContent = "loop closed";
+  }
+  $("jinst").addEventListener("change", function () { letGo(); tell("inst", Number($("jinst").value)); });
+  $("japply").addEventListener("click", function () { tell("keep"); });
+  $("jdis").addEventListener("click", function () { tell("discard"); });
+
+  /* The app's colours changed. */
+  function look(d) {
+    Object.keys(d.vars || {}).forEach(function (k) { document.documentElement.style.setProperty("--" + k, d.vars[k]); });
+    document.documentElement.style.colorScheme = d.dark ? "dark" : "light";
+    document.querySelector("meta[name=theme-color]").setAttribute("content", d.ground);
+    inks(); drawField(); drawLane();
+  }
+
   function connect() {
     setState(false, "connecting…");
     try { sock = new WebSocket("ws://" + location.host + location.pathname + "/ws"); } catch (_) { retry(); return; }
@@ -395,6 +783,10 @@
     sock.onmessage = function (m) {
       var d; try { d = JSON.parse(m.data); } catch (_) { return; }
       if (d.t === "layout") build(d.controls || []);
+      else if (d.t === "look") look(d);
+      else if (d.t === "canvas") showJam(d);
+      else if (d.t === "lane") showLane(d);
+      else if (d.t === "clock") { clk = d; clk.got = performance.now(); acts(); wakeUp(); }
       else if (d.t === "rec") { rec = d.rec || null; showRec(); }
       else if (d.t === "meter") showMeter(rec ? d.v : null);
       else if (d.t === "vs") {
@@ -404,7 +796,7 @@
         });
       }
     };
-    sock.onclose = function () { sock = null; rec = null; showRec(); showMeter(null); retry(); };
+    sock.onclose = function () { sock = null; clk.playing = false; letGo(); sent = "[]"; rec = null; showRec(); showMeter(null); retry(); };
     sock.onerror = function () { try { sock.close(); } catch (_) {} };
   }
 
@@ -414,13 +806,22 @@
     delay = Math.min(4000, delay * 2);
   }
 
-  setInterval(function () { if (sock && sock.readyState === 1) sock.send("{\"t\":\"hi\"}"); }, 5000);
-  window.addEventListener("resize", fit);
-  window.addEventListener("orientationchange", function () { setTimeout(fit, 200); });
-  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") { wake = null; } });
+  setInterval(function () { 
+    if (!sock || sock.readyState !== 1) return;
+    sock.send("{\"t\":\"hi\"}");
+    /* What is held is said again now and then, so nothing can hang. */
+    tell("play", JSON.parse(sent));
+  }, 5000);
+  window.addEventListener("resize", function () { fit(); if (tab === "jam") size(); });
+  window.addEventListener("blur", letGo);
+  window.addEventListener("orientationchange", function () { setTimeout(function () { fit(); if (tab === "jam") size(); }, 200); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") { wake = null; wakeUp(); } else letGo(); });
   ["touchmove", "gesturestart", "gesturechange", "dblclick", "contextmenu"].forEach(function (k) {
     document.addEventListener(k, function (e) { e.preventDefault(); }, { passive: false });
   });
+  inks();
+  open("jam");
+  acts();
   connect();
 })();
 </script>

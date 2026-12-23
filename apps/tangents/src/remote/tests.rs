@@ -11,7 +11,7 @@ fn server() -> (Server, Got) {
     let got: Got = Arc::default();
     let g = Arc::clone(&got);
     let sink: Sink = Arc::new(move |id, v| g.lock().unwrap().push((id, v)));
-    let s = Server::start_with(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), sink, TOKEN.into()).unwrap();
+    let s = Server::start_with(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), sink, Jam::silent(), TOKEN.into()).unwrap();
     s.publish(&[Ctl { id: 1, name: "Wobble".into(), pad: true }, Ctl { id: 2, name: "cut".into(), pad: false }], &[(1, [0.25, 0.75])]);
     (s, got)
 }
@@ -316,4 +316,37 @@ fn an_idle_device_does_not_spin() {
     let turns = s.shared.turns.load(Ordering::Relaxed) - before;
     // One turn per 10 ms wait: about 20; a spinning loop makes hundreds of thousands.
     assert!(turns <= 40, "{turns} turns in 200 ms");
+}
+
+/// The mobile canvas over the socket: fingers sound at once (the app not asked), and end when
+/// the phone goes; the rest waits for the app.
+#[test]
+fn a_device_plays_the_canvas_and_leaving_lets_go() {
+    let sink: Sink = Arc::new(|_, _| {});
+    let sent: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let out = Arc::clone(&sent);
+    let jam = Jam::new(Arc::new(move |m: &[u8]| out.lock().unwrap().push(m.to_vec())), Arc::new(|| {}));
+    jam.tune(jam::Tuning { inst: Some((3, 2)), pitches: vec![60, 64], repeat: None });
+    let s = Server::start_with(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), sink, jam, TOKEN.into()).unwrap();
+    s.tell(Topic::Canvas, json!({"t": "canvas"}).to_string());
+    let mut d = Device::open(&s, &format!("/{TOKEN}/ws"), &origin(&s)).unwrap();
+    while d.message()["t"] != "canvas" {}
+    d.send(r#"{"t":"jam","a":"play","v":[[0,60],[1,64],[2,61]]}"#);
+    wait_for("two notes on", || sent.lock().unwrap().len() == 2);
+    assert!(sent.lock().unwrap().iter().all(|m| m[0] == 0x91), "on the instrument's channel");
+    d.send(r#"{"t":"jam","a":"keep"}"#);
+    wait_for("the ask", || s.jam_waiting() == 1);
+    assert_eq!(s.take_jam(), [JamAsk::Keep]);
+    drop(d);
+    wait_for("both off", || sent.lock().unwrap().iter().filter(|m| m[0] == 0x81).count() == 2);
+}
+
+/// The page opens in the app's colours, its ground the status bar's too.
+#[test]
+fn the_page_is_filled_in_with_the_apps_colours() {
+    let (s, _) = server();
+    s.set_look(Look { dark: false, ground: "#ddd7cc".into(), vars: vec![("bg", "rgba(221,215,204,1)".into())] });
+    let page = get(&s, &format!("/{TOKEN}"));
+    assert!(!page.contains("{{"), "nothing left to fill in");
+    assert!(page.contains(r##"name="theme-color" content="#ddd7cc""##) && page.contains("--bg:rgba(221,215,204,1);"));
 }

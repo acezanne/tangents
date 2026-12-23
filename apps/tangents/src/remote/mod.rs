@@ -15,13 +15,18 @@
 //!   `Host` header must be the server's address (no DNS rebinding), the WebSocket's `Origin` the
 //!   page's own (no other site's page can connect), and no CORS header is ever sent. The page
 //!   is served with a strict content security policy: nothing loads from anywhere.
-//! - No files are read and nothing but the panel's controls and an open recording helper is
-//!   reachable: a device can set the value of a control that is in the panel, and, only while
+//! - No files are read and nothing but the panel's controls, an open recording helper and the mobile
+//!   canvas is reachable: a device can set the value of a control that is in the panel, and, only while
 //!   an audio track's recording helper is open in the app, ask that one helper to start, stop or
 //!   cancel a take and set its monitoring, click, bars to wait and bars to record (see [`rec`]:
 //!   it names the track it was shown, values are clamped to the helper's ranges, and the app
-//!   applies it at its tick through the helper's own messages). Nothing else: a device cannot
-//!   open a helper, pick a track or an input, or touch a file.
+//!   applies it at its tick through the helper's own messages).
+//! - The mobile canvas (see [`jam`]) lets a device play notes on the instrument chosen there
+//!   (only pitches of the lines the app published), choose that instrument from the published
+//!   ones, a repeat and a quantisation from the fixed choices, and try, keep or discard whole
+//!   bars it played as one undo step on that instrument. A device that leaves lets go of its
+//!   notes. Nothing else: a device cannot open a helper, pick an input, edit anything it did
+//!   not play, or touch a file.
 //! - Limits: request heads of 8 KiB read within 5 s, messages of 1 KiB (32 controls each), 240
 //!   messages a second per device (with a burst of 120; more are dropped, a flood closes the
 //!   connection), 8 devices at once, 24 connections in all, 20 s of silence closes a device
@@ -42,16 +47,23 @@
 //! (the meter at most 15 times a second), and what devices ask of it waits for the app's tick
 //! ([`Server::take_rec`]), which applies it like the helper's own buttons.
 //!
+//! The mobile canvas' notes do not wait for the app: they go from the connection's thread into the
+//! live MIDI path ([`jam::Jam`]). What the app says of the canvas (its lines, the lane, the
+//! clock) and of its colours goes out as ready messages, one per [`Topic`], when they change
+//! ([`Server::tell`]); the choices wait for the app's tick ([`Server::take_jam`]).
+//!
 //! Plain HTTP and a WebSocket, not TLS: browsers give device motion (the gyroscope) and the
 //! wake lock only to secure pages, and a certificate a phone trusts on a LAN address would need
 //! certificate generation and TLS crates the tree does not have (rustls is in, rcgen is not), and
 //! a self-signed one a warning on every phone. So there is no gyro yet; the page asks for the
 //! wake lock where the browser offers it.
 
+pub mod jam;
 pub mod qr;
 pub mod rec;
 pub(crate) mod ws;
 
+pub use jam::{Jam, JamAsk};
 pub use rec::{RecAction, RecView, TakeView};
 
 use serde_json::{Value, json};
@@ -87,8 +99,53 @@ const WRITE_TIME: Duration = Duration::from_secs(2);
 /// The longest control name sent.
 const NAME_LEN: usize = 40;
 
-/// The page, self-contained.
+/// The page, self-contained; `{{…}}` are filled in from the app's [`Look`] ([`page`]).
 pub const PAGE: &str = include_str!("page.html");
+
+/// Asks of the mobile canvas waiting for the app at most.
+const MAX_ASKS: usize = 32;
+
+/// The app's colours, as the page's CSS variables (name, value), and whether it is dark.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub dark: bool,
+    /// The page's ground: what surrounds it (the phone's status bar) takes too.
+    pub ground: String,
+    pub vars: Vec<(&'static str, String)>,
+}
+
+impl Look {
+    fn message(&self) -> String {
+        let vars: BTreeMap<&str, &str> = self.vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        json!({"t": "look", "dark": self.dark, "ground": self.ground, "vars": vars}).to_string()
+    }
+}
+
+/// The page in `look`, its first paint in the app's colours.
+fn page(look: &Look) -> String {
+    let vars: String = look.vars.iter().map(|(k, v)| format!("--{k}:{v};")).collect();
+    let ((x0, y0), (x1, y1)) = crate::ui::wordmark::extent();
+    let pad = 12.0;
+    PAGE.replace("{{ground}}", &look.ground)
+        // Dark: the page runs up behind the status bar, whose words are white; light: the bar's
+        // own words are black, on the page's colour.
+        .replace("{{bar}}", if look.dark { "black-translucent" } else { "default" })
+        .replace("{{scheme}}", if look.dark { "dark" } else { "light" })
+        .replace("{{vars}}", &vars)
+        .replace("{{logo-box}}", &format!("{} {} {} {}", x0 - pad, y0 - pad, x1 - x0 + 2.0 * pad, y1 - y0 + 2.0 * pad))
+        .replace("{{logo}}", &crate::ui::wordmark::svg_path())
+}
+
+/// What the app tells every device in a message of its own, sent again when it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Topic {
+    /// The mobile canvas: its instruments, lines and choices.
+    Canvas,
+    /// Its lane: the notes played, the bars picked.
+    Lane,
+    /// The song's clock.
+    Clock,
+}
 
 /// Where a device's move goes: control id and value (each 0 to 1; a slider uses the first).
 pub type Sink = Arc<dyn Fn(u64, [f32; 2]) + Send + Sync>;
@@ -120,6 +177,13 @@ struct State {
     meter_seq: u64,
     /// What devices asked of the helper since the app last looked: the track and the action.
     rec_from_devices: Vec<(u64, RecAction)>,
+    look: Look,
+    look_seq: u64,
+    /// The latest message per topic, and the change it came with.
+    topics: BTreeMap<Topic, (String, u64)>,
+    topic_seq: u64,
+    /// What devices asked of the mobile canvas since the app last looked.
+    jam_from_devices: Vec<JamAsk>,
 }
 
 struct Shared {
@@ -132,6 +196,9 @@ struct Shared {
     host: String,
     token: String,
     sink: Sink,
+    jam: Arc<Jam>,
+    /// Devices so far: each one's number.
+    seen: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -144,6 +211,8 @@ impl Shared {
 pub struct Server {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// The mobile canvas' repeats.
+    repeats: Option<JoinHandle<()>>,
 }
 
 /// The computer's address on the local network: the one it would send from towards each
@@ -203,12 +272,12 @@ fn new_token() -> io::Result<String> {
 }
 
 impl Server {
-    /// Starts on `ip`, a port the system picks; moves go to `sink`.
-    pub fn start(ip: IpAddr, sink: Sink) -> io::Result<Server> {
-        Server::start_with(SocketAddr::new(ip, 0), sink, new_token()?)
+    /// Starts on `ip`, a port the system picks; moves go to `sink`, notes to `jam`.
+    pub fn start(ip: IpAddr, sink: Sink, jam: Arc<Jam>) -> io::Result<Server> {
+        Server::start_with(SocketAddr::new(ip, 0), sink, jam, new_token()?)
     }
 
-    fn start_with(addr: SocketAddr, sink: Sink, token: String) -> io::Result<Server> {
+    fn start_with(addr: SocketAddr, sink: Sink, jam: Arc<Jam>, token: String) -> io::Result<Server> {
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
         let host = match listener.local_addr()? {
@@ -223,10 +292,51 @@ impl Server {
             host,
             token,
             sink,
+            jam,
+            seen: std::sync::atomic::AtomicU64::new(0),
         });
         let sh = Arc::clone(&shared);
         let thread = std::thread::Builder::new().name("tangents phone link".into()).spawn(move || accept(&listener, &sh))?;
-        Ok(Server { shared, thread: Some(thread) })
+        // (Dropped if the repeats cannot start: the link stops with it.)
+        let mut server = Server { shared, thread: Some(thread), repeats: None };
+        let jam = Arc::clone(&server.shared.jam);
+        server.repeats = Some(std::thread::Builder::new().name("tangents phone repeats".into()).spawn(move || jam.run())?);
+        Ok(server)
+    }
+
+    /// What the mobile canvas plays through.
+    pub fn jam(&self) -> &Arc<Jam> {
+        &self.shared.jam
+    }
+
+    /// The app's colours now: the page opens in them, open ones follow.
+    pub fn set_look(&self, look: Look) {
+        let mut st = self.shared.state();
+        if st.look != look {
+            st.look = look;
+            st.look_seq += 1;
+        }
+    }
+
+    /// `message` (JSON) is what every device should have last heard about `topic`.
+    pub fn tell(&self, topic: Topic, message: String) {
+        let mut st = self.shared.state();
+        if st.topics.get(&topic).is_none_or(|t| t.0 != message) {
+            st.topic_seq += 1;
+            let seq = st.topic_seq;
+            st.topics.insert(topic, (message, seq));
+        }
+    }
+
+    /// What devices asked of the mobile canvas since the last look, in order.
+    pub fn take_jam(&self) -> Vec<JamAsk> {
+        std::mem::take(&mut self.shared.state().jam_from_devices)
+    }
+
+    /// Canvas asks waiting for the app (tests).
+    #[cfg(test)]
+    pub(crate) fn jam_waiting(&self) -> usize {
+        self.shared.state().jam_from_devices.len()
     }
 
     /// The address and port.
@@ -318,7 +428,8 @@ impl Server {
     /// Stops listening and lets every device go.
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
+        self.shared.jam.stop();
+        for t in [self.thread.take(), self.repeats.take()].into_iter().flatten() {
             let _ = t.join();
         }
     }
@@ -339,11 +450,12 @@ impl Drop for Slot {
     }
 }
 
-/// A device's place among `MAX_DEVICES`, given back when dropped.
-struct DeviceSlot<'a>(&'a Shared);
+/// A device's place among `MAX_DEVICES` and its number, given back when dropped (its notes end).
+struct DeviceSlot<'a>(&'a Shared, u64);
 
 impl Drop for DeviceSlot<'_> {
     fn drop(&mut self) {
+        self.0.jam.fingers(self.1, &[]);
         self.0.state().devices -= 1;
     }
 }
@@ -430,23 +542,24 @@ const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nC
 
 fn serve(mut s: TcpStream, sh: &Shared) {
     let Some((req, rest)) = read_head(&mut s, sh) else { return };
-    let page = format!("/{}", sh.token);
-    let socket = format!("{page}/ws");
+    let root = format!("/{}", sh.token);
+    let socket = format!("{root}/ws");
     let host_ok = req.header("host").is_some_and(|h| same(h, &sh.host));
     if req.method != "GET" || !host_ok {
         let _ = s.write_all(NOT_FOUND);
         return;
     }
-    if same(&req.path, &page) {
+    if same(&req.path, &root) {
+        let body = page(&sh.state().look);
         let csp = format!(
             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws://{}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             sh.host
         );
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {csp}\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-            PAGE.len()
+            body.len()
         );
-        let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(PAGE.as_bytes()));
+        let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(body.as_bytes()));
         return;
     }
     let upgrade = req.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
@@ -467,13 +580,13 @@ fn serve(mut s: TcpStream, sh: &Shared) {
         }
         st.devices += 1;
     }
-    let _slot = DeviceSlot(sh);
+    let slot = DeviceSlot(sh, sh.seen.fetch_add(1, Ordering::Relaxed));
     let reply = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
         ws::accept_key(key)
     );
     if s.write_all(reply.as_bytes()).is_ok() {
-        session(s, sh, rest);
+        session(s, sh, slot.1, rest);
     }
 }
 
@@ -491,14 +604,60 @@ fn layout_message(st: &State) -> String {
     json!({"t": "layout", "controls": controls}).to_string()
 }
 
-/// A device, connected.
-fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
+/// What a device was last told: the change each thing came with.
+struct Told {
+    layout: u64,
+    seq: u64,
+    rec: u64,
+    meter: u64,
+    meter_at: Instant,
+    look: u64,
+    topics: u64,
+}
+
+impl Told {
+    fn new() -> Told {
+        Told { layout: u64::MAX, seq: 0, rec: u64::MAX, meter: u64::MAX, meter_at: Instant::now(), look: 0, topics: 0 }
+    }
+
+    /// The messages the device has not had.
+    fn news(&mut self, st: &State) -> Vec<String> {
+        let mut out = Vec::new();
+        if st.look_seq != self.look {
+            self.look = st.look_seq;
+            out.push(st.look.message());
+        }
+        if st.layout_seq != self.layout {
+            self.layout = st.layout_seq;
+            self.seq = st.seq;
+            out.push(layout_message(st));
+        } else if st.seq > self.seq {
+            let vs: Vec<Value> = st.values.iter().filter(|(_, (_, q))| *q > self.seq).map(|(id, (v, _))| json!([id, v[0], v[1]])).collect();
+            self.seq = st.seq;
+            out.push(json!({"t": "vs", "v": vs}).to_string());
+        }
+        if st.rec_seq != self.rec {
+            self.rec = st.rec_seq;
+            out.push(rec::message(st.rec.as_ref()));
+        }
+        if st.meter_seq != self.meter && (self.meter == u64::MAX || self.meter_at.elapsed() >= rec::METER_EVERY) {
+            self.meter = st.meter_seq;
+            self.meter_at = Instant::now();
+            out.push(rec::meter_message(st.meter));
+        }
+        out.extend(st.topics.values().filter(|t| t.1 > self.topics).map(|t| t.0.clone()));
+        self.topics = st.topic_seq;
+        out
+    }
+}
+
+/// Device number `device`, connected.
+fn session(mut s: TcpStream, sh: &Shared, device: u64, mut rx: Vec<u8>) {
     if s.set_read_timeout(Some(POLL)).is_err() {
         return;
     }
     let _ = s.set_nodelay(true);
-    let (mut sent_layout, mut sent_seq) = (u64::MAX, 0u64);
-    let (mut sent_rec, mut sent_meter, mut meter_at) = (u64::MAX, u64::MAX, Instant::now());
+    let mut told = Told::new();
     let mut heard = Instant::now();
     let (mut bucket, mut refilled, mut dropped) = (BURST, Instant::now(), 0u32);
     let mut chunk = [0u8; 2048];
@@ -509,28 +668,7 @@ fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
             return;
         }
         // News for the device.
-        let mut out = Vec::new();
-        {
-            let st = sh.state();
-            if st.layout_seq != sent_layout {
-                sent_layout = st.layout_seq;
-                sent_seq = st.seq;
-                out.push(layout_message(&st));
-            } else if st.seq > sent_seq {
-                let vs: Vec<Value> = st.values.iter().filter(|(_, (_, q))| *q > sent_seq).map(|(id, (v, _))| json!([id, v[0], v[1]])).collect();
-                sent_seq = st.seq;
-                out.push(json!({"t": "vs", "v": vs}).to_string());
-            }
-            if st.rec_seq != sent_rec {
-                sent_rec = st.rec_seq;
-                out.push(rec::message(st.rec.as_ref()));
-            }
-            if st.meter_seq != sent_meter && (sent_meter == u64::MAX || meter_at.elapsed() >= rec::METER_EVERY) {
-                sent_meter = st.meter_seq;
-                meter_at = Instant::now();
-                out.push(rec::meter_message(st.meter));
-            }
-        }
+        let out = told.news(&sh.state());
         for m in out {
             if s.write_all(&ws::frame(0x1, m.as_bytes())).is_err() {
                 return;
@@ -559,7 +697,7 @@ fn session(mut s: TcpStream, sh: &Shared, mut rx: Vec<u8>) {
                         continue;
                     }
                     bucket -= 1.0;
-                    take(sh, &t);
+                    take(sh, device, &t);
                 }
                 ws::Frame::Ping(p) => {
                     if s.write_all(&ws::frame(0xA, &p)).is_err() {
@@ -594,7 +732,7 @@ pub fn smoke() -> Result<String, String> {
     let got: Arc<Mutex<Vec<(u64, [f32; 2])>>> = Arc::default();
     let g = Arc::clone(&got);
     let sink: Sink = Arc::new(move |id, v| g.lock().unwrap_or_else(PoisonError::into_inner).push((id, v)));
-    let s = Server::start(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), sink).map_err(|e| e.to_string())?;
+    let s = Server::start(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), sink, Jam::silent()).map_err(|e| e.to_string())?;
     s.publish(&[Ctl { id: 7, name: "pad".into(), pad: true }], &[]);
     let token = s.url().rsplit('/').next().unwrap_or_default().to_string();
     let exchange = |req: String| -> Result<(TcpStream, String), String> {
@@ -640,11 +778,16 @@ pub fn smoke() -> Result<String, String> {
 const MAX_BATCH: usize = 32;
 
 /// A device's message: `{"t":"vs","v":[[id,x,y],…]}` sets controls (a slider takes x),
-/// `{"t":"rec",…}` asks the open recording helper (see [`rec`]), and `{"t":"hi"}` keeps the
+/// `{"t":"rec",…}` asks the open recording helper (see [`rec`]), `{"t":"jam",…}` plays or asks
+/// the mobile canvas (see [`jam`]), and `{"t":"hi"}` keeps the
 /// connection; anything else is ignored, as are controls not in the panel, values that are not
 /// numbers, and recording asks without that helper open.
-fn take(sh: &Shared, text: &str) {
+fn take(sh: &Shared, device: u64, text: &str) {
     let Ok(m) = serde_json::from_str::<Value>(text) else { return };
+    if m["t"] == "jam" {
+        take_jam(sh, device, &m);
+        return;
+    }
     if m["t"] == "rec" {
         let Some((track, a)) = rec::parse(&m) else { return };
         let mut st = sh.state();
@@ -675,6 +818,24 @@ fn take(sh: &Shared, text: &str) {
         };
         (sh.sink)(id, v);
     }
+}
+
+/// A device's message about the mobile canvas: its fingers are played at once, the rest waits
+/// for the app.
+fn take_jam(sh: &Shared, device: u64, m: &Value) {
+    if let Some(held) = jam::held(m) {
+        sh.jam.fingers(device, &held);
+        return;
+    }
+    let Some(a) = jam::parse(m) else { return };
+    {
+        let mut st = sh.state();
+        if st.jam_from_devices.len() >= MAX_ASKS {
+            return;
+        }
+        st.jam_from_devices.push(a);
+    }
+    sh.jam.ping();
 }
 
 #[cfg(test)]

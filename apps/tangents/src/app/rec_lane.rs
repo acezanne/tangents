@@ -121,6 +121,9 @@ pub struct RecLane {
     /// Driven from the phone (see `app::phone::rec`): stopped there, it is kept as soon as it is
     /// in; kept or thrown away, the helper stays open for the next take.
     pub phone: bool,
+    /// A loop played on the mobile canvas, tried (see `app::phone::mobile_canvas`): the lane is the
+    /// phone's, no helper shows it here; it is only ever picked.
+    pub phone_loop: Option<super::phone::mobile_canvas::Loop>,
     pub span: (f64, f64),
     eased: Instant,
     pub(super) opened: Instant,
@@ -274,6 +277,7 @@ impl Tangents {
             fold,
             warning: None,
             phone: false,
+            phone_loop: None,
             span,
             eased: now,
             opened: now,
@@ -284,6 +288,38 @@ impl Tangents {
         if !(roll && add) && !drums {
             self.rec_lane_mute(true);
         }
+    }
+
+    /// The mobile canvas' loop `taken` tried on `t`: `len` ticks from song tick `from`, placed (in
+    /// place of the one tried before) and heard.
+    pub(super) fn rec_lane_try(&mut self, t: TrackId, taken: super::phone::mobile_canvas::Loop, from: i64, len: i64) {
+        let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+        let origin = from as f64 / tpq;
+        let played: Vec<(NoteKey, u8)> = taken
+            .notes
+            .iter()
+            .map(|n| (NoteKey { pitch: n.pitch, start: from + n.from, length: (n.to - n.from).max(1) }, crate::model::margin_play::VELOCITY))
+            .collect();
+        if self.rec.lane.is_none() {
+            self.rec_lane_begin(t, true, origin, true);
+        }
+        let Some(l) = &mut self.rec.lane else { return };
+        let beats = len as f64 / tpq;
+        l.cap = Capture::new(1, [0.0; 2], origin, true, l.cap.song, l.cap.bar, l.cap.beat);
+        l.cap.push(0.0, [0.0; 2]);
+        l.cap.push(beats, [0.0; 2]);
+        l.stage = Stage::Picking;
+        l.region = Some(Region { from: 0.0, to: beats, unit: l.cap.bar });
+        l.notes = played.iter().map(|(n, _)| (n.start as f64 / tpq - origin, n.end() as f64 / tpq - origin, n.pitch)).collect();
+        (l.played, l.repeat, l.fold) = (played, Some(true), None);
+        l.phone_loop = Some(taken);
+        l.dirty = true;
+        self.rec_lane_apply();
+    }
+
+    /// Whether the lane's pick is on its track.
+    pub(super) fn rec_lane_tried(&self) -> bool {
+        self.rec.lane.as_ref().is_some_and(|l| l.applied.is_some())
     }
 
     /// The take's track muted (stopped) for the take, or back.
@@ -438,10 +474,20 @@ impl Tangents {
     pub(super) fn rec_lane_apply(&mut self) {
         let Some(l) = &self.rec.lane else { return };
         let (Some(r), Stage::Picking) = (l.region, l.stage) else { return };
-        let (roll, drums) = (l.roll, l.drums);
+        let (roll, drums, track) = (l.roll, l.drums, l.track);
         self.rec_lane_unapply();
         let before = self.top_serial();
-        let res = if drums {
+        let taken = self.rec.lane.as_mut().and_then(|l| l.phone_loop.take_if(|p| p.canvas));
+        let res = if let Some(p) = taken {
+            let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
+            let (from, len) = self.rec.lane.as_ref().map_or((0, 1), |l| ((l.cap.origin * tpq).round() as i64, (r.beats() * tpq).round() as i64));
+            let res = self.place_phone_loop(track, &p, from, len);
+            self.sync();
+            if let Some(l) = &mut self.rec.lane {
+                l.phone_loop = Some(p);
+            }
+            res.map(|()| Vec::new())
+        } else if drums {
             self.place_drum_selection(r)
         } else if roll {
             self.place_roll_selection(r)
@@ -554,6 +600,11 @@ impl Tangents {
         let lane = self.rec.lane.take();
         if lane.as_ref().is_some_and(|l| l.phone && !l.roll) {
             self.rec.note = note;
+            return;
+        }
+        if lane.as_ref().is_some_and(|l| l.phone_loop.is_some()) {
+            // No helper is its: those open stay.
+            self.status = note.map(|n| (n, Instant::now()));
             return;
         }
         let audio = self.rec.open.take();

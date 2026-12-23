@@ -43,6 +43,7 @@ pub mod mix;
 pub mod mode_info;
 pub mod movement;
 pub mod note_colour;
+pub mod jam;
 pub mod jottings;
 pub mod note_grips;
 pub mod note_len;
