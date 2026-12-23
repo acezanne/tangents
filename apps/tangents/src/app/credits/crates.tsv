@@ -31,6 +31,7 @@ async-process	2.5.0	Apache-2.0 OR MIT	https://github.com/smol-rs/async-process
 async-signal	0.2.14	Apache-2.0 OR MIT	https://github.com/smol-rs/async-signal
 async-task	4.7.1	Apache-2.0 OR MIT	https://github.com/smol-rs/async-task
 atomic-waker	1.1.2	Apache-2.0 OR MIT	https://github.com/smol-rs/atomic-waker
+audio_thread_priority	0.35.1	MPL-2.0	https://github.com/padenot/audio_thread_priority
 autocfg	1.5.1	Apache-2.0 OR MIT	https://github.com/cuviper/autocfg
 base64	0.23.1	MIT OR Apache-2.0	https://github.com/marshallpierce/rust-base64
 bit-set	0.8.0	Apache-2.0 OR MIT	https://github.com/contain-rs/bit-set
@@ -230,6 +231,7 @@ lyon_algorithms	1.0.22	MIT OR Apache-2.0	https://github.com/nical/lyon
 lyon_geom	1.0.20	MIT OR Apache-2.0	https://github.com/nical/lyon
 lyon_path	1.0.19	MIT OR Apache-2.0	https://github.com/nical/lyon
 lyon_tessellation	1.0.23	MIT OR Apache-2.0	https://github.com/nical/lyon
+mach2	0.4.3	BSD-2-Clause OR MIT OR Apache-2.0	https://github.com/JohnTitor/mach2
 mach2	0.6.0	BSD-2-Clause OR MIT OR Apache-2.0	https://github.com/JohnTitor/mach2
 malloc_buf	0.0.6	MIT	https://github.com/SSheldon/malloc_buf
 memchr	2.8.3	Unlicense OR MIT	https://github.com/BurntSushi/memchr
