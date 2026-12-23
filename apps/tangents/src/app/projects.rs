@@ -359,6 +359,14 @@ impl Projects {
         }
     }
 
+    /// The linked copies of notes and hits changed (as [`Self::set_progressions`]).
+    pub fn set_note_links(&mut self, all: Vec<crate::model::note_link::Group>) {
+        if self.meta.note_links != all {
+            self.meta.note_links = all;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The chord lane's mode: the scratchpad's chords or the key's.
     pub fn set_lane_scratch(&mut self, on: bool) {
         if self.meta.lane_scratch != on {

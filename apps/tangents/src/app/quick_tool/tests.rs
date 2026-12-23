@@ -433,9 +433,8 @@ fn the_key_is_plain_q_and_free_on_the_main_screen() {
         repeat: false,
     };
     assert!(!is_key(&cmd_q), "cmd q quits");
-    // No shortcut of the main screen's on it, nor on the computer keyboard's or the drum keys'.
+    // No shortcut of the main screen's on it, nor on the drum keys' (note input takes it).
     assert!(crate::app::keys::shortcut(&q_key(true)).is_none());
-    assert!(crate::app::computer_keys::semitone(key::Code::KeyQ).is_none());
     assert!(crate::model::drum_take::key_row(key::Code::KeyQ).is_none());
 }
 

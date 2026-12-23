@@ -60,6 +60,8 @@ pub struct Snapshot {
     /// The progression rows (see `super_matrix`).
     pub progressions: Vec<crate::model::progressions::Progression>,
     pub structures: Vec<crate::model::structures::Structure>,
+    /// The linked copies of notes and hits (see `note_links`).
+    pub note_links: Vec<crate::model::note_link::Group>,
     /// The canvas groups muted and soloed (see `groups`).
     pub group_muted: Vec<u64>,
     pub group_soloed: Vec<u64>,
@@ -134,6 +136,9 @@ pub enum CanvasDrag {
 /// The canvas' state in the app.
 #[derive(Default)]
 pub struct CanvasState {
+    /// The linked tracks' notes as the links were last in step with them, and the document's
+    /// revision then (see `note_links`).
+    pub link_base: Option<(crate::model::note_link::Score, u64)>,
     pub shapes: Vec<Shape>,
     pub drag: Option<CanvasDrag>,
     /// The curve being placed.
@@ -187,6 +192,7 @@ impl CanvasState {
             scratchpad: m.scratchpad.clone(),
             progressions: m.progressions.clone(),
             structures: m.structures.clone(),
+            note_links: m.note_links.clone(),
             group_muted: m.group_muted.clone(),
             group_soloed: m.group_soloed.clone(),
             depth: m.chords.depth,
@@ -195,6 +201,11 @@ impl CanvasState {
         let mut history = HashMap::new();
         history.insert(mark, snap);
         CanvasState { shapes: m.shapes.clone(), history, mark, next_mark: mark, ..CanvasState::default() }
+    }
+
+    /// The mark the shapes shown belong to.
+    pub fn mark(&self) -> u64 {
+        self.mark
     }
 
     /// The snapshot kept under `mark`, if any.
@@ -1025,6 +1036,7 @@ impl Tangents {
                 scratchpad: self.projects.meta.scratchpad.clone(),
                 progressions: self.projects.meta.progressions.clone(),
                 structures: self.projects.meta.structures.clone(),
+                note_links: self.projects.meta.note_links.clone(),
                 group_muted: self.projects.meta.group_muted.clone(),
                 group_soloed: self.projects.meta.group_soloed.clone(),
                 depth: self.projects.meta.chords.depth,
@@ -1086,6 +1098,7 @@ impl Tangents {
                 scratchpad: self.projects.meta.scratchpad.clone(),
                 progressions: self.projects.meta.progressions.clone(),
                 structures: self.projects.meta.structures.clone(),
+                note_links: self.projects.meta.note_links.clone(),
                 group_muted: self.projects.meta.group_muted.clone(),
                 group_soloed: self.projects.meta.group_soloed.clone(),
                 depth: self.projects.meta.chords.depth,
@@ -1163,6 +1176,9 @@ impl Tangents {
             self.projects.set_scratchpad(snap.scratchpad);
             self.projects.set_progressions(snap.progressions);
             self.projects.set_structures(snap.structures);
+            // (The pens stay as they are: see `note_links`.)
+            let links = crate::model::note_link::with_pens(snap.note_links, &self.projects.meta.note_links);
+            self.projects.set_note_links(links);
             self.projects.set_group_flags(snap.group_muted, snap.group_soloed);
             self.projects.set_depth(snap.depth);
             let field = snap.chord_set.onto(&self.projects.meta.chords);

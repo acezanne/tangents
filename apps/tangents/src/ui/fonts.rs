@@ -1,12 +1,12 @@
-//! The typography trial's fonts: Quicksand (SIL OFL 1.1) and Clash Display (ITF Free Font
-//! License 2.0), and how each text role gets its font.
+//! The typography trial's fonts, and how each text role gets its font: Quicksand, Karma, Roundo
+//! and Sora (SIL OFL 1.1), Clash Display, Satoshi and Synonym (ITF Free Font License 2.0).
 //!
 //! **Where.** `../Resources/fonts` beside the executable (in the bundle; `bundle-macos.sh` copies
-//! them there when they exist), else the checkout's `assets/fonts-trial` (git-ignored: the Clash
-//! Display licence does not allow hosting the files in a repository). Each family in its own
-//! folder (`quicksand`, `clash-display`), the foundry's static OTF files as they came, unmodified,
+//! them there when they exist), else the checkout's `assets/fonts-trial` (git-ignored: the ITF
+//! licence does not allow hosting the files in a repository). Each family in its own folder
+//! (`quicksand`, `clash-display`, `satoshi`, …; see [`TRIALS`]), the foundry's static OTF files as they came, unmodified,
 //! their licence beside them. Nothing is compiled in: without the folder the app builds and runs
-//! on the system font, and the settings show the two typefaces as not installed.
+//! on the system font, and the settings show the typefaces as not installed.
 //!
 //! **Loading.** Read once, at start (or by the first look run), into iced's global font system
 //! (`graphics::text::font_system`, the one every window's renderer and the headless one share);
@@ -35,24 +35,106 @@ use std::sync::OnceLock;
 /// The family names the font files declare (checked when they are loaded).
 pub const QUICKSAND: &str = "Quicksand";
 pub const CLASH: &str = "Clash Display";
+pub const SATOSHI: &str = "Satoshi";
+pub const KARMA: &str = "Karma";
+pub const ROUNDO: &str = "Roundo";
+pub const SORA: &str = "Sora";
+pub const SYNONYM: &str = "Synonym";
 
-/// The folders inside the fonts folder, and their files.
-const QUICKSAND_DIR: &str = "quicksand";
-const CLASH_DIR: &str = "clash-display";
-const QUICKSAND_FILES: [&str; 5] =
-    ["Quicksand-Light.otf", "Quicksand-Regular.otf", "Quicksand-Medium.otf", "Quicksand-SemiBold.otf", "Quicksand-Bold.otf"];
-const CLASH_FILES: [&str; 6] = [
-    "ClashDisplay-Extralight.otf",
-    "ClashDisplay-Light.otf",
-    "ClashDisplay-Regular.otf",
-    "ClashDisplay-Medium.otf",
-    "ClashDisplay-Semibold.otf",
-    "ClashDisplay-Bold.otf",
+/// A trial family: the name its files declare, its folder inside the fonts folder, its files and
+/// the weight each holds, lightest first.
+pub struct Trial {
+    pub family: Family,
+    pub name: &'static str,
+    dir: &'static str,
+    files: &'static [&'static str],
+    weights: &'static [Weight],
+}
+
+pub const TRIALS: [Trial; 7] = [
+    Trial {
+        family: Family::Quicksand,
+        name: QUICKSAND,
+        dir: "quicksand",
+        files: &["Quicksand-Light.otf", "Quicksand-Regular.otf", "Quicksand-Medium.otf", "Quicksand-SemiBold.otf", "Quicksand-Bold.otf"],
+        weights: &[Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold],
+    },
+    Trial {
+        family: Family::Clash,
+        name: CLASH,
+        dir: "clash-display",
+        files: &[
+            "ClashDisplay-Extralight.otf",
+            "ClashDisplay-Light.otf",
+            "ClashDisplay-Regular.otf",
+            "ClashDisplay-Medium.otf",
+            "ClashDisplay-Semibold.otf",
+            "ClashDisplay-Bold.otf",
+        ],
+        weights: &[Weight::ExtraLight, Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold],
+    },
+    Trial {
+        family: Family::Satoshi,
+        name: SATOSHI,
+        dir: "satoshi",
+        files: &["Satoshi-Light.otf", "Satoshi-Regular.otf", "Satoshi-Medium.otf", "Satoshi-Bold.otf", "Satoshi-Black.otf"],
+        weights: &[Weight::Light, Weight::Normal, Weight::Medium, Weight::Bold, Weight::Black],
+    },
+    Trial {
+        family: Family::Karma,
+        name: KARMA,
+        dir: "karma",
+        files: &["Karma-Light.otf", "Karma-Regular.otf", "Karma-Medium.otf", "Karma-SemiBold.otf", "Karma-Bold.otf"],
+        weights: &[Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold],
+    },
+    Trial {
+        family: Family::Roundo,
+        name: ROUNDO,
+        dir: "roundo",
+        files: &["Roundo-ExtraLight.otf", "Roundo-Light.otf", "Roundo-Regular.otf", "Roundo-Medium.otf", "Roundo-SemiBold.otf", "Roundo-Bold.otf"],
+        weights: &[Weight::ExtraLight, Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold],
+    },
+    Trial {
+        family: Family::Sora,
+        name: SORA,
+        dir: "sora",
+        files: &[
+            "Sora-Thin.otf",
+            "Sora-ExtraLight.otf",
+            "Sora-Light.otf",
+            "Sora-Regular.otf",
+            "Sora-Medium.otf",
+            "Sora-SemiBold.otf",
+            "Sora-Bold.otf",
+            "Sora-ExtraBold.otf",
+        ],
+        weights: &[
+            Weight::Thin,
+            Weight::ExtraLight,
+            Weight::Light,
+            Weight::Normal,
+            Weight::Medium,
+            Weight::Semibold,
+            Weight::Bold,
+            Weight::ExtraBold,
+        ],
+    },
+    Trial {
+        family: Family::Synonym,
+        name: SYNONYM,
+        dir: "synonym",
+        files: &[
+            "Synonym-Extralight.otf",
+            "Synonym-Light.otf",
+            "Synonym-Regular.otf",
+            "Synonym-Medium.otf",
+            "Synonym-Semibold.otf",
+            "Synonym-Bold.otf",
+        ],
+        weights: &[Weight::ExtraLight, Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold],
+    },
 ];
 
-/// The weights each family's files hold (the system font's: see [`system_fonts`]).
-pub const QUICKSAND_WEIGHTS: [Weight; 5] = [Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold];
-pub const CLASH_WEIGHTS: [Weight; 6] = [Weight::ExtraLight, Weight::Light, Weight::Normal, Weight::Medium, Weight::Semibold, Weight::Bold];
 const ALL_WEIGHTS: [Weight; 9] = [
     Weight::Thin,
     Weight::ExtraLight,
@@ -71,23 +153,25 @@ pub enum Family {
     System,
     Quicksand,
     Clash,
+    Satoshi,
+    Karma,
+    Roundo,
+    Sora,
+    Synonym,
 }
 
 impl Family {
+    /// Its files (the system's: none).
+    fn trial(self) -> Option<&'static Trial> {
+        TRIALS.iter().find(|t| t.family == self)
+    }
+
     pub fn weights(self) -> &'static [Weight] {
-        match self {
-            Family::System => &ALL_WEIGHTS,
-            Family::Quicksand => &QUICKSAND_WEIGHTS,
-            Family::Clash => &CLASH_WEIGHTS,
-        }
+        self.trial().map_or(&ALL_WEIGHTS, |t| t.weights)
     }
 
     fn iced(self) -> IcedFamily {
-        match self {
-            Family::System => IcedFamily::SansSerif,
-            Family::Quicksand => IcedFamily::Name(QUICKSAND),
-            Family::Clash => IcedFamily::Name(CLASH),
-        }
+        self.trial().map_or(IcedFamily::SansSerif, |t| IcedFamily::Name(t.name))
     }
 }
 
@@ -110,6 +194,11 @@ pub fn family_of(face: Face, role: Role) -> Family {
         Face::System => Family::System,
         Face::Quicksand => Family::Quicksand,
         Face::Clash => Family::Clash,
+        Face::Satoshi => Family::Satoshi,
+        Face::Karma => Family::Karma,
+        Face::Roundo => Family::Roundo,
+        Face::Sora => Family::Sora,
+        Face::Synonym => Family::Synonym,
         Face::ClashQuicksand => match role {
             Role::Name | Role::Heading => Family::Clash,
             Role::Value | Role::Label => Family::Quicksand,
@@ -150,22 +239,28 @@ pub fn font(face: Face, role: Role, base: Base) -> Font {
     Font { family: family.iced(), weight, ..Font::DEFAULT }
 }
 
-/// Which trial families are installed (their files found and loaded).
+/// Which trial families are installed (their files found and loaded), as [`TRIALS`] has them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Installed {
-    pub quicksand: bool,
-    pub clash: bool,
-}
+pub struct Installed([bool; TRIALS.len()]);
 
 impl Installed {
+    /// Those `f` says.
+    pub fn of(f: impl Fn(&Trial) -> bool) -> Installed {
+        Installed(std::array::from_fn(|i| f(&TRIALS[i])))
+    }
+
+    pub fn family(&self, family: Family) -> bool {
+        family == Family::System || TRIALS.iter().zip(self.0).any(|(t, on)| on && t.family == family)
+    }
+
     /// Whether `face` can be drawn.
     pub fn has(&self, face: Face) -> bool {
-        match face {
-            Face::System => true,
-            Face::Quicksand => self.quicksand,
-            Face::Clash => self.clash,
-            Face::ClashQuicksand => self.quicksand && self.clash,
-        }
+        [Role::Name, Role::Label].into_iter().all(|r| self.family(family_of(face, r)))
+    }
+
+    /// The names of those that are not, lowercase.
+    pub fn missing(&self) -> Vec<String> {
+        TRIALS.iter().zip(self.0).filter(|(_, on)| !on).map(|(t, _)| t.name.to_lowercase()).collect()
     }
 }
 
@@ -185,8 +280,10 @@ pub fn installed() -> Installed {
         let t = std::time::Instant::now();
         let i = dir().map(|d| load_from(&d)).unwrap_or_default();
         system_fonts();
-        if i.quicksand || i.clash {
-            crate::applog::line(&format!("fonts: quicksand {}, clash display {}, in {} ms", i.quicksand, i.clash, t.elapsed().as_millis()));
+        if i != Installed::default() {
+            let missing = i.missing();
+            let but = if missing.is_empty() { String::new() } else { format!(" (not {})", missing.join(", ")) };
+            crate::applog::line(&format!("fonts: {} families{but}, in {} ms", TRIALS.len() - missing.len(), t.elapsed().as_millis()));
         }
         i
     })
@@ -200,17 +297,16 @@ fn read_family(dir: &Path, files: &[&str]) -> Option<Vec<Vec<u8>>> {
 /// Loads the families found in `dir` into iced's font system; which ones are there now (their
 /// family name found among the faces).
 pub fn load_from(dir: &Path) -> Installed {
-    let quicksand = read_family(&dir.join(QUICKSAND_DIR), &QUICKSAND_FILES);
-    let clash = read_family(&dir.join(CLASH_DIR), &CLASH_FILES);
+    let files: Vec<Vec<u8>> = TRIALS.iter().filter_map(|t| read_family(&dir.join(t.dir), t.files)).flatten().collect();
     let Ok(mut fs) = iced::advanced::graphics::text::font_system().write() else {
         return Installed::default();
     };
-    for bytes in quicksand.into_iter().chain(clash).flatten() {
+    for bytes in files {
         fs.load_font(std::borrow::Cow::Owned(bytes));
     }
     let db = fs.raw().db();
     let has = |name: &str| db.faces().any(|f| f.families.iter().any(|(n, _)| n == name));
-    Installed { quicksand: has(QUICKSAND), clash: has(CLASH) }
+    Installed::of(|t| has(t.name))
 }
 
 // The system's interface typeface in its other weights. iced's text engine takes a face only at
@@ -303,7 +399,15 @@ mod tests {
         );
         assert_eq!(table(Family::Quicksand), [[Light, Light, Medium], [Light, Normal, Semibold], [Normal, Medium, Bold], [Medium, Semibold, Bold]]);
         assert_eq!(table(Family::Clash), [[ExtraLight, Light, Medium], [Light, Normal, Semibold], [Normal, Medium, Bold], [Medium, Semibold, Bold]]);
-        for f in [Family::System, Family::Quicksand, Family::Clash] {
+        // Satoshi has no semibold (its nearest: medium, the lighter of the two as near) nor an
+        // extra bold (bold); the others have all that is asked of them but Karma's extra light
+        // and what lies past bold.
+        assert_eq!(table(Family::Satoshi), [[Light, Light, Medium], [Light, Normal, Medium], [Normal, Medium, Bold], [Medium, Medium, Bold]]);
+        assert_eq!(table(Family::Karma), table(Family::Quicksand));
+        assert_eq!(table(Family::Roundo), table(Family::Clash));
+        assert_eq!(table(Family::Synonym), table(Family::Clash));
+        assert_eq!(table(Family::Sora), table(Family::System));
+        for f in TRIALS.iter().map(|t| t.family).chain([Family::System]) {
             for b in Base::ALL {
                 let [v, l, n] = [Role::Value, Role::Label, Role::Name].map(|r| index(weight_of(f, r, b)));
                 assert!(v <= l && l < n, "{f:?} {b:?}");
@@ -354,7 +458,25 @@ mod tests {
         let _ = i;
         assert!(!Installed::default().has(Face::Quicksand));
         assert!(Installed::default().has(Face::System));
-        assert!(!Installed { quicksand: true, clash: false }.has(Face::ClashQuicksand));
+        assert!(!Installed::of(|t| t.family == Family::Quicksand).has(Face::ClashQuicksand));
+        let all_but = Installed::of(|t| t.family != Family::Sora);
+        assert_eq!(all_but.missing(), ["sora"]);
+        assert!(Face::ALL.into_iter().all(|f| all_but.has(f) == (f != Face::Sora)));
+    }
+
+    #[test]
+    fn each_new_face_is_the_whole_app_in_its_family() {
+        for (face, name) in [
+            (Face::Satoshi, SATOSHI),
+            (Face::Karma, KARMA),
+            (Face::Roundo, ROUNDO),
+            (Face::Sora, SORA),
+            (Face::Synonym, SYNONYM),
+        ] {
+            for r in [Role::Value, Role::Label, Role::Name, Role::Heading] {
+                assert_eq!(font(face, r, Base::Regular).family, IcedFamily::Name(name));
+            }
+        }
     }
 
     /// With the trial fonts present (a checkout that has them): their families and weights are
@@ -362,11 +484,9 @@ mod tests {
     #[test]
     fn the_trial_files_hold_the_weights_assumed() {
         let i = installed();
-        if i.quicksand {
-            assert_eq!(loaded_weights(QUICKSAND), QUICKSAND_WEIGHTS.map(|w| index(w) as u16 * 100 + 100).to_vec());
-        }
-        if i.clash {
-            assert_eq!(loaded_weights(CLASH), CLASH_WEIGHTS.map(|w| index(w) as u16 * 100 + 100).to_vec());
+        for t in TRIALS.iter().filter(|t| i.family(t.family)) {
+            assert_eq!(t.files.len(), t.weights.len());
+            assert_eq!(loaded_weights(t.name), t.weights.iter().map(|w| index(*w) as u16 * 100 + 100).collect::<Vec<_>>(), "{}", t.name);
         }
     }
 }

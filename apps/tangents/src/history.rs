@@ -1174,16 +1174,17 @@ impl Worker {
         let current = head.as_deref().and_then(|h| lock(&self.shared).tree.step(h).cloned());
         let (root, tracks) = self.store_session(session)?;
         let tangents = self.objects.store(serde_json::to_value(meta).map_err(|e| e.to_string())?)?;
-        // The session's name is the file's when opened: not a change.
-        let same_session = |c: &Step| {
-            c.session == root || {
-                let without_name = |h: &str| self.objects.json(h).ok().map(|mut v| v.as_object_mut().map(|m| m.remove("name")).map(|_| v));
-                matches!((without_name(&c.session), without_name(&root)), (Some(a), Some(b)) if a == b)
+        // The session's name is the file's when opened, and the zoom (a changed length is fitted,
+        // see `app::bars`) no undo step: not changes.
+        let same = |was: &str, is: &str, but: &str| {
+            was == is || {
+                let without = |h: &str| self.objects.json(h).ok().map(|mut v| v.as_object_mut().map(|m| m.remove(but)).map(|_| v));
+                matches!((without(was), without(is)), (Some(a), Some(b)) if a == b)
             }
         };
         if let Some(c) = &current
-            && same_session(c)
-            && c.tangents == tangents
+            && same(&c.session, &root, "name")
+            && same(&c.tangents, &tangents, "zoom")
         {
             self.tracks_of.insert(c.id.clone(), tracks);
             return Ok(());

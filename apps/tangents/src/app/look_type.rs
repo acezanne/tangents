@@ -55,16 +55,21 @@ impl Tangents {
         let t = self.look.prefs.typography;
         let installed = crate::ui::fonts::installed();
         let msg = |m: TypeMsg| Message::Look(LookMsg::Type(m));
-        // Two capsules, one under the other: the four do not fit the dialog's width in one.
-        let face_group = |faces: [Face; 2]| {
+        // Capsules one under the other: they do not fit the dialog's width in one.
+        let face_group = |faces: &[Face]| {
             controls::group_sm(
-                faces.into_iter().map(|f| (f.label().to_string(), t.face == f, (installed.has(f) && t.face != f).then(|| msg(TypeMsg::Face(f))))).collect(),
+                faces.iter().map(|&f| (f.label().to_string(), t.face == f, (installed.has(f) && t.face != f).then(|| msg(TypeMsg::Face(f))))).collect(),
                 sp::SMALL,
             )
         };
-        let [a, b, c, d] = Face::ALL;
-        let faces: Element<'static, Message> = column![face_group([a, b]), face_group([c, d])].spacing(4).into();
-        let missing = !installed.has(Face::ClashQuicksand);
+        let (paired, whole) = Face::ALL.split_at(4);
+        let faces: Element<'static, Message> = Column::with_children(paired.chunks(2).chain(whole.chunks(3)).map(face_group)).spacing(4).into();
+        let missing = installed.missing();
+        let note = if missing.is_empty() {
+            "clash + quicksand: names and headings in clash display.".to_string()
+        } else {
+            format!("{}: not installed (assets/fonts-trial).", missing.join(", "))
+        };
         let size = controls::stepper(
             format!("{} %", t.size),
             48.0,
@@ -83,7 +88,7 @@ impl Tangents {
         let rows = Column::new()
             .spacing(sp::ROW_GAP)
             .push(sp::setting("font", faces))
-            .push(sp::note(if missing { "quicksand, clash display: not installed (assets/fonts-trial)." } else { "clash + quicksand: names and headings in clash display." }))
+            .push(sp::note(note))
             .push(sp::setting("size", size))
             .push(sp::setting("weight", weights))
             .push(sp::setting("spacing", spacing))

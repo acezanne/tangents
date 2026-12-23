@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The typeface: the system's, or one of the two trial fonts (see `ui::fonts`).
+/// The typeface: the system's, or one of the trial fonts (see `ui::fonts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Face {
@@ -16,10 +16,25 @@ pub enum Face {
     ClashQuicksand,
     /// Clash Display everywhere.
     Clash,
+    Satoshi,
+    Karma,
+    Roundo,
+    Sora,
+    Synonym,
 }
 
 impl Face {
-    pub const ALL: [Face; 4] = [Face::System, Face::Quicksand, Face::ClashQuicksand, Face::Clash];
+    pub const ALL: [Face; 9] = [
+        Face::System,
+        Face::Quicksand,
+        Face::ClashQuicksand,
+        Face::Clash,
+        Face::Satoshi,
+        Face::Karma,
+        Face::Roundo,
+        Face::Sora,
+        Face::Synonym,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +42,11 @@ impl Face {
             Face::Quicksand => "quicksand",
             Face::ClashQuicksand => "clash + quicksand",
             Face::Clash => "clash display",
+            Face::Satoshi => "satoshi",
+            Face::Karma => "karma",
+            Face::Roundo => "roundo",
+            Face::Sora => "sora",
+            Face::Synonym => "synonym",
         }
     }
 
@@ -37,7 +57,7 @@ impl Face {
             "quicksand" => Face::Quicksand,
             "clash-quicksand" | "clash+quicksand" => Face::ClashQuicksand,
             "clash" | "clash-display" => Face::Clash,
-            _ => return None,
+            _ => return Face::ALL.into_iter().find(|f| f.label() == s),
         })
     }
 }
@@ -181,6 +201,15 @@ mod tests {
         assert_eq!(serde_json::to_string(&t).unwrap(), r#"{"face":"system","weight":"regular"}"#);
         let back: Typography = serde_json::from_str("{}").unwrap();
         assert_eq!(back, t);
+    }
+
+    #[test]
+    fn every_face_reads_back_by_its_name() {
+        for face in Face::ALL {
+            let t = Typography { face, ..Typography::default() };
+            assert_eq!(serde_json::from_str::<Typography>(&serde_json::to_string(&t).unwrap()).unwrap(), t);
+            assert_eq!(Face::parse(&face.label().replace(" + ", "+").replace(' ', "-")), Some(face));
+        }
     }
 
     #[test]

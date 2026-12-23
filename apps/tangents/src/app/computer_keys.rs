@@ -1,115 +1,211 @@
-//! The computer keyboard as a MIDI keyboard (the toggle in a piano roll instrument's header),
-//! with Ableton's layout, by the keys' places (so a German or French keyboard plays the same
-//! shape): A S D F G H J K L ; ' are the white keys from c, W E T Y U O P the black keys
-//! between them; Z and X an octave down and up, C and V the velocity 20 down and up.
+//! The computer keyboard as a MIDI keyboard: note input, on while caps lock is (its real state,
+//! read from the system, see `caps_lock`; the icon in a piano roll instrument's header shows it),
+//! by the keys' places (so a German or French keyboard plays the same shape). Only the notes of
+//! the project's key and scale: the home row (a … ' on a US keyboard) runs up the scale from the
+//! root nearest c3, the row over it (q … ]) the same an octave up, the bottom row (z … /) an
+//! octave down. ↑ and ↓ move all three by an octave, ← and → the velocity by 8.
 //!
 //! While it is on those keys play and none of their shortcuts act; with cmd, ctrl or alt they
-//! are shortcuts as ever, and the digits (the drum row mutes), space, the arrows, escape and
-//! delete keep theirs. A focused text field takes its typing first: nothing plays then.
+//! are shortcuts as ever, and the digits (the drum row mutes), space, escape and delete keep
+//! theirs. A focused text field takes its typing first: nothing plays then.
 //!
 //! The notes go to the instrument being edited (`Studio::synth`: the piano roll instrument
 //! being edited, else the canvas instrument in front), on the app's own MIDI port like the
-//! auditions. On a piano roll instrument the octave follows its lane: the lowest c the lane
-//! shows, and Z and X move the lane by an octave. A held note ends when its key is let go, and
-//! on every way out: the toggle off, another instrument edited, the transport stopping, the
-//! window losing focus, another project opening.
+//! auditions. A held note is the pitch it began as and ends when its key is let go (the key, the
+//! scale or the octave changed meanwhile or not), and on every way out: caps lock off, another
+//! instrument edited, the transport stopping, the window losing focus, another project opening.
 
-use super::Tangents;
-use crate::model::notes::{PITCH_MAX, rows};
-use iced::keyboard::{self, key::Code, key::Physical};
+use super::{Message, Tangents};
+use crate::model::scales;
+use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
 use soundcraft_engine::model::TrackId;
 
-/// Velocity at first, and the step of C and V.
+/// Velocity at first, and the step of ← and →.
 pub const VELOCITY: u8 = 100;
-const VELOCITY_STEP: u8 = 20;
-/// The octave of a canvas instrument at first (c3, pitch 48).
-const OCTAVE: i8 = 3;
+const VELOCITY_STEP: u8 = 8;
+/// How far ↑ and ↓ go (octaves from home).
+const OCTAVES: std::ops::RangeInclusive<i8> = -2..=5;
+/// c3, which the home row's root is nearest to.
+const C3: u8 = 48;
 
-/// The semitone above the base c that a key plays (Ableton's layout, by place).
-pub fn semitone(code: Code) -> Option<u8> {
-    Some(match code {
-        Code::KeyA => 0,
-        Code::KeyW => 1,
-        Code::KeyS => 2,
-        Code::KeyE => 3,
-        Code::KeyD => 4,
-        Code::KeyF => 5,
-        Code::KeyT => 6,
-        Code::KeyG => 7,
-        Code::KeyY => 8,
-        Code::KeyH => 9,
-        Code::KeyU => 10,
-        Code::KeyJ => 11,
-        Code::KeyK => 12,
-        Code::KeyO => 13,
-        Code::KeyL => 14,
-        Code::KeyP => 15,
-        Code::Semicolon => 16,
-        Code::Quote => 17,
-        _ => return None,
-    })
-}
+/// The three rows from their left ends: the bottom one, home, the top one.
+const ROWS: [&[Code]; 3] = [
+    &[
+        Code::KeyZ,
+        Code::KeyX,
+        Code::KeyC,
+        Code::KeyV,
+        Code::KeyB,
+        Code::KeyN,
+        Code::KeyM,
+        Code::Comma,
+        Code::Period,
+        Code::Slash,
+    ],
+    &[
+        Code::KeyA,
+        Code::KeyS,
+        Code::KeyD,
+        Code::KeyF,
+        Code::KeyG,
+        Code::KeyH,
+        Code::KeyJ,
+        Code::KeyK,
+        Code::KeyL,
+        Code::Semicolon,
+        Code::Quote,
+    ],
+    &[
+        Code::KeyQ,
+        Code::KeyW,
+        Code::KeyE,
+        Code::KeyR,
+        Code::KeyT,
+        Code::KeyY,
+        Code::KeyU,
+        Code::KeyI,
+        Code::KeyO,
+        Code::KeyP,
+        Code::BracketLeft,
+        Code::BracketRight,
+    ],
+];
 
 /// What a key does while the computer keyboard plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAct {
-    Note(u8),
+    /// The scale's note `step` up a row, the row's octave from the home row's.
+    Note {
+        octave: i8,
+        step: u8,
+    },
     Octave(i8),
     Velocity(bool),
 }
 
 pub fn act(code: Code) -> Option<KeyAct> {
-    if let Some(s) = semitone(code) {
-        return Some(KeyAct::Note(s));
-    }
     Some(match code {
-        Code::KeyZ => KeyAct::Octave(-1),
-        Code::KeyX => KeyAct::Octave(1),
-        Code::KeyC => KeyAct::Velocity(false),
-        Code::KeyV => KeyAct::Velocity(true),
-        _ => return None,
+        Code::ArrowUp => KeyAct::Octave(1),
+        Code::ArrowDown => KeyAct::Octave(-1),
+        Code::ArrowRight => KeyAct::Velocity(true),
+        Code::ArrowLeft => KeyAct::Velocity(false),
+        _ => (-1..).zip(ROWS).find_map(|(octave, row)| {
+            let step = row.iter().position(|c| *c == code)?;
+            Some(KeyAct::Note { octave, step: u8::try_from(step).ok()? })
+        })?,
     })
 }
 
-/// The octave (c4 is 60, so octave `n` starts at pitch 12(n + 1)) of the lowest c at or above
-/// `pitch`.
-pub fn octave_above(pitch: i32) -> i8 {
-    let c = (pitch + 11).div_euclid(12) * 12;
-    i8::try_from(c / 12 - 1).unwrap_or(OCTAVE).clamp(-1, 9)
+/// The pitch of pitch class `root` nearest c3 (f# lies as near either way: the one above):
+/// g2 … f#3.
+pub fn home(root: u8) -> u8 {
+    let up = root % 12;
+    if up <= 6 { C3 + up } else { C3 + up - 12 }
 }
 
-pub struct ComputerKeys {
-    pub on: bool,
-    /// A canvas instrument's octave (a piano roll instrument's follows its lane).
+/// The scale's note `step` up from the home root and `octaves` on; none past the MIDI notes. An
+/// unknown scale has all twelve.
+pub fn pitch(root: u8, mode: &str, octaves: i8, step: u8) -> Option<u8> {
+    let steps = scales::steps(mode).filter(|s| !s.is_empty()).unwrap_or_else(|| (0..12).collect());
+    let n = usize::from(step);
+    let p = i32::from(home(root)) + 12 * (i32::from(octaves) + (n / steps.len()) as i32) + i32::from(steps[n % steps.len()]);
+    u8::try_from(p).ok().filter(|p| *p <= 127)
+}
+
+/// The octave shift and the velocity the keys play with (one for the project's instruments, one
+/// for the piano room).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Feel {
     pub octave: i8,
     pub velocity: u8,
+}
+
+impl Default for Feel {
+    fn default() -> Self {
+        Feel { octave: 0, velocity: VELOCITY }
+    }
+}
+
+impl Feel {
+    /// ↑ ↓ ← →.
+    pub fn step(&mut self, a: KeyAct) {
+        match a {
+            KeyAct::Octave(d) => self.octave = (self.octave + d).clamp(*OCTAVES.start(), *OCTAVES.end()),
+            KeyAct::Velocity(true) => self.velocity = self.velocity.saturating_add(VELOCITY_STEP).min(127),
+            KeyAct::Velocity(false) => self.velocity = self.velocity.saturating_sub(VELOCITY_STEP).max(1),
+            KeyAct::Note { .. } => {}
+        }
+    }
+
+    /// "a plays c3 · velocity 100", for a scale on `root`.
+    pub fn words(&self, root: u8) -> String {
+        let from = i32::from(home(root)) + 12 * i32::from(self.octave);
+        let name = u8::try_from(from).map(scales::pitch_name).unwrap_or_default();
+        format!("a plays {name} · velocity {}", self.velocity)
+    }
+}
+
+/// Reads whether caps lock is on (none where the system cannot say).
+pub type LockReader = Box<dyn Fn() -> Option<bool>>;
+
+#[derive(Default)]
+pub struct ComputerKeys {
+    pub on: bool,
+    pub feel: Feel,
+    /// The system's caps lock (none in tests and the look-only instance: then the lock's key
+    /// presses are followed).
+    pub lock: Option<LockReader>,
     /// Keys down: (key, pitch, channel 1-based).
     held: Vec<(Code, u8, u8)>,
     /// The instrument the held notes play on.
     track: Option<TrackId>,
 }
 
-impl Default for ComputerKeys {
-    fn default() -> Self {
-        ComputerKeys { on: false, octave: OCTAVE, velocity: VELOCITY, held: Vec::new(), track: None }
-    }
-}
-
 impl ComputerKeys {
     #[cfg(test)]
-    pub fn held(&self) -> usize {
-        self.held.len()
+    pub fn held(&self) -> Vec<u8> {
+        self.held.iter().map(|h| h.1).collect()
     }
 }
 
 impl Tangents {
-    /// The computer keyboard on or off (off lets go of its notes).
-    pub(super) fn toggle_computer_keys(&mut self) {
-        let k = &mut self.rolls_ui.keys;
-        k.on = !k.on;
-        if !k.on {
-            self.release_computer_keys();
+    /// Note input follows caps lock: as the system reads it, where it can; else each press of the
+    /// lock's key turns it over.
+    pub(super) fn lock_follow(&mut self, event: Option<&keyboard::Event>) {
+        let k = &self.rolls_ui.keys;
+        let pressed = matches!(event, Some(keyboard::Event::KeyPressed { key: Key::Named(Named::CapsLock), repeat: false, .. }));
+        let on = k.lock.as_ref().and_then(|read| read()).unwrap_or(k.on != pressed);
+        if on != k.on {
+            self.set_note_input(on);
         }
+    }
+
+    fn set_note_input(&mut self, on: bool) {
+        self.rolls_ui.keys.on = on;
+        if on {
+            self.say_keys("note input on · ");
+        } else {
+            self.release_computer_keys();
+            self.say("note input off".into());
+        }
+    }
+
+    /// The header's icon pressed: the hardware's lock cannot be switched from here, so it says
+    /// what does; where the system does not tell the lock's state, it is a switch.
+    pub(super) fn press_note_input(&mut self) {
+        if self.rolls_ui.keys.lock.as_ref().and_then(|read| read()).is_some() {
+            self.say("caps lock turns note input on and off".into());
+        } else {
+            self.set_note_input(!self.rolls_ui.keys.on);
+        }
+    }
+
+    fn say(&mut self, words: String) {
+        self.status = Some((words, std::time::Instant::now()));
+    }
+
+    fn say_keys(&mut self, before: &str) {
+        self.say(format!("{before}{}", self.keys_hint()));
     }
 
     /// Ends every note the computer keyboard holds.
@@ -120,46 +216,25 @@ impl Tangents {
         self.rolls_ui.keys.track = None;
     }
 
-    /// The octave the keys play now.
-    pub(super) fn keys_octave(&self) -> i8 {
-        let t = self.studio.synth;
-        if !self.studio.is_roll_track(t) {
-            return self.rolls_ui.keys.octave;
-        }
-        let (scroll, row_h) = self.roll_view_of(t);
-        let h = self.lane_height(t);
-        let bottom = i32::from(PITCH_MAX) - ((scroll + h - 1.0) / row_h).floor() as i32;
-        octave_above(bottom)
-    }
-
-    /// The hint under the toggle: "octave 3 · velocity 100".
+    /// The hint by the icon: "a plays c3 · velocity 100".
     pub(super) fn keys_hint(&self) -> String {
-        format!("octave {} · velocity {}", self.keys_octave(), self.rolls_ui.keys.velocity)
+        self.rolls_ui.keys.feel.words(self.studio.key().0)
     }
 
     /// A key event for the computer keyboard; Some when it took it (no shortcut acts then).
     pub(super) fn computer_key(&mut self, event: &keyboard::Event) -> Option<()> {
         match event {
-            keyboard::Event::KeyReleased { physical_key: Physical::Code(code), .. } => {
-                let i = self.rolls_ui.keys.held.iter().position(|h| h.0 == *code)?;
-                let (_, pitch, channel) = self.rolls_ui.keys.held.swap_remove(i);
-                self.audition.key_up(channel, pitch);
-                Some(())
-            }
+            keyboard::Event::KeyReleased { physical_key: Physical::Code(code), .. } => self.key_let_go(*code),
             keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, repeat, .. } => {
                 if !self.rolls_ui.keys.on || modifiers.command() || modifiers.control() || modifiers.alt() {
                     return None;
                 }
-                let a = act(*code)?;
-                if *repeat {
-                    return Some(());
-                }
-                match a {
-                    KeyAct::Note(s) => self.key_note(*code, s),
-                    KeyAct::Octave(d) => self.keys_octave_by(d),
-                    KeyAct::Velocity(up) => {
-                        let v = &mut self.rolls_ui.keys.velocity;
-                        *v = if up { v.saturating_add(VELOCITY_STEP).min(127) } else { v.saturating_sub(VELOCITY_STEP).max(1) };
+                match act(*code)? {
+                    KeyAct::Note { .. } | KeyAct::Octave(_) if *repeat => {}
+                    KeyAct::Note { octave, step } => self.key_note(*code, octave, step),
+                    a => {
+                        self.rolls_ui.keys.feel.step(a);
+                        self.say_keys("");
                     }
                 }
                 Some(())
@@ -168,7 +243,18 @@ impl Tangents {
         }
     }
 
-    fn key_note(&mut self, code: Code, semitone: u8) {
+    /// Key `code`'s note ends (not while another key holds the same one).
+    fn key_let_go(&mut self, code: Code) -> Option<()> {
+        let held = &mut self.rolls_ui.keys.held;
+        let i = held.iter().position(|h| h.0 == code)?;
+        let (_, pitch, channel) = held.swap_remove(i);
+        if !held.iter().any(|h| (h.1, h.2) == (pitch, channel)) {
+            self.audition.key_up(channel, pitch);
+        }
+        Some(())
+    }
+
+    fn key_note(&mut self, code: Code, octave: i8, step: u8) {
         let t = self.studio.synth;
         if self.studio.engine.session().track(t).is_none() {
             return;
@@ -177,37 +263,42 @@ impl Tangents {
         if self.rolls_ui.keys.track.is_some_and(|h| h != t) {
             self.release_computer_keys();
         }
-        let pitch = i32::from(self.keys_octave() + 1) * 12 + i32::from(semitone);
-        let Ok(pitch) = u8::try_from(pitch) else { return };
-        if pitch > 127 {
-            return;
-        }
+        // The same key again (its release lost): the first ends.
+        let _ = self.key_let_go(code);
+        let feel = self.rolls_ui.keys.feel;
+        let (root, mode) = self.studio.key();
+        let Some(pitch) = pitch(root, &mode, feel.octave + octave, step) else { return };
         let channel = self.studio.audition_channel(t);
-        let velocity = self.rolls_ui.keys.velocity;
-        self.audition.key_down(channel, pitch, velocity);
+        self.audition.key_down(channel, pitch, feel.velocity);
         let k = &mut self.rolls_ui.keys;
         k.held.push((code, pitch, channel));
         k.track = Some(t);
-    }
-
-    /// Z and X: an octave down or up (a piano roll instrument's lane moves by one).
-    fn keys_octave_by(&mut self, d: i8) {
-        let t = self.studio.synth;
-        if !self.studio.is_roll_track(t) {
-            let k = &mut self.rolls_ui.keys;
-            k.octave = (k.octave + d).clamp(-1, 8);
-            return;
-        }
-        let (scroll, row_h) = self.roll_view_of(t);
-        let most = (rows() * row_h - self.lane_height(t)).max(0.0);
-        let scroll = (scroll - f32::from(d) * 12.0 * row_h).clamp(0.0, most);
-        self.set_roll_view(t, (scroll, row_h));
     }
 
     /// The instrument being edited changed, or the transport stopped: the held notes end.
     pub(super) fn keys_follow(&mut self) {
         if self.rolls_ui.keys.track.is_some_and(|h| h != self.studio.synth) {
             self.release_computer_keys();
+        }
+    }
+
+    /// A name typed while caps lock plays notes is lowercase, as the app's names are.
+    pub(super) fn lock_lower(&self, m: Message) -> Message {
+        if !self.rolls_ui.keys.on {
+            return m;
+        }
+        use super::{gallery::GalleryMsg, perf::PerfMsg, piano_room::RoomMsg, piano_room::presets::PresetMsg};
+        use super::{project_panel::PanelMsg, sections::SectionMsg, sessions::SessMsg, super_matrix::SuperMsg};
+        match m {
+            Message::NameInput(s) => Message::NameInput(s.to_lowercase()),
+            Message::Section(SectionMsg::Name(s)) => Message::Section(SectionMsg::Name(s.to_lowercase())),
+            Message::Perf(PerfMsg::Name(id, s)) => Message::Perf(PerfMsg::Name(id, s.to_lowercase())),
+            Message::Sess(SessMsg::NameInput(s)) => Message::Sess(SessMsg::NameInput(s.to_lowercase())),
+            Message::Project(PanelMsg::TagInput(s)) => Message::Project(PanelMsg::TagInput(s.to_lowercase())),
+            Message::Super(SuperMsg::Name(s)) => Message::Super(SuperMsg::Name(s.to_lowercase())),
+            Message::Gallery(GalleryMsg::RenameInput(s)) => Message::Gallery(GalleryMsg::RenameInput(s.to_lowercase())),
+            Message::Room(RoomMsg::Preset(PresetMsg::Text(s))) => Message::Room(RoomMsg::Preset(PresetMsg::Text(s.to_lowercase()))),
+            m => m,
         }
     }
 }

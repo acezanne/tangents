@@ -163,6 +163,9 @@ pub struct Prefs {
     /// see `app::wrap_draw`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrap_draw_off: bool,
+    /// The view following the playhead turned off (on by default, see `app::follow`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_off: bool,
     /// The events lane: hidden, open, its categories (None: its defaults; see `app::events`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<crate::model::events::EventPrefs>,
@@ -473,6 +476,7 @@ impl Default for Prefs {
             autorepeat_roll: false,
             autorepeat_off: false,
             wrap_draw_off: false,
+            follow_off: false,
             events: None,
             session_page: SessionPagePrefs::default(),
         }
@@ -584,6 +588,9 @@ pub struct ProjectFile {
     /// The structures put together under them (see `model::structures`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structures: Vec<crate::model::structures::Structure>,
+    /// The linked copies of notes and drum hits (see `model::note_link`). Undoable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub note_links: Vec<crate::model::note_link::Group>,
     /// The chord lane shows the scratchpad's chords instead of the key's. A view of the project,
     /// saved with it; not an undo step.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -786,6 +793,7 @@ impl ProjectFile {
             scratchpad: Vec::new(),
             progressions: Vec::new(),
             structures: Vec::new(),
+            note_links: Vec::new(),
             lane_scratch: false,
             extract_grid: true,
             extract_scale: true,

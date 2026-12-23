@@ -254,6 +254,7 @@ impl Tangents {
     pub(super) fn copy_notes(&mut self) -> bool {
         // The canvas' shapes go as shapes too (see `shape_clip`).
         if self.copy_shapes() {
+            self.link_note_copy(true);
             return true;
         }
         let Some(clip) = self.selection_clip() else { return false };
@@ -262,6 +263,7 @@ impl Tangents {
         self.status = Some((format!("copied {n} {what}{}", if n == 1 { "" } else { "s" }), Instant::now()));
         self.note_clip = Some(clip);
         self.shape_clip = None;
+        self.link_note_copy(false);
         true
     }
 
@@ -284,7 +286,10 @@ impl Tangents {
         }
         let (Some(clip), Some(into)) = (self.note_clip.clone(), self.paste_target()) else { return };
         let at = self.studio.ticks_at(self.player.position());
-        self.put_clip(&clip, into, bar_line(at, self.studio.ticks_per_bar()), "paste");
+        let base = bar_line(at, self.studio.ticks_per_bar());
+        if self.put_clip(&clip, into, base, "paste") > 0 {
+            self.link_note_paste(into, base);
+        }
     }
 
     /// Puts `clip` from tick `base` into `into` (converted), selected. One undo step named

@@ -40,6 +40,27 @@ use crate::model::settings::Details;
 use std::sync::Arc;
 
 impl Tangents {
+    /// The open project and its arrangement's length, as an update begins.
+    pub(super) fn length_now(&self) -> (String, i64) {
+        (self.projects.meta.id.clone(), self.studio.bars())
+    }
+
+    /// The arrangement grew or shrank in this update, whatever did it (a bar button, a kept
+    /// take, a loop's "fit arrangement", an agent, undo, …), the project the same: as "fit" does,
+    /// once nothing is held.
+    pub(super) fn length_follow(&mut self, was: &(String, i64)) {
+        let now = self.length_now();
+        if now.0 != was.0 {
+            self.view.length_changed = false;
+        } else if now.1 != was.1 {
+            self.view.length_changed = true;
+        }
+        if self.view.length_changed && !self.gesture_in_progress() {
+            self.view.length_changed = false;
+            self.zoom_msg(&super::Message::ZoomFit);
+        }
+    }
+
     /// A bar button pressed: what it does, unless it cannot (then it says why).
     /// Escape: the canvas's bar buttons folded again. Whether it took the key.
     pub(super) fn bars_escape(&mut self) -> bool {
@@ -80,6 +101,11 @@ impl Tangents {
                 self.commit(&key, mark, shapes)
             });
         self.studio.end_gesture();
+        if r.is_ok() {
+            let (b, end) = (self.studio.ticks_per_bar(), self.studio.total_ticks());
+            let last = end - n as i64 * b;
+            self.link_bars(last - b, last, &(1..=n as i64).map(|k| k * b).collect::<Vec<_>>());
+        }
         self.report(r);
     }
 
@@ -112,7 +138,10 @@ impl Tangents {
         self.projects.set_matrix(matrix);
         // A fresh mark: undo brings back the shapes, the curves and the settings before.
         let mark = self.new_mark();
-        self.commit_laid(key, mark, shapes)
+        self.commit_laid(key, mark, shapes)?;
+        let later: Vec<i64> = (1..).map(|k| k * end).take_while(|at| *at < new_end).collect();
+        self.link_bars(0, end, &later);
+        Ok(())
     }
 
     /// "−1", "−4" and "/2": the arrangement `bars` long (see the module notes); `halve`, the matrix's
@@ -222,6 +251,65 @@ mod tests {
         a.edit_shapes("shapes", vec![line(0, &[(0.0, 0.0), (2.0, 3.0)]), line(0, &[(4.5, 1.0), (7.0, 2.0)])]);
         assert!(a.status.is_none(), "{:?}", a.status);
         (a, wav)
+    }
+
+    /// The view "fit" gives here, and the one there is.
+    fn fitted(a: &mut Tangents) -> [(crate::model::viewport::Viewport, f32); 2] {
+        a.finish_glide();
+        let is = (a.view.vp, a.view.v_zoom);
+        let _ = a.update(Message::ZoomFit);
+        a.finish_glide();
+        [is, (a.view.vp, a.view.v_zoom)]
+    }
+
+    #[test]
+    fn a_changed_length_is_fitted_whatever_changed_it_and_undone_too() {
+        let mut a = app();
+        a.editors_h.set(900.0);
+        let steps = [BarStep::Add, BarStep::Add4, BarStep::Double, BarStep::Halve, BarStep::Remove, BarStep::Remove4];
+        let mut all: Vec<Message> = vec![];
+        for s in steps {
+            all.extend([Message::Roll(crate::ui::piano_roll::RollInput::Bars(s)), Message::Undo, Message::Redo]);
+        }
+        for m in all {
+            let _ = a.update(Message::ZoomH(0.9));
+            let _ = a.update(Message::ZoomV(0.9));
+            a.finish_glide();
+            let bars = a.studio.bars();
+            let _ = a.update(m.clone());
+            assert_ne!(a.studio.bars(), bars, "{m:?}");
+            let [is, fit] = fitted(&mut a);
+            assert_eq!(is, fit, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn content_alone_and_another_project_leave_the_view() {
+        let mut a = app();
+        let _ = a.update(Message::ZoomH(0.9));
+        a.finish_glide();
+        let was = a.view.vp;
+        let r = a.studio.action("note", |s, k| s.add_notes_with(k, &[(NoteKey { pitch: 60, start: 0, length: 240 }, 100)]));
+        r.unwrap();
+        let _ = a.update(Message::Tick(std::time::Instant::now()));
+        let _ = a.update(Message::Undo);
+        a.finish_glide();
+        assert_eq!(a.view.vp, was);
+        // Another project, of another length: opened as it always was.
+        let before = ("another".to_string(), a.studio.bars() + 3);
+        a.length_follow(&before);
+        a.finish_glide();
+        assert_eq!(a.view.vp, was);
+        // Changed while something is held: fitted once it is let go.
+        let before = (a.length_now().0, a.studio.bars() + 3);
+        a.tempo_key = Some("held".into());
+        a.length_follow(&before);
+        assert!(a.view.length_changed && a.view.vp == was && a.view.glide.is_none());
+        a.tempo_key = None;
+        let now = a.length_now();
+        a.length_follow(&now);
+        let [is, fit] = fitted(&mut a);
+        assert!(is == fit && is.0 != was && !a.view.length_changed);
     }
 
     #[test]

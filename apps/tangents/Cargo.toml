@@ -82,11 +82,11 @@ sha2 = "0.10"
 # The icon in tangents.exe; build.rs only uses it when the target is Windows (as SoundCraft's own).
 winresource = "0.1"
 
-# The system colour panel for a track's custom colour (macOS; safe bindings, the same crates the
+# The system colour panel for a track's custom colour, caps lock's state (macOS; safe bindings, the same crates the
 # main app and the VST3 host already use).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow", "NSPanel", "NSColorPanel", "NSColor", "NSColorSpace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow", "NSPanel", "NSColorPanel", "NSColor", "NSColorSpace", "NSEvent"] }
 # `--gamepads --raw`: asks (never requests) whether this process may read input devices
 # (`IOHIDCheckAccess`, a safe binding). Already in the tree through gilrs.
 objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "hidsystem"] }

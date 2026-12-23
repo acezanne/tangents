@@ -98,7 +98,8 @@ pub enum RollMsg {
     Remove,
     /// The MIDI input it listens to: none for every input, `Some("")` for none.
     Input(Option<String>),
-    /// The computer keyboard plays (one toggle for every instrument; see `computer_keys`).
+    /// The note input icon pressed (caps lock turns it on, for every instrument; see
+    /// `computer_keys`).
     Keys,
     /// Its notes as shapes on a new canvas shape instrument (an undo step).
     Extract,
@@ -239,7 +240,7 @@ impl Tangents {
             }
             RollMsg::Keys => {
                 self.edit_roll(TrackId(t));
-                self.toggle_computer_keys();
+                self.press_note_input();
             }
             RollMsg::Input(which) => {
                 self.view.popup = None;
@@ -425,6 +426,8 @@ impl Tangents {
         });
         if r.is_ok() {
             self.view.selection = copies.iter().map(|c| c.0).collect();
+            let from: Vec<(u8, i64)> = sel.iter().map(|n| (n.pitch, n.start)).collect();
+            self.link_copied(self.studio.synth, &from, self.studio.synth, d);
         }
         self.report(r);
     }
@@ -591,7 +594,7 @@ impl Tangents {
         for inst in self.studio.roll_tracks() {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
-            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.roll_body_h(t) + STRIP_H };
+            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.track_h(t) };
             out.push(self.headed(self.roll_header(t, folded, unit), unit));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
@@ -648,7 +651,7 @@ impl Tangents {
         }
         r = r.push(crate::ui::audio_header::tip(
             menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
-            "computer keyboard: a–l white keys, w e t y u o p black keys, z x octave, c v velocity",
+            "caps lock turns note input on: the letter rows play the scale, ↑ ↓ octave, ← → velocity",
         ));
         r = r.push(self.snap_toggle(t, ((width - taken) / CAPTION_CH).floor().max(8.0) as usize));
         r = r.push(self.repeat_toggle());
@@ -930,7 +933,8 @@ impl Tangents {
         let program = self.lane_program(t, clip);
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, RollInput> = canvas(program).width(w).height(self.roll_body_h(t)).into();
-        let e = self.with_tips(super::margin::Owner::Lane(id), e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), w);
+        let e = self.with_links(t, e.map(move |m| Message::OnRoll(id, RollMsg::Lane(m))), (w, self.roll_body_h(t)), false);
+        let e = self.with_tips(super::margin::Owner::Lane(id), e, w);
         // (In a box with an id: what the window's geometry tests measure.)
         container(e).id(iced::advanced::widget::Id::new(LANE_ID)).into()
     }

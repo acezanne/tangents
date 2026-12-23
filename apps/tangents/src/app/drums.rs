@@ -354,6 +354,14 @@ impl Tangents {
             s.add_drum_hits(k, t, &add).and_then(|()| s.dedupe_drum_hits(k, t, &copies))?;
             nudges.iter().try_for_each(|(c, ms)| s.set_hit_nudges(k, t, &[*c], Some(*ms)))
         });
+        if r.is_ok() {
+            // Linked where all went as far (a swung or uneven grid may stretch them).
+            let by = copies[0].1 - sel[0].1;
+            if sel.iter().zip(&copies).all(|(a, b)| b.1 - a.1 == by) {
+                let from: Vec<(u8, i64)> = sel.iter().map(|h| (h.0 as u8, h.1)).collect();
+                self.link_copied(t, &from, t, by);
+            }
+        }
         self.report(r);
         self.view.drum_sel = copies;
     }

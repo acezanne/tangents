@@ -5,7 +5,7 @@
 use super::Place;
 use crate::app::xf_tests::{canvas_app, line};
 use crate::app::{Message, Tangents};
-use crate::model::drums::row_top;
+use crate::model::drums::row_top_in;
 use crate::model::shapes::{Pt, Shape};
 use crate::model::transform::Mods;
 use crate::state::{CanvasTool, Tool};
@@ -32,7 +32,8 @@ fn drums(bars: i64) -> Tangents {
 
 /// A click on `row` at tick `t` (draws a hit there).
 fn hit(a: &mut Tangents, row: usize, t: i64) {
-    let at = Point::new(a.view.vp.x_of(t) + 2.0, row_top(row) + 4.0);
+    let (rows, h) = (a.drum_rows(a.studio.drums), a.drum_row_h_of(a.studio.drums));
+    let at = Point::new(a.view.vp.x_of(t) + 2.0, row_top_in(&rows, row, h).unwrap() + h / 2.0);
     let _ = a.update(Message::Drums(DrumInput::Press { shift: false, at }));
     let _ = a.update(Message::Drums(DrumInput::Release));
 }

@@ -72,10 +72,7 @@ fn laid(groups: Vec<Vec<Stem>>, size: Size) -> Vec<Group> {
     let mut out = Vec::with_capacity(groups.len());
     for (nth, mut stems) in groups.into_iter().enumerate() {
         for s in stems.iter_mut().filter(|s| (0.0..=size.width).contains(&s.from.x)) {
-            while let Some(o) = seen.iter().find(|o| (o.x - s.from.x).abs() < APART - 0.5 && (o.y - s.from.y).abs() < crate::ui::xy::HEIGHT) {
-                s.from.x = o.x + APART;
-            }
-            seen.push(s.from);
+            apart(&mut s.from, &mut seen);
         }
         stems.sort_by(|a, b| a.from.x.total_cmp(&b.from.x));
         let low = stems.iter().map(|s| s.from.y).fold(f32::NEG_INFINITY, f32::max);
@@ -90,6 +87,14 @@ fn laid(groups: Vec<Vec<Stem>>, size: Size) -> Vec<Group> {
         out.push(Group { stems, y, nth });
     }
     out
+}
+
+/// A line down from `p` moved clear of those `seen` near it, and one of them from now on.
+pub fn apart(p: &mut Point, seen: &mut Vec<Point>) {
+    while let Some(o) = seen.iter().find(|o| (o.x - p.x).abs() < APART - 0.5 && (o.y - p.y).abs() < crate::ui::xy::HEIGHT) {
+        p.x = o.x + APART;
+    }
+    seen.push(*p);
 }
 
 /// The shape whose scissors are under `p`.

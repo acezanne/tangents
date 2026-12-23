@@ -147,6 +147,7 @@ impl Tangents {
         let mut slots = vec![(t, soundcraft_mix::INSTRUMENT_SLOT)];
         slots.extend((0..inserts).map(|s| (t, s)));
         let states = self.player.capture_states_of(&slots);
+        let whole = split.is_none();
         let shapes = self.canvas.shapes.clone();
         let key = self.studio.gesture("duplicate");
         let mut picked = Vec::new();
@@ -224,6 +225,9 @@ impl Tangents {
             self.view.selection = self.studio.notes();
         } else {
             self.set_tab(Channel::Audio(copy.0));
+        }
+        if whole {
+            self.link_track(t, copy);
         }
         Some(copy)
     }

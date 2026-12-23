@@ -9,8 +9,8 @@
 //! move or notes float in the roll.
 //!
 //! **Playing.** The piano is a tg-piano of the room's own ([`sound`]): its keys clicked (press,
-//! release, dragged across for a glissando), the computer keyboard (the app's layout, see
-//! `computer_keys`: z/x the octave, c/v the velocity) and the MIDI input chosen in the panel
+//! release, dragged across for a glissando), the computer keyboard (note input's keys
+//! and arrows in the room's key and scale, see `computer_keys`; here always on, caps lock or not) and the MIDI input chosen in the panel
 //! (all, one, none) play it; the sustain pedal (controller 64) holds and its pedal goes down.
 //! What is played floats along the bottom ([`roll`]). A MIDI file dropped on the room plays on
 //! it ([`midi_play`]): space pauses and plays on, escape stops (and, nothing playing, leaves).
@@ -114,9 +114,6 @@ pub const GLOSS: f32 = 0.85;
 /// The piano's lines and textures at first: the glowing wireframe.
 pub const LINES: f32 = 1.0;
 pub const TEXTURES: f32 = 0.0;
-/// The computer keyboard's octave at first (c4: middle c) and its velocity step.
-const OCTAVE: i8 = 4;
-const VELOCITY_STEP: u8 = 20;
 /// The keys' travel: down quickly, up a little slower (time constants, s).
 const DIP_DOWN: f32 = 0.012;
 const DIP_UP: f32 = 0.05;
@@ -425,9 +422,8 @@ pub struct RoomState {
     pedal_was: bool,
     /// The pitches sounding at the last step (for the roll).
     sounding: Vec<u8>,
-    /// The computer keyboard: octave, velocity, keys down (key, pitch).
-    pub octave: i8,
-    pub velocity: u8,
+    /// The computer keyboard: octave and velocity, keys down (key, pitch).
+    pub feel: crate::app::computer_keys::Feel,
     typed: Vec<(Code, u8)>,
     /// A dropped file playing (or paused), what it plays (to play again; as read), and that
     /// timed as it plays (as written or at a fixed tempo), and its timeline's regions (see
@@ -587,8 +583,7 @@ impl RoomState {
             ahead: Vec::new(),
             pedal_was: false,
             sounding: Vec::new(),
-            octave: OCTAVE,
-            velocity: crate::app::computer_keys::VELOCITY,
+            feel: crate::app::computer_keys::Feel::default(),
             typed: Vec::new(),
             file: None,
             schedule: None,
@@ -862,12 +857,6 @@ impl RoomState {
             t[SUSTAIN_PEDAL] = 1.0;
         }
         t
-    }
-
-    /// The pitch a typed key plays (None off the keyboard).
-    fn typed_pitch(&self, semitone: u8) -> Option<u8> {
-        let p = i32::from(self.octave + 1) * 12 + i32::from(semitone);
-        u8::try_from(p).ok().filter(|p| *p <= 127)
     }
 }
 
@@ -1483,39 +1472,52 @@ impl Tangents {
             keyboard::Event::KeyPressed { physical_key: Physical::Code(code), modifiers, repeat, .. }
                 if !(modifiers.command() || modifiers.control() || modifiers.alt()) =>
             {
-                if !*repeat {
-                    self.room_typed(*code);
-                }
+                self.room_typed(*code, *repeat);
             }
             keyboard::Event::KeyReleased { physical_key: Physical::Code(code), .. } => {
-                if let Some(i) = self.room.typed.iter().position(|t| t.0 == *code) {
-                    let (_, pitch) = self.room.typed.swap_remove(i);
-                    self.room_up(sound::FROM_HAND, pitch);
-                }
+                self.room_let_go(*code);
             }
             _ => {}
         }
         Task::none()
     }
 
-    fn room_typed(&mut self, code: Code) {
-        use crate::app::computer_keys::{KeyAct, act};
+    fn room_typed(&mut self, code: Code, repeat: bool) {
+        use crate::app::computer_keys::{KeyAct, act, pitch};
         let r = &mut self.room;
         match act(code) {
-            Some(KeyAct::Note(semi)) => {
-                let Some(pitch) = r.typed_pitch(semi) else { return };
+            None => {}
+            Some(KeyAct::Note { .. } | KeyAct::Octave(_)) if repeat => {}
+            Some(KeyAct::Note { octave, step }) => {
+                let Some(pitch) = pitch(r.root, &r.scale, r.feel.octave + octave, step) else { return };
                 if r.typed.iter().any(|t| t.0 == code) {
                     return;
                 }
                 r.typed.push((code, pitch));
-                let v = r.velocity;
+                let v = r.feel.velocity;
                 self.room_down(sound::FROM_HAND, pitch, v);
             }
-            Some(KeyAct::Octave(d)) => r.octave = (r.octave + d).clamp(-1, 8),
-            Some(KeyAct::Velocity(up)) => {
-                r.velocity = if up { r.velocity.saturating_add(VELOCITY_STEP).min(127) } else { r.velocity.saturating_sub(VELOCITY_STEP).max(1) };
+            Some(a) => {
+                r.feel.step(a);
+                self.status = Some((r.feel.words(r.root), Instant::now()));
             }
-            None => {}
+        }
+    }
+
+    /// A typed key let go: its note ends (not while another key holds the same one).
+    fn room_let_go(&mut self, code: Code) {
+        let typed = &mut self.room.typed;
+        let Some(i) = typed.iter().position(|t| t.0 == code) else { return };
+        let (_, pitch) = typed.swap_remove(i);
+        if !typed.iter().any(|t| t.1 == pitch) {
+            self.room_up(sound::FROM_HAND, pitch);
+        }
+    }
+
+    /// The window lost focus: the typed notes end.
+    pub(super) fn room_release_typed(&mut self) {
+        for (_, pitch) in std::mem::take(&mut self.room.typed) {
+            self.room_up(sound::FROM_HAND, pitch);
         }
     }
 

@@ -234,6 +234,7 @@ impl Tangents {
             rewind: self.hist.rewind.is_some(),
             can_jump: self.can_jump(),
             looping: self.studio.looping,
+            follow: !self.view.follow_off,
             name: &self.projects.meta.name,
             root,
             mode,
@@ -888,7 +889,9 @@ impl Tangents {
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = drum_ui::height(folded, n, self.drum_row_h_of(t));
         let e: Element<'_, _> = canvas(grid).width(w).height(h).into();
-        let e = self.with_tips(super::margin::Owner::Drums(t.0), e.map(Message::Drums), w);
+        let e = self.with_links(t, e.map(Message::Drums), (w, h), folded);
+        let h = h + if folded { 0.0 } else { self.link_strip_h(t) };
+        let e = self.with_tips(super::margin::Owner::Drums(t.0), e, w);
         // A hit's variation menu, where it was opened.
         match self.kits.menu.as_ref().filter(|m| m.track == t) {
             Some(m) => {

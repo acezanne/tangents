@@ -476,6 +476,15 @@ fn an_isolated_group_rests() {
 }
 
 #[test]
+fn linked_notes_rest() {
+    rests("note links", |l| {
+        msg(l, "note-links");
+        msg(l, "note-links-local");
+        msg(l, "note-links-pen");
+    });
+}
+
+#[test]
 fn linked_copies_rest() {
     rests("links", |l| {
         msg(l, "links-demo");

@@ -39,6 +39,7 @@ mod slides;
 pub mod bring;
 mod canvas;
 pub mod canvas_list;
+mod caps_lock;
 mod carry;
 mod canvas_edit;
 pub mod corner;
@@ -72,6 +73,7 @@ pub mod extract;
 pub mod gallery;
 pub mod heights;
 mod fit_lanes;
+mod follow;
 pub mod history;
 pub mod keys;
 pub mod nav;
@@ -100,6 +102,7 @@ pub mod mixer;
 pub mod movement;
 mod multitrack;
 mod note_clip;
+mod note_links;
 mod shape_clip;
 pub(crate) mod shape_panel;
 mod new_mix;
@@ -357,6 +360,9 @@ pub enum Message {
     MoveHandNotes(u64),
     /// A piano roll instrument's message (its header and lane), by track id.
     OnRoll(u64, roll_tracks::RollMsg),
+    /// The linked copies on a drum or piano roll track (by id): scissors, pen, a deleted note
+    /// brought back (see `note_links`).
+    NoteLinks(u64, crate::ui::note_links::LinkInput),
     /// Add a drum track (on top); remove the edited one (not the default; an undo step).
     AddDrumTrack,
     RemoveDrumTrack,
@@ -435,6 +441,8 @@ pub enum Message {
     ToggleSnap,
     /// The loop switch (see `loop_region`).
     ToggleLoop,
+    /// The view follows the playhead or stays put (see `follow`).
+    ToggleFollow,
     /// Track or note colours on the canvas and in the arrangement (see `look_feel`).
     ToggleNoteColours,
     /// Add an instrument (and make it active). With [`Message::AddDrumTrack`] and
@@ -797,6 +805,8 @@ pub struct Tangents {
     pub(crate) note_clip: Option<note_clip::NoteClip>,
     /// Copied canvas shapes, beside the notes they render (see `shape_clip`).
     pub(crate) shape_clip: Option<shape_clip::ShapeClip>,
+    /// Where the copied notes came from, to link what is pasted (see `note_links`).
+    pub(crate) link_clip: Option<note_links::Origin>,
     /// Notes or hits dragged to another editor (see `carry`).
     carry: carry::CarryState,
     /// System dialogs may open (never in tests).
@@ -931,6 +941,10 @@ pub fn run(store: Option<Store>, plan: Option<Plan>) -> iced::Result {
             let _ = app.setup_msg(setup_view::SetupMsg::First);
         }
         app.shot = shot;
+        if app.shot.is_none() {
+            app.rolls_ui.keys.lock = Some(Box::new(caps_lock::read));
+            app.lock_follow(None);
+        }
         let mut task = Task::none();
         if let Some(plan) = app.shot.as_ref().map(|s| s.plan.clone()) {
             shots::stage(&mut app, &plan);
@@ -1066,7 +1080,7 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 13] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 14] = [
         hotspots::look_step,
         slides::look_step,
         note_handles::look_step,
@@ -1074,6 +1088,7 @@ fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         block_chords::look_step,
         groups::look_step,
         links::look_step,
+        note_links::look_step,
         tempo_lock::look_step,
         bend::look_step,
         todo_pick::look_step,
@@ -2083,6 +2098,7 @@ impl Tangents {
             // (A kept `tools_layout` is read and ignored: the switcher is down the left only.)
             tab_inst: prefs.as_ref().and_then(|p| p.tab_instrument).unwrap_or_default(),
             wrap_off: prefs.as_ref().is_some_and(|p| p.wrap_draw_off),
+            follow_off: prefs.as_ref().is_some_and(|p| p.follow_off),
             ..View::default()
         }
             .with_zoom(projects.meta.zoom)
@@ -2204,6 +2220,7 @@ impl Tangents {
             sess,
             note_clip: None,
             shape_clip: None,
+            link_clip: None,
             carry: carry::CarryState::default(),
             dialogs: true,
             drop_hover: false,
@@ -2263,6 +2280,7 @@ impl Tangents {
         self.on_main_thread &= std::thread::current().name() == Some("main");
         // A row's control: its row noted, and auto-automate's capture (see `autoauto`).
         let message = self.auto_unwrap(message);
+        let message = self.lock_lower(message);
         let touch = self.auto_before(&message);
         // The events lane keeps every bound control's change (see `events::curves`).
         let ev_before = self.events_control_before(&message);
@@ -2294,6 +2312,8 @@ impl Tangents {
         if self.pp.notes_typed.is_some() && !matches!(message, Message::Project(_) | Message::Tick(_) | Message::Backstop(_) | Message::In(..) | Message::Scrolled) {
             self.notes_flush();
         }
+        self.note_links_base();
+        let length = self.length_now();
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
         self.settings_side_follow();
@@ -2303,6 +2323,7 @@ impl Tangents {
         }
         self.auto_after(touch);
         self.events_control_after(ev_before);
+        self.note_links_follow();
         self.sync();
         self.autorepeat_follow(drawing);
         self.timing_follow();
@@ -2323,6 +2344,7 @@ impl Tangents {
         let task = if self.super_window().is_some() { Task::batch([task, self.super_follow(Instant::now())]) } else { task };
         // Room for the tracks under the canvas (see `fit_lanes`).
         self.lane_fit_follow();
+        self.length_follow(&length);
         // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
         match self.auto_reveal() {
             Some(reveal) => Task::batch([task, reveal]),
@@ -2399,7 +2421,7 @@ impl Tangents {
             Message::NoiseLift(on) => self.noise_lift(on),
             Message::Mix(m) => self.mix(m),
             // A drum header's handle is no edit: no focus.
-            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..)) => return self.dispatch(*m),
+            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..) | Message::NoteLinks(..)) => return self.dispatch(*m),
             Message::OnDrums(t, m) => {
                 // A press the grid did not take is only a candidate (see `margin`): no focus.
                 if let Message::Drums(crate::ui::drums::DrumInput::Outside { at, dist, shift }) = *m {
@@ -2428,6 +2450,7 @@ impl Tangents {
                 return self.dispatch(*m);
             }
             Message::Key(event) => {
+                self.lock_follow(Some(&event));
                 // The quick tool switch: its key let go ends it, escape puts it away.
                 if self.quick_key_up(&event) {
                     return Task::none();
@@ -2572,6 +2595,8 @@ impl Tangents {
             Message::Phys(m) => self.physics_msg(m),
             Message::Focus(on) => {
                 self.view.focused = on;
+                // Caps lock may have been pressed while another app was in front.
+                self.lock_follow(None);
                 if !on {
                     return self.update(Message::KeysRelease);
                 }
@@ -2579,6 +2604,7 @@ impl Tangents {
             Message::KeysRelease => {
                 self.quick_lost();
                 self.release_computer_keys();
+                self.room_release_typed();
                 self.strip_release();
                 self.release_drum_keys();
                 if let Some(m) = self.aux_hold_lost() {
@@ -2587,6 +2613,7 @@ impl Tangents {
             }
             Message::MoveHandNotes(t) => self.move_hand_notes(soundcraft_engine::model::TrackId(t)),
             Message::OnRoll(t, m) => self.roll_msg(t, m),
+            Message::NoteLinks(t, m) => self.note_link_msg(t, m),
             Message::OpenDataFolder => {
                 if let Some(store) = &self.projects.store {
                     let r = open_folder(store.data());
@@ -2673,6 +2700,7 @@ impl Tangents {
             Message::Edge(m) => self.edge_msg(m),
             Message::ToStart => self.jump_to_start(),
             Message::ToggleLoop => self.toggle_loop(),
+            Message::ToggleFollow => self.toggle_follow(),
             Message::NextVisual => self.next_visual(),
             other => return self.edit(other),
         }
@@ -3181,15 +3209,7 @@ impl Tangents {
             let r = self.projects.autosave(&mut self.studio, now, false).map(drop);
             self.report(r);
         }
-        if self.player.is_playing()
-            && self.drag.is_none()
-            && self.canvas.drag.is_none()
-            && self.lane_drag.is_none()
-            && self.view.glide.is_none()
-            && self.view.avail_w > 0.0
-        {
-            self.view.vp = self.view.vp.following(self.head_ticks(), self.studio.total_ticks(), self.view.avail());
-        }
+        self.follow_playhead();
         // The gamepads' general controls (see `pad_keys`), as if pressed in the window.
         let mut tasks = vec![hover];
         for m in self.pad_keys_tick() {

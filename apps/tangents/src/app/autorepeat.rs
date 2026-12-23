@@ -101,6 +101,14 @@ impl Tangents {
         }
     }
 
+    /// The document moved on from revision `was` by a mark alone (see `note_links`): a suggestion
+    /// just made for it stays.
+    pub(super) fn autorepeat_marked(&mut self, was: u64) {
+        if let Some(s) = self.ar.suggest.as_mut().filter(|s| s.sig.rev == was) {
+            s.sig.rev = self.studio.engine.revision;
+        }
+    }
+
     /// The musical context in ticks: a quarter note, the bar, the arrangement's end.
     fn ar_ctx(&self) -> Ctx {
         let q = soundcraft_time::TICKS_PER_QUARTER;
@@ -348,6 +356,7 @@ impl Tangents {
             self.report(r);
             return None;
         }
+        self.link_filled(t, &s.ghosts.iter().map(|(g, src)| ((g.lane as u8, g.start), (src.lane as u8, src.start))).collect::<Vec<_>>());
         let mut pattern = s.pattern.clone();
         pattern.extend(s.ghosts.iter().map(|(g, _)| *g));
         self.view.drum_sel = pattern.iter().map(|n| (n.lane as usize, n.start)).collect();
@@ -376,6 +385,7 @@ impl Tangents {
             self.report(r);
             return None;
         }
+        self.link_filled(t, &s.ghosts.iter().map(|(g, src)| ((g.lane as u8, g.start), (src.lane as u8, src.start))).collect::<Vec<_>>());
         let mut pattern = s.pattern.clone();
         pattern.extend(s.ghosts.iter().map(|(g, _)| *g));
         self.sync();

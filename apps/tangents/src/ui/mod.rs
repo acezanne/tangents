@@ -12,6 +12,7 @@ pub mod basics;
 pub mod brick;
 pub mod canvas;
 pub mod links;
+pub mod note_links;
 pub mod chop;
 pub mod code;
 pub mod color_picker;

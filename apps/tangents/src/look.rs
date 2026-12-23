@@ -51,8 +51,8 @@
 //! - `msg=settings-tab:<audio|look|help>`: the settings' tab; `msg=settings-tldr:<id>` a long
 //!   explanation there unfolded (`colours`, `note-colours`, `autorepeat`, `auto-automate`,
 //!   `timing`); `msg=settings-type`: the typography group unfolded;
-//! - `msg=type:font=<system|quicksand|clash-quicksand|clash>,size=<80..140>,
-//!   weight=<light|regular|medium|semibold>,spacing=<-5..15>,kerning=<on|off>` (any of them;
+//! - `msg=type:font=<system|quicksand|clash-quicksand|clash|satoshi|karma|roundo|sora|
+//!   synonym>,size=<80..140>,weight=<light|regular|medium|semibold>,spacing=<-5..15>,kerning=<on|off>` (any of them;
 //!   `msg=type:reset`): the typography trial (see `ui::fonts`);
 //! - `msg=inst:<synth|mid|piano|noise|plugin|sampler|off|midi>`: the inspected instrument's switch
 //!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi
@@ -84,7 +84,10 @@
 //!   `msg=tempo-lock` (a click on the tempo's lock), `msg=tempo-up` (8 bpm faster),
 //!   `msg=links-demo` (a curve and its two linked copies; then `links-two`: a second line and its
 //!   copy, `links-track`: the synth duplicated, `links-hide`: that copy hidden, `links-select`:
-//!   the first shape selected), `msg=group-two` (a second group of two lines; the layers list then shows both groups); `msg=lock:<i>`, `hide:<i>`,
+//!   the first shape selected), `msg=note-links` (a bar of drums and of piano roll notes laid down
+//!   in three bars; then `note-links-local`: a note added, one changed and one deleted in single
+//!   copies, `note-links-pen`: the pens on, `note-links-drums`: the drums unfolded), `note-links-pick` (notes picked, two copies),
+//!   `msg=group-two` (a second group of two lines; the layers list then shows both groups); `msg=lock:<i>`, `hide:<i>`,
 //!   `mute:<i>`, `solo:<i>` (canvas instrument i's toggles in its list), `list-hover:<i>` (the
 //!   pointer on its row); `msg=subselect` (part of a shape's points subselected), `msg=cut` (a
 //!   click of the knife on a shape: two pieces, the right one selected; `msg=tool:knife` and

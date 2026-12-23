@@ -1,7 +1,7 @@
 //! The toolbar's hero buttons, drawn on canvases: play as a flat disc of machined metal with a
 //! sharp cut edge, the add "+" on a candy swirl, and the modulation matrix as a ring of small
 //! jacks, a slack patch cord between two of them for each connection (up to [`MAX_CABLES`]); and
-//! the chord sheet beside it, a small grid of cells on the same ground.
+//! the chord sheet beside it, a small grid of short lines in the note colours on the same ground.
 //!
 //! Each stays a real `button` (its message, its hit area); the canvas reads hover from the
 //! pointer, keeps its own pressed look (it sees the press before the button does, and lets it
@@ -32,7 +32,8 @@ pub fn play<'a, M: Clone + 'a>(playing: bool, d: f32, press: M) -> Element<'a, M
     button(canvas::Canvas::new(Metal { playing }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
-/// The add "+", `d` across; `open` while its menu is.
+/// The add "+", its button `d` across, the swirl as big as the matrix' ring in one ([`RING_R`]);
+/// `open` while its menu is.
 pub fn add<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> {
     button(canvas::Canvas::new(Swirl { open }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
@@ -43,10 +44,10 @@ pub fn matrix<'a, M: Clone + 'a>(open: bool, cables: Vec<Cable>, d: f32, press: 
     button(canvas::Canvas::new(Jacks { open, cables }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
-/// The chord sheet window's button, `d` round: a small grid of cells, one filled; `open` while
-/// the window is.
+/// The chord sheet window's button, `d` round: four chords of four notes as short lines in their
+/// colours; `open` while the window is.
 pub fn sheet<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> {
-    button(canvas::Canvas::new(Cells { open }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
+    button(canvas::Canvas::new(Lines { open, inks: chord_inks() }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
 // ---- shared ---------------------------------------------------------------------------------
@@ -304,7 +305,7 @@ impl<M> canvas::Program<M> for Swirl {
 
 fn swirl(f: &mut Frame, size: Size, hot: bool, pressed: bool) {
     let c = Point::new(size.width / 2.0, size.height / 2.0);
-    let r = size.width.min(size.height) / 2.0 - 1.0;
+    let r = size.width.min(size.height) * RING_R;
     // On the paper, a soft shadow under the sweet.
     for (k, a) in [44u8, 22, 10].into_iter().enumerate() {
         let k = k as f32;
@@ -356,7 +357,7 @@ fn swirl(f: &mut Frame, size: Size, hot: bool, pressed: bool) {
         b.move_to(c + Vector::new(0.0, -arm));
         b.line_to(c + Vector::new(0.0, arm));
     });
-    let w = (r * 0.19).max(2.2);
+    let w = (r * 0.19).max(1.8);
     f.with_save(|f| {
         f.translate(Vector::new(0.0, 0.7));
         f.stroke(&plus, line(w + 1.4, black(0.32)));
@@ -438,6 +439,12 @@ pub fn sag(c: Point, a: Point, b: Point) -> Point {
     Point::new(m.x + (c.x - m.x) * 0.7, m.y + (c.y - m.y) * 0.7 + 0.28 * len)
 }
 
+/// How far the matrix' ring of jacks reaches from its button's middle (a part of the button's
+/// size): the making group's three drawings are all this big.
+const RING_R: f32 = RING + 1.55 / 30.0;
+/// The jacks' own circle.
+const RING: f32 = 0.34;
+
 struct Jacks {
     open: bool,
     cables: Vec<Cable>,
@@ -499,7 +506,7 @@ fn jacks(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool, cables
     let d = size.width.min(size.height);
     let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
     ground(f, c, d, open, hot, pressed);
-    let r = d * 0.34;
+    let r = d * RING;
     let s = d / 30.0;
     let ends = endpoints(&cables.iter().map(|k| k.id).collect::<Vec<_>>());
     // The dots' inks: plain ones dim (the text's when hot, the accent's when open), a patched
@@ -549,13 +556,29 @@ fn jacks(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool, cables
     }
 }
 
-// ---- chord sheet: a grid of cells -----------------------------------------------------------
+// ---- chord sheet: chords as lines -----------------------------------------------------------
 
-struct Cells {
-    open: bool,
+/// The roots of the four columns, by fifths, and a chord's notes up a column: a major seventh.
+const ROOTS: [u8; 4] = [0, 7, 2, 9];
+const NOTES: [u8; 4] = [0, 4, 7, 11];
+
+/// The pitch class of the line in column `x`, `y` rows down: a chord a column, its root lowest.
+fn line_pc(x: usize, y: usize) -> u8 {
+    (ROOTS[x % 4] + NOTES[3 - y % 4]) % 12
 }
 
-impl<M> canvas::Program<M> for Cells {
+/// The sixteen lines' colours, row by row, in the note colours in force.
+fn chord_inks() -> [Color; 16] {
+    let table = crate::ui::note_colour::table();
+    std::array::from_fn(|i| table[usize::from(line_pc(i % 4, i / 4))])
+}
+
+struct Lines {
+    open: bool,
+    inks: [Color; 16],
+}
+
+impl<M> canvas::Program<M> for Lines {
     type State = State;
 
     fn update(&self, state: &mut State, event: &canvas::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<M>> {
@@ -563,37 +586,44 @@ impl<M> canvas::Program<M> for Cells {
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+        // (Another scheme of note colours moves the theme's generation on, see `cached`.)
         let (open, hot, pressed) = (self.open, cursor.is_over(bounds), state.pressed);
-        vec![cached(state, renderer, bounds.size(), bits(&[open, hot, pressed]), |f| cells(f, bounds.size(), open, hot, pressed))]
+        vec![cached(state, renderer, bounds.size(), bits(&[open, hot, pressed]), |f| lines(f, bounds.size(), &self.inks, open, hot, pressed))]
     }
 }
 
-/// Three by three cells in thin lines, one of them filled: a chord in the sheet.
-fn cells(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool) {
+/// Four by four short lines, gaps between them, as wide and high as the matrix' ring.
+fn lines(f: &mut Frame, size: Size, inks: &[Color; 16], open: bool, hot: bool, pressed: bool) {
     let d = size.width.min(size.height);
     let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
     ground(f, c, d, open, hot, pressed);
-    let ink = plain_ink(open, hot);
-    let s = d / 30.0;
-    let (w, h, gap) = (4.6 * s, 3.8 * s, 1.8 * s);
-    for i in 0..9 {
-        let (x, y) = ((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0);
-        let at = Point::new(c.x + x * (w + gap) - w / 2.0, c.y + y * (h + gap) - h / 2.0);
-        let cell = Path::rounded_rectangle(at, Size::new(w, h), (0.8 * s).into());
-        if i == 4 {
-            f.fill(&cell, ink);
-        }
-        f.stroke(&cell, line(0.9 * s.max(0.85), ink));
+    let side = 2.0 * d * RING_R * 0.92;
+    let gap = side * 0.08;
+    let (w, h) = ((side - 3.0 * gap) / 4.0, side * 0.085);
+    let down = (side - h) / 3.0;
+    for (i, ink) in inks.iter().enumerate() {
+        let (x, y) = ((i % 4) as f32, (i / 4) as f32);
+        let at = Point::new(c.x - side / 2.0 + x * (w + gap), c.y - side / 2.0 + y * down);
+        f.fill(&Path::rounded_rectangle(at, Size::new(w, h), (h / 2.0).into()), *ink);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DOTS, EMPTY_PAIR, MAX_CABLES, endpoints, pairs};
+    use super::{DOTS, EMPTY_PAIR, MAX_CABLES, endpoints, line_pc, pairs};
 
     /// How many cords `connections` matrix rows show.
     fn cables(connections: usize) -> usize {
         endpoints(&(0..connections as u64).collect::<Vec<_>>()).len()
+    }
+
+    #[test]
+    fn the_chord_sheets_lines_are_many_notes_and_no_two_neighbours_alike() {
+        let all: std::collections::BTreeSet<u8> = (0..16).map(|i| line_pc(i % 4, i / 4)).collect();
+        assert!(all.len() >= 9, "{all:?}");
+        for (x, y) in (0..4).flat_map(|x| (0..4).map(move |y| (x, y))) {
+            assert!((x == 3 || line_pc(x, y) != line_pc(x + 1, y)) && (y == 3 || line_pc(x, y) != line_pc(x, y + 1)), "{x} {y}");
+        }
     }
 
     #[test]

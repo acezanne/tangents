@@ -951,6 +951,11 @@ pub fn rail_round(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// [`rail_round`] lying flat: no shadow (the toolbar's transport rounds).
+pub fn flat_round(theme: &Theme, status: button::Status) -> button::Style {
+    button::Style { shadow: Shadow::default(), ..rail_round(theme, status) }
+}
+
 /// The play button: a glass disc that glows with the accent while playing.
 pub fn play_button(playing: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

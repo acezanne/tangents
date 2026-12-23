@@ -88,6 +88,8 @@ pub enum Icon {
     ToStart,
     /// The arrangement loops: a rounded track, an arrowhead on its top.
     Loop,
+    /// Follow: a playhead, an arrow on from it.
+    Follow,
     /// Stop: a small solid square.
     Stop,
     /// Pause: two upright bars.
@@ -210,6 +212,11 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(18.5, 5.5), (18.5, 18.5), (9.0, 12.0)]);
             b.close();
             fill = true;
+        }
+        Icon::Follow => {
+            poly(b, &[(7.0, 5.0), (7.0, 19.0)]);
+            poly(b, &[(11.0, 12.0), (18.5, 12.0)]);
+            poly(b, &[(15.3, 8.8), (18.5, 12.0), (15.3, 15.2)]);
         }
         Icon::Loop => {
             // The track, open at its top right; the arrowhead leads into the opening.

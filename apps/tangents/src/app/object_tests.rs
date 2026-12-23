@@ -1,5 +1,5 @@
-//! The 3D object experiment in the app (see `object`): the inspector's section on instrument
-//! tracks only, popping out and closing (escape), drawn in the middle of the window over the
+//! The 3D object experiment in the app (see `object`): hidden from the interface, its
+//! inspector section (a look step's) on instrument tracks only, popping out and closing (escape), drawn in the middle of the window over the
 //! arrangement, and the window at rest while it floats still and after a spin coasts out.
 
 use crate::app::Tangents;
@@ -15,6 +15,8 @@ fn look() -> Option<Look> {
 #[test]
 fn the_section_is_on_instrument_tracks_only_and_last() {
     let mut app = Tangents::boot(None);
+    assert!(app.object_section().is_none() && !app.object.open, "hidden from the interface");
+    app.object.shown = true;
     assert!(app.object_section().is_some(), "the synth (an instrument) shows it");
     let _ = app.update(crate::app::Message::Mix(crate::app::mixer::MixMsg::Tab(crate::model::mix::Channel::Drums)));
     assert!(app.object_section().is_none(), "the drums do not");

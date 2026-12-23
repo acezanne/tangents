@@ -7,6 +7,9 @@
 //! UI state only (not saved). The layer is always in the window's stack (nothing while closed),
 //! so the stack's shape never changes; its view (turn, zoom) is the widget's own and starts
 //! over each time it pops out.
+//!
+//! Hidden from the interface (the owner's ask, 2026-12-23): the section is shown only once a look
+//! step asked for it (`look_object`); nothing in the window leads to it.
 
 use super::{Message, Tangents};
 use crate::model::theme::CurveColour;
@@ -18,6 +21,8 @@ use iced::{Alignment, Element, Length, Padding};
 
 #[derive(Debug, Default)]
 pub struct ObjectState {
+    /// The inspector shows the section (look steps only).
+    pub shown: bool,
     /// The inspector's section unfolded.
     pub section_open: bool,
     /// The object floating in the window.
@@ -60,7 +65,7 @@ impl Tangents {
 
     /// The inspector's section, on an instrument track (the last thing in the inspector).
     pub(super) fn object_section(&self) -> Option<Element<'_, Message>> {
-        if !matches!(self.tab(), crate::model::mix::Channel::Inst(_) | crate::model::mix::Channel::Roll(_)) {
+        if !self.object.shown || !matches!(self.tab(), crate::model::mix::Channel::Inst(_) | crate::model::mix::Channel::Roll(_)) {
             return None;
         }
         let o = &self.object;
@@ -143,6 +148,7 @@ impl Tangents {
     /// The look-only instance's steps: `object` (the section open and the object out),
     /// `object:<glossy|chrome|glass>` (so, in that surface), `object-section` (the section only).
     pub(super) fn look_object(&mut self, what: &str) -> bool {
+        self.object.shown = true;
         self.object.section_open = true;
         if what == "object-section" {
             return true;

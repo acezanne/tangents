@@ -158,17 +158,27 @@ fn a_clicked_key_and_a_typed_key_play_the_rooms_piano() {
     assert!(room_peak(&mut a, 9600) > 0.01, "a clicked key sounds");
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(60))));
     assert!(held(&a).is_empty());
-    // a is c in the octave of middle c, w its c sharp; x an octave up.
+    // The scale from the root nearest c3 on a, an octave up on q; ↑ an octave on.
+    a.room.root = 0;
+    a.room.scale = "major".into();
     let _ = a.update(key(Code::KeyA, true));
     let _ = a.update(key(Code::KeyW, true));
-    assert_eq!(held(&a), vec![60, 61]);
+    assert_eq!(held(&a), vec![48, 62]);
     let _ = a.update(key(Code::KeyA, false));
-    assert_eq!(held(&a), vec![61]);
+    assert_eq!(held(&a), vec![62]);
     let _ = a.update(key(Code::KeyW, false));
-    let _ = a.update(key(Code::KeyX, true));
+    let _ = a.update(key(Code::ArrowUp, true));
     let _ = a.update(key(Code::KeyA, true));
-    assert_eq!(held(&a), vec![72]);
+    assert_eq!(held(&a), vec![60]);
+    // k is the same c as q; the scale changed, focus lost: every note ends.
+    let _ = a.update(key(Code::KeyK, true));
+    let _ = a.update(key(Code::KeyQ, true));
+    let _ = a.update(key(Code::KeyK, false));
+    assert_eq!(held(&a), vec![60, 72], "q holds it");
+    a.room.root = 3;
     let _ = a.update(key(Code::KeyA, false));
+    assert_eq!(held(&a), vec![72]);
+    let _ = a.update(Message::Focus(false));
     assert!(held(&a).is_empty());
     assert!(a.audition.held().pitches(|_, _| true).is_empty(), "the project's instrument heard nothing");
     // The keys go down and the roll shows the notes.
@@ -450,12 +460,12 @@ fn snapping_moves_played_notes_onto_the_scale_and_lets_go_of_what_was_struck() {
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(61, 100))));
     assert_eq!(held(&a), vec![61]);
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Up(61))));
-    // On, c major: c# goes to c (a tie: down), f# to f; typed and from a device too.
+    // On, c major: c# goes to c (a tie: down); typed and from a device too.
     let _ = a.update(Message::Room(RoomMsg::SnapLive(true)));
     let _ = a.update(Message::Room(RoomMsg::Pointer(Input::Down(61, 100))));
     assert_eq!(held(&a), vec![60]);
     let _ = a.update(key(Code::KeyT, true));
-    assert_eq!(held(&a), vec![60, 65], "typed f# (t) is f");
+    assert_eq!(held(&a), vec![60, 67], "typed (t) is the scale's g already");
     a.room.link.hear(3, &[0x90, 70, 90]);
     assert!(held(&a).contains(&69), "a device's a# is a: {:?}", held(&a));
     // The scale changes while they are held: each lets go of what it struck.

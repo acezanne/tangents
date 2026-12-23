@@ -111,8 +111,13 @@ impl Tangents {
 
     /// Drum track `t`'s row height: from its own height if it has one, else the zoom's.
     pub(super) fn drum_row_h_of(&self, t: TrackId) -> f32 {
+        let n = self.drum_rows(t).len().max(1) as f32;
+        let strip = self.link_strip_h(t);
         match self.projects.height_of(t) {
-            Some(h) => (h / self.drum_rows(t).len().max(1) as f32).clamp(DRUM_ROW_MIN, DRUM_ROW_MAX),
+            Some(h) => ((h - strip) / n).clamp(DRUM_ROW_MIN, DRUM_ROW_MAX),
+            // (The links' strip comes off the rows, so a track is as tall with links as without
+            // and nothing moves under the pointer when the first are made.)
+            None if strip > 0.0 => ((self.drum_row_h() * n - strip) / n).max(DRUM_ROW_MIN),
             None => self.drum_row_h(),
         }
     }
@@ -130,15 +135,15 @@ impl Tangents {
 
     /// Piano roll lane `t`'s height unfolded (its strip not counted).
     pub(super) fn roll_body_h(&self, t: TrackId) -> f32 {
-        self.projects.height_of(t).map_or(super::roll_tracks::LANE_H, |h| h.clamp(ROLL_MIN, ROLL_MAX))
+        self.projects.height_of(t).map_or(super::roll_tracks::LANE_H, |h| h.clamp(ROLL_MIN, ROLL_MAX)) - self.link_strip_h(t)
     }
 
-    /// Track `t`'s lane or grid height unfolded.
+    /// Track `t`'s lane or grid height unfolded, its links' strip with it.
     fn body_h(&self, t: TrackId, kind: Kind) -> f32 {
         match kind {
-            Kind::Drums => self.drum_rows(t).len() as f32 * self.drum_row_h_of(t),
+            Kind::Drums => self.drum_rows(t).len() as f32 * self.drum_row_h_of(t) + self.link_strip_h(t),
             Kind::Audio => self.audio_body_h(t),
-            Kind::Roll => self.roll_body_h(t),
+            Kind::Roll => self.roll_body_h(t) + self.link_strip_h(t),
         }
     }
 
@@ -154,7 +159,7 @@ impl Tangents {
         match (kind, folded) {
             (Kind::Audio, true) => crate::ui::audio_lane::FOLDED_H,
             (_, true) => OVERVIEW_H,
-            (Kind::Roll, false) => self.roll_body_h(t) + super::roll_tracks::STRIP_H,
+            (Kind::Roll, false) => self.roll_body_h(t) + super::roll_tracks::STRIP_H + self.link_strip_h(t),
             (_, false) => self.body_h(t, kind),
         }
     }

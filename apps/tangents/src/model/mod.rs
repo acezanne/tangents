@@ -32,6 +32,7 @@ pub mod fx_order;
 pub mod grid;
 pub mod group;
 pub mod link;
+pub mod note_link;
 pub mod harmony;
 pub mod ink;
 pub mod margin_play;

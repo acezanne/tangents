@@ -126,6 +126,9 @@ impl Tangents {
         let key = self.studio.gesture("make-the-1");
         let r = self.turn_in(&key, plan);
         self.studio.end_gesture();
+        if r.is_ok() {
+            self.turn_links(off);
+        }
         self.report(r);
         self.view.shape_sel.clear();
         self.view.anchor_sel = None;

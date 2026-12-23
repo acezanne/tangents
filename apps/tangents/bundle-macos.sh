@@ -39,7 +39,8 @@ rm -rf "$app/Contents/Resources/library"
 if [ -f "$here/assets/library/library.json" ]; then
   cp -R "$here/assets/library" "$app/Contents/Resources/library"
 fi
-# The typography trial's fonts (Quicksand, SIL OFL 1.1; Clash Display, ITF FFL 2.0), their
+# The typography trial's fonts (Quicksand, Karma, Roundo, Sora: SIL OFL 1.1; Clash Display,
+# Satoshi, Synonym: ITF FFL 2.0), their
 # licences beside them, unmodified, when the checkout has them (git-ignored: see src/ui/fonts.rs);
 # without them the app uses the system font.
 rm -rf "$app/Contents/Resources/fonts"

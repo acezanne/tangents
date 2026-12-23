@@ -330,9 +330,9 @@ impl Tangents {
         iced::Task::none()
     }
 
-    /// The key may begin the switch: as the chord, and no button held, nothing dragged.
+    /// The key may begin the switch: not while it plays a note (see `computer_keys`); as the chord, and no button held, nothing dragged.
     fn quick_key_ready(&self) -> bool {
-        self.quick_ready() && !self.nav.held && !self.qt.swallow && !self.gesture_in_progress()
+        !self.rolls_ui.keys.on && self.quick_ready() && !self.nav.held && !self.qt.swallow && !self.gesture_in_progress()
     }
 
     fn quick_begin(&mut self, by: Trigger, at: Point) {

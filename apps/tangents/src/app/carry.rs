@@ -218,6 +218,13 @@ impl Tangents {
             PasteInto::Drums(t) => t,
             PasteInto::Notes => self.studio.synth,
         };
+        if copy && n > 0 {
+            let (from, places): (TrackId, Vec<(u8, i64)>) = match &h.what {
+                Carried::Notes { track, origs, .. } => (*track, origs.iter().map(|o| (o.pitch, o.start)).collect()),
+                Carried::Hits { track, from, .. } => (*track, from.iter().map(|x| (x.0 as u8, x.1)).collect()),
+            };
+            self.link_copied(from, &places, to, landed - first);
+        }
         let name = self.studio.engine.session().track(to).map(|t| t.name.clone()).unwrap_or_default();
         let what = if matches!(into, PasteInto::Drums(_)) { "hit" } else { "note" };
         let done = if copy { "copied" } else { "moved" };

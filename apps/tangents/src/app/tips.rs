@@ -64,6 +64,8 @@ pub enum Item {
     Head,
     /// The scissors on a linked shape's line (see `links`).
     Scissors(usize),
+    /// The scissors or the pen of linked notes (see `note_links`).
+    Link(crate::ui::note_links::Spot),
     /// The events lane (its tip says how a loop is picked; drawn by `app::events`).
     Lane,
 }
@@ -238,6 +240,10 @@ impl Tangents {
             }
             Item::Lane => None,
             Item::Scissors(i) => crate::ui::links::scissors_rect(&self.link_groups(), i),
+            Item::Link(s) => {
+                let (Owner::Drums(t) | Owner::Lane(t)) = owner else { return None };
+                self.note_links_on(TrackId(t)).rect_of(s, None)
+            }
             Item::Head => {
                 let x = self.view.vp.x_of(self.head_ticks());
                 Some(Rectangle::new(Point::new(x - 4.0, 0.0), Size::new(8.0, crate::model::notes::RULER_H)))
@@ -279,7 +285,8 @@ impl Tangents {
                 let var = if names.len() > 1 { names.get(usize::from(h.4)).map(|n| format!(" · {n}")).unwrap_or_default() } else { String::new() };
                 Some(format!("{sound}{var} · {} · vel {}", when(start, bar), h.3))
             }
-            Item::Scissors(_) => Some("unlink".into()),
+            Item::Scissors(_) | Item::Link(crate::ui::note_links::Spot::Cut(..)) => Some("unlink".into()),
+            Item::Link(crate::ui::note_links::Spot::Pen(_)) => Some("pen: edits go to every copy".into()),
             Item::Head => Some("playhead · drag to move · right-click: make this the 1".into()),
             Item::Lane => Some(super::events::PICK_TIP.into()),
             Item::Shape(i) => {
@@ -308,7 +315,7 @@ impl Tangents {
     /// selection's panel over it.
     pub(super) fn with_tips<'a>(&'a self, owner: Owner, e: Element<'a, Message>, _width: f32) -> Element<'a, Message> {
         // (The scissors' tip beside a selection's panel too: the canvas' is not over the canvas.)
-        let scissors = self.tips.hover.is_some_and(|h| h.0 == owner && matches!(h.1, Item::Scissors(_)));
+        let scissors = self.tips.hover.is_some_and(|h| h.0 == owner && matches!(h.1, Item::Scissors(_) | Item::Link(_)));
         let panel = self.panel_owner() == Some(owner) && !scissors;
         let tip = !panel && self.tips.hover.is_some_and(|(o, item, since)| o == owner && since.elapsed() >= DELAY && !self.tip_selected(owner, item));
         // Always a stack, the editor its first layer: were the editor alone without a tooltip,
@@ -344,7 +351,7 @@ impl Tangents {
                 Item::Note(k) => self.view.selection.contains(&k),
                 Item::Hit(r, s) => self.view.drum_sel.contains(&(r, s)),
                 Item::Shape(i) => self.view.shape_sel.contains(&i),
-                Item::Head | Item::Lane | Item::Scissors(_) => false,
+                Item::Head | Item::Lane | Item::Scissors(_) | Item::Link(_) => false,
             }
     }
 

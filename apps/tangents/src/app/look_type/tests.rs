@@ -63,7 +63,7 @@ fn without_the_fonts_every_face_draws_in_the_system_font() {
         assert_eq!(ty.face, Face::System, "{face:?}");
         assert_eq!(ty.scale, 1.2);
     }
-    assert_eq!(Type::of(Typography::default(), Installed { quicksand: true, clash: true }), Type::TODAY);
+    assert_eq!(Type::of(Typography::default(), Installed::of(|_| true)), Type::TODAY);
 }
 
 #[test]
@@ -129,6 +129,11 @@ fn extreme_settings_draw_every_screen() {
         "type:font=quicksand,size=140,weight=semibold,kerning=on",
         "type:font=clash-quicksand,size=140,weight=light,spacing=15",
         "type:font=clash,size=80,weight=medium,spacing=-5",
+        "type:font=satoshi,size=100",
+        "type:font=karma,size=140",
+        "type:font=roundo,size=100,weight=semibold",
+        "type:font=sora,size=140,weight=light,kerning=on",
+        "type:font=synonym,size=80",
     ];
     for scene in [Scene::Populated, Scene::Menu] {
         let Some(mut look) = window(scene) else {
@@ -180,7 +185,7 @@ fn the_specimen_and_the_font_choices_follow_what_is_installed() {
         return;
     };
     step(&mut look, "msg=type:font=clash");
-    let want = if installed.clash { Face::Clash } else { Face::System };
+    let want = if installed.has(Face::Clash) { Face::Clash } else { Face::System };
     assert_eq!(theme::typography().face, want, "a face not installed draws as the system's");
     assert_eq!(look.app.look.prefs.typography.face, Face::Clash, "the choice is kept");
 }

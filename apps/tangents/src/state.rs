@@ -304,6 +304,9 @@ pub struct View {
     pub needs_centre: bool,
     /// At the first layout: the default zoom, less if the arrangement would not fit.
     pub needs_fit: bool,
+    /// The arrangement's length changed while something was held: "fit" once it is let go (see
+    /// `app::bars`).
+    pub length_changed: bool,
     /// A new project's first layout is still to come: its zoom (see `NEW_PX_PER_BEAT`) and the
     /// canvas scrolled to c1..c2 (see `app::canvas::home_canvas`).
     pub new_home: bool,
@@ -311,6 +314,8 @@ pub struct View {
     /// `app::wrap_draw`), and, while a stroke is drawn on past the end, where the temporary
     /// grid extension ends (ticks; the editor block is wider for it, never saved).
     pub wrap_off: bool,
+    /// The view stays put while playing (see `app::follow`).
+    pub follow_off: bool,
     pub wrap_ext: Option<i64>,
     pub mode_filter: String,
     /// tg-mid's sound picker: its filter, and the family shown (none: the sound's).
@@ -443,8 +448,10 @@ impl Default for View {
             popup: None,
             needs_centre: true,
             needs_fit: true,
+            length_changed: false,
             new_home: false,
             wrap_off: false,
+            follow_off: false,
             wrap_ext: None,
             mode_filter: String::new(),
             mid_filter: String::new(),
