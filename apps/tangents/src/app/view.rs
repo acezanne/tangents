@@ -739,12 +739,16 @@ impl Tangents {
                 editors = editors.push(self.lane());
             }
         }
+        // The canvas instruments' automation along its bottom edge (see `auto_strip`).
+        if canvas {
+            editors = editors.push(self.auto_canvas_lane());
+        }
         let (lanes, lanes_h) = self.drum_area(block.unit(), self.lanes_room(h));
         let editors = editors.push(lanes);
         // The edge handles over it all: the canvas runs from under the panels and the chord
         // field to the lanes (see `edge_handles`).
         let top_h = self.key_panel_h() + self.chords_h();
-        let canvas_h = (h - top_h - lanes_h).max(0.0);
+        let canvas_h = (h - top_h - lanes_h - self.canvas_lane_h()).max(0.0);
         // The play strip's rounds by the canvas (see `margin_play`): always a layer.
         let rounds: Element<'_, Message> = if canvas { self.strip_tip_layer(top_h) } else { space().width(Length::Fill).height(Length::Fill).into() };
         iced::widget::stack![editors, self.edge_layer(block, top_h, canvas_h, lanes_h), rounds].width(block.width()).height(Length::Fill).into()
@@ -760,7 +764,7 @@ impl Tangents {
     /// The room the tracks under the editor have in an editors' column `h` tall (more than
     /// that, their area scrolls).
     pub(super) fn lanes_room(&self, h: f32) -> f32 {
-        let mut used = self.editor_floor(h) + self.key_panel_h() + self.chords_h();
+        let mut used = self.editor_floor(h) + self.key_panel_h() + self.chords_h() + self.canvas_lane_h();
         if self.view.editor != Editor::Canvas {
             used += crate::model::automation::HEADER_H;
             if self.view.lane_open {
@@ -785,7 +789,7 @@ impl Tangents {
         for d in &tracks {
             let t = d.track;
             let rows = self.drum_rows(t);
-            natural += crate::model::drums::HEADER_H + self.track_h(t);
+            natural += crate::model::drums::HEADER_H + self.lane_h(t);
             let head = self.headed(self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
             // The recording helper under the header, as wide as the grid (as a piano roll's).
@@ -796,6 +800,7 @@ impl Tangents {
                 col = col.push(row![space().width(left), container(self.drum_rec_helper(t)).width(w), space().width(rest)]);
             }
             col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
+            col = col.push(if self.drum_folded(t.0) { space().height(0).into() } else { self.auto_strip(t) });
         }
         let scrolls = self.view.resizing.map_or(natural > room + super::fit_lanes::SLACK, |r| r.scrolls);
         self.lanes_scroll.set(scrolls);

@@ -64,6 +64,7 @@ impl Tangents {
                 Focus::Drums => self.view.drum_sel.clear(),
                 Focus::Notes if self.view.editor == Editor::Canvas => self.canvas_escape(),
                 Focus::Notes | Focus::Roll => self.view.selection.clear(),
+                Focus::Autos => self.view.focus = Focus::Notes,
             }
         }
     }
@@ -712,6 +713,10 @@ impl Tangents {
         // A session being recorded on the project left is ended and kept; its page closes.
         self.end_session(None, false);
         self.close_session_page();
+        // (What was copied of a curve may be pasted in the next project.)
+        let clip = self.autos.clip.take();
+        self.autos = super::auto_strip::Autos::default();
+        self.autos.clip = clip;
         studio.share_note_mutes(self.studio.note_mutes());
         studio.share_swing(self.studio.swing_arc());
         studio.share_live_targets(self.studio.live_targets());

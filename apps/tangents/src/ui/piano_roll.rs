@@ -421,13 +421,21 @@ pub enum TailHit {
 
 /// The canvas's bar buttons, folded under one "+/−" toggle: the label's centre, the toggle's
 /// (where the first row of [`tail_buttons`] is) and, shown, the six's (as [`tail_buttons`]
-/// places them, a row lower; moved up where that would leave the editor).
+/// places them, a row lower; moved up where that would leave the editor; in the shortest
+/// all of it moves up, so they stay clear of the toggle).
 pub fn folding_buttons(size: Size) -> (Point, Point, [(BarStep, Point); 6]) {
     let (label, b) = tail_buttons(size);
     let first = b.iter().map(|(_, c)| c.y).fold(f32::MAX, f32::min);
     let second = b.iter().map(|(_, c)| c.y).filter(|y| *y > first + 0.5).fold(f32::MAX, f32::min);
     let last = b.iter().map(|(_, c)| c.y).fold(f32::MIN, f32::max);
     let down = (second - first).min(size.height - BAR_D / 2.0 - 4.0 - last).max(0.0);
+    if (label.x - b[0].1.x).hypot(down) < BAR_D {
+        // Too short for the six under the toggle there: it stands at the top, the label under
+        // it, the six over the label.
+        let toggle = Point::new(label.x, RULER_H + BAR_D / 2.0 + 3.0);
+        let up = first - (toggle.y + BAR_D + 2.0);
+        return (Point::new(label.x, toggle.y + BAR_D / 2.0 + 9.0), toggle, b.map(|(s, c)| (s, Point::new(c.x, c.y - up))));
+    }
     (label, Point::new(label.x, first), b.map(|(s, c)| (s, Point::new(c.x, c.y + down))))
 }
 

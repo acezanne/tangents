@@ -48,7 +48,7 @@ fn param(slot: Slot, p: &str) -> What {
 }
 
 /// A note on every beat of the synth, and a groove on the drums, all through the arrangement.
-fn content(a: &mut App) {
+pub(in crate::app) fn content(a: &mut App) {
     let bar = a.studio.ticks_per_bar();
     let key = a.studio.gesture("notes");
     for b in 0..a.studio.bars() {
@@ -71,7 +71,7 @@ fn content(a: &mut App) {
 }
 
 /// The left channel of the arrangement bounced (the offline renderer, as a bounce sets it up).
-fn bounce(a: &App) -> Vec<f32> {
+pub(in crate::app) fn bounce(a: &App) -> Vec<f32> {
     let (s, e) = a.studio.loop_range();
     let mut r = soundcraft_mix::RangeRender::new(a.studio.engine.session(), None, Range::new(s, e), 1024);
     r.set_variance(a.studio.engine.variance.clone());
@@ -84,11 +84,11 @@ fn bounce(a: &App) -> Vec<f32> {
     out
 }
 
-fn rms(x: &[f32]) -> f32 {
+pub(in crate::app) fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
 }
 
-fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+pub(in crate::app) fn max_diff(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
 }
 
@@ -190,7 +190,7 @@ fn one_row_drives_several_targets_and_rows_add_up() {
 
 /// The left channel of the arrangement's first `frames` played live, in blocks of `block`,
 /// `each` called before every block (with the frames done).
-fn live(a: &mut App, frames: usize, block: usize, mut each: impl FnMut(&mut App, &Player, usize)) -> Vec<f32> {
+pub(in crate::app) fn live(a: &mut App, frames: usize, block: usize, mut each: impl FnMut(&mut App, &Player, usize)) -> Vec<f32> {
     let (player, mut driver) = Player::driven(a.studio.engine.session_arc());
     player.set_swing(a.studio.swing_arc());
     if let Some(t) = &a.matrix.table {

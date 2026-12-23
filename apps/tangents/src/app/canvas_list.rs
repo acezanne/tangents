@@ -19,6 +19,10 @@
 //! file; then the name and the number of shapes. A row without one of them (the curves have no
 //! mute or solo) leaves its column empty.
 //!
+//! While the automation lane under the canvas is open (see `auto_strip`) the rows are compact:
+//! mute and solo in the margin and the dot, nothing else over the grid (the lane's group labels
+//! are the names then); the row under the pointer shows whole.
+//!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
 //! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
 //! selects them all and fits the canvas to them. Their flags are kept with the instruments', by
@@ -99,7 +103,7 @@ fn grid<'a>(
     toggles: [Option<(Flag, bool, &'static str)>; 4],
     pick: Element<'a, Message>,
     hover: bool,
-    indent: f32,
+    (indent, compact): (f32, bool),
 ) -> Element<'a, Message> {
     let column = |e: Element<'a, Message>, w: f32| container(e).width(w).id(iced::advanced::widget::Id::new(CELL_ID));
     let toggle = |t: Option<(Flag, bool, &'static str)>, w: f32| {
@@ -112,7 +116,10 @@ fn grid<'a>(
         )
     };
     let [mute, solo, hide, lock] = toggles;
-    let inside = row![column(lead, TOGGLE), toggle(hide, TOGGLE), toggle(lock, TOGGLE), iced::widget::space().width(2), pick].spacing(0).align_y(Alignment::Center);
+    let mut inside = row![column(lead, TOGGLE)].spacing(0).align_y(Alignment::Center);
+    if !compact || hover {
+        inside = inside.push(toggle(hide, TOGGLE)).push(toggle(lock, TOGGLE)).push(iced::widget::space().width(2)).push(pick);
+    }
     let inside = container(inside).padding(Padding { left: indent, ..Padding::ZERO }).style(move |_: &iced::Theme| container::Style {
         background: hover.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
         border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
@@ -215,6 +222,11 @@ impl Tangents {
         }
     }
 
+    /// Whether the rows are compact now (see the module notes).
+    pub(super) fn list_compact(&self) -> bool {
+        self.autos_open(super::auto_strip::CANVAS)
+    }
+
     /// The list, for the canvas's lower left corner (None: no instruments). Each row's grid
     /// (dot, mute, solo, eye, lock) shows always, in fixed columns (see the module notes).
     pub(super) fn canvas_list(&self) -> Option<Element<'_, Message>> {
@@ -226,6 +238,7 @@ impl Tangents {
         let heard = self.heard_instruments();
         let flags = self.inst_flags();
         let active = self.studio.active;
+        let compact = self.list_compact();
         let mut col = Column::new().spacing(0);
         for (i, inst) in insts.iter().enumerate().take(MOST) {
             let n = self.canvas.shapes.iter().filter(|s| s.inst == i && !s.mod_curve).count();
@@ -258,7 +271,7 @@ impl Tangents {
                 Some((Flag::Hide, hidden, if hidden { "show shapes" } else { "hide shapes" })),
                 Some((Flag::Lock, locked, if locked { "unlock shapes" } else { "lock shapes" })),
             ];
-            let r = grid(i, lead, toggles, pick.into(), hover, 0.0);
+            let r = grid(i, lead, toggles, pick.into(), hover, (0.0, compact));
             let r = mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i));
             col = col.push(r);
         }
@@ -303,7 +316,8 @@ impl Tangents {
             Some((Flag::Hide, hidden, if hidden { "show curves" } else { "hide curves" })),
             Some((Flag::Lock, locked, if locked { "unlock curves" } else { "lock curves" })),
         ];
-        let r = grid(CURVES, lead, toggles, pick.into(), hover, 0.0);
+        let compact = self.list_compact();
+        let r = grid(CURVES, lead, toggles, pick.into(), hover, (0.0, compact));
         Some(mouse_area(r).on_enter(Message::CanvasListHover(Some(CURVES))).on_exit(Message::CanvasListLeave(CURVES)).into())
     }
 
@@ -316,6 +330,7 @@ impl Tangents {
             return Vec::new();
         }
         let mut out = Vec::new();
+        let compact = self.list_compact();
         let folded = ids.len() > GROUPS_SHOWN;
         if folded {
             let open = self.view.groups_open;
@@ -358,19 +373,21 @@ impl Tangents {
             let ink = if on { theme::text() } else if hidden || muted { theme::text_faint() } else { theme::text_dim() };
             let name = text(format!("group {g}")).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
             let count = text(members.len().to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
-            let line = row![hint, name, count].spacing(6).align_y(Alignment::Center);
             let i = group_row(g);
-            let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
-            // Its instruments' dots stay by its name (several: no one colour for the column).
-            let lead = iced::widget::space().width(TOGGLE).height(TOGGLE).into();
+            // Its instruments' dots stay by its name (several: no one colour for the column),
+            // unless there is no name.
+            let small = compact && !hover;
+            let (lead, by) = if small { (container(hint).center_x(TOGGLE).center_y(TOGGLE).into(), None) } else { (iced::widget::space().width(TOGGLE).height(TOGGLE).into(), Some(hint)) };
+            let line = row![].push(by).push(name).push(count).spacing(6).align_y(Alignment::Center);
+            let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let toggles = [
                 Some((Flag::Mute, muted, "mute group")),
                 Some((Flag::Solo, soloed, "solo group")),
                 Some((Flag::Hide, hidden, if hidden { "show group" } else { "hide group" })),
                 Some((Flag::Lock, locked, if locked { "unlock group" } else { "lock group" })),
             ];
-            let r = grid(i, lead, toggles, pick.into(), hover, if folded { 10.0 } else { 0.0 });
+            let r = grid(i, lead, toggles, pick.into(), hover, (if folded && !compact { 10.0 } else { 0.0 }, compact));
             out.push(mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i)).into());
         }
         if more > 0 {

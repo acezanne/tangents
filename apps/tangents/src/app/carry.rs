@@ -223,6 +223,15 @@ impl Tangents {
                 Carried::Notes { track, origs, .. } => (*track, origs.iter().map(|o| (o.pitch, o.start)).collect()),
                 Carried::Hits { track, from, .. } => (*track, from.iter().map(|x| (x.0 as u8, x.1)).collect()),
             };
+            if from == to {
+                use super::note_clip::Kind;
+                let end = |p: &super::note_clip::Piece| match p.kind {
+                    Kind::Note { length, .. } | Kind::Hit { length, .. } => p.at + length,
+                };
+                let last = clip.pieces.iter().map(end).max().unwrap_or(0);
+                let start = clip.pieces.iter().map(|p| p.at).min().unwrap_or(0);
+                self.autos_carry(from, first, first + last - start, landed - first);
+            }
             self.link_copied(from, &places, to, landed - first);
         }
         let name = self.studio.engine.session().track(to).map(|t| t.name.clone()).unwrap_or_default();

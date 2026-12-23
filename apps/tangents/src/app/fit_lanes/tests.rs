@@ -52,7 +52,7 @@ fn the_least_recently_touched_track_folds_first() {
     assert_eq!(order.last(), Some(&d.0));
     // Room for just less than all of them: one folds, the least recently touched of the others.
     let room = a.lanes_natural_h() - 1.0;
-    let h = room + (a.editor_floor(0.0) + a.key_panel_h() + a.chords_h());
+    let h = room + (a.editor_floor(0.0) + a.key_panel_h() + a.chords_h() + a.canvas_lane_h());
     a.editors_h.set(h);
     assert!((a.lanes_room(h) - room).abs() < 0.01);
     let _ = a.update(Message::Tick(std::time::Instant::now()));
@@ -202,7 +202,7 @@ mod window {
             // Both open, short enough to fit even the small window.
             let (d, r) = (look.app.studio.base_drums, look.app.studio.roll_tracks()[0].track);
             look.app.set_track_height(r, Some(0.0));
-            look.app.set_track_height(d, Some(112.0));
+            look.app.set_track_height(d, Some(84.0));
             look.app.fold_lane(r, false);
             look.app.fold_lane(d, false);
             look.settle(&[]);

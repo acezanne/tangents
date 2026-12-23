@@ -184,7 +184,7 @@ impl Tangents {
         match self.view.focus {
             Focus::Drums => Some(PasteInto::Drums(self.studio.drums)),
             Focus::Notes | Focus::Roll => Some(PasteInto::Notes),
-            Focus::Lane => None,
+            Focus::Lane | Focus::Autos => None,
         }
     }
 
@@ -192,7 +192,7 @@ impl Tangents {
     pub(super) fn selection_clip(&self) -> Option<NoteClip> {
         let bar = self.studio.ticks_per_bar();
         let (items, from): (Vec<(i64, u8, Kind)>, Option<TrackId>) = match self.view.focus {
-            Focus::Lane => return None,
+            Focus::Lane | Focus::Autos => return None,
             Focus::Drums => {
                 let t = self.studio.drums;
                 let full = self.studio.drum_hits_full(t);
@@ -255,6 +255,7 @@ impl Tangents {
         // The canvas' shapes go as shapes too (see `shape_clip`).
         if self.copy_shapes() {
             self.link_note_copy(true);
+            self.autos_copied();
             return true;
         }
         let Some(clip) = self.selection_clip() else { return false };
@@ -264,6 +265,7 @@ impl Tangents {
         self.note_clip = Some(clip);
         self.shape_clip = None;
         self.link_note_copy(false);
+        self.autos_copied();
         true
     }
 
@@ -288,6 +290,7 @@ impl Tangents {
         let at = self.studio.ticks_at(self.player.position());
         let base = bar_line(at, self.studio.ticks_per_bar());
         if self.put_clip(&clip, into, base, "paste") > 0 {
+            self.autos_pasted(if let PasteInto::Drums(t) = into { t } else { self.studio.synth }, base);
             self.link_note_paste(into, base);
         }
     }

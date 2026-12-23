@@ -230,6 +230,8 @@ pub enum Focus {
     Drums,
     /// The edited piano roll instrument's lane (its selected notes).
     Roll,
+    /// An automation strip's tab (see `app::auto_strip`).
+    Autos,
 }
 
 /// A mirror's axis: time (reversed, last note first) or pitch (upside down).

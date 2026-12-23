@@ -137,6 +137,7 @@ impl Tangents {
             self.view.anchor_sel = None;
             self.edit_shapes("paste", all);
             self.clip_pasted(&of, first);
+            self.autos_pasted(track, base);
         }
         let mut words = format!("pasted {n} shape{} at bar {} on {name}", if n == 1 { "" } else { "s" }, base / bar_ticks + 1);
         if skipped > 0 {

@@ -286,7 +286,7 @@ impl Tangents {
         Ok(())
     }
 
-    fn offers_of(&self, t: &Track, sends: bool, out: &mut Vec<Offer>) {
+    pub(super) fn offers_of(&self, t: &Track, sends: bool, out: &mut Vec<Offer>) {
         let name = self.track_label(t);
         let id = t.id.0;
         let mut push = |thing: &str, param: &str, kind: Kind, what: What| {
@@ -633,7 +633,7 @@ impl Tangents {
 
     /// A target's parameter's name, cheaply (no list of offers built): "volume", "send 1",
     /// "cutoff", "velocity 36".
-    fn param_name(&self, target: &Target) -> String {
+    pub(super) fn param_name(&self, target: &Target) -> String {
         let s = self.studio.engine.session();
         let t = s.track(TrackId(target.track));
         match &target.what {
@@ -880,6 +880,10 @@ impl Tangents {
         if self.xf_automation() != self.canvas.auto {
             self.rerender(key)?;
         }
+        // An old timeline lane drawn on is this matrix's now (see `auto_strip`).
+        if let Some(a) = self.autos.adopt.take() {
+            self.studio.clear_lane_id(key, a.track, &a.lane)?;
+        }
         let mark = self.new_mark();
         self.mark_settings(key, mark)
     }
@@ -928,7 +932,7 @@ impl Tangents {
 }
 
 /// A plugin's short name for labels.
-fn plugin_name(id: &str) -> String {
+pub(super) fn plugin_name(id: &str) -> String {
     if id == crate::studio::SYNTH {
         return crate::studio::SYNTH_NAME.into();
     }
@@ -983,10 +987,10 @@ const STEPPED_TARGET: Missing = "a chord setting";
 const NO_SEND_YET: Missing = "send not made yet";
 
 /// Whether channel `ch` sends to the auxes (a track: not an aux return, not main).
-fn sends_from(ch: crate::model::mix::Channel) -> bool {
+pub(super) fn sends_from(ch: crate::model::mix::Channel) -> bool {
     use crate::model::mix::Channel;
     matches!(ch, Channel::Inst(_) | Channel::Drums | Channel::DrumTrack(_) | Channel::Audio(_))
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

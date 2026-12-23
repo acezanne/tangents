@@ -356,6 +356,7 @@ impl Tangents {
             self.report(r);
             return None;
         }
+        self.autos_filled(t, s.pattern.iter().map(|n| n.start).min().unwrap_or(0), &s.ghosts.iter().map(|(g, src)| g.start - src.start).collect::<Vec<_>>());
         self.link_filled(t, &s.ghosts.iter().map(|(g, src)| ((g.lane as u8, g.start), (src.lane as u8, src.start))).collect::<Vec<_>>());
         let mut pattern = s.pattern.clone();
         pattern.extend(s.ghosts.iter().map(|(g, _)| *g));
@@ -385,6 +386,7 @@ impl Tangents {
             self.report(r);
             return None;
         }
+        self.autos_filled(t, s.pattern.iter().map(|n| n.start).min().unwrap_or(0), &s.ghosts.iter().map(|(g, src)| g.start - src.start).collect::<Vec<_>>());
         self.link_filled(t, &s.ghosts.iter().map(|(g, src)| ((g.lane as u8, g.start), (src.lane as u8, src.start))).collect::<Vec<_>>());
         let mut pattern = s.pattern.clone();
         pattern.extend(s.ghosts.iter().map(|(g, _)| *g));
@@ -410,7 +412,12 @@ impl Tangents {
         // And linked to what they copy (see `model::link`).
         of.iter().enumerate().for_each(|(k, (i, _))| crate::model::link::join(&mut all, *i, first + k));
         let sources: Vec<usize> = s.shapes.iter().filter_map(|id| self.canvas.shapes.iter().position(|x| x.id == *id)).collect();
+        let spans = self.shape_spans(&sources);
         self.edit_shapes("autorepeat", all);
+        let shifts: Vec<i64> = of.iter().map(|(_, d)| (d * soundcraft_time::TICKS_PER_QUARTER as f64).round() as i64).collect();
+        for (t, a, _) in spans {
+            self.autos_filled(t, a, &shifts);
+        }
         let mut sel = sources;
         sel.extend(first..self.canvas.shapes.len());
         self.view.shape_sel = sel.clone();

@@ -112,6 +112,13 @@ impl Tangents {
     /// Drum track `t`'s row height: from its own height if it has one, else the zoom's.
     pub(super) fn drum_row_h_of(&self, t: TrackId) -> f32 {
         let n = self.drum_rows(t).len().max(1) as f32;
+        let own = self.drum_row_own_h(t);
+        // (What its grid gives the automation strips for want of room.)
+        self.autos.grid_gives.get(&t.0).map_or(own, |g| (own - g / n).max(DRUM_ROW_MIN))
+    }
+
+    fn drum_row_own_h(&self, t: TrackId) -> f32 {
+        let n = self.drum_rows(t).len().max(1) as f32;
         let strip = self.link_strip_h(t);
         match self.projects.height_of(t) {
             Some(h) => ((h - strip) / n).clamp(DRUM_ROW_MIN, DRUM_ROW_MAX),
@@ -135,7 +142,9 @@ impl Tangents {
 
     /// Piano roll lane `t`'s height unfolded (its strip not counted).
     pub(super) fn roll_body_h(&self, t: TrackId) -> f32 {
-        self.projects.height_of(t).map_or(super::roll_tracks::LANE_H, |h| h.clamp(ROLL_MIN, ROLL_MAX)) - self.link_strip_h(t)
+        let own = self.projects.height_of(t).map_or(super::roll_tracks::LANE_H, |h| h.clamp(ROLL_MIN, ROLL_MAX));
+        let gives = self.autos.grid_gives.get(&t.0).copied().unwrap_or(0.0);
+        (own - gives).max(ROLL_MIN) - self.link_strip_h(t)
     }
 
     /// Track `t`'s lane or grid height unfolded, its links' strip with it.
@@ -164,9 +173,20 @@ impl Tangents {
         }
     }
 
+    /// [`Self::track_h`] and the automation strip under it (see `auto_strip`; none folded, none
+    /// under an audio track).
+    pub(super) fn lane_h(&self, t: TrackId) -> f32 {
+        let strip = match self.lane_kind(t) {
+            Some(Kind::Drums) => !self.drum_folded(t.0),
+            Some(Kind::Roll) => !self.rolls_ui.folded.contains(&t.0),
+            Some(Kind::Audio) | None => false,
+        };
+        self.track_h(t) + if strip { self.auto_strip_h(t.0) } else { 0.0 }
+    }
+
     /// The drum, audio and piano roll tracks' height, headers and all.
     pub(super) fn lanes_h(&self) -> f32 {
-        self.lane_tracks().into_iter().map(|t| HEADER_H + self.track_h(t)).sum()
+        self.lane_tracks().into_iter().map(|t| HEADER_H + self.lane_h(t)).sum()
     }
 
     /// Track `t`'s height set by hand to `h` (within its range); None: its own again.
@@ -182,7 +202,7 @@ impl Tangents {
         let Some(kind) = self.lane_kind(track) else { return iced::Task::none() };
         match m {
             HeightMsg::Drag(dy) => {
-                let shown = self.track_h(track);
+                let shown = self.lane_h(track);
                 let r = match self.view.resizing.filter(|r| r.track == t) {
                     Some(r) => r,
                     None => {
@@ -208,6 +228,7 @@ impl Tangents {
                 // The header follows the pointer, the bottom stays: up is taller.
                 let r = Resize { moved: r.moved - dy, ..r };
                 self.view.resizing = Some(r);
+                self.autos.grid_gives.remove(&t);
                 self.set_track_height(track, Some(r.from + r.moved));
                 // Room made for it: the canvas gives way, then tracks above it fold (see
                 // `fit_lanes`); what they gave is taken off the scroll below.
@@ -222,7 +243,7 @@ impl Tangents {
                 }
                 // Laid out from the top, a scrolling area moves by what the track grew (one
                 // that does not scroll sits on the window's bottom: its tracks' bottoms stay).
-                let grew = self.track_h(track) - shown - folded;
+                let grew = self.lane_h(track) - shown - folded;
                 if r.scrolls && grew.abs() > f32::EPSILON {
                     let by = iced::widget::operation::AbsoluteOffset { x: 0.0, y: grew };
                     return iced::widget::operation::scroll_by(iced::advanced::widget::Id::new(super::pad_keys::LANES), by);

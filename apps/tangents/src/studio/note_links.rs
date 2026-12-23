@@ -9,6 +9,9 @@ use crate::model::notes::NoteKey;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId};
 use soundcraft_mix::timing;
 
+/// A timeline lane's parameter and its points over a span (0 its start … 1 its end, values).
+pub type LaneSpan = (soundcraft_engine::model::AutoParam, Vec<(f64, f32)>);
+
 impl Studio {
     /// The clip of track `t`, if its notes can be linked.
     fn link_clip(&self, t: u64) -> Option<ClipId> {
@@ -108,5 +111,50 @@ impl Studio {
         }
         let clip = self.link_clip(t.0).ok_or("no such track")?;
         self.add_hand_notes(key, clip, &[(NoteKey { pitch: n.lane, start: n.start, length: n.len }, n.vel)])
+    }
+
+    /// Track `t`'s timeline lanes over `a..b` (ticks): each with its points there and its value
+    /// at both ends.
+    pub fn lane_spans(&self, t: TrackId, a: i64, b: i64) -> Vec<LaneSpan> {
+        let Some(tr) = self.engine.session().track(t) else { return Vec::new() };
+        let (sa, sb) = (self.samples_at(a), self.samples_at(b));
+        let lanes = tr.automation.iter().filter(|l| !l.points.is_empty());
+        lanes
+            .map(|l| {
+                let long = (sb - sa).max(1) as f64;
+                let mut points = vec![(0.0, l.value_at(sa, 0.0))];
+                points.extend(l.points.iter().filter(|p| p.at > sa && p.at < sb).map(|p| ((p.at - sa) as f64 / long, p.value)));
+                points.push((1.0, l.value_at(sb, 0.0)));
+                (l.param.clone(), points)
+            })
+            .collect()
+    }
+
+    /// `spans` laid down on track `t`'s lanes of the same parameters from tick `to` on, `len`
+    /// long, in place of what is there, without an undo step of its own.
+    pub fn lay_lanes_quietly(&mut self, t: TrackId, to: i64, len: i64, spans: &[LaneSpan]) {
+        let total = self.total_ticks();
+        let end = (to + len).min(total);
+        let (sa, sb) = (self.samples_at(to), self.samples_at(end));
+        let long = (self.samples_at(to + len) - sa) as f64;
+        let there = |l: &soundcraft_engine::model::AutomationLane, p: &soundcraft_engine::model::AutoParam| l.param == *p && !l.points.is_empty();
+        if sb <= sa || !self.engine.session().track(t).is_some_and(|tr| tr.automation.iter().any(|l| spans.iter().any(|s| there(l, &s.0)))) {
+            return;
+        }
+        let s = self.engine.session_mut();
+        let Some(tr) = s.tracks.iter_mut().find(|x| x.id == t) else { return };
+        for (param, points) in spans {
+            let Some(l) = tr.automation.iter_mut().find(|l| there(l, param)) else { continue };
+            // Outside the span it is heard as before.
+            let (before, after) = (l.value_at(sa - 1, 0.0), l.value_at(sb, 0.0));
+            l.points.retain(|p| p.at < sa || p.at > sb);
+            if sa > 0 {
+                l.set_point(sa - 1, before);
+            }
+            for (at, v) in points.iter().map(|p| (sa + (p.0 * long).round() as i64, p.1)).filter(|p| p.0 < sb) {
+                l.set_point(at, v);
+            }
+            l.set_point(sb, after);
+        }
     }
 }

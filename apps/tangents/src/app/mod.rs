@@ -12,6 +12,8 @@
 
 pub mod add_hover;
 pub mod agent;
+mod auto_carry;
+mod auto_strip;
 pub mod autoauto;
 pub mod edge_handles;
 pub mod events;
@@ -568,6 +570,8 @@ pub enum Message {
     CanvasListLeave(usize),
     /// A track's header handle (drag: its height; double click: its own again; see `heights`).
     TrackHeight(u64, heights::HeightMsg),
+    /// An automation strip's, by track (the canvas' lane's own: `auto_strip::CANVAS`).
+    Autos(u64, auto_strip::AutoMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
     /// The audio loop dialog (see `loop_dialog`).
@@ -696,6 +700,8 @@ pub struct Tangents {
     pending_states: Vec<(TrackId, usize)>,
     /// The session as last seen by `fx_order` (to tell chains put in another order).
     fx_seen: Option<std::sync::Arc<soundcraft_engine::model::Session>>,
+    /// The automation strips (see `auto_strip`).
+    autos: auto_strip::Autos,
     roll_caches: piano_roll::Caches,
     /// Each drum track's grid layers, and its hits (the edited one's are also `hits`).
     drum_caches: std::collections::HashMap<TrackId, drum_ui::Caches>,
@@ -1252,6 +1258,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             let _ = app.update(Message::CanvasFlag(i, f));
             return true;
         }
+    }
+    // The automation strips' (see `auto_strip::autos_look`).
+    if let Some(ok) = app.autos_look(name) {
+        return ok;
     }
     // Track i's height (the lanes under the editor, top to bottom) set by hand: `height:<i>:<px>`.
     if let Some((i, h)) = name.strip_prefix("height:").and_then(|s| s.split_once(':')) {
@@ -2157,6 +2167,7 @@ impl Tangents {
             shot_play: None,
             pending_states: Vec::new(),
             fx_seen: None,
+            autos: auto_strip::Autos::default(),
             roll_caches: piano_roll::Caches::default(),
             drum_caches: std::collections::HashMap::new(),
             all_hits: std::collections::HashMap::new(),
@@ -2343,6 +2354,7 @@ impl Tangents {
         // The super matrix follows what it is attached to (closed with it).
         let task = if self.super_window().is_some() { Task::batch([task, self.super_follow(Instant::now())]) } else { task };
         // Room for the tracks under the canvas (see `fit_lanes`).
+        self.autos_follow();
         self.lane_fit_follow();
         self.length_follow(&length);
         // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
@@ -2384,6 +2396,10 @@ impl Tangents {
             if let Message::Bound(e) = &mut message {
                 e.axes = self.aux_solo_target().map(|t| vec![vec![t]]).unwrap_or_default();
             }
+        }
+        // An automation strip's tab takes the curve tools' and the clipboard's keys.
+        if self.autos_takes(&message) {
+            return Task::none();
         }
         // A control's right click (its automation menu), and the hand on a modulated control.
         if let Some(task) = self.movement_takes(&message) {
@@ -2683,6 +2699,7 @@ impl Tangents {
             Message::CanvasListHover(i) => self.view.list_hover = i,
             Message::GroupsOpen(on) => self.view.groups_open = on,
             Message::TrackHeight(t, m) => return self.height_msg(t, m),
+            Message::Autos(t, m) => return self.autos_msg(t, m),
             Message::CanvasListLeave(i) => {
                 if self.view.list_hover == Some(i) {
                     self.view.list_hover = None;

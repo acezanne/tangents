@@ -116,12 +116,10 @@ fn the_handles_keep_clear_of_the_pitch_labels_the_bar_buttons_and_each_other() {
             assert!(r.y >= top - 0.01 && r.y + r.height <= top + h + 0.01, "{h}: on the canvas' height: {r:?}");
         }
         // Not on the bar buttons.
-        let (_, buttons) = crate::ui::piano_roll::tail_buttons(Size::new(block.width(), h));
-        for (_, c) in buttons {
-            let c = iced::Point::new(c.x, c.y + top);
-            let near = iced::Point::new(c.x.clamp(right.x, right.x + right.width), c.y.clamp(right.y, right.y + right.height));
-            assert!(near.distance(c) > 14.0, "{h}: the ‖ clear of the bar button at {c:?}: {right:?}");
-        }
+        let (_, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h));
+        let c = iced::Point::new(toggle.x, toggle.y + top);
+        let near = iced::Point::new(c.x.clamp(right.x, right.x + right.width), c.y.clamp(right.y, right.y + right.height));
+        assert!(near.distance(c) > 14.0, "{h}: the ‖ clear of the bar button at {c:?}: {right:?}");
         assert!(right.x >= block.unit() && right.x + right.width <= block.width(), "in the tail");
         assert_eq!(s.right_low.is_some(), lanes > 0.0, "the low one only beside lanes");
     }

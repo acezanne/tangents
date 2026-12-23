@@ -294,7 +294,7 @@ impl Tangents {
     /// The canvas or piano roll's height at factor `v` with the drums as they are and all
     /// showing (the editors' column less the chord field, the lane, and the drums).
     fn fitted_editor_h(&self, v: f32) -> f32 {
-        let mut fixed = self.chords_h();
+        let mut fixed = self.chords_h() + self.canvas_lane_h();
         if self.view.editor != Editor::Canvas {
             fixed += crate::model::automation::HEADER_H + if self.view.lane_open { crate::model::automation::LANE_H } else { 0.0 };
         }
@@ -491,7 +491,8 @@ mod tests {
         let mut a = app();
         // (620: the chord row is ten points taller since its blocks; 676: the events lane over
         // it, see `events`.)
-        let h = 620.0 + a.events_h();
+        // (And the drums' automation strip, folded.)
+        let h = 620.0 + a.events_h() + crate::app::auto_strip::FOLD_H;
         a.editors_h.set(h);
         let _ = a.update(Message::ZoomH(1.0));
         let _ = a.update(Message::ZoomV(0.3));

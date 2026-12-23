@@ -113,7 +113,9 @@ fn the_size_reaches_widget_text_and_canvas_text() {
     // (Right of the room kept for the canvas' panel.)
     let ox = look.app.canvas_origin().0 as u32;
     let g = crate::model::viewport::GUTTER as u32;
-    let pitches = (ox + g - 26, 130, ox + g - 2, 580);
+    // (Down to the automation strip's header.)
+    let foot = (look.app.canvas_origin().1 + look.app.view.roll_size.height) as u32;
+    let pitches = (ox + g - 26, 130, ox + g - 2, foot.min(580));
     step(&mut look, "msg=type:size=75");
     let small = look.pixels();
     step(&mut look, "msg=type:size=135");

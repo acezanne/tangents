@@ -50,6 +50,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod note_links;
+pub use note_links::LaneSpan;
 mod rotate;
 mod timing;
 pub use timing::{NoteTiming, NudgeId};
@@ -2114,6 +2115,11 @@ impl Studio {
     /// Removes every point of the lane owner's lane on `param`.
     pub fn clear_lane(&mut self, key: &str, param: &str) -> Res<()> {
         self.clear_lane_of(key, self.lane_owner(), param)
+    }
+
+    /// Removes every point of `t`'s lane the automation commands call `id` (see `auto_strip`).
+    pub(crate) fn clear_lane_id(&mut self, key: &str, t: TrackId, id: &str) -> Res<()> {
+        self.merged(key, "automation.clear", &json!({"track": t.0, "param": id, "start": 0, "end": i64::MAX / 2})).map(drop)
     }
 
     fn clear_lane_of(&mut self, key: &str, t: TrackId, param: &str) -> Res<()> {

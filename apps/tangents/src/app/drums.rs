@@ -355,6 +355,8 @@ impl Tangents {
             nudges.iter().try_for_each(|(c, ms)| s.set_hit_nudges(k, t, &[*c], Some(*ms)))
         });
         if r.is_ok() {
+            let (a, b) = (sel.iter().map(|h| h.1).min().unwrap_or(0), add.iter().zip(&sel).map(|(c, h)| h.1 + c.2).max().unwrap_or(0));
+            self.autos_carry(t, a, b, copies[0].1 - sel[0].1);
             // Linked where all went as far (a swung or uneven grid may stretch them).
             let by = copies[0].1 - sel[0].1;
             if sel.iter().zip(&copies).all(|(a, b)| b.1 - a.1 == by) {

@@ -98,7 +98,7 @@ pub struct Spots {
 
 /// The handles' centres for a canvas from `top` `h` tall in a block `block`, the lanes under it
 /// `lanes_h` tall: the ‖s a quarter down the canvas in the margins either side of the grid (the
-/// right one above the bar buttons where there is room, else as high as it goes), the = half way
+/// right one above the bar buttons, or under them where they are at the top), the = half way
 /// down on the left, the low ‖ beside the middle of the lanes.
 pub fn spots(block: Block, top: f32, h: f32, lanes_h: f32) -> Spots {
     let half = edge_handle::HIT_H / 2.0;
@@ -106,9 +106,10 @@ pub fn spots(block: Block, top: f32, h: f32, lanes_h: f32) -> Spots {
     let mid = top + (h / 2.0).max(RULER_H + edge_handle::HIT_W / 2.0);
     let high = (top + (h * HIGH).max(RULER_H + half)).min(mid - half - edge_handle::HIT_W / 2.0 - 4.0).max(top + half);
     // Above the bar buttons' label.
-    let (label, _) = crate::ui::piano_roll::tail_buttons(Size::new(block.width(), h));
+    let (label, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h));
     let room = top + label.y - 7.0 - half;
-    let right_y = high.min(room).max(top + half);
+    // (In a short canvas they stand at its top: under their label.)
+    let right_y = if toggle.y < label.y { top + label.y + 9.0 + half } else { high.min(room).max(top + half) };
     let right_low = (lanes_h >= edge_handle::HIT_H + 12.0).then(|| (right_x, top + h + lanes_h / 2.0));
     Spots { left: (LEFT_X, high), right: (right_x, right_y), right_low, canvas: (LEFT_X, mid) }
 }
@@ -232,6 +233,8 @@ impl Tangents {
 
     pub(super) fn edge_layer(&self, block: Block, top: f32, h: f32, lanes_h: f32) -> Element<'_, Message> {
         let mut s = spots(block, top, h, lanes_h);
+        // (The canvas' automation lane is between it and the tracks.)
+        s.right_low = s.right_low.map(|p| (p.0, p.1 + self.canvas_lane_h()));
         // A selected shape's box handles drawn where an edge handle is (over the gutter or the
         // tail): theirs, the edge handle steps aside while they are there.
         let boxes = self.box_handle_spots(top);
@@ -241,7 +244,9 @@ impl Tangents {
         };
         let left = clear(s.left, Lie::Upright).then_some(s.left);
         let canvas = clear(s.canvas, Lie::Lying).then_some(s.canvas);
-        let right = clear(s.right, Lie::Upright).then_some(s.right);
+        // (The bar buttons, shown over it in a short canvas, too.)
+        let covered = self.view.bars_open && s.right.1 > top + crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h)).0.y;
+        let right = (clear(s.right, Lie::Upright) && !covered).then_some(s.right);
         s.right_low = s.right_low.filter(|at| clear(*at, Lie::Upright));
         let held = |w: Which| match (self.view.edge_drag, w) {
             (Some(EdgeDrag::Canvas { .. }), Which::Canvas) => true,

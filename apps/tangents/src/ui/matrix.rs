@@ -12,6 +12,7 @@
 //! the windows' renderers.
 
 use crate::model::canvas::{GRIP_TOL, Pick, pick_with};
+use crate::model::grid::Steps;
 use crate::model::shapes::{Pt, Shape};
 use crate::model::transform::{self, Affine, BOX_PAD, Mods, Rect};
 use crate::ui::piano_roll::label;
@@ -284,40 +285,103 @@ pub enum CurveInput {
     },
 }
 
-/// Curve space (t 0…1 across, d 0 bottom … 1 top) at a point of a rectangle `size`.
-pub fn curve_pt(at: Point, size: Size) -> Pt {
-    Pt::new(f64::from((at.x / size.width.max(1.0)).clamp(0.0, 1.0)), f64::from((1.0 - at.y / size.height.max(1.0)).clamp(0.0, 1.0)))
+/// Where a curve's space lies on a canvas: t 0…1 from `x` on, `w` wide; d 1…0 from `y` down, `h`
+/// tall. A rectangle of its own (`Plot::from(size)`, the matrix window's and the movement
+/// panel's) or a stretch of the arrangement (the strips under the tracks, see `app::auto_strip`).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Plot {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// The rectangle is the canvas: a stroke's box is kept inside it, its handles with it.
+    pub whole: bool,
+    /// What points land on (none: nothing).
+    pub snap: Option<PlotSnap>,
+    /// A bar in curve space (none: as the arrangement has it).
+    pub bar: Option<f64>,
 }
 
-/// Curve space at a point of a rectangle `size`, not held to the rectangle (for drags whose
-/// distance matters).
-pub fn curve_pt_free(at: Point, size: Size) -> Pt {
-    Pt::new(f64::from(at.x / size.width.max(1.0)), f64::from(1.0 - at.y / size.height.max(1.0)))
+/// What points land on: the grid's steps across (t 0 is `from`, the whole `ticks` long) and, for
+/// a parameter in steps, its values (`levels` of them; 0: any) up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlotSnap {
+    pub from: f64,
+    pub ticks: f64,
+    pub steps: Steps,
+    pub levels: usize,
 }
 
-/// Curve space to a rectangle `size` as an affine map (for transforms worked out on the screen).
-pub fn curve_affine(size: Size) -> Affine {
-    let (w, h) = (f64::from(size.width), f64::from(size.height));
-    Affine { a: w, b: 0.0, c: 0.0, d: -h, e: 0.0, f: h }
+impl PlotSnap {
+    fn t(&self, t: f64) -> f64 {
+        let at = (self.from + t * self.ticks).round() as i64;
+        (self.steps.snap(at) as f64 - self.from) / self.ticks.max(1.0)
+    }
 }
 
-/// The box around stroke `sel` in a rectangle `size`, kept in so its handles (standing
-/// [`BOX_PAD`] off) stay inside.
-pub fn curve_rect(strokes: &[Shape], sel: Option<usize>, size: Size) -> Option<Rect> {
+impl From<Size> for Plot {
+    fn from(s: Size) -> Plot {
+        Plot { w: s.width, h: s.height, whole: true, ..Plot::default() }
+    }
+}
+
+impl Plot {
+    /// Curve space at `at`, on the snap's steps (`free`: where it is).
+    pub fn snapped(&self, at: Point, free: bool) -> Pt {
+        let p = curve_pt(at, *self);
+        let Some(s) = self.snap.filter(|_| !free) else { return p };
+        let n = s.levels.saturating_sub(1) as f64;
+        let d = if n > 0.0 { (p.d * n).round() / n } else { p.d };
+        Pt::new(s.t(p.t).clamp(0.0, 1.0), d)
+    }
+
+    /// A point of the canvas moved across onto the snap's steps.
+    pub fn snapped_at(&self, at: (f64, f64), free: bool) -> (f64, f64) {
+        let Some(s) = self.snap.filter(|_| !free) else { return at };
+        let (x, w) = (f64::from(self.x), f64::from(self.w.max(1.0)));
+        (x + s.t((at.0 - x) / w) * w, at.1)
+    }
+}
+
+/// Curve space (t 0…1 across, d 0 bottom … 1 top) at a point of a plot (or a rectangle's size).
+pub fn curve_pt(at: Point, plot: impl Into<Plot>) -> Pt {
+    let p = curve_pt_free(at, plot);
+    Pt::new(p.t.clamp(0.0, 1.0), p.d.clamp(0.0, 1.0))
+}
+
+/// Curve space at a point, not held to the plot (for drags whose distance matters).
+pub fn curve_pt_free(at: Point, plot: impl Into<Plot>) -> Pt {
+    let p = plot.into();
+    Pt::new(f64::from((at.x - p.x) / p.w.max(1.0)), f64::from(1.0 - (at.y - p.y) / p.h.max(1.0)))
+}
+
+/// Curve space to a plot as an affine map (for transforms worked out on the screen).
+pub fn curve_affine(plot: impl Into<Plot>) -> Affine {
+    let p = plot.into();
+    let (w, h) = (f64::from(p.w), f64::from(p.h));
+    Affine { a: w, b: 0.0, c: 0.0, d: -h, e: f64::from(p.x), f: f64::from(p.y) + h }
+}
+
+/// The box around stroke `sel` in a plot, kept in (its height; a rectangle's width too) so its
+/// handles (standing [`BOX_PAD`] off) stay inside.
+pub fn curve_rect(strokes: &[Shape], sel: Option<usize>, plot: impl Into<Plot>) -> Option<Rect> {
+    let p = plot.into();
     let (t0, t1, d0, d1) = transform::bounds(sel.and_then(|i| strokes.get(i)).into_iter())?;
-    let (x0, y1) = curve_xy(Pt::new(t0, d0), size);
-    let (x1, y0) = curve_xy(Pt::new(t1, d1), size);
-    let (w, h) = (f64::from(size.width), f64::from(size.height));
+    let (x0, y1) = curve_xy(Pt::new(t0, d0), p);
+    let (x1, y0) = curve_xy(Pt::new(t1, d1), p);
+    let (w, h) = (f64::from(p.w), f64::from(p.h + 2.0 * p.y));
     let lo = |v: f64, max: f64| v.clamp(BOX_PAD, (max - BOX_PAD).max(BOX_PAD));
-    let (x0, x1) = (lo(f64::from(x0), w), lo(f64::from(x1), w));
+    let across = |v: f32| if p.whole { lo(f64::from(v), w) } else { f64::from(v) };
+    let (x0, x1) = (across(x0), across(x1));
     let (y0, y1) = (lo(f64::from(y0), h), lo(f64::from(y1), h));
     Some(Rect { x0, y0, x1: x1.max(x0), y1: y1.max(y0) })
 }
 
-/// What the select tool would take hold of at `p` on a curve's rectangle `size`, stroke `sel`
+/// What the select tool would take hold of at `p` on a curve's plot, stroke `sel`
 /// selected: its wave's handles, its box's, a stroke (in a curve's small rectangle a stroke's
 /// ends often sit on the box's edge handles; the box wins there).
-pub fn curve_pick(strokes: &[Shape], sel: Option<usize>, size: Size, p: Point) -> Pick {
+pub fn curve_pick(strokes: &[Shape], sel: Option<usize>, plot: impl Into<Plot>, p: Point) -> Pick {
+    let size = plot.into();
     let list: Vec<usize> = sel.into_iter().collect();
     let rect = curve_rect(strokes, sel, size);
     match pick_with(move |q| curve_xy(q, size), rect, 0.0, strokes, &list, None, (p.x, p.y)) {
@@ -329,9 +393,10 @@ pub fn curve_pick(strokes: &[Shape], sel: Option<usize>, size: Size, p: Point) -
     }
 }
 
-/// Where a point of curve space is in a rectangle `size`.
-pub fn curve_xy(p: Pt, size: Size) -> (f32, f32) {
-    ((p.t as f32) * size.width, (1.0 - p.d as f32) * size.height)
+/// Where a point of curve space is in a plot.
+pub fn curve_xy(p: Pt, plot: impl Into<Plot>) -> (f32, f32) {
+    let r = plot.into();
+    (r.x + (p.t * f64::from(r.w)) as f32, r.y + (1.0 - p.d as f32) * r.h)
 }
 
 /// A curve's rectangle: its strokes, what is being drawn, the selection, the arrangement's bars
@@ -355,6 +420,13 @@ pub struct CurveState {
     mods: Mods,
 }
 
+impl CurveState {
+    /// Whether the left button is held from a press here.
+    pub fn pressed(&self) -> bool {
+        self.pressed
+    }
+}
+
 impl<'a> CurveCanvas<'a> {
     pub fn view<M: 'a>(self, h: f32, on: impl Fn(CurveInput) -> M + 'a) -> Element<'a, M> {
         let e: Element<'a, CurveInput> = canvas::Canvas::new(self).width(iced::Length::Fill).height(h).into();
@@ -362,7 +434,8 @@ impl<'a> CurveCanvas<'a> {
     }
 }
 
-fn stroke_path(s: &Shape, size: Size) -> Path {
+pub fn stroke_path(s: &Shape, plot: impl Into<Plot>) -> Path {
+    let size = plot.into();
     let pts = s.flatten();
     Path::new(|b| {
         for (i, p) in pts.iter().enumerate() {
@@ -376,47 +449,104 @@ fn stroke_path(s: &Shape, size: Size) -> Path {
     })
 }
 
+/// What the pointer says over a curve (every canvas curves are drawn on).
+pub fn curve_events<M>(
+    state: &mut CurveState,
+    event: &Event,
+    bounds: Rectangle,
+    cursor: mouse::Cursor,
+    crosshair: bool,
+    on: impl Fn(CurveInput) -> M,
+) -> Option<Action<M>> {
+    let size = bounds.size();
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+            state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command(), ctrl: m.control() };
+            None
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            let at = cursor.position_in(bounds)?;
+            let now = Instant::now();
+            let double = state.last_press.is_some_and(|(t, p)| now.duration_since(t) < DOUBLE_CLICK && p.distance(at) < 6.0);
+            state.last_press = Some((now, at));
+            state.pressed = true;
+            Some(Action::publish(on(CurveInput::Press { at, size, double, mods: state.mods })).and_capture())
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+            let at = cursor.position_in(bounds)?;
+            Some(Action::publish(on(CurveInput::Context { at, size })).and_capture())
+        }
+        Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+            let at = cursor.position_from(bounds.position())?;
+            Some(Action::publish(on(CurveInput::Drag { at, size, mods: state.mods })).and_capture())
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+            state.pressed = false;
+            let at = cursor.position_from(bounds.position()).unwrap_or_default();
+            Some(Action::publish(on(CurveInput::Release { at, size })).and_capture())
+        }
+        Event::Mouse(mouse::Event::WheelScrolled { delta }) if state.pressed || (state.mods.alt && !crosshair) => {
+            let at = cursor.position_in(bounds)?;
+            let (dy, lines) = match *delta {
+                mouse::ScrollDelta::Lines { y, .. } => (-y * 16.0, true),
+                mouse::ScrollDelta::Pixels { y, .. } => (-y, false),
+            };
+            Some(Action::publish(on(CurveInput::Wheel { at, size, dy, lines, mods: state.mods })).and_capture())
+        }
+        _ => None,
+    }
+}
+
+/// A curve's strokes, the selected one brighter with its points; its box and handles with the
+/// select tool, what the pointer (`at`) would take brightened.
+pub fn draw_strokes(f: &mut Frame, plot: Plot, strokes: &[Shape], selected: Option<usize>, color: Color, handles: bool, at: Option<Point>) {
+    for (i, s) in strokes.iter().enumerate() {
+        let path = stroke_path(s, plot);
+        let sel = selected == Some(i);
+        f.stroke(&path, line(4.0, fade(color, if sel { 0.3 } else { 0.14 })));
+        f.stroke(&path, line(if sel { 2.0 } else { 1.5 }, fade(color, if sel { 1.0 } else { 0.85 })));
+        if sel && !s.is_made() {
+            for a in &s.anchors {
+                let (x, y) = curve_xy(a.at, plot);
+                f.fill(&Path::rectangle(Point::new(x - 2.5, y - 2.5), Size::new(5.0, 5.0)), theme::text());
+            }
+        }
+    }
+    // The selected stroke's box and, if it is made, its envelope and wave handles (select
+    // tool), what the pointer would take brightened.
+    if handles
+        && let Some(i) = selected
+        && let Some(s) = strokes.get(i)
+    {
+        let hot = at.map_or(Pick::Empty, |p| curve_pick(strokes, selected, plot, p));
+        if let Some(r) = curve_rect(strokes, selected, plot) {
+            let h = if let Pick::Box(h) = hot { Some(h) } else { None };
+            crate::ui::canvas::box_marks(f, &r, h, 0.0, theme::text());
+        }
+        let to = |p: Pt| {
+            let (x, y) = curve_xy(p, plot);
+            Point::new(x, y)
+        };
+        crate::ui::canvas::made_marks(f, s, to, hot == Pick::Freq(i), hot == Pick::Width(i));
+    }
+}
+
+/// The stroke being drawn, over the others.
+pub fn draw_draft(f: &mut Frame, plot: Plot, draft: Option<&Shape>) {
+    if let Some(d) = draft {
+        f.stroke(&stroke_path(d, plot), line(1.5, theme::text()));
+        for a in &d.anchors {
+            let (x, y) = curve_xy(a.at, plot);
+            f.fill(&Path::circle(Point::new(x, y), 2.5), theme::text());
+        }
+    }
+}
+
 impl canvas::Program<CurveInput> for CurveCanvas<'_> {
     type State = CurveState;
 
     fn update(&self, state: &mut CurveState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<CurveInput>> {
-        let size = bounds.size();
-        match event {
-            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.mods = Mods { shift: m.shift(), alt: m.alt(), cmd: m.command(), ctrl: m.control() };
-                None
-            }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let at = cursor.position_in(bounds)?;
-                let now = Instant::now();
-                let double = state.last_press.is_some_and(|(t, p)| now.duration_since(t) < DOUBLE_CLICK && p.distance(at) < 6.0);
-                state.last_press = Some((now, at));
-                state.pressed = true;
-                Some(Action::publish(CurveInput::Press { at, size, double, mods: state.mods }).and_capture())
-            }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
-                let at = cursor.position_in(bounds)?;
-                Some(Action::publish(CurveInput::Context { at, size }).and_capture())
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
-                let at = cursor.position_from(bounds.position())?;
-                Some(Action::publish(CurveInput::Drag { at, size, mods: state.mods }).and_capture())
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
-                state.pressed = false;
-                let at = cursor.position_from(bounds.position()).unwrap_or_default();
-                Some(Action::publish(CurveInput::Release { at, size }).and_capture())
-            }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if state.pressed || (state.mods.alt && !self.crosshair) => {
-                let at = cursor.position_in(bounds)?;
-                let (dy, lines) = match *delta {
-                    mouse::ScrollDelta::Lines { y, .. } => (-y * 16.0, true),
-                    mouse::ScrollDelta::Pixels { y, .. } => (-y, false),
-                };
-                Some(Action::publish(CurveInput::Wheel { at, size, dy, lines, mods: state.mods }).and_capture())
-            }
-            _ => None,
-        }
+        curve_events(state, event, bounds, cursor, self.crosshair, |i| i)
     }
 
     fn draw(&self, _: &CurveState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
@@ -432,42 +562,8 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
             let y = (size.height * q).round() + 0.5;
             f.stroke(&Path::line(Point::new(2.0, y), Point::new(size.width - 2.0, y)), line(1.0, ink(if q == 0.5 { 16 } else { 8 })));
         }
-        for (i, s) in self.strokes.iter().enumerate() {
-            let path = stroke_path(s, size);
-            let sel = self.selected == Some(i);
-            f.stroke(&path, line(4.0, fade(self.color, if sel { 0.3 } else { 0.14 })));
-            f.stroke(&path, line(if sel { 2.0 } else { 1.5 }, fade(self.color, if sel { 1.0 } else { 0.85 })));
-            if sel && !s.is_made() {
-                for a in &s.anchors {
-                    let (x, y) = curve_xy(a.at, size);
-                    f.fill(&Path::rectangle(Point::new(x - 2.5, y - 2.5), Size::new(5.0, 5.0)), theme::text());
-                }
-            }
-        }
-        // The selected stroke's box and, if it is made, its envelope and wave handles (select
-        // tool), what the pointer would take brightened.
-        if !self.crosshair
-            && let Some(i) = self.selected
-            && let Some(s) = self.strokes.get(i)
-        {
-            let hot = cursor.position_in(bounds).map_or(Pick::Empty, |p| curve_pick(self.strokes, self.selected, size, p));
-            if let Some(r) = curve_rect(self.strokes, self.selected, size) {
-                let h = if let Pick::Box(h) = hot { Some(h) } else { None };
-                crate::ui::canvas::box_marks(&mut f, &r, h, 0.0, theme::text());
-            }
-            let at = |p: Pt| {
-                let (x, y) = curve_xy(p, size);
-                Point::new(x, y)
-            };
-            crate::ui::canvas::made_marks(&mut f, s, at, hot == Pick::Freq(i), hot == Pick::Width(i));
-        }
-        if let Some(d) = &self.draft {
-            f.stroke(&stroke_path(d, size), line(1.5, theme::text()));
-            for a in &d.anchors {
-                let (x, y) = curve_xy(a.at, size);
-                f.fill(&Path::circle(Point::new(x, y), 2.5), theme::text());
-            }
-        }
+        draw_strokes(&mut f, size.into(), self.strokes, self.selected, self.color, !self.crosshair, cursor.position_in(bounds));
+        draw_draft(&mut f, size.into(), self.draft.as_ref());
         if let Some(h) = self.head {
             let x = (size.width * h.clamp(0.0, 1.0)).round() + 0.5;
             f.stroke(&Path::line(Point::new(x, 1.0), Point::new(x, size.height - 1.0)), line(1.0, ink(150)));

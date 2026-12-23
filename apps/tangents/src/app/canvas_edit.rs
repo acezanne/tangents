@@ -547,7 +547,11 @@ impl Tangents {
         sel.iter().enumerate().for_each(|(k, i)| crate::model::link::join(&mut all, *i, first + k));
         self.view.shape_sel = (first..all.len()).collect();
         self.view.anchor_sel = None;
+        let spans = self.shape_spans(&sel);
         self.edit_shapes("duplicate", all);
+        for (t, a, b) in spans {
+            self.autos_carry(t, a, b, (dt * q).round() as i64);
+        }
     }
 
     /// Mirrors the selected shapes together: in time (reversed, last note first) or in pitch

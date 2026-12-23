@@ -480,6 +480,15 @@ impl Projects {
         self.meta_dirty |= changed;
     }
 
+    /// Changes automation strip `key`'s fold or height (saved in the tangents file; not an undo
+    /// step).
+    pub fn set_auto_view(&mut self, key: u64, f: impl FnOnce(&mut crate::model::project::AutoView)) {
+        let v = self.meta.autos.entry(key).or_default();
+        let was = *v;
+        f(v);
+        self.meta_dirty |= *v != was;
+    }
+
     pub fn hides_unused(&self, t: soundcraft_engine::model::TrackId) -> bool {
         self.meta.hide_unused.contains(&t.0)
     }

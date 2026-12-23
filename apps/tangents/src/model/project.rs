@@ -490,6 +490,17 @@ pub const VERSION: u32 = 4;
 /// The first version with the signature red.
 pub const SIGNATURE_RED: u32 = 3;
 
+/// An automation strip as it was left (see `app::auto_strip`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AutoView {
+    /// Opened (or folded) by hand; none: open while there is automation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
+    /// Its curves' height by hand (points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<f32>,
+}
+
 /// The tangents file of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectFile {
@@ -563,6 +574,10 @@ pub struct ProjectFile {
     /// lane or grid under the header, in points, by track id. A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub heights: std::collections::BTreeMap<u64, f32>,
+    /// The automation strips' folds and heights, by track id (the canvas' lane by
+    /// `app::auto_strip::CANVAS`). A view setting, not an undo step.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub autos: std::collections::BTreeMap<u64, AutoView>,
     /// Tracks' own key, scale, grid and shuffle, by track id (see `model::settings`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tracks: crate::model::settings::Tracks,
@@ -786,6 +801,7 @@ impl ProjectFile {
             group_muted: Vec::new(),
             group_soloed: Vec::new(),
             heights: std::collections::BTreeMap::new(),
+            autos: std::collections::BTreeMap::new(),
             tracks: std::collections::BTreeMap::new(),
             colors: std::collections::BTreeMap::new(),
             chords: crate::model::chords::Field::default(),

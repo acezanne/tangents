@@ -28,7 +28,7 @@ use crate::model::project::WindowPlace;
 use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::{self, BoxHandle, Mods, Rect};
 use crate::state::{CanvasTool, Tool};
-use crate::ui::matrix::{CurveInput, End, RangeInput, curve_affine, curve_pick, curve_pt, curve_pt_free, curve_rect, curve_xy};
+use crate::ui::matrix::{CurveInput, End, Plot, RangeInput, curve_affine, curve_pick, curve_pt, curve_pt_free, curve_rect, curve_xy};
 use crate::ui::xy::{self, XyInput};
 use iced::{Point, Size, Task, window};
 use std::collections::HashMap;
@@ -280,8 +280,8 @@ pub struct CurveEdit {
     pub drag: Option<CurveDrag>,
     pub selected: Option<usize>,
     pub placing: Option<Vec<Anchor>>,
-    /// The rectangle's size at the last press.
-    pub size: Size,
+    /// Where the curve lies on its canvas, as of the last input.
+    pub plot: Plot,
     pub wheel: f32,
 }
 
@@ -999,7 +999,7 @@ impl Tangents {
     pub fn curve_draft(&self) -> Option<Shape> {
         let e = &self.mx.curve;
         let anchors = match &e.drag {
-            Some(CurveDrag::Brush(pts)) => pts.iter().map(|p| Anchor::corner(curve_pt(*p, e.size))).collect(),
+            Some(CurveDrag::Brush(pts)) => pts.iter().map(|p| Anchor::corner(curve_pt(*p, e.plot))).collect(),
             Some(CurveDrag::Line(a, b)) => vec![Anchor::corner(*a), Anchor::corner(*b)],
             Some(CurveDrag::Wave(a, b, period, _)) => return Some(Shape::of_wave(0, self.curve_wave(*a, *b, *period))),
             _ => e.placing.clone()?,
@@ -1008,13 +1008,23 @@ impl Tangents {
     }
 
     pub(super) fn curve_input(&mut self, cid: u64, input: CurveInput) {
+        let (CurveInput::Press { size, .. }
+        | CurveInput::Drag { size, .. }
+        | CurveInput::Release { size, .. }
+        | CurveInput::Wheel { size, .. }
+        | CurveInput::Context { size, .. }) = input;
+        self.curve_input_on(cid, input, size.into());
+    }
+
+    /// The curve tools on curve `cid` lying at `plot`.
+    pub(super) fn curve_input_on(&mut self, cid: u64, input: CurveInput, plot: Plot) {
         let Some(strokes) = self.projects.meta.matrix.curve(cid).map(|c| c.strokes.clone()) else { return };
+        self.mx.curve.plot = plot;
         match input {
-            CurveInput::Press { at, size, double, .. } => {
-                self.mx.curve.size = size;
-                let pt = curve_pt(at, size);
+            CurveInput::Press { at, double, mods, .. } => {
+                let pt = plot.snapped(at, mods.alt);
                 match self.mx.tool {
-                    CanvasTool::Select => self.curve_select(&strokes, at, size),
+                    CanvasTool::Select => self.curve_select(&strokes, at, plot, mods),
                     CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
                     CanvasTool::Line => self.mx.curve.drag = Some(CurveDrag::Line(pt, pt)),
                     CanvasTool::Wave => self.mx.curve.drag = Some(CurveDrag::Wave(pt, pt, None, 0.0)),
@@ -1028,8 +1038,8 @@ impl Tangents {
                     }
                 }
             }
-            CurveInput::Drag { at, size, mods } => {
-                let pt = curve_pt(at, size);
+            CurveInput::Drag { at, mods, .. } => {
+                let pt = plot.snapped(at, mods.alt);
                 match self.mx.curve.drag.as_mut() {
                     Some(CurveDrag::Brush(pts)) => pts.push(at),
                     Some(CurveDrag::Line(_, b) | CurveDrag::Wave(_, b, ..)) => *b = pt,
@@ -1045,17 +1055,17 @@ impl Tangents {
                     }
                     Some(CurveDrag::Grip { .. } | CurveDrag::Box { .. }) => {
                         let Some(d) = self.mx.curve.drag.clone() else { return };
-                        if let Some(new) = self.curve_held(&d, at, size, mods) {
+                        if let Some(new) = self.curve_held(&d, at, plot, mods) {
                             self.set_stroke_live(cid, new);
                         }
                     }
                     None => {}
                 }
             }
-            CurveInput::Release { size, .. } => match self.mx.curve.drag.take() {
+            CurveInput::Release { .. } => match self.mx.curve.drag.take() {
                 Some(CurveDrag::Brush(pts)) => {
                     let raw: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
-                    let kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| curve_pt(Point::new(x, y), size)).collect();
+                    let kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| curve_pt(Point::new(x, y), plot)).collect();
                     self.add_stroke(cid, shapes::smooth(&kept));
                 }
                 Some(CurveDrag::Line(a, b)) => {
@@ -1071,10 +1081,10 @@ impl Tangents {
                 Some(CurveDrag::Wave(..)) => {}
                 None => {}
             },
-            CurveInput::Wheel { at, size, dy, lines, mods } => self.curve_wheel(cid, &strokes, at, size, dy, lines, mods),
-            CurveInput::Context { at, size } => {
+            CurveInput::Wheel { at, dy, lines, mods, .. } => self.curve_wheel(cid, &strokes, at, plot, dy, lines, mods),
+            CurveInput::Context { at, .. } => {
                 if self.mx.curve.drag.is_none() {
-                    let hit = shapes::hit_test(&strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, size));
+                    let hit = shapes::hit_test(&strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, plot));
                     if hit.is_some() {
                         self.mx.tool = CanvasTool::Select;
                     }
@@ -1086,14 +1096,14 @@ impl Tangents {
 
     /// A press with the select tool: a wave's handle, the box's, a stroke (selected and moved)
     /// or nothing (the selection dropped).
-    fn curve_select(&mut self, strokes: &[Shape], at: Point, size: Size) {
-        let pt = curve_pt(at, size);
+    fn curve_select(&mut self, strokes: &[Shape], at: Point, plot: Plot, mods: Mods) {
+        let pt = plot.snapped(at, mods.alt);
         let sel = self.mx.curve.selected;
         let held = sel.and_then(|i| strokes.get(i)).cloned();
-        self.mx.curve.drag = match (curve_pick(strokes, sel, size, at), held) {
+        self.mx.curve.drag = match (curve_pick(strokes, sel, plot, at), held) {
             (Pick::Freq(_), Some(orig)) => Some(CurveDrag::Grip { width: false, orig, from: at }),
             (Pick::Width(_), Some(orig)) => Some(CurveDrag::Grip { width: true, orig, from: at }),
-            (Pick::Box(handle), Some(orig)) => curve_rect(strokes, sel, size).map(|rect| CurveDrag::Box { handle, rect, orig, from: at }),
+            (Pick::Box(handle), Some(orig)) => curve_rect(strokes, sel, plot).map(|rect| CurveDrag::Box { handle, rect, orig, from: at }),
             (Pick::Shape(i), _) => {
                 self.mx.curve.selected = Some(i);
                 Some(CurveDrag::Move(pt))
@@ -1106,8 +1116,8 @@ impl Tangents {
     }
 
     /// The held stroke as the pointer at `at` has it now (None before it has really moved).
-    fn curve_held(&self, d: &CurveDrag, at: Point, size: Size, mods: Mods) -> Option<Shape> {
-        let to_pt = move |x: f32, y: f32| curve_pt_free(Point::new(x, y), size);
+    fn curve_held(&self, d: &CurveDrag, at: Point, plot: Plot, mods: Mods) -> Option<Shape> {
+        let to_pt = move |x: f32, y: f32| curve_pt_free(Point::new(x, y), plot);
         match d {
             CurveDrag::Grip { width, orig, from } => {
                 let w = orig.wave?;
@@ -1126,8 +1136,8 @@ impl Tangents {
                     return Some(super::canvas_edit::distort(to_pt, orig, (x, y), *from, at, mods));
                 }
                 let screen =
-                    transform::drag_map(*handle, rect, (f64::from(from.x), f64::from(from.y)), (f64::from(at.x), f64::from(at.y)), mods, |p| p);
-                Some(transform::transformed(orig, &screen.conjugate(&curve_affine(size))))
+                    transform::drag_map(*handle, rect, (f64::from(from.x), f64::from(from.y)), (f64::from(at.x), f64::from(at.y)), mods, |p| plot.snapped_at(p, mods.alt));
+                Some(transform::transformed(orig, &screen.conjugate(&curve_affine(plot))))
             }
             _ => None,
         }
@@ -1146,7 +1156,7 @@ impl Tangents {
     /// The wheel on a curve: while a wave is drawn, its cycles; with alt over the selected wave
     /// (select tool), its frequency (an undo step a notch).
     #[allow(clippy::too_many_arguments)]
-    fn curve_wheel(&mut self, cid: u64, strokes: &[Shape], at: Point, size: Size, dy: f32, lines: bool, mods: Mods) {
+    fn curve_wheel(&mut self, cid: u64, strokes: &[Shape], at: Point, plot: Plot, dy: f32, lines: bool, mods: Mods) {
         let bar = self.curve_bar();
         let drawing = matches!(self.mx.curve.drag, Some(CurveDrag::Wave(..)));
         let target = self.mx.curve.selected.filter(|i| {
@@ -1154,7 +1164,7 @@ impl Tangents {
                 && mods.alt
                 && self.mx.tool == CanvasTool::Select
                 && strokes.get(*i).is_some_and(|s| {
-                    s.wave.is_some() && shapes::hit_test(std::slice::from_ref(s), (at.x, at.y), HIT_TOL * 2.0, |p| curve_xy(p, size)).is_some()
+                    s.wave.is_some() && shapes::hit_test(std::slice::from_ref(s), (at.x, at.y), HIT_TOL * 2.0, |p| curve_xy(p, plot)).is_some()
                 })
         });
         if !drawing && target.is_none() {
@@ -1207,7 +1217,7 @@ impl Tangents {
     }
 
     /// The open curve's selected stroke changed by `op`: one undo step.
-    fn stroke_op(&mut self, op: StrokeOp) {
+    pub(super) fn stroke_op(&mut self, op: StrokeOp) {
         let (Some(cid), Some(i)) = (self.open_curve(), self.mx.curve.selected) else { return };
         let Some(s) = self.selected_stroke().cloned() else { return };
         let new = match op {
@@ -1228,8 +1238,11 @@ impl Tangents {
         });
     }
 
-    /// A bar in curve space (the curve spans the arrangement).
+    /// A bar in curve space (the curve spans the arrangement, unless its plot says otherwise).
     fn curve_bar(&self) -> f64 {
+        if let Some(b) = self.mx.curve.plot.bar {
+            return b;
+        }
         let total = self.studio.total_ticks().max(1);
         (self.studio.ticks_per_bar() as f64 / total as f64).min(1.0)
     }
@@ -1264,7 +1277,7 @@ impl Tangents {
     }
 
     /// Ends a curve being placed: a stroke if it has two anchors or more.
-    fn finish_placing(&mut self) {
+    pub(super) fn finish_placing(&mut self) {
         let Some(anchors) = self.mx.curve.placing.take() else { return };
         let Some(cid) = self.open_curve() else { return };
         if anchors.len() >= 2 {
@@ -1273,7 +1286,7 @@ impl Tangents {
     }
 
     /// The selected stroke of the open curve deleted.
-    fn delete_stroke(&mut self) {
+    pub(super) fn delete_stroke(&mut self) {
         let (Some(cid), Some(i)) = (self.open_curve(), self.mx.curve.selected.take()) else { return };
         self.edit_matrix("matrix-curve", |m| {
             if let Some(c) = m.curve_mut(cid)

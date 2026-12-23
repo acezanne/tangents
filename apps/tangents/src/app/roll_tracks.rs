@@ -427,6 +427,7 @@ impl Tangents {
         if r.is_ok() {
             self.view.selection = copies.iter().map(|c| c.0).collect();
             let from: Vec<(u8, i64)> = sel.iter().map(|n| (n.pitch, n.start)).collect();
+            self.autos_carry(self.studio.synth, start, end, d);
             self.link_copied(self.studio.synth, &from, self.studio.synth, d);
         }
         self.report(r);
@@ -594,7 +595,7 @@ impl Tangents {
         for inst in self.studio.roll_tracks() {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
-            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.track_h(t) };
+            natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.lane_h(t) };
             out.push(self.headed(self.roll_header(t, folded, unit), unit));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
@@ -609,7 +610,7 @@ impl Tangents {
                 natural += crate::model::drums::OVERVIEW_H;
                 out.push(self.roll_folded(t, inst.clip));
             } else {
-                out.push(column![self.roll_strip(t, inst.clip), self.roll_lane(t, inst.clip)].into());
+                out.push(column![self.roll_strip(t, inst.clip), self.roll_lane(t, inst.clip), self.auto_strip(t)].into());
             }
         }
         (out, natural)

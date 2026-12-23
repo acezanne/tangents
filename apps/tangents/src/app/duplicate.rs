@@ -151,6 +151,7 @@ impl Tangents {
         let shapes = self.canvas.shapes.clone();
         let key = self.studio.gesture("duplicate");
         let mut picked = Vec::new();
+        let mut left = 0;
         let r = self.studio.duplicate_track(&key, t, states).and_then(|copy| {
             // A group's channels come along, in its copy (see `crate::multitrack`).
             let chans = self.studio.duplicate_channels(&key, t, copy)?;
@@ -164,6 +165,11 @@ impl Tangents {
                 settings::put(&mut all, copy.0, own);
                 self.projects.set_tracks(all);
             }
+            // Its curves come along, a row and a curve each of the copy's own (its lanes did with
+            // the track).
+            let mut m = self.projects.meta.matrix.clone();
+            left = crate::model::auto_tabs::copy_track(&mut m, t.0, copy.0);
+            self.projects.set_matrix(m);
             let mark = self.new_mark();
             let clip = |s: &crate::studio::Studio, t: TrackId| s.engine.session().track(t).and_then(|x| x.clips().first().map(|c| c.id)).ok_or("no clip");
             match (&split, inst) {
@@ -204,6 +210,9 @@ impl Tangents {
                 return None;
             }
         };
+        if left > 0 {
+            self.status = Some((format!("the matrix is full: {left} of its curves were not copied"), std::time::Instant::now()));
+        }
         self.copy_state(t, copy, &colours);
         self.studio.monitor_all();
         self.player.update_session(self.studio.engine.session_arc());

@@ -96,6 +96,13 @@ impl Tangents {
                 Ok(())
             })
             .and_then(|()| {
+                // The matrix's curves stay where they are in time, the last bar's played again.
+                let (new, b) = (self.studio.total_ticks() as f64 / q, bar);
+                for k in (0..n).rev().map(|k| k as f64) {
+                    let to = new - k * b;
+                    let matrix = bars::retimed_curves(&self.projects.meta.matrix, |s| bars::grown_strokes(s, to - b, to, b));
+                    self.projects.set_matrix(matrix);
+                }
                 // A fresh mark: undo takes the copied shapes away with the bars.
                 let mark = self.new_mark();
                 self.commit(&key, mark, shapes)
@@ -157,10 +164,12 @@ impl Tangents {
     /// Within gesture `key`: the arrangement `bars` long (fewer than now), what starts past the
     /// new end removed (see the module notes).
     pub(super) fn cut_in(&mut self, key: &str, bars: i64, halve: bool) -> Result<(), String> {
+        let old = self.studio.total_ticks() as f64;
         self.studio.set_bars(key, bars)?;
+        let new = self.studio.total_ticks() as f64;
         let beats = self.studio.total_ticks() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let shapes = bars::cut_shapes(&self.canvas.shapes, beats);
-        let matrix = if halve { bars::retimed_curves(&self.projects.meta.matrix, bars::halved_strokes) } else { self.projects.meta.matrix.clone() };
+        let matrix = bars::retimed_curves(&self.projects.meta.matrix, |s| if halve { bars::halved_strokes(s) } else { bars::kept_strokes(s, old, new) });
         if shapes == self.canvas.shapes && matrix == self.projects.meta.matrix {
             return self.rerender(key);
         }

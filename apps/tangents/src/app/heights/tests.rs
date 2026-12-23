@@ -330,7 +330,7 @@ mod window {
         // `fit_lanes`).
         drag(&mut look, at, -2000.0);
         let room = look.app.lanes_room(look.app.editors_h.get());
-        let most = (n * DRUM_ROW_MAX).min(room - crate::model::drums::HEADER_H);
+        let most = (n * DRUM_ROW_MAX).min(room - crate::model::drums::HEADER_H - crate::app::auto_strip::FOLD_H);
         assert!((look.app.track_h(t) - most).abs() <= n, "as tall as there is room for ({} of {most})", look.app.track_h(t));
         assert!(look.app.view.resizing.is_none(), "the release came through");
         // And back down, at the first try again.

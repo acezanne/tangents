@@ -42,6 +42,11 @@
 //!   `autorepeat:<drums|canvas|roll|tab>` (autorepeat's ghosts after a hi-hat, a line or a
 //!   roll note; tab: filled, the next stage's ghosts)), `status:<words>` (an action's message,
 //!   `_` for spaces);
+//! - the automation strips (see `app::auto_strip`), `<t>` being `drums`, `roll` or a canvas
+//!   instrument's number: `msg=autos-add:<t>:<parameter>,<parameter>…` (made-up curves),
+//!   `autos-tab:<t>:<all|n>`, `autos-off:<t>:<n>`, `autos-menu:<t>`, `autos-open:<t>`,
+//!   `autos-fold:<t>`, `autos-tool:<t>:<tool>`, `autos-span:<t>:<beat>:<beat>`, `autos-draw:<t>`, `autos-dup:<t>` (cmd d)
+//!   (a line half drawn on the tab);
 //! - `msg=note-colours:<chromatic|fifths|scriabin|newton|rimsky|castel>`, `msg=note-depth:<0..100>`,
 //!   `msg=colour-by:<track|note>` (also `canvas-colours:`, `arrangement-colours:`: the one
 //!   switch): the look's note colours;

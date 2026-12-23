@@ -110,7 +110,13 @@ impl Tangents {
         self.studio.delete_hand_notes(key, clip, &gone)?;
         let bars = if window.is_some() { k.bars } else { k.grown };
         if self.studio.bars() != bars {
+            let old = self.studio.total_ticks() as f64;
             self.studio.set_bars(key, bars)?;
+            // The matrix's curves stay where they are in time (past the end nothing is cut: the
+            // take may play through again).
+            let k = old / self.studio.total_ticks().max(1) as f64;
+            let matrix = crate::model::bars::retimed_curves(&self.projects.meta.matrix, |s| crate::model::bars::scaled_strokes(s, k));
+            self.projects.set_matrix(matrix);
         }
         let have: HashSet<NoteKey> = self.studio.hand_notes_of(clip).into_iter().map(|n| n.0).collect::<Vec<_>>().into_iter().collect();
         let notes: Vec<(NoteKey, u8)> = match window {

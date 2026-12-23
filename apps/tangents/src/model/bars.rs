@@ -207,6 +207,28 @@ pub fn tiled_strokes(strokes: &[Shape], times: f64) -> Vec<Shape> {
     out
 }
 
+/// Strokes whose time is `k` as long.
+pub fn scaled_strokes(strokes: &[Shape], k: f64) -> Vec<Shape> {
+    strokes.iter().map(|s| retimed(s, k, 0.0)).collect()
+}
+
+/// A matrix curve's strokes after the arrangement goes from `old` to `new` long, each point where
+/// it was in time: longer, the curve holds its end there; shorter, what lies past the end goes.
+pub fn kept_strokes(strokes: &[Shape], old: f64, new: f64) -> Vec<Shape> {
+    if old <= 0.0 || new <= 0.0 || (old - new).abs() < 1e-9 {
+        return strokes.to_vec();
+    }
+    let all: Vec<Shape> = scaled_strokes(strokes, old / new);
+    if new > old { all } else { crate::model::curve_span::clear(&all, 1.0 + 1e-9, f64::INFINITY).into_iter().filter(|s| start_of(s).is_some_and(|t| t < 1.0)).collect() }
+}
+
+/// [`kept_strokes`], a `bar` longer (+1), with the last bar played again in the new one.
+pub fn grown_strokes(strokes: &[Shape], old: f64, new: f64, bar: f64) -> Vec<Shape> {
+    let out = kept_strokes(strokes, old, new);
+    let last = crate::model::curve_span::copy(&out, (old - bar).max(0.0) / new, old / new);
+    crate::model::curve_span::laid(&out, &last, old / new, bar.min(old) / new).unwrap_or(out)
+}
+
 /// A matrix curve's strokes after "/2": its first half spans the pass (stretched twice as
 /// long); strokes that start in its second half go, as the arrangement's do.
 pub fn halved_strokes(strokes: &[Shape]) -> Vec<Shape> {
