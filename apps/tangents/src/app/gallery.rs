@@ -9,7 +9,7 @@
 //! filter empty) or its "versions" chip show the others after it in tree order, each tile with
 //! the family's tree drawn small and its own place in it lit.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
 use crate::model::family::{self, Family};
 use crate::model::preview::{self, Preview};
@@ -56,6 +56,21 @@ fn family_ground(left: bool, right: bool) -> container::Style {
         },
         ..container::Style::default()
     }
+}
+
+/// The welcome grid's page padding at each side.
+const PAGE_X: f32 = 40.0;
+
+/// How many tiles the welcome grid has across in `w` points, the entries' column included.
+fn grid_cols(w: f32) -> usize {
+    (((w + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5)
+}
+
+/// The right edge of the welcome grid's tiles, from the window's left, in a window `w` wide (the
+/// grid is centred in it).
+pub(super) fn grid_right(w: f32) -> f32 {
+    let cols = grid_cols(w - 2.0 * PAGE_X) as f32;
+    (w + cols * (tile::TILE_W + GAP) - GAP) / 2.0
 }
 
 /// The height of the line of keys at the foot (its padding under it included).
@@ -751,8 +766,8 @@ impl Tangents {
         let l = self.gallery.listed.iter().find(|l| l.id() == id)?;
         let face = self.face(l);
         let thumb_w = (w - 18.0).max(40.0);
-        let thumb_h = (thumb_w * tile::THUMB_H / (tile::TILE_W - 18.0)).round().min(tile::THUMB_H);
-        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: face.damaged, by_note: self.look.prefs.note_colours.by_note() }).width(thumb_w).height(thumb_h))
+        let thumb_h = (thumb_w * tile::CARD_THUMB.height / tile::CARD_THUMB.width).round().min(tile::CARD_THUMB.height);
+        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: face.damaged, by_note: self.look.prefs.note_colours.by_note(), ..Thumb::default() }).width(thumb_w).height(thumb_h))
             .style(|_: &iced::Theme| container::Style {
                 background: Some(iced::Background::Color(theme::grid_field())),
                 border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
@@ -791,6 +806,12 @@ impl Tangents {
         menu::panel(menu::list(items, None, 180.0, 200.0))
     }
 
+    /// Whether project `id`'s tile stands for its family, the other versions folded under it.
+    fn folded(&self, id: &str) -> bool {
+        self.family_of(id)
+            .is_some_and(|f| !self.gallery.expanded.contains(&f.id) && cells_first_of(&self.gallery.listed, &f.id).as_deref() == Some(id))
+    }
+
     /// One cell as a grid tile (welcome) or a row (dropdown).
     fn cell_view(&self, i: usize, c: &Slot, grid: bool) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
@@ -798,24 +819,29 @@ impl Tangents {
         let Slot::Project(id) = c else { return self.new_cell(focused, grid) };
         let Some(l) = self.gallery.listed.iter().find(|l| l.id() == id) else { return space().into() };
         let face = self.face(l);
-        let damaged = face.damaged;
-        let thumb_size = if grid { iced::Size::new(tile::TILE_W - 2.0 * 9.0, tile::THUMB_H) } else { tile::ROW_THUMB };
-        let pic = container(canvas(Thumb { preview: self.gallery.preview(id), dim: damaged, by_note: self.look.prefs.note_colours.by_note() }).width(thumb_size.width).height(thumb_size.height))
-            .style(|_: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(theme::grid_field())),
-                border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
-                ..container::Style::default()
-            })
-            .clip(true);
+        let (damaged, current) = (face.damaged, face.current);
+        let corner = if grid { tile::CORNER } else { 0.0 };
+        let pic = canvas(Thumb { preview: self.gallery.preview(id), dim: damaged, by_note: self.look.prefs.note_colours.by_note(), corner, ..Thumb::default() });
+        let pic: Element<'_, Message> = if grid {
+            // The whole of the tile's top half (see `tile::halves`).
+            pic.width(Length::Fill).height(Length::Fill).into()
+        } else {
+            container(pic.width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height))
+                .style(|_: &iced::Theme| container::Style {
+                    background: Some(iced::Background::Color(theme::grid_field())),
+                    border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
+                    ..container::Style::default()
+                })
+                .clip(true)
+                .into()
+        };
         let renaming = self.gallery.renaming.as_ref().filter(|(r, _)| r == id);
         let words: Element<'_, Message> = match renaming {
             Some((_, name)) => text_input("name", name)
                 .id(RENAME_ID)
                 .on_input(|s| Message::Gallery(GalleryMsg::RenameInput(s)))
                 .on_submit(Message::Gallery(GalleryMsg::RenameDone))
-                .type_size(TEXT_SM)
-                .padding([3, 6])
-                .style(theme::field)
+                .ruled(TEXT_SM, [3.0, 6.0])
                 .into(),
             None => {
                 let extra = match (self.lineage_line(l, grid), self.tile_sessions(id, grid)) {
@@ -841,14 +867,14 @@ impl Tangents {
             .gap(4)
         });
         let body: Element<'_, Message> =
-            if grid { column![pic, words].spacing(9).into() } else { row![pic, words].spacing(10).align_y(Alignment::Center).into() };
+            if grid { tile::halves(pic, words, tile::HALF_H) } else { row![pic, words].spacing(10).align_y(Alignment::Center).into() };
         let open = button(body)
-            .padding(if grid { Padding::new(9.0) } else { Padding::new(6.0) })
+            .padding(if grid { Padding::ZERO } else { Padding::new(6.0) })
             .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
             .height(if grid { Length::Fixed(tile::GRID_H) } else { Length::Shrink })
-            .style(tile::skin(grid, focused, face.current))
+            .style(move |t: &iced::Theme, s| if grid { tile::halves_skin(focused, current, true)(t, s) } else { tile::frame(focused, current)(t, s) })
             .on_press(g(GalleryMsg::Open(id.clone())));
-        let open: Element<'_, Message> = if grid { stack![container(open).id(tile::GRID_ID), tile::glint()].into() } else { open.into() };
+        let open: Element<'_, Message> = if grid { container(open).id(tile::GRID_ID).into() } else { open.into() };
         let open = mouse_area(open).on_right_press(g(GalleryMsg::Menu(Some(id.clone())))).on_enter(g(GalleryMsg::Focus(i)));
         let tip = self.tile_tip(l);
         let open = iced::widget::tooltip(
@@ -877,9 +903,7 @@ impl Tangents {
             Padding { top: 6.0, right: 6.0, ..Padding::ZERO }
         });
         // The family's versions folded under the tile standing for it: a tile's edge behind it.
-        let folded = self
-            .family_of(id)
-            .is_some_and(|f| !self.gallery.expanded.contains(&f.id) && cells_first_of(&self.gallery.listed, &f.id).as_deref() == Some(id.as_str()));
+        let folded = self.folded(id);
         let open: Element<'_, Message> = if folded {
             let pad = Padding { right: tile::STACK, bottom: tile::STACK, ..Padding::ZERO };
             stack![container(open).padding(pad), canvas(tile::StackEdge).width(Length::Fill).height(Length::Fill)].into()
@@ -912,7 +936,8 @@ impl Tangents {
             let body = row![container(plus).width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height), words].spacing(10).align_y(Alignment::Center);
             button(body).padding(6).width(Length::Fill)
         };
-        let b = b.style(tile::skin(grid, focused, false)).on_press(g(GalleryMsg::New));
+        let skin = move |t: &iced::Theme, s| if grid { tile::way_in_skin(focused)(t, s) } else { tile::frame(focused, false)(t, s) };
+        let b = b.style(skin).on_press(g(GalleryMsg::New));
         let b: Element<'_, Message> = if grid { container(b).id(tile::GRID_ID).into() } else { b.into() };
         mouse_area(b).on_enter(g(GalleryMsg::Focus(0))).into()
     }
@@ -928,7 +953,7 @@ impl Tangents {
         let all = w.all;
         let grid = iced::widget::responsive(move |size| {
             // The first column is the entries' (see `entry`); the projects fill the rest.
-            let cols = (((size.width + GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5) - 1;
+            let cols = grid_cols(size.width) - 1;
             cols_cell.set(cols);
             // Each cell in half the gap all round, so an unfolded family's cells can share a
             // quiet ground that runs through the gaps between them.
@@ -938,9 +963,12 @@ impl Tangents {
                 let mut line = Row::new().align_y(Alignment::Start);
                 for (j, c) in chunk.iter().enumerate() {
                     let i = r * cols + j;
-                    // Each tile is dark tinted glass (see `tile::glass`): the wordmark and its
-                    // glow show through it, dimmed.
-                    let cell = container(self.cell_view(i, c, true)).padding(GAP / 2.0);
+                    // Each tile is slightly translucent (see `tile::halves_skin`): the wordmark
+                    // and its glow show through it, dimmed. Folded versions peek out into the
+                    // gap, so every tile keeps its column (and the glow pad its edge).
+                    let peek = if matches!(c, Slot::Project(id) if self.folded(id)) { tile::STACK } else { 0.0 };
+                    let half = GAP / 2.0;
+                    let cell = container(self.cell_view(i, c, true)).padding(Padding { top: half, left: half, right: half - peek, bottom: half - peek });
                     let line_cell: Element<'_, Message> = match &fams[i] {
                         Some(f) => {
                             let joined =
@@ -1000,7 +1028,7 @@ impl Tangents {
         ];
         let page = column![
             space().height(Length::FillPortion(1)),
-            container(grid).center_x(Length::Fill).height(Length::FillPortion(2)).padding([8, 40]),
+            container(grid).center_x(Length::Fill).height(Length::FillPortion(2)).padding([8.0, PAGE_X]),
             foot,
         ];
         // No title bar: a press on the background (the wordmark's band but for its handles,

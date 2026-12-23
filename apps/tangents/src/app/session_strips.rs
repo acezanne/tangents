@@ -356,7 +356,7 @@ impl View<'_> {
             },
             (Strip::Tangents, Some(k)) => {
                 let h = self.picture_h();
-                let look = tile::Look { size: Size::new(size.width, h), strength: 1.0, by_note: self.by_note, zoom: self.zoom() };
+                let look = tile::Look { size: Size::new(size.width, h), strength: 1.0, by_note: self.by_note, zoom: self.zoom(), corner: 0.0, ink: None };
                 f.with_clip(Rectangle::with_size(look.size), |f| tile::paint(f, &k.map.picture, &look));
                 if empty(&k.map.picture) {
                     let words = if k.map.played { "no notes, hits or audio were heard" } else { "its log does not say what played" };

@@ -12,9 +12,10 @@
 //!   by (urtext's matcher, `library::melody`); they still sound. They show as chips under the
 //!   field; backspace in an empty field takes the last away, "clear notes" all. Words and notes
 //!   both filter. A tile then marks where its match is, and opening it starts the piece there.
-//! - **Tiles**: the piece's notes as a small roll (from the index, so nothing is read while
-//!   typing), composer, title, catalogue number and movement, length, its licence's mark (its
-//!   credit in the tip). The arrows move the highlight (left and right only once a tile is
+//! - **Tiles**: the welcome screen's project tiles (`ui::tile`): the piece's notes over the top
+//!   half (read from its file off the UI thread, kept while the search is open), title,
+//!   composer, catalogue number and movement, length and key, its licence's mark (its credit in
+//!   the tip) and how long ago it was composed, where the library has the year. The arrows move the highlight (left and right only once a tile is
 //!   highlighted: before that they are the field's), tab cycles, enter opens; a click opens.
 //! - **Opening** a piece is a file drop: it loads on the piano and plays; input › file shows its
 //!   title and composer; the capture refers to it by its library id beside the path and hash.
@@ -25,13 +26,15 @@
 
 use super::{RoomMsg, Tangents, midi_play};
 use crate::app::Message;
-use crate::library::{self, Info, Library, SHAPE_H, SHAPE_W, melody};
+use crate::library::{self, Library, melody};
+use crate::model::preview::Preview;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM, Typeset as _};
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
-use iced::widget::{Column, Row, button, column, container, opaque, row, scrollable, space, text, text_input, tooltip};
-use iced::{Alignment, Color, Element, Length, Padding, Point, Rectangle, Renderer, Task, Theme, mouse};
-use std::sync::Arc;
+use crate::ui::theme::{self, CAPTION, Typeset as _};
+use crate::ui::tile;
+use iced::widget::{Column, Row, button, container, opaque, row, scrollable, space, text, text_input, tooltip};
+use iced::{Alignment, Color, Element, Length, Padding, Rectangle, Task, Theme};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// The field's and the results' ids.
@@ -44,9 +47,10 @@ pub const RANDOM: usize = 8;
 const MAX_W: f32 = 640.0;
 const MARGIN: f32 = 24.0;
 const GAP: f32 = 10.0;
-/// A tile's picture's height, and the tile's whole height (for scrolling to one).
-const SHAPE_PX: f32 = 40.0;
-const TILE_H: f32 = 124.0;
+/// Each half of a tile (its picture, its four lines of words with their padding), and the tile's
+/// whole height (for scrolling to one).
+const HALF_H: f32 = 94.0;
+pub const TILE_H: f32 = 2.0 * HALF_H;
 /// The words' placeholder.
 pub const PLACEHOLDER: &str = "search the library — or press enter for a surprise";
 
@@ -64,6 +68,8 @@ pub enum FindMsg {
     Tab(bool),
     RemoveNote,
     ClearNotes,
+    /// Pictures of pieces, made off the UI thread, are there to take.
+    Pictures,
     /// The notes to search, built off the UI thread.
     Ready(Option<Arc<melody::Corpus>>),
     /// The room panel's height (where its header is).
@@ -87,6 +93,9 @@ pub struct Tile {
     pub at: Option<(f32, i64)>,
 }
 
+/// Pictures made (none: the file could not be read).
+type Made = Arc<Mutex<Vec<(usize, Option<Preview>)>>>;
+
 #[derive(Debug, Default)]
 pub struct Find {
     pub open: bool,
@@ -105,6 +114,11 @@ pub struct Find {
     pub piece: Option<String>,
     /// The room panel's height, as last measured.
     pub panel_h: f32,
+    /// The pieces' pictures by piece, the ones asked for, and the ones made off the UI thread
+    /// (see `find_pictures`).
+    pub pictures: HashMap<usize, Preview>,
+    asked: HashSet<usize>,
+    made: Made,
 }
 
 /// Where the overlay goes: its left and top, its width, the tiles' columns, the results' most
@@ -146,6 +160,60 @@ impl Tangents {
     }
 
     pub(super) fn find_msg(&mut self, m: FindMsg) -> Task<Message> {
+        let task = self.find_do(m);
+        Task::batch([task, self.find_pictures()])
+    }
+
+    /// The tiles' pictures not made yet, made off the UI thread from the pieces' files: the task
+    /// says when they are there (`FindMsg::Pictures`), as does the room's tick.
+    pub(super) fn find_pictures(&mut self) -> Task<Message> {
+        let Some(lib) = self.library() else { return Task::none() };
+        let f = &mut self.room.find;
+        let want: Vec<(usize, std::path::PathBuf)> =
+            f.tiles.iter().filter(|t| !f.asked.contains(&t.piece)).filter_map(|t| Some((t.piece, lib.path(t.piece)?))).collect();
+        if want.is_empty() {
+            return Task::none();
+        }
+        f.asked.extend(want.iter().map(|w| w.0));
+        let made = Arc::clone(&f.made);
+        let job = move || {
+            for (k, path) in want {
+                let p = std::fs::read(path).ok().and_then(|b| library::notes::read(&b).ok()).map(|r| r.preview());
+                if let Ok(mut m) = made.lock() {
+                    m.push((k, p));
+                }
+            }
+        };
+        if cfg!(test) || crate::isolation::on() {
+            // Tests and the look-only instance want a settled picture at once.
+            job();
+            self.find_pictures_take();
+            return Task::none();
+        }
+        let (tx, rx) = iced::futures::channel::oneshot::channel();
+        let spawned = std::thread::Builder::new().name("tangents library pictures".into()).spawn(move || {
+            job();
+            let _ = tx.send(());
+        });
+        if let Err(e) = spawned {
+            crate::applog::line(&format!("library pictures: {e}"));
+            return Task::none();
+        }
+        Task::perform(rx, |_| Message::Room(RoomMsg::Find(FindMsg::Pictures)))
+    }
+
+    /// Takes the pictures made off the UI thread.
+    pub(super) fn find_pictures_take(&mut self) {
+        let f = &mut self.room.find;
+        if f.asked.len() == f.pictures.len() {
+            return;
+        }
+        // (`try_lock`: held only while a picture is put in; the next tick or message takes it.)
+        let Ok(mut m) = f.made.try_lock() else { return };
+        f.pictures.extend(m.drain(..).map(|(k, p)| (k, p.unwrap_or_default())));
+    }
+
+    fn find_do(&mut self, m: FindMsg) -> Task<Message> {
         match m {
             FindMsg::Open => return self.find_open(),
             FindMsg::Close => self.find_close(),
@@ -177,6 +245,7 @@ impl Tangents {
                 self.room.find.notes.clear();
                 self.find_refresh();
             }
+            FindMsg::Pictures => self.find_pictures_take(),
             FindMsg::Ready(c) => {
                 self.room.find.building = false;
                 if c.is_some() && self.room.find.open {
@@ -228,6 +297,10 @@ impl Tangents {
         f.tiles.clear();
         f.how = How::None;
         f.highlight = None;
+        // (A new list for any still being made: they go nowhere.)
+        f.pictures = HashMap::new();
+        f.asked = HashSet::new();
+        f.made = Made::default();
     }
 
     /// The tiles for the words and notes as they are now.
@@ -414,10 +487,7 @@ impl Tangents {
             .on_input(move |q| msg(FindMsg::Query(q)))
             .size(19.0)
             .padding([8, 4])
-            .style(|_: &Theme, status| {
-                let s = theme::field(&Theme::Dark, status);
-                text_input::Style { background: iced::Background::Color(Color::TRANSPARENT), border: iced::Border::default(), ..s }
-            })
+            .style(theme::field(theme::field_h(19.0, 8.0)))
             .width(Length::Fill);
         let close = crate::ui::menu::icon_button(Icon::Close, 14.0, Some(msg(FindMsg::Close)), false);
         let close =
@@ -491,13 +561,14 @@ impl Tangents {
     fn find_tiles(&self, lib: &Library, g: &Geo) -> Element<'_, Message> {
         let f = &self.room.find;
         let tile_w = (g.w - GAP * (g.cols as f32 - 1.0)) / g.cols as f32;
-        let colours = self.room_note_colours();
+        let (by_note, now) = (self.look.prefs.note_colours.by_note(), crate::model::project::now());
         let mut grid = Column::new().spacing(GAP);
         for (r, chunk) in f.tiles.chunks(g.cols).enumerate() {
             let mut line = Row::new().spacing(GAP);
             for (c, t) in chunk.iter().enumerate() {
                 let i = r * g.cols + c;
-                line = line.push(tile(lib, t, i, f.highlight == Some(i), tile_w, colours.as_deref()));
+                let shown = Shown { i, tile: t, picture: f.pictures.get(&t.piece), lit: f.highlight == Some(i), w: tile_w, by_note, now };
+                line = line.push(tile(lib, &shown));
             }
             grid = grid.push(line);
         }
@@ -519,121 +590,57 @@ fn clock(secs: f32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-fn tile<'a>(lib: &Library, t: &Tile, i: usize, lit: bool, w: f32, colours: Option<&[Color; 128]>) -> Element<'a, Message> {
-    let Some((p, info)) = lib.pieces.get(t.piece).zip(lib.infos.get(t.piece)) else { return space().into() };
-    let shape: Element<'a, ()> =
-        iced::widget::canvas(TileShape { info: info.clone(), at: t.at.map(|a| a.0), colours: colours.map(|c| Box::new(*c)), lit })
-            .width(Length::Fill)
-            .height(SHAPE_PX)
-            .into();
-    let shape = shape.map(move |()| Message::Room(RoomMsg::Find(FindMsg::Pick(i))));
-    let line =
-        |s: String, size: f32, c: Color| container(text(s).type_size(size).color(c).wrapping(text::Wrapping::None)).clip(true).width(Length::Fill);
+/// A piece's place, tile and picture in the grid.
+struct Shown<'a> {
+    i: usize,
+    tile: &'a Tile,
+    picture: Option<&'a Preview>,
+    lit: bool,
+    w: f32,
+    by_note: bool,
+    now: i64,
+}
+
+/// A tile's last line: its length and key, and how long ago it was composed (where the library
+/// has the year: else nothing).
+pub(super) fn foot_words(p: &library::Piece, info: &library::Info, now: i64) -> (String, Option<String>) {
+    let key = p.key.as_deref().map(|k| format!(" · {}", k.to_lowercase())).unwrap_or_default();
+    (format!("{}{key}", clock(info.seconds)), p.composed.and_then(|y| crate::model::project::relative_years(y, now)))
+}
+
+/// A piece as the welcome screen's project tiles are (see `ui::tile`): its notes over the top
+/// half, its words in the bottom one.
+fn tile<'a>(lib: &Library, s: &Shown<'a>) -> Element<'a, Message> {
+    let Some((p, info)) = lib.pieces.get(s.tile.piece).zip(lib.infos.get(s.tile.piece)) else { return space().into() };
+    let pick = Message::Room(RoomMsg::Find(FindMsg::Pick(s.i)));
+    let picture = iced::widget::canvas(tile::Thumb {
+        preview: s.picture,
+        by_note: s.by_note,
+        corner: tile::CORNER,
+        ink: Some(theme::accent()),
+        mark: s.tile.at.map(|a| a.0),
+        ..tile::Thumb::default()
+    })
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let clipped = |e: Element<'a, Message>| container(e).clip(true).width(Length::Fill).into();
     let detail = [p.catalogue.clone(), p.movement.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ").to_lowercase();
     let mark = text(library::licence_mark(&p.licence)).type_size(CAPTION).color(theme::text_faint());
     let credit = format!("{} · {}\n{}", p.licence_name.to_lowercase(), p.source.to_lowercase(), p.credit.to_lowercase());
     let mark =
         tooltip(mark, container(text(credit).type_size(CAPTION)).padding([4, 8]).max_width(320).style(theme::popover), tooltip::Position::Top).gap(4);
-    let key = p.key.as_deref().map(|k| format!(" · {}", k.to_lowercase())).unwrap_or_default();
-    let foot = row![text(format!("{}{key}", clock(info.seconds))).type_size(CAPTION).color(theme::text_faint()), space().width(Length::Fill), mark]
-        .align_y(Alignment::Center);
-    let body = column![
-        shape,
-        line(p.composer.to_lowercase(), CAPTION, theme::text_faint()),
-        line(p.title.to_lowercase(), TEXT_MD, theme::text()),
-        line(if detail.is_empty() { " ".into() } else { detail }, TEXT_SM, theme::text_dim()),
-        foot,
-    ]
-    .spacing(3);
-    button(body)
-        .padding([8, 10])
-        .width(w)
-        .height(TILE_H)
-        .on_press(Message::Room(RoomMsg::Find(FindMsg::Pick(i))))
-        .style(move |_: &Theme, status| tile_style(status, lit))
-        .into()
-}
-
-fn tile_style(status: button::Status, lit: bool) -> button::Style {
-    let hot = lit || matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let ground = theme::over(theme::popover_fill(), theme::background());
-    let fill = if hot { theme::over(theme::accent_wash(if lit { 0.16 } else { 0.09 }), ground) } else { Color { a: 0.92, ..ground } };
-    let edge = if lit {
-        theme::fade(theme::accent(), 0.85)
-    } else if hot {
-        theme::line_strong()
-    } else {
-        theme::line()
-    };
-    button::Style {
-        background: Some(iced::Background::Color(fill)),
-        text_color: theme::text(),
-        border: iced::Border { color: edge, width: 1.0, radius: 10.0.into() },
-        shadow: iced::Shadow::default(),
-        snap: true,
+    let (length, when) = foot_words(p, info, s.now);
+    let mut foot = row![tile::facts_line(length), mark].spacing(6).align_y(Alignment::Center);
+    if let Some(w) = when {
+        foot = foot.push(space().width(Length::Fill)).push(tile::when_text(w));
     }
-}
-
-/// A piece's notes as a miniature roll: each row's runs of notes as thin lines, the denser
-/// brighter (with a faint glow), in the accent (or the room's note colours); where the notes
-/// matched, a hairline across.
-struct TileShape {
-    info: Info,
-    at: Option<f32>,
-    colours: Option<Box<[Color; 128]>>,
-    lit: bool,
-}
-
-impl canvas::Program<()> for TileShape {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
-        let mut f = Frame::new(renderer, bounds.size());
-        let (w, h) = (bounds.width, bounds.height);
-        let (cw, rh) = (w / SHAPE_W as f32, (h - 4.0) / SHAPE_H as f32);
-        let base = theme::accent();
-        let alpha = [0.0, 0.32, 0.62, 0.95];
-        let span = f32::from(self.info.hi - self.info.lo).max(1.0);
-        for y in 0..SHAPE_H {
-            let ink = self.colours.as_ref().map_or(base, |c| {
-                let pitch = f32::from(self.info.hi) - (y as f32 + 0.5) / SHAPE_H as f32 * span;
-                c[(pitch.round().clamp(0.0, 127.0)) as usize]
-            });
-            let cy = 2.0 + (y as f32 + 0.5) * rh;
-            let mut x = 0;
-            while x < SHAPE_W {
-                let d = self.info.cell(x, y);
-                if d == 0 {
-                    x += 1;
-                    continue;
-                }
-                let mut e = x + 1;
-                while e < SHAPE_W && self.info.cell(e, y) == d {
-                    e += 1;
-                }
-                let seg = Path::line(Point::new(x as f32 * cw + 0.5, cy), Point::new((e as f32 * cw - 0.5).max(x as f32 * cw + 1.0), cy));
-                if d >= 2 {
-                    f.stroke(&seg, Stroke::default().with_width(3.0).with_color(theme::fade(ink, 0.10 * theme::glow().max(0.5))));
-                }
-                f.stroke(
-                    &seg,
-                    Stroke::default().with_width(1.0).with_color(theme::fade(ink, alpha[usize::from(d)] * if self.lit { 1.0 } else { 0.9 })),
-                );
-                x = e;
-            }
-        }
-        if let Some(a) = self.at {
-            let x = (a * w).clamp(1.0, w - 1.0);
-            f.stroke(
-                &Path::line(Point::new(x, 0.0), Point::new(x, h)),
-                Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), 0.85)),
-            );
-            f.fill(&Path::circle(Point::new(x, 2.5), 2.5), theme::text());
-        }
-        vec![f.into_geometry()]
-    }
-
-    fn mouse_interaction(&self, _: &(), bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if cursor.is_over(bounds) { mouse::Interaction::Pointer } else { mouse::Interaction::default() }
-    }
+    // As many characters as the tile is wide for, about (past it: clipped).
+    let max = ((s.w - 2.0 * tile::WORDS_PAD) / 6.4) as usize;
+    let words = tile::lines([
+        clipped(tile::name_line(&p.title.to_lowercase(), max, theme::text())),
+        clipped(tile::facts_line(p.composer.to_lowercase())),
+        clipped(tile::facts_line(if detail.is_empty() { " ".into() } else { tile::short(&detail, max + max / 5) })),
+        foot.into(),
+    ]);
+    button(tile::halves(picture, words, HALF_H)).padding(0).width(s.w).height(TILE_H).on_press(pick).style(tile::halves_skin(s.lit, false, false)).into()
 }

@@ -86,6 +86,10 @@ pub struct Piece {
     pub priority: u8,
     #[serde(default)]
     pub views: Option<u32>,
+    /// The year it was composed, where the source states it (its tile then says how long ago).
+    /// None of the bundled sources does: a printed edition's year (see `edition`) is not it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composed: Option<i32>,
     /// Relative to the library folder.
     pub file: String,
     pub bytes: u64,
@@ -128,12 +132,6 @@ pub struct Info {
 }
 
 impl Info {
-    /// Cell (column, row)'s density (0 … 3).
-    pub fn cell(&self, x: usize, y: usize) -> u8 {
-        let i = y * SHAPE_W + x;
-        self.shape.get(i / 4).map_or(0, |b| (b >> ((i % 4) * 2)) & 3)
-    }
-
     /// Where tick `t` falls on the picture (0 … 1).
     pub fn place(&self, t: i64) -> f32 {
         let span = (self.last - self.first).max(1) as f64;

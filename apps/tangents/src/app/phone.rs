@@ -12,7 +12,7 @@
 //!
 //! An open recording helper is mirrored at the top of every device's page (see `rec`).
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
 use crate::controls::Control;
 use crate::model::matrix::PerfKind;
@@ -208,7 +208,7 @@ impl Tangents {
         };
         let words = column![
             text(format!("on · {address} · {devices}")).type_size(size).wrapping(iced::widget::text::Wrapping::None),
-            text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).type_size(size).padding([2, 4]).style(theme::field),
+            text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).ruled(size, [2.0, 4.0]),
             text(format!("scan on the same network · a new link each time · at most {}", remote::MAX_DEVICES))
                 .type_size(size)
                 .color(theme::text_dim()),

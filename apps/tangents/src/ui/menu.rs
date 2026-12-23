@@ -1,7 +1,7 @@
 //! Popover contents: the frosted panel, lists of choices (with an optional filter field), and
 //! small shared bits (captions, triggers).
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use crate::app::Message;
 use crate::model::grid::{GRIDS, Grid};
 use crate::model::scales::{COMMON_COUNT, NOTE_NAMES, mode_names};
@@ -66,7 +66,7 @@ pub fn grouped<'a>(items: Vec<Item>, dividers: &[usize], width: f32, max_h: f32)
 
 /// A list with a filter field on top.
 pub fn filtered<'a>(filter: &str, on_filter: fn(String) -> Message, list: Element<'a, Message>) -> Element<'a, Message> {
-    let field = text_input("type to filter", filter).id(FILTER_ID).on_input(on_filter).type_size(TEXT_SM).padding([6, 10]).style(theme::field);
+    let field = text_input("type to filter", filter).id(FILTER_ID).on_input(on_filter).ruled(TEXT_SM, [6.0, 10.0]);
     container(column![field, list].spacing(4)).width(Length::Shrink).max_width(260).into()
 }
 
@@ -148,10 +148,8 @@ pub fn grid_menu<'a>(current: Grid, typed: &str, pick: impl Fn(Grid) -> Message)
         .id(GRID_FIELD_ID)
         .on_input(Message::GridText)
         .on_submit(Message::GridTyped)
-        .type_size(TEXT_SM)
-        .padding([5, 8])
-        .width(64)
-        .style(theme::field);
+        .ruled(TEXT_SM, [5.0, 8.0])
+        .width(64);
     let typed_row = row![field, text("steps a cycle").type_size(CAPTION).color(theme::text_faint())].spacing(8).align_y(Alignment::Center);
     let hint = text("for euclidean rhythms and other experiments").type_size(CAPTION).color(theme::text_faint()).width(150);
     let rule = container(space().height(1)).width(Length::Fill).style(theme::hairline(theme::line_strong())).height(1);

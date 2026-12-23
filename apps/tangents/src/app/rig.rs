@@ -15,7 +15,7 @@
 //! Folded, the section is one row of its lights. The lights are counters the senders, the input
 //! connections and the controls thread bump (atomics, nothing allocated there), read each tick.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::device::generic_ref;
 use super::{Message, Tangents};
 use crate::device_data::DeviceRef;
@@ -426,9 +426,7 @@ impl Tangents {
             Some(e) => text_input("name", &e.2)
                 .on_input(|s| Message::Rig(RigMsg::Typed(s)))
                 .on_submit(rig(RigMsg::Renamed))
-                .type_size(CAPTION)
-                .padding([1, 4])
-                .style(theme::field)
+                .ruled(CAPTION, [1.0, 4.0])
                 .width(Length::Fill)
                 .into(),
             None => container(quiet_button(

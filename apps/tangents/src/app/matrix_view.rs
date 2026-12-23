@@ -2,7 +2,7 @@
 //! by; under it the rows as a flow chart, a big "+" when there are none, or the picker in their
 //! place.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::matrix::Kind;
 use super::matrix_window::{
     LinkView, MatrixMsg, PickFor, PickMsg, Picker, RowView, SEARCH_ID, SourcePick, filter_offers, filter_sources, target_tip, tracks_of, tree,
@@ -421,10 +421,8 @@ nudge: pushing moves the value along, let go it stays",
         let search = text_input("search sources and targets", &p.query)
             .id(SEARCH_ID)
             .on_input(|q| pick(PickMsg::Query(q)))
-            .type_size(theme::TEXT_MD)
-            .width(280)
-            .padding([5, 8])
-            .style(theme::field);
+            .ruled(theme::TEXT_MD, [5.0, 8.0])
+            .width(280);
         let mut kinds = vec![("all".to_string(), p.kind.is_none(), Some(pick(PickMsg::Kind(None))))];
         for k in [Kind::Mixer, Kind::Instrument, Kind::DrumRow, Kind::Effect, Kind::Plugin, Kind::Variance, Kind::Chords, Kind::Shape] {
             kinds.push((k.label().to_string(), p.kind == Some(k), Some(pick(PickMsg::Kind(Some(k))))));

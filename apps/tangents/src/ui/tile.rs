@@ -11,18 +11,26 @@ use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector, mouse};
 
-/// The grid tile's width and its picture's height (2 : 1).
+/// The grid tile's width.
 pub const TILE_W: f32 = 236.0;
-pub const THUMB_H: f32 = 104.0;
-/// Every welcome tile's height (a project's, the new project's, the entries'): a project's
-/// picture, its four lines of words and its padding.
-pub const GRID_H: f32 = 220.0;
+/// Each half's height of a grid tile: the picture above, the words below (five lines and their
+/// padding).
+pub const HALF_H: f32 = 116.0;
+/// Every welcome tile's height (a project's, the new project's, the entries').
+pub const GRID_H: f32 = 2.0 * HALF_H;
+/// The padding round a tile's words.
+pub const WORDS_PAD: f32 = 13.0;
+/// The tile's hairline edge: the picture reaches to it, on three sides.
+pub const EDGE: f32 = 1.0;
+/// The picture's size in a card of the project panel (a tile with its picture inset).
+pub const CARD_THUMB: Size = Size::new(218.0, 104.0);
 /// Each welcome tile's frame, for the window's tests that measure them.
 pub const GRID_ID: &str = "welcome.tile";
 /// The dropdown row's picture.
 pub const ROW_THUMB: Size = Size::new(112.0, 50.0);
 
-/// The picture of a preview (none yet: an empty field, and `waiting` says why).
+/// The picture of a preview (none yet: an empty field).
+#[derive(Default)]
 pub struct Thumb<'a> {
     pub preview: Option<&'a Preview>,
     /// Dimmed: a damaged project's picture.
@@ -31,6 +39,15 @@ pub struct Thumb<'a> {
     /// by note), and canvas shapes along their length by the notes they pass; otherwise, and
     /// for a preview saved without pitch classes, by their track.
     pub by_note: bool,
+    /// The top corners' radius where the picture fills a tile's top half to its edges (0: it has
+    /// a frame of its own): nothing is drawn outside them, and the first and last bar's lines
+    /// are left to the tile's edge.
+    pub corner: f32,
+    /// The notes' colour when not by note, in place of their track's (a library piece's, which
+    /// has no track).
+    pub ink: Option<Color>,
+    /// A place across it (0 … 1) marked with a hairline and a dot (where a search matched).
+    pub mark: Option<f32>,
 }
 
 fn color(c: [u8; 3], a: f32) -> Color {
@@ -55,6 +72,14 @@ pub struct Look {
     pub by_note: bool,
     /// Which part of its height shows (all of it on a tile).
     pub zoom: VZoom,
+    /// See [`Thumb::corner`] and [`Thumb::ink`].
+    pub corner: f32,
+    pub ink: Option<Color>,
+}
+
+/// How far in from the side a round corner of radius `r` starts at `y` from the top.
+pub fn corner_inset(r: f32, y: f32) -> f32 {
+    if y >= r { 0.0 } else { r - (r * r - (r - y.max(0.0)).powi(2)).max(0.0).sqrt() }
 }
 
 impl Look {
@@ -72,6 +97,21 @@ impl Look {
     fn x(&self, t: f32) -> f32 {
         t * (self.size.width - 2.0) + 1.0
     }
+
+    /// `x` at height `y`, kept `m` inside the round top corners.
+    fn inside(&self, x: f32, y: f32, m: f32) -> f32 {
+        let i = corner_inset(self.corner, y);
+        if i <= 0.0 { x } else { x.clamp(i + m, (self.size.width - i - m).max(i + m)) }
+    }
+
+    /// A bar from `t`, `len` long (both 0 … 1), at height `y`: its left and width, inside the
+    /// corners.
+    fn bar(&self, t: f32, len: f32, y: f32) -> (f32, f32) {
+        let x = self.x(t);
+        let end = x + (len * (self.size.width - 2.0)).max(1.5);
+        let (a, b) = (self.inside(x, y, 0.0), self.inside(end, y, 0.0));
+        (a, b - a)
+    }
 }
 
 impl<M> canvas::Program<M> for Thumb<'_> {
@@ -80,21 +120,28 @@ impl<M> canvas::Program<M> for Thumb<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         if let Some(p) = self.preview {
-            bar_lines(&mut f, p, bounds.size());
+            bar_lines(&mut f, p, bounds.size(), self.corner > 0.0);
             let strength = if self.dim { 0.35 } else { 1.0 };
-            paint(&mut f, p, &Look { size: bounds.size(), strength, by_note: self.by_note, zoom: VZoom::default() });
+            paint(&mut f, p, &Look { size: bounds.size(), strength, by_note: self.by_note, zoom: VZoom::default(), corner: self.corner, ink: self.ink });
+        }
+        if let Some(a) = self.mark {
+            let (w, h) = (bounds.width, bounds.height);
+            // (The dot keeps clear of the round corners.)
+            let x = (a * w).clamp(1.0, w - 1.0);
+            f.fill_rectangle(Point::new(x - 0.5, corner_inset(self.corner, x.min(w - x))), Size::new(1.0, h), fade(theme::text(), 0.85));
+            f.fill(&Path::circle(Point::new(x.clamp(self.corner.max(2.5), w - self.corner.max(2.5)), 3.5), 2.5), theme::text());
         }
         vec![f.into_geometry()]
     }
 }
 
 /// The bars: a hairline at each (each fourth when they crowd), the first and last brighter, as
-/// the editor's grid.
-fn bar_lines(f: &mut Frame, p: &Preview, size: Size) {
+/// the editor's grid. `edge`: the tile's own edge stands for the first and the last.
+fn bar_lines(f: &mut Frame, p: &Preview, size: Size, edge: bool) {
     let (w, h) = (size.width, size.height);
     let bars = p.bars.max(1);
     let every = (1..).map(|n: u32| 1 << n.min(10)).find(|&e| w / bars as f32 * e as f32 >= 9.0).map_or(1, |e| e / 2).max(1);
-    for b in (0..=bars).step_by(every as usize) {
+    for b in (0..=bars).step_by(every as usize).filter(|b| !edge || (*b > 0 && *b < bars)) {
         let x = (b as f32 / bars as f32 * (w - 1.0)).round() + 0.5;
         let a = if b == 0 || b == bars { 0.16 } else { 0.07 };
         f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(ink((255.0 * a) as u8)));
@@ -124,8 +171,8 @@ pub fn paint(f: &mut Frame, p: &Preview, l: &Look) {
     for a in &p.audio {
         let (top, bottom) = (l.y(y0 + 1.5), l.y(y0 + 1.5 + (lane - 3.0).max(2.0)));
         for s in &a.spans {
-            let at = Point::new(l.x(s[0]), top);
-            let w = (s[1] * (l.size.width - 2.0)).max(1.5);
+            let (x, w) = l.bar(s[0], s[1], top);
+            let at = Point::new(x, top);
             f.fill_rectangle(at, Size::new(w, bottom - top), color(a.color, 0.22 * k));
             f.fill_rectangle(at, Size::new(w, 1.0), color(a.color, 0.8 * k));
         }
@@ -139,7 +186,7 @@ pub fn paint(f: &mut Frame, p: &Preview, l: &Look) {
         for hit in &d.hits {
             let y = l.y(y0 + lane - 2.5 - hit[1] * (lane - 5.0).max(0.0));
             if y > -r && y < h + r {
-                f.fill(&Path::circle(Point::new(l.x(hit[0]), y), r), color(d.color, 0.85 * k));
+                f.fill(&Path::circle(Point::new(l.inside(l.x(hit[0]), y, r), y), r), color(d.color, 0.85 * k));
             }
         }
         y0 += lane;
@@ -150,7 +197,9 @@ pub fn paint(f: &mut Frame, p: &Preview, l: &Look) {
         for (i, v) in n.notes.iter().enumerate() {
             let y = mel(v[2]) - bar / 2.0;
             if y > -bar && y < h {
-                f.fill_rectangle(Point::new(l.x(v[0]), y), Size::new((v[1] * (l.size.width - 2.0)).max(1.5), bar), note_ink(n, i, l.by_note, 0.9 * k));
+                let (x, w) = l.bar(v[0], v[1], y);
+                let ink = l.ink.filter(|_| !l.by_note).map_or_else(|| note_ink(n, i, l.by_note, 0.9 * k), |c| fade(c, 0.9 * k));
+                f.fill_rectangle(Point::new(x, y), Size::new(w, bar), ink);
             }
         }
     }
@@ -159,7 +208,8 @@ pub fn paint(f: &mut Frame, p: &Preview, l: &Look) {
         for (at, ink) in line_runs(line, p.degrees.filter(|_| l.by_note)) {
             let path = Path::new(|b| {
                 for (i, pt) in at.iter().enumerate() {
-                    let at = Point::new(l.x(pt[0]), mel(pt[1]));
+                    let y = mel(pt[1]);
+                    let at = Point::new(l.inside(l.x(pt[0]), y, 1.0), y);
                     if i == 0 { b.move_to(at) } else { b.line_to(at) }
                 }
             });
@@ -265,76 +315,91 @@ pub fn frame(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::butt
     }
 }
 
-/// How much of the backdrop the welcome tiles' glass hides at its top and bottom (0 … 1): the
-/// glow and the wordmark behind show through the rest, dimmed. At 0.78 and more the primary
-/// text keeps 4.5 : 1 even over pure white behind (see the tests).
-pub const GLASS_TOP: f32 = 0.78;
-pub const GLASS_BOTTOM: f32 = 0.86;
-
-/// The glass of a welcome tile at its top and bottom edge: the ground tinted dark (in the dark
-/// theme; a pale wash on paper), a little lighter at the top, partly transparent. `lit`: how
-/// much brighter (hover, the keyboard's highlight, a press).
-pub fn glass_fill(lit: f32) -> (Color, Color) {
-    let bg = theme::background();
-    let (top, bottom) = if theme::is_dark() { (0.07, 0.0) } else { (0.55, 0.30) };
-    let lift = |k: f32, a: f32| Color { a, ..theme::mix(bg, Color::WHITE, (k + lit).min(1.0)) };
-    (lift(top, GLASS_TOP), lift(bottom, GLASS_BOTTOM))
+/// A ground lit by `lit` (hover, the keyboard's highlight, a press), as opaque as it was.
+fn lift(c: Color, lit: f32) -> Color {
+    Color { a: c.a, ..theme::mix(c, Color::WHITE, lit) }
 }
 
-/// The tile's frame as the welcome screen draws it ([`glass`]) or the dropdown ([`frame`]).
-pub fn skin(grid: bool, focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    let (a, b) = (glass(focused, current), frame(focused, current));
-    move |t, s| if grid { a(t, s) } else { b(t, s) }
+/// The two grounds of a tile in halves, top and bottom: the picture's on the secondary
+/// background, the words' on the panels' (see `theme::tile_secondary`).
+pub fn grounds(lit: f32) -> (Color, Color) {
+    (lift(theme::tile_secondary(), lit), lift(theme::tile_panel(), lit))
 }
 
-/// A welcome tile: dark tinted glass. A faux one (nothing can be blurred behind it): a partly
-/// transparent tint over the glow and the wordmark, a vertical gradient lighter at the top, a
-/// hairline edge (its brighter top is [`glint`]) and a soft drop shadow. Hover lights it.
-pub fn glass(focused: bool, current: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    use iced::widget::button::Status;
-    move |_, status| {
-        let hot = matches!(status, Status::Hovered | Status::Pressed);
-        let lit = match status {
-            Status::Pressed => 0.16,
-            _ if hot || focused => 0.07,
-            _ => 0.0,
-        };
-        let (top, bottom) = glass_fill(lit);
-        let gradient = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2)).add_stop(0.0, top).add_stop(1.0, bottom);
-        let edge = if focused {
-            theme::accent()
-        } else if current {
-            fade(theme::accent(), 0.45)
-        } else if hot {
-            ink(60)
-        } else {
-            ink(16)
-        };
-        let shade = if focused { fade(theme::accent(), 0.35) } else { Color::from_rgba(0.0, 0.0, 0.0, if theme::is_dark() { 0.38 } else { 0.14 }) };
-        iced::widget::button::Style {
-            background: Some(Background::Gradient(iced::Gradient::Linear(gradient))),
-            text_color: theme::text(),
-            border: Border { color: edge, width: if focused { 1.5 } else { 1.0 }, radius: RADIUS.into() },
-            shadow: Shadow { color: shade, offset: if focused { Vector::ZERO } else { Vector::new(0.0, 5.0) }, blur_radius: if focused { 14.0 } else { 16.0 } },
-            snap: true,
-        }
+/// The ground of a tile that is a way in (the piano room's, the new project's): the secondary
+/// background all over.
+pub fn way_in(lit: f32) -> Color {
+    lift(theme::tile_secondary(), lit)
+}
+
+/// A tile's frame over `ground`: a hairline edge, lit by hover, the keyboard's highlight an
+/// accent edge with a soft glow, the open project a fine accent line; `shadow`: a soft one under
+/// it.
+fn framed(ground: Background, focused: bool, current: bool, hot: bool, shadow: bool) -> iced::widget::button::Style {
+    let edge = if focused {
+        theme::accent()
+    } else if current {
+        fade(theme::accent(), 0.45)
+    } else if hot {
+        ink(60)
+    } else {
+        ink(16)
+    };
+    let shadow = if focused {
+        Shadow { color: fade(theme::accent(), 0.35), offset: Vector::ZERO, blur_radius: 14.0 }
+    } else if shadow {
+        let k = if theme::is_dark() { 0.38 } else { 0.14 };
+        Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, k), offset: Vector::new(0.0, 5.0), blur_radius: 16.0 }
+    } else {
+        Shadow::default()
+    };
+    iced::widget::button::Style {
+        background: Some(ground),
+        text_color: theme::text(),
+        border: Border { color: edge, width: if focused { 1.5 } else { EDGE }, radius: RADIUS.into() },
+        shadow,
+        snap: true,
     }
 }
 
-/// The bright line along a glass tile's top, just inside its border: it fades out towards the
-/// corners, so the sides and the bottom keep the plain hairline. Laid over the tile.
-pub fn glint<'a, M: 'a>() -> Element<'a, M> {
-    let strength = if theme::is_dark() { 0.42 } else { 0.95 };
-    let line = iced::gradient::Linear::new(iced::Radians(0.0))
-        .add_stop(0.0, fade(Color::WHITE, 0.0))
-        .add_stop(0.5, fade(Color::WHITE, strength))
-        .add_stop(1.0, fade(Color::WHITE, 0.0));
-    let line = container(space()).width(Length::Fill).height(1).style(move |_: &Theme| container::Style {
-        background: Some(Background::Gradient(iced::Gradient::Linear(line))),
-        ..container::Style::default()
-    });
-    container(line).width(Length::Fill).padding(iced::Padding { top: 1.0, left: RADIUS, right: RADIUS, bottom: 0.0 }).into()
+/// How lit a tile is, and whether by the pointer.
+fn lit(status: iced::widget::button::Status, focused: bool) -> (f32, bool) {
+    use iced::widget::button::Status;
+    match status {
+        Status::Pressed => (0.12, true),
+        Status::Hovered => (0.05, true),
+        _ => (if focused { 0.05 } else { 0.0 }, false),
+    }
 }
+
+/// A tile in halves (a project's on the welcome screen, a piece's in the piano room's library).
+pub fn halves_skin(focused: bool, current: bool, shadow: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| {
+        let (l, hot) = lit(status, focused);
+        let (top, bottom) = grounds(l);
+        framed(Background::Gradient(iced::Gradient::Linear(theme::step_down(0.5, top, bottom))), focused, current, hot, shadow)
+    }
+}
+
+/// The new project's tile on the welcome screen (no shadow, as the first column's: on paper its
+/// ground is close to the page's, and a shadow alone would draw it).
+pub fn way_in_skin(focused: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    move |_, status| {
+        let (l, hot) = lit(status, focused);
+        framed(Background::Color(way_in(l)), focused, false, hot, false)
+    }
+}
+
+/// A tile's inside in halves, each `half` high: the picture to the tile's edge on three sides,
+/// the words padded under it. In a button with no padding, `2 * half` high, on
+/// [`halves_skin`]'s grounds.
+pub fn halves<'a, M: 'a>(picture: impl Into<Element<'a, M>>, words: impl Into<Element<'a, M>>, half: f32) -> Element<'a, M> {
+    let top = container(picture).width(Length::Fill).height(half).padding(iced::Padding { top: EDGE, left: EDGE, right: EDGE, bottom: 0.0 });
+    column![top, container(words).width(Length::Fill).height(half).padding(WORDS_PAD)].into()
+}
+
+/// The radius of a picture's top corners inside the tile's edge.
+pub const CORNER: f32 = RADIUS - EDGE;
 
 /// The track counts as glyph and number pairs (kinds with none left out).
 pub fn counts<'a, M: 'a>(c: [u16; 4], ink: Color) -> Element<'a, M> {
@@ -454,7 +519,7 @@ impl<M> canvas::Program<M> for StackEdge {
 pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
     let dim = face.damaged;
     let name_ink = if dim { theme::text_dim() } else { theme::text() };
-    let mut name = row![text(short(&face.name, max_name)).type_size(TEXT_SM + 1.0).color(name_ink).wrapping(text::Wrapping::None)]
+    let mut name = row![name_line(&face.name, max_name, name_ink)]
         .spacing(6)
         .align_y(Alignment::Center);
     if face.current {
@@ -464,60 +529,35 @@ pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, 
             ..container::Style::default()
         }));
     }
-    let facts = text(face.facts.clone()).type_size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+    let facts = facts_line(face.facts.clone());
     let mut last =
-        row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), text(face.when.clone()).type_size(CAPTION).color(theme::text_dim())]
+        row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), when_text(face.when.clone())]
             .spacing(6)
             .align_y(Alignment::Center);
     if let Some(w) = &face.warning {
         last = row![text(format!("! {w}")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None), space().width(Length::Fill)]
-            .push(text(face.when.clone()).type_size(CAPTION).color(theme::text_dim()))
+            .push(when_text(face.when.clone()))
             .align_y(Alignment::Center);
     }
-    let mut c = column![name, facts, last].spacing(3).width(Length::Fill);
-    if let Some(e) = extra {
-        c = c.push(e);
-    }
-    c.into()
+    lines([name.into(), facts, last.into()].into_iter().chain(extra))
+}
+
+/// A tile's lines of words, one under the other, over its width.
+pub fn lines<'a, M: 'a>(all: impl IntoIterator<Item = Element<'a, M>>) -> Element<'a, M> {
+    all.into_iter().fold(iced::widget::Column::new().spacing(3).width(Length::Fill), iced::widget::Column::push).into()
+}
+
+/// A tile's name (cut at `max` characters), its facts, and when (at its last line's right end).
+pub fn name_line<'a, M: 'a>(name: &str, max: usize, ink: Color) -> Element<'a, M> {
+    text(short(name, max)).type_size(TEXT_SM + 1.0).color(ink).wrapping(text::Wrapping::None).into()
+}
+pub fn facts_line<'a, M: 'a>(facts: String) -> Element<'a, M> {
+    text(facts).type_size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None).into()
+}
+pub fn when_text<'a, M: 'a>(when: String) -> Element<'a, M> {
+    text(when).type_size(CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None).into()
 }
 
 #[cfg(test)]
-mod glass_tests {
-    use super::*;
-
-    /// `over` seen through `glass` (a colour with alpha) onto `behind`.
-    fn through(glass: Color, behind: Color) -> Color {
-        theme::mix(behind, Color { a: 1.0, ..glass }, glass.a)
-    }
-
-    #[test]
-    fn the_text_reads_on_the_glass_over_the_brightest_backdrop_in_both_themes() {
-        for dark in [true, false] {
-            theme::install(if dark { theme::Palette::DARK } else { theme::Palette::LIGHT });
-            // The worst a tile can sit over: for the light ink, pure white behind (a wordmark
-            // stroke); for the dark ink, pure black. Hover lights the glass a little more.
-            let behind = if dark { Color::WHITE } else { Color::BLACK };
-            for lit in [0.0, 0.07, 0.16] {
-                let (top, bottom) = glass_fill(lit);
-                for g in [top, bottom] {
-                    let seen = through(g, behind);
-                    let c = theme::contrast(theme::text(), seen);
-                    eprintln!("{} lit {lit}: primary {c:.2} dim {:.2}", if dark { "dark" } else { "light" }, theme::contrast(through(theme::text_dim(), seen), seen));
-                    assert!(c >= 4.5, "primary text over the glass: {c:.2}");
-                }
-            }
-        }
-        theme::install(theme::Palette::DARK);
-    }
-
-    #[test]
-    fn the_glass_is_lighter_at_the_top_and_partly_transparent() {
-        for dark in [true, false] {
-            theme::install(if dark { theme::Palette::DARK } else { theme::Palette::LIGHT });
-            let (top, bottom) = glass_fill(0.0);
-            assert!(top.a < 1.0 && bottom.a < 1.0 && top.a < bottom.a);
-            assert!(top.r + top.g + top.b > bottom.r + bottom.g + bottom.b);
-        }
-        theme::install(theme::Palette::DARK);
-    }
-}
+#[path = "tile/tests.rs"]
+mod tests;

@@ -1355,9 +1355,33 @@ pub fn relative_time(ts: i64, now: i64) -> String {
     }
 }
 
+/// How long ago the year `year` was at `now`, in [`relative_time`]'s words: "this year",
+/// "1 year ago", "243 years ago". None for a year still to come (a mistake in what gave it).
+pub fn relative_years(year: i32, now: i64) -> Option<String> {
+    use chrono::Datelike;
+    match chrono::DateTime::from_timestamp(now, 0)?.year().checked_sub(year)? {
+        ..0 => None,
+        0 => Some("this year".into()),
+        1 => Some("1 year ago".into()),
+        n => Some(format!("{n} years ago")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ProjectFile, Store, relative_time};
+    use super::{ProjectFile, Store, relative_time, relative_years};
+
+    #[test]
+    fn years_ago_are_worded_as_the_shorter_times_are_and_a_year_to_come_is_not() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T12:00:00Z").unwrap().timestamp();
+        let of = |y| relative_years(y, now);
+        assert_eq!(of(2025).as_deref(), Some("1 year ago"));
+        assert_eq!(of(2024).as_deref(), Some("2 years ago"));
+        assert_eq!(of(1783).as_deref(), Some("243 years ago"));
+        assert_eq!(of(2026).as_deref(), Some("this year"));
+        assert_eq!(of(2027), None, "a year to come");
+        assert_eq!(of(i32::MIN), None);
+    }
 
     /// A store in a temp folder (gone when the folder returned is dropped).
     fn temp_store() -> (Store, crate::tempdir::TempDir) {

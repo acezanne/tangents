@@ -21,9 +21,14 @@ pub const GLOW_TICK: Duration = Duration::from_millis(80);
 /// The longest step a tick moves the gradient (after a pause it carries on, no jump).
 const MAX_STEP_S: f32 = 0.25;
 /// The wordmark's widest (pixels): large, not a banner.
-const MAX_W: f32 = 760.0 + 2.0 * (crate::ui::glow_pad::SIDE + PAD_GAP);
+const MAX_W: f32 = 760.0;
 /// Between the wordmark's box and the glow pad.
 const PAD_GAP: f32 = 12.0;
+
+/// The wordmark's canvas' width in a window `w` wide: centred, clear of the glow pad.
+fn mark_w(w: f32) -> f32 {
+    (2.0 * (super::grid_right(w) - crate::ui::glow_pad::SIDE - PAD_GAP) - w).clamp(200.0, MAX_W)
+}
 
 #[derive(Default)]
 pub struct Mark {
@@ -65,26 +70,29 @@ impl Mark {
     /// `app::lead`), only its glow shows.
     pub fn view(&self, glow: GlowPos, window: iced::Size, away: bool) -> Element<'_, Message> {
         let mark: Element<'_, MarkInput> = canvas(Wordmark { bend: &self.bend, phase: self.phase, handles: true, weight: 1.0, glow: crate::ui::glow::at(glow), window, seen: Some(&self.drawn), away })
-            .width(Length::Fill)
+            .width(mark_w(window.width))
             .height(Length::Fill)
             .into();
-        // The glow pad to the wordmark's right, on its middle line (a fixed width either side,
-        // so the word stays centred).
+        // The glow pad on the wordmark's middle line, its right edge the tiles' (see
+        // `grid_right`); the word centred in the window, clear of it.
         let tip = container(text("glow · double-click resets").type_size(CAPTION)).padding([4, 8]).style(theme::popover);
         let pad: Element<'_, Message> = crate::ui::glow_pad::view(glow).map(|i| Message::Look(crate::app::look_feel::LookMsg::Glow(i)));
         let pad = iced::widget::tooltip(pad, tip, iced::widget::tooltip::Position::Bottom).gap(6);
-        let side = crate::ui::glow_pad::SIDE + PAD_GAP;
+        let right = super::grid_right(window.width);
         let mark = row![
-            // As wide as the pad's side, so the word stays centred.
-            iced::widget::space().width(side),
+            iced::widget::space().width(Length::Fill),
             mark.map(|m| Message::Gallery(match m {
                 MarkInput::Moved(m) => GalleryMsg::Bend(m),
                 MarkInput::Reset => GalleryMsg::Unbend,
             })),
-            container(pad).width(side).align_right(side).center_y(Length::Fill),
+            container(pad)
+                .width(Length::Fill)
+                .align_right(Length::Fill)
+                .center_y(Length::Fill)
+                .padding(iced::Padding { right: (window.width - right).max(0.0), ..iced::Padding::ZERO }),
         ]
         .height(Length::Fill);
-        let mark = container(mark).max_width(MAX_W).width(Length::Fill).height(Length::Fill);
+        let mark = container(mark).width(Length::Fill).height(Length::Fill);
         let q = quotes::of_day(crate::model::project::now());
         let quote = row![
             text(format!("\u{201c}{}\u{201d}", q.text)).type_size(CAPTION).color(theme::text_dim()),

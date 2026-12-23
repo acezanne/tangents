@@ -298,3 +298,32 @@ fn in_the_window_every_welcome_tile_is_as_tall_as_the_others() {
         assert!(tiles.0.iter().all(|r| (r.height - tile::GRID_H).abs() < 0.01), "{size}: one height: {:?}", tiles.0);
     }
 }
+
+/// The glow pad's right edge is the tiles' at every width, with folded families in the row too.
+#[test]
+fn in_the_window_the_glow_pad_ends_where_the_tiles_do() {
+    let (a, _dir) = app_with_projects();
+    let Ok(mut l) = crate::look::Look::new(a) else { return };
+    l.app.welcome_as_at_start();
+    for (size, w) in [("960x640", 960.0), ("1150x700", 1150.0), ("1440x900", 1440.0), ("1920x1080", 1920.0)] {
+        l.step(&format!("size={size}")).unwrap();
+        l.settle(&[]);
+        let mut tiles = Tiles::default();
+        l.operate(&mut tiles);
+        let right = tiles.0.iter().map(|r| r.x + r.width).fold(0.0, f32::max);
+        let edge = super::grid_right(w);
+        // (As many tiles as there are columns, or the row is short of the edge.)
+        if tiles.0.len() - 3 >= l.app.gallery.cols.get() {
+            assert!((right - edge).abs() < 0.6, "{size}: the tiles end at {right}, the pad at {edge}");
+        }
+        // The pad is under the pointer just inside that edge, and not just past it.
+        let grab = |l: &mut crate::look::Look, x: f32| {
+            (60..320).step_by(8).any(|y| {
+                l.move_once(iced::Point::new(x, y as f32));
+                l.interaction() == Some(iced::mouse::Interaction::Grab)
+            })
+        };
+        assert!(grab(&mut l, edge - 2.0) && !grab(&mut l, edge + 2.0), "{size}: the pad's right edge at {edge}");
+        assert!(grab(&mut l, edge - crate::ui::glow_pad::SIDE + 2.0), "{size}: its whole width shows");
+    }
+}

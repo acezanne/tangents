@@ -1,6 +1,6 @@
 //! The device section of a "midi out" track's inspector, and its device chooser (see `device`).
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::device::{DeviceMsg, generic_ref};
 use super::{Message, Tangents};
 use crate::device_data::{self, Device, DeviceRef, Orientation, Param, Via, usage};
@@ -126,9 +126,7 @@ impl Tangents {
         let id = t.0;
         let filter = text_input("filter parameters", &self.gear.param_filter)
             .on_input(|s| msg(DeviceMsg::ParamFilter(s)))
-            .type_size(TEXT_SM)
-            .padding([4, 8])
-            .style(theme::field)
+            .ruled(TEXT_SM, [4.0, 8.0])
             .width(Length::Fill);
         let send = button(text("send all").type_size(CAPTION)).padding([3, 8]).style(theme::pill).on_press(msg(DeviceMsg::SendAll(id)));
         let on_open = controls::toggle("on open", m.send_on_open, Some(msg(DeviceMsg::SendOnOpen(id))));
@@ -344,9 +342,7 @@ impl Tangents {
         let field = text_input("type a maker or a device", &self.gear.filter)
             .id(menu::FILTER_ID)
             .on_input(|s| msg(DeviceMsg::Filter(s)))
-            .type_size(TEXT_SM)
-            .padding([6, 10])
-            .style(theme::field);
+            .ruled(TEXT_SM, [6.0, 10.0]);
         let pick = |label: String, to: Option<DeviceRef>, on: bool| {
             button(text(label).type_size(TEXT_SM).wrapping(text::Wrapping::None))
                 .padding([3, 10])

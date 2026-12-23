@@ -1258,7 +1258,7 @@ impl Tangents {
     /// `keyboard` (its key's notes shown so), `chromatic`, `absolute`, `ink=<auto|contrast|hex>` (the names' colour), `dim-by=`, `global=`,
     /// `font=`, `root-shade=`, `mix-shade=`, `dark-tint=`, `flip=<value>` (the display sliders),
     /// `root-weight=`, `name-weight=<light|…|bold>`,
-    /// `dim` (the dimming switched), `schemes` (the note colours' list open),
+    /// `rename` (the first row's name being typed), `dim` (the dimming switched), `schemes` (the note colours' list open),
     /// `hover=<quality>` (the pointer on that chord of the third column), `drag` (a chord over
     /// the first row's third place).
     pub(super) fn look_super(&mut self, spec: &str) -> bool {
@@ -1293,6 +1293,10 @@ impl Tangents {
                     let _ = self.super_msg(SuperMsg::Key(KeyMsg::Toggle));
                 }
                 "structures" => self.look_structures(""),
+                "rename" => {
+                    let Some(id) = self.super_rows().first().map(|r| r.id) else { return false };
+                    let _ = self.super_msg(SuperMsg::Rename(id));
+                }
                 "dim" => self.super_dim(),
                 "bright" => self.super_bright(),
                 "schemes" => {

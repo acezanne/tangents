@@ -252,6 +252,19 @@ pub fn secondary_ground() -> Color {
     over(secondary_bg(), panel_ground())
 }
 
+/// How opaque the tiles over a picture are (the welcome screen's over the wordmark and its glow,
+/// the piano room's library over the room).
+pub const TILE_ALPHA: f32 = 0.88;
+
+/// A tile's two grounds, slightly translucent: the secondary background (a preview's half, the
+/// whole of a tile that is a way in) and the panels' own (a tile's words).
+pub fn tile_secondary() -> Color {
+    fade(secondary_ground(), TILE_ALPHA)
+}
+pub fn tile_panel() -> Color {
+    fade(panel_ground(), TILE_ALPHA)
+}
+
 /// A panel's ground as an opaque colour: its fill over the background.
 pub fn panel_ground() -> Color {
     over(panel_fill(), background())
@@ -1251,23 +1264,55 @@ pub fn toast(_theme: &Theme) -> container::Style {
     }
 }
 
-/// A text field (tempo, name, filter): quiet, accent edge when focused.
-pub fn field(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let edge = if matches!(status, text_input::Status::Focused { .. }) { accent() } else { line_strong() };
-    text_input::Style {
-        background: Background::Color(surface_2()),
-        border: border(edge, 1.0, RADIUS_SM),
-        icon: text_dim(),
-        placeholder: text_faint(),
-        value: text(),
-        selection: fade(accent(), 0.45),
+/// How tall a one-line field set in `px` (at the typography's scale) with `pad_y` above and below
+/// is: its text's line (iced's 1.3) and its padding.
+pub fn field_h(px: f32, pad_y: f32) -> f32 {
+    px * 1.3 + 2.0 * pad_y
+}
+
+/// Every one-line text field, `h` tall ([`field_h`]): no box and no fill, a hairline along its
+/// foot, stronger under the pointer, the accent while it has the focus. (A field's style has one
+/// border all round, so the line is a hard step in its ground: hence the height.) Built with
+/// [`Ruled::ruled`], which keeps the height and the field's size and padding together.
+pub fn field(h: f32) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_, status| {
+        let line = match status {
+            text_input::Status::Focused { .. } => accent(),
+            text_input::Status::Hovered => line_tabs(),
+            text_input::Status::Active => line_strong(),
+            text_input::Status::Disabled => line(),
+        };
+        text_input::Style {
+            background: Background::Gradient(iced::Gradient::Linear(step_down(1.0 - 1.0 / h.max(2.0), Color { a: 0.0, ..line }, line))),
+            border: border(Color::TRANSPARENT, 0.0, 0.0),
+            icon: text_dim(),
+            placeholder: text_faint(),
+            value: text(),
+            selection: fade(accent(), 0.45),
+        }
     }
 }
 
-/// A field with no box (the toolbar's tempo): its value alone, a line under it drawn by its
-/// owner.
-pub fn underlined_field(theme: &Theme, status: text_input::Status) -> text_input::Style {
-    text_input::Style { background: Background::Color(Color::TRANSPARENT), border: border(Color::TRANSPARENT, 0.0, 0.0), ..field(theme, status) }
+/// A ground of two flat colours, `top` above `at` (0 … 1 of its height) and `bottom` below.
+pub fn step_down(at: f32, top: Color, bottom: Color) -> iced::gradient::Linear {
+    // (iced's gradient runs downwards at π. The step is a fiftieth of a line at most: hard.)
+    iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+        .add_stop(0.0, top)
+        .add_stop(at - 0.001, top)
+        .add_stop(at + 0.001, bottom)
+        .add_stop(1.0, bottom)
+}
+
+/// A one-line text field in the app's one look (see [`field`]).
+pub trait Ruled {
+    /// Set in `px` at the typography's scale, padded `[above and below, left and right]`.
+    fn ruled(self, px: f32, pad: [f32; 2]) -> Self;
+}
+
+impl<M: Clone> Ruled for iced::widget::TextInput<'_, M> {
+    fn ruled(self, px: f32, pad: [f32; 2]) -> Self {
+        self.type_size(px).padding(pad).style(field(field_h(sz(px), pad[0])))
+    }
 }
 
 /// A multi-line text box (the project's notes), as a field: quiet until focused.
@@ -1414,6 +1459,66 @@ pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style
 #[cfg(test)]
 mod tests {
     use iced::Color;
+
+    /// Every one-line field: no box, no fill, a hairline of one point along its foot, the accent
+    /// with the focus.
+    #[test]
+    fn a_text_field_is_a_line_along_its_foot_and_nothing_else() {
+        use super::*;
+        use iced::widget::text_input::Status;
+        for h in [field_h(CAPTION, 0.0), field_h(TEXT_SM, 6.0), field_h(19.0, 8.0)] {
+            let of = |status| {
+                let s = field(h)(&Theme::Dark, status);
+                assert_eq!((s.border.width, s.border.color.a), (0.0, 0.0), "no box");
+                assert_eq!(s.placeholder, text_faint());
+                let Background::Gradient(iced::Gradient::Linear(g)) = s.background else { panic!("a line in the ground") };
+                let stops: Vec<_> = g.stops.iter().flatten().copied().collect();
+                assert!(stops[0].color.a == 0.0 && stops[1].color.a == 0.0, "no fill");
+                let at = f32::midpoint(stops[1].offset, stops[2].offset);
+                assert!(((1.0 - at) * h - 1.0).abs() < 0.01, "one point high: {}", (1.0 - at) * h);
+                stops[3].color
+            };
+            assert_eq!(of(Status::Focused { is_hovered: false }), accent());
+            assert_eq!(of(Status::Active), line_strong());
+            assert!(of(Status::Hovered).a > of(Status::Active).a && of(Status::Disabled).a < of(Status::Active).a);
+        }
+    }
+
+    /// No field in the app has a look of its own: each is built `.ruled(..)` or styled by
+    /// [`field`].
+    #[test]
+    fn every_text_field_in_the_app_takes_the_shared_look() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        for d in ["app", "ui"] {
+            walk(&src.join(d), &mut files);
+        }
+        let mut seen = 0;
+        for f in files {
+            let s = std::fs::read_to_string(&f).unwrap();
+            for (i, _) in s.match_indices("text_input(") {
+                let before = &s[..i];
+                // (A field built, not an operation's method nor this test's own words.)
+                if before.ends_with("fn ") || before.ends_with('"') {
+                    continue;
+                }
+                let near: String = s[i..].chars().take(700).collect();
+                assert!(near.contains(".ruled(") || near.contains("theme::field("), "{}: a field without the shared look", f.display());
+                seen += 1;
+            }
+        }
+        assert!(seen >= 25, "{seen} fields found");
+    }
 
     #[test]
     fn every_secondary_ground_follows_the_themes_secondary_background() {

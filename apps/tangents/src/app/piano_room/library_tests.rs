@@ -340,3 +340,49 @@ fn closed_it_does_nothing_and_open_and_idle_it_asks_for_no_frames() {
     assert_ne!(want, Some(iced::window::RedrawRequest::NextFrame), "no frame after frame while idle");
     assert!(made <= 1, "{made} messages at rest");
 }
+
+#[test]
+fn a_tile_says_how_long_ago_a_piece_was_composed_only_where_the_library_has_the_year() {
+    use super::library_view::foot_words;
+    let l = need!(lib());
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T12:00:00Z").unwrap().timestamp();
+    let k = l.find("mutopia-295").expect("the pathétique's slow movement");
+    let mut p = l.pieces[k].clone();
+    assert_eq!(p.composed, None);
+    let (length, when) = foot_words(&p, &l.infos[k], now);
+    assert!(length.contains(':'), "its length: {length}");
+    assert_eq!(when, None, "no year: nothing");
+    p.composed = Some(1798);
+    assert_eq!(foot_words(&p, &l.infos[k], now), (length.clone(), Some("228 years ago".into())));
+    p.composed = Some(2100);
+    assert_eq!(foot_words(&p, &l.infos[k], now), (length, None), "a year to come: nothing");
+    // The manifest without the year reads and writes as it did.
+    let json = serde_json::to_string(&l.pieces[k]).unwrap();
+    assert!(!json.contains("composed"));
+}
+
+#[test]
+fn the_tiles_pictures_are_the_pieces_notes_read_once_and_let_go_with_the_search() {
+    let mut a = need!(app(true));
+    let l = lib().unwrap();
+    find(&mut a, FindMsg::Open);
+    let t0 = Instant::now();
+    find(&mut a, FindMsg::Query("fugue".into()));
+    eprintln!("24 pictures read and made in {:?}", t0.elapsed());
+    let shown: Vec<usize> = a.room.find.tiles.iter().map(|t| t.piece).collect();
+    assert_eq!(shown.len(), super::library_view::MAX_TILES);
+    for k in &shown {
+        let p = a.room.find.pictures.get(k).expect("a picture for each tile");
+        let n = &p.notes[0];
+        assert!(!n.notes.is_empty() && n.notes.len() <= crate::library::notes::MOST && n.pcs.len() == n.notes.len());
+        assert!(n.notes.iter().all(|v| v.iter().all(|x| (0.0..=1.0).contains(x))), "inside the picture");
+        let total = l.infos[*k].notes as usize;
+        assert!(total > crate::library::notes::MOST || n.notes.len() == total, "all of a short piece's notes");
+    }
+    // The same words again: nothing is made anew (a picture kept stays as it was put).
+    a.room.find.pictures.get_mut(&shown[0]).unwrap().bars = 7;
+    find(&mut a, FindMsg::Query("fugue ".into()));
+    assert_eq!(a.room.find.pictures[&shown[0]].bars, 7);
+    find(&mut a, FindMsg::Close);
+    assert!(a.room.find.pictures.is_empty());
+}

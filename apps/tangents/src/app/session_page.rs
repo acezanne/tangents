@@ -8,7 +8,7 @@
 //! Also here: the toolbar's list of the open project's sessions, and the sessions line of a
 //! project's tile.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
 use super::session_strips::{Loading, Pictures};
@@ -350,10 +350,8 @@ impl Tangents {
             .id(NAME_ID)
             .on_input(|t| Message::Sess(SessMsg::NameInput(t)))
             .on_submit(Message::Sess(SessMsg::NameDone))
-            .type_size(TITLE)
-            .padding([5, 8])
-            .width(Length::Fixed(480.0))
-            .style(theme::field);
+            .ruled(TITLE, [5.0, 8.0])
+            .width(Length::Fixed(480.0));
         let m = &p.meta;
         let facts = format!(
             "{} · {} at {} bpm · {} {}",

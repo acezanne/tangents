@@ -846,8 +846,8 @@ fn the_welcome_screen_with_its_glow_set_and_the_pointer_on_the_pad_moves_only_it
     let Some(mut l) = look() else { return };
     msg(&mut l, "welcome");
     msg(&mut l, "glowpad:0.8,-0.6");
-    // The look's window: 1440 by 900; the pad right of the wordmark, in its band.
-    let pad = find_cursor(&mut l, (1000.0, 1300.0), (60.0, 260.0), iced::mouse::Interaction::Grab).expect("the glow pad");
+    // The look's window: 1440 by 900; the pad over the tiles' right edge, in the wordmark's band.
+    let pad = find_cursor(&mut l, (1000.0, 1346.0), (60.0, 260.0), iced::mouse::Interaction::Grab).expect("the glow pad");
     l.rest_pointer(pad);
     let now = settle(&mut l, None);
     let m = moving(&mut l, now);

@@ -444,6 +444,13 @@ impl Look {
         self.cache = Some(ui.into_cache());
     }
 
+    /// `op` run over `e` laid out in `size` (a part of a window on its own).
+    #[cfg(test)]
+    pub fn operate_on<M>(&mut self, e: iced::Element<'_, M>, size: Size, op: &mut dyn iced::advanced::widget::Operation) {
+        let mut ui = UserInterface::build(e, size, iced_runtime::user_interface::Cache::default(), &mut self.renderer);
+        ui.operate(&self.renderer, op);
+    }
+
     /// The messages a press at `at` makes (the app is not given them).
     #[cfg(test)]
     pub fn press_messages(&mut self, at: Point) -> Vec<Message> {

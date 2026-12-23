@@ -70,7 +70,28 @@ pub fn seconds_at(tempos: &[(i64, f64)], tick: i64) -> f64 {
     secs + (tick - from) as f64 / ppq() as f64 * 60.0 / bpm
 }
 
+/// The most notes a piece's [`Read::preview`] keeps.
+pub const MOST: usize = 640;
+
 impl Read {
+    /// The piece as a project's preview is (see `model::preview`), for its tile: its notes over
+    /// the piece's span and range, evenly thinned to [`MOST`], each with its pitch class. No bar
+    /// lines (one bar) and no track's colour.
+    pub fn preview(&self) -> crate::model::preview::Preview {
+        use crate::model::preview::{Notes, Preview, VERSION};
+        let i = self.info();
+        let span = (i.last - i.first).max(1) as f64;
+        // (An octave at least, so a piece on a few pitches is not stretched over the height.)
+        let range = f32::from(i.hi - i.lo).max(12.0);
+        let base = f32::from(i.lo) - (range - f32::from(i.hi - i.lo)) / 2.0;
+        let mut n = Notes::default();
+        for x in self.notes.iter().step_by(self.notes.len().div_ceil(MOST).max(1)) {
+            n.notes.push([((x.tick - i.first) as f64 / span) as f32, (x.len as f64 / span) as f32, (f32::from(x.pitch) - base) / range]);
+            n.pcs.push(x.pitch % 12);
+        }
+        Preview { version: VERSION, bars: 1, beats_per_bar: 4, notes: vec![n], ..Preview::default() }
+    }
+
     /// The piece's [`Info`]: length, notes, range, picture.
     pub fn info(&self) -> Info {
         let first = self.notes.iter().map(|n| n.tick).min().unwrap_or(0);

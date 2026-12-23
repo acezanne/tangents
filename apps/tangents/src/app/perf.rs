@@ -15,7 +15,7 @@
 //! renaming and removing a control are undo steps; removing one leaves its rows showing it
 //! gone, and an undo brings it back.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
 use crate::controls::Control;
 use crate::model::matrix::{PerfControl, PerfKind, Source};
@@ -283,10 +283,8 @@ impl Tangents {
         let name = text_input("name", &c.name)
             .on_input(move |s| Message::Perf(PerfMsg::Name(id, s)))
             .on_submit(Message::Perf(PerfMsg::NameDone))
-            .type_size(theme::CAPTION)
-            .padding([2, 4])
-            .width(Length::Fill)
-            .style(theme::field);
+            .ruled(theme::CAPTION, [2.0, 4.0])
+            .width(Length::Fill);
         let remove = crate::ui::menu::icon_button(Icon::Trash, 11.0, Some(Message::Perf(PerfMsg::Remove(id))), false);
         let head = row![name, remove].spacing(2).align_y(Alignment::Center);
         let route = if pad { self.perf_glide(id, v) } else { crate::ui::xy_path::Glide::default() };

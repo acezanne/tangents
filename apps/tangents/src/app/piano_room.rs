@@ -1239,6 +1239,7 @@ impl Tangents {
         }
         self.room_doc_tick(now);
         self.room_heard();
+        self.find_pictures_take();
         self.room_rest_tick(now);
         self.room_capture_tick(now);
         self.room_found_tick();

@@ -470,6 +470,8 @@ impl Tangents {
         }
         if heard_notes {
             self.find_refresh();
+            // (The room's ticks take the pictures when they are made.)
+            let _ = self.find_pictures();
         }
     }
 

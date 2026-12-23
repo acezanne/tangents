@@ -39,7 +39,7 @@ use crate::ui::color_picker;
 use crate::app::panel::hang;
 use crate::ui::section_tabs::{self, Rest, Tabs};
 use crate::ui::range::{Range, RangeInput};
-use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _};
+use crate::ui::theme::{self, CAPTION, TEXT_SM, Ruled as _, Typeset as _};
 use crate::ui::xy;
 use crate::ui::{icons::Icon, menu, switch};
 use iced::widget::{Column, Row, button, column, container, row, scrollable, space, text, tooltip};
@@ -197,7 +197,7 @@ impl Tangents {
     fn room_time_row(&self) -> Element<'_, Message> {
         use crate::state::Popup;
         let r = &self.room;
-        let field = iced::widget::text_input("120", &r.code.bpm_text).on_input(|t| Message::Room(RoomMsg::Bpm(t))).type_size(TEXT_SM).padding([2, 6]).width(52.0);
+        let field = iced::widget::text_input("120", &r.code.bpm_text).on_input(|t| Message::Room(RoomMsg::Bpm(t))).ruled(TEXT_SM, [2.0, 6.0]).width(52.0);
         let tempo = tip(
             row![field, text("bpm").type_size(CAPTION).color(theme::text_faint())].spacing(4).align_y(Alignment::Center),
             "the room's tempo: the metronome's, the code's (a cycle is a 4/4 bar) and a midi file's when its tempo is fixed (20 … 300 bpm)",
@@ -459,8 +459,7 @@ impl Tangents {
         );
         let field = iced::widget::text_input("120", &c.bpm_text)
             .on_input(|t| Message::Room(RoomMsg::CodeBpm(t)))
-            .type_size(TEXT_SM)
-            .padding([2, 6])
+            .ruled(TEXT_SM, [2.0, 6.0])
             .width(48.0);
         let bpm = tip(row![field, text("bpm").type_size(CAPTION).color(theme::text_faint())].spacing(4).align_y(Alignment::Center), "the pattern's tempo: a cycle is a 4/4 bar (20 … 400 bpm; heard from the next cycle)");
         let state = if playing { "playing" } else { "paused" };

@@ -19,7 +19,7 @@
 //! the matrix, takes and undo treat them as the synth's. A quiet line under the sound when the
 //! bank is missing (where it goes).
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::rows::Scope;
 use super::{SYNTH_FADER_H, Tangents, param_fader};
 use crate::app::Message;
@@ -171,9 +171,7 @@ impl Tangents {
             .id(FILTER_ID)
             .on_input(|t| Message::Mid(MidMsg::Filter(t)))
             .on_submit(Message::Mid(MidMsg::PickFirst))
-            .type_size(theme::TEXT_SM)
-            .padding([6, 10])
-            .style(theme::field);
+            .ruled(theme::TEXT_SM, [6.0, 10.0]);
         let entry = |label: String, on: bool, m: Message| -> Element<'_, Message> {
             let b = button(text(label).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None))
                 .padding([0, 8])

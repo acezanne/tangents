@@ -14,7 +14,7 @@ use crate::app::Message;
 use crate::model::theme::Mode;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::room3d::{Gradient, RollMod};
-use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _, fade};
+use crate::ui::theme::{self, CAPTION, TEXT_SM, Ruled as _, Typeset as _, fade};
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, Path, Stroke};
 use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
@@ -143,8 +143,7 @@ impl Tangents {
             .id(FIELD_ID)
             .on_input(|t| msg(PresetMsg::Text(t)))
             .on_submit(msg(PresetMsg::Submit))
-            .type_size(TEXT_SM)
-            .padding([3, 6])
+            .ruled(TEXT_SM, [3.0, 6.0])
             .width(Length::Fill);
         // Escape cancels even while the field has the focus (which would only let it go).
         let keys: crate::ui::catch::KeyMap<'_, Message> = Box::new(|k: &iced::keyboard::Key, _| {

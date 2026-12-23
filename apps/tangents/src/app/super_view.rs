@@ -27,7 +27,7 @@ use crate::ui::backdrop::Backdrop;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
-use crate::ui::theme::{self, Typeset as _};
+use crate::ui::theme::{self, Ruled as _, Typeset as _};
 use iced::mouse::Interaction;
 use iced::widget::tooltip::Position;
 use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, stack, text, text_input};
@@ -385,9 +385,7 @@ impl Tangents {
                 .id(super::super_matrix::NAME_ID)
                 .on_input(|t| msg(SuperMsg::Name(t)))
                 .on_submit(msg(SuperMsg::NameDone))
-                .type_size(theme::TEXT_SM)
-                .padding([2, 4])
-                .style(theme::field)
+                .ruled(theme::TEXT_SM, [2.0, 4.0])
                 .into(),
             None => {
                 let words = text(name.to_string())

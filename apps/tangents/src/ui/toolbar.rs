@@ -13,7 +13,7 @@
 //! extras first (see [`fit`]). There is no metre: a bar is a cycle of four beats, and the grid
 //! alone says how it is divided.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use crate::app::Message;
 use crate::app::add_hover::AddHoverMsg;
 use crate::app::tempo_lock::Lock;
@@ -579,14 +579,11 @@ impl<'a> Toolbar<'a> {
             .id(TEMPO_ID)
             .on_input(Message::TempoInput)
             .on_submit(Message::TempoDone)
-            .type_size(theme::TEXT_MD)
+            .ruled(theme::TEXT_MD, [3.0, 2.0])
             .width(TEMPO_W)
-            .align_x(Alignment::End)
-            .padding([3, 2])
-            .style(theme::underlined_field);
-        // No box: a line under the number.
-        let underline = container(space()).width(TEMPO_W).height(1).style(theme::hairline(theme::line_strong()));
-        let tempo_field = iced::widget::column![tempo_field, underline].spacing(1);
+            .align_x(Alignment::End);
+        // (The space its line had under it, before every field had its own.)
+        let tempo_field = iced::widget::column![tempo_field, container(space()).width(TEMPO_W).height(1)].spacing(1);
         // Drag up or down on the tempo to change it (shift: finely); a click types; the small
         // chevrons over and under "bpm" step it by one.
         let tempo_row = row![tempo_field, tempo_steps(f.bpm)].spacing(6).align_y(Alignment::Center);

@@ -1,6 +1,6 @@
 //! The kit editor's panel (see `kits`): over the whole window, a dimmed backdrop around it.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::kits::{EdPopup, KitEditor, KitMsg};
 use super::{Message, Tangents};
 use crate::kits::{MAX_INSTRUMENTS, MAX_VARIATIONS, ROLES};
@@ -25,7 +25,7 @@ fn small<'a>(s: impl Into<String>, on: Message) -> Element<'a, Message> {
 }
 
 fn field<'a>(placeholder: &'a str, value: &str, w: f32, on: impl Fn(String) -> Message + 'a) -> Element<'a, Message> {
-    text_input(placeholder, value).on_input(on).type_size(TEXT_SM).padding([4, 8]).width(w).style(theme::field).into()
+    text_input(placeholder, value).on_input(on).ruled(TEXT_SM, [4.0, 8.0]).width(w).into()
 }
 
 /// A variation's chip: a click plays it; ‹ moves it earlier; × takes it away.

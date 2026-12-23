@@ -553,7 +553,7 @@ impl Tangents {
         let bar = d.bar(self.studio.meter(), rate);
         let estimate = d.estimate.map_or_else(|| "no tempo found".into(), |b| format!("found {}", lp::bpm_text(b)));
         let field =
-            text_input("bpm", &d.bpm_text).on_input(|s| msg(LoopMsg::BpmText(s))).size(theme::TEXT_SM).width(56).padding([2, 6]).style(theme::field);
+            text_input("bpm", &d.bpm_text).on_input(|s| msg(LoopMsg::BpmText(s))).size(theme::TEXT_SM).width(56).padding([2, 6]).style(theme::field(theme::field_h(theme::TEXT_SM, 2.0)));
         let act = |l: &'static str, m: LoopMsg, on: bool| crate::ui::controls::action(l, on.then_some(msg(m)));
         let tempo = row![
             small("tempo".into()),

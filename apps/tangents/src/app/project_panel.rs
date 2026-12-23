@@ -14,7 +14,7 @@
 //! Tags, notes and to-dos are the project's own (see `model::jottings`): not sound, not undo
 //! steps. Every other project's actions are a click away on the welcome screen.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::project_index::{self, Entry, Group, Hit, Related};
 use super::{Message, Tangents};
 use crate::model::jottings;
@@ -379,9 +379,7 @@ impl Tangents {
             .id(super::view::NAME_ID)
             .on_input(Message::NameInput)
             .on_submit(Message::NameDone)
-            .type_size(TEXT_MD + 3.0)
-            .padding([6, 10])
-            .style(theme::field);
+            .ruled(TEXT_MD + 3.0, [6.0, 10.0]);
         // Tags: chips, then the field.
         let mut tags = Row::new().spacing(6).align_y(Alignment::Center);
         for t in &self.projects.meta.tags {
@@ -395,10 +393,8 @@ impl Tangents {
             .id(TAG_ID)
             .on_input(|s| p(PanelMsg::TagInput(s)))
             .on_submit(p(PanelMsg::TagAdd))
-            .type_size(CAPTION)
-            .padding([3, 8])
-            .width(110)
-            .style(theme::field);
+            .ruled(CAPTION, [3.0, 8.0])
+            .width(110);
         let tags = tags.push(tag_field).wrap().vertical_spacing(6);
         let notes = text_editor(&self.pp.notes)
             .placeholder("notes: what this is, what is next…")
@@ -440,9 +436,7 @@ impl Tangents {
                     .id(TODO_EDIT_ID)
                     .on_input(|s| p(PanelMsg::TodoEditInput(s)))
                     .on_submit(p(PanelMsg::TodoEditDone))
-                    .type_size(TEXT_SM)
-                    .padding([2, 6])
-                    .style(theme::field)
+                    .ruled(TEXT_SM, [2.0, 6.0])
                     .into(),
                 _ => {
                     let ink = if t.done { theme::text_faint() } else { theme::text() };
@@ -465,9 +459,7 @@ impl Tangents {
             .id(TODO_ID)
             .on_input(|s| p(PanelMsg::TodoNewInput(s)))
             .on_submit(p(PanelMsg::TodoAdd))
-            .type_size(TEXT_SM)
-            .padding([3, 6])
-            .style(quiet_field);
+            .ruled(TEXT_SM, [3.0, 6.0]);
         list.push(row![container(text("+").type_size(TEXT_SM).color(theme::text_faint())).width(16).center_x(16), add].spacing(8).align_y(Alignment::Center)).into()
     }
 
@@ -572,9 +564,7 @@ impl Tangents {
         let search = text_input("search all projects", &self.pp.search)
             .id(SEARCH_ID)
             .on_input(|s| p(PanelMsg::Search(s)))
-            .type_size(TEXT_SM)
-            .padding([6, 10])
-            .style(theme::field);
+            .ruled(TEXT_SM, [6.0, 10.0]);
         let searching = !self.pp.search.trim().is_empty();
         let mut col = Column::new().spacing(10).width(w);
         let tile_w = (w - theme::SCROLL_GUTTER).max(120.0);
@@ -637,16 +627,6 @@ fn check_style(done: bool) -> impl Fn(&iced::Theme, button::Status) -> button::S
             border: iced::Border { color: if hot { theme::accent() } else { theme::ink(70) }, width: 1.0, radius: 4.0.into() },
             ..button::Style::default()
         }
-    }
-}
-
-/// The add-a-to-do line: no box until it has the keys.
-fn quiet_field(t: &iced::Theme, status: text_input::Status) -> text_input::Style {
-    let s = theme::field(t, status);
-    if matches!(status, text_input::Status::Focused { .. }) {
-        s
-    } else {
-        text_input::Style { background: iced::Background::Color(iced::Color::TRANSPARENT), border: iced::Border { color: iced::Color::TRANSPARENT, ..s.border }, ..s }
     }
 }
 

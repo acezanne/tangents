@@ -8,7 +8,7 @@
 //! track overrides shows its own value brightly, with a cross that puts it back to the global
 //! one.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::settings::Ov;
 use super::{Message, Tangents};
 use crate::model::scales::NOTE_NAMES;
@@ -196,10 +196,8 @@ impl Tangents {
             .id(HEX_ID)
             .on_input(Message::ColorText)
             .on_submit(Message::ColorTyped(id))
-            .type_size(TEXT_SM)
-            .padding([5, 8])
-            .width(Length::Fill)
-            .style(theme::field);
+            .ruled(TEXT_SM, [5.0, 8.0])
+            .width(Length::Fill);
         let mut tail = row![].spacing(6).align_y(Alignment::Center);
         if super::os_color::AVAILABLE {
             tail = tail.push(crate::ui::controls::action("system…", Some(Message::SystemColor(id))));

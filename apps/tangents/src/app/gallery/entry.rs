@@ -2,8 +2,9 @@
 //! a press or enter opens it, see `app::piano_room`), then two that are not there yet, a
 //! tutorial project and the manual (dimmed, "soon", inert).
 //!
-//! They are tiles of the projects' size, set apart as a group: no glass and no shadow, a
-//! thinner, quieter edge, a line drawing where a project has its picture, the name under it.
+//! They are tiles of the projects' size, set apart as a group: on the secondary background,
+//! slightly translucent (as the new project's), no shadow, a thinner, quieter edge, a line
+//! drawing where a project has its picture, the name under it.
 //! The column scrolls with the projects (at the least heights three tiles do not fit beside a
 //! fixed grid), and the keyboard reaches the piano room's tile as a cell before the first:
 //! left from the first cell, tab round, enter opens.
@@ -59,16 +60,17 @@ impl Entry {
     }
 }
 
-/// An entry tile's frame: a hairline edge, no glass, no shadow; lit by hover and the keyboard's
-/// highlight as the project tiles are.
+/// An entry tile's frame: the secondary background, slightly translucent, as the new project's; a
+/// thinner, quieter edge and no shadow; lit by hover and the keyboard's highlight as the project
+/// tiles are.
 fn skin(focused: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let fill = match status {
-            button::Status::Pressed => ink(14),
-            _ if hot || focused => ink(7),
-            _ => ink(2),
-        };
+        let fill = tile::way_in(match status {
+            button::Status::Pressed => 0.12,
+            _ if hot || focused => 0.05,
+            _ => 0.0,
+        });
         let edge = match (focused, hot, status) {
             (true, ..) => theme::accent(),
             (_, true, _) => ink(48),
@@ -179,11 +181,10 @@ impl Tangents {
     fn entry_tile(&self, e: Entry) -> Element<'_, Message> {
         let focused = e == Entry::Room && self.gallery.entry;
         let live = e.action().is_some();
-        let pic = canvas_w(Glyph { entry: e, lit: focused }).width(Length::Fill).height(tile::THUMB_H);
+        let pic = canvas_w(Glyph { entry: e, lit: focused }).width(Length::Fill).height(Length::Fill);
         let (name, sub) = if live { (theme::text(), theme::text_dim()) } else { (theme::text_faint(), theme::text_faint()) };
         let words = column![text(e.label()).type_size(TEXT_SM + 1.0).color(name), text(e.caption()).type_size(CAPTION).color(sub)].spacing(3);
-        let body = column![pic, words].spacing(9);
-        let b = button(body).padding(9).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
+        let b = button(tile::halves(pic, words, tile::HALF_H)).padding(0).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
         let b = container(b).id(tile::GRID_ID);
         let b: Element<'_, Message> = if live { mouse_area(b).on_enter(Message::Gallery(GalleryMsg::FocusRoom)).into() } else { b.into() };
         tooltip(b, container(text(e.tip()).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(6).into()

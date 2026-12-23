@@ -34,7 +34,7 @@
 //! the sample the live player would put it on. A controller or a curve can choose the part too
 //! (the matrix's "part" selector, see `chord_drive`): it never starts the transport.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
 use super::chord_auto::SetAt;
@@ -1076,9 +1076,7 @@ impl Tangents {
                 .id(NAME_ID)
                 .on_input(|t| Message::Section(SectionMsg::Name(t)))
                 .on_submit(Message::Section(SectionMsg::NameDone))
-                .type_size(theme::CAPTION)
-                .padding([0, 2])
-                .style(theme::field)
+                .ruled(theme::CAPTION, [0.0, 2.0])
                 .into(),
             None => text(words).type_size(theme::TEXT_SM).color(if on { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None).into(),
         };

@@ -24,7 +24,7 @@
 //! [`MAX_SETS`] spread at once; off in the settings (look & feel), none. The panel's "show" of a
 //! to-do's capture closes the panel and outlines its region for a moment.
 
-use crate::ui::theme::Typeset as _;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
 use crate::model::capture::{self, Pixels, Rect};
 use crate::model::jottings::{self, Region, Todo};
@@ -516,10 +516,8 @@ impl Tangents {
             .id(FIELD_ID)
             .on_input(|s| todo(TodoMsg::Input(s)))
             .on_submit(todo(TodoMsg::Create))
-            .type_size(TEXT_SM)
-            .padding([6, 10])
-            .width(260)
-            .style(theme::field);
+            .ruled(TEXT_SM, [6.0, 10.0])
+            .width(260);
         let words = column![
             text("new to-do").type_size(CAPTION).color(theme::text_faint()),
             field,
