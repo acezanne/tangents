@@ -57,3 +57,31 @@ fn the_tiles_notes_take_the_projects_track_colours_and_the_note_colour_setting()
     assert!(old.notes[0].pcs.is_empty());
     assert_eq!(note_ink(&old.notes[0], 0, true, 1.0), note_ink(n0, 0, false, 1.0), "the track's colour, as before");
 }
+
+/// A canvas shape on the tile takes the note colours along its length, in its instrument's
+/// scale and the system chosen; by track, and for a modulation curve, one colour.
+#[test]
+fn the_tiles_shapes_take_the_note_colour_scheme() {
+    use crate::model::note_colour::{NoteLook, System};
+    use crate::ui::note_colour as nc;
+    use crate::ui::tile::line_runs;
+    let line = Line { color: [10, 200, 90], points: vec![[0.0, 0.0], [1.0, 1.0]], scale: Some((9, vec![0, 2, 3, 5, 7, 8, 10])) };
+    let degrees = Some([0.0, 7.0]);
+    let was = nc::look();
+    let mut seen = Vec::new();
+    for system in [System::ALL[0], System::ALL[1]] {
+        nc::install(NoteLook { system, ..was });
+        let runs = line_runs(&line, degrees);
+        assert!(runs.len() >= 14, "{}", runs.len());
+        let scale = crate::model::render::ScaleMap::new(9, "minor");
+        // Held on a line of the scale: that note's own colour.
+        let held = line_runs(&Line { points: vec![[0.0, 2.0 / 7.0], [1.0, 2.0 / 7.0]], ..line.clone() }, degrees);
+        assert_eq!((held.len(), held[0].1), (1, nc::at_degree(&scale, 2.0)));
+        assert!(runs.windows(2).all(|w| w[0].0.last() == w[1].0.first()), "joined");
+        seen.push(runs[0].1);
+    }
+    nc::install(was);
+    assert_ne!(seen[0], seen[1], "another scheme, another colour");
+    assert_eq!(line_runs(&line, None).len(), 1, "by track");
+    assert_eq!(line_runs(&Line { scale: None, ..line }, degrees).len(), 1, "a modulation curve plays no notes");
+}

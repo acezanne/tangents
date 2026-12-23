@@ -30,6 +30,10 @@
 //!   - `cell`: a live connection's value (a matrix row on a controller, a device panel's
 //!     gamepad binding): `row`, `v`, and `target` for a device binding.
 //!   - `step`: the project's history step `id` became current (`label`).
+//!   - `chord`: the chord sounding from here on: `root` (pitch class; null: off), `tones`, `words`
+//!     (as the chord lane shows it); one at the start, then at each change. `part`: so, the `name`
+//!     of the part, progression or structure playing (null: none). (Neither in recordings made
+//!     before 23 dec 2026.)
 //!   - `edit`: the first change of the arrangement's structure while recording.
 //!   - `end`: `frames`.
 //!

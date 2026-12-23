@@ -4,6 +4,7 @@
 
 use crate::ui::theme::Typeset as _;
 use crate::model::preview::Preview;
+use crate::model::strips::VZoom;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
@@ -27,7 +28,8 @@ pub struct Thumb<'a> {
     /// Dimmed: a damaged project's picture.
     pub dim: bool,
     /// Notes coloured by their pitch class (the app's note colours, as the editors colour them
-    /// by note); otherwise, and for a preview saved without pitch classes, by their track.
+    /// by note), and canvas shapes along their length by the notes they pass; otherwise, and
+    /// for a preview saved without pitch classes, by their track.
     pub by_note: bool,
 }
 
@@ -44,84 +46,171 @@ pub fn note_ink(n: &crate::model::preview::Notes, i: usize, by_note: bool, a: f3
     }
 }
 
+/// How a preview is painted (see [`paint`]).
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub size: Size,
+    /// Colours at this strength (dimmed: less than 1).
+    pub strength: f32,
+    pub by_note: bool,
+    /// Which part of its height shows (all of it on a tile).
+    pub zoom: VZoom,
+}
+
+impl Look {
+    /// Where height `y` of the unzoomed picture is.
+    fn y(&self, y: f32) -> f32 {
+        let h = self.size.height.max(1.0);
+        self.zoom.y(1.0 - y / h, h)
+    }
+
+    /// A mark's thickness, a little more when zoomed in.
+    fn thick(&self, d: f32) -> f32 {
+        d * self.zoom.z.sqrt()
+    }
+
+    fn x(&self, t: f32) -> f32 {
+        t * (self.size.width - 2.0) + 1.0
+    }
+}
+
 impl<M> canvas::Program<M> for Thumb<'_> {
     type State = ();
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let (w, h) = (bounds.width, bounds.height);
-        let k = if self.dim { 0.35 } else { 1.0 };
-        let Some(p) = self.preview else {
-            return vec![f.into_geometry()];
-        };
-        // The bars: a hairline at each (each fourth when they crowd), the first and last
-        // brighter, as the editor's grid.
-        let bars = p.bars.max(1);
-        let every = (1..).map(|n: u32| 1 << n.min(10)).find(|&e| w / bars as f32 * e as f32 >= 9.0).map_or(1, |e| e / 2).max(1);
-        for b in (0..=bars).step_by(every as usize) {
-            let x = (b as f32 / bars as f32 * (w - 1.0)).round() + 0.5;
-            let a = if b == 0 || b == bars { 0.16 } else { 0.07 };
-            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(ink((255.0 * a) as u8)));
-        }
-        // Bands from the bottom: a row per drum track, a strip per audio track, the rest melodic.
-        let pad = 4.0;
-        // Drums alone take the height.
-        let melodic = !p.lines.is_empty() || !p.notes.is_empty();
-        let drum_h = match (p.drums.is_empty(), melodic || !p.audio.is_empty()) {
-            (true, _) => 0.0,
-            (false, true) => (h * 0.32).min(10.0 * p.drums.len() as f32 + 4.0),
-            (false, false) => (h - 2.0 * pad).min(28.0 * p.drums.len() as f32 + 4.0),
-        };
-        let audio_h = if p.audio.is_empty() { 0.0 } else { (h * 0.22).min(8.0 * p.audio.len() as f32 + 2.0) };
-        let mel_top = pad;
-        let mel_bottom = (h - drum_h - audio_h - pad).max(mel_top + 8.0);
-        let mel = |y: f32| mel_bottom - y * (mel_bottom - mel_top);
-        let x = |t: f32| t * (w - 2.0) + 1.0;
-        // Audio: each clip a quiet block with a bright top edge.
-        let mut y0 = h - drum_h - audio_h;
-        let lane = if p.audio.is_empty() { 0.0 } else { audio_h / p.audio.len() as f32 };
-        for a in &p.audio {
-            for s in &a.spans {
-                let r = Rectangle { x: x(s[0]), y: y0 + 1.5, width: (s[1] * (w - 2.0)).max(1.5), height: (lane - 3.0).max(2.0) };
-                f.fill_rectangle(r.position(), r.size(), color(a.color, 0.22 * k));
-                f.fill_rectangle(r.position(), Size::new(r.width, 1.0), color(a.color, 0.8 * k));
-            }
-            y0 += lane;
-        }
-        // Drums: dots on a row per track, each pitch a little higher.
-        let mut y0 = h - drum_h;
-        let lane = if p.drums.is_empty() { 0.0 } else { drum_h / p.drums.len() as f32 };
-        for d in &p.drums {
-            let r = (lane * 0.06).clamp(0.7, 1.6);
-            for hit in &d.hits {
-                let y = y0 + lane - 2.5 - hit[1] * (lane - 5.0).max(0.0);
-                f.fill(&Path::circle(Point::new(x(hit[0]), y), r), color(d.color, 0.85 * k));
-            }
-            y0 += lane;
-        }
-        // Notes: short bars, by note or by track (see `by_note`).
-        for n in &p.notes {
-            for (i, v) in n.notes.iter().enumerate() {
-                let r = Rectangle { x: x(v[0]), y: mel(v[2]) - 0.8, width: (v[1] * (w - 2.0)).max(1.5), height: 1.6 };
-                f.fill_rectangle(r.position(), r.size(), note_ink(n, i, self.by_note, 0.9 * k));
-            }
-        }
-        // Canvas shapes: thin glowing lines.
-        for l in &p.lines {
-            if l.points.len() < 2 {
-                continue;
-            }
-            let path = Path::new(|b| {
-                for (i, pt) in l.points.iter().enumerate() {
-                    let at = Point::new(x(pt[0]), mel(pt[1]));
-                    if i == 0 { b.move_to(at) } else { b.line_to(at) }
-                }
-            });
-            f.stroke(&path, Stroke::default().with_width(3.0).with_color(color(l.color, 0.14 * k)));
-            f.stroke(&path, Stroke::default().with_width(1.2).with_color(color(l.color, 0.95 * k)));
+        if let Some(p) = self.preview {
+            bar_lines(&mut f, p, bounds.size());
+            let strength = if self.dim { 0.35 } else { 1.0 };
+            paint(&mut f, p, &Look { size: bounds.size(), strength, by_note: self.by_note, zoom: VZoom::default() });
         }
         vec![f.into_geometry()]
     }
+}
+
+/// The bars: a hairline at each (each fourth when they crowd), the first and last brighter, as
+/// the editor's grid.
+fn bar_lines(f: &mut Frame, p: &Preview, size: Size) {
+    let (w, h) = (size.width, size.height);
+    let bars = p.bars.max(1);
+    let every = (1..).map(|n: u32| 1 << n.min(10)).find(|&e| w / bars as f32 * e as f32 >= 9.0).map_or(1, |e| e / 2).max(1);
+    for b in (0..=bars).step_by(every as usize) {
+        let x = (b as f32 / bars as f32 * (w - 1.0)).round() + 0.5;
+        let a = if b == 0 || b == bars { 0.16 } else { 0.07 };
+        f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(ink((255.0 * a) as u8)));
+    }
+}
+
+/// What preview `p` holds over the size of `l`: a tile's picture, and a whole recorded
+/// session's (see `model::session_map`).
+pub fn paint(f: &mut Frame, p: &Preview, l: &Look) {
+    let h = l.size.height;
+    let k = l.strength;
+    // Bands from the bottom: a row per drum track, a strip per audio track, the rest melodic.
+    let pad = 4.0;
+    // Drums alone take the height.
+    let melodic = !p.lines.is_empty() || !p.notes.is_empty();
+    let drum_h = match (p.drums.is_empty(), melodic || !p.audio.is_empty()) {
+        (true, _) => 0.0,
+        (false, true) => (h * 0.32).min(10.0 * p.drums.len() as f32 + 4.0),
+        (false, false) => (h - 2.0 * pad).min(28.0 * p.drums.len() as f32 + 4.0),
+    };
+    let audio_h = if p.audio.is_empty() { 0.0 } else { (h * 0.22).min(8.0 * p.audio.len() as f32 + 2.0) };
+    let mel_bottom = (h - drum_h - audio_h - pad).max(pad + 8.0);
+    let mel = |y: f32| l.y(mel_bottom - y * (mel_bottom - pad));
+    // Audio: each clip a quiet block with a bright top edge.
+    let mut y0 = h - drum_h - audio_h;
+    let lane = if p.audio.is_empty() { 0.0 } else { audio_h / p.audio.len() as f32 };
+    for a in &p.audio {
+        let (top, bottom) = (l.y(y0 + 1.5), l.y(y0 + 1.5 + (lane - 3.0).max(2.0)));
+        for s in &a.spans {
+            let at = Point::new(l.x(s[0]), top);
+            let w = (s[1] * (l.size.width - 2.0)).max(1.5);
+            f.fill_rectangle(at, Size::new(w, bottom - top), color(a.color, 0.22 * k));
+            f.fill_rectangle(at, Size::new(w, 1.0), color(a.color, 0.8 * k));
+        }
+        y0 += lane;
+    }
+    // Drums: dots on a row per track, each pitch a little higher.
+    let mut y0 = h - drum_h;
+    let lane = if p.drums.is_empty() { 0.0 } else { drum_h / p.drums.len() as f32 };
+    for d in &p.drums {
+        let r = l.thick((lane * 0.06).clamp(0.7, 1.6));
+        for hit in &d.hits {
+            let y = l.y(y0 + lane - 2.5 - hit[1] * (lane - 5.0).max(0.0));
+            if y > -r && y < h + r {
+                f.fill(&Path::circle(Point::new(l.x(hit[0]), y), r), color(d.color, 0.85 * k));
+            }
+        }
+        y0 += lane;
+    }
+    // Notes: short bars, by note or by track (see `by_note`).
+    let bar = l.thick(1.6);
+    for n in &p.notes {
+        for (i, v) in n.notes.iter().enumerate() {
+            let y = mel(v[2]) - bar / 2.0;
+            if y > -bar && y < h {
+                f.fill_rectangle(Point::new(l.x(v[0]), y), Size::new((v[1] * (l.size.width - 2.0)).max(1.5), bar), note_ink(n, i, l.by_note, 0.9 * k));
+            }
+        }
+    }
+    // Canvas shapes: thin glowing lines.
+    for line in &p.lines {
+        for (at, ink) in line_runs(line, p.degrees.filter(|_| l.by_note)) {
+            let path = Path::new(|b| {
+                for (i, pt) in at.iter().enumerate() {
+                    let at = Point::new(l.x(pt[0]), mel(pt[1]));
+                    if i == 0 { b.move_to(at) } else { b.line_to(at) }
+                }
+            });
+            f.stroke(&path, Stroke::default().with_width(3.0).with_color(fade(ink, 0.14 * k)));
+            f.stroke(&path, Stroke::default().with_width(1.2).with_color(fade(ink, 0.95 * k)));
+        }
+    }
+}
+
+/// How finely a line's colour follows its height: this many steps a scale degree.
+const COLOUR_STEPS: f32 = 3.0;
+
+/// A shape's line in runs of one colour: by the notes it passes (its degrees over the
+/// preview's `degrees`, coloured as the editor's canvas colours them), else all of it the
+/// track's.
+pub fn line_runs(line: &crate::model::preview::Line, degrees: Option<[f32; 2]>) -> Vec<(Vec<[f32; 2]>, Color)> {
+    if line.points.len() < 2 {
+        return Vec::new();
+    }
+    let (Some([base, span]), Some((root, steps))) = (degrees, &line.scale) else {
+        return vec![(line.points.clone(), color(line.color, 1.0))];
+    };
+    if steps.is_empty() {
+        return vec![(line.points.clone(), color(line.color, 1.0))];
+    }
+    let scale = crate::model::render::ScaleMap { root: *root, steps: steps.clone() };
+    let step_of = |y: f32| ((base + y * span) * COLOUR_STEPS).round() as i64;
+    let mut inks: std::collections::HashMap<i64, Color> = std::collections::HashMap::new();
+    let mut out: Vec<(Vec<[f32; 2]>, i64)> = Vec::new();
+    for w in line.points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let n = (step_of(b[1]) - step_of(a[1])).unsigned_abs().clamp(1, 96) as usize;
+        let at = |i: usize| {
+            let t = i as f32 / n as f32;
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        };
+        for i in 0..n {
+            let (p, q) = (at(i), at(i + 1));
+            let c = step_of(f32::midpoint(p[1], q[1]));
+            match out.last_mut() {
+                Some((run, own)) if *own == c => run.push(q),
+                _ => out.push((vec![p, q], c)),
+            }
+        }
+    }
+    out.into_iter()
+        .map(|(run, c)| {
+            let ink = *inks.entry(c).or_insert_with(|| crate::ui::note_colour::at_degree(&scale, (c as f32 / COLOUR_STEPS).into()));
+            (run, ink)
+        })
+        .collect()
 }
 
 /// What a tile shows.

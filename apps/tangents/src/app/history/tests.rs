@@ -265,7 +265,7 @@ fn a_mixdown_is_a_marker_on_the_timeline_that_shows_its_file_and_outlives_a_trim
         }
         let before = steps(&a);
         wav(&file, 2.0);
-        a.record_mixdown(&file, Some("B".into()));
+        a.record_mixdown(&file, Some("B".into()), None);
         settle(&mut a);
         assert_eq!(steps(&a), before, "not a step");
         assert_eq!(shown_labels(&a), ["mixdown night drive.wav · 0:02 · part b", "bars <", "bars", "history starts"]);

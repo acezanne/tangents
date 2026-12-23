@@ -315,7 +315,7 @@ impl Tangents {
                 let words = if is_mixdown(out) { format!("mixdown created: {name}") } else { format!("exported {name}") };
                 if is_mixdown(out) {
                     let out = out.clone();
-                    self.record_mixdown(&out, None);
+                    self.record_mixdown(&out, None, None);
                 }
                 self.status = Some((words, Instant::now()));
             }
@@ -526,38 +526,38 @@ impl Tangents {
     /// cancel, the comparison, what is not carried over and the caveats.
     pub(super) fn page_arrangement<'a>(&'a self, p: &'a super::session_page::Page) -> Element<'a, Message> {
         let a = |m: ArrMsg| Some(Message::Sess(SessMsg::Arr(m)));
-        let mut col = Column::new().spacing(6);
+        let mut col = Column::new().spacing(10);
         if let Some(job) = &self.sess.job {
             let (f, what) = job.progress();
             let verb = job.verb();
             col = col.push(
                 row![
-                    text(format!("{verb}… {:.0}% · {what}", f * 100.0)).type_size(TEXT_SM).color(theme::text_dim()),
-                    crate::ui::controls::action("cancel", a(ArrMsg::Cancel)),
+                    text(format!("{verb}… {:.0}% · {what}", f * 100.0)).type_size(super::session_page::SMALL).color(theme::text_dim()),
+                    crate::ui::controls::action_lg("cancel", a(ArrMsg::Cancel), false),
                 ]
-                .spacing(10)
+                .spacing(14)
                 .align_y(Alignment::Center),
             );
             return col.into();
         }
-        let mut actions = row![].spacing(10).align_y(Alignment::Center);
+        let mut actions = row![].spacing(14).align_y(Alignment::Center);
         if p.arrangement.is_some() {
-            actions = actions.push(crate::ui::controls::action("open arrangement", a(ArrMsg::Open)));
+            actions = actions.push(crate::ui::controls::action_lg("open arrangement", a(ArrMsg::Open), false));
             // Unrolling is held back until v0.9: the button shows, disabled, with a notice.
-            actions = actions.push(crate::ui::controls::action("unroll again", None));
-            actions = actions.push(text(SOON).type_size(TEXT_SM).color(theme::text_faint()));
-            actions = actions.push(crate::ui::controls::action("export zip…", a(ArrMsg::Export(true))));
+            actions = actions.push(crate::ui::controls::action_lg("unroll again", None, false));
+            actions = actions.push(text(SOON).type_size(super::session_page::SMALL).color(theme::text_faint()));
+            actions = actions.push(crate::ui::controls::action_lg("export zip…", a(ArrMsg::Export(true)), false));
         } else {
-            actions = actions.push(crate::ui::controls::action("unroll into an arrangement", None));
-            actions = actions.push(text(SOON).type_size(TEXT_SM).color(theme::text_faint()));
+            actions = actions.push(crate::ui::controls::action_lg("unroll into an arrangement", None, false));
+            actions = actions.push(text(SOON).type_size(super::session_page::SMALL).color(theme::text_faint()));
             if p.meta.edited {
                 actions = actions
-                    .push(text("it was edited while recording: the arrangement follows the project as it began").type_size(CAPTION).color(theme::error()));
+                    .push(text("it was edited while recording: the arrangement follows the project as it began").type_size(super::session_page::SMALL).color(theme::error()));
             }
         }
         col = col.push(actions);
         if let Some(m) = &p.arrangement {
-            col = col.push(notes_of(m));
+            col = col.push(notes_of(m, super::session_page::SMALL));
         }
         col.into()
     }
@@ -632,7 +632,7 @@ impl Tangents {
                 .align_y(Alignment::Center),
             );
         }
-        foot = foot.push(notes_of(&v.meta));
+        foot = foot.push(notes_of(&v.meta, CAPTION));
         container(column![top, body, foot].spacing(10))
             .padding(Padding { top: 14.0, bottom: theme::OUTER + 48.0, left: theme::OUTER + 6.0, right: theme::OUTER + 6.0 })
             .height(Length::Fill)
@@ -687,6 +687,7 @@ impl Tangents {
         let mut log = vec![
             serde_json::json!({"kind": "tangents-session-log", "format": 1, "rate": rate}),
             serde_json::json!({"f": 0, "ms": 0, "k": "start", "pos": start, "playing": true}),
+            serde_json::json!({"f": 0, "ms": 0, "k": "mute", "track": drums, "on": false, "init": true}),
             serde_json::json!({"f": len * 4, "k": "mute", "track": drums, "on": true}),
             serde_json::json!({"f": len * 6, "k": "mute", "track": drums, "on": false}),
         ];
@@ -696,6 +697,14 @@ impl Tangents {
             let v = 0.75 - 0.5 * (x * std::f64::consts::PI).sin();
             log.push(serde_json::json!({"f": len * 7 + (x * (len * 3) as f64) as i64, "k": "move", "target": target, "v": v}));
         }
+        // Chords and parts, as a recording logs them.
+        for (at, root, tones, words) in [(0, 9, [9, 0, 4], "i"), (4, 5, [5, 9, 0], "VI"), (6, 0, [0, 4, 7], "III"), (8, 7, [7, 11, 2], "VII"), (10, 9, [9, 0, 4], "i")] {
+            log.push(serde_json::json!({"f": len * at, "k": "chord", "root": root, "tones": tones, "words": words}));
+        }
+        for (at, name) in [(0, "intro"), (4, "break"), (6, "chorus"), (10, "outro")] {
+            log.push(serde_json::json!({"f": len * at, "k": "part", "name": name}));
+        }
+        log[1..].sort_by_key(|e| e["f"].as_i64());
         let r = (|| {
             ss::write(&dir, &meta)?;
             let text: String = log.iter().map(|v| format!("{v}\n")).collect();
@@ -779,17 +788,17 @@ fn wav_header(rate: u32, frames: usize) -> Vec<u8> {
 }
 
 /// The comparison, then what is not carried over and the caveats, quietly.
-fn notes_of(m: &ArrangeMeta) -> Element<'_, Message> {
+fn notes_of(m: &ArrangeMeta, size: f32) -> Element<'_, Message> {
     let mut col = Column::new().spacing(3);
     if let Some(c) = m.comparison_text() {
         let ok = m.comparison.as_ref().is_some_and(|c| c.matches);
-        col = col.push(text(c).type_size(CAPTION).color(if ok { theme::text_dim() } else { theme::error() }));
+        col = col.push(text(c).type_size(size).color(if ok { theme::text_dim() } else { theme::error() }));
     }
     if !m.not_carried.is_empty() {
-        col = col.push(text(format!("not carried over: {}", m.not_carried.join(" · "))).type_size(CAPTION).color(theme::text_faint()));
+        col = col.push(text(format!("not carried over: {}", m.not_carried.join(" · "))).type_size(size).color(theme::text_faint()));
     }
     for c in &m.caveats {
-        col = col.push(text(c.clone()).type_size(CAPTION).color(theme::error()));
+        col = col.push(text(c.clone()).type_size(size).color(theme::error()));
     }
     col.into()
 }

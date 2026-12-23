@@ -436,7 +436,7 @@ pub(crate) fn made_up_mixdowns(a: &mut Tangents) -> bool {
     if std::fs::create_dir_all(&dir).is_err() || crate::audio_tracks::fixtures::write_wav(&file, &vec![0.0; 48_000 * 32], 48_000).is_err() {
         return false;
     }
-    a.record_mixdown(&file, Some("A".into()));
+    a.record_mixdown(&file, Some("A".into()), None);
     let rows = a.rewind_rows();
     let early = rows.iter().rev().filter(|r| r.is_line()).nth(2).map(|r| r.id.clone());
     let mut gone = a.projects.meta.artifacts[0].clone();

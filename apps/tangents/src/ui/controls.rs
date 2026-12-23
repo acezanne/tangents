@@ -329,6 +329,15 @@ pub fn action_sm<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>, 
         .into()
 }
 
+/// [`action`] larger, where a page has the room (a session's); `primary`: in the accent outline.
+pub fn action_lg<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>, primary: bool) -> Element<'a, M> {
+    button(text(label.into()).type_size(theme::TEXT_MD + 1.0).wrapping(text::Wrapping::None))
+        .padding([7, 18])
+        .style(action_style(primary))
+        .on_press_maybe(press)
+        .into()
+}
+
 /// A panel's main action, in the accent outline.
 pub fn primary<'a, M: Clone + 'a>(label: impl Into<String>, press: Option<M>) -> Element<'a, M> {
     button(text(label.into()).type_size(theme::CAPTION).wrapping(text::Wrapping::None))

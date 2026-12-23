@@ -58,6 +58,20 @@ pub enum Ev {
     Pass {
         n: u64,
     },
+    /// The chord sounding from here on (no root: off).
+    Chord(Sounded),
+    /// The part (or progression, or structure) playing from here on (none: none).
+    Part {
+        name: Option<String>,
+    },
+}
+
+/// A chord as the log keeps it: its root and voiced tones (pitch classes) and its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sounded {
+    pub root: Option<u8>,
+    pub tones: Vec<u8>,
+    pub words: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +108,12 @@ fn event(line: &str) -> Option<Event> {
         "move" => Ev::Move { target: v.get("target")?.clone(), v: x(&v, "v")? },
         "cell" => Ev::Cell { row: u(&v, "row")?, v: x(&v, "v")?, target: v.get("target").cloned() },
         "pass" => Ev::Pass { n: u(&v, "n")? },
+        "chord" => Ev::Chord(Sounded {
+            root: u(&v, "root").map(|r| (r % 12) as u8),
+            tones: v.get("tones").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).map(|t| (t % 12) as u8).collect(),
+            words: v.get("words").and_then(Value::as_str).unwrap_or_default().to_string(),
+        }),
+        "part" => Ev::Part { name: v.get("name").and_then(Value::as_str).map(str::to_string) },
         _ => return None,
     };
     Some(Event { f, ev })

@@ -238,6 +238,8 @@ midir	0.11.1	MIT	https://github.com/Boddlnagg/midir
 miniz_oxide	0.8.9	MIT OR Zlib OR Apache-2.0	https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 miniz_oxide	0.9.1	MIT OR Zlib OR Apache-2.0	https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 moxcms	0.8.1	BSD-3-Clause OR Apache-2.0	https://github.com/awxkee/moxcms.git
+mp3lame-encoder	0.3.0	LGPL-3.0	https://github.com/DoumanAsh/mp3lame-encoder
+mp3lame-sys	0.2.1	LGPL-3.0	https://github.com/DoumanAsh/mp3lame-sys
 naga	27.0.3	MIT OR Apache-2.0	https://github.com/gfx-rs/wgpu
 ndk	0.9.0	MIT OR Apache-2.0	https://github.com/rust-mobile/ndk
 ndk-context	0.1.1	MIT OR Apache-2.0	https://github.com/rust-windowing/android-ndk-rs

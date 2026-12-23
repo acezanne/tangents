@@ -102,7 +102,10 @@ impl Tangents {
         // The output's picture over the backdrop, under everything else; its button in the
         // bottom-left corner (in the space under the rail), with the zoom: the vertical slider
         // over "fit", the horizontal one and the button beside it.
-        let corner = container(self.zoom_corner()).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding {
+        // (A session's page has its own zooms and no arrangement to zoom: nothing over it.)
+        let on_page = self.sess.page.is_some() && self.sess.arr.is_none();
+        let corner = if on_page { space().into() } else { self.zoom_corner() };
+        let corner = container(corner).align_left(Length::Fill).align_bottom(Length::Fill).padding(Padding {
             left: theme::OUTER + 6.0,
             bottom: theme::OUTER,
             ..Padding::ZERO

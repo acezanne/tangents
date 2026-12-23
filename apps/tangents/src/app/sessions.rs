@@ -26,9 +26,13 @@
 //! keeps the session.
 
 use super::{Message, Tangents};
+use crate::model::chords;
+use crate::model::structures::{Line, PartRef};
 use crate::controls::Control;
 use crate::model::matrix::Target;
 use crate::model::sessions::{self as ss, Log, SessionMeta, Summary};
+use crate::model::strips::{Strip, VZoom};
+use crate::model::unroll::Sounded;
 use serde_json::json;
 use soundcraft_playback::session_rec::{Listen, SessionCapture, SessionTap};
 use std::collections::{HashMap, HashSet};
@@ -63,9 +67,19 @@ pub enum SessMsg {
     /// The page's waveform pressed or dragged at a fraction of the length, and let go.
     Seek(f32),
     SeekEnd,
-    /// "create mixdown…": the save dialog, and where to.
-    Bounce,
-    BounceTo(Option<PathBuf>),
+    /// How the second strip shows the sound.
+    Style(crate::model::sound_view::Style),
+    /// A strip's vertical zoom: its slider moved (0 … 1) and let go, or the wheel over it.
+    VZoom(Strip, f32),
+    VZoomEnd(Strip),
+    VZoomTo(Strip, VZoom),
+    /// "export audio…": its formats shown or put away, one chosen, the save dialog, where to,
+    /// and a cancel (see `session_export`).
+    ExportOpen,
+    ExportFormat(crate::encode::Format),
+    Export,
+    ExportTo(Option<PathBuf>),
+    ExportCancel,
     /// First press arms, second deletes.
     Delete,
     /// The session's arrangement (see `arrange_view`).
@@ -95,7 +109,11 @@ struct Last {
     head: Option<String>,
     rev: u64,
     shape: u64,
+    harmony: Option<Harmony>,
 }
+
+/// The chord sounding and the name of the part playing, as the log keeps them.
+type Harmony = (Sounded, Option<String>);
 
 /// A session being armed or recorded.
 pub struct Live {
@@ -157,6 +175,10 @@ pub struct SessState {
     /// Unrolling or exporting in the background, and the arrangement view.
     pub job: Option<super::arrange_view::Job>,
     pub arr: Option<super::arrange_view::ArrView>,
+    /// A session's audio being exported, and the pictures of the last sessions opened (by their
+    /// ids and lengths).
+    pub export: Option<super::session_export::Job>,
+    pub pictures: Vec<((String, u64), super::session_strips::Pictures)>,
 }
 
 impl SessState {
@@ -170,12 +192,14 @@ impl SessState {
             page: None,
             job: None,
             arr: None,
+            export: None,
+            pictures: Vec::new(),
         }
     }
 
-    /// Wants quick ticks: armed, recording, or listening.
+    /// Wants quick ticks: armed, recording, listening, or working on something it shows.
     pub fn busy(&self) -> bool {
-        self.live.is_some() || self.page.as_ref().is_some_and(|p| p.listening.is_some()) || self.job.is_some() || self.arr.as_ref().is_some_and(|v| v.listening.is_some())
+        self.live.is_some() || self.export.is_some() || self.page.as_ref().is_some_and(|p| p.listening.is_some() || p.loading.is_some()) || self.job.is_some() || self.arr.as_ref().is_some_and(|v| v.listening.is_some())
     }
 }
 
@@ -370,6 +394,57 @@ impl Tangents {
         if let Err(e) = ss::write(&live.dir, &live.meta) {
             crate::applog::line(&format!("session: {e}"));
         }
+        self.log_harmony();
+    }
+
+    /// What sounds now: the chord (the part's over the hand's), and the part, progression row or
+    /// structure (with its part) playing.
+    fn harmony_now(&self) -> Harmony {
+        let s = self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding());
+        let voicing = self.chord_set().voicing;
+        let (root, words) = super::sections::sounding_words(&s, voicing);
+        let tones = s.pick.as_ref().and_then(|p| chords::realise(p, s.root, &s.mode, voicing)).map(|(_, c)| c.tones).unwrap_or_default();
+        let chord = if root.is_some() { Sounded { root, tones, words } } else { Sounded::default() };
+        (chord, self.part_name_now())
+    }
+
+    fn part_name_now(&self) -> Option<String> {
+        let play = self.sections.play.as_ref().filter(|p| !p.preview)?;
+        let named = |id: u64| self.super_meta().sections.iter().find(|s| s.id == id).map(|s| s.name.clone());
+        if let Some((id, _)) = play.part_at(play.beat) {
+            return named(id);
+        }
+        play.row_now()?;
+        Some(match self.super_playing()? {
+            (Line::Row(id), _) => self.super_row(id)?.name.clone(),
+            (Line::Structure(id), beat) => {
+                let s = self.super_structure(id)?;
+                let part = s.at(beat, |p| self.part_beats(p)).and_then(|t| s.items.get(t.item)).and_then(|it| match it.part {
+                    PartRef::Row(id) => self.super_row(id).map(|r| r.name.clone()),
+                    PartRef::Part(id) => named(id),
+                });
+                [Some(s.name.clone()), part].into_iter().flatten().filter(|n| !n.trim().is_empty()).collect::<Vec<_>>().join(" · ")
+            }
+        })
+    }
+
+    /// The chord or the part changed (one waiting for its bar or beat is logged when it comes
+    /// in), or the recording begins: logged.
+    fn log_harmony(&mut self) {
+        let first = self.sess.live.as_ref().is_some_and(|l| l.started && l.last.harmony.is_none());
+        if !first && (self.chords_pending() || !self.player.is_playing()) {
+            return;
+        }
+        let now = self.harmony_now();
+        let Some(live) = self.sess.live.as_mut().filter(|l| l.started) else { return };
+        let was = live.last.harmony.replace(now.clone());
+        let (chord, part) = now;
+        if was.as_ref().is_none_or(|w| w.0 != chord) {
+            live.event("chord", json!({"root": chord.root, "tones": chord.tones, "words": chord.words}));
+        }
+        if was.as_ref().is_none_or(|w| w.1 != part) {
+            live.event("part", json!({"name": part}));
+        }
     }
 
     /// A cued capture that began on the audio thread (the loop started over) is logged.
@@ -401,6 +476,7 @@ impl Tangents {
             self.log_moves(m);
         }
         self.log_mutes();
+        self.log_harmony();
         self.log_step_and_structure();
     }
 
@@ -494,6 +570,8 @@ impl Tangents {
     pub(super) fn session_tick(&mut self, now: Instant) {
         self.page_tick();
         self.arr_tick();
+        self.pictures_tick();
+        self.session_export_tick();
         let Some(live) = &self.sess.live else { return };
         if live.cap.ended() {
             self.end_session(Some("the sample rate changed"), true);
@@ -508,6 +586,7 @@ impl Tangents {
             return;
         }
         self.sample_controllers();
+        self.log_harmony();
         let playing = self.player.is_playing();
         let pos = self.player.position();
         let Some(live) = self.sess.live.as_mut() else { return };
@@ -1019,9 +1098,13 @@ pub(crate) mod tests {
         let _ = a.update(sess(SessMsg::NameInput("night take".into())));
         let _ = a.update(sess(SessMsg::NameDone));
         assert_eq!(a.sess.listed[0].name, "night take");
-        // Bounced where asked.
+        // Exported where asked.
         let to = a.project_dir().unwrap().join("bounce.wav");
-        let _ = a.update(sess(SessMsg::BounceTo(Some(to.clone()))));
+        let _ = a.update(sess(SessMsg::ExportFormat(crate::encode::Format::Wav)));
+        let _ = a.update(sess(SessMsg::ExportTo(Some(to.clone()))));
+        while a.sess.export.is_some() {
+            run_for(&mut a, 15);
+        }
         assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(sessions_dir(&a).join(&id).join(ss::MASTER)).unwrap());
         // Deleted: twice.
         let _ = a.update(sess(SessMsg::Delete));

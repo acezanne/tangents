@@ -16,7 +16,7 @@ fn escape() -> Message {
 
 /// Licences a crate may carry for tangents to ship it under the GPL, version 3 or later (SPDX
 /// ids; an "or" needs one of them allowed, an "and" all).
-const ALLOWED: [&str; 20] = [
+const ALLOWED: [&str; 21] = [
     "MIT",
     "MIT-0",
     "Apache-2.0",
@@ -35,6 +35,7 @@ const ALLOWED: [&str; 20] = [
     "CDLA-Permissive-2.0",
     "LGPL-2.1-or-later",
     "LGPL-3.0-or-later",
+    "LGPL-3.0",
     "GPL-3.0-or-later",
     "GPL-3.0-only",
 ];

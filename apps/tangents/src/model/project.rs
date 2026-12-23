@@ -166,6 +166,21 @@ pub struct Prefs {
     /// The events lane: hidden, open, its categories (None: its defaults; see `app::events`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<crate::model::events::EventPrefs>,
+    /// A session's page: how it shows the sound, the export's format (see `app::session_page`).
+    #[serde(default, skip_serializing_if = "is_default_page")]
+    pub session_page: SessionPagePrefs,
+}
+
+/// What a session's page keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionPagePrefs {
+    pub style: crate::model::sound_view::Style,
+    pub format: crate::encode::Format,
+}
+
+fn is_default_page(p: &SessionPagePrefs) -> bool {
+    *p == SessionPagePrefs::default()
 }
 
 /// The picture of the main output behind the window: the bottom-left button steps through
@@ -459,6 +474,7 @@ impl Default for Prefs {
             autorepeat_off: false,
             wrap_draw_off: false,
             events: None,
+            session_page: SessionPagePrefs::default(),
         }
     }
 }

@@ -107,7 +107,7 @@ pub fn make(app: &mut Tangents) -> Result<(), String> {
     for (file, part) in [("glass arpeggios.wav", None), ("glass arpeggios a.wav", Some("A"))] {
         let path = audio_dir.join(file);
         crate::audio_tracks::fixtures::write_wav(&path, &[0.0; 4800], 48_000)?;
-        app.record_mixdown(&path, part.map(String::from));
+        app.record_mixdown(&path, part.map(String::from), None);
     }
     made.push((save(app)?, 3 * 3600 + 600));
 

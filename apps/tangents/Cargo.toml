@@ -70,6 +70,8 @@ image.workspace = true
 # decoder) and reading zip archives of them (deflate through flate2's Rust backend, already in
 # the lockfile).
 craft-audio.workspace = true
+# "Export audio" as MP3 (see `encode`).
+mp3lame-encoder.workspace = true
 zip = { workspace = true, features = ["deflate-flate2", "deflate-flate2-zlib-rs"] }
 # The editing history (`history`): blobs compressed with the same deflate backend zip uses, and
 # named by their SHA-256 (both already in the lockfile).

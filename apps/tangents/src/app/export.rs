@@ -208,7 +208,7 @@ impl Tangents {
                 self.export.job = None;
                 match r {
                     Ok(()) => {
-                        self.record_mixdown(&path, part);
+                        self.record_mixdown(&path, part, None);
                         self.status = Some((format!("mixdown created: {name}"), std::time::Instant::now()));
                     }
                     Err(e) => self.report(Err(e)),
@@ -220,14 +220,15 @@ impl Tangents {
 
     /// A mixdown written to `path`, part `part` playing in it: one of the project's artifacts,
     /// a marker on its history's timeline at the step it is on now (see `model::artifacts`).
-    pub(super) fn record_mixdown(&mut self, path: &Path, part: Option<String>) {
+    /// `seconds`: its length (none: read from the file, a WAV).
+    pub(super) fn record_mixdown(&mut self, path: &Path, part: Option<String>, seconds: Option<f64>) {
         self.history_sync();
         let a = Artifact {
             id: crate::history::new_step_id(),
             kind: ArtifactKind::Mixdown,
             path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned(),
             created: crate::model::project::now(),
-            seconds: artifacts::wav_seconds(path).unwrap_or(0.0),
+            seconds: seconds.or_else(|| artifacts::wav_seconds(path)).unwrap_or(0.0),
             part,
             step: self.hist.head.clone(),
         };

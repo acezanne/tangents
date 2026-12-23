@@ -1,7 +1,8 @@
 //! A session's page (stage 1), where a recording lands when it ends and where the project's
 //! tiles and the toolbar's session counter open one: its name (renamable), when, how long in
-//! time and bars, the master's waveform to play, stop and scrub, a line of what was captured,
-//! "create mixdown…" (the master to a file), delete, and a way back. The editable arrangement
+//! time and bars, three pictures of it over one time scale to play, stop and scrub (see
+//! `session_strips`), a line of what was captured, "export audio…" (the master to a file, see
+//! `session_export`), delete, and a way back. The editable arrangement
 //! comes in the next stage; the page says so, quietly.
 //!
 //! Also here: the toolbar's list of the open project's sessions, and the sessions line of a
@@ -10,22 +11,31 @@
 use crate::ui::theme::Typeset as _;
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
+use super::session_strips::{Loading, Pictures};
+use crate::model::project::SessionPagePrefs;
 use crate::model::sessions::{self as ss, SessionMeta};
+use crate::model::strips::{Strip, VZoom, Z_MAX};
+use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
-use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::{Column, button, column, container, row, space, text, text_input};
-use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Renderer, Size, Task, Theme, mouse};
-use soundcraft_playback::session_rec::{Listening, PEAK_FRAMES, peak_of, read_peaks};
+use iced::{Alignment, Element, Length, Padding, Task};
+use soundcraft_playback::session_rec::{Listening, read_peaks};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The id of the page's name field.
 pub const NAME_ID: &str = "session-name";
-/// The page's column at most, and the waveform's height.
-const PAGE_W: f32 = 880.0;
-const WAVE_H: f32 = 150.0;
+/// The page's column at most.
+const PAGE_W: f32 = 1240.0;
+/// The page's text: its lines, its smaller ones (the notes, the export's), its title. (Larger
+/// than the panels': here is room.)
+const BODY: f32 = theme::TEXT_MD + 3.0;
+pub const SMALL: f32 = theme::TEXT_MD + 1.0;
+const TITLE: f32 = theme::TEXT_MD + 15.0;
+/// The zoom slider let go twice within this resets it.
+const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 /// The tile's sessions line: this many named, the rest counted.
 const TILE_NAMED: usize = 2;
 
@@ -33,7 +43,7 @@ const TILE_NAMED: usize = 2;
 pub struct Page {
     pub dir: PathBuf,
     pub meta: SessionMeta,
-    peaks: Vec<u8>,
+    pub peaks: Vec<u8>,
     pub name: String,
     pub delete_armed: bool,
     pub listening: Option<Listening>,
@@ -44,6 +54,18 @@ pub struct Page {
     /// Its arrangement's description, when it has one; "unroll again" pressed once.
     pub arrangement: Option<crate::model::unroll::ArrangeMeta>,
     pub unroll_armed: bool,
+    /// The sound's and the session's pictures, or their making (see `session_strips`); the
+    /// project's own drawn as it is now (what it was then is not kept any more).
+    pub pictures: Option<Pictures>,
+    pub loading: Option<Loading>,
+    pub as_it_is: bool,
+    /// Each strip's vertical zoom (while the page is open), and the slider last let go.
+    pub zoom: [VZoom; 3],
+    let_go: Option<(Strip, f32, Instant)>,
+    pub prefs: SessionPagePrefs,
+    /// "export audio…" is open; what went wrong with the last one.
+    pub exporting: bool,
+    pub export_error: Option<String>,
 }
 
 impl Page {
@@ -119,7 +141,16 @@ impl Tangents {
             resume: false,
             arrangement,
             unroll_armed: false,
+            pictures: None,
+            loading: None,
+            as_it_is: false,
+            zoom: [VZoom::default(); 3],
+            let_go: None,
+            prefs: self.projects.store.as_ref().map(|s| s.prefs().session_page).unwrap_or_default(),
+            exporting: false,
+            export_error: None,
         });
+        self.page_pictures();
     }
 
     pub(super) fn close_session_page(&mut self) {
@@ -185,11 +216,29 @@ impl Tangents {
                     self.listen_toggle();
                 }
             }
-            SessMsg::Bounce => return self.bounce_dialog(),
-            SessMsg::BounceTo(to) => {
-                let r = self.bounce_to(to);
+            SessMsg::Style(style) => self.page_prefs(|p| {
+                if p.prefs.style != style {
+                    p.zoom[Strip::Sound.index()] = VZoom::default();
+                }
+                p.prefs.style = style;
+            }),
+            SessMsg::VZoom(..) | SessMsg::VZoomTo(..) | SessMsg::VZoomEnd(_) => self.page_zoom(&m),
+            SessMsg::ExportOpen => {
+                if let Some(p) = &mut self.sess.page {
+                    p.exporting = !p.exporting;
+                    p.export_error = None;
+                }
+            }
+            SessMsg::ExportFormat(f) => self.page_prefs(|p| {
+                p.prefs.format = f;
+                p.export_error = None;
+            }),
+            SessMsg::Export => return self.session_export_dialog(),
+            SessMsg::ExportTo(to) => {
+                let r = self.session_export_start(to);
                 self.report(r);
             }
+            SessMsg::ExportCancel => self.session_export_cancel(),
             SessMsg::Delete => self.delete_session(),
             SessMsg::Arr(m) => return self.arr_msg(m),
             SessMsg::Toggle | SessMsg::Cancel => {}
@@ -233,29 +282,43 @@ impl Tangents {
         }
     }
 
-    fn bounce_dialog(&mut self) -> Task<Message> {
-        let Some(p) = &self.sess.page else { return Task::none() };
-        if !self.dialogs {
-            return Task::none();
+    /// The page's kept choices changed, and written.
+    fn page_prefs(&mut self, change: impl FnOnce(&mut Page)) {
+        let Some(p) = &mut self.sess.page else { return };
+        let was = p.prefs;
+        change(p);
+        let now = p.prefs;
+        if now == was {
+            return;
         }
-        let name = format!("{} {}.wav", self.projects.meta.name.trim(), p.meta.name.trim()).replace(['/', '\\', ':'], " ");
-        let mut dialog = rfd::AsyncFileDialog::new().set_title("create mixdown").set_file_name(name).add_filter("wav", &["wav"]);
-        if let Some(dir) = self.prefs_dir() {
-            dialog = dialog.set_directory(dir);
+        if let Some(store) = &self.projects.store {
+            let mut prefs = store.prefs();
+            prefs.session_page = now;
+            let r = store.write_prefs(&prefs);
+            self.report(r);
         }
-        Task::perform(dialog.save_file(), |f| Message::Sess(SessMsg::BounceTo(f.map(|f| f.path().to_path_buf()))))
     }
 
-    /// The master, copied to `to` (as the export does, a WAV where asked).
-    fn bounce_to(&mut self, to: Option<PathBuf>) -> Result<(), String> {
-        let (Some(p), Some(to)) = (&self.sess.page, to) else { return Ok(()) };
-        let from = p.dir.join(ss::MASTER);
-        std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
-        self.remember_dir(&to);
-        self.record_mixdown(&to, None);
-        let name = to.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        self.status = Some((format!("mixdown created: {name}"), Instant::now()));
-        Ok(())
+    /// A strip's vertical zoom: by its slider (about its middle; clicked twice, it is whole
+    /// again) or the wheel over it.
+    fn page_zoom(&mut self, m: &SessMsg) {
+        let Some(p) = &mut self.sess.page else { return };
+        match m {
+            SessMsg::VZoom(s, t) => {
+                let z = &mut p.zoom[s.index()];
+                *z = z.zoomed(Z_MAX.powf(t.clamp(0.0, 1.0)), 0.5);
+            }
+            SessMsg::VZoomTo(s, z) => p.zoom[s.index()] = *z,
+            SessMsg::VZoomEnd(s) => {
+                let (now, z) = (Instant::now(), p.zoom[s.index()].z);
+                let twice = p.let_go.is_some_and(|(l, was, at)| l == *s && (was / z - 1.0).abs() < 0.05 && now.saturating_duration_since(at) < DOUBLE_CLICK);
+                if twice {
+                    p.zoom[s.index()] = VZoom::default();
+                }
+                p.let_go = (!twice).then_some((*s, z, now));
+            }
+            _ => {}
+        }
     }
 
     fn delete_session(&mut self) {
@@ -281,15 +344,15 @@ impl Tangents {
 
     /// The page, in place of the editors.
     pub(super) fn session_page<'a>(&'a self, p: &'a Page) -> Element<'a, Message> {
-        let s = |m: SessMsg| Message::Sess(m);
-        let back = crate::ui::controls::action(format!("back to {}", crate::ui::tile::short(&self.projects.meta.name, 40)), Some(s(SessMsg::Close)));
+        let s = |m: SessMsg| Some(Message::Sess(m));
+        let back = controls::action_lg(format!("back to {}", crate::ui::tile::short(&self.projects.meta.name, 40)), s(SessMsg::Close), false);
         let name = text_input("name", &p.name)
             .id(NAME_ID)
             .on_input(|t| Message::Sess(SessMsg::NameInput(t)))
-            .on_submit(s(SessMsg::NameDone))
-            .type_size(theme::TEXT_MD + 7.0)
-            .padding([4, 6])
-            .width(Length::Fixed(360.0))
+            .on_submit(Message::Sess(SessMsg::NameDone))
+            .type_size(TITLE)
+            .padding([5, 8])
+            .width(Length::Fixed(480.0))
             .style(theme::field);
         let m = &p.meta;
         let facts = format!(
@@ -300,61 +363,28 @@ impl Tangents {
             m.passes.max(1),
             if m.passes.max(1) == 1 { "pass" } else { "passes" }
         );
-        let head = p.head();
-        let playing = p.listening.is_some();
-        let play = button(container(icon(if playing { Icon::Stop } else { Icon::Play }, 15.0, theme::text())).center(Length::Fill))
-            .width(32)
-            .height(32)
-            .padding(0)
-            .style(theme::play_button(playing))
-            .on_press(s(SessMsg::Listen));
-        let rate = f64::from(m.rate.max(1));
-        let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).type_size(TEXT_SM).color(theme::text_dim());
-        let bar = text(format!("bar {}", ss::bar_beat(head, m))).type_size(TEXT_SM).color(theme::text_faint());
-        let transport = row![play, time, bar].spacing(12).align_y(Alignment::Center);
-        let wave =
-            canvas::Canvas::new(Wave { peaks: &p.peaks, frames: m.frames, head, bar_frames: m.bar_frames() }).width(Length::Fill).height(WAVE_H);
-        let wave = container(wave).style(|_: &Theme| container::Style {
-            background: Some(iced::Background::Color(theme::grid_field())),
-            border: iced::Border { color: theme::ink(14), width: 1.0, radius: 6.0.into() },
-            ..container::Style::default()
-        });
-        let mut notes = Column::new().spacing(4);
-        notes = notes.push(text(format!("captured: {}", summary_text(m))).type_size(CAPTION).color(theme::text_dim()));
-        if m.edited {
-            notes = notes.push(text("edited while recording: only the audio is exact").type_size(CAPTION).color(theme::error()));
-        }
-        if m.recovered {
-            notes = notes.push(text("recovered after an interruption").type_size(CAPTION).color(theme::text_dim()));
-        }
-        if m.dropped > 0 {
-            notes = notes
-                .push(text(format!("{} ms lost to a busy disk", m.dropped * 1000 / u64::from(m.rate.max(1)))).type_size(CAPTION).color(theme::error()));
-        }
+        let export = if p.exporting { "export audio" } else { "export audio…" };
         let delete = if p.delete_armed { "delete: sure?" } else { "delete" };
-        let actions = row![
-            crate::ui::controls::action("create mixdown…", Some(s(SessMsg::Bounce))),
-            crate::ui::controls::action(delete, Some(s(SessMsg::Delete))),
-            space().width(Length::Fill),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        let actions = row![controls::action_lg(export, s(SessMsg::ExportOpen), p.exporting), controls::action_lg(delete, s(SessMsg::Delete), false)]
+            .spacing(14)
+            .align_y(Alignment::Center);
+        let mut actions = column![actions].spacing(14);
+        if p.exporting || self.sess.export.is_some() {
+            actions = actions.push(self.session_export_panel(p));
+        }
         let page = column![
             back,
-            column![name, text(facts).type_size(TEXT_SM).color(theme::text_dim())].spacing(6),
-            column![wave, transport].spacing(10),
-            notes,
+            column![name, text(facts).type_size(BODY).color(theme::text_dim())].spacing(8),
+            column![self.session_strips(p), page_transport(p)].spacing(14),
+            page_notes(p),
             actions,
             self.page_arrangement(p),
-            space().height(Length::Fill),
         ]
-        .spacing(22)
+        .spacing(24)
         .max_width(PAGE_W);
-        container(page)
-            .center_x(Length::Fill)
-            .height(Length::Fill)
-            .padding(Padding { top: 18.0, bottom: theme::OUTER + 6.0, left: theme::OUTER + 24.0, right: theme::OUTER + 24.0 })
-            .into()
+        let side = theme::OUTER + 24.0;
+        let page = container(page).center_x(Length::Fill).padding(Padding { top: 14.0, bottom: theme::OUTER + 12.0, left: side, right: side });
+        theme::scroll(page).width(Length::Fill).height(Length::Fill).into()
     }
 
     /// The toolbar's list of the open project's sessions.
@@ -420,86 +450,37 @@ impl Tangents {
     }
 }
 
-/// The master's waveform with bar lines and the playhead; a press or drag scrubs.
-struct Wave<'a> {
-    peaks: &'a [u8],
-    frames: u64,
-    head: u64,
-    bar_frames: f64,
+/// Play or stop, the time and the bar.
+fn page_transport(p: &Page) -> Element<'_, Message> {
+    let (m, head, playing) = (&p.meta, p.head(), p.listening.is_some());
+    let play = button(container(icon(if playing { Icon::Stop } else { Icon::Play }, 21.0, theme::text())).center(Length::Fill))
+        .width(46)
+        .height(46)
+        .padding(0)
+        .style(theme::play_button(playing))
+        .on_press(Message::Sess(SessMsg::Listen));
+    let rate = f64::from(m.rate.max(1));
+    let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).type_size(theme::TEXT_MD + 7.0).color(theme::text());
+    let bar = text(format!("bar {}", ss::bar_beat(head, m))).type_size(BODY).color(theme::text_dim());
+    row![play, time, bar].spacing(16).align_y(Alignment::Center).into()
 }
 
-#[derive(Default)]
-struct WaveState {
-    pressed: bool,
-}
-
-impl canvas::Program<Message> for Wave<'_> {
-    type State = WaveState;
-
-    fn update(&self, state: &mut WaveState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Message>> {
-        let at = |p: Point| Message::Sess(SessMsg::Seek(((p.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0)));
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                cursor.position_in(bounds)?;
-                state.pressed = true;
-                Some(Action::publish(at(cursor.position()?)).and_capture())
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => Some(Action::publish(at(cursor.position()?)).and_capture()),
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
-                state.pressed = false;
-                Some(Action::publish(Message::Sess(SessMsg::SeekEnd)).and_capture())
-            }
-            _ => None,
-        }
+/// What was captured, and what to know about it.
+fn page_notes(p: &Page) -> Element<'_, Message> {
+    let m = &p.meta;
+    let line = |t: String, c| text(t).type_size(SMALL).color(c);
+    let mut notes = Column::new().spacing(5).push(line(format!("captured: {}", summary_text(m)), theme::text_dim()));
+    if m.edited {
+        notes = notes.push(line("edited while recording: only the audio is exact".into(), theme::error()));
     }
-
-    fn draw(&self, state: &WaveState, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
-        let _ = state;
-        let (w, h) = (bounds.width, bounds.height);
-        let total = self.frames.max(1) as f64;
-        let mut f = Frame::new(renderer, Size::new(w, h));
-        {
-            // Bar lines, thinned to every 2^n when they crowd.
-            let bars = (total / self.bar_frames.max(1.0)).ceil() as u64;
-            let mut every = 1u64;
-            while bars > 0 && w / (bars as f32 / every as f32) < 8.0 {
-                every *= 2;
-            }
-            for b in (0..=bars).step_by(every as usize) {
-                let x = (b as f64 * self.bar_frames / total * f64::from(w)) as f32;
-                if x > w {
-                    break;
-                }
-                f.stroke(
-                    &Path::line(Point::new(x.round() + 0.5, 0.0), Point::new(x.round() + 0.5, h)),
-                    Stroke::default().with_width(1.0).with_color(theme::ink(14)),
-                );
-            }
-            let n = self.peaks.len();
-            let mid = h / 2.0;
-            let cols = w.max(1.0) as usize;
-            // Each column the loudest of its peaks; the file's last peaks span the frames.
-            let per = (total / PEAK_FRAMES as f64) / cols as f64;
-            let path = Path::new(|b| {
-                for c in 0..cols {
-                    let a = (c as f64 * per) as usize;
-                    let z = (((c + 1) as f64 * per) as usize).max(a + 1).min(n);
-                    let p = self.peaks.get(a.min(n.saturating_sub(1))..z).map_or(0.0, |s| s.iter().copied().map(peak_of).fold(0.0, f32::max));
-                    let y = (p.sqrt() * (mid - 2.0)).max(0.5);
-                    b.move_to(Point::new(c as f32 + 0.5, mid - y));
-                    b.line_to(Point::new(c as f32 + 0.5, mid + y));
-                }
-            });
-            if n > 0 {
-                f.stroke(&path, Stroke::default().with_width(1.0).with_color(theme::fade(theme::spectrum(), 0.75)));
-            }
-        }
-        let x = (self.head as f64 / total * f64::from(w)) as f32;
-        f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.5).with_color(theme::accent()));
-        vec![f.into_geometry()]
+    if m.recovered {
+        notes = notes.push(line("recovered after an interruption".into(), theme::text_dim()));
     }
-
-    fn mouse_interaction(&self, state: &WaveState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        if state.pressed || cursor.is_over(bounds) { mouse::Interaction::Pointer } else { mouse::Interaction::default() }
+    if m.dropped > 0 {
+        notes = notes.push(line(format!("{} ms lost to a busy disk", m.dropped * 1000 / u64::from(m.rate.max(1))), theme::error()));
     }
+    if p.as_it_is {
+        notes = notes.push(line("the third picture shows the project as it is now: what it was then is no longer in its history".into(), theme::text_faint()));
+    }
+    notes.into()
 }

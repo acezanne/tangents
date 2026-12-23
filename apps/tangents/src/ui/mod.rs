@@ -26,6 +26,7 @@ pub mod edge_handle;
 pub mod glow;
 pub mod glow_pad;
 pub mod head_buttons;
+pub mod heat;
 pub mod guard;
 pub mod dub;
 pub mod duck;

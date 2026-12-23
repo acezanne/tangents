@@ -51,6 +51,9 @@ const CALLS: &[&str] = &[
 
 /// Each raw call site allowed: the file (under `src/app`), the call, how many, and why.
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
+    ("session_export.rs", "controls::group_sm(", 1, "ui only: the file format an export is written in"),
+    ("session_strips.rs", "vertical_slider(", 1, "ui only: a strip's vertical zoom (how it is seen)"),
+    ("session_strips.rs", "controls::group(", 1, "ui only: how the strip draws the sound"),
     ("arrange_view.rs", "controls::group(", 1, "ui only: the notes coloured by track or by note (the look)"),
     ("audio_view.rs", "controls::group(", 2, "owner decision: an audio track's loop or one-shot; settings: the recording helper's mono or stereo"),
     ("audio_view.rs", "group_padded(", 1, "owner decision: an audio loop's bars"),

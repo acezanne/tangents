@@ -47,6 +47,7 @@ mod device_data;
 mod drum_tracks;
 mod ducking;
 mod duplicate;
+mod encode;
 mod extract;
 mod gm_bank;
 mod history;
