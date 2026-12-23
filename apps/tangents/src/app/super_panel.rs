@@ -15,7 +15,6 @@ use crate::model::super_chords::{InkMode, Knob, NameWeight};
 use crate::ui::chord_sheet;
 use crate::ui::color_picker;
 use crate::ui::controls;
-use crate::ui::key_panel::Part;
 use crate::ui::menu;
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, Typeset as _};
@@ -75,9 +74,8 @@ impl Tangents {
     fn side_key(&self) -> Element<'_, Message> {
         let (root, mode) = self.super_key();
         let geo = key_panel::narrow_geo(KEY_W);
-        let part = if self.super_ui.look.tab { Part::Tab } else { Part::Staff };
         let show =
-            KeyShow { root, mode, geo, mode_w: key_panel::MODES_W_NARROW, top: self.super_ui.list_top, one: Some(part), play: self.super_key_play() };
+            KeyShow { root, mode, geo, mode_w: key_panel::MODES_W_NARROW, top: self.super_ui.list_top, one: Some(self.super_ui.look.key_view), play: self.super_key_play() };
         let body = self.key_body(&show).map(|m| match m {
             Message::KeyPanel(k) => msg(SuperMsg::Key(k)),
             m => m,

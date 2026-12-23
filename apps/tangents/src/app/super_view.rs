@@ -1,7 +1,8 @@
 //! The super matrix window's view (its state and messages: `super_matrix`): the title strip with
 //! the chord options and the key, the grid (a row a chord quality, a column a root, by fifths or
 //! semitones from the tonic), under it the chords played (see
-//! `super_played`), the scratchpad and the progression rows, and right of
+//! `super_played`), the scratchpad, the progression rows and the structures (see
+//! `super_structures`), and right of
 //! them the side panel while it is open (see `super_panel`).
 //!
 //! The cells are the chord panel's (see `Tangents::matrix_block`), as high as fills the window
@@ -20,6 +21,7 @@ use super::{Message, Tangents};
 use crate::model::chords::{Abs, Scale};
 use crate::model::progressions::Progression;
 use crate::model::scales::NOTE_NAMES;
+use crate::model::structures::Line;
 use crate::model::super_chords::{self, InkMode, NameWeight, QUALITIES, SheetLook};
 use crate::ui::backdrop::Backdrop;
 use crate::ui::controls;
@@ -44,9 +46,9 @@ const GAP: f32 = ROW_GAP;
 const HEAD_H: f32 = 18.0;
 /// The scratchpad's blocks, a progression row's height, its name's and its buttons' room.
 pub(super) const PAD_H: f32 = 32.0;
-const ROW_H: f32 = 34.0;
-const NAME_W: f32 = 86.0;
-const TOOLS_W: f32 = 84.0;
+pub(super) const ROW_H: f32 = 34.0;
+pub(super) const NAME_W: f32 = 86.0;
+pub(super) const TOOLS_W: f32 = 84.0;
 /// A block's edge to drag.
 const EDGE_W: f32 = 7.0;
 /// The most of the window's height the scratchpad and the rows take (they scroll past it).
@@ -62,17 +64,16 @@ pub(super) fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Positi
     iced::widget::tooltip(e, container(text(s).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
 }
 
+/// A block's small button (none: it does nothing now).
+pub(super) fn small_button<'a>(face: impl Into<Element<'a, Message>>, on: Option<SuperMsg>) -> Element<'a, Message> {
+    button(container(face).center(Length::Fill)).width(13).height(13).padding(0).style(theme::icon_button(true)).on_press_maybe(on.map(msg)).into()
+}
+
 /// A small button over a block's corner, there while the pointer is on the block (else an empty
 /// place of the same shape).
 fn corner<'a>(which: Icon, on: Option<SuperMsg>, h: f32, solid: bool) -> Element<'a, Message> {
     let Some(m) = on else { return space().into() };
-    let b = button(container(crate::ui::icons::icon(which, 8.0, theme::text())).center(Length::Fill))
-        .width(13)
-        .height(13)
-        .padding(0)
-        .style(theme::icon_button(true))
-        .on_press(msg(m));
-    let b = container(b).style(move |_| container::Style {
+    let b = container(small_button(icon(which, 8.0, theme::text()), Some(m))).style(move |_| container::Style {
         background: solid.then(|| theme::panel_ground().into()),
         border: iced::Border { radius: 999.0.into(), ..iced::Border::default() },
         ..container::Style::default()
@@ -120,7 +121,7 @@ impl Tangents {
         let size = u.size();
         let inner = self.super_inner();
         let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(SuperMsg::Drag));
-        let lower = column![self.super_played_row(), self.super_pad(inner), self.super_progressions(inner)].spacing(10);
+        let lower = column![self.super_played_row(), self.super_pad(inner), self.super_progressions(inner), self.super_structures(inner)].spacing(10);
         let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
             .padding(Padding { top: 10.0, right: SIDE, bottom: SIDE, left: SIDE })
             .max_height((size.height - TITLE_H) * LOWER_SHARE)
@@ -143,6 +144,7 @@ impl Tangents {
         // The chord dragged, under the pointer.
         let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging).and_then(|s| self.super_chord(s)), u.at) {
             (Some(a), Some(at)) => iced::widget::pin(self.super_block(&a, (62.0, 26.0), true, true)).x(at.x - 31.0).y(at.y - 13.0).into(),
+            (None, Some(at)) if u.dragging => self.item_ghost(at),
             _ => iced::widget::pin(space()).into(),
         };
         let mut layers = stack![Backdrop, ground, strip, content, ghost];
@@ -296,8 +298,8 @@ impl Tangents {
         let fit = pad_rows(w, n);
         let (per, bw) = fit;
         let lit = self.super_lit();
-        let at = match u.over {
-            Some(Over::Pad(i)) if u.dragging => Some(i),
+        let at = match self.super_landing() {
+            Some(Over::Pad(i)) => Some(i),
             _ => None,
         };
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
@@ -349,7 +351,7 @@ impl Tangents {
         let head = row![caption("progressions"), space().width(Length::Fill), add].align_y(Alignment::Center);
         let mut col = column![head].spacing(4);
         for r in rows {
-            let at = playing.filter(|p| p.0 == r.id).map(|p| p.1);
+            let at = playing.filter(|p| p.0 == Line::Row(r.id)).map(|p| p.1);
             col = col.push(self.super_progression(r, lane, scale, bar, at));
         }
         col.into()
@@ -358,10 +360,27 @@ impl Tangents {
     fn super_progression(&self, r: Progression, w: f32, scale: f32, bar: f64, at: Option<f64>) -> Element<'_, Message> {
         let id = r.id;
         let some = !r.blocks.is_empty();
-        let on = self.super_row_on(id);
-        let play = menu::icon_button(if on { Icon::Pause } else { Icon::Play }, 12.0, some.then_some(msg(SuperMsg::Play(id))), on);
-        let play = tip(play, "play this row round and round: with the song running the tracks follow it", Position::Top);
-        let name: Element<'_, Message> = match self.super_ui.renaming.as_ref().filter(|n| n.0 == id) {
+        let on = self.super_line_on(Line::Row(id));
+        let play = play_button(on, some.then_some(SuperMsg::Play(id)));
+        let name = self.super_name(Line::Row(id), &r.name, on, SuperMsg::Rename(id));
+        let kept = !self.super_meta().progressions.is_empty();
+        let part: Element<'_, Message> = if self.super_in_room() {
+            space().into()
+        } else {
+            tip(controls::action("→ part", some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top)
+        };
+        let trash = tip(menu::icon_button(Icon::Trash, 12.0, kept.then_some(msg(SuperMsg::DeleteRow(id))), false), "delete the row", Position::Top);
+        let tools = row![space().width(Length::Fill), part, trash].spacing(4).align_y(Alignment::Center).width(TOOLS_W);
+        row![play, name, self.super_lane(r, w, scale, bar, at), tools]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .height(ROW_H)
+            .into()
+    }
+
+    /// The name of a row or a structure, `NAME_W` wide: a press on it renames it (`rename`).
+    pub(super) fn super_name(&self, line: Line, name: &str, on: bool, rename: SuperMsg) -> Element<'_, Message> {
+        let name: Element<'_, Message> = match self.super_ui.renaming.as_ref().filter(|n| n.0 == line) {
             Some((_, typed)) => text_input("name", typed)
                 .id(super::super_matrix::NAME_ID)
                 .on_input(|t| msg(SuperMsg::Name(t)))
@@ -371,30 +390,18 @@ impl Tangents {
                 .style(theme::field)
                 .into(),
             None => {
-                let words = text(r.name.clone())
+                let words = text(name.to_string())
                     .type_size(theme::TEXT_SM)
                     .color(if on { theme::text() } else { theme::text_dim() })
                     .wrapping(text::Wrapping::None);
                 tip(
-                    mouse_area(container(words).width(NAME_W).clip(true)).on_press(msg(SuperMsg::Rename(id))).interaction(Interaction::Text),
+                    mouse_area(container(words).width(NAME_W).clip(true)).on_press(msg(rename)).interaction(Interaction::Text),
                     "rename",
                     Position::Top,
                 )
             }
         };
-        let kept = !self.super_meta().progressions.is_empty();
-        let part: Element<'_, Message> = if self.super_in_room() {
-            space().into()
-        } else {
-            tip(controls::action("→ part", some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top)
-        };
-        let trash = tip(menu::icon_button(Icon::Trash, 12.0, kept.then_some(msg(SuperMsg::DeleteRow(id))), false), "delete the row", Position::Top);
-        let tools = row![space().width(Length::Fill), part, trash].spacing(4).align_y(Alignment::Center).width(TOOLS_W);
-        row![play, container(name).width(NAME_W), self.super_lane(r, w, scale, bar, at), tools]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .height(ROW_H)
-            .into()
+        container(name).width(NAME_W).into()
     }
 
     /// A row's lane: its bar lines, its blocks as long as they last, where a chord dropped
@@ -412,8 +419,8 @@ impl Tangents {
         }
         let edge = u.edge.as_ref().filter(|e| e.row == r.id);
         let playing = at.and_then(|b| r.block_at(b));
-        let drop_at = match u.over {
-            Some(Over::Row(id, i)) if id == r.id && u.dragging => Some(i),
+        let drop_at = match self.super_landing() {
+            Some(Over::Row(id, i)) if id == r.id => Some(i),
             _ => None,
         };
         let mut blocks = Row::new().height(h);
@@ -464,6 +471,12 @@ impl Tangents {
             .on_exit(msg(SuperMsg::HoverOut(src)))
             .into()
     }
+}
+
+/// A row's or a structure's play button (none: it has nothing to play).
+pub(super) fn play_button<'a>(on: bool, play: Option<SuperMsg>) -> Element<'a, Message> {
+    let play = menu::icon_button(if on { Icon::Pause } else { Icon::Play }, 12.0, play.map(msg), on);
+    tip(play, "play this round and round: with the song running the tracks follow it", Position::Top)
 }
 
 /// A block's length as shown: the one held at its edge as dragged.

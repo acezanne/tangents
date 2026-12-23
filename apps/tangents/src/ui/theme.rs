@@ -37,9 +37,6 @@ pub struct Palette {
     /// and key panels' right sides; see [`secondary_bg`]).
     pub secondary: Color,
     pub accent: Color,
-    /// The crossfader's band (see `ui::crossfader`); `None`: the main background (see
-    /// [`crossfader_bg`]).
-    pub crossfader: Option<Color>,
 }
 
 impl Palette {
@@ -51,7 +48,6 @@ impl Palette {
         panel: Color::from_rgb8(14, 11, 32),
         secondary: Color::from_rgb8(82, 79, 128),
         accent: Color::from_rgb8(0xc9, 0xa2, 0xff),
-        crossfader: None,
     };
 
     /// The light default (provisional): a warm, grayish "millennial beige".
@@ -62,7 +58,6 @@ impl Palette {
         panel: Color::from_rgb8(0xe9, 0xe4, 0xdb),
         secondary: Color::from_rgb8(0xcf, 0xc8, 0xbb),
         accent: Color::from_rgb8(0x6a, 0x3f, 0xc0),
-        crossfader: None,
     };
 
     pub fn defaults(mode: Mode) -> Palette {
@@ -85,7 +80,6 @@ impl Palette {
             panel: pick(&c.panel, d.panel),
             secondary: pick(&c.secondary, d.secondary),
             accent: pick(&c.accent, d.accent),
-            crossfader: c.crossfader.as_deref().and_then(crate::model::theme::parse_hex).map(|[r, g, b]| Color::from_rgb8(r, g, b)),
         })
     }
 }
@@ -163,12 +157,6 @@ fn bytes(c: Color) -> [u8; 3] {
 /// The main background (the backdrop, the window's clear colour, "holes" punched in controls).
 pub fn background() -> Color {
     current().background
-}
-
-/// The crossfader's band (opaque): its own colour if one is set, else the main background.
-pub fn crossfader_bg() -> Color {
-    let p = current();
-    p.crossfader.unwrap_or(p.background)
 }
 
 /// The text and icon ink at `alpha` (0–255): white in dark mode, a warm black in light mode. The
@@ -313,6 +301,10 @@ pub fn line() -> Color {
 }
 pub fn line_strong() -> Color {
     ink(41)
+}
+/// The section tabs' lines (see `ui::section_tabs`): between [`line_strong`] and the faint text.
+pub fn line_tabs() -> Color {
+    ink(if is_dark() { 72 } else { 82 })
 }
 
 pub fn accent() -> Color {

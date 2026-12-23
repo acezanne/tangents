@@ -324,7 +324,7 @@ impl Tangents {
         }
         // The panel on sound, where the bars found are (its time group).
         r.panel.expanded = true;
-        (r.panel.rest, r.panel.shown) = (crate::ui::crossfader::Rest::Left, 0.0);
+        r.panel.rest = crate::ui::section_tabs::Rest::Left;
         true
     }
 }

@@ -24,8 +24,8 @@ pub enum Backdrop {
     Plain,
 }
 
-/// One mode's colours ("#rrggbb"): the four of the theme and the crossfader's band; `None`: the
-/// mode's default.
+/// One mode's colours ("#rrggbb"): the four of the theme; `None`: the mode's
+/// default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeColors {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,10 +38,6 @@ pub struct ModeColors {
     pub secondary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
-    /// The crossfader's band (see `ui::crossfader`); `None`: the main background, as it always
-    /// was (UI only).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crossfader: Option<String>,
 }
 
 impl ModeColors {
@@ -291,7 +287,7 @@ mod tests {
             backdrop: Backdrop::Plain,
             timing: crate::model::timing::TimingLook::default(),
             dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
-            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), secondary: None, accent: None, crossfader: Some("#e6dcd6".into()) },
+            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), secondary: None, accent: None },
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
             auto_automate_off: true,
             overdub_once: true,
@@ -312,7 +308,6 @@ mod tests {
         assert!(text.contains("\"curve_colour\":\"cyan\""), "{text}");
         assert!(text.contains("\"selection_colour\":\"amber\""), "{text}");
         assert!(text.contains("\"glow\":{\"x\":600,\"y\":-250}"), "{text}");
-        assert!(text.contains("\"crossfader\":\"#e6dcd6\""), "{text}");
         let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, t);
         // An older file, with no theme: the defaults.
@@ -330,7 +325,10 @@ mod tests {
         // A theme kept before the selection's colour was a setting: the default.
         let before: ThemePrefs = serde_json::from_str(r#"{"mode":"light","curve_colour":"mint"}"#).unwrap();
         assert_eq!((before.curve_colour, before.selection_colour), (CurveColour::Mint, CurveColour::White));
-        assert!(before.light.crossfader.is_none() && old.theme.dark.crossfader.is_none(), "the crossfader on the main background unless set");
+        // One from when the section switch's band had a colour of its own: read, the colour dropped.
+        let band: ThemePrefs = serde_json::from_str(r##"{"mode":"light","light":{"panel":"#e8e3da","crossfader":"#e6dcd6"}}"##).unwrap();
+        assert_eq!(band.light, ModeColors { panel: Some("#e8e3da".into()), ..ModeColors::default() });
+        assert!(!serde_json::to_string(&band).unwrap().contains("crossfader"));
         assert!(old.theme.glow.is_centre(), "no glow unless set");
         // Prefs from when the notes could be drawn as waves: read, the word dropped.
         let waves: ThemePrefs = serde_json::from_str(r#"{"mode":"light","notes_as_waves":false}"#).unwrap();

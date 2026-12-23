@@ -5,6 +5,7 @@
 //! the chord panel's do. One from outside brings a scale of its own (see `chords::off`), by its
 //! quality ([`Quality::mode`]).
 
+use super::spelling::Part;
 use super::chords::{Abs, Implied, Kind, Scale};
 use serde::{Deserialize, Serialize};
 
@@ -149,8 +150,12 @@ pub enum InkMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SheetLook {
-    /// The side panel is open; its key's notes as tablature (else on a staff).
+    /// The side panel is open; how its key's notes are shown.
     pub panel: bool,
+    pub key_view: Part,
+    /// Read only: as it was kept while there were two ways ([`SheetLook::checked`] makes it
+    /// [`Part::Tab`]; the staff of then, false, is the present default).
+    #[serde(skip_serializing)]
     pub tab: bool,
     /// The columns up by semitones, not by fifths.
     pub chromatic: bool,
@@ -188,6 +193,7 @@ impl Default for SheetLook {
     fn default() -> SheetLook {
         SheetLook {
             panel: false,
+            key_view: Part::Staff,
             tab: false,
             chromatic: false,
             absolute: false,
@@ -265,6 +271,9 @@ impl SheetLook {
         if std::mem::take(&mut self.ink_fixed) {
             self.ink_mode = InkMode::Fixed;
         }
+        if std::mem::take(&mut self.tab) {
+            self.key_view = Part::Tab;
+        }
         for k in Knob::ALL {
             self.set(k, self.get(k));
         }
@@ -334,6 +343,10 @@ mod tests {
         let high = SheetLook { ink_mode: InkMode::HighContrast, ..SheetLook::default() };
         let kept = serde_json::to_string(&high).unwrap();
         assert!(!kept.contains("ink_fixed"));
+        // The key's notes: from before the keyboard was one of the ways, and since.
+        assert_eq!([r#"{"tab":true}"#, r#"{"tab":false}"#, "{}"].map(|s| read(s).key_view), [Part::Tab, Part::Staff, Part::Staff]);
+        let keyboard = SheetLook { key_view: Part::Keyboard, ..SheetLook::default() };
+        assert_eq!(read(&serde_json::to_string(&keyboard).unwrap()), keyboard);
         assert_eq!(read(&kept), high);
     }
 

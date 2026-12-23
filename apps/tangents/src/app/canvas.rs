@@ -59,6 +59,7 @@ pub struct Snapshot {
     pub scratchpad: Vec<crate::model::chords::Abs>,
     /// The progression rows (see `super_matrix`).
     pub progressions: Vec<crate::model::progressions::Progression>,
+    pub structures: Vec<crate::model::structures::Structure>,
     /// The canvas groups muted and soloed (see `groups`).
     pub group_muted: Vec<u64>,
     pub group_soloed: Vec<u64>,
@@ -185,6 +186,7 @@ impl CanvasState {
             sections: m.sections.clone(),
             scratchpad: m.scratchpad.clone(),
             progressions: m.progressions.clone(),
+            structures: m.structures.clone(),
             group_muted: m.group_muted.clone(),
             group_soloed: m.group_soloed.clone(),
             depth: m.chords.depth,
@@ -1022,6 +1024,7 @@ impl Tangents {
                 sections: self.projects.meta.sections.clone(),
                 scratchpad: self.projects.meta.scratchpad.clone(),
                 progressions: self.projects.meta.progressions.clone(),
+                structures: self.projects.meta.structures.clone(),
                 group_muted: self.projects.meta.group_muted.clone(),
                 group_soloed: self.projects.meta.group_soloed.clone(),
                 depth: self.projects.meta.chords.depth,
@@ -1082,6 +1085,7 @@ impl Tangents {
                 sections: self.projects.meta.sections.clone(),
                 scratchpad: self.projects.meta.scratchpad.clone(),
                 progressions: self.projects.meta.progressions.clone(),
+                structures: self.projects.meta.structures.clone(),
                 group_muted: self.projects.meta.group_muted.clone(),
                 group_soloed: self.projects.meta.group_soloed.clone(),
                 depth: self.projects.meta.chords.depth,
@@ -1158,6 +1162,7 @@ impl Tangents {
             self.projects.set_sections(snap.sections);
             self.projects.set_scratchpad(snap.scratchpad);
             self.projects.set_progressions(snap.progressions);
+            self.projects.set_structures(snap.structures);
             self.projects.set_group_flags(snap.group_muted, snap.group_soloed);
             self.projects.set_depth(snap.depth);
             let field = snap.chord_set.onto(&self.projects.meta.chords);

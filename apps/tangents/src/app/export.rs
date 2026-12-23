@@ -238,10 +238,10 @@ impl Tangents {
     /// whole cycle of it takes, and whether the part ends with them (see
     /// `model::sections::mixdown_loops`).
     pub(super) fn mixdown_part(&self) -> Option<(Section, u32, bool)> {
-        // (A progression row playing is mixed down as a part is: see `super_matrix`.)
+        // (A progression row or a structure playing is mixed down as a part is: see `super_matrix`.)
         let s = match self.part_playing() {
             Some(id) => self.projects.meta.sections.iter().find(|s| s.id == id)?.clone(),
-            None => self.row_section(self.row_driving()?)?,
+            None => self.line_section(self.row_driving()?)?,
         };
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let arrangement = self.loop_beats();

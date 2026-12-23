@@ -733,7 +733,7 @@ fn a_progression_row_changes_the_chords_when_a_part_with_the_same_changes_does_a
         if by_row {
             r.a.projects.set_progressions(vec![row.clone()]);
             let _ = r.a.update(Message::Super(SuperMsg::Play(3)));
-            assert_eq!((r.a.row_driving(), r.a.part_playing()), (Some(3), None), "a row is no part");
+            assert_eq!((r.a.row_driving(), r.a.part_playing()), (Some(Line::Row(3)), None), "a row is no part");
         } else {
             r.a.projects.set_sections(vec![Section { id: 9, name: "A".into(), beats: 12.0, steps: row.steps(0, "major") }]);
             let _ = r.a.update(Message::Section(SectionMsg::Play(9)));
@@ -788,8 +788,8 @@ fn a_row_plays_over_the_hands_chord_follows_its_edits_and_gives_way_to_the_hand(
     // Its chord changed while it plays: heard.
     row.blocks[0].chord = abs_sound(10, false).pick.unwrap().abs.unwrap();
     r.a.projects.set_progressions(vec![row]);
-    let s = r.a.row_section(1).unwrap();
-    r.a.row_play_changed(1, &s);
+    let s = r.a.line_section(Line::Row(1)).unwrap();
+    r.a.row_play_changed(Line::Row(1), &s);
     r.run(6.0);
     assert_eq!(r.c4_at(6.0), 58, "b flat's");
     // Stopped: the hand's chord again.
@@ -802,4 +802,75 @@ fn a_row_plays_over_the_hands_chord_follows_its_edits_and_gives_way_to_the_hand(
     r.run(13.0);
     r.pick(Some(3));
     assert_eq!(r.a.row_driving(), None);
+}
+
+#[test]
+fn a_structure_changes_the_chords_as_one_long_part_does_and_so_does_its_mixdown() {
+    use crate::app::super_matrix::SuperMsg;
+    use crate::app::super_structures::StructureMsg;
+    use crate::model::progressions::Progression;
+    use crate::model::structures::{Item, PartRef, Structure};
+    let mut row = Progression { id: 3, name: "row 1".into(), blocks: Vec::new() };
+    for (root, beats) in [(10, 4.0), (5, 2.0)] {
+        row.insert(usize::MAX, abs_sound(root, false).pick.unwrap().abs.unwrap(), beats);
+    }
+    // (The song part, of the same id as the row, is in a key of its own.)
+    let a = Section { id: 3, name: "A".into(), beats: 4.0, steps: vec![Step { at: 0.0, sound: Sounding { pick: abs_sound(9, true).pick, root: 9, mode: "minor".into() } }] };
+    let it = |part, times| Item { part, times };
+    let s = Structure { id: 1, name: "structure 1".into(), items: vec![it(PartRef::Row(3), 2), it(PartRef::Part(3), 1), it(PartRef::Row(8), 5)] };
+    let mut steps = row.steps(0, "major");
+    steps.extend(row.steps(0, "major").into_iter().map(|s| Step { at: s.at + 6.0, ..s }));
+    steps.push(Step { at: 12.0, ..a.steps[0].clone() });
+    let start = |structure: bool| {
+        let mut r = rig(4);
+        let mut field = r.a.projects.meta.chords.clone();
+        field.timing = Timing::Now;
+        r.a.projects.set_chords(field);
+        if structure {
+            r.a.projects.set_progressions(vec![row.clone()]);
+            r.a.projects.set_sections(vec![a.clone()]);
+            r.a.projects.set_structures(vec![s.clone()]);
+            let _ = r.a.update(Message::Super(SuperMsg::Structure(StructureMsg::Play(1))));
+            assert_eq!((r.a.row_driving(), r.a.part_playing()), (Some(Line::Structure(1)), None));
+        } else {
+            r.a.projects.set_sections(vec![Section { id: 9, name: "B".into(), beats: 16.0, steps: steps.clone() }]);
+            let _ = r.a.update(Message::Section(SectionMsg::Play(9)));
+        }
+        r
+    };
+    let (mut r, mut long) = (start(true), start(false));
+    let (mine, loops, _) = r.a.mixdown_part().unwrap();
+    let (part, part_loops, _) = long.a.mixdown_part().unwrap();
+    assert_eq!((mine.beats, &mine.steps, loops), (part.beats, &part.steps, part_loops));
+    let (_, _, changes) = r.a.part_plan(&mine, loops);
+    let (_, _, part_changes) = long.a.part_plan(&part, loops);
+    assert!(!changes.is_empty() && changes.len() == part_changes.len());
+    assert!(changes.iter().zip(&part_changes).all(|(a, b)| a.at == b.at && a.maps == b.maps));
+    // Live, over two rounds of it.
+    let mut heard = std::collections::BTreeSet::new();
+    for i in 1..64 {
+        let at = f64::from(i) * 0.5 + 0.25;
+        r.run(at);
+        long.run(at);
+        assert_eq!(r.c4_at(at), long.c4_at(at), "at {at}");
+        heard.insert(r.c4_at(at));
+        // The chords told are the song's; what is laid out does not move with them.
+        assert_eq!(r.a.line_section(Line::Structure(1)).unwrap().steps, steps);
+    }
+    assert!(heard.len() > 1, "{heard:?}");
+}
+
+#[test]
+fn deleting_a_song_part_takes_it_out_of_the_structures_in_the_same_step() {
+    use crate::model::structures::{Item, PartRef, Structure};
+    let mut r = rig(4);
+    let (key, sound) = (r.a.studio.key(), abs_sound(5, false));
+    let parts = (1..3).map(|id| Section { id, name: id.to_string(), beats: 4.0, steps: vec![Step { at: 0.0, sound: Sounding { root: key.0, ..sound.clone() } }] }).collect();
+    r.a.projects.set_structures(vec![Structure { id: 1, name: "s".into(), items: [1, 2, 1].map(|id| Item { part: PartRef::Part(id), times: 1 }).to_vec() }]);
+    r.a.put_sections("parts", parts);
+    let _ = r.a.update(Message::Section(SectionMsg::Delete(1)));
+    let left = |r: &Rig| (r.a.projects.meta.sections.len(), r.a.projects.meta.structures[0].items.len());
+    assert_eq!(left(&r), (1, 1));
+    let _ = r.a.update(Message::Undo);
+    assert_eq!(left(&r), (2, 3), "one undo step");
 }

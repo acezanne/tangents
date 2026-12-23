@@ -97,7 +97,7 @@ pub enum KeyMsg {
     Scroll(f32),
     Preview,
     Tab(TabInstrument),
-    /// The notes on a staff or as tablature, where one shows at a time (the chord sheet's).
+    /// The notes on a keyboard, on a staff or as tablature, where one shows at a time (the chord sheet's).
     Part(Part),
 }
 
@@ -122,8 +122,8 @@ pub(super) struct KeyShow {
     pub mode_w: f32,
     /// The mode list's first row in view.
     pub top: usize,
-    /// Narrow: the staff or the tab at a time with their switch, the notes' names on a line of
-    /// their own, no close button. None: the panel, with both.
+    /// Narrow: the keyboard, the staff or the tab at a time with their switch, the notes' names on a line of
+    /// their own, no close button. None: the panel, with all.
     pub one: Option<Part>,
     pub play: KeyPlay,
 }
@@ -137,11 +137,12 @@ pub(super) struct KeyPlay {
     pub lit: Option<usize>,
 }
 
-/// The narrow control's measures, `width` wide: as tall as the roots' column.
+/// The narrow control's measures, `width` wide: as tall as the roots' column, compact (one view
+/// at a time needs no more).
 pub(super) fn narrow_geo(width: f32) -> KeyGeo {
     let left = PAD + roots_w() + PAD + 1.0 + PAD + MODES_W_NARROW + PAD;
-    let h = roots_h(false);
-    KeyGeo { info_w: width - left - 2.0 * SIDE_PAD, h: h + 2.0 * PAD, shown: ((h - HINT_H) / MODE_H).floor() as usize, compact: false }
+    let h = roots_h(true);
+    KeyGeo { info_w: width - left - 2.0 * SIDE_PAD, h: h + 2.0 * PAD, shown: ((h - HINT_H) / MODE_H).floor() as usize, compact: true }
 }
 
 /// The roots' column's height: twelve blocks and the gaps between.
@@ -653,7 +654,7 @@ impl Tangents {
         let sheet = draw::view(sheet, w).map(|SheetInput::Tab(t)| Message::KeyPanel(KeyMsg::Tab(t)));
         let Some(part) = s.one else { return column![title, about, sheet].spacing(4).width(w).into() };
         let option = |p: Part, words: &str| (words.to_string(), p == part, (p != part).then_some(Message::KeyPanel(KeyMsg::Part(p))));
-        let parts = crate::ui::controls::group_sm(vec![option(Part::Staff, "staff"), option(Part::Tab, "tab")], theme::CAPTION);
+        let parts = crate::ui::controls::group_sm(vec![option(Part::Keyboard, "keyboard"), option(Part::Staff, "staff"), option(Part::Tab, "tabs")], theme::CAPTION);
         column![title, column![under], about, parts, sheet].spacing(5).width(w).into()
     }
 }

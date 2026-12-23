@@ -4,15 +4,23 @@
 //! closed all round, on the secondary background, and the chosen one is open to what is under
 //! it. Both sections shown side by side: each tab's line comes down to the crossing, no ground.
 //!
-//! A click on a word's third chooses its side; the middle one is only room. The lines are only
-//! drawn, from edge to edge of the room given.
+//! A click on a word's third chooses its side; the middle one is only room, or (`Tabs::both`)
+//! chooses both. The lines are only drawn, from edge to edge of the room given. The words are the
+//! one place the app's labels are not lowercase.
+//!
+//! Used by the inspector (`app::inspector_tabs`) and the piano room's panel
+//! (`app::piano_room::panel`), with the same room over them ([`ABOVE`]).
 
-use crate::ui::crossfader::{HEIGHT, Rest, WORDS, bare, label};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::widget::{button, container, row, space, text};
 use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Renderer, Theme, mouse};
 
+/// The words' row's height, and their size (capitals: a little smaller than the text round them).
+pub const HEIGHT: f32 = 26.0;
+const WORDS: f32 = theme::TEXT_SM - 1.0;
+/// The room over the tabs.
+pub const ABOVE: f32 = 2.0 * theme::CARD_GAP;
 /// The row's padding round its words (above and below, at the ends).
 const PAD: [f32; 2] = [1.0, 6.0];
 /// How far from the crossing the lines are level.
@@ -22,12 +30,24 @@ pub const ROW_ID: &str = "section-tabs.row";
 /// A word's cell in [`over`] (its word centred in it).
 const WORD_CELL: f32 = 72.0;
 
+/// The side chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Rest {
+    #[default]
+    Left,
+    /// Both, side by side.
+    Middle,
+    Right,
+}
+
 /// The words and the side chosen (the middle: both).
 #[derive(Clone, Copy, Debug)]
 pub struct Tabs<'a> {
     pub left: &'a str,
     pub right: &'a str,
     pub rest: Rest,
+    /// A click between the words chooses both.
+    pub both: bool,
 }
 
 /// The tabs' words in thirds of the row: each centred in its own, the middle one between them.
@@ -54,7 +74,18 @@ fn parts<'a, M: Clone + 'a>(t: Tabs<'a>, cells: [(Length, f32); 2], on: impl Fn(
     };
     let left = word(t.left, Rest::Left, cells[0].0, Padding { left: cells[0].1, ..Padding::ZERO });
     let right = word(t.right, Rest::Right, cells[1].0, Padding { right: cells[1].1, ..Padding::ZERO });
-    row![left, space().width(Length::FillPortion(1)), right].align_y(Alignment::Center).into()
+    let between = button(space()).padding(0).width(Length::FillPortion(1)).height(HEIGHT).style(bare).on_press_maybe(t.both.then(|| on(Rest::Middle)));
+    row![left, between, right].align_y(Alignment::Center).into()
+}
+
+/// A word as shown: in capitals.
+fn label(w: &str) -> String {
+    w.to_uppercase()
+}
+
+/// A target with no ground in any state.
+fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
+    button::Style::default()
 }
 
 /// `inside` (the tabs' row and what is beside it) over the tabs' lines, which fill its room;
@@ -90,7 +121,7 @@ impl<M> canvas::Program<M> for Lines {
         let off = bounds.y.round() - bounds.y;
         let (top, foot) = (off + 0.5, off + bounds.height.round() - 0.5);
         let m = Point::new((self.pad.0 + bounds.width - self.pad.1) / 2.0, (top + foot) / 2.0);
-        let stroke = Stroke::default().with_width(1.0).with_color(theme::line_strong());
+        let stroke = Stroke::default().with_width(1.0).with_color(theme::line_tabs());
         // A side (-1 left, 1 right): its outer edge, and where its lines are level.
         let edge = |side: f32, y: f32| Point::new(if side < 0.0 { 0.0 } else { bounds.width }, y);
         let level = |side: f32, y: f32| Point::new(m.x + side * REACH, y);

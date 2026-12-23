@@ -16,6 +16,16 @@ fn the_parts_never_overlap_and_stay_inside() {
 }
 
 #[test]
+fn one_part_alone_is_at_the_top_and_the_drawing_as_tall_whichever_it_is() {
+    for w in [150.0, 207.0, 300.0] {
+        let all = [Part::Keyboard, Part::Staff, Part::Tab].map(|p| boxes(w, (57, 69), Some(p)));
+        assert!(all.iter().all(|b| b.size == all[0].size) && all[0].size.height < boxes(w, (57, 69), None).size.height, "{w}");
+        assert_eq!(all.map(|b| [b.staff, b.tab, b.switch].map(|r| r.height > 0.0)), [[false; 3], [true, false, false], [false, true, true]]);
+        assert!(all.iter().all(|b| b.keys_at.y == 0.0 && b.keys.height() <= b.size.height));
+    }
+}
+
+#[test]
 fn the_switch_is_stacked_right_of_the_tab() {
     for w in [180.0, 300.0, 700.0] {
         let b = boxes(w, (57, 69), None);

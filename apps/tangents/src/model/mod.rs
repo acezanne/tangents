@@ -66,6 +66,7 @@ pub mod settings;
 pub mod shape_xf;
 pub mod shapes;
 pub mod spelling;
+pub mod structures;
 pub mod super_chords;
 pub mod theme;
 pub mod typography;

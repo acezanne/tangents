@@ -6,7 +6,7 @@ use super::place::{self, PanelMsg};
 use super::{RoomMsg, Tangents};
 use crate::app::Message;
 use crate::look::Look;
-use crate::ui::crossfader::{FaderInput, Rest};
+use crate::ui::section_tabs::Rest;
 use iced::Rectangle;
 
 /// The room drawn offscreen at `size` ("WxH").
@@ -73,14 +73,14 @@ fn the_panel_stays_on_screen_moves_by_its_bar_and_resizes_by_its_edge_at_both_si
         let wide = look.app.room_panel_rect();
         assert!(wide.width > e.width + 60.0 && (wide.x + wide.width - (e.x + e.width)).abs() < 0.5 && on_screen(wide, w, h), "{size}: {wide:?}");
         // The switch's middle: two columns where they fit (not at 960), else sound.
-        card(&mut look, PanelMsg::Fader(FaderInput::Release { from: 0.5, to: Rest::Middle }));
+        card(&mut look, PanelMsg::Section(Rest::Middle));
         let both = look.app.room_panel_rect();
         assert_eq!(look.app.room.panel.two(look.app.room_win()), w > 1000.0, "{size}");
         assert!(on_screen(both, w, h), "{size}: {both:?}");
         if w > 1000.0 {
             assert!(both.width > 2.0 * place::COL_MIN && w - both.width - place::SIDE >= place::CLEAR - 0.5, "{size}: {both:?}");
         } else {
-            assert_eq!(look.app.room.panel.rest, Rest::Right, "{size}: no middle: the nearer end");
+            assert_eq!(look.app.room.panel.rest, Rest::Left, "{size}: no both: as it was");
         }
         // The window made smaller: the panel comes with it.
         look.step("size=900x600").unwrap();
@@ -120,6 +120,14 @@ fn the_section_switch_is_laid_out_in_thirds() {
         let p = look.app.room_panel_rect();
         assert!(x0 >= p.x && x0 + w <= p.x + p.width, "{size}: the row inside the panel: {x0}, {w} in {p:?}");
         assert!(w > p.width - place::CHROME - 20.0, "{size}: the row across the column: {w} in {}", p.width);
+        // Each word's third is a target; between them, both, where two columns fit.
+        let mut to = |x: f32| {
+            look.step(&format!("click={x},{}", l.center_y())).unwrap();
+            look.settle(&[]);
+            look.app.room.panel.rest
+        };
+        assert_eq!([to(r.center_x()), to(l.center_x())], [Rest::Right, Rest::Left], "{size}");
+        assert_eq!(to((l.center_x() + r.center_x()) / 2.0), if size == "960x640" { Rest::Left } else { Rest::Middle });
     }
 }
 

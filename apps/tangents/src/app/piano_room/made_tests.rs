@@ -247,9 +247,9 @@ fn a_room_in_another_signature_counts_its_beats_in_quarters() {
 }
 
 #[test]
-fn a_project_made_has_the_rooms_scratchpad_and_progression_rows() {
+fn a_project_made_has_the_rooms_scratchpad_progression_rows_and_structures() {
     use crate::model::chords::{Abs, Kind};
-    use crate::model::progressions;
+    use crate::model::{progressions, structures};
     let mut a = entered(None);
     let e7 = Abs { root: 4, kind: Kind::Seventh, stack: vec![0, 4, 7, 10], implied: None };
     let mut row = progressions::new_row(&[]);
@@ -257,9 +257,12 @@ fn a_project_made_has_the_rooms_scratchpad_and_progression_rows() {
     let room = Scoped::alt_mut(&mut a.projects).unwrap();
     room.set_scratchpad(vec![e7.clone()]);
     room.set_progressions(vec![row.clone()]);
+    let mut twice = structures::new_structure(&[]);
+    twice.items.push(structures::Item { part: structures::PartRef::Row(row.id), times: 2 });
+    room.set_structures(vec![twice.clone()]);
     played(&mut a, 120.0, (4, 4), &[(4.0, 60, 1.0)], (1, 2));
     a.room_make_project().unwrap();
     let made = &Scoped::main(&a.projects).meta;
-    assert_eq!((&made.scratchpad, &made.progressions), (&vec![e7], &vec![row]));
+    assert_eq!((&made.scratchpad, &made.progressions, &made.structures), (&vec![e7], &vec![row], &vec![twice]));
     assert!(made.sections.is_empty(), "the rows stay rows");
 }

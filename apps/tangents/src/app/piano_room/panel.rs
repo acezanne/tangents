@@ -10,8 +10,8 @@
 //!   captures, each a cell saying what it does now, a click opening its drawer under the card
 //!   (one at a time): the device chooser; the file's choosing, transport, speed, tempo, scrub
 //!   velocity and snap; the code's editor; the captures.
-//! - **The section switch** (expanded): a crossfader (`ui::crossfader`) between `sound` and
-//!   `look & feel`, its middle both side by side where two columns fit.
+//! - **The section switch** (expanded): the inspector's tabs (`ui::section_tabs`), `sound` and
+//!   `look & feel`; a click between them: both side by side, where two columns fit.
 //! - **sound**: the instrument switch (tg-piano · tg-synth · tg-mid · tg-noise · plug-in), the
 //!   instrument's rows, `fx`, `time` (the click's level, the bars found).
 //! - **look & feel**: `floor & light` (two pads), `background` (three painted tiles, its
@@ -36,7 +36,8 @@ use crate::app::Message;
 use crate::app::inst_switch::Pos;
 use crate::app::look_feel::swatch_row;
 use crate::ui::color_picker;
-use crate::ui::crossfader::{self, Fader, Rest};
+use crate::app::panel::hang;
+use crate::ui::section_tabs::{self, Rest, Tabs};
 use crate::ui::range::{Range, RangeInput};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _};
 use crate::ui::xy;
@@ -53,6 +54,11 @@ const VALUE_W: f32 = 46.0;
 /// The grips' strips: the top bar, the left edge, the bottom edge.
 const BAR_H: f32 = 12.0;
 const LEFT_W: f32 = 8.0;
+/// The corner's grip, as wide as the left strip is with it.
+const CORNER_W: f32 = LEFT_W + 6.0;
+/// The content's sides beside the left strip and the panel's right edge.
+const PAD_LEFT: f32 = 6.0;
+const PAD_RIGHT: f32 = 14.0;
 const FOOT_H: f32 = 8.0;
 /// Between a section's groups.
 const GROUPS: f32 = 14.0;
@@ -89,7 +95,7 @@ impl Tangents {
             Some(s) => container(container(self.room_drawer(s)).padding([8, 10]).width(Length::Fill).style(well)).padding(iced::Padding { top: 10.0, ..iced::Padding::ZERO }).into(),
             None => space().into(),
         };
-        let switch: Element<'_, Message> = if open { container(self.room_fader()).padding(iced::Padding { top: 12.0, bottom: 4.0, ..iced::Padding::ZERO }).into() } else { space().into() };
+        let switch: Element<'_, Message> = if open { container(self.room_tabs()).padding(iced::Padding { top: section_tabs::ABOVE, bottom: 4.0, ..iced::Padding::ZERO }).into() } else { space().into() };
         let content: Element<'_, Message> = if !open {
             space().into()
         } else {
@@ -105,7 +111,7 @@ impl Tangents {
             .direction(scrollable::Direction::Vertical(bar_style))
             .height(if open { Length::Fill } else { Length::Shrink });
         let inner = column![self.room_card(), drawer, switch, body].width(Length::Fill).height(if open { Length::Fill } else { Length::Shrink });
-        let inner = container(inner).padding(iced::Padding { left: 6.0, right: 14.0, top: 0.0, bottom: 0.0 }).width(Length::Fill).height(if open {
+        let inner = container(inner).padding(iced::Padding { left: PAD_LEFT, right: PAD_RIGHT, top: 0.0, bottom: 0.0 }).width(Length::Fill).height(if open {
             Length::Fill
         } else {
             Length::Shrink
@@ -113,7 +119,7 @@ impl Tangents {
         let resize = |e: Edge| move |i| msg(PanelMsg::Resize(e, i));
         let left = column![
             card::grip(GripKind::Left, open, Length::Fixed(LEFT_W), Length::Fill).map(resize(Edge::Left)),
-            card::grip(GripKind::Corner, open, Length::Fixed(LEFT_W + 6.0), Length::Fixed(FOOT_H + 6.0)).map(resize(Edge::Corner)),
+            card::grip(GripKind::Corner, open, Length::Fixed(CORNER_W), Length::Fixed(FOOT_H + 6.0)).map(resize(Edge::Corner)),
         ]
         .height(Length::Fill);
         let foot = card::grip(GripKind::Bottom, open, Length::Fill, Length::Fixed(FOOT_H)).map(resize(Edge::Bottom));
@@ -297,13 +303,16 @@ impl Tangents {
         }
     }
 
-    /// The section switch: sound · (both) · look & feel.
-    fn room_fader(&self) -> Element<'_, Message> {
+    /// The section switch: sound · (both) · look & feel, its lines from edge to edge of the panel.
+    fn room_tabs(&self) -> Element<'_, Message> {
         let p = &self.room.panel;
         let win = self.room_win();
-        let f = Fader { left: "sound", right: "look & feel", rest: p.rest_shown(win), shown: p.shown, middle: place::two_fit(win.w) };
-        // (No tip: the words and the line say what they do.)
-        crossfader::switch(f, |i| Message::Room(RoomMsg::Card(PanelMsg::Fader(i))))
+        let rest = p.rest_shown(win);
+        let tabs = section_tabs::thirds(Tabs { left: "sound", right: "look & feel", rest, both: place::two_fit(win.w) }, |r| Message::Room(RoomMsg::Card(PanelMsg::Section(r))));
+        // (Inside the panel's own hairline.)
+        let (left, right) = (CORNER_W + PAD_LEFT - 1.0, PAD_RIGHT - 1.0);
+        let row = container(tabs).padding(iced::Padding { left, right, ..iced::Padding::ZERO }).width(Length::Fill);
+        hang(section_tabs::lined(row.into(), rest, (left, right)), left, right)
     }
 
     /// The sound: the instrument switch, its rows, the effects, the time's.

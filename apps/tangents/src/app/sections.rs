@@ -40,6 +40,7 @@ use crate::model::autoauto::{self as aa, Capture, Region, Unwrap};
 use super::chord_auto::SetAt;
 use crate::model::chord_params::{Over, Set};
 use crate::model::chords::{self, Timing};
+use crate::model::structures::{self, Line, PartRef};
 use crate::model::sections::{self as sec, Fit, Run, Section, Sounding, Step};
 use crate::state::Popup;
 use crate::ui::icons::{Icon, icon};
@@ -117,16 +118,16 @@ pub struct ChordTake {
     pub spans: Vec<ChordSpan>,
 }
 
-/// The id a progression row has as a [`Section`] (parts' start at 1): it plays and is mixed down
-/// as a part does, but is none (see `super_matrix`).
+/// The id a progression row or a structure has as a [`Section`] (parts' start at 1): it plays and
+/// is mixed down as a part does, but is none (see `super_matrix`).
 pub const ROW_PART: u64 = 0;
 
 /// A part (or a take's pick) cued to play: which part (none: the pick, or a progression row),
-/// which row of the super matrix' (see `super_matrix`), and how.
+/// which line of the super matrix' (a row or a structure: see `super_matrix`), and how.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cued {
     pub id: Option<u64>,
-    pub row: Option<u64>,
+    pub row: Option<Line>,
     pub run: Run,
 }
 
@@ -171,19 +172,19 @@ impl Play {
         c.id.map(|id| (id, song - c.run.anchor))
     }
 
-    /// The progression row heard (or coming), if any.
-    pub fn row(&self) -> Option<u64> {
+    /// The progression row or structure heard (or coming), if any.
+    pub fn row(&self) -> Option<Line> {
         self.next.as_ref().map_or(self.now.row, |n| n.1.row)
     }
 
-    /// The progression row heard at the last tick, and the beats since its first cycle began.
-    pub fn row_now(&self) -> Option<(u64, f64)> {
+    /// The progression row or structure heard at the last tick, and the beats since its first cycle began.
+    pub fn row_now(&self) -> Option<(Line, f64)> {
         self.now.row.map(|id| (id, self.beat - self.now.run.anchor))
     }
 
-    /// Progression row `id` plays on as `steps` over `beats` from now (it was changed), at the
+    /// Progression row or structure `id` plays on as `steps` over `beats` from now (it was changed), at the
     /// place in it reached.
-    fn row_changed(&mut self, id: u64, steps: &[Step], beats: f64) {
+    fn row_changed(&mut self, id: Line, steps: &[Step], beats: f64) {
         let beat = self.beat;
         for (c, coming) in std::iter::once((&mut self.now, false)).chain(self.next.as_mut().map(|n| (&mut n.1, true))) {
             if c.row == Some(id) && (c.run.steps != steps || (c.run.beats - beats).abs() > 1e-9) {
@@ -283,15 +284,15 @@ impl Tangents {
         self.sections.play.as_ref().filter(|p| !p.preview).and_then(Play::part)
     }
 
-    /// The progression row the chords follow, if one plays with the song.
-    pub(super) fn row_driving(&self) -> Option<u64> {
+    /// The progression row or structure the chords follow, if one plays with the song.
+    pub(super) fn row_driving(&self) -> Option<Line> {
         self.sections.play.as_ref().filter(|p| !p.preview).and_then(Play::row)
     }
 
-    /// Progression row `s` (its id [`ROW_PART`]) of id `row` plays with the song as a part does;
+    /// Progression row or structure `row`, as `s` (its id [`ROW_PART`]), plays with the song as a part does;
     /// the chord chosen by hand stays chosen under it. `at_once`: from the bar line just
     /// passed (the song has only started), else by the chords' timing.
-    pub(super) fn row_play_with(&mut self, row: u64, s: &Section, at_once: bool) {
+    pub(super) fn row_play_with(&mut self, row: Line, s: &Section, at_once: bool) {
         if self.sections.take.is_some() {
             self.take_close();
         }
@@ -301,7 +302,7 @@ impl Tangents {
     }
 
     /// The row's chords as they are now (it, or the key, changed while it plays).
-    pub(super) fn row_play_changed(&mut self, row: u64, s: &Section) {
+    pub(super) fn row_play_changed(&mut self, row: Line, s: &Section) {
         if let Some(p) = &mut self.sections.play {
             p.row_changed(row, &s.steps, s.beats);
         }
@@ -685,10 +686,10 @@ impl Tangents {
         }
     }
 
-    /// Part `s` (or, with `row`, the progression row of that id) cued: at the chords' timing
+    /// Part `s` (or, with `row`, that progression row or structure) cued: at the chords' timing
     /// while the song plays, on the bar line there when it does not (or `at_once`); `before`
     /// holds until then.
-    fn play_cued(&mut self, s: &Section, row: Option<u64>, before: Sounding, at_once: bool) {
+    fn play_cued(&mut self, s: &Section, row: Option<Line>, before: Sounding, at_once: bool) {
         let playing = self.sec_playing();
         let pos = self.sec_beat();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
@@ -929,6 +930,10 @@ impl Tangents {
                 let name = all.iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
                 all.retain(|s| s.id != id);
                 let label = format!("delete part {name}");
+                // (In the same step: a structure it is in loses it.)
+                let mut structures = self.projects.meta.structures.clone();
+                structures::forget(&mut structures, PartRef::Part(id));
+                self.projects.set_structures(structures);
                 if self.projects.meta.matrix.rows.iter().any(|r| r.parts.contains(&id)) {
                     // The rows tied to it alone go with it (one step), the others lose the tie.
                     self.projects.set_sections(all);

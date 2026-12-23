@@ -1,5 +1,5 @@
 //! The room panel's place and size, its form (condensed to the header card, or expanded with
-//! the sections under it), the section switch's rest and slide, the source drawer open.
+//! the sections under it), the section switch's rest, the source drawer open.
 //!
 //! - **Default**: top right, under the corner's buttons ([`SIDE`] from the right edge), a
 //!   column [`COL_W`] wide. Condensed it is as high as its card; expanded it runs down to
@@ -18,11 +18,10 @@
 //! All of it is kept in the app's prefs (`RoomPanelPrefs`), never per project.
 
 use crate::model::project::{RoomPanelAt, RoomPanelPrefs};
-use crate::ui::crossfader::{self, FaderInput, Rest};
 use crate::ui::edge_handle::HandleInput;
+use crate::ui::section_tabs::Rest;
 use crate::ui::theme;
 use iced::{Rectangle, Vector};
-use std::time::{Duration, Instant};
 
 /// A column's width at first, and its bounds.
 pub const COL_W: f32 = 300.0;
@@ -43,8 +42,6 @@ pub const CLEAR: f32 = 320.0;
 pub const MIN_H: f32 = 440.0;
 /// The condensed card's height until it is measured.
 pub const CARD_H: f32 = 236.0;
-/// The switch's slide.
-pub const SLIDE: Duration = Duration::from_millis(220);
 
 /// The top the panel never goes above: under the corner's buttons.
 pub fn floor() -> f32 {
@@ -116,7 +113,7 @@ pub enum PanelMsg {
     /// A source's cell: its drawer opened, or closed when it is the one open.
     Drawer(Source),
     /// The section switch.
-    Fader(FaderInput),
+    Section(Rest),
     /// The top bar: moved (a double-click: back to the default place and size).
     Move(HandleInput),
     /// An edge: resized.
@@ -141,17 +138,13 @@ pub struct Panel {
     pub col_w: f32,
     /// The expanded height (`None`: down to the window's bottom).
     pub h: Option<f32>,
-    /// The switch's cap as shown (0 … 1) and its slide: from where, since when (set at its
-    /// first step).
-    pub shown: f32,
-    slide: Option<(f32, Option<Instant>)>,
     /// A drag or a resize under way: the panel's rectangle at its press.
     gesture: Option<Rectangle>,
 }
 
 impl Default for Panel {
     fn default() -> Panel {
-        Panel { expanded: false, rest: Rest::Left, drawer: None, at: None, col_w: COL_W, h: None, shown: 0.0, slide: None, gesture: None }
+        Panel { expanded: false, rest: Rest::Left, drawer: None, at: None, col_w: COL_W, h: None, gesture: None }
     }
 }
 
@@ -172,7 +165,6 @@ impl Panel {
             at: p.at.filter(|a| finite(a.dx) && finite(a.y)),
             col_w: p.w.filter(|w| finite(*w)).map_or(COL_W, |w| w.clamp(COL_MIN, COL_MAX)),
             h: p.h.filter(|h| finite(*h) && *h > 0.0),
-            shown: rest.at(),
             ..Panel::default()
         }
     }
@@ -254,43 +246,16 @@ impl Panel {
         self.drawer = if self.drawer == Some(s) { None } else { Some(s) };
     }
 
-    /// The switch to `to`: a click (`from` None) lands the cap there at once; a drag let go at
-    /// `from` slides it on into its rest.
-    pub fn switch(&mut self, to: Rest, from: Option<f32>, win: Win) {
-        let to = if to == Rest::Middle && !two_fit(win.w) { Rest::nearest(from.unwrap_or(self.shown), false) } else { to };
-        let from = from.unwrap_or(to.at());
-        self.rest = to;
-        self.shown = from;
-        self.slide = ((from - to.at()).abs() > 1e-4).then_some((from, None));
-        if self.slide.is_none() {
-            self.shown = to.at();
-        }
-    }
-
-    /// Moves the switch's cap on at `now`.
-    pub fn step(&mut self, now: Instant, win: Win) {
-        let target = self.rest_shown(win).at();
-        let Some((from, since)) = &mut self.slide else {
-            self.shown = target;
-            return;
-        };
-        let (from, since) = (*from, *since.get_or_insert(now));
-        let t = now.saturating_duration_since(since).as_secs_f32() / SLIDE.as_secs_f32();
-        self.shown = from + (target - from) * crossfader::ease(t);
-        if t >= 1.0 {
-            (self.shown, self.slide) = (target, None);
+    /// The switch to `to` (both only where two columns fit).
+    pub fn switch(&mut self, to: Rest, win: Win) {
+        if to != Rest::Middle || two_fit(win.w) {
+            self.rest = to;
         }
     }
 
     /// Its top bar or an edge held (a drag under way).
     pub fn held(&self) -> bool {
         self.gesture.is_some()
-    }
-
-    /// Whether the switch is sliding.
-    #[cfg(test)]
-    pub fn sliding(&self) -> bool {
-        self.slide.is_some()
     }
 
     /// A gesture of the top bar or an edge; `r` the panel now. True: let go (to be kept).
@@ -360,10 +325,9 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::{CLEAR, COL_MAX, COL_MIN, Edge, MARGIN, MIN_H, Panel, SIDE, Source, Win, floor, two_fit, width};
-    use crate::ui::crossfader::Rest;
+    use crate::ui::section_tabs::Rest;
     use crate::ui::edge_handle::HandleInput::{Drag, Press, Release, Reset};
     use iced::{Rectangle, Vector};
-    use std::time::{Duration, Instant};
 
     const BIG: Win = Win { w: 1440.0, h: 900.0 };
     const SMALL: Win = Win { w: 960.0, h: 640.0 };
@@ -389,40 +353,19 @@ mod tests {
         assert!(!two_fit(960.0) && two_fit(1440.0));
         assert!(1440.0 - width(COL_MIN, true) - SIDE >= CLEAR);
         let mut p = Panel { expanded: true, ..Panel::default() };
-        p.switch(Rest::Middle, None, BIG);
+        p.switch(Rest::Middle, BIG);
         assert_eq!(p.rest, Rest::Middle);
         assert!(p.two(BIG) && !p.two(SMALL), "kept, shown as sound where it does not fit");
         assert_eq!(p.rest_shown(SMALL), Rest::Left);
-        // Asked for at 960: it goes to the nearer end instead.
+        // Asked for at 960: it stays as it was.
         let mut q = Panel { expanded: true, ..Panel::default() };
-        q.switch(Rest::Middle, Some(0.6), SMALL);
+        q.switch(Rest::Right, SMALL);
+        q.switch(Rest::Middle, SMALL);
         assert_eq!(q.rest, Rest::Right);
         // Two columns wide still inside the window, the columns narrowed to fit.
         p.col_w = COL_MAX;
         let r = p.rect(BIG, 0.0);
         assert!(inside(r, BIG) && BIG.w - r.width - SIDE >= CLEAR - 0.5, "{r:?}");
-    }
-
-    #[test]
-    fn a_click_lands_at_once_and_a_drag_let_go_slides_eased_into_its_rest() {
-        let mut p = Panel { expanded: true, ..Panel::default() };
-        let t0 = Instant::now();
-        p.switch(Rest::Right, None, BIG);
-        assert_eq!((p.shown, p.sliding()), (1.0, false), "a click: there at once, no frames");
-        p.switch(Rest::Left, Some(0.8), BIG);
-        assert!(p.sliding());
-        p.step(t0, BIG);
-        assert_eq!(p.shown, 0.8, "from where it was let go");
-        p.step(t0 + Duration::from_millis(60), BIG);
-        assert!(p.shown > 0.0 && p.shown < 0.8, "{}", p.shown);
-        p.step(t0 + Duration::from_millis(400), BIG);
-        assert_eq!((p.shown, p.sliding()), (0.0, false));
-        // Let go of a drag: from there.
-        p.switch(Rest::Middle, Some(0.4), BIG);
-        p.step(t0, BIG);
-        assert_eq!(p.shown, 0.4);
-        p.step(t0 + Duration::from_secs(1), BIG);
-        assert_eq!(p.shown, 0.5);
     }
 
     #[test]
@@ -488,7 +431,7 @@ mod tests {
     fn the_prefs_keep_it_all_and_nothing_at_its_default() {
         assert_eq!(Panel::default().prefs(), None);
         let mut p = Panel { expanded: true, drawer: Some(Source::Code), col_w: 360.0, h: Some(500.0), ..Panel::default() };
-        p.switch(Rest::Middle, None, BIG);
+        p.switch(Rest::Middle, BIG);
         p.at = Some(crate::model::project::RoomPanelAt { right: false, dx: 40.0, y: 120.0 });
         let json = serde_json::to_string(&p.prefs()).unwrap();
         let back = Panel::from_prefs(serde_json::from_str::<Option<crate::model::project::RoomPanelPrefs>>(&json).unwrap().as_ref());

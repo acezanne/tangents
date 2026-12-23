@@ -975,7 +975,7 @@ fn the_midi_speed_plays_a_file_faster_or_slower_without_hanging_notes_and_is_kep
 #[test]
 fn the_panel_is_a_card_at_first_expands_and_what_it_is_is_kept() {
     use super::place::{PanelMsg, Source};
-    use crate::ui::crossfader::{FaderInput, Rest};
+    use crate::ui::section_tabs::Rest;
     let card = |a: &mut Tangents, m: PanelMsg| {
         let _ = a.update(Message::Room(RoomMsg::Card(m)));
     };
@@ -996,19 +996,19 @@ fn the_panel_is_a_card_at_first_expands_and_what_it_is_is_kept() {
     card(&mut a, PanelMsg::Expand);
     assert!(a.room.panel.expanded);
     for rest in [Rest::Right, Rest::Middle, Rest::Left] {
-        card(&mut a, PanelMsg::Fader(FaderInput::Jump(rest)));
+        card(&mut a, PanelMsg::Section(rest));
         assert_eq!(a.room.panel.rest, rest);
         let _ = a.room_panel();
     }
     let _ = a.update(Message::Room(RoomMsg::RollMod(crate::ui::room3d::RollMod::Holographic)));
-    card(&mut a, PanelMsg::Fader(FaderInput::Release { from: 0.6, to: Rest::Middle }));
+    card(&mut a, PanelMsg::Section(Rest::Middle));
     let _ = a.room_panel();
     // The name: open on sound.
-    card(&mut a, PanelMsg::Fader(FaderInput::Jump(Rest::Right)));
+    card(&mut a, PanelMsg::Section(Rest::Right));
     card(&mut a, PanelMsg::Expand);
     card(&mut a, PanelMsg::Name);
     assert!(a.room.panel.expanded && a.room.panel.rest == Rest::Left);
-    card(&mut a, PanelMsg::Fader(FaderInput::Release { from: 0.45, to: Rest::Middle }));
+    card(&mut a, PanelMsg::Section(Rest::Middle));
     card(&mut a, PanelMsg::Drawer(Source::File));
     let back: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs { piano_room: Some(a.room.prefs()), ..Prefs::default() }).unwrap()).unwrap();
     let b = RoomState::new(Some(&back), Default::default());
@@ -1094,7 +1094,7 @@ fn every_control_is_reachable_in_its_new_place() {
     assert!(sends(&body("inner"), "Inner"));
     // The panel shows the card, the drawer, the switch and both sections; no fold rows left.
     let panel = body("room_panel");
-    for part in ["room_card", "room_drawer", "room_fader", "room_sound", "room_look"] {
+    for part in ["room_card", "room_drawer", "room_tabs", "room_sound", "room_look"] {
         assert!(panel.contains(&format!("self.{part}(")), "{part}");
     }
     assert!(!include_str!("panel.rs").contains("disclosure"), "no fold rows");

@@ -90,6 +90,7 @@ mod matrix_view;
 pub mod super_matrix;
 mod super_panel;
 mod super_played;
+mod super_structures;
 mod super_view;
 mod bright_block;
 pub mod matrix_window;
@@ -1916,7 +1917,6 @@ fn look_role(name: &str) -> Option<crate::ui::theme_rules::Role> {
         "panel" => Role::Panel,
         "secondary" | "mixer" => Role::Secondary,
         "accent" => Role::Accent,
-        "crossfader" => Role::Crossfader,
         _ => return None,
     })
 }

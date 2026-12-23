@@ -28,9 +28,8 @@
 
 use super::panel::MIN_CENTRAL_W;
 use super::{Message, Tangents};
-use crate::ui::crossfader::Rest;
 use crate::ui::flame::{Flame, flame};
-use crate::ui::section_tabs::{self, Tabs};
+use crate::ui::section_tabs::{self, Rest, Tabs};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::{Row, button, container, mouse_area, row, space, text};
 use iced::{Alignment, Element, Length, Padding, Task};
@@ -268,7 +267,7 @@ impl Tangents {
     // ---- the tabs ---------------------------------------------------------------------------
 
     fn insp_tabs(&self) -> Tabs<'static> {
-        Tabs { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest() }
+        Tabs { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), both: false }
     }
 
     /// The tabs, full width (their thirds: sound, between them, fx), and in two columns the

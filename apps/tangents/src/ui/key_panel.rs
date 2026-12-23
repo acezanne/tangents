@@ -14,6 +14,7 @@
 //! show as the width holds at about the key width asked for ([`keys_for`]), the notes that must
 //! show always among them. The white keys are white-ish in both modes.
 
+pub use crate::model::spelling::Part;
 use crate::model::spelling::{Spelled, TabInstrument};
 use crate::ui::note_colour;
 use crate::ui::theme::{self, fade};
@@ -39,15 +40,8 @@ pub struct Sheet {
     pub root: u8,
     /// The scale's pitch classes.
     pub pcs: [bool; 12],
-    /// Only the staff or only the tab, over the keyboard (none: both).
+    /// Only the keyboard, the staff or the tab (none: all three).
     pub one: Option<Part>,
-}
-
-/// The two ways the notes are written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Staff,
-    Tab,
 }
 
 /// What the drawing says: an instrument picked in the tab's switch.
@@ -80,8 +74,9 @@ pub struct Boxes {
     pub size: Size,
 }
 
-/// The layout `w` wide for notes from `span.0` to `span.1` (MIDI); with `one` part, that one is
-/// where both would be (the other's box is empty), the drawing as tall whichever it is.
+/// The layout `w` wide for notes from `span.0` to `span.1` (MIDI); with `one` part, that one
+/// alone at the top (the others are not drawn, their boxes empty), the drawing as tall whichever
+/// it is.
 pub fn boxes(w: f32, span: (u8, u8), one: Option<Part>) -> Boxes {
     let keys = keys_for(w, span.0, span.1, KEY_WHITE);
     let switch_h = 4.0 * SWITCH_ROW;
@@ -90,8 +85,12 @@ pub fn boxes(w: f32, span: (u8, u8), one: Option<Part>) -> Boxes {
         let tab = Rectangle::new(Point::ORIGIN, Size::new((w - SWITCH_W - 10.0).max(40.0), switch_h));
         let staff = Rectangle::new(Point::ORIGIN, Size::new(w, switch_h));
         let none = Rectangle::new(Point::ORIGIN, Size::ZERO);
-        let (staff, tab, switch) = if part == Part::Tab { (none, tab, switch) } else { (staff, none, none) };
-        (staff, tab, switch, switch_h + 10.0, 7.0, 10.0, 8.5)
+        let (staff, tab, switch) = match part {
+            Part::Keyboard => (none, none, none),
+            Part::Staff => (staff, none, none),
+            Part::Tab => (none, tab, switch),
+        };
+        (staff, tab, switch, 0.0, 7.0, 10.0, 8.5)
     } else if w >= WIDE {
         let sw = (w * 0.5).floor();
         let row = 76.0;
@@ -106,7 +105,7 @@ pub fn boxes(w: f32, span: (u8, u8), one: Option<Part>) -> Boxes {
         (staff, tab, switch, 54.0 + row + 10.0, 6.0, 9.0, 8.5)
     };
     let keys_at = Point::new(((w - keys.width()) / 2.0).floor(), top);
-    let size = Size::new(w, top + keys.height() + 1.0);
+    let size = Size::new(w, (top + keys.height() + 1.0).max(if one.is_some() { switch_h } else { 0.0 }));
     Boxes { staff, tab, switch, keys_at, keys, sp, string_gap, label, size }
 }
 
@@ -532,14 +531,17 @@ impl canvas::Program<SheetInput> for Sheet {
     fn draw(&self, _: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         let b = boxes(bounds.width, self.span(), self.one);
-        if self.one != Some(Part::Tab) {
+        let shown = |p: Part| self.one.is_none_or(|one| one == p);
+        if shown(Part::Staff) {
             self.staff(&mut f, b.staff, b.sp);
         }
-        if self.one != Some(Part::Staff) {
+        if shown(Part::Tab) {
             self.tab(&mut f, b.tab, b.string_gap, b.label);
             switch(&mut f, b.switch, self.inst);
         }
-        self.keys(&mut f, b.keys_at, &b.keys);
+        if shown(Part::Keyboard) {
+            self.keys(&mut f, b.keys_at, &b.keys);
+        }
         vec![f.into_geometry()]
     }
 

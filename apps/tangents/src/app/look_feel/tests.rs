@@ -219,47 +219,6 @@ fn the_transitions_speed_and_easing_are_kept_on_release_and_reset() {
 }
 
 #[test]
-fn the_crossfader_band_takes_its_own_colour_and_keeps_it_in_the_prefs() {
-    let root = crate::tempdir::TempDir::new("tangents-look-crossfader");
-    let boot = || {
-        let (studio, projects, _) = super::super::projects::Projects::boot(Some(Store::new(root.to_path_buf())));
-        let mut a = Tangents::with(studio, projects);
-        a.dialogs = false;
-        a
-    };
-    let mut a = boot();
-    let band = || crate::ui::crossfader::band(&iced::Theme::Dark).background;
-    // Unset: the main background, as it always was (and it follows that background).
-    assert_eq!(band(), Some(Background::Color(Palette::DARK.background)));
-    // A tone from its swatches: the band in it, kept in the prefs under the mode.
-    let tone = theme_rules::swatches(Mode::Dark, Role::Crossfader)[1];
-    let _ = a.update(look(LookMsg::Swatch(Role::Crossfader, tone)));
-    assert_eq!(a.palette.crossfader, Some(tone));
-    assert_eq!(band(), Some(Background::Color(tone)));
-    assert_eq!(a.palette.background, Palette::DARK.background, "the main background untouched");
-    let kept = Store::new(root.to_path_buf()).prefs().theme;
-    assert_eq!(kept.dark.crossfader.as_deref(), Some(crate::ui::palette::hex(tone).as_str()));
-    assert!(kept.light.crossfader.is_none());
-    // Another start: the same band.
-    let b = boot();
-    assert_eq!(b.palette.crossfader, Some(tone));
-    // A colour its words would not read on is refused (white in dark mode).
-    let _ = a.update(look(LookMsg::Swatch(Role::Crossfader, Color::WHITE)));
-    assert_eq!(a.palette.crossfader, Some(tone));
-    // Every swatch it offers keeps its ink readable in both modes.
-    for p in [Palette::DARK, Palette::LIGHT] {
-        for c in theme_rules::swatches(p.mode, Role::Crossfader) {
-            assert!(theme_rules::allows(&Role::Crossfader.with(&p, c), Role::Crossfader), "{:?} {c:?}", p.mode);
-        }
-    }
-    // Reset: back to the main background, nothing kept.
-    let _ = a.update(look(LookMsg::Reset(Role::Crossfader)));
-    assert_eq!(a.palette, Palette::DARK);
-    assert!(Store::new(root.to_path_buf()).prefs().theme.dark.crossfader.is_none());
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[test]
 fn the_ghost_note_opacity_is_kept_and_zero_hides_the_ghosts() {
     let root = crate::tempdir::TempDir::new("tangents-ghost-opacity");
     let boot = || Tangents::boot(Some(Store::new(root.to_path_buf())));

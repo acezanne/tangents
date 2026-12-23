@@ -565,6 +565,9 @@ pub struct ProjectFile {
     /// Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progressions: Vec<crate::model::progressions::Progression>,
+    /// The structures put together under them (see `model::structures`). Undoable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structures: Vec<crate::model::structures::Structure>,
     /// The chord lane shows the scratchpad's chords instead of the key's. A view of the project,
     /// saved with it; not an undo step.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -766,6 +769,7 @@ impl ProjectFile {
             sections: Vec::new(),
             scratchpad: Vec::new(),
             progressions: Vec::new(),
+            structures: Vec::new(),
             lane_scratch: false,
             extract_grid: true,
             extract_scale: true,

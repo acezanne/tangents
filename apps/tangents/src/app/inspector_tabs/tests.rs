@@ -5,7 +5,7 @@ use crate::app::mixer::MixMsg;
 use crate::app::{Message, Tangents};
 use crate::look::Look;
 use crate::model::mix::Channel;
-use crate::ui::crossfader::Rest;
+use crate::ui::section_tabs::Rest;
 use iced::Rectangle;
 use iced::advanced::widget::{Id, Operation};
 use std::time::Instant;
@@ -134,7 +134,7 @@ fn the_peek_shows_only_in_full_screen_folded_after_a_rest_and_hides_after_a_leav
 struct Seen {
     texts: Vec<(String, Rectangle)>,
     scrolls: Vec<(String, Rectangle)>,
-    /// The crossfader's band across both columns, the head's three-way switch.
+    /// The tabs' row across both columns, the head's three-way switch.
     bands: Vec<Rectangle>,
     capsules: Vec<Rectangle>,
 }
@@ -693,7 +693,7 @@ fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_waves_level_by_mi
 /// In the window: each word's whole third is a target, the middle one is none; no tip on any.
 #[test]
 fn each_third_of_the_tabs_is_a_target_over_its_whole_area() {
-    use crate::ui::crossfader::HEIGHT;
+    use crate::ui::section_tabs::HEIGHT;
     let Some(mut look) = window("1440x900") else {
         eprintln!("no GPU: skipped");
         return;

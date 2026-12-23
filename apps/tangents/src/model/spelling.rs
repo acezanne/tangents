@@ -298,6 +298,16 @@ const fn s(label: &'static str, open: u8) -> Str {
     Str { label, open, nut: 0 }
 }
 
+/// The ways a scale is shown, where one shows at a time (the chord sheet's key).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Keyboard,
+    #[default]
+    Staff,
+    Tab,
+}
+
 /// The fretted instruments the tablature shows (an app-wide choice, kept in the prefs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

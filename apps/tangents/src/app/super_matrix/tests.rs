@@ -6,16 +6,16 @@ use crate::model::chords::{Kind, Pick};
 use crate::model::project::Store;
 use iced::keyboard::Modifiers;
 
-fn triad(root: u8, minor: bool) -> Abs {
+pub(crate) fn triad(root: u8, minor: bool) -> Abs {
     Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7], implied: None }
 }
 
-fn send(a: &mut Tangents, m: SuperMsg) {
+pub(crate) fn send(a: &mut Tangents, m: SuperMsg) {
     let _ = a.update(Message::Super(m));
 }
 
 /// The window open (its id only: none is made in tests) on a project in C major.
-fn open() -> Tangents {
+pub(crate) fn open() -> Tangents {
     let mut a = app();
     let _ = a.update(Message::SetRoot(0));
     let _ = a.update(Message::SetMode("major".into()));
@@ -24,7 +24,7 @@ fn open() -> Tangents {
 }
 
 /// The window open in the piano room, its key C major.
-fn open_in_room(store: Option<Store>) -> Tangents {
+pub(crate) fn open_in_room(store: Option<Store>) -> Tangents {
     crate::piano_samples::ensure(true);
     let (studio, projects, _) = Projects::boot(store);
     let mut a = Tangents::with(studio, projects);
@@ -50,7 +50,7 @@ fn click(a: &mut Tangents, s: From) {
     send(a, SuperMsg::Release);
 }
 
-fn drag(a: &mut Tangents, s: From, to: Over) {
+pub(crate) fn drag(a: &mut Tangents, s: From, to: Over) {
     send(a, SuperMsg::Press(s));
     send(a, SuperMsg::Move(Point::new(10.0, 10.0)));
     send(a, SuperMsg::Move(Point::new(60.0, 60.0)));
@@ -62,7 +62,7 @@ fn roots(a: &Tangents, row: usize) -> Vec<u8> {
     a.super_meta().progressions[row].blocks.iter().map(|b| b.chord.root).collect()
 }
 
-fn undos(a: &Tangents) -> usize {
+pub(crate) fn undos(a: &Tangents) -> usize {
     a.studio.engine.undo_history().len()
 }
 
@@ -209,14 +209,14 @@ fn a_row_on_its_own_holds_each_chord_for_its_length_and_goes_round() {
     let mut a = open();
     drag(&mut a, From::Cell(triad(0, false)), Over::Row(1, 0));
     send(&mut a, SuperMsg::Play(1));
-    assert!(a.super_live() && a.super_row_on(1) && a.row_driving().is_none());
+    assert!(a.super_live() && a.super_line_on(Line::Row(1)) && a.row_driving().is_none());
     assert!(a.frame_reasons().contains(&"super matrix"));
     a.sections.fake = Some(0);
     let _ = a.update(Message::Tick(Instant::now()));
-    assert!(!a.super_live() && a.row_driving() == Some(1));
+    assert!(!a.super_live() && a.row_driving() == Some(Line::Row(1)));
     a.sections.fake = None;
     let _ = a.update(Message::Tick(Instant::now()));
-    assert!(!a.super_row_on(1));
+    assert!(!a.super_line_on(Line::Row(1)));
     // One at a time; emptied, it stops.
     send(&mut a, SuperMsg::Play(1));
     send(&mut a, SuperMsg::Remove(From::Block(1, 0)));
@@ -449,8 +449,10 @@ fn the_side_panels_key_is_the_projects_and_its_notes_show_one_way_at_a_time() {
     assert_eq!(l.app.studio.key(), (10, "dorian".into()));
     let _ = l.app.update(Message::SetMode("minor".into()));
     assert_eq!(l.app.super_key().1, "minor", "set in the main window");
-    press(&mut l, "click", "tab");
-    assert!(l.app.super_ui.look.tab);
+    press(&mut l, "click", "keyboard");
+    assert_eq!(l.app.super_ui.look.key_view, Part::Keyboard);
+    press(&mut l, "click", "tabs");
+    assert_eq!(l.app.super_ui.look.key_view, Part::Tab);
     // The preview runs with the panel, though the main window's key panel is closed.
     if l.app.preview_track().is_some() {
         send(&mut l.app, SuperMsg::Key(KeyMsg::Preview));
@@ -564,7 +566,7 @@ fn the_display_options_survive_closing_and_a_restart() {
     send(&mut a, SuperMsg::Ink(PickerInput::Field(0.5, 0.7)));
     send(&mut a, SuperMsg::Ink(PickerInput::Release));
     let want = a.super_ui.look.clone();
-    assert!(want.midi_in && want.panel && want.tab && want.chromatic && want.absolute && (want.root_weight, want.name_weight) == (Some(NameWeight::Bold), Some(NameWeight::Light)) && want.ink_mode == InkMode::Fixed && want.ink != "#ffffff");
+    assert!(want.midi_in && want.panel && want.key_view == Part::Tab && want.chromatic && want.absolute && (want.root_weight, want.name_weight) == (Some(NameWeight::Bold), Some(NameWeight::Light)) && want.ink_mode == InkMode::Fixed && want.ink != "#ffffff");
     assert_eq!(Knob::ALL.map(|k| want.get(k)), [0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45]);
     let id = a.super_window().unwrap();
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));

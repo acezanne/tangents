@@ -95,7 +95,7 @@ impl Tangents {
         s.slide = Some((from, Some(since)));
         let t = now.saturating_duration_since(since).as_secs_f32() / SLIDE.as_secs_f32();
         let to = if s.open { 1.0 } else { 0.0 };
-        s.shown = from + (to - from) * crate::ui::crossfader::ease(t);
+        s.shown = from + (to - from) * super::slide::eased(t, 0.5, super::slide::Ends::Out);
         if t >= 1.0 {
             s.shown = to;
             s.slide = None;

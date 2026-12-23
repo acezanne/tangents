@@ -915,8 +915,6 @@ impl Tangents {
             RoomMsg::Enter => self.room_enter(),
             RoomMsg::Leave => self.room_leave(),
             RoomMsg::Flame(now) => {
-                let win = self.room_win();
-                self.room.panel.step(now, win);
                 self.room.clock(now);
                 self.room_tick(now);
             }
@@ -1199,7 +1197,7 @@ impl Tangents {
     /// The panel's chrome (see `place`): kept once a change is done (a drag or a resize when
     /// let go).
     fn room_card_msg(&mut self, m: place::PanelMsg) {
-        use crate::ui::crossfader::{FaderInput, Rest};
+        use crate::ui::section_tabs::Rest;
         use place::PanelMsg as P;
         let win = self.room_win();
         let at = self.room_panel_rect();
@@ -1212,7 +1210,7 @@ impl Tangents {
             P::Name => {
                 p.expanded = true;
                 if p.rest == Rest::Right {
-                    p.switch(Rest::Left, None, win);
+                    p.switch(Rest::Left, win);
                 }
                 true
             }
@@ -1221,12 +1219,8 @@ impl Tangents {
                 self.view.popup = None;
                 true
             }
-            P::Fader(FaderInput::Jump(to)) => {
-                p.switch(to, None, win);
-                true
-            }
-            P::Fader(FaderInput::Release { from, to }) => {
-                p.switch(to, Some(from), win);
+            P::Section(to) => {
+                p.switch(to, win);
                 true
             }
             P::Move(i) => p.gesture(None, i, at, win),
@@ -2055,7 +2049,7 @@ impl Tangents {
 
     /// The panel opened for the look (see `look_room`).
     fn look_room_open(&mut self, what: &str) -> bool {
-        use crate::ui::crossfader::Rest;
+        use crate::ui::section_tabs::Rest;
         let p = &mut self.room.panel;
         let id = what.strip_prefix("input.").unwrap_or(what);
         if let Some(s) = place::Source::from_id(id) {
@@ -2069,7 +2063,7 @@ impl Tangents {
             _ => return false,
         };
         p.expanded = true;
-        (p.rest, p.shown) = (rest, rest.at());
+        p.rest = rest;
         true
     }
 

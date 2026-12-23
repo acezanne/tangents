@@ -1,6 +1,6 @@
 //! The super matrix ("chord sheet" to the user): a window of its own (as the mod matrix's, see `matrix_window`) with every
 //! chord there is, more or less (see `model::super_chords`), the scratchpad, and progression
-//! rows (see `model::progressions`).
+//! rows (see `model::progressions`), and structures of them (see `super_structures`).
 //!
 //! **What it is attached to** ([`Owner`]): the project on the main screen, or the piano room
 //! while it is open. The key, the scratchpad and the rows are that one's: the project's edits
@@ -11,7 +11,7 @@
 //! struck on the room's piano, from a source of its own (`sound::FROM_CHORDS`), so the keyboard
 //! shows it and the capture lane has it as it has a played note.
 //!
-//! **A row plays** round and round, one at a time. While the song plays the chord field follows
+//! **A row plays** (a structure too: a [`Line`]) round and round, one at a time. While the song plays the chord field follows
 //! it, through the same machinery as a part (`sections::Tangents::row_play_with`), so a
 //! mixdown made meanwhile has it too. With the song stopped, and in the piano room, its chords
 //! sound on their own, held for their length, sent by a thread that keeps time ([`Solo`]); the
@@ -29,6 +29,7 @@ use super::bind::BoundEvent;
 use super::chords::ChordMsg;
 use super::key_panel::{self, KeyMsg, KeyPlay};
 use super::super_played::Played;
+use super::super_structures::StructureMsg;
 use super::look_feel::LookMsg;
 use super::matrix_window;
 use super::nav::Screen;
@@ -41,7 +42,8 @@ use crate::model::chords::{Abs, Scale};
 use crate::model::note_colour::System;
 use crate::model::progressions::{self, Progression, Snap};
 use crate::model::project::{ProjectFile, WindowPlace};
-use crate::model::sections::Section;
+use crate::model::sections::{Section, Sounding};
+use crate::model::structures::{self, Line, PartRef, Structure};
 use crate::model::super_chords::{InkMode, Knob, NameWeight, SheetLook};
 use crate::model::{scales, spelling, super_chords};
 use crate::ui::color_picker::{self, PickerInput};
@@ -81,6 +83,8 @@ pub enum From {
     Block(u64, usize),
     /// The played row's in this place (see `super_played`).
     Played(usize),
+    /// A structure's item (no chord).
+    Item(u64, usize),
 }
 
 /// Where a chord dropped now lands: before this place.
@@ -88,6 +92,8 @@ pub enum From {
 pub enum Over {
     Pad(usize),
     Row(u64, usize),
+    /// A structure's, for an item of one.
+    Item(u64, usize),
 }
 
 /// A block's right edge held: its row and place, where it begins and its length then, points a
@@ -166,6 +172,7 @@ pub enum SuperMsg {
     Play(u64),
     /// A row made a new part.
     ToPart(u64),
+    Structure(StructureMsg),
 }
 
 /// A cell of the grid: its chord, its name in the key, how much of it is in the scale.
@@ -176,14 +183,17 @@ pub struct Cell {
     pub share: f32,
 }
 
+/// A chord, or a rest, and its length in beats.
+pub type Held = (Option<Abs>, f64);
+
 /// Chords sounding on their own (see the module notes).
 pub struct Solo {
-    /// The row (none: one chord, struck once).
-    pub row: Option<u64>,
+    /// The row or structure (none: one chord, struck once).
+    pub row: Option<Line>,
     play: FilePlay,
-    /// The chords and their lengths, their pitches, the tempo (quarters a minute): remade when
+    /// The chords (none: a rest) and their lengths, their pitches, the tempo (quarters a minute): remade when
     /// any changes.
-    pub chords: Vec<(Abs, f64)>,
+    pub chords: Vec<Held>,
     voiced: Vec<(Vec<u8>, f64)>,
     bpm: f64,
     /// Beats into the row at which it began.
@@ -211,7 +221,7 @@ impl Solo {
         self.chords.iter().find(|c| {
             at += c.1;
             b < at
-        }).map(|c| &c.0)
+        }).and_then(|c| c.0.as_ref())
     }
 }
 
@@ -248,7 +258,9 @@ pub struct SuperUi {
     pub hover: Option<From>,
     pub edge: Option<Edge>,
     mods: iced::keyboard::Modifiers,
-    pub renaming: Option<(u64, String)>,
+    pub renaming: Option<(Line, String)>,
+    /// The structure whose list of parts to add is open.
+    pub adding: Option<u64>,
     pub solo: Option<Solo>,
     /// The chords played, the project's (this one) and the piano room's.
     pub played: [Played; 2],
@@ -304,6 +316,22 @@ fn once(chords: &[(Vec<u8>, f64)], from: f64, bpm: f64) -> Schedule {
     s
 }
 
+/// What is assembled in the window.
+#[derive(Clone, PartialEq)]
+pub(super) struct Assembled {
+    pub pad: Vec<Abs>,
+    pub rows: Vec<Progression>,
+    pub structures: Vec<Structure>,
+}
+
+impl Assembled {
+    fn set(self, p: &mut super::Projects) {
+        p.set_scratchpad(self.pad);
+        p.set_progressions(self.rows);
+        p.set_structures(self.structures);
+    }
+}
+
 impl Tangents {
     // ---- what it is attached to ------------------------------------------------------------
 
@@ -343,26 +371,30 @@ impl Tangents {
         (self.studio.bpm(), self.studio.ticks_per_beat() as f64 / tpq, self.studio.ticks_per_bar() as f64 / tpq)
     }
 
-    /// The scratchpad and the rows changed by `f`: one undo step `label` in a project; in the
-    /// room, its document (kept with it).
+    /// The scratchpad and the rows changed by `f`: see [`Self::super_change`].
     fn super_edit(&mut self, label: &str, f: impl FnOnce(&mut Vec<Abs>, &mut Vec<Progression>)) {
+        self.super_change(label, |s| f(&mut s.pad, &mut s.rows));
+    }
+
+    /// What is assembled here changed by `f`: one undo step `label` in a project; in the room,
+    /// its document (kept with it).
+    pub(super) fn super_change(&mut self, label: &str, f: impl FnOnce(&mut Assembled)) {
         let meta = self.super_meta();
-        let (mut pad, mut rows) = (meta.scratchpad.clone(), meta.progressions.clone());
-        f(&mut pad, &mut rows);
-        if pad == meta.scratchpad && rows == meta.progressions {
+        let was = Assembled { pad: meta.scratchpad.clone(), rows: meta.progressions.clone(), structures: meta.structures.clone() };
+        let mut to = was.clone();
+        f(&mut to);
+        if to == was {
             return;
         }
         if self.super_in_room() {
             if let Some(p) = Scoped::alt_mut(&mut self.projects) {
-                p.set_scratchpad(pad);
-                p.set_progressions(rows);
+                to.set(p);
                 self.room.doc_changed = Some(Instant::now());
             }
             return;
         }
         let key = self.studio.gesture(label);
-        self.projects.set_scratchpad(pad);
-        self.projects.set_progressions(rows);
+        to.set(&mut self.projects);
         let mark = self.new_mark();
         let r = self.mark_settings(&key, mark);
         self.studio.end_gesture();
@@ -375,7 +407,7 @@ impl Tangents {
         if rows.is_empty() { vec![progressions::new_row(&[])] } else { rows.clone() }
     }
 
-    fn super_row(&self, id: u64) -> Option<&Progression> {
+    pub(super) fn super_row(&self, id: u64) -> Option<&Progression> {
         self.super_meta().progressions.iter().find(|r| r.id == id)
     }
 
@@ -386,6 +418,7 @@ impl Tangents {
             From::Pad(i) => self.super_meta().scratchpad.get(*i).cloned(),
             From::Played(i) => self.super_played().chords.get(*i).cloned(),
             From::Block(id, i) => self.super_row(*id)?.blocks.get(*i).map(|b| b.chord.clone()),
+            From::Item(..) => None,
         }
     }
 
@@ -416,25 +449,43 @@ impl Tangents {
         self.audition.held().pitches(|port, ch| port != app || channel == Some(ch))
     }
 
-    /// The row playing, and where in it (beats).
-    pub(super) fn super_playing(&self) -> Option<(u64, f64)> {
+    /// The row or structure playing, and where in it (beats).
+    pub(super) fn super_playing(&self) -> Option<(Line, f64)> {
         if let Some(s) = &self.super_ui.solo {
             return s.row.map(|r| (r, s.beat()));
         }
-        let (id, beat) = self.sections.play.as_ref().filter(|p| !p.preview).and_then(|p| p.row_now())?;
-        Some((id, beat.rem_euclid(self.super_row(id)?.beats().max(1e-9))))
+        let (line, beat) = self.sections.play.as_ref().filter(|p| !p.preview).and_then(|p| p.row_now())?;
+        let beats = match line {
+            Line::Row(id) => self.super_row(id)?.beats(),
+            Line::Structure(id) => self.super_structure(id)?.beats(|p| self.part_beats(p)),
+        };
+        Some((line, beat.rem_euclid(beats.max(1e-9))))
     }
 
-    /// Whether row `id` plays or is about to.
-    pub(super) fn super_row_on(&self, id: u64) -> bool {
-        self.super_ui.solo.as_ref().is_some_and(|s| s.row == Some(id)) || self.row_driving() == Some(id)
+    /// Whether `line` plays or is about to.
+    pub(super) fn super_line_on(&self, line: Line) -> bool {
+        self.super_ui.solo.as_ref().is_some_and(|s| s.row == Some(line)) || self.row_driving() == Some(line)
     }
 
-    /// Project row `id` as a section of the song's (see `sections::ROW_PART`).
-    pub(super) fn row_section(&self, id: u64) -> Option<Section> {
-        let r = Scoped::main(&self.projects).meta.progressions.iter().find(|r| r.id == id && !r.blocks.is_empty())?;
-        let (root, mode) = self.studio.key();
-        Some(Section { id: super::sections::ROW_PART, name: r.name.clone(), beats: r.beats(), steps: r.steps(root, &mode) })
+    /// `line` as a section of the song's (see `sections::ROW_PART`; none: it is gone, or has
+    /// nothing to play).
+    pub(super) fn line_section(&self, line: Line) -> Option<Section> {
+        let (name, (steps, beats)) = match line {
+            Line::Row(id) => (self.super_row(id)?.name.clone(), self.part_steps(PartRef::Row(id)).map(|p| (p.1, p.0))?),
+            Line::Structure(id) => {
+                let s = self.super_structure(id)?;
+                (s.name.clone(), s.steps(|p| self.part_steps(p)))
+            }
+        };
+        (beats > 0.0).then_some(Section { id: super::sections::ROW_PART, name, beats, steps })
+    }
+
+    /// `line` as chords held one after the other.
+    pub(super) fn line_chords(&self, line: Line) -> Vec<Held> {
+        let voicing = self.super_meta().chords.voicing;
+        let Some(s) = self.line_section(line) else { return Vec::new() };
+        let chord = |s: &Sounding| s.pick.as_ref().and_then(|p| p.absolute(s.root, &s.mode, voicing));
+        s.segments().into_iter().map(|(from, to, sound)| (chord(sound), to - from)).collect()
     }
 
     // ---- the window ------------------------------------------------------------------------
@@ -568,7 +619,7 @@ impl Tangents {
                 let u = &mut self.super_ui;
                 if u.press.take().is_some() | u.edge.take().is_some() {
                     (u.dragging, u.from, u.over) = (false, None, None);
-                } else if u.renaming.take().is_none() {
+                } else if u.renaming.take().is_none() && u.adding.take().is_none() {
                     (u.ink_open, u.schemes_open) = (false, false);
                 }
                 Task::none()
@@ -662,6 +713,7 @@ impl Tangents {
                 self.super_ui.hover = None;
                 match s {
                     From::Cell(_) | From::Played(_) => {}
+                    From::Item(id, i) => self.item_remove(id, i),
                     From::Pad(i) => self.super_edit("scratchpad remove", |pad, _| {
                         if i < pad.len() {
                             pad.remove(i);
@@ -685,10 +737,13 @@ impl Tangents {
                 }
                 rows.push(progressions::new_row(rows));
             }),
-            SuperMsg::DeleteRow(id) => self.super_edit("delete progression row", |_, rows| rows.retain(|r| r.id != id)),
+            SuperMsg::DeleteRow(id) => self.super_change("delete progression row", |s| {
+                s.rows.retain(|r| r.id != id);
+                structures::forget(&mut s.structures, PartRef::Row(id));
+            }),
             SuperMsg::Rename(id) => {
                 if let Some(r) = self.super_row(id) {
-                    self.super_ui.renaming = Some((id, r.name.clone()));
+                    self.super_ui.renaming = Some((Line::Row(id), r.name.clone()));
                     return keys::select_all_in(keys::SUPER_ROOT, NAME_ID);
                 }
             }
@@ -698,15 +753,20 @@ impl Tangents {
                 }
             }
             SuperMsg::NameDone => {
-                if let Some((id, name)) = self.super_ui.renaming.take()
+                if let Some((line, name)) = self.super_ui.renaming.take()
                     && !name.trim().is_empty()
                 {
-                    self.super_edit_row("rename progression row", id, |r| r.name = name.trim().to_string());
+                    let name = name.trim().to_string();
+                    match line {
+                        Line::Row(id) => self.super_edit_row("rename progression row", id, |r| r.name = name),
+                        Line::Structure(id) => self.structure_edit("rename structure", id, |s| s.name = name),
+                    }
                 }
             }
-            SuperMsg::Play(id) => self.super_play(id),
+            SuperMsg::Play(id) => self.super_play(Line::Row(id)),
+            SuperMsg::Structure(m) => return self.structure_msg(m),
             SuperMsg::ToPart(id) => {
-                if let Some(s) = self.row_section(id).filter(|_| !self.super_in_room()) {
+                if let Some(s) = self.line_section(Line::Row(id)).filter(|_| !self.super_in_room()) {
                     let (_, name) = self.new_part(s.beats, s.steps);
                     self.status = Some((format!("{} is part {name}", s.name), Instant::now()));
                 }
@@ -837,7 +897,7 @@ impl Tangents {
             KeyMsg::Preview if room => self.super_room_scale(),
             KeyMsg::Preview | KeyMsg::Tab(_) => return self.key_msg(k),
             KeyMsg::Part(p) => {
-                self.super_ui.look.tab = p == Part::Tab;
+                self.super_ui.look.key_view = p;
                 self.keep_super_look();
             }
             KeyMsg::Root(r) if r % 12 != root => return self.update(set(room, Message::SetRoot(r % 12), RoomMsg::Root(r % 12))),
@@ -902,6 +962,12 @@ impl Tangents {
         let src = u.press.take().filter(|_| u.dragging);
         (u.dragging, u.from) = (false, None);
         let (Some(src), Some(over)) = (src, u.over.take()) else { return };
+        if let From::Item(id, i) = src {
+            if let Over::Item(to_id, to) = over {
+                self.item_move((id, i), (to_id, to));
+            }
+            return;
+        }
         let Some(a) = self.super_chord(&src) else { return };
         let (_, _, bar) = self.super_time();
         match (src, over) {
@@ -919,7 +985,15 @@ impl Tangents {
                 }
             }),
             (_, Over::Row(id, to)) => self.super_edit_row("progression chord", id, |r| r.insert(to, a, bar)),
+            (_, Over::Item(..)) => {}
         }
+    }
+
+    /// Where what is dragged would land (only among its like: a chord, or a structure's item).
+    pub(super) fn super_landing(&self) -> Option<Over> {
+        let u = &self.super_ui;
+        let item = matches!(u.press, Some(From::Item(..)));
+        u.over.filter(|o| u.dragging && matches!(o, Over::Item(..)) == item)
     }
 
     /// Row `id` changed by `f` (the first row, shown before there is one, is made by it).
@@ -967,7 +1041,7 @@ impl Tangents {
     fn super_strike(&mut self, a: Abs) {
         let (bpm, ..) = self.super_time();
         let secs = (60.0 / bpm.max(1.0)).clamp(0.25, 1.2);
-        self.super_solo(None, vec![(a, secs * bpm / 60.0)], 0.0);
+        self.super_solo(None, vec![(Some(a), secs * bpm / 60.0)], 0.0);
     }
 
     /// "Play on hover": a chord the pointer has rested on sounds, as in the chord panel (in the
@@ -1000,27 +1074,29 @@ impl Tangents {
         self.chords.panel.hover_play && self.super_ui.dwell.is_some()
     }
 
-    /// Row `id` plays, or stops if it does.
-    fn super_play(&mut self, id: u64) {
-        if self.super_row_on(id) {
+    /// `line` plays, or stops if it does.
+    pub(super) fn super_play(&mut self, line: Line) {
+        if self.super_line_on(line) {
             self.super_silence();
             return;
         }
-        let Some(r) = self.super_row(id).filter(|r| !r.blocks.is_empty()) else { return };
-        let chords: Vec<(Abs, f64)> = r.blocks.iter().map(|b| (b.chord.clone(), b.beats)).collect();
+        let chords = self.line_chords(line);
+        if chords.is_empty() {
+            return;
+        }
         self.super_ui.solo = None;
         if !self.super_in_room() {
             self.chord_preview_stop();
             if self.sec_playing() {
-                if let Some(s) = self.row_section(id) {
-                    self.row_play_with(id, &s, false);
+                if let Some(s) = self.line_section(line) {
+                    self.row_play_with(line, &s, false);
                 }
                 return;
             }
             // (Nothing driven is left waiting for the song.)
             self.row_play_stop();
         }
-        self.super_solo(Some(id), chords, 0.0);
+        self.super_solo(Some(line), chords, 0.0);
     }
 
     /// What plays from the window stops.
@@ -1029,15 +1105,15 @@ impl Tangents {
         self.row_play_stop();
     }
 
-    /// The chords' pitches, as the chord panel's preview voices them.
-    fn super_voiced(&self, chords: &[(Abs, f64)]) -> Vec<(Vec<u8>, f64)> {
+    /// The chords' pitches, as the chord panel's preview voices them (a rest has none).
+    fn super_voiced(&self, chords: &[Held]) -> Vec<(Vec<u8>, f64)> {
         let f = &self.super_meta().chords;
-        chords.iter().map(|(a, b)| (super::chord_panel::preview_pitches(a, f.voicing, f.inversion), *b)).collect()
+        chords.iter().map(|(a, b)| (a.as_ref().map(|a| super::chord_panel::preview_pitches(a, f.voicing, f.inversion)).unwrap_or_default(), *b)).collect()
     }
 
-    /// `chords` sound on their own from `from` beats into them: round and round as row `row`, or
+    /// `chords` sound on their own from `from` beats into them: round and round as line `row`, or
     /// once.
-    fn super_solo(&mut self, row: Option<u64>, chords: Vec<(Abs, f64)>, from: f64) {
+    pub(super) fn super_solo(&mut self, row: Option<Line>, chords: Vec<Held>, from: f64) {
         self.super_ui.solo = None;
         let out = if self.super_in_room() { self.room_out(FROM_CHORDS) } else { self.super_out() };
         let Some(out) = out else { return };
@@ -1135,7 +1211,7 @@ impl Tangents {
 
     fn super_follow_driven(&mut self) {
         let Some(id) = self.row_driving() else { return };
-        match self.row_section(id).filter(|_| self.sec_playing()) {
+        match self.line_section(id).filter(|_| self.sec_playing()) {
             Some(s) => self.row_play_changed(id, &s),
             None => self.row_play_stop(),
         }
@@ -1152,12 +1228,12 @@ impl Tangents {
         if !room && self.sec_playing() {
             // The song started: it takes the row over, from the bar it starts in.
             self.super_ui.solo = None;
-            if let Some(s) = self.row_section(id) {
+            if let Some(s) = self.line_section(id) {
                 self.row_play_with(id, &s, true);
             }
             return;
         }
-        let chords: Vec<(Abs, f64)> = self.super_row(id).map(|r| r.blocks.iter().map(|b| (b.chord.clone(), b.beats)).collect()).unwrap_or_default();
+        let chords = self.line_chords(id);
         if chords.is_empty() || (!room && self.preview_recorded()) {
             self.super_ui.solo = None;
             return;
@@ -1176,9 +1252,10 @@ impl Tangents {
 
 impl Tangents {
     /// `super:<part>…`: the window open (in the piano room, the room's), with `demo` (four
-    /// scratchpad chords and two progression rows), `played=<n>` (that many chords played), `held=<pitch+pitch…>` ("midi in" on, those
-    /// keys down), `panel` (the side panel opened or closed), `tab`
-    /// (its key's tablature), `chromatic`, `absolute`, `ink=<auto|contrast|hex>` (the names' colour), `dim-by=`, `global=`,
+    /// scratchpad chords and two progression rows), `structures[=<menu|hover|beat>]` (a structure of
+    /// them, after `demo`: its list open, the pointer on an item, or played from there), `played=<n>` (that many chords played), `held=<pitch+pitch…>` ("midi in" on, those
+    /// keys down), `panel` (the side panel opened or closed), `tab`,
+    /// `keyboard` (its key's notes shown so), `chromatic`, `absolute`, `ink=<auto|contrast|hex>` (the names' colour), `dim-by=`, `global=`,
     /// `font=`, `root-shade=`, `mix-shade=`, `dark-tint=`, `flip=<value>` (the display sliders),
     /// `root-weight=`, `name-weight=<light|…|bold>`,
     /// `dim` (the dimming switched), `schemes` (the note colours' list open),
@@ -1207,14 +1284,15 @@ impl Tangents {
                         }
                     });
                 }
-                "tab" => {
-                    let _ = self.super_msg(SuperMsg::Key(KeyMsg::Part(Part::Tab)));
+                "keyboard" | "tab" => {
+                    let _ = self.super_msg(SuperMsg::Key(KeyMsg::Part(if p == "tab" { Part::Tab } else { Part::Keyboard })));
                 }
                 "chromatic" => self.super_display(SuperMsg::Chromatic(true)),
                 "absolute" => self.super_display(SuperMsg::Absolute(true)),
                 "panel" => {
                     let _ = self.super_msg(SuperMsg::Key(KeyMsg::Toggle));
                 }
+                "structures" => self.look_structures(""),
                 "dim" => self.super_dim(),
                 "bright" => self.super_bright(),
                 "schemes" => {
@@ -1254,6 +1332,10 @@ impl Tangents {
                     InkMode::Fixed
                 }
             };
+            return true;
+        }
+        if k == "structures" {
+            self.look_structures(v);
             return true;
         }
         if k == "held" {
@@ -1302,4 +1384,4 @@ impl Tangents {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

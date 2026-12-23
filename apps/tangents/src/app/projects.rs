@@ -351,6 +351,14 @@ impl Projects {
         }
     }
 
+    /// The structures changed (as [`Self::set_progressions`]).
+    pub fn set_structures(&mut self, all: Vec<crate::model::structures::Structure>) {
+        if self.meta.structures != all {
+            self.meta.structures = all;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The chord lane's mode: the scratchpad's chords or the key's.
     pub fn set_lane_scratch(&mut self, on: bool) {
         if self.meta.lane_scratch != on {

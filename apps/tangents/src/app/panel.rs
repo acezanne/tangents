@@ -21,6 +21,7 @@
 //! its mute; the chosen pad's tune, decay and pan), an audio track's playback (loop or one-shot,
 //! its loop length or its pitch), or the main output; and under each, its effects.
 
+use crate::ui::section_tabs;
 use crate::ui::theme::Typeset as _;
 use super::Tangents;
 use super::bind::pad_press;
@@ -199,12 +200,12 @@ fn rule<'a>() -> Element<'a, Message> {
 
 /// `e` pulled out by `left` and `right`: a row of buttons whose glyphs sit that far inside
 /// their grounds, so the glyphs meet the inspector's edges (the grounds hang into the margin).
-fn hang<'a>(e: impl Into<Element<'a, Message>>, left: f32, right: f32) -> Element<'a, Message> {
+pub(in crate::app) fn hang<'a>(e: impl Into<Element<'a, Message>>, left: f32, right: f32) -> Element<'a, Message> {
     container(e).padding(Padding { left: -left, right: -right, ..Padding::ZERO }).into()
 }
 
 /// The "add fx" row's look: a chord block's (its edge, its ink, lit while its list is open) on
-/// the secondary background (the crossfader's band's).
+/// the secondary background.
 fn add_fx_style(open: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     let block = theme::chord_block(open, 0.6, None);
     move |t, status| {
@@ -239,6 +240,12 @@ const TOGGLE_INSET: f32 = 6.0;
 /// and the name's letters (15 pt, a little generous): what a long name is cut short to.
 const MUTE_SOLO_W: f32 = 96.0;
 const HEAD_NAME_CH: f32 = 8.5;
+
+/// The inspector's tabs with their room above ([`section_tabs::ABOVE`], the column's own gap a part
+/// of it), out over its left margin.
+fn over_tabs(tabs: Element<'_, Message>) -> Element<'_, Message> {
+    container(tabs).padding(Padding { top: section_tabs::ABOVE - theme::CARD_GAP, left: -INSPECTOR_LEFT, ..Padding::ZERO }).into()
+}
 
 impl Tangents {
     pub(super) fn panel(&self) -> Element<'_, Message> {
@@ -367,7 +374,7 @@ impl Tangents {
             InspTab::Sound => (self.sound_content(), empty()),
             InspTab::Fx => (empty(), self.fx_content()),
         };
-        let switch: Element<'_, Message> = if main { empty() } else { hang(self.insp_switch_row((INSPECTOR_LEFT, INSPECTOR_RIGHT)), INSPECTOR_LEFT, 0.0) };
+        let switch: Element<'_, Message> = if main { empty() } else { over_tabs(self.insp_switch_row((INSPECTOR_LEFT, INSPECTOR_RIGHT))) };
         // The list reaches over the panel's left margin (its rows inside it as before), so that
         // the tabs' lines run from edge to edge.
         let list = container(self.head_rows(true).push(switch).push(sound).push(fx)).padding(Padding { left: INSPECTOR_LEFT, ..Padding::ZERO });
@@ -390,7 +397,7 @@ impl Tangents {
         let switch: Element<'_, Message> = if main {
             container(space()).height(0).width(Length::Fill).into()
         } else {
-            hang(self.insp_switch_wide(lw - INSPECTOR_RIGHT, rw - INSPECTOR_RIGHT, (INSPECTOR_LEFT, INSPECTOR_RIGHT)), INSPECTOR_LEFT, 0.0)
+            over_tabs(self.insp_switch_wide(lw - INSPECTOR_RIGHT, rw - INSPECTOR_RIGHT, (INSPECTOR_LEFT, INSPECTOR_RIGHT)))
         };
         let (sound, fx) = if main { (self.fx_content(), self.sound_content()) } else { (self.sound_content(), self.fx_content()) };
         let left = theme::scroll(self.head_rows(false).push(sound)).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).width(lw).height(Length::Fill);
