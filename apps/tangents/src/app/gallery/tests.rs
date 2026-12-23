@@ -249,7 +249,7 @@ fn the_entry_column_is_left_of_the_projects_and_only_the_piano_tile_acts() {
     for (size, w) in [("size=1440x900", 1440.0), ("size=960x640", 960.0)] {
         l.step(size).unwrap();
         // The projects' columns: one fewer than the tiles across.
-        let total = (((w - 80.0) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5);
+        let total = (((w - 80.0 - super::ENTRY_GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5);
         assert_eq!(l.app.gallery.cols.get(), total - 1, "{size}");
     }
     // Find the piano tile with the pointer: in the leftmost column, under the heading.

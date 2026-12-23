@@ -4,8 +4,8 @@
 //!
 //! They are tiles of the projects' size and build (see `ui::tile`), set apart as a group: no
 //! shadow, a thinner, quieter edge. Where a project has its picture the piano room has its own:
-//! the room at its defaults, drawn by its own renderer and standing still (`room3d::still`); the
-//! other two a line drawing.
+//! the room at its defaults, drawn by its own renderer and standing still (`room3d::still`), over
+//! the whole tile, its words on the fading floor; the other two a line drawing.
 //! The column scrolls with the projects (at the least heights three tiles do not fit beside a
 //! fixed grid), and the keyboard reaches the piano room's tile as a cell before the first:
 //! left from the first cell, tab round, enter opens.
@@ -14,8 +14,11 @@ use super::{GalleryMsg, Message, Tangents};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _, fade, ink};
 use crate::ui::tile;
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
-use iced::widget::{Column, button, canvas as canvas_w, container, mouse_area, text, tooltip};
+use iced::widget::{Column, button, canvas as canvas_w, column, container, mouse_area, space, stack, text, tooltip};
 use iced::{Background, Border, Element, Length, Point, Rectangle, Renderer, Shadow, Theme, mouse};
+
+/// The piano room's words on its picture.
+pub const WORDS_ID: &str = "welcome.room.words";
 
 /// The entries, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,14 +158,18 @@ impl Tangents {
     fn entry_tile(&self, e: Entry) -> Element<'_, Message> {
         let focused = e == Entry::Room && self.gallery.entry;
         let live = e.action().is_some();
-        let pic: Element<'_, Message> = match e {
-            Entry::Room => crate::ui::room3d::still(Tangents::room_default_scene(), tile::CORNER),
-            _ => canvas_w(Glyph { entry: e }).width(Length::Fill).height(Length::Fill).into(),
-        };
         let (name, sub) = if live { (theme::text(), theme::text_dim()) } else { (theme::text_faint(), theme::text_faint()) };
         let line = |s: &'static str, px: f32, ink| tile::centred(text(s).type_size(px).color(ink));
         let words = tile::lines([line(e.label(), TEXT_SM + 1.0, name), line(e.caption(), CAPTION, sub)]);
-        let b = button(tile::halves(pic, words, tile::HALF_H)).padding(0).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
+        let inside: Element<'_, Message> = if e == Entry::Room {
+            // The room fills the tile, its words on it, in the middle of the lower half.
+            let room = container(crate::ui::room3d::still(Tangents::room_default_scene(), tile::CORNER)).padding(tile::EDGE);
+            let words = container(container(words).id(WORDS_ID)).center_y(tile::HALF_H);
+            stack![room, column![space().height(tile::HALF_H), words]].into()
+        } else {
+            tile::halves(canvas_w(Glyph { entry: e }).width(Length::Fill).height(Length::Fill), words, tile::HALF_H)
+        };
+        let b = button(inside).padding(0).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
         let b = container(b).id(tile::GRID_ID);
         let b: Element<'_, Message> = if live { mouse_area(b).on_enter(Message::Gallery(GalleryMsg::FocusRoom)).into() } else { b.into() };
         tooltip(b, container(text(e.tip()).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(6).into()

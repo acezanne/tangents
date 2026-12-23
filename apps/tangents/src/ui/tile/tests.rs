@@ -55,8 +55,7 @@ impl iced::advanced::widget::Operation for Texts {
 fn face() -> Face {
     Face {
         name: "night drive".into(),
-        bpm: Some("124 bpm".into()),
-        facts: "a minor · 8 bars".into(),
+        facts: "124 bpm · a minor · 8 bars".into(),
         when: "2 h ago".into(),
         counts: [3, 0, 1, 0],
         artifacts: 2,
@@ -67,38 +66,55 @@ fn face() -> Face {
 }
 
 #[test]
-fn the_badges_are_in_the_pictures_top_corners_over_its_room_and_the_words_are_centred() {
+fn the_date_is_over_the_picture_the_words_centred_and_the_corner_left_to_the_buttons() {
     let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot_welcome(None)) else { return };
-    let (tile, face) = (Size::new(TILE_W, GRID_H), face());
+    let (tile, mut face) = (Size::new(TILE_W, GRID_H), face());
+    // Every kind of counter there is.
+    face.counts = [3, 4, 5, 6];
     for family in [false, true] {
         let pic = || container(space().width(Length::Fill).height(Length::Fill));
-        let line = || text("first of 3 versions").type_size(CAPTION);
-        let make = || -> Element<'_, ()> { halves(thumb(pic(), &face), grid_words(&face, 30, Some(line().into()), family, Some(text("1 session").type_size(CAPTION).into())), HALF_H) };
+        let line = |s: &'static str| text(s).type_size(CAPTION);
+        let sessions = if family { "7" } else { "7 sessions" };
+        let make = || -> Element<'_, ()> { halves(thumb(pic(), &face), grid_words(&face, 30, Some(line("first of 3 versions").into()), family, Some(line(sessions).into())), HALF_H) };
         let (mut t, mut b) = (Texts::default(), Boxes::default());
         l.operate_on(make(), tile, &mut t);
         l.operate_on(make(), tile, &mut b);
         let at = |s: &str| t.0.iter().find(|x| x.0 == s).unwrap_or_else(|| panic!("no `{s}` in {:?}", t.0)).1;
-        // The badges: within the picture's room, one at each end.
-        let (bpm, when) = (at("124 bpm"), at("2 h ago"));
-        for r in [bpm, when] {
-            assert!(r.y >= BADGE_IN && r.y + r.height <= BADGE_IN + BADGE_H + 0.01, "{r:?}");
-        }
-        assert!((bpm.x - (BADGE_IN + 7.0)).abs() < 0.51 && (when.x + when.width - (TILE_W - BADGE_IN - 7.0)).abs() < 0.51, "{bpm:?} {when:?}");
+        // The date: over the picture's top, at the right; the picture begins under it.
+        let when = at("2 h ago");
+        assert!(when.y >= DATE_IN - 0.01 && when.y + when.height <= THUMB_TOP, "{when:?}");
+        assert!((when.x + when.width - (TILE_W - WORDS_PAD)).abs() < 0.51, "{when:?}");
         let picture = Rectangle { x: EDGE, y: THUMB_TOP, width: TILE_W - 2.0 * EDGE, height: HALF_H - THUMB_TOP };
-        assert!(b.0.contains(&picture), "the picture under them, to the sides and the half's foot: {:?}", b.0);
-        // The text in the middle; the counters from the left, at the foot.
+        assert!(b.0.contains(&picture), "the picture under it, to the sides and the half's foot: {:?}", b.0);
+        // The text in the middle, the tempo with the key and the bars.
         let middle = |s: &str| (at(s).center_x() - TILE_W / 2.0).abs() < 0.51;
-        assert!(middle("a minor · 8 bars"));
+        assert!(middle("124 bpm · a minor · 8 bars"));
         // (The open project's dot is beside its name: the two are centred together.)
         assert!((at("night drive").center_x() + 5.5 - TILE_W / 2.0).abs() < 0.51, "{:?}", at("night drive"));
         assert_eq!(middle("first of 3 versions"), !family, "a family's line is a row");
+        // The counters from the left, at the foot, clear of the buttons' corner; what is over
+        // that row ends above it.
         assert!(at("3").x < 40.0 && at("3").y > at("first of 3 versions").y);
-        // Two rows of counters at most: a family's sessions stand among the tracks'.
-        assert_eq!((at("1 session").y - at("3").y).abs() < 3.0, family);
+        let corner = Rectangle { x: TILE_W - WORDS_PAD - BUTTONS_W, y: GRID_H - WORDS_PAD - BUTTONS_H + 1.0, width: BUTTONS_W, height: BUTTONS_H };
+        // Two rows of counters at most: a family's sessions stand after the tracks'.
+        assert_eq!((at(sessions).y - at("3").y).abs() < 3.0, family);
         for (s, r) in &t.0 {
+            assert!(!r.intersects(&corner), "`{s}` clear of the buttons: {r:?} {corner:?}");
             assert!(r.x >= 0.0 && r.x + r.width <= TILE_W && r.y + r.height <= GRID_H - WORDS_PAD + 0.51, "`{s}` inside the tile: {r:?}");
         }
     }
+}
+
+#[test]
+fn a_warning_stands_under_the_facts_whole_and_clear_of_the_corner() {
+    let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot_welcome(None)) else { return };
+    let face = Face { warning: Some("12 audio files missing".into()), ..face() };
+    let mut t = Texts::default();
+    let e: Element<'_, ()> = halves(space(), grid_words(&face, 30, Some(text("from one").into()), false, None), HALF_H);
+    l.operate_on(e, Size::new(TILE_W, GRID_H), &mut t);
+    let r = t.0.iter().find(|x| x.0.contains("12 audio")).expect("the warning").1;
+    assert!((r.center_x() - TILE_W / 2.0).abs() < 0.51 && r.y + r.height < GRID_H - WORDS_PAD - BUTTONS_H, "{r:?}");
+    assert!(!t.0.iter().any(|x| x.0 == "from one"), "in the lineage's place");
 }
 
 #[test]
@@ -121,10 +137,9 @@ fn a_projects_ground_is_faintly_in_its_root_keys_note_colour() {
             assert_eq!(c.a, top.a);
             assert_ne!(c, top);
             assert!(theme::contrast(theme::over(c, theme::background()), theme::over(top, theme::background())) < 1.5, "a tint, not a fill");
-            // The badges' words, over the picture's brightest note there.
-            let under = theme::over(Color { a: BADGE_ALPHA, ..theme::panel_ground() }, note_colour::of(pc));
-            let k = theme::contrast(theme::text(), under);
-            assert!(k >= 4.5, "a badge over a note of {pc} (dark {dark}): {k:.2}");
+            // The date is on it, with no ground of its own.
+            let k = theme::contrast(theme::over(theme::text_dim(), theme::over(c, theme::background())), theme::over(c, theme::background()));
+            assert!(k >= 4.5, "the date on {pc}'s ground (dark {dark}): {k:.2}");
         }
     }
     theme::install(theme::Palette::DARK);

@@ -220,3 +220,22 @@ pub fn make(app: &mut Tangents) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// `n` more fake projects beside those there: copies of the ones that can be read, each a
+/// project of its own with a name, an hour's more age and no versions.
+pub fn many(app: &mut Tangents, n: usize) -> Result<(), String> {
+    const FIRST: [&str; 8] = ["blue", "slow", "paper", "north", "glass", "velvet", "hollow", "late"];
+    const THEN: [&str; 7] = ["harbour", "engine", "garden", "signal", "winter", "stairs", "meridian"];
+    let store = app.projects.store.clone().ok_or("no store")?;
+    let from: Vec<String> = store.list().into_iter().map(|m| m.id).collect();
+    let oldest = store.list().iter().map(|m| m.updated).min().unwrap_or_else(project::now);
+    for i in 0..n {
+        let src = from.get(i % from.len().max(1)).ok_or("no project to copy")?;
+        let mut m = store.new_version(src, &project::new_id(), &format!("{} {} {}", FIRST[i % 8], THEN[i % 7], i + 1))?;
+        m.lineage = None;
+        m.updated = oldest - 3600 * (i as i64 + 1);
+        store.write(&m)?;
+    }
+    app.gallery_refresh();
+    Ok(())
+}

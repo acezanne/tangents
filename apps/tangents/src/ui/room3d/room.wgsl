@@ -22,7 +22,7 @@ struct U {
     // x: warmth (0 … 1); y: brightness (0 … 1); z: pixels per point; w: the composite's x
     look: vec4<f32>,
     // x: the composite's y; y: the grain (1/0); z: the piano's lines (0 … 1); w: the radius the
-    // picture's top corners are cut by, pixels
+    // picture's corners are cut by, pixels
     extra: vec4<f32>,
     // x: the lines glow (added light; 0: ink over the room); y: the candles drawn (1/0);
     // z: where the floor's fade begins, as a share of the old walls' distance (the floor pad);
@@ -63,6 +63,8 @@ struct U {
     back: vec4<f32>,
     // The keys' dips (0 … 1): 88 keys, then the three pedals.
     dips: array<vec4<f32>, 23>,
+    // xy: where a still begins to fade into the background and where it has (0 … 1 down it)
+    still: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -1051,7 +1053,11 @@ fn fs_blit(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     if (u.back.w > 0.5) {
         under += vec3<f32>((hash(vec3<f32>(floor(at.xy), 7.0)) - 0.5) / 255.0);
     }
-    var rgb = c.rgb + under * (1.0 - c.a);
+    var k = 1.0;
+    if (u.still.y > 0.0) {
+        k = 1.0 - smoothstep(u.still.x, u.still.y, px.y / fs.y);
+    }
+    var rgb = c.rgb * k + under * (1.0 - c.a * k);
     // The vignette: always a little in the dark, more through the corner's lens.
     let uvc = px / fs - vec2<f32>(0.5);
     let vig = smoothstep(0.95, 0.25, length(uvc * vec2<f32>(1.25, 1.0)));
@@ -1064,11 +1070,12 @@ fn fs_blit(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         rgb += vec3<f32>(g * mix(0.012, 0.03, u.ink.w));
     }
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    // Its top corners cut round (a tile's picture), softly over a pixel.
+    // Its corners cut round (a tile's picture), softly over a pixel.
     var a = 1.0;
     let r = u.extra.w;
-    if (r > 0.0 && px.y < r) {
-        let q = vec2<f32>(max(r - min(px.x, fs.x - px.x), 0.0), r - px.y);
+    let in_y = min(px.y, fs.y - px.y);
+    if (r > 0.0 && in_y < r) {
+        let q = vec2<f32>(max(r - min(px.x, fs.x - px.x), 0.0), r - in_y);
         a = clamp(r - length(q) + 0.5, 0.0, 1.0);
     }
     if (u.bg.w > 0.5) {

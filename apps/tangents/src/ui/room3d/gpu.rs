@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
-/// The uniform block: a matrix, 25 vectors, the 23 vectors of the keys' dips.
-const UNIFORM_BYTES: u64 = 64 + 16 * 25 + 16 * 23;
+/// The uniform block: a matrix, 25 vectors, the 23 vectors of the keys' dips, the fade's.
+const UNIFORM_BYTES: u64 = 64 + 16 * 25 + 16 * 23 + 16;
 /// The holographic pane's own lines: 53 lane lines a half (most left out), then the bar and
 /// beat lines (`room.wgsl`).
 const HOLO_LINES: u32 = 2 * 53 + super::holo::MAX_LINES as u32;
@@ -88,8 +88,11 @@ pub struct Frame {
     pub metronome: [f32; 3],
     /// 88 keys, then the three pedals, each 0 (up) … 1 (down).
     pub dips: [f32; 92],
-    /// The picture's top corners are cut round by this radius (points; 0: square).
+    /// The picture's corners are cut round by this radius (points; 0: square).
     pub corner: f32,
+    /// Where the picture begins to fade into the background and where it has, from its top (0 …
+    /// 1; both 0: it does not).
+    pub fade: [f32; 2],
     /// The lines' weight (1: the room's).
     pub fine: f32,
 }
@@ -153,6 +156,7 @@ impl Frame {
             .chain(self.holo)
             .chain(self.back)
             .chain(self.dips.iter().copied())
+            .chain([self.fade[0], self.fade[1], 0.0, 0.0])
             .collect();
         floats.into_iter().flat_map(f32::to_le_bytes).collect()
     }

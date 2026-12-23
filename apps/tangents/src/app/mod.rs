@@ -1527,7 +1527,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.welcome_as_at_start();
             return true;
         }
-        // The projects' filter typed (in the app, the field has the keys when it opens).
+        // The welcome screen's filter typed (`filter:` alone: open, empty).
         f if f.starts_with("filter:") => Message::Gallery(gallery::GalleryMsg::Filter(f["filter:".len()..].into())),
         m if m.starts_with("move-") => return app.look_movement(m),
         // The welcome wordmark: its gradient at a phase (seconds), a handle moved by (dx, dy)
@@ -1597,6 +1597,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "variations" => return app.look_variations(),
         "fixtures" => {
             let r = gallery::fixtures::make(app);
+            app.report(r);
+            return true;
+        }
+        // As many more of them (`fixtures-many:120`).
+        f if f.starts_with("fixtures-many:") => {
+            let Ok(n) = f["fixtures-many:".len()..].parse() else { return false };
+            let r = gallery::fixtures::many(app, n);
             app.report(r);
             return true;
         }

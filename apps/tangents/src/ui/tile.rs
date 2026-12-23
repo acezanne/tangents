@@ -24,12 +24,15 @@ pub const WORDS_PAD: f32 = 13.0;
 pub const EDGE: f32 = 1.0;
 /// The picture's size in a card of the project panel (a tile with its picture inset).
 pub const CARD_THUMB: Size = Size::new(218.0, 104.0);
-/// The badges on a grid tile's picture (its tempo, when it was changed): how far in from the
-/// tile's edge, and how high.
-pub const BADGE_IN: f32 = 7.0;
-pub const BADGE_H: f32 = 18.0;
-/// Where a grid tile's picture begins, from its top: under the badges.
-pub const THUMB_TOP: f32 = BADGE_IN + BADGE_H + 3.0;
+/// The date over a grid tile's picture: how far under the tile's top, and its line's height.
+pub const DATE_IN: f32 = 7.0;
+pub const DATE_H: f32 = 18.0;
+/// Where a grid tile's picture begins, from its top: under the date.
+pub const THUMB_TOP: f32 = DATE_IN + DATE_H + 3.0;
+/// The buttons in a grid tile's bottom right corner (see `gallery::cell_view`): their height,
+/// and the width the last row of counters leaves them.
+pub const BUTTONS_H: f32 = 18.0;
+pub const BUTTONS_W: f32 = 48.0;
 /// How much of the root key's colour is in the ground behind a project's picture.
 pub const TINT: f32 = 0.08;
 /// Each welcome tile's frame, for the window's tests that measure them.
@@ -277,9 +280,7 @@ pub fn line_runs(line: &crate::model::preview::Line, degrees: Option<[f32; 2]>) 
 /// What a tile shows.
 pub struct Face {
     pub name: String,
-    /// "124 bpm" (none: a project that cannot be read).
-    pub bpm: Option<String>,
-    /// "a minor · 8 bars".
+    /// "124 bpm · a minor · 8 bars".
     pub facts: String,
     /// "2 h ago".
     pub when: String,
@@ -413,30 +414,12 @@ pub fn halves<'a, M: 'a>(picture: impl Into<Element<'a, M>>, words: impl Into<El
     column![top, container(words).width(Length::Fill).height(half).padding(WORDS_PAD)].into()
 }
 
-/// A badge over a picture: a small pill of the panels' ground, translucent.
-pub fn badge<'a, M: 'a>(words: String) -> Element<'a, M> {
-    let t = text(words).type_size(CAPTION).color(theme::text()).wrapping(text::Wrapping::None);
-    container(t).height(BADGE_H).padding([0, 7]).align_y(Alignment::Center).style(badge_ground).into()
-}
-
-/// A badge's ground (the buttons over a picture stand on it too).
-pub fn badge_ground(_: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(fade(theme::panel_ground(), BADGE_ALPHA))),
-        border: Border { color: ink(16), width: 1.0, radius: (BADGE_H / 2.0).into() },
-        ..container::Style::default()
-    }
-}
-/// How opaque a badge's ground is.
-pub const BADGE_ALPHA: f32 = 0.8;
-
-/// A project's top half: its picture under a little room, its tempo in a badge at the top left,
-/// when it was changed at the top right.
+/// A project's top half: its picture under a little room, and in that room, at the right, when it
+/// was changed.
 pub fn thumb<'a, M: 'a>(picture: impl Into<Element<'a, M>>, face: &Face) -> Element<'a, M> {
     let picture = container(picture).width(Length::Fill).height(Length::Fill).padding(iced::Padding { top: THUMB_TOP - EDGE, ..iced::Padding::ZERO });
-    let bpm = face.bpm.clone().map_or_else(|| space().width(0).into(), badge);
-    let badges = row![bpm, space().width(Length::Fill), badge(face.when.clone())];
-    iced::widget::stack![picture, container(badges).padding(BADGE_IN - EDGE)].into()
+    let when = container(when_text(face.when.clone())).align_right(Length::Fill).height(DATE_H).align_y(Alignment::Center);
+    iced::widget::stack![picture, container(when).padding(iced::Padding { top: DATE_IN - EDGE, right: WORDS_PAD - EDGE, ..iced::Padding::ZERO })].into()
 }
 
 /// The radius of a picture's top corners inside the tile's edge.
@@ -577,25 +560,24 @@ fn warning_line<'a, M: 'a>(w: &str) -> Element<'a, M> {
     text(format!("! {w}")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None).into()
 }
 
-/// A grid tile's bottom half: its lines of text centred (the name, the facts, a version's
-/// `lineage`, a warning), and at the foot, from the left, its rows of counters, two at most: the
-/// recorded `sessions`, the tracks. For a `family` its line is one of the two, and the sessions
-/// stand at the end of the tracks'.
+/// A grid tile's bottom half: its lines of text centred (the name, the facts, then a version's
+/// `lineage` or a warning in its place), and at the foot, from the left, its rows of counters, two
+/// at most: the recorded `sessions`, the tracks. For a `family` its line is one of the two, and
+/// the sessions stand after the tracks'. The last row leaves the corner to the tile's buttons.
 pub fn grid_words<'a, M: 'a>(face: &Face, max_name: usize, lineage: Option<Element<'a, M>>, family: bool, sessions: Option<Element<'a, M>>) -> Element<'a, M> {
-    let (text_line, row_line) = if family { (None, lineage) } else { (lineage.map(centred), None) };
+    let (text_line, row_line) = if family { (None, lineage) } else { (lineage, None) };
+    let text_line = face.warning.as_deref().map(|w| container(warning_line(w)).clip(true).into()).or(text_line);
     let (chip, sessions) = if family { (sessions, None) } else { (None, sessions) };
-    let last = match &face.warning {
-        Some(w) => centred(container(warning_line(w)).clip(true)),
-        None => row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill)].push(chip).spacing(9).align_y(Alignment::Center).into(),
-    };
-    let top = [centred(name_row(face, max_name)), centred(facts_line(face.facts.clone()))].into_iter().chain(text_line);
-    lines(top.chain([space().height(Length::Fill).into()]).chain(row_line).chain(sessions).chain([last]))
+    let tracks = row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim())].push(chip).spacing(7).align_y(Alignment::Center);
+    let tracks = container(container(tracks).width(Length::Fill).clip(true)).padding(iced::Padding { right: BUTTONS_W, ..iced::Padding::ZERO });
+    let top = [centred(name_row(face, max_name)), centred(facts_line(face.facts.clone()))].into_iter().chain(text_line.map(centred));
+    lines(top.chain([space().height(Length::Fill).into()]).chain(row_line).chain(sessions).chain([tracks.into()]))
 }
 
 /// The face's words beside (a row) or under (a card) the picture, and a line of its own under
 /// them (a version's lineage).
 pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
-    let facts = facts_line(face.bpm.iter().chain([&face.facts]).cloned().collect::<Vec<_>>().join(" · "));
+    let facts = facts_line(face.facts.clone());
     let mut last =
         row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), when_text(face.when.clone())]
             .spacing(6)

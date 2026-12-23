@@ -1,6 +1,6 @@
 //! The projects as tiles: in the projects dropdown (a list of rows, the newest first, filtered
-//! as you type) and on the welcome screen at start (a grid of the recent ones, the newest
-//! highlighted; arrows move, enter opens). Each tile is drawn from the project's preview (see
+//! as you type) and on the welcome screen at start (a grid of them all, the newest highlighted;
+//! arrows move, enter opens; its header, filter and scrolling: see `grid`). Each tile is drawn from the project's preview (see
 //! `model::preview`): the saved one, else one computed from its files off the UI thread and
 //! kept for the run.
 //!
@@ -10,6 +10,7 @@
 //! the family's tree drawn small and its own place in it lit.
 
 use crate::ui::theme::{Ruled as _, Typeset as _};
+use grid::find_msg;
 use super::{Message, Tangents};
 use crate::model::family::{self, Family};
 use crate::model::preview::{self, Preview};
@@ -20,7 +21,7 @@ use crate::ui::menu;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use crate::ui::tile::{self, Face, Thumb};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{Column, Row, button, canvas, column, container, mouse_area, row, space, stack, text, text_input};
+use iced::widget::{Row, button, canvas, column, container, mouse_area, row, space, stack, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -28,16 +29,16 @@ use std::sync::{Arc, Mutex};
 
 pub mod entry;
 pub mod fixtures;
+mod grid;
 pub mod mark;
 pub mod sway;
 
 /// The rename field on a tile.
 pub const RENAME_ID: &str = "project-rename";
-/// The welcome screen shows this many recent projects ("all projects…" shows the rest).
-pub const RECENT: usize = 12;
 const GAP: f32 = 18.0;
-/// A grid tile's height, about (for placing the grid).
-const TILE_H: f32 = tile::GRID_H;
+/// What stands between the entries' column and the projects' beyond the gap between tiles (twice
+/// it in all).
+const ENTRY_GAP: f32 = GAP;
 
 /// The ground an unfolded family's cells share: a faint fill, rounded only where the family's
 /// run of cells starts and ends in the row.
@@ -65,6 +66,8 @@ pub const WELCOME_TEXT: f32 = 115.0 / 105.0;
 /// The new project's tile: its plus, and how far under the middle its name is centred.
 const PLUS: f32 = 40.0;
 const PLUS_ID: &str = "welcome.plus";
+/// The buttons in a tile's corner.
+const BUTTONS_ID: &str = "welcome.buttons";
 const NEW_NAME_AT: f32 = 25.0;
 
 /// The welcome grid's page padding at each side.
@@ -73,14 +76,14 @@ const PAGE_X: f32 = 40.0;
 /// How many tiles the welcome grid has across in `w` points, the entries' column included (each
 /// has half the gap at either side).
 fn grid_cols(w: f32) -> usize {
-    ((w / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5)
+    (((w - ENTRY_GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5)
 }
 
 /// The right edge of the welcome grid's tiles, from the window's left, in a window `w` wide (the
 /// grid is centred in it).
 pub(super) fn grid_right(w: f32) -> f32 {
     let cols = grid_cols(w - 2.0 * PAGE_X) as f32;
-    (w + cols * (tile::TILE_W + GAP) - GAP) / 2.0
+    (w + cols * (tile::TILE_W + GAP) + ENTRY_GAP - GAP) / 2.0
 }
 
 /// The height of the line of keys at the foot (its padding under it included).
@@ -105,23 +108,14 @@ fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
         .into()
 }
 
-/// The welcome screen's line above the tiles (on the first run, its welcome).
-fn heading<'a>(first_run: bool, all: bool, total: usize) -> Element<'a, Message> {
-    if first_run {
-        column![
-            text("welcome. tangents keeps your projects here.").type_size(TEXT_SM + 2.0).font(theme::heading()).color(theme::text()),
-            text("press enter to start the first one.").type_size(TEXT_SM).color(theme::text_dim())
-        ]
-        .spacing(6)
-        .into()
-    } else {
-        row![
-            text(if all { "all projects" } else { "recent projects" }).type_size(TEXT_SM).font(theme::heading()).color(theme::text_dim()),
-            text(total.to_string()).type_size(TEXT_SM).color(theme::text_faint())
-        ]
-        .spacing(8)
-        .into()
-    }
+/// The first run's welcome, over the new project's tile.
+fn first_heading<'a>() -> Element<'a, Message> {
+    column![
+        text("welcome. tangents keeps your projects here.").type_size(TEXT_SM + 2.0).font(theme::heading()).color(theme::text()),
+        text("press enter to start the first one.").type_size(TEXT_SM).color(theme::text_dim())
+    ]
+    .spacing(6)
+    .into()
 }
 
 #[derive(Debug, Clone)]
@@ -134,14 +128,20 @@ pub enum GalleryMsg {
     Focus(usize),
     /// The keyboard's highlight on the piano room's tile (the first column's, see `entry`).
     FocusRoom,
+    /// The welcome screen's filter typed; opened (its field focused) or closed; a key that moves
+    /// the highlight over what it found, or opens it (see `grid`).
     Filter(String),
+    Find(bool),
+    FindKey(Key, bool),
+    /// The welcome grid scrolled to this far down.
+    Scrolled(f32),
+    /// The pointer really moved, after tiles had moved under it (see `grid::Keyed`).
+    PointerMoved,
     /// A tile's menu (right click or its "…"), or none.
     Menu(Option<String>),
     Rename(String),
     RenameInput(String),
     RenameDone,
-    /// The welcome screen with every project (from the dropdown).
-    All,
     /// Back to the open project (esc, when one was open in this run).
     Close,
     /// Show or fold the versions of a family (by family id).
@@ -168,8 +168,6 @@ pub enum Slot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Welcome {
-    /// Every project, not only the recent ones.
-    pub all: bool,
     /// A project was open in this run: esc goes back to it.
     pub back: bool,
 }
@@ -189,7 +187,15 @@ pub struct Gallery {
     pub focus: usize,
     /// The highlight is on the piano room's tile, before the cells (see `entry`).
     pub entry: bool,
+    /// The welcome screen's filter: its words, whether its field is open, whether the arrows have
+    /// moved the highlight since it was typed (then left and right are the highlight's too).
     pub filter: String,
+    pub finding: bool,
+    picked: bool,
+    /// How far down the welcome grid is scrolled, and the height it shows.
+    scroll: f32,
+    shown_h: Cell<f32>,
+    keyed: Option<grid::Keyed>,
     pub welcome: Option<Welcome>,
     pub menu: Option<String>,
     pub renaming: Option<(String, String)>,
@@ -244,17 +250,13 @@ pub fn moved(at: usize, n: usize, cols: usize, key: &Key, shift: bool) -> Option
     })
 }
 
-/// "124 bpm".
-fn bpm_text(bpm: f64) -> String {
-    if bpm.fract().abs() < 1e-6 { format!("{bpm:.0} bpm") } else { format!("{bpm:.1} bpm") }
-}
-
-/// "a minor · 8 bars".
+/// "124 bpm · a minor · 8 bars".
 fn facts(m: &project::ProjectFile, p: Option<&Preview>) -> String {
+    let bpm = if m.bpm.fract().abs() < 1e-6 { format!("{:.0}", m.bpm) } else { format!("{:.1}", m.bpm) };
     let bars = format!("{} {}", m.bars, if m.bars == 1 { "bar" } else { "bars" });
     match p {
-        Some(p) => format!("{} · {bars}", p.key),
-        None => bars,
+        Some(p) => format!("{bpm} bpm · {} · {bars}", p.key),
+        None => format!("{bpm} bpm · {bars}"),
     }
 }
 
@@ -345,26 +347,18 @@ impl Tangents {
         }
     }
 
-    /// The cells shown now: the new project first, then the projects (filtered in the
-    /// dropdown; the recent ones on the welcome screen unless all are asked for).
+    /// The cells shown now: the new project first, then every project; while the welcome screen's
+    /// filter holds words, only the projects that match them.
     pub(super) fn gallery_cells(&self) -> Vec<Slot> {
-        let mut out = vec![Slot::New];
-        let welcome = self.gallery.welcome;
-        let max = if welcome.is_some_and(|w| !w.all) { RECENT } else { usize::MAX };
-        let filter = if welcome.is_some() { "" } else { self.gallery.filter.as_str() };
-        if !filter.trim().is_empty() {
-            // Filtered: every match, versions or not.
-            out.extend(self.gallery.listed.iter().filter(|l| matches(l.name(), filter)).take(max).map(|l| Slot::Project(l.id().to_string())));
-            return out;
+        if self.gallery.filtering() {
+            // Every match, versions or not.
+            return self.gallery.listed.iter().filter(|l| matches(&self.filter_text(l), &self.gallery.filter)).map(|l| Slot::Project(l.id().to_string())).collect();
         }
+        let mut out = vec![Slot::New];
         // A family once, where its newest version is (the list is newest first); its other
         // versions after it when shown.
         let mut seen = HashSet::new();
-        let mut shown = 0;
         for l in &self.gallery.listed {
-            if shown >= max {
-                break;
-            }
             let fam = match l {
                 Listed::Project(m) => m.family(),
                 Listed::Damaged { id, .. } => id.as_str(),
@@ -372,7 +366,6 @@ impl Tangents {
             if !seen.insert(fam) {
                 continue;
             }
-            shown += 1;
             out.push(Slot::Project(l.id().to_string()));
             if let Some(f) = self.gallery.families.get(fam).filter(|f| f.len() > 1 && self.gallery.expanded.contains(fam)) {
                 out.extend(f.nodes.iter().filter(|n| n.id != l.id()).map(|n| Slot::Project(n.id.clone())));
@@ -425,7 +418,11 @@ impl Tangents {
     /// the newest project is highlighted.
     pub(super) fn show_welcome(&mut self, back: bool) {
         self.view.popup = None;
-        self.gallery.welcome = Some(Welcome { all: false, back });
+        self.gallery.welcome = Some(Welcome { back });
+        self.gallery.finding = false;
+        self.gallery.filter.clear();
+        self.gallery.scroll = 0.0;
+        self.gallery.keyed = None;
         self.gallery.entry = false;
         self.gallery.menu = None;
         self.gallery.renaming = None;
@@ -456,16 +453,13 @@ impl Tangents {
         match m {
             GalleryMsg::Open(id) => return self.gallery_open(&id),
             GalleryMsg::New => self.gallery_new(),
-            GalleryMsg::Focus(i) => {
-                self.gallery.focus = i;
-                self.gallery.entry = false;
-            }
-            GalleryMsg::FocusRoom => self.gallery.entry = true,
-            GalleryMsg::Filter(f) => {
-                self.gallery.filter = f;
-                // The best match: the first project.
-                self.gallery.focus = usize::from(self.gallery_cells().len() > 1);
-            }
+            GalleryMsg::Focus(i) => self.pointer_on(grid::Under::Cell(i)),
+            GalleryMsg::FocusRoom => self.pointer_on(grid::Under::Room),
+            GalleryMsg::Filter(f) => return self.filter_typed(f),
+            GalleryMsg::Find(open) => return self.grid_find(open),
+            GalleryMsg::FindKey(key, shift) => return self.find_key(&key, shift),
+            GalleryMsg::Scrolled(y) => self.gallery.scroll = y,
+            GalleryMsg::PointerMoved => self.pointer_moved(),
             GalleryMsg::Menu(id) => {
                 self.delete_armed = None;
                 self.gallery.menu = id;
@@ -474,7 +468,7 @@ impl Tangents {
                 self.gallery.menu = None;
                 let name = self.gallery.listed.iter().find(|l| l.id() == id).map(|l| l.name().to_string()).unwrap_or_default();
                 self.gallery.renaming = Some((id, name));
-                return super::keys::focus_in(super::keys::MAIN_ROOT, RENAME_ID);
+                return super::keys::focus_in(super::keys::SCREENS_ROOT, RENAME_ID);
             }
             GalleryMsg::RenameInput(s) => {
                 if let Some((_, name)) = &mut self.gallery.renaming {
@@ -482,7 +476,6 @@ impl Tangents {
                 }
             }
             GalleryMsg::RenameDone => self.rename_done(),
-            GalleryMsg::All => self.show_welcome_all(),
             GalleryMsg::Close => {
                 if self.gallery.welcome.is_some_and(|w| w.back) {
                     self.gallery.welcome = None;
@@ -502,12 +495,6 @@ impl Tangents {
             GalleryMsg::Sway(now) => self.gallery.sway.tick(now),
         }
         Task::none()
-    }
-
-    fn show_welcome_all(&mut self) {
-        let back = !self.projects.placeholder;
-        self.show_welcome(back);
-        self.gallery.welcome = Some(Welcome { all: true, back });
     }
 
     fn rename_done(&mut self) {
@@ -563,15 +550,25 @@ impl Tangents {
             }
             return Task::none();
         }
+        // The filter open: its keys, and no letter is a shortcut (the field may not have them).
+        if self.gallery.finding && !(modifiers.command() && key.as_ref() == Key::Character("d")) {
+            return match find_msg(key, *modifiers, true) {
+                Some(m) if self.gallery.menu.is_none() => self.gallery_msg(m),
+                _ => {
+                    self.gallery.menu = self.gallery.menu.take().filter(|_| key != &Key::Named(Named::Escape));
+                    Task::none()
+                }
+            };
+        }
         let cells = self.gallery_cells();
         if let Some(task) = self.entry_key(key, modifiers.shift(), cells.len()) {
-            return task;
+            return if self.gallery.entry { Task::batch([task, self.scroll_to_highlight()]) } else { task };
         }
         if let Some(to) = moved(self.gallery.focus, cells.len(), self.gallery.cols.get(), key, modifiers.shift()) {
             self.gallery.focus = to;
             self.gallery.menu = None;
             self.delete_armed = None;
-            return Task::none();
+            return self.scroll_to_highlight();
         }
         let focused = cells.get(self.gallery.focus).cloned();
         let latin = key.to_latin(keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified)).map(|c| c.to_ascii_lowercase());
@@ -590,6 +587,8 @@ impl Tangents {
                     return self.gallery_msg(GalleryMsg::Close);
                 }
             }
+            (Key::Character(c), ..) if c == "/" && !self.gallery.listed.is_empty() => return self.grid_find(true),
+            (_, Some('f'), _) if modifiers.command() && !self.gallery.listed.is_empty() => return self.grid_find(true),
             (_, Some('n'), _) => self.gallery_new(),
             (Key::Named(Named::Delete | Named::Backspace), _, Some(Slot::Project(id))) => {
                 let _ = self.edit(Message::DeleteProject(id));
@@ -661,7 +660,6 @@ impl Tangents {
                 let missing = p.map_or(0, |p| p.missing);
                 Face {
                     name: m.name.clone(),
-                    bpm: Some(bpm_text(m.bpm)),
                     facts: facts(m, p),
                     when: project::relative_time(m.updated, now),
                     counts: p.map_or([0; 4], |p| p.counts),
@@ -674,7 +672,6 @@ impl Tangents {
             }
             Listed::Damaged { reason, updated, .. } => Face {
                 name: "unreadable project".into(),
-                bpm: None,
                 facts: "cannot be opened".into(),
                 when: project::relative_time(*updated, now),
                 counts: [0; 4],
@@ -846,7 +843,7 @@ impl Tangents {
         let tint = preview.and_then(|p| tile::root_colour(&p.key));
         let pic = canvas(Thumb { preview, dim: damaged, by_note: self.look.prefs.note_colours.by_note(), flush: grid, ..Thumb::default() });
         let pic: Element<'_, Message> = if grid {
-            // The tile's top half to its sides, under the badges (see `tile::halves`).
+            // The tile's top half to its sides, under the date (see `tile::halves`).
             tile::thumb(pic.width(Length::Fill).height(Length::Fill), &face)
         } else {
             container(pic.width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height))
@@ -923,19 +920,20 @@ impl Tangents {
             crate::ui::popover::Align::End,
             g(GalleryMsg::Menu(None)),
         );
-        // The "…" in the picture's lower corner (the date's badge has the upper one), on a ground
-        // of its own over the picture; in a row at its upper one. Quiet, there for the pointer;
-        // the keyboard and the right click reach the same menu.
-        let mut buttons = Row::new().spacing(2).align_y(Alignment::Center);
+        // The "…" in the tile's lower corner, beside its last row of counters (see
+        // `tile::grid_words`); in a row at its upper one. Quiet, there for the pointer; the
+        // keyboard and the right click reach the same menu.
+        let mut buttons = Row::new().spacing(if grid { 0 } else { 2 }).align_y(Alignment::Center);
         if let Some(v) = version {
             buttons = buttons.push(v);
         }
         let buttons = buttons.push(more);
         let corner = if grid {
-            let on = container(buttons).style(tile::badge_ground);
-            container(on).padding(Padding { top: tile::HALF_H - tile::BADGE_H - tile::BADGE_IN, right: tile::BADGE_IN, ..Padding::ZERO })
+            let peek = if self.folded(id) { tile::STACK } else { 0.0 };
+            let at = tile::WORDS_PAD + peek;
+            container(container(buttons).id(BUTTONS_ID).height(tile::BUTTONS_H)).padding(Padding { right: at, bottom: at - 1.0, ..Padding::ZERO }).align_bottom(Length::Fill)
         } else {
-            container(buttons).padding(Padding { top: 6.0, right: 6.0, ..Padding::ZERO })
+            container(buttons).padding(Padding { top: 6.0, right: 6.0, ..Padding::ZERO }).align_top(Length::Shrink)
         };
         // The family's versions folded under the tile standing for it: a tile's edge behind it.
         let folded = self.folded(id);
@@ -948,8 +946,7 @@ impl Tangents {
         if !focused && !menu_open {
             return open;
         }
-        let corner = if folded { container(corner).padding(Padding { right: tile::STACK, ..Padding::ZERO }) } else { container(corner) };
-        stack![open, corner.align_right(Length::Fill).align_top(Length::Shrink)].into()
+        stack![open, corner.align_right(Length::Fill)].into()
     }
 
     /// The new project's cell. On the welcome screen a tile in halves as the others: a large plus
@@ -988,68 +985,20 @@ impl Tangents {
 
     fn welcome_page(&self) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
-        let cells = self.gallery_cells();
-        let first_run = cells.len() == 1;
-        let w = self.gallery.welcome.unwrap_or(Welcome { all: false, back: false });
-        let total = self.gallery.listed.len();
-        let cols_cell = &self.gallery.cols;
-        let all = w.all;
+        let first_run = self.gallery.listed.is_empty();
+        let back = self.gallery.welcome.is_some_and(|w| w.back);
         // (Built when it is laid out: the page's texts' size again.)
-        let grid = iced::widget::responsive(move |size| theme::page_text(WELCOME_TEXT, || {
-            // The first column is the entries' (see `entry`); the projects fill the rest.
-            let cols = grid_cols(size.width) - 1;
-            cols_cell.set(cols);
-            // Each cell in half the gap all round, so an unfolded family's cells can share a
-            // quiet ground that runs through the gaps between them.
-            let fams = self.unfolded_families(&cells);
-            let mut rows = Column::new();
-            for (r, chunk) in cells.chunks(cols).enumerate() {
-                let mut line = Row::new().align_y(Alignment::Start);
-                for (j, c) in chunk.iter().enumerate() {
-                    let i = r * cols + j;
-                    // Each tile is slightly translucent (see `tile::halves_skin`): the wordmark
-                    // and its glow show through it, dimmed. Folded versions peek out into the
-                    // gap, so every tile keeps its column (and the glow pad its edge).
-                    let peek = if matches!(c, Slot::Project(id) if self.folded(id)) { tile::STACK } else { 0.0 };
-                    let half = GAP / 2.0;
-                    let cell = container(self.cell_view(i, c, true)).padding(Padding { top: half, left: half, right: half - peek, bottom: half - peek });
-                    let line_cell: Element<'_, Message> = match &fams[i] {
-                        Some(f) => {
-                            let joined =
-                                |k: Option<usize>| k.filter(|k| k / cols == r).and_then(|k| fams.get(k)).is_some_and(|x| x.as_ref() == Some(f));
-                            let (left, right) = (joined(i.checked_sub(1)), joined(Some(i + 1)));
-                            cell.style(move |_: &iced::Theme| family_ground(left, right)).into()
-                        }
-                        None => cell.into(),
-                    };
-                    line = line.push(line_cell);
-                }
-                rows = rows.push(line);
-            }
-            let unit = tile::TILE_W + GAP;
-            let width = (cols + 1) as f32 * unit;
-            // Short of the height: a little above the middle, as a page sits.
-            let n_rows = cells.len().div_ceil(cols).max(entry::ENTRIES.len()) as f32;
-            let content = n_rows * (TILE_H + GAP) + 40.0;
-            let top = ((size.height - content) * 0.4).max(4.0);
-            let head = row![space().width(unit), heading(first_run, all, total)];
-            let body = row![self.entry_column(GAP), rows].align_y(Alignment::Start);
-            let inner = container(column![head, body].spacing(16)).width(width);
-            theme::scroll(container(inner).center_x(Length::Fill).padding(Padding { top, bottom: 24.0, ..Padding::ZERO }))
-                .height(Length::Fill)
-                .into()
-        }));
+        let grid = iced::widget::responsive(move |size| theme::page_text(WELCOME_TEXT, || self.welcome_grid(size)));
+        // Its keys while the filter is open, before the field has them.
+        let grid = crate::ui::catch::catch(grid, self.find_field_keys(), None);
         let mut foot = row![].spacing(18).align_y(Alignment::Center);
-        if !w.all && total > RECENT {
-            foot = foot.push(crate::ui::controls::action(format!("all projects… {total}"), Some(g(GalleryMsg::All))));
-        }
         let keys = if first_run {
             "enter: start"
         } else {
-            "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new version · e: versions"
+            "arrows: move · enter: open · n: new · r: rename · ⌫: delete · ⌘d: new version · e: versions · /: search"
         };
         foot = foot.push(text(keys).type_size(CAPTION).color(theme::text_faint()));
-        if w.back {
+        if back {
             let back = crate::ui::controls::action("back  esc", Some(g(GalleryMsg::Close)));
             foot = foot.push(crate::ui::audio_header::tip(back, super::nav::MAIN_TIP));
         }
@@ -1086,10 +1035,12 @@ impl Tangents {
             .align_bottom(Length::Fill)
             .padding(Padding { right: 16.0, bottom: 12.0, ..Padding::ZERO });
         // The piano room's first entrance fades the background to the room's (see `entrance`).
-        stack![Backdrop, self.entrance_veil(), super::view::window_drag(Length::Fill, Length::Fill), logo, page, version]
+        let all = stack![Backdrop, self.entrance_veil(), super::view::window_drag(Length::Fill, Length::Fill), logo, page, version]
             .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+            .height(Length::Fill);
+        // After the tiles moved under a resting pointer: its next real move (see `grid::Keyed`).
+        let all = mouse_area(all);
+        if self.gallery.keyed.is_some() { all.on_move(|_| Message::Gallery(GalleryMsg::PointerMoved)).into() } else { all.into() }
     }
 }
 

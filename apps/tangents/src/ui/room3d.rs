@@ -294,8 +294,9 @@ pub fn view<'a, M: 'a>(room: Room<M>) -> Element<'a, M> {
     shader::Shader::new(room).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// A picture of `room` as one first sees it, standing still: from the arrival, no grain, its top
-/// corners cut by `corner`. It hears nothing and asks for no frames (see `gpu`: rendered once,
+/// A picture of `room` as one first sees it, standing still: from the arrival, no grain, its
+/// corners cut by `corner`, twice as tall as the view it is framed by: the floor runs on under
+/// that and fades into the room's own colour ([`STILL_FADE`]), quiet enough there for words. It hears nothing and asks for no frames (see `gpu`: rendered once,
 /// then kept).
 pub fn still<'a, M: 'a>(room: Room<M>, corner: f32) -> Element<'a, M> {
     shader::Shader::new(Still { room, corner }).width(Length::Fill).height(Length::Fill).into()
@@ -308,8 +309,10 @@ struct Still<M> {
 
 impl<M> Still<M> {
     fn frame(&self, size: iced::Size) -> gpu::Frame {
-        let f = self.room.frame(&Eye::default(), size);
-        gpu::Frame { view_proj: cropped(f.view_proj, STILL_AT, STILL_ZOOM), fine: STILL_FINE, grain: false, corner: self.corner, ..f }
+        // Framed by the top half; the bottom one is what lies under the frame.
+        let f = self.room.frame(&Eye::default(), iced::Size::new(size.width, size.height / 2.0));
+        let view_proj = framed(f.view_proj, STILL_AT, [STILL_ZOOM, STILL_ZOOM / 2.0], [0.0, 0.5 - STILL_DOWN]);
+        gpu::Frame { view_proj, fine: STILL_FINE, grain: false, corner: self.corner, fade: STILL_FADE, ..f }
     }
 }
 
@@ -319,12 +322,18 @@ impl<M> Still<M> {
 const STILL_AT: [f32; 2] = [-0.12, -0.04];
 const STILL_ZOOM: f32 = 1.35;
 const STILL_FINE: f32 = 0.4;
+/// How far down the picture it stands from the middle of the top half (the view's units: 2 the
+/// picture's height).
+const STILL_DOWN: f32 = 0.11;
+/// Where the floor begins to fade and where it is gone, from the picture's top (0 … 1).
+const STILL_FADE: [f32; 2] = [0.5, 0.86];
 
-/// `m` (column by column) showing only the part of its view round `at`, `zoom` times as large.
-fn cropped(mut m: [f32; 16], at: [f32; 2], zoom: f32) -> [f32; 16] {
+/// `m` (column by column) with the point `at` of its view brought to `to`, and what is round it
+/// `zoom` times as large (each way).
+fn framed(mut m: [f32; 16], at: [f32; 2], zoom: [f32; 2], to: [f32; 2]) -> [f32; 16] {
     for c in m.as_chunks_mut::<4>().0 {
         for k in 0..2 {
-            c[k] = zoom * (c[k] - at[k] * c[3]);
+            c[k] = zoom[k] * (c[k] - at[k] * c[3]) + to[k] * c[3];
         }
     }
     m
@@ -460,6 +469,7 @@ impl<M> Room<M> {
             dips,
             show: [floor_in > 0.0, piano_in > 0.0, things_in > 0.0],
             corner: 0.0,
+            fade: [0.0; 2],
             fine: 1.0,
         }
     }

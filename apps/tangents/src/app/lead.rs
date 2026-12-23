@@ -301,10 +301,10 @@ fn draw_dot(f: &mut Frame, at: Point, m: f32, c: Color, hot: bool) {
     let glow = if hot { 1.8 } else { 1.0 };
     f.fill(&Path::circle(at, r + 6.0), fade(c, (0.08 * glow * m).min(1.0)));
     f.fill(&Path::circle(at, r + 2.5), fade(c, (0.22 * glow * m).min(1.0)));
-    f.fill(&Path::circle(at, r), theme::mix(theme::background(), c, m));
     if m < 1.0 {
-        wordmark::RestRing { r, ..ring }.draw(f, at, Color::TRANSPARENT, 1.0 - m);
+        wordmark::RestRing { r, ..ring }.draw(f, at, 1.0 - m);
     }
+    f.fill(&Path::circle(at, r), fade(c, m));
     if hot {
         f.fill(&Path::circle(at, r * 0.45), fade(Color::WHITE, 0.55));
     }

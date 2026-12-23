@@ -345,7 +345,6 @@ impl Tangents {
             self.name_text = self.projects.meta.name.clone();
             if self.view.popup == Some(Popup::Projects) {
                 self.project_panel_opened();
-                self.gallery.filter.clear();
                 self.gallery.menu = None;
                 self.gallery_refresh();
                 return Task::none();

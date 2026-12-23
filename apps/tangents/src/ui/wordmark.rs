@@ -350,29 +350,33 @@ pub fn handle_ink(phase: f32, i: usize) -> Color {
     ink(phase / CYCLE_S + SPAN * handle_along(i))
 }
 
-/// A handle at rest: a ring filled with the ground (the line does not show through it).
+/// A handle at rest: a ring; on paper filled with the ground, in the dark open (the line and the
+/// page show through it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RestRing {
     /// The radius of the ring's line (its middle), and the line's width.
     pub r: f32,
     pub w: f32,
     pub ink: Color,
+    pub fill: Option<Color>,
 }
 
-/// In the dark a canvas shape's handle, a small white ring (see `canvas::ANCHOR_R`); on paper the
+/// In the dark the ring of a canvas shape's handle (see `canvas::ANCHOR_R`), nothing in it; on paper the
 /// mixer's bead (`controls::bead`).
 pub fn rest_ring() -> RestRing {
     if theme::is_dark() {
-        RestRing { r: ANCHOR_R, w: ANCHOR_W, ink: fade(theme::text(), ANCHOR_A) }
+        RestRing { r: ANCHOR_R, w: ANCHOR_W, ink: fade(theme::text(), ANCHOR_A), fill: None }
     } else {
-        RestRing { r: (BEAD - BEAD_RING_W) / 2.0, w: BEAD_RING_W, ink: theme::ink(BEAD_RING as u8) }
+        RestRing { r: (BEAD - BEAD_RING_W) / 2.0, w: BEAD_RING_W, ink: theme::ink(BEAD_RING as u8), fill: Some(theme::background()) }
     }
 }
 
 impl RestRing {
-    /// Draws it round `p`, the ring `k` strong (0 … 1) over `fill`.
-    pub fn draw(self, f: &mut Frame, p: Point, fill: Color, k: f32) {
-        f.fill(&Path::circle(p, self.r), fill);
+    /// Draws it round `p`, `k` strong (0 … 1).
+    pub fn draw(self, f: &mut Frame, p: Point, k: f32) {
+        if let Some(c) = self.fill {
+            f.fill(&Path::circle(p, self.r), fade(c, k));
+        }
         f.stroke(&Path::circle(p, self.r), Stroke { width: self.w, ..Stroke::default().with_color(fade(self.ink, self.ink.a * k)) });
     }
 }
@@ -382,7 +386,7 @@ pub fn draw_beads(f: &mut Frame, size: Size, bend: &Bend, skip: Option<usize>) {
     let ring = rest_ring();
     for i in (0..HANDLES.len()).filter(|i| Some(*i) != skip) {
         let p = Wordmark::screen(size, handle_at(bend, i));
-        ring.draw(f, p, theme::background(), 1.0);
+        ring.draw(f, p, 1.0);
     }
 }
 
@@ -658,7 +662,7 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
             return out;
         }
         let mut f = Frame::with_bounds(renderer, room);
-        // The handles: at rest a ring filled with the ground (see `rest_ring`); under the pointer or held, lit in the line's ink there, glowing.
+        // The handles: at rest a ring (see `rest_ring`); under the pointer or held, lit in the line's ink there, glowing.
         let r = BEAD / 2.0;
         let lit = state.hover.or(state.drag);
         draw_beads(&mut f, size, self.bend, lit);
@@ -691,11 +695,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_handle_at_rest_is_a_shapes_handle_in_the_dark_and_the_mixers_bead_on_paper() {
+    fn a_handle_at_rest_is_an_open_white_ring_in_the_dark_and_the_mixers_bead_on_paper() {
         theme::install(theme::Palette::DARK);
-        assert_eq!(rest_ring(), RestRing { r: ANCHOR_R, w: ANCHOR_W, ink: fade(theme::text(), ANCHOR_A) });
+        assert_eq!(rest_ring(), RestRing { r: ANCHOR_R, w: ANCHOR_W, ink: fade(theme::text(), ANCHOR_A), fill: None });
         theme::install(theme::Palette::LIGHT);
-        assert_eq!(rest_ring().r + rest_ring().w / 2.0, BEAD / 2.0);
+        assert_eq!((rest_ring().r + rest_ring().w / 2.0, rest_ring().fill), (BEAD / 2.0, Some(theme::background())));
         theme::install(theme::Palette::DARK);
     }
 
