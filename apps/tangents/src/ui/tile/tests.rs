@@ -7,7 +7,7 @@ use iced::widget::button::Status;
 #[test]
 fn a_grid_tile_is_two_equal_halves_and_its_words_fit_the_lower_one() {
     assert_eq!(GRID_H, 2.0 * HALF_H);
-    // Five lines at most: the name, the facts, the counts, the lineage, the sessions.
+    // Five lines at most: the name, the facts, the lineage, the sessions, the counts.
     let px = |p: f32| theme::page_text(crate::app::gallery::WELCOME_TEXT, || theme::sz(p));
     let lines = 1.3 * px(TEXT_SM + 1.0) + 2.0 * 1.3 * px(CAPTION) + 2.0 * GLYPH_H + 4.0 * 3.0;
     assert!(lines + 2.0 * WORDS_PAD <= HALF_H, "{lines} and the padding in {HALF_H}");
@@ -39,6 +39,97 @@ fn the_picture_fills_the_top_half_to_the_edges_and_the_words_keep_their_padding(
     assert!(b.0.contains(&is(WORDS_PAD, HALF_H + WORDS_PAD, TILE_W - 2.0 * WORDS_PAD, HALF_H - 2.0 * WORDS_PAD)), "the words: {:?}", b.0);
 }
 
+/// The texts laid out, and where.
+#[derive(Default)]
+struct Texts(Vec<(String, Rectangle)>);
+
+impl iced::advanced::widget::Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: Rectangle, s: &str) {
+        self.0.push((s.to_string(), bounds));
+    }
+}
+
+fn face() -> Face {
+    Face {
+        name: "night drive".into(),
+        bpm: Some("124 bpm".into()),
+        facts: "a minor · 8 bars".into(),
+        when: "2 h ago".into(),
+        counts: [3, 0, 1, 0],
+        artifacts: 2,
+        warning: None,
+        damaged: false,
+        current: true,
+    }
+}
+
+#[test]
+fn the_badges_are_in_the_pictures_top_corners_over_its_room_and_the_words_are_centred() {
+    let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot_welcome(None)) else { return };
+    let (tile, face) = (Size::new(TILE_W, GRID_H), face());
+    for family in [false, true] {
+        let pic = || container(space().width(Length::Fill).height(Length::Fill));
+        let line = || text("first of 3 versions").type_size(CAPTION);
+        let make = || -> Element<'_, ()> { halves(thumb(pic(), &face), grid_words(&face, 30, Some(line().into()), family, Some(text("1 session").type_size(CAPTION).into())), HALF_H) };
+        let (mut t, mut b) = (Texts::default(), Boxes::default());
+        l.operate_on(make(), tile, &mut t);
+        l.operate_on(make(), tile, &mut b);
+        let at = |s: &str| t.0.iter().find(|x| x.0 == s).unwrap_or_else(|| panic!("no `{s}` in {:?}", t.0)).1;
+        // The badges: within the picture's room, one at each end.
+        let (bpm, when) = (at("124 bpm"), at("2 h ago"));
+        for r in [bpm, when] {
+            assert!(r.y >= BADGE_IN && r.y + r.height <= BADGE_IN + BADGE_H + 0.01, "{r:?}");
+        }
+        assert!((bpm.x - (BADGE_IN + 7.0)).abs() < 0.51 && (when.x + when.width - (TILE_W - BADGE_IN - 7.0)).abs() < 0.51, "{bpm:?} {when:?}");
+        let picture = Rectangle { x: EDGE, y: THUMB_TOP, width: TILE_W - 2.0 * EDGE, height: HALF_H - THUMB_TOP };
+        assert!(b.0.contains(&picture), "the picture under them, to the sides and the half's foot: {:?}", b.0);
+        // The text in the middle; the counters from the left, at the foot.
+        let middle = |s: &str| (at(s).center_x() - TILE_W / 2.0).abs() < 0.51;
+        assert!(middle("a minor · 8 bars"));
+        // (The open project's dot is beside its name: the two are centred together.)
+        assert!((at("night drive").center_x() + 5.5 - TILE_W / 2.0).abs() < 0.51, "{:?}", at("night drive"));
+        assert_eq!(middle("first of 3 versions"), !family, "a family's line is a row");
+        assert!(at("3").x < 40.0 && at("3").y > at("first of 3 versions").y);
+        // Two rows of counters at most: a family's sessions stand among the tracks'.
+        assert_eq!((at("1 session").y - at("3").y).abs() < 3.0, family);
+        for (s, r) in &t.0 {
+            assert!(r.x >= 0.0 && r.x + r.width <= TILE_W && r.y + r.height <= GRID_H - WORDS_PAD + 0.51, "`{s}` inside the tile: {r:?}");
+        }
+    }
+}
+
+#[test]
+fn a_projects_ground_is_faintly_in_its_root_keys_note_colour() {
+    use crate::model::note_colour::{NoteLook, System};
+    use crate::ui::note_colour;
+    for dark in [true, false] {
+        theme::install(if dark { theme::Palette::DARK } else { theme::Palette::LIGHT });
+        assert_eq!(root_colour("a minor"), Some(note_colour::of(9)));
+        assert_eq!(root_colour("d dorian"), Some(note_colour::of(62)));
+        assert_eq!(root_colour(""), None);
+        let before = root_colour("e major");
+        note_colour::install(NoteLook { system: System::Scriabin, ..NoteLook::default() });
+        assert_ne!(root_colour("e major"), before, "the note colours chosen");
+        note_colour::install(NoteLook::default());
+        let (top, _) = grounds(0.0);
+        assert_eq!(tinted(top, None), top);
+        for pc in 0..12 {
+            let c = tinted(top, Some(note_colour::of(pc)));
+            assert_eq!(c.a, top.a);
+            assert_ne!(c, top);
+            assert!(theme::contrast(theme::over(c, theme::background()), theme::over(top, theme::background())) < 1.5, "a tint, not a fill");
+            // The badges' words, over the picture's brightest note there.
+            let under = theme::over(Color { a: BADGE_ALPHA, ..theme::panel_ground() }, note_colour::of(pc));
+            let k = theme::contrast(theme::text(), under);
+            assert!(k >= 4.5, "a badge over a note of {pc} (dark {dark}): {k:.2}");
+        }
+    }
+    theme::install(theme::Palette::DARK);
+}
+
 #[test]
 fn the_grounds_are_the_secondary_and_the_panels_at_one_alpha_and_text_reads_on_them() {
     for dark in [true, false] {
@@ -47,7 +138,6 @@ fn the_grounds_are_the_secondary_and_the_panels_at_one_alpha_and_text_reads_on_t
         let near = |a: Color, b: Color| (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() + (a.a - b.a).abs() < 1e-3;
         assert!(near(top, Color { a: theme::TILE_ALPHA, ..theme::secondary_ground() }));
         assert!(near(bottom, Color { a: theme::TILE_ALPHA, ..theme::panel_ground() }));
-        assert_eq!(way_in(0.0), top, "the ways in are on the pictures' ground");
         // The worst a tile can sit over: a stroke of the wordmark as light (dark) as the text.
         let behind = if dark { Color::WHITE } else { Color::BLACK };
         for l in [0.0, 0.05, 0.12] {

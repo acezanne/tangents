@@ -294,6 +294,51 @@ pub fn view<'a, M: 'a>(room: Room<M>) -> Element<'a, M> {
     shader::Shader::new(room).width(Length::Fill).height(Length::Fill).into()
 }
 
+/// A picture of `room` as one first sees it, standing still: from the arrival, no grain, its top
+/// corners cut by `corner`. It hears nothing and asks for no frames (see `gpu`: rendered once,
+/// then kept).
+pub fn still<'a, M: 'a>(room: Room<M>, corner: f32) -> Element<'a, M> {
+    shader::Shader::new(Still { room, corner }).width(Length::Fill).height(Length::Fill).into()
+}
+
+struct Still<M> {
+    room: Room<M>,
+    corner: f32,
+}
+
+impl<M> Still<M> {
+    fn frame(&self, size: iced::Size) -> gpu::Frame {
+        let f = self.room.frame(&Eye::default(), size);
+        gpu::Frame { view_proj: cropped(f.view_proj, STILL_AT, STILL_ZOOM), fine: STILL_FINE, grain: false, corner: self.corner, ..f }
+    }
+}
+
+/// What a still shows of the arrival's view: the middle of the piano and its candles (in the
+/// view's −1 … 1, y up) enlarged this much, and its lines' weight against the room's (it is a
+/// small picture of a large one).
+const STILL_AT: [f32; 2] = [-0.12, -0.04];
+const STILL_ZOOM: f32 = 1.35;
+const STILL_FINE: f32 = 0.4;
+
+/// `m` (column by column) showing only the part of its view round `at`, `zoom` times as large.
+fn cropped(mut m: [f32; 16], at: [f32; 2], zoom: f32) -> [f32; 16] {
+    for c in m.as_chunks_mut::<4>().0 {
+        for k in 0..2 {
+            c[k] = zoom * (c[k] - at[k] * c[3]);
+        }
+    }
+    m
+}
+
+impl<M> shader::Program<M> for Still<M> {
+    type State = ();
+    type Primitive = gpu::Draw;
+
+    fn draw(&self, _: &(), _: mouse::Cursor, bounds: Rectangle) -> gpu::Draw {
+        gpu::Draw { frame: self.frame(bounds.size()), still: true }
+    }
+}
+
 /// A background darker than this (relative luminance) makes a dark room.
 const DARK_ROOM: f32 = 0.18;
 
@@ -414,6 +459,8 @@ impl<M> Room<M> {
             metronome: { let m = self.metronome_place(); [m[0], m[1], self.swing] },
             dips,
             show: [floor_in > 0.0, piano_in > 0.0, things_in > 0.0],
+            corner: 0.0,
+            fine: 1.0,
         }
     }
 }
@@ -532,7 +579,7 @@ impl<M> shader::Program<M> for Room<M> {
     }
 
     fn draw(&self, state: &State, _cursor: mouse::Cursor, bounds: Rectangle) -> gpu::Draw {
-        gpu::Draw(self.frame(&state.eye, bounds.size()))
+        gpu::Draw { frame: self.frame(&state.eye, bounds.size()), still: false }
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {

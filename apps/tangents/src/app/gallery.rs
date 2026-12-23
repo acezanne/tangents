@@ -62,6 +62,11 @@ fn family_ground(left: bool, right: bool) -> container::Style {
 /// base.
 pub const WELCOME_TEXT: f32 = 115.0 / 105.0;
 
+/// The new project's tile: its plus, and how far under the middle its name is centred.
+const PLUS: f32 = 40.0;
+const PLUS_ID: &str = "welcome.plus";
+const NEW_NAME_AT: f32 = 25.0;
+
 /// The welcome grid's page padding at each side.
 const PAGE_X: f32 = 40.0;
 
@@ -239,13 +244,17 @@ pub fn moved(at: usize, n: usize, cols: usize, key: &Key, shift: bool) -> Option
     })
 }
 
-/// "124 bpm · a minor · 8 bars".
+/// "124 bpm".
+fn bpm_text(bpm: f64) -> String {
+    if bpm.fract().abs() < 1e-6 { format!("{bpm:.0} bpm") } else { format!("{bpm:.1} bpm") }
+}
+
+/// "a minor · 8 bars".
 fn facts(m: &project::ProjectFile, p: Option<&Preview>) -> String {
-    let bpm = if m.bpm.fract().abs() < 1e-6 { format!("{:.0}", m.bpm) } else { format!("{:.1}", m.bpm) };
     let bars = format!("{} {}", m.bars, if m.bars == 1 { "bar" } else { "bars" });
     match p {
-        Some(p) => format!("{bpm} bpm · {} · {bars}", p.key),
-        None => format!("{bpm} bpm · {bars}"),
+        Some(p) => format!("{} · {bars}", p.key),
+        None => bars,
     }
 }
 
@@ -652,6 +661,7 @@ impl Tangents {
                 let missing = p.map_or(0, |p| p.missing);
                 Face {
                     name: m.name.clone(),
+                    bpm: Some(bpm_text(m.bpm)),
                     facts: facts(m, p),
                     when: project::relative_time(m.updated, now),
                     counts: p.map_or([0; 4], |p| p.counts),
@@ -664,6 +674,7 @@ impl Tangents {
             }
             Listed::Damaged { reason, updated, .. } => Face {
                 name: "unreadable project".into(),
+                bpm: None,
                 facts: "cannot be opened".into(),
                 when: project::relative_time(*updated, now),
                 counts: [0; 4],
@@ -719,22 +730,27 @@ impl Tangents {
         }
     }
 
+    /// Whether `l`'s tile stands for its family (the versions folded under it).
+    fn stands_for_family(&self, l: &Listed) -> bool {
+        let Listed::Project(m) = l else { return false };
+        self.family_of(&m.id).is_some_and(|f| cells_first_of(&self.gallery.listed, &f.id).as_deref() == Some(m.id.as_str()))
+    }
+
     /// A tile's line of lineage: the family's tree drawn small with this version lit, where it
     /// came from, and (on the tile standing for the family) its versions to show or fold. On a
     /// grid tile an empty line when there is none, so the tiles line up.
     fn lineage_line(&self, l: &Listed, grid: bool) -> Option<Element<'_, Message>> {
-        let blank = || grid.then(|| space().height(tile::GLYPH_H).into());
-        let Listed::Project(m) = l else { return blank() };
+        let Listed::Project(m) = l else { return None };
         let fam = self.family_of(&m.id);
         if fam.is_none() && m.lineage.is_none() {
-            return blank();
+            return None;
         }
         let mut r = Row::new().spacing(6).align_y(Alignment::Center).height(tile::GLYPH_H);
         if let Some(f) = fam {
             let nodes = f.nodes.iter().map(|n| (n.depth, n.parent)).collect();
             r = r.push(tile::FamilyGlyph { nodes, lit: f.index(&m.id).unwrap_or(0) }.view());
         }
-        let stands = fam.is_some_and(|f| cells_first_of(&self.gallery.listed, &f.id).as_deref() == Some(m.id.as_str()));
+        let stands = self.stands_for_family(l);
         let words = match (&m.lineage, fam) {
             // Beside the family's chip, the time is left to the tooltip.
             (Some(l), _) if stands => format!("from {}", self.parent_name(l)),
@@ -825,11 +841,13 @@ impl Tangents {
         let Some(l) = self.gallery.listed.iter().find(|l| l.id() == id) else { return space().into() };
         let face = self.face(l);
         let (damaged, current) = (face.damaged, face.current);
-        let corner = if grid { tile::CORNER } else { 0.0 };
-        let pic = canvas(Thumb { preview: self.gallery.preview(id), dim: damaged, by_note: self.look.prefs.note_colours.by_note(), corner, ..Thumb::default() });
+        let preview = self.gallery.preview(id);
+        // The ground behind the picture, faintly in the root key's colour.
+        let tint = preview.and_then(|p| tile::root_colour(&p.key));
+        let pic = canvas(Thumb { preview, dim: damaged, by_note: self.look.prefs.note_colours.by_note(), flush: grid, ..Thumb::default() });
         let pic: Element<'_, Message> = if grid {
-            // The whole of the tile's top half (see `tile::halves`).
-            pic.width(Length::Fill).height(Length::Fill).into()
+            // The tile's top half to its sides, under the badges (see `tile::halves`).
+            tile::thumb(pic.width(Length::Fill).height(Length::Fill), &face)
         } else {
             container(pic.width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height))
                 .style(|_: &iced::Theme| container::Style {
@@ -849,11 +867,20 @@ impl Tangents {
                 .ruled(TEXT_SM, [3.0, 6.0])
                 .into(),
             None => {
-                let extra = match (self.lineage_line(l, grid), self.tile_sessions(id, grid)) {
-                    (Some(a), Some(b)) => Some(column![a, b].spacing(3).into()),
-                    (a, b) => a.or(b),
-                };
-                tile::words(&face, if grid { 30 } else { 34 }, extra)
+                let lineage = self.lineage_line(l, grid);
+                // A family's line (its glyph, its chip) is a row of counters: with the tracks'
+                // the two there are at most, the sessions then a chip among the tracks.
+                let family = grid && self.stands_for_family(l);
+                let sessions = self.tile_sessions(id, grid, family);
+                if grid {
+                    tile::grid_words(&face, 30, lineage, family, sessions)
+                } else {
+                    let extra = match (lineage, sessions) {
+                        (Some(a), Some(b)) => Some(column![a, b].spacing(3).into()),
+                        (a, b) => a.or(b),
+                    };
+                    tile::words(&face, 34, extra)
+                }
             }
         };
         let more = more_button(Some(g(GalleryMsg::Menu(if self.gallery.menu.as_deref() == Some(id) { None } else { Some(id.clone()) }))));
@@ -877,7 +904,7 @@ impl Tangents {
             .padding(if grid { Padding::ZERO } else { Padding::new(6.0) })
             .width(if grid { Length::Fixed(tile::TILE_W) } else { Length::Fill })
             .height(if grid { Length::Fixed(tile::GRID_H) } else { Length::Shrink })
-            .style(move |t: &iced::Theme, s| if grid { tile::halves_skin(focused, current, true)(t, s) } else { tile::frame(focused, current)(t, s) })
+            .style(move |t: &iced::Theme, s| if grid { tile::project_skin(focused, current, true, tint)(t, s) } else { tile::frame(focused, current)(t, s) })
             .on_press(g(GalleryMsg::Open(id.clone())));
         let open: Element<'_, Message> = if grid { container(open).id(tile::GRID_ID).into() } else { open.into() };
         let open = mouse_area(open).on_right_press(g(GalleryMsg::Menu(Some(id.clone())))).on_enter(g(GalleryMsg::Focus(i)));
@@ -896,17 +923,20 @@ impl Tangents {
             crate::ui::popover::Align::End,
             g(GalleryMsg::Menu(None)),
         );
-        // The "…" in the tile's corner: quiet, there for the pointer; the keyboard and the
-        // right click reach the same menu.
+        // The "…" in the picture's lower corner (the date's badge has the upper one), on a ground
+        // of its own over the picture; in a row at its upper one. Quiet, there for the pointer;
+        // the keyboard and the right click reach the same menu.
         let mut buttons = Row::new().spacing(2).align_y(Alignment::Center);
         if let Some(v) = version {
             buttons = buttons.push(v);
         }
-        let corner = container(buttons.push(more)).padding(if grid {
-            Padding { top: 13.0, right: 13.0, ..Padding::ZERO }
+        let buttons = buttons.push(more);
+        let corner = if grid {
+            let on = container(buttons).style(tile::badge_ground);
+            container(on).padding(Padding { top: tile::HALF_H - tile::BADGE_H - tile::BADGE_IN, right: tile::BADGE_IN, ..Padding::ZERO })
         } else {
-            Padding { top: 6.0, right: 6.0, ..Padding::ZERO }
-        });
+            container(buttons).padding(Padding { top: 6.0, right: 6.0, ..Padding::ZERO })
+        };
         // The family's versions folded under the tile standing for it: a tile's edge behind it.
         let folded = self.folded(id);
         let open: Element<'_, Message> = if folded {
@@ -922,15 +952,15 @@ impl Tangents {
         stack![open, corner.align_right(Length::Fill).align_top(Length::Shrink)].into()
     }
 
-    /// The new project's cell. On the welcome screen: a large plus in the accent over its name,
-    /// centred both ways in a tile as tall as the others; in the dropdown, a row.
+    /// The new project's cell. On the welcome screen a tile in halves as the others: a large plus
+    /// in the accent in the middle of the upper, its name in the lower; in the dropdown, a row.
     fn new_cell(&self, focused: bool, grid: bool) -> Element<'_, Message> {
         let g = |m: GalleryMsg| Message::Gallery(m);
         let b = if grid {
-            let body = column![icon(Icon::Plus, 40.0, theme::accent()), text("new project").type_size(TEXT_SM + 1.0).color(theme::text())]
-                .spacing(10)
-                .align_x(Alignment::Center);
-            button(container(body).center(Length::Fill)).padding(9).width(tile::TILE_W).height(tile::GRID_H)
+            let plus = container(container(icon(Icon::Plus, PLUS, theme::accent())).id(PLUS_ID)).center(Length::Fill);
+            let name = container(text("new project").type_size(TEXT_SM + 1.0).color(theme::text()));
+            let name = name.center_x(Length::Fill).height(2.0 * (NEW_NAME_AT - tile::WORDS_PAD)).align_y(Alignment::Center);
+            button(tile::halves(plus, name, tile::HALF_H)).padding(0).width(tile::TILE_W).height(tile::GRID_H)
         } else {
             let plus = container(icon(Icon::Plus, 14.0, if focused { theme::text() } else { theme::text_dim() })).center(Length::Fill);
             let words = column![
@@ -941,7 +971,7 @@ impl Tangents {
             let body = row![container(plus).width(tile::ROW_THUMB.width).height(tile::ROW_THUMB.height), words].spacing(10).align_y(Alignment::Center);
             button(body).padding(6).width(Length::Fill)
         };
-        let skin = move |t: &iced::Theme, s| if grid { tile::way_in_skin(focused)(t, s) } else { tile::frame(focused, false)(t, s) };
+        let skin = move |t: &iced::Theme, s| if grid { tile::halves_skin(focused, false, false)(t, s) } else { tile::frame(focused, false)(t, s) };
         let b = b.style(skin).on_press(g(GalleryMsg::New));
         let b: Element<'_, Message> = if grid { container(b).id(tile::GRID_ID).into() } else { b.into() };
         mouse_area(b).on_enter(g(GalleryMsg::Focus(0))).into()

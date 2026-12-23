@@ -371,6 +371,12 @@ impl Pointer {
     }
 }
 
+/// A selected shape's handles (its anchors) at rest: a ring filled with the ground, its radius,
+/// its line's width and strength. (In the dark the welcome wordmark's are drawn as these: see
+/// `ui::wordmark`.)
+pub const ANCHOR_R: f32 = 2.8;
+pub const ANCHOR_W: f32 = 1.0;
+pub const ANCHOR_A: f32 = 0.8;
 /// The dot in a note handle's ring, at rest (points).
 const NOTE_DOT: f32 = crate::ui::note_mark::DOT;
 /// The dot at the end of a note handle's length line (its grip; before, a short upright bar).
@@ -1179,7 +1185,7 @@ impl Canvas<'_> {
     }
 
     fn draw_anchors(&self, f: &mut Frame, s: &Shape, hot: Option<Pick>, sub: &[usize]) {
-        let line = |a: f32| Stroke::default().with_width(1.0).with_color(fade(theme::text(), a));
+        let line = |a: f32| Stroke::default().with_width(ANCHOR_W).with_color(fade(theme::text(), a));
         if let Some(a) = self.anchor.and_then(|i| s.anchors.get(i)) {
             let p = self.at(a.at);
             for (side, h) in [(Side::In, a.h_in), (Side::Out, a.h_out)] {
@@ -1194,11 +1200,11 @@ impl Canvas<'_> {
             let p = self.at(a.at);
             let on = hot == Some(Pick::Anchor(i));
             let chosen = self.anchor == Some(i) || sub.contains(&i);
-            let r = if on { 3.6 } else { 2.8 };
+            let r = if on { 3.6 } else { ANCHOR_R };
             // A square for a corner, a circle for a smooth anchor, as in drawing programs.
             let mark = if a.has_handles() { Path::circle(p, r) } else { Path::rectangle(Point::new(p.x - r, p.y - r), Size::new(2.0 * r, 2.0 * r)) };
             f.fill(&mark, if chosen { theme::text() } else { theme::background() });
-            f.stroke(&mark, line(if on || chosen { 1.0 } else { 0.8 }));
+            f.stroke(&mark, line(if on || chosen { 1.0 } else { ANCHOR_A }));
         }
     }
 

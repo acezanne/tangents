@@ -276,6 +276,24 @@ fn hidden_candles_light_the_keys_just_as_shown_ones() {
     assert_ne!(later.frame(&Eye::default(), iced::Size::new(1440.0, 900.0)).flames, hidden.flames);
 }
 
+#[test]
+fn a_still_is_a_part_of_the_arrivals_view_enlarged() {
+    let size = iced::Size::new(247.0, 123.0);
+    let still = super::Still { room: dummy(), corner: 9.0 }.frame(size);
+    let whole = dummy().frame(&Eye::default(), size);
+    let at = |m: &[f32; 16], p: [f32; 3]| {
+        let r = |k: usize| m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k];
+        [r(0) / r(3), r(1) / r(3)]
+    };
+    for p in [[0.0, 0.0, 0.0], [0.7, 1.2, -0.2], [-1.0, 0.3, 0.8]] {
+        let (a, b) = (at(&whole.view_proj, p), at(&still.view_proj, p));
+        for k in 0..2 {
+            assert!((b[k] - super::STILL_ZOOM * (a[k] - super::STILL_AT[k])).abs() < 1e-3, "{a:?} {b:?}");
+        }
+    }
+    assert!(!still.grain && still.corner == 9.0 && whole.corner == 0.0);
+}
+
 fn dummy() -> super::Room<()> {
     dummy_on(|_| ())
 }

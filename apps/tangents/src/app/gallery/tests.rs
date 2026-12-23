@@ -328,6 +328,43 @@ fn in_the_window_the_glow_pad_ends_where_the_tiles_do() {
     }
 }
 
+/// The new project's tile: its plus in the middle of the top half, its name centred where it was
+/// when the two stood together in the middle of the whole tile.
+#[test]
+fn in_the_window_the_new_projects_plus_is_in_the_middle_of_the_top_half() {
+    #[derive(Default)]
+    struct New {
+        tiles: Tiles,
+        plus: Option<iced::Rectangle>,
+        name: Option<iced::Rectangle>,
+    }
+    impl iced::advanced::widget::Operation for New {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+            self.tiles.container(id, bounds);
+            if id == Some(&iced::advanced::widget::Id::new(super::PLUS_ID)) {
+                self.plus = Some(bounds);
+            }
+        }
+        fn text(&mut self, _: Option<&iced::advanced::widget::Id>, r: iced::Rectangle, s: &str) {
+            if s == "new project" {
+                self.name = Some(r);
+            }
+        }
+    }
+    let Ok(mut l) = crate::look::Look::new(Tangents::boot_welcome(None)) else { return };
+    l.step("size=1440x900").unwrap();
+    let mut n = New::default();
+    l.operate(&mut n);
+    let (plus, name) = (n.plus.expect("the plus"), n.name.expect("its name"));
+    let t = *n.tiles.0.iter().find(|t| t.contains(plus.center())).expect("its tile");
+    let near = |a: iced::Point, x: f32, y: f32| (a.x - x).abs() < 0.51 && (a.y - y).abs() < 0.51;
+    assert!(near(plus.center(), t.center_x(), t.y + tile::HALF_H / 2.0), "{plus:?} in {t:?}");
+    assert!(near(name.center(), t.center_x(), t.y + tile::HALF_H + 25.0), "{name:?} in {t:?}");
+}
+
 /// The welcome page's words are set by one factor over the app's; nothing after the page is.
 #[test]
 fn in_the_window_the_welcome_pages_words_are_larger_by_its_factor() {
@@ -348,7 +385,7 @@ fn in_the_window_the_welcome_pages_words_are_larger_by_its_factor() {
     l.operate(&mut w);
     let high = |px: f32| theme::sz(px) * 1.3;
     let sizes = [9.5, theme::CAPTION, theme::TEXT_SM, theme::TEXT_MD, 15.0];
-    for s in ["piano room", "play, loop bars, keep them", "new project", "tutorial"] {
+    for s in ["piano room", "zone out or lock in", "new project", "tutorial"] {
         let h = w.0.iter().find(|t| t.0 == s).unwrap_or_else(|| panic!("no `{s}`")).1;
         let by = |k: f32| sizes.iter().any(|px| (h - high(*px) * k).abs() < 0.05);
         assert!(by(super::WELCOME_TEXT), "{s}: {h}");

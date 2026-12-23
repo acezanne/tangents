@@ -21,7 +21,8 @@ struct U {
     view: vec4<f32>,
     // x: warmth (0 … 1); y: brightness (0 … 1); z: pixels per point; w: the composite's x
     look: vec4<f32>,
-    // x: the composite's y; y: the grain (1/0); z: the piano's lines (0 … 1)
+    // x: the composite's y; y: the grain (1/0); z: the piano's lines (0 … 1); w: the radius the
+    // picture's top corners are cut by, pixels
     extra: vec4<f32>,
     // x: the lines glow (added light; 0: ink over the room); y: the candles drawn (1/0);
     // z: where the floor's fade begins, as a share of the old walls' distance (the floor pad);
@@ -1063,10 +1064,17 @@ fn fs_blit(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         rgb += vec3<f32>(g * mix(0.012, 0.03, u.ink.w));
     }
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    if (u.bg.w > 0.5) {
-        return vec4<f32>(decode(rgb), 1.0);
+    // Its top corners cut round (a tile's picture), softly over a pixel.
+    var a = 1.0;
+    let r = u.extra.w;
+    if (r > 0.0 && px.y < r) {
+        let q = vec2<f32>(max(r - min(px.x, fs.x - px.x), 0.0), r - px.y);
+        a = clamp(r - length(q) + 0.5, 0.0, 1.0);
     }
-    return vec4<f32>(rgb, 1.0);
+    if (u.bg.w > 0.5) {
+        return vec4<f32>(decode(rgb) * a, a);
+    }
+    return vec4<f32>(rgb * a, a);
 }
 
 // ---- the holographic pane ---------------------------------------------------------------------

@@ -421,12 +421,14 @@ impl Tangents {
     }
 
     /// A tile's sessions line: the count, the newest few by name (each opens its page).
-    pub(super) fn tile_sessions(&self, project: &str, grid: bool) -> Option<Element<'_, Message>> {
-        let list = self.gallery.sessions.get(project).filter(|l| !l.is_empty());
-        let Some(list) = list else {
-            return grid.then(|| space().height(16).into());
-        };
+    pub(super) fn tile_sessions(&self, project: &str, grid: bool, brief: bool) -> Option<Element<'_, Message>> {
+        let list = self.gallery.sessions.get(project).filter(|l| !l.is_empty())?;
         let n = list.len();
+        if brief {
+            let last = list.last()?;
+            let chip = row![icon(Icon::Record, 11.0, theme::rec()), text(n.to_string()).type_size(CAPTION)].spacing(4).align_y(Alignment::Center);
+            return Some(button(chip).padding([0, 6]).style(theme::pill).on_press(Message::Sess(SessMsg::OpenIn(project.to_string(), last.id.clone()))).into());
+        }
         let mut r = row![
             icon(Icon::Record, 11.0, theme::rec()),
             text(format!("{n} {}", if n == 1 { "session" } else { "sessions" })).type_size(CAPTION).color(theme::text_dim())

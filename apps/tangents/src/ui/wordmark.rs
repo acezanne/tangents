@@ -14,6 +14,7 @@
 //! vertex moving alone. A handle follows the pointer exactly ([`bend_to`]). The offsets are the
 //! app's (see `GalleryState`), for this run only.
 
+use crate::ui::canvas::{ANCHOR_A, ANCHOR_R, ANCHOR_W};
 use crate::ui::controls::{BEAD, BEAD_RING, BEAD_RING_W};
 use crate::ui::theme::{self, fade};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
@@ -165,8 +166,7 @@ const STEPS: usize = 10;
 /// The empty room around the word (design units).
 const MARGIN: f32 = 24.0;
 /// A handle's radius at rest, and how near the pointer takes it (pixels).
-/// (A handle looks as the mixer's mute and solo beads do: see `controls::bead`.) The pointer
-/// takes it this far from its centre.
+/// (How one looks: see [`RestRing`].) The pointer takes it this far from its centre.
 const HANDLE_HIT: f32 = 10.0;
 const _: () = assert!(HANDLE_HIT >= BEAD / 2.0 + 3.0, "the ring and a few points round it");
 /// The gradient: how much of the colour cycle the line spans, and the cycle's length (s).
@@ -350,15 +350,39 @@ pub fn handle_ink(phase: f32, i: usize) -> Color {
     ink(phase / CYCLE_S + SPAN * handle_along(i))
 }
 
-/// The handles at rest (the mixer's beads: a ring filled with the ground), but `skip`, on a
-/// canvas `size` big.
+/// A handle at rest: a ring filled with the ground (the line does not show through it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestRing {
+    /// The radius of the ring's line (its middle), and the line's width.
+    pub r: f32,
+    pub w: f32,
+    pub ink: Color,
+}
+
+/// In the dark a canvas shape's handle, a small white ring (see `canvas::ANCHOR_R`); on paper the
+/// mixer's bead (`controls::bead`).
+pub fn rest_ring() -> RestRing {
+    if theme::is_dark() {
+        RestRing { r: ANCHOR_R, w: ANCHOR_W, ink: fade(theme::text(), ANCHOR_A) }
+    } else {
+        RestRing { r: (BEAD - BEAD_RING_W) / 2.0, w: BEAD_RING_W, ink: theme::ink(BEAD_RING as u8) }
+    }
+}
+
+impl RestRing {
+    /// Draws it round `p`, the ring `k` strong (0 … 1) over `fill`.
+    pub fn draw(self, f: &mut Frame, p: Point, fill: Color, k: f32) {
+        f.fill(&Path::circle(p, self.r), fill);
+        f.stroke(&Path::circle(p, self.r), Stroke { width: self.w, ..Stroke::default().with_color(fade(self.ink, self.ink.a * k)) });
+    }
+}
+
+/// The handles at rest (see [`rest_ring`]), but `skip`, on a canvas `size` big.
 pub fn draw_beads(f: &mut Frame, size: Size, bend: &Bend, skip: Option<usize>) {
-    let r = BEAD / 2.0;
+    let ring = rest_ring();
     for i in (0..HANDLES.len()).filter(|i| Some(*i) != skip) {
         let p = Wordmark::screen(size, handle_at(bend, i));
-        f.fill(&Path::circle(p, r), theme::background());
-        let ring = Stroke { width: BEAD_RING_W, ..Stroke::default().with_color(theme::ink(BEAD_RING as u8)) };
-        f.stroke(&Path::circle(p, r - BEAD_RING_W / 2.0), ring);
+        ring.draw(f, p, theme::background(), 1.0);
     }
 }
 
@@ -634,8 +658,7 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
             return out;
         }
         let mut f = Frame::with_bounds(renderer, room);
-        // The handles: the mixer's beads. At rest a ring filled with the ground (the line does
-        // not show through); under the pointer or held, lit in the line's ink there, glowing.
+        // The handles: at rest a ring filled with the ground (see `rest_ring`); under the pointer or held, lit in the line's ink there, glowing.
         let r = BEAD / 2.0;
         let lit = state.hover.or(state.drag);
         draw_beads(&mut f, size, self.bend, lit);
@@ -666,6 +689,15 @@ impl canvas::Program<MarkInput> for Wordmark<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handle_at_rest_is_a_shapes_handle_in_the_dark_and_the_mixers_bead_on_paper() {
+        theme::install(theme::Palette::DARK);
+        assert_eq!(rest_ring(), RestRing { r: ANCHOR_R, w: ANCHOR_W, ink: fade(theme::text(), ANCHOR_A) });
+        theme::install(theme::Palette::LIGHT);
+        assert_eq!(rest_ring().r + rest_ring().w / 2.0, BEAD / 2.0);
+        theme::install(theme::Palette::DARK);
+    }
 
     fn dist(a: Pt, b: Pt) -> f32 {
         ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()

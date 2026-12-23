@@ -1816,6 +1816,37 @@ impl Tangents {
         self.room.roll_note_colours(self.look.prefs.mode)
     }
 
+    /// The room as it is first found, everything at its default whatever the owner has set since
+    /// (the welcome screen's picture of it, see `gallery::entry`): nobody plays, the flames
+    /// stand at the clock's 0.
+    pub(super) fn room_default_scene() -> room3d::Room<Message> {
+        let bg = RoomColour::Background.default_colour();
+        room3d::Room {
+            dips: [0.0; 92],
+            time: 0.0,
+            candles: CANDLES,
+            candles_shown: true,
+            candle_at: scene::CANDLES_AT,
+            floor: scene::FloorShape::from_pad(scene::FLOOR_PAD),
+            preset: (0, Preset::Home),
+            ink: RoomColour::Lines.default_colour(),
+            bg,
+            lines: LINES,
+            textures: TEXTURES,
+            hatch_piano: false,
+            hatch_floor: false,
+            gradient: room3d::Gradient::default(),
+            bg2: background2(bg),
+            roll: room3d::Marks::default(),
+            wood: WOOD,
+            gloss: GLOSS,
+            metronome_at: metronome::AT,
+            swing: 0.0,
+            reveal: [1.0; 4],
+            on: |i| Message::Room(RoomMsg::Pointer(i)),
+        }
+    }
+
     /// What the room draws now.
     pub(super) fn room_scene(&self) -> room3d::Room<Message> {
         let r = &self.room;

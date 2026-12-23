@@ -24,6 +24,14 @@ pub const WORDS_PAD: f32 = 13.0;
 pub const EDGE: f32 = 1.0;
 /// The picture's size in a card of the project panel (a tile with its picture inset).
 pub const CARD_THUMB: Size = Size::new(218.0, 104.0);
+/// The badges on a grid tile's picture (its tempo, when it was changed): how far in from the
+/// tile's edge, and how high.
+pub const BADGE_IN: f32 = 7.0;
+pub const BADGE_H: f32 = 18.0;
+/// Where a grid tile's picture begins, from its top: under the badges.
+pub const THUMB_TOP: f32 = BADGE_IN + BADGE_H + 3.0;
+/// How much of the root key's colour is in the ground behind a project's picture.
+pub const TINT: f32 = 0.08;
 /// Each welcome tile's frame, for the window's tests that measure them.
 pub const GRID_ID: &str = "welcome.tile";
 /// The dropdown row's picture.
@@ -43,6 +51,9 @@ pub struct Thumb<'a> {
     /// a frame of its own): nothing is drawn outside them, and the first and last bar's lines
     /// are left to the tile's edge.
     pub corner: f32,
+    /// The picture reaches the tile's sides (but not its corners): the first and last bar's lines
+    /// are left to the tile's edge.
+    pub flush: bool,
     /// The notes' colour when not by note, in place of their track's (a library piece's, which
     /// has no track).
     pub ink: Option<Color>,
@@ -120,7 +131,7 @@ impl<M> canvas::Program<M> for Thumb<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         if let Some(p) = self.preview {
-            bar_lines(&mut f, p, bounds.size(), self.corner > 0.0);
+            bar_lines(&mut f, p, bounds.size(), self.flush || self.corner > 0.0);
             let strength = if self.dim { 0.35 } else { 1.0 };
             paint(&mut f, p, &Look { size: bounds.size(), strength, by_note: self.by_note, zoom: VZoom::default(), corner: self.corner, ink: self.ink });
         }
@@ -266,7 +277,9 @@ pub fn line_runs(line: &crate::model::preview::Line, degrees: Option<[f32; 2]>) 
 /// What a tile shows.
 pub struct Face {
     pub name: String,
-    /// "124 bpm · a minor · 8 bars".
+    /// "124 bpm" (none: a project that cannot be read).
+    pub bpm: Option<String>,
+    /// "a minor · 8 bars".
     pub facts: String,
     /// "2 h ago".
     pub when: String,
@@ -326,10 +339,16 @@ pub fn grounds(lit: f32) -> (Color, Color) {
     (lift(theme::tile_secondary(), lit), lift(theme::tile_panel(), lit))
 }
 
-/// The ground of a tile that is a way in (the piano room's, the new project's): the secondary
-/// background all over.
-pub fn way_in(lit: f32) -> Color {
-    lift(theme::tile_secondary(), lit)
+/// The ground behind a project's picture: the secondary background, faintly in its root key's
+/// colour (`tint`; none: its key is not known), as opaque as it was.
+pub fn tinted(ground: Color, tint: Option<Color>) -> Color {
+    tint.map_or(ground, |t| Color { a: ground.a, ..theme::mix(ground, t, TINT) })
+}
+
+/// The colour of a project's root key, as notes of that pitch are coloured in the note colours
+/// chosen (`key`: "a minor", as a preview has it).
+pub fn root_colour(key: &str) -> Option<Color> {
+    crate::model::scales::parse_key(key).map(|(root, _)| crate::ui::note_colour::of(i32::from(root)))
 }
 
 /// A tile's frame over `ground`: a hairline edge, lit by hover, the keyboard's highlight an
@@ -372,21 +391,17 @@ fn lit(status: iced::widget::button::Status, focused: bool) -> (f32, bool) {
     }
 }
 
-/// A tile in halves (a project's on the welcome screen, a piece's in the piano room's library).
+/// A tile in halves (every tile on the welcome screen, a piece's in the piano room's library).
 pub fn halves_skin(focused: bool, current: bool, shadow: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
+    project_skin(focused, current, shadow, None)
+}
+
+/// The same with the picture's ground tinted (see [`tinted`]).
+pub fn project_skin(focused: bool, current: bool, shadow: bool, tint: Option<Color>) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
     move |_, status| {
         let (l, hot) = lit(status, focused);
         let (top, bottom) = grounds(l);
-        framed(Background::Gradient(iced::Gradient::Linear(theme::step_down(0.5, top, bottom))), focused, current, hot, shadow)
-    }
-}
-
-/// The new project's tile on the welcome screen (no shadow, as the first column's: on paper its
-/// ground is close to the page's, and a shadow alone would draw it).
-pub fn way_in_skin(focused: bool) -> impl Fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style {
-    move |_, status| {
-        let (l, hot) = lit(status, focused);
-        framed(Background::Color(way_in(l)), focused, false, hot, false)
+        framed(Background::Gradient(iced::Gradient::Linear(theme::step_down(0.5, tinted(top, tint), bottom))), focused, current, hot, shadow)
     }
 }
 
@@ -396,6 +411,32 @@ pub fn way_in_skin(focused: bool) -> impl Fn(&Theme, iced::widget::button::Statu
 pub fn halves<'a, M: 'a>(picture: impl Into<Element<'a, M>>, words: impl Into<Element<'a, M>>, half: f32) -> Element<'a, M> {
     let top = container(picture).width(Length::Fill).height(half).padding(iced::Padding { top: EDGE, left: EDGE, right: EDGE, bottom: 0.0 });
     column![top, container(words).width(Length::Fill).height(half).padding(WORDS_PAD)].into()
+}
+
+/// A badge over a picture: a small pill of the panels' ground, translucent.
+pub fn badge<'a, M: 'a>(words: String) -> Element<'a, M> {
+    let t = text(words).type_size(CAPTION).color(theme::text()).wrapping(text::Wrapping::None);
+    container(t).height(BADGE_H).padding([0, 7]).align_y(Alignment::Center).style(badge_ground).into()
+}
+
+/// A badge's ground (the buttons over a picture stand on it too).
+pub fn badge_ground(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(fade(theme::panel_ground(), BADGE_ALPHA))),
+        border: Border { color: ink(16), width: 1.0, radius: (BADGE_H / 2.0).into() },
+        ..container::Style::default()
+    }
+}
+/// How opaque a badge's ground is.
+pub const BADGE_ALPHA: f32 = 0.8;
+
+/// A project's top half: its picture under a little room, its tempo in a badge at the top left,
+/// when it was changed at the top right.
+pub fn thumb<'a, M: 'a>(picture: impl Into<Element<'a, M>>, face: &Face) -> Element<'a, M> {
+    let picture = container(picture).width(Length::Fill).height(Length::Fill).padding(iced::Padding { top: THUMB_TOP - EDGE, ..iced::Padding::ZERO });
+    let bpm = face.bpm.clone().map_or_else(|| space().width(0).into(), badge);
+    let badges = row![bpm, space().width(Length::Fill), badge(face.when.clone())];
+    iced::widget::stack![picture, container(badges).padding(BADGE_IN - EDGE)].into()
 }
 
 /// The radius of a picture's top corners inside the tile's edge.
@@ -514,14 +555,14 @@ impl<M> canvas::Program<M> for StackEdge {
     }
 }
 
-/// The face's words under (grid) or beside (row) the picture, and a line of its own under them
-/// (a version's lineage).
-pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
-    let dim = face.damaged;
-    let name_ink = if dim { theme::text_dim() } else { theme::text() };
-    let mut name = row![name_line(&face.name, max_name, name_ink)]
-        .spacing(6)
-        .align_y(Alignment::Center);
+/// A line of words in the middle of a tile's width.
+pub fn centred<'a, M: 'a>(e: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(e).center_x(Length::Fill).into()
+}
+
+/// A project's name, the open one's with a dot.
+fn name_row<'a, M: 'a>(face: &Face, max_name: usize) -> Element<'a, M> {
+    let mut name = row![name_line(&face.name, max_name, if face.damaged { theme::text_dim() } else { theme::text() })].spacing(6).align_y(Alignment::Center);
     if face.current {
         name = name.push(container(space()).width(5).height(5).style(|_: &Theme| container::Style {
             background: Some(Background::Color(theme::accent())),
@@ -529,17 +570,42 @@ pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, 
             ..container::Style::default()
         }));
     }
-    let facts = facts_line(face.facts.clone());
+    name.into()
+}
+
+fn warning_line<'a, M: 'a>(w: &str) -> Element<'a, M> {
+    text(format!("! {w}")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None).into()
+}
+
+/// A grid tile's bottom half: its lines of text centred (the name, the facts, a version's
+/// `lineage`, a warning), and at the foot, from the left, its rows of counters, two at most: the
+/// recorded `sessions`, the tracks. For a `family` its line is one of the two, and the sessions
+/// stand at the end of the tracks'.
+pub fn grid_words<'a, M: 'a>(face: &Face, max_name: usize, lineage: Option<Element<'a, M>>, family: bool, sessions: Option<Element<'a, M>>) -> Element<'a, M> {
+    let (text_line, row_line) = if family { (None, lineage) } else { (lineage.map(centred), None) };
+    let (chip, sessions) = if family { (sessions, None) } else { (None, sessions) };
+    let last = match &face.warning {
+        Some(w) => centred(container(warning_line(w)).clip(true)),
+        None => row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill)].push(chip).spacing(9).align_y(Alignment::Center).into(),
+    };
+    let top = [centred(name_row(face, max_name)), centred(facts_line(face.facts.clone()))].into_iter().chain(text_line);
+    lines(top.chain([space().height(Length::Fill).into()]).chain(row_line).chain(sessions).chain([last]))
+}
+
+/// The face's words beside (a row) or under (a card) the picture, and a line of its own under
+/// them (a version's lineage).
+pub fn words<'a, M: 'a>(face: &Face, max_name: usize, extra: Option<Element<'a, M>>) -> Element<'a, M> {
+    let facts = facts_line(face.bpm.iter().chain([&face.facts]).cloned().collect::<Vec<_>>().join(" · "));
     let mut last =
         row![counts(face.counts, theme::text_dim()), made(face.artifacts, theme::text_dim()), space().width(Length::Fill), when_text(face.when.clone())]
             .spacing(6)
             .align_y(Alignment::Center);
     if let Some(w) = &face.warning {
-        last = row![text(format!("! {w}")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None), space().width(Length::Fill)]
+        last = row![warning_line(w), space().width(Length::Fill)]
             .push(when_text(face.when.clone()))
             .align_y(Alignment::Center);
     }
-    lines([name.into(), facts, last.into()].into_iter().chain(extra))
+    lines([name_row(face, max_name), facts, last.into()].into_iter().chain(extra))
 }
 
 /// A tile's lines of words, one under the other, over its width.

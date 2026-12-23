@@ -9,6 +9,24 @@ use crate::ui::room3d::Input;
 use iced::keyboard::{self, Key, Location, Modifiers, key::Code, key::Physical};
 use std::time::{Duration, Instant};
 
+/// The welcome screen's picture of the room is the room with nothing kept, in both themes,
+/// whatever the owner's own is set to.
+#[test]
+fn the_rooms_default_scene_is_the_room_as_first_found() {
+    use crate::ui::{room3d::camera::Eye, theme};
+    let app = Tangents::boot_welcome(None);
+    for p in [theme::Palette::DARK, theme::Palette::LIGHT] {
+        theme::install(p);
+        let bytes = |r: crate::ui::room3d::Room<Message>| r.frame(&Eye::default(), iced::Size::new(247.0, 123.0)).bytes(false, (494, 246), 2.0, [0.0; 2]);
+        let own = app.room_scene();
+        // (The roll mod is off, so its pane's settings show nowhere.)
+        assert_eq!(own.roll.mode, crate::ui::room3d::RollMod::Off);
+        let own = crate::ui::room3d::Room { roll: Default::default(), ..own };
+        assert!(bytes(Tangents::room_default_scene()) == bytes(own), "the same picture");
+    }
+    theme::install(theme::Palette::DARK);
+}
+
 fn plain() -> PianoRoomPrefs {
     PianoRoomPrefs {
         candles: CANDLES,

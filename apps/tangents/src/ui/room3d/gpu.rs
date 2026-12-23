@@ -10,12 +10,18 @@
 //! Per frame: `prepare` writes one uniform block (and makes the targets again when the widget's
 //! size in pixels changed). The geometry is uploaded once, when iced first makes the pipeline;
 //! a frame without the room lets its targets go (see `trim`).
+//!
+//! A *still* (the welcome screen's tile, see [`super::still`]) has uniforms and targets of its
+//! own beside the room's (both may be in one frame, while the screens slide). Its scene is
+//! rendered once and kept: the frames after only composite the picture, until what it shows or
+//! its size changes.
 
 use super::scene::{self, SEG_BYTES, VERTEX_BYTES};
 use iced::Rectangle;
 use iced::wgpu;
 use iced::wgpu::util::DeviceExt;
 use iced::widget::shader::{self, Viewport};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -82,6 +88,10 @@ pub struct Frame {
     pub metronome: [f32; 3],
     /// 88 keys, then the three pedals, each 0 (up) … 1 (down).
     pub dips: [f32; 92],
+    /// The picture's top corners are cut round by this radius (points; 0: square).
+    pub corner: f32,
+    /// The lines' weight (1: the room's).
+    pub fine: f32,
 }
 
 impl Frame {
@@ -132,8 +142,8 @@ impl Frame {
             .chain([f[1].0[0], f[1].0[1], f[1].0[2], f[1].1])
             .chain([self.flame_col[0], self.flame_col[1], self.flame_col[2], self.flame_h])
             .chain([size.0 as f32, size.1 as f32, self.barrel, self.lens])
-            .chain([self.warmth, self.brightness, scale, origin[0]])
-            .chain([origin[1], b(self.grain), self.lines, 0.0])
+            .chain([self.warmth, self.brightness, scale * self.fine, origin[0]])
+            .chain([origin[1], b(self.grain), self.lines, self.corner * scale])
             .chain([b(self.glow), b(self.candles), self.extent, self.textures])
             .chain(self.floor)
             .chain([self.wood[0], self.wood[1], self.wood[2], self.gloss])
@@ -149,7 +159,11 @@ impl Frame {
 }
 
 #[derive(Debug, Clone)]
-pub struct Draw(pub Frame);
+pub struct Draw {
+    pub frame: Frame,
+    /// Rendered once and kept (see the module notes).
+    pub still: bool,
+}
 
 fn physical(bounds: &Rectangle, scale: f32, max: u32) -> (i32, i32, u32, u32) {
     let x = (bounds.x * scale).round() as i32;
@@ -179,13 +193,42 @@ pub struct Pipeline {
     segs: wgpu::Buffer,
     /// Which runs of the buffers each model draws (see `scene::Built`).
     built: scene::Built,
+    blit_layout: wgpu::BindGroupLayout,
+    srgb: bool,
+    /// The room, and the still.
+    slots: [Slot; 2],
+}
+
+/// What one picture is drawn with and into.
+struct Slot {
     uniforms: wgpu::Buffer,
     marks: wgpu::Buffer,
     group: wgpu::BindGroup,
-    blit_layout: wgpu::BindGroupLayout,
-    srgb: bool,
     targets: Option<(Targets, wgpu::TextureView)>,
     used: bool,
+    /// The still's: what it shows (its uniforms but its place on the screen), and whether the
+    /// targets hold that already.
+    shows: Vec<u8>,
+    drawn: AtomicBool,
+}
+
+impl Slot {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Slot {
+        let buffer = |label: &str, size: u64| {
+            let usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+        };
+        let (uniforms, marks) = (buffer("room3d uniforms", UNIFORM_BYTES), buffer("room3d marks", MARK_BYTES));
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("room3d uniforms"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: marks.as_entire_binding() },
+            ],
+        });
+        Slot { uniforms, marks, group, targets: None, used: false, shows: Vec::new(), drawn: AtomicBool::new(false) }
+    }
 }
 
 fn premultiplied(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> {
@@ -249,10 +292,12 @@ impl Shared<'_> {
 
 impl shader::Pipeline for Pipeline {
     fn trim(&mut self) {
-        if !self.used {
-            self.targets = None;
+        for s in &mut self.slots {
+            if !s.used {
+                s.targets = None;
+            }
+            s.used = false;
         }
-        self.used = false;
     }
 
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
@@ -312,26 +357,7 @@ impl shader::Pipeline for Pipeline {
         // On the GPU now: only the ranges are kept.
         built.solids = scene::Solids::default();
         built.segs = Vec::new();
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("room3d uniforms"),
-            size: UNIFORM_BYTES,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let marks = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("room3d marks"),
-            size: MARK_BYTES,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("room3d uniforms"),
-            layout: &layout0,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: marks.as_entire_binding() },
-            ],
-        });
+        let slots = [Slot::new(device, &layout0), Slot::new(device, &layout0)];
         Pipeline {
             solids,
             lines,
@@ -342,19 +368,15 @@ impl shader::Pipeline for Pipeline {
             indices,
             segs: seg_buf,
             built,
-            uniforms,
-            marks,
-            group,
             blit_layout,
             srgb: format.is_srgb(),
-            targets: None,
-            used: false,
+            slots,
         }
     }
 }
 
-impl Pipeline {
-    fn targets(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+impl Slot {
+    fn sized(&mut self, device: &wgpu::Device, blit_layout: &wgpu::BindGroupLayout, size: (u32, u32)) {
         if self.targets.as_ref().is_some_and(|t| t.0.size == size) {
             return;
         }
@@ -377,13 +399,14 @@ impl Pipeline {
         let resolve = texture("room3d resolve", COLOR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let blit_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("room3d composite"),
-            layout: &self.blit_layout,
+            layout: blit_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&resolve) },
             ],
         });
         self.targets = Some((Targets { size, msaa, depth, blit_group }, resolve));
+        self.drawn = AtomicBool::new(false);
     }
 }
 
@@ -394,17 +417,28 @@ impl shader::Primitive for Draw {
         let max = device.limits().max_texture_dimension_2d.min(8192);
         let scale = viewport.scale_factor();
         let (x, y, w, h) = physical(bounds, scale, max);
-        pipeline.targets(device, (w, h));
-        pipeline.used = true;
-        queue.write_buffer(&pipeline.uniforms, 0, &self.0.bytes(pipeline.srgb, (w, h), scale, [x as f32, y as f32]));
-        if self.0.roll != super::RollMod::Off {
-            queue.write_buffer(&pipeline.marks, 0, &self.0.mark_bytes());
+        let slot = &mut pipeline.slots[usize::from(self.still)];
+        slot.sized(device, &pipeline.blit_layout, (w, h));
+        slot.used = true;
+        let f = &self.frame;
+        queue.write_buffer(&slot.uniforms, 0, &f.bytes(pipeline.srgb, (w, h), scale, [x as f32, y as f32]));
+        if f.roll != super::RollMod::Off {
+            queue.write_buffer(&slot.marks, 0, &f.mark_bytes());
+        }
+        if self.still {
+            let shows = f.bytes(pipeline.srgb, (w, h), scale, [0.0, 0.0]);
+            if shows != slot.shows {
+                slot.shows = shows;
+                slot.drawn = AtomicBool::new(false);
+            }
         }
     }
 
     fn render(&self, pipeline: &Pipeline, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clip: &Rectangle<u32>) {
-        let Some((t, resolve)) = &pipeline.targets else { return };
-        {
+        let slot = &pipeline.slots[usize::from(self.still)];
+        let Some((t, resolve)) = &slot.targets else { return };
+        // (Marked here, not in `prepare`: scrolled out of sight a primitive is not rendered.)
+        if !(self.still && slot.drawn.swap(true, Ordering::Relaxed)) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("room3d"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -425,13 +459,13 @@ impl shader::Primitive for Draw {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_bind_group(0, &pipeline.group, &[]);
+            pass.set_bind_group(0, &slot.group, &[]);
             pass.set_pipeline(&pipeline.solids);
             pass.set_vertex_buffer(0, pipeline.vertices.slice(..));
             pass.set_index_buffer(pipeline.indices.slice(..), wgpu::IndexFormat::Uint32);
             let b = &pipeline.built;
-            let mech = self.0.roll == super::RollMod::Mechanical;
-            let [floor, piano, things] = self.0.show;
+            let mech = self.frame.roll == super::RollMod::Mechanical;
+            let [floor, piano, things] = self.frame.show;
             let solids = [
                 (floor, b.shade.clone()),
                 (piano, b.upright.clone()),
@@ -442,7 +476,7 @@ impl shader::Primitive for Draw {
             for (_, r) in solids.into_iter().filter(|s| s.0) {
                 pass.draw_indexed(r, 0, 0..1);
             }
-            if self.0.candles {
+            if self.frame.candles {
                 pass.draw_indexed(b.candles.clone(), 0, 0..1);
             }
             pass.set_pipeline(&pipeline.lines);
@@ -450,23 +484,23 @@ impl shader::Primitive for Draw {
             if floor {
                 pass.draw(0..6, b.floor_lines.clone());
             }
-            if self.0.lines > 0.0 {
+            if self.frame.lines > 0.0 {
                 pass.draw(0..6, b.upright_lines.clone());
             }
-            if self.0.lines > 0.0 && (piano && !mech || things && mech) {
+            if self.frame.lines > 0.0 && (piano && !mech || things && mech) {
                 pass.draw(0..6, if mech { b.mech_lines.clone() } else { b.panel_lines.clone() });
             }
-            if self.0.lines > 0.0 && things {
+            if self.frame.lines > 0.0 && things {
                 pass.draw(0..6, b.metronome_lines.clone());
             }
-            if self.0.candles {
+            if self.frame.candles {
                 pass.set_pipeline(&pipeline.flames);
                 pass.draw(0..6, 0..4);
             }
-            if self.0.roll == super::RollMod::Holographic && things {
+            if self.frame.roll == super::RollMod::Holographic && things {
                 // Last, over everything: the notes, then the pane's lines, each where it lies
                 // behind what is drawn and in front of it; then the felt over the keys sounding.
-                let h = &self.0.holo_look;
+                let h = &self.frame.holo_look;
                 let n = h.notes.min(super::holo::MAX_NOTES) as u32;
                 let verts = 6 + 18 * h.segments() + 12;
                 for (p, verts, count) in [(0, verts, n), (1, verts, n), (2, 6, HOLO_LINES), (3, 6, HOLO_LINES), (4, 12, n)] {

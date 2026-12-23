@@ -28,7 +28,6 @@
 //! handles and the travelling one ([`LeadView`]). Nothing animates at rest.
 
 use super::Message;
-use crate::ui::controls::BEAD;
 use crate::ui::theme::{self, fade};
 use crate::ui::wordmark::{self, Bend, LEFT_HANDLE, Pt, TAIL_HANDLE};
 use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Path};
@@ -297,14 +296,14 @@ pub fn mark_or_guess(mark: Rectangle, window: Size) -> Rectangle {
 /// its ink and glowing); `hot`: under the pointer, brighter.
 fn draw_dot(f: &mut Frame, at: Point, m: f32, c: Color, hot: bool) {
     let c = if theme::is_dark() { c } else { theme::deepen(c) };
-    let r = BEAD / 2.0 + (DOT_D / 2.0 - BEAD / 2.0) * m;
+    let ring = wordmark::rest_ring();
+    let r = ring.r + (DOT_D / 2.0 - ring.r) * m;
     let glow = if hot { 1.8 } else { 1.0 };
     f.fill(&Path::circle(at, r + 6.0), fade(c, (0.08 * glow * m).min(1.0)));
     f.fill(&Path::circle(at, r + 2.5), fade(c, (0.22 * glow * m).min(1.0)));
     f.fill(&Path::circle(at, r), theme::mix(theme::background(), c, m));
     if m < 1.0 {
-        let ring = iced::widget::canvas::Stroke { width: 1.0, ..Default::default() }.with_color(fade(theme::ink(150), 1.0 - m));
-        f.stroke(&Path::circle(at, r - 0.5), ring);
+        wordmark::RestRing { r, ..ring }.draw(f, at, Color::TRANSPARENT, 1.0 - m);
     }
     if hot {
         f.fill(&Path::circle(at, r * 0.45), fade(Color::WHITE, 0.55));

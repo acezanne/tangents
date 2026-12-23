@@ -2,9 +2,10 @@
 //! a press or enter opens it, see `app::piano_room`), then two that are not there yet, a
 //! tutorial project and the manual (dimmed, "soon", inert).
 //!
-//! They are tiles of the projects' size, set apart as a group: on the secondary background,
-//! slightly translucent (as the new project's), no shadow, a thinner, quieter edge, a line
-//! drawing where a project has its picture, the name under it.
+//! They are tiles of the projects' size and build (see `ui::tile`), set apart as a group: no
+//! shadow, a thinner, quieter edge. Where a project has its picture the piano room has its own:
+//! the room at its defaults, drawn by its own renderer and standing still (`room3d::still`); the
+//! other two a line drawing.
 //! The column scrolls with the projects (at the least heights three tiles do not fit beside a
 //! fixed grid), and the keyboard reaches the piano room's tile as a cell before the first:
 //! left from the first cell, tab round, enter opens.
@@ -13,7 +14,7 @@ use super::{GalleryMsg, Message, Tangents};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, Typeset as _, fade, ink};
 use crate::ui::tile;
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
-use iced::widget::{Column, button, canvas as canvas_w, column, container, mouse_area, text, tooltip};
+use iced::widget::{Column, button, canvas as canvas_w, container, mouse_area, text, tooltip};
 use iced::{Background, Border, Element, Length, Point, Rectangle, Renderer, Shadow, Theme, mouse};
 
 /// The entries, top to bottom.
@@ -39,7 +40,7 @@ impl Entry {
     /// The line under the name.
     pub fn caption(self) -> &'static str {
         match self {
-            Entry::Room => "play, loop bars, keep them",
+            Entry::Room => "zone out or lock in",
             Entry::Tutorial | Entry::Manual => "soon",
         }
     }
@@ -60,13 +61,12 @@ impl Entry {
     }
 }
 
-/// An entry tile's frame: the secondary background, slightly translucent, as the new project's; a
-/// thinner, quieter edge and no shadow; lit by hover and the keyboard's highlight as the project
-/// tiles are.
+/// An entry tile's frame: the halves' two grounds, a thinner, quieter edge and no shadow; lit by
+/// hover and the keyboard's highlight as the project tiles are.
 fn skin(focused: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let fill = tile::way_in(match status {
+        let (top, bottom) = tile::grounds(match status {
             button::Status::Pressed => 0.12,
             _ if hot || focused => 0.05,
             _ => 0.0,
@@ -78,7 +78,7 @@ fn skin(focused: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
             _ => ink(14),
         };
         button::Style {
-            background: Some(Background::Color(fill)),
+            background: Some(Background::Gradient(iced::Gradient::Linear(theme::step_down(0.5, top, bottom)))),
             text_color: theme::text(),
             border: Border { color: edge, width: if focused { 1.25 } else { 0.75 }, radius: tile::RADIUS.into() },
             shadow: if focused { Shadow { color: fade(theme::accent(), 0.3), offset: iced::Vector::ZERO, blur_radius: 12.0 } } else { Shadow::default() },
@@ -87,10 +87,9 @@ fn skin(focused: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-/// An entry's line drawing (static).
+/// A line drawing for an entry that is not there yet (static).
 pub struct Glyph {
     pub entry: Entry,
-    pub lit: bool,
 }
 
 impl<M> canvas::Program<M> for Glyph {
@@ -98,11 +97,7 @@ impl<M> canvas::Program<M> for Glyph {
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let c = match (self.entry.action().is_some(), self.lit) {
-            (false, _) => theme::text_faint(),
-            (true, true) => theme::text(),
-            (true, false) => theme::text_dim(),
-        };
+        let c = theme::text_faint();
         let stroke = Stroke { width: 1.1, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
         // A 64 × 64 box of design units, centred.
         let k = (bounds.height / 64.0).min(bounds.width / 64.0) * 0.86;
@@ -116,29 +111,8 @@ impl<M> canvas::Program<M> for Glyph {
             })
         };
         match self.entry {
-            Entry::Room => {
-                // An upright: the case and its lid, the music desk, the key bed standing out
-                // with its keys, the lower panel, toe blocks and two pedals.
-                f.stroke(&line(&[(12.0, 34.0), (12.0, 8.0), (52.0, 8.0), (52.0, 34.0)]), stroke);
-                f.stroke(&line(&[(12.0, 13.0), (52.0, 13.0)]), stroke);
-                f.stroke(&line(&[(20.0, 25.0), (44.0, 25.0), (42.0, 19.0), (22.0, 19.0), (20.0, 25.0)]), stroke);
-                f.stroke(&line(&[(8.0, 34.0), (56.0, 34.0), (56.0, 40.0), (8.0, 40.0), (8.0, 34.0)]), stroke);
-                let thin = Stroke { width: 0.8, ..stroke };
-                for i in 1..16 {
-                    let x = 8.0 + 3.0 * i as f32;
-                    f.stroke(&line(&[(x, 34.0), (x, 40.0)]), thin);
-                }
-                for x in [12.5, 15.5, 21.5, 24.5, 27.5, 33.5, 36.5, 42.5, 45.5, 48.5] {
-                    f.fill(&Path::rectangle(p(x - 0.7, 34.0), iced::Size::new(1.4 * k, 3.4 * k)), c);
-                }
-                f.stroke(&line(&[(12.0, 40.0), (12.0, 56.0)]), stroke);
-                f.stroke(&line(&[(52.0, 40.0), (52.0, 56.0)]), stroke);
-                f.stroke(&line(&[(16.0, 44.0), (48.0, 44.0), (48.0, 52.0), (16.0, 52.0), (16.0, 44.0)]), thin);
-                f.stroke(&line(&[(8.0, 56.0), (14.0, 56.0)]), stroke);
-                f.stroke(&line(&[(50.0, 56.0), (56.0, 56.0)]), stroke);
-                f.stroke(&line(&[(29.0, 53.5), (29.0, 56.0)]), stroke);
-                f.stroke(&line(&[(35.0, 53.5), (35.0, 56.0)]), stroke);
-            }
+            // Its tile has the room itself (see `entry_tile`).
+            Entry::Room => {}
             Entry::Tutorial => {
                 // A path through three steps, the last a flag.
                 let path = Path::new(|b| {
@@ -181,9 +155,13 @@ impl Tangents {
     fn entry_tile(&self, e: Entry) -> Element<'_, Message> {
         let focused = e == Entry::Room && self.gallery.entry;
         let live = e.action().is_some();
-        let pic = canvas_w(Glyph { entry: e, lit: focused }).width(Length::Fill).height(Length::Fill);
+        let pic: Element<'_, Message> = match e {
+            Entry::Room => crate::ui::room3d::still(Tangents::room_default_scene(), tile::CORNER),
+            _ => canvas_w(Glyph { entry: e }).width(Length::Fill).height(Length::Fill).into(),
+        };
         let (name, sub) = if live { (theme::text(), theme::text_dim()) } else { (theme::text_faint(), theme::text_faint()) };
-        let words = column![text(e.label()).type_size(TEXT_SM + 1.0).color(name), text(e.caption()).type_size(CAPTION).color(sub)].spacing(3);
+        let line = |s: &'static str, px: f32, ink| tile::centred(text(s).type_size(px).color(ink));
+        let words = tile::lines([line(e.label(), TEXT_SM + 1.0, name), line(e.caption(), CAPTION, sub)]);
         let b = button(tile::halves(pic, words, tile::HALF_H)).padding(0).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
         let b = container(b).id(tile::GRID_ID);
         let b: Element<'_, Message> = if live { mouse_area(b).on_enter(Message::Gallery(GalleryMsg::FocusRoom)).into() } else { b.into() };
