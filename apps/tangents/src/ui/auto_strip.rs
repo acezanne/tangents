@@ -302,6 +302,86 @@ impl canvas::Program<StripInput> for AutoStrip<'_> {
     }
 }
 
+/// A curve's miniature: how wide, and the room between two.
+pub const MINI_W: f32 = 18.0;
+pub const MINI_GAP: f32 = 6.0;
+/// Points it is drawn through.
+const MINI_STEPS: usize = 24;
+
+/// A curve in miniature: its shape as drawn, over one pass.
+#[derive(Clone, Debug)]
+pub struct Mini {
+    pub id: u64,
+    pub signal: Rc<Vec<f32>>,
+    pub levels: usize,
+    pub color: Color,
+}
+
+/// Curves in miniature side by side, drawn once and again only when one of them changes.
+pub struct Minis {
+    pub curves: Vec<Mini>,
+    pub height: f32,
+}
+
+impl Minis {
+    pub fn width(&self) -> f32 {
+        (self.curves.len() as f32 * (MINI_W + MINI_GAP) - MINI_GAP).max(0.0)
+    }
+
+    pub fn view<'a, M: 'a>(self) -> iced::Element<'a, M> {
+        let (w, h) = (self.width(), self.height);
+        canvas::Canvas::new(self).width(w).height(h).into()
+    }
+
+    fn key(&self, size: Size) -> u64 {
+        let mut h = DefaultHasher::new();
+        (size.width.to_bits(), size.height.to_bits()).hash(&mut h);
+        for c in &self.curves {
+            (c.id, c.levels).hash(&mut h);
+            [c.color.r, c.color.g, c.color.b, c.color.a].map(f32::to_bits).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn draw_all(&self, f: &mut Frame, h: f32) {
+        let tall = (h - 5.0).clamp(4.0, 9.0);
+        for (k, c) in self.curves.iter().enumerate() {
+            let x0 = k as f32 * (MINI_W + MINI_GAP) + 1.0;
+            let y_of = |v: f32| (h - tall) / 2.0 + (1.0 - v) * tall;
+            let path = Path::new(|b| {
+                let mut last = None;
+                for i in 0..=MINI_STEPS {
+                    let u = i as f32 / MINI_STEPS as f32;
+                    let at = (u * c.signal.len().saturating_sub(1) as f32).round() as usize;
+                    let y = y_of(stepped(c.signal.get(at).copied().unwrap_or(0.5).clamp(0.0, 1.0), c.levels));
+                    let x = x0 + u * (MINI_W - 2.0);
+                    match last {
+                        None => b.move_to(Point::new(x, y)),
+                        Some(was) => {
+                            if c.levels > 1 && was != y {
+                                b.line_to(Point::new(x, was));
+                            }
+                            b.line_to(Point::new(x, y));
+                        }
+                    }
+                    last = Some(y);
+                }
+            });
+            let line = Stroke { line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_width(1.2).with_color(c.color) };
+            f.stroke(&path, line);
+        }
+    }
+}
+
+impl<M> canvas::Program<M> for Minis {
+    type State = Layer;
+
+    fn draw(&self, layer: &Layer, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let size = bounds.size();
+        vec![layer.draw(renderer, size, self.key(size), |f| self.draw_all(f, size.height))]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

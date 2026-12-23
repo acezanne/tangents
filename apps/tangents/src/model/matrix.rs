@@ -284,6 +284,9 @@ pub enum What {
     /// A setting of the chord field (its target's track is 0): the depth and its dimming the
     /// mixer reads at each note, the others change in steps (see `app::chord_auto`).
     ChordSet { param: crate::model::chord_params::ChordParam },
+    /// An audio track's gain, before its effects and its fader: silence, as it is in the middle,
+    /// twice as loud (see `soundcraft_mix::gain_set`).
+    Gain,
 }
 
 impl What {

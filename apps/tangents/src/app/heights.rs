@@ -132,6 +132,11 @@ impl Tangents {
     /// Audio track `t`'s lane's height unfolded: its own, or a group's (or a multitrack take's
     /// while it records), which grows a little with its channels so their bands stay readable.
     pub(super) fn audio_body_h(&self, t: TrackId) -> f32 {
+        let own = self.audio_own_h(t);
+        self.autos.grid_gives.get(&t.0).map_or(own, |g| (own - g).max(AUDIO_MIN.min(own)))
+    }
+
+    fn audio_own_h(&self, t: TrackId) -> f32 {
         if let Some(h) = self.projects.height_of(t) {
             return h.clamp(AUDIO_MIN, AUDIO_MAX);
         }
@@ -173,13 +178,13 @@ impl Tangents {
         }
     }
 
-    /// [`Self::track_h`] and the automation strip under it (see `auto_strip`; none folded, none
-    /// under an audio track).
+    /// [`Self::track_h`] and the automation strip under it (see `auto_strip`; none folded).
     pub(super) fn lane_h(&self, t: TrackId) -> f32 {
         let strip = match self.lane_kind(t) {
             Some(Kind::Drums) => !self.drum_folded(t.0),
             Some(Kind::Roll) => !self.rolls_ui.folded.contains(&t.0),
-            Some(Kind::Audio) | None => false,
+            Some(Kind::Audio) => !self.audio_folded(t.0),
+            None => false,
         };
         self.track_h(t) + if strip { self.auto_strip_h(t.0) } else { 0.0 }
     }

@@ -373,3 +373,149 @@ fn it_stands_under_the_links_strip() {
     assert_eq!(a.track_h(t), grid, "the grid and its links' strip as tall as before");
     assert_eq!(a.lane_h(t), grid + HEAD_H + BODY_H, "the automation under both");
 }
+
+/// [`app`] with an audio track playing a steady tone.
+fn with_audio(root: &crate::tempdir::TempDir) -> (Tangents, u64) {
+    let mut a = app();
+    let p = root.join("tone.wav");
+    // (48 kHz, 16-bit mono.)
+    let samples: Vec<u8> = (0..48_000 * 9).map(|i| ((f64::from(i) * 220.0 * std::f64::consts::TAU / 48_000.0).sin() * 6500.0) as i16).flat_map(i16::to_le_bytes).collect();
+    let n = samples.len() as u32;
+    let head: [&[u8]; 10] = [
+        b"RIFF",
+        &(36 + n).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &[1, 0, 1, 0],
+        &48_000u32.to_le_bytes(),
+        &96_000u32.to_le_bytes(),
+        &[2, 0, 16, 0],
+        b"data",
+        &n.to_le_bytes(),
+    ];
+    std::fs::write(&p, [head.concat(), samples].concat()).unwrap();
+    let t = a.studio.action("audio", |s, k| s.import_audio(k, p.to_str().unwrap())).unwrap();
+    let _ = a.update(Message::Scrolled);
+    a.studio.reset_history();
+    (a, t.0)
+}
+
+#[test]
+fn an_audio_tracks_strip_opens_on_its_gain_and_makes_nothing_until_it_is_drawn_on() {
+    let root = crate::tempdir::TempDir::new("autos-gain");
+    let (mut a, t) = with_audio(&root);
+    let clean = a.projects.meta.matrix.clone();
+    assert!(!a.autos_open(t), "folded with nothing drawn");
+    assert!(a.auto_minis(t).is_empty(), "nothing drawn, no miniature");
+    assert!((a.lane_h(TrackId(t)) - a.track_h(TrackId(t)) - FOLD_H).abs() < 0.01, "its strip is under it");
+    send(&mut a, t, AutoMsg::Fold);
+    assert!(a.autos_open(t));
+    let gain = a.auto_chosen(t).unwrap();
+    assert_eq!((names(&a, t), gain.target.what.clone()), (vec!["gain".to_string()], What::Gain), "after all, chosen");
+    assert!(near(heard(&a, &gain, 1.0), 0.5), "flat in the middle");
+    assert!(a.auto_offers(t).iter().all(|o| o.target.what != What::Gain) && a.auto_offers(t).iter().any(|o| o.param == "volume"));
+    // A press that draws nothing, as looking: nothing made.
+    a.mx.tool = CanvasTool::Select;
+    let (size, mods) = (Size::new(1000.0, H), Mods::default());
+    let p = at(&a, 1.0, 0.5);
+    curve(&mut a, t, CurveInput::Press { at: p, size, double: false, mods });
+    curve(&mut a, t, CurveInput::Release { at: p, size });
+    assert_eq!(a.projects.meta.matrix, clean, "the matrix as it was");
+    assert!(!a.studio.engine.can_undo(), "no step");
+    // Another added goes after it.
+    add(&mut a, t, "volume");
+    assert_eq!(names(&a, t), ["gain", "volume"]);
+    let _ = a.update(Message::Undo);
+    // The first line makes its curve, one step.
+    send(&mut a, t, AutoMsg::Tab(Some(gain.clone())));
+    a.mx.tool = CanvasTool::Line;
+    drag(&mut a, t, (0.0, 0.0), (4.0, 1.0));
+    let made = a.auto_chosen(t).unwrap();
+    assert!(made.row.is_some() && near(heard(&a, &made, 2.0), 0.5) && heard(&a, &made, 3.5) > 0.8);
+    assert_eq!(a.auto_minis(t).len(), 1);
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.matrix, clean, "one step back: ready again");
+    assert_eq!(a.auto_chosen(t), Some(gain.clone()));
+    // Taken away it stays away, saved with the project; "+" has it again.
+    send(&mut a, t, AutoMsg::Remove(gain));
+    assert!(a.auto_tabs(t).is_empty() && a.auto_chosen(t).is_none());
+    send(&mut a, t, AutoMsg::Fold);
+    send(&mut a, t, AutoMsg::Fold);
+    assert!(a.auto_tabs(t).is_empty(), "not back by itself");
+    let back: ProjectFile = serde_json::from_str(&serde_json::to_string(&a.projects.meta).unwrap()).unwrap();
+    assert!(back.autos[&t].no_gain);
+    assert!(add(&mut a, t, "gain").row.is_some());
+}
+
+#[test]
+fn a_gain_curve_plays_alike_live_and_bounced_and_the_slider_is_a_bound_control() {
+    use crate::app::bind::{BoundEvent, BoundInput};
+    use crate::ui::knob::KnobInput;
+    let root = crate::tempdir::TempDir::new("autos-gain-heard");
+    let (mut a, t) = with_audio(&root);
+    let track = TrackId(t);
+    let target = Target { track: t, what: What::Gain };
+    let axes = vec![vec![target.clone()]];
+    let knob = |a: &mut Tangents, k: KnobInput| {
+        let _ = a.update(Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(k), host: None, apply: None })));
+    };
+    // Its ends, its middle, a reset, a step.
+    assert_eq!((a.studio.gain(track), a.target_travel(&target)), (1.0, Some(0.5)));
+    let solo = crate::app::mixer::MixMsg::Solo(crate::model::mix::Channel::Audio(t));
+    let _ = a.update(Message::Mix(solo));
+    let plain = bounce(&a);
+    for (dy, want, says) in [(10_000.0, 0.0, "off"), (-20_000.0, 2.0, "+6.0 db")] {
+        knob(&mut a, KnobInput::Begin);
+        knob(&mut a, KnobInput::Drag { dy, fine: false });
+        knob(&mut a, KnobInput::End);
+        assert_eq!(a.studio.gain(track), want);
+        assert_eq!(a.binding(axes.clone(), "gain", None).unwrap().axes[0].readout(), says);
+        let (now, was) = (rms(&bounce(&a)), rms(&plain));
+        assert!((now - was * want as f32).abs() < 1e-3, "{says}: {now} of {was}");
+    }
+    let copy = a.duplicate_track(track).unwrap();
+    assert_eq!(a.studio.gain(copy), 2.0, "the copy's too");
+    let _ = a.update(Message::Undo);
+    knob(&mut a, KnobInput::Reset);
+    assert_eq!(a.studio.gain(track), 1.0);
+    assert!(a.studio.engine.session().edit.values.keys().all(|k| !k.starts_with("track.gain.")), "as an older project has it");
+    // Up from silence to twice as loud over the four bars.
+    send(&mut a, t, AutoMsg::Fold);
+    a.mx.tool = CanvasTool::Line;
+    drag(&mut a, t, (0.0, 0.0), (4.0, 1.0));
+    let out = bounce(&a);
+    let n = out.len();
+    let part = |x: &[f32], at: f64| rms(&x[(n as f64 * at) as usize..(n as f64 * (at + 0.01)) as usize]);
+    for at in [0.25, 0.5, 0.75] {
+        assert!((part(&out, at) / part(&plain, at) - 2.0 * at as f32).abs() < 0.05, "at {at}");
+    }
+    assert!(max_diff(&live(&mut a, n, 256, |_, _, _| {}), &out) < 1e-4, "live as bounced");
+}
+
+#[test]
+fn folded_a_strip_is_its_label_and_a_miniature_of_each_curve() {
+    let mut a = app();
+    let [synth, roll, drums] = kinds(&a);
+    let ink = crate::ui::drums::row_name_ink();
+    for t in [synth, roll, drums] {
+        add(&mut a, t, "volume");
+        let pan = add(&mut a, t, "pan");
+        send(&mut a, t, AutoMsg::Enable(pan, false));
+        let key = a.auto_key(t);
+        a.open_autos(key, false);
+        let minis = a.auto_minis(key);
+        assert_eq!(minis.iter().map(|m| m.color == ink).collect::<Vec<_>>(), [true, false], "in the label's colour, one off fainter");
+        // Only when the curve changes is it another picture.
+        assert_eq!(a.auto_minis(key).iter().map(|m| m.id).collect::<Vec<_>>(), minis.iter().map(|m| m.id).collect::<Vec<_>>());
+        let first = a.auto_ids(t)[0].clone();
+        a.edit_auto(&first, "look", |_| auto_tabs::flat(0.9));
+        let after = a.auto_minis(key);
+        assert!(after[0].id != minis[0].id && after[1].id == minis[1].id);
+    }
+    // The canvas' lane: every instrument's.
+    let _ = a.update(Message::AddInstrument);
+    let other = a.studio.instruments()[1].track.0;
+    add(&mut a, other, "volume");
+    a.open_autos(CANVAS, false);
+    assert_eq!(a.auto_minis(CANVAS).len(), 3);
+}

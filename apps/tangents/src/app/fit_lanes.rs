@@ -165,6 +165,7 @@ impl Tangents {
             let least = match self.lane_kind(t) {
                 Some(Kind::Drums) => self.drum_rows(t).len() as f32 * row_h + self.link_strip_h(t),
                 Some(Kind::Roll) => SQUEEZED_ROLL_H,
+                Some(Kind::Audio) => super::heights::AUDIO_MIN,
                 _ => body,
             };
             if o > SLACK && body > least {

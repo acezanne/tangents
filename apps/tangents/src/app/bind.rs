@@ -248,6 +248,7 @@ impl Tangents {
                 let unit = if *param == ChordParam::Depth { "%" } else { "" };
                 Some(Spec::of_range(param.range(), f64::from(param.of(&crate::model::chords::Field::default())), 0, unit))
             }
+            What::Gain => self.resolve_target(t).ok().map(|_| Spec::of_gain()),
             What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo | What::BendRange => {
                 let range = self.resolve_target(t).ok()?.range;
                 let (default, decimals, unit) = match t.what {
@@ -347,6 +348,7 @@ impl Tangents {
                 }
                 (IoKind::Engine, What::Param { slot, param }) => self.write_param(t.track, slot, param, *v as f32, key)?,
                 (IoKind::Engine, What::BendRange) => self.studio.set_bend_range(key, soundcraft_engine::model::TrackId(t.track), *v)?,
+                (IoKind::Engine, What::Gain) => self.studio.set_gain(key, soundcraft_engine::model::TrackId(t.track), *v)?,
                 // The others are still written by their controls' own messages.
                 _ => {}
             }
@@ -473,25 +475,29 @@ impl Tangents {
         self.report(r);
     }
 
+    /// `f` lying down across its place, wired to `b` (its input as [`Self::bound_hslider`]'s).
+    pub(super) fn bound_lying<'a>(&'a self, b: &Binding, host: Option<HostAt>, mut f: Fader) -> Element<'a, Message> {
+        let axes = b.targets();
+        f.horizontal = true;
+        f.fill = true;
+        f.set_mark = b.axes.first().and_then(crate::model::binding::Axis::set_mark);
+        let msg =
+            move |input: KnobInput| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: None }));
+        self.pickable(fader::view(f, msg))
+    }
+
     /// A lying slider in a row: its name (a double-click on it resets), the app's lying fader
     /// (the driven value while driven, its own setting as a quiet mark; double-click resets,
     /// shift is finer, the wheel steps, a right click opens the move menu, pick mode outlines
     /// it), and its readout (a double-click on it resets too). Its messages carry `host`.
     pub(super) fn bound_hslider<'a>(&'a self, b: &Binding, host: Option<HostAt>, look: SliderLook) -> Element<'a, Message> {
         let Some(a) = b.axes.first() else { return iced::widget::Space::new().into() };
-        let axes = b.targets();
-        let msg = {
-            let (axes, host) = (axes.clone(), host.clone());
-            move |input: KnobInput| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: None }))
-        };
-        let reset = msg(KnobInput::Reset);
+        let reset =
+            Message::Bound(Box::new(BoundEvent { axes: b.targets(), input: BoundInput::Knob(KnobInput::Reset), host: host.clone(), apply: None }));
         let mut f = Fader::new(a.travel(), a.readout());
-        f.horizontal = true;
-        f.fill = true;
         f.height = if look.stacked { look.height - super::shape_panel::HEAD_H } else { (look.height - 6.0).max(12.0) };
-        f.set_mark = a.set_mark();
         f.origin = a.spec.norm(a.spec.default).min(a.spec.norm(a.spec.value(0.0)));
-        let slider = self.pickable(fader::view(f, msg));
+        let slider = self.bound_lying(b, host, f);
         let name = text(b.label.clone()).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
         let name: Element<'a, Message> = if look.stacked {
             mouse_area(name).on_double_click(reset.clone()).into()

@@ -239,6 +239,7 @@ fn lane_name(p: &AutoParam) -> String {
     }
     match p {
         AutoParam::Plugin { slot, param } if *slot == soundcraft_mix::VARIANCE_LANE_SLOT => format!("variance {param}"),
+        AutoParam::Plugin { slot: soundcraft_mix::GAIN_LANE_SLOT, .. } => "gain".into(),
         AutoParam::Plugin { slot, param } => format!("insert {} {}", slot + 1, param.replace(['_', '.'], " ")),
         AutoParam::SendLevel(i) => format!("send {}", i + 1),
         other => other.label(),

@@ -78,6 +78,9 @@ mod note_mutes;
 // tangents fork: canvas slides (a note's pitch following its curve).
 mod slides;
 pub use slides::{BEND_RANGE_DEFAULT, BEND_RANGE_MAX, BEND_RANGE_MIN, SLIDE_BASE, SLIDE_CHANNEL, SLIDE_MAX_CENTS, bend_message, range_key, slide_cents, slide_event};
+// tangents fork: a track's gain under its fader.
+mod gain;
+pub use gain::{GAIN_LANE_SLOT, GAIN_MAX, GAIN_RAMP_S, gain_key, gain_param, gain_set};
 mod pitch_maps;
 // tangents fork: global swing of clip notes.
 mod swing;
@@ -545,6 +548,7 @@ impl MixEngine {
                 fx.reset();
             }
             s.fade.reset();
+            s.gain = f32::NAN;
             s.stopped = false;
             s.jumps.rest();
         }

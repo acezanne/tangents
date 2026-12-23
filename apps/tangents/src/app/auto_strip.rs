@@ -1,12 +1,13 @@
-//! The automation strips: under every piano roll and drum track a foldable strip with the curves
+//! The automation strips: under every piano roll, drum and audio track a foldable strip with the curves
 //! of the track's automated parameters, and ONE lane along the canvas' bottom edge for all the
 //! canvas instruments, on the time axis, zoom, grid and playhead of the editor above.
 //!
 //! **Tabs.** "all" (the default: every curve over the other, each in its tab's colour; a click on
 //! one goes to its tab), then a tab per automated parameter, then "+" (what else the track has
 //! that can be automated, as the modulation matrix offers it; picked, it gets a flat curve at the
-//! control's value now). A tab's dot turns it off (the curve kept, not heard) and on, its × takes
-//! it away. In the canvas' lane each instrument is a group with tabs of its own; the active
+//! control's value now). A tab's curve in miniature turns it off (kept, not heard) and on, its ×
+//! takes it away. Folded, a strip is its label and a miniature of each curve. An audio track's
+//! has its gain ready, first and chosen, before anything is drawn (see `Tangents::auto_ready`). In the canvas' lane each instrument is a group with tabs of its own; the active
 //! instrument's is open, the others are their label.
 //!
 //! **One source.** The tabs are not kept anywhere: they are the modulation matrix's rows that
@@ -23,7 +24,7 @@
 //! Folds and heights are view settings (`ProjectFile::autos`), never undo steps: open while there
 //! is automation unless folded by hand (or there was no room, see `fit_lanes`).
 
-use super::matrix_window::CurveEdit;
+use super::matrix_window::{CurveDrag, CurveEdit};
 use super::{Message, Tangents};
 use crate::model::auto_tabs::{self, TabId};
 use crate::model::curve_span;
@@ -31,12 +32,12 @@ use crate::model::matrix::{self, Matrix, Slot, Target, What};
 use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::viewport::GUTTER;
 use crate::state::{CANVAS_TOOLS, CanvasTool, Editor, Focus};
-use crate::ui::auto_strip::{AutoStrip, Edited, Heard, PAD, StripInput};
+use crate::ui::auto_strip::{AutoStrip, Edited, Heard, MINI_W, Mini, Minis, PAD, StripInput};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::matrix::{CurveInput, Plot, PlotSnap, curve_pick};
 use crate::ui::piano_roll::Layer;
 use crate::ui::theme::{self, Typeset as _};
-use iced::widget::{button, container, mouse_area, row, space, text, tooltip};
+use iced::widget::{Row, button, container, mouse_area, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Point, Size, Task};
 use soundcraft_engine::model::{AutoParam, TrackId};
 use soundcraft_mix::ModRange;
@@ -129,8 +130,8 @@ struct Signal {
 /// The strips' own state.
 #[derive(Default)]
 pub struct Autos {
-    /// The tab chosen, by track (none: "all").
-    chosen: HashMap<u64, TabId>,
+    /// The tab chosen, by track (none: "all"; no entry: "all", or an audio track's gain).
+    chosen: HashMap<u64, Option<TabId>>,
     /// The track whose strip has the keys (with [`Focus::Autos`]).
     pub track: u64,
     pub adopt: Option<Adopt>,
@@ -217,7 +218,7 @@ impl Tangents {
         if key == CANVAS {
             return self.studio.instruments().iter().any(|i| !self.auto_ids(i.track.0).is_empty());
         }
-        !self.auto_ids(key).is_empty()
+        self.auto_ids(key).iter().any(|x| !Self::auto_ready(x))
     }
 
     /// Whether strip `key` is open.
@@ -277,7 +278,19 @@ impl Tangents {
     fn auto_ids(&self, t: u64) -> Vec<TabId> {
         let mut out: Vec<TabId> = self.old_lanes(t).into_iter().map(|(target, ..)| TabId { target, row: None }).collect();
         out.extend(auto_tabs::tabs_of(&self.projects.meta.matrix, t).into_iter().filter(|x| auto_tabs::offered(&x.target.what)));
+        let gain = Target { track: t, what: What::Gain };
+        let taken = self.projects.meta.autos.get(&t).is_some_and(|v| v.no_gain);
+        if !taken && self.studio.is_audio_track(TrackId(t)) && !out.iter().any(|x| x.target == gain) {
+            out.push(TabId { target: gain, row: None });
+        }
         out
+    }
+
+    /// Whether `id` is an audio track's gain tab nothing was drawn on yet: shown ready, flat where
+    /// the slider is, there in the matrix (and in the history) from its first edit on. Taken away
+    /// it stays away (`AutoView::no_gain`).
+    fn auto_ready(id: &TabId) -> bool {
+        id.row.is_none() && id.target.what == What::Gain
     }
 
     /// Track `t`'s tabs after "all", in order.
@@ -285,20 +298,25 @@ impl Tangents {
         let ids = self.auto_ids(t);
         let names = auto_tabs::numbered(ids.iter().map(|x| self.param_name(&x.target)).collect());
         let m = &self.projects.meta.matrix;
-        ids.into_iter()
+        let mut out: Vec<Tab> = ids
+            .into_iter()
             .zip(names)
             .enumerate()
             .map(|(i, (id, name))| {
                 let on = id.row.is_none_or(|r| m.rows.iter().any(|x| x.id == r && x.enabled));
                 Tab { on, name, color: theme::track_ink(theme::instrument(1 + i)), id }
             })
-            .collect()
+            .collect();
+        // An audio track's gain is its first (each keeps the colour it had).
+        out.sort_by_key(|t| t.id.target.what != What::Gain);
+        out
     }
 
     /// Track `t`'s tab chosen (none: "all"); one that is gone falls back to the parameter's.
     pub(super) fn auto_chosen(&self, t: u64) -> Option<TabId> {
-        let want = self.autos.chosen.get(&t)?;
         let ids = self.auto_ids(t);
+        let Some(want) = self.autos.chosen.get(&t) else { return ids.into_iter().find(|x| x.target.what == What::Gain) };
+        let want = want.as_ref()?;
         ids.iter().find(|x| *x == want).or_else(|| ids.iter().find(|x| x.target == want.target)).cloned()
     }
 
@@ -329,6 +347,7 @@ impl Tangents {
         let m = &self.projects.meta.matrix;
         match id.row {
             Some(r) => auto_tabs::curve_of(m, r).and_then(|c| m.curve(c)).map_or(Cow::Borrowed(&[]), |c| Cow::Borrowed(&c.strokes)),
+            None if Self::auto_ready(id) => Cow::Owned(auto_tabs::flat(self.target_travel(&id.target).unwrap_or(0.5))),
             None => Cow::Owned(self.lane_strokes(&id.target)),
         }
     }
@@ -432,6 +451,9 @@ impl Tangents {
     fn auto_alone(&mut self, m: &mut Matrix, id: &TabId) -> Option<(TabId, u64)> {
         let made = if id.row.is_some() {
             auto_tabs::alone(m, id)
+        } else if Self::auto_ready(id) {
+            let strokes = self.auto_strokes(id).into_owned();
+            auto_tabs::add(m, id.target.clone(), "gain shape", strokes, true).and_then(|t| Some((t.clone(), auto_tabs::curve_of(m, t.row?)?)))
         } else {
             let strokes = self.lane_strokes(&id.target);
             let lane = self.old_lanes(id.target.track).into_iter().find(|l| l.0 == id.target)?.1;
@@ -459,7 +481,7 @@ impl Tangents {
         if let Some(c) = m.curve_mut(curve) {
             c.strokes = f(&c.strokes);
         }
-        self.autos.chosen.insert(tab.target.track, tab);
+        self.autos.chosen.insert(tab.target.track, Some(tab));
         self.mx.curve.selected = None;
         self.edit_matrix(what, |x| *x = m);
     }
@@ -472,7 +494,7 @@ impl Tangents {
         self.mx.curve_open = id.as_ref().and_then(|x| x.row);
         match id {
             Some(id) => {
-                self.autos.chosen.insert(t, id);
+                self.autos.chosen.insert(t, Some(id));
                 self.autos.track = t;
                 self.view.focus = Focus::Autos;
                 if !self.mx.tool.draws() && self.mx.tool != CanvasTool::Select {
@@ -480,7 +502,7 @@ impl Tangents {
                 }
             }
             None => {
-                self.autos.chosen.remove(&t);
+                self.autos.chosen.insert(t, None);
                 if self.view.focus == Focus::Autos {
                     self.view.focus = Focus::Notes;
                 }
@@ -500,7 +522,13 @@ impl Tangents {
     pub(super) fn autos_msg(&mut self, t: u64, m: AutoMsg) -> Task<Message> {
         let key = if t == CANVAS { CANVAS } else { self.auto_key(t) };
         match m {
-            AutoMsg::Fold => self.open_autos(key, !self.autos_open(key)),
+            AutoMsg::Fold => {
+                self.open_autos(key, !self.autos_open(key));
+                // An audio track's opens on its gain, ready to draw on.
+                if self.autos_open(key) && self.studio.is_audio_track(TrackId(t)) {
+                    self.choose_auto(t, self.auto_chosen(t));
+                }
+            }
             AutoMsg::Drag(dy) => return self.drag_autos(key, dy),
             AutoMsg::DragEnd => self.view.resizing = None,
             AutoMsg::Double => {
@@ -546,14 +574,17 @@ impl Tangents {
                 if let Some(r) = tab.row.and_then(|r| m.row_mut(r)) {
                     r.enabled = on;
                 }
-                if self.autos.chosen.get(&t) == Some(&id) {
-                    self.autos.chosen.insert(t, tab);
+                if self.auto_chosen(t).as_ref() == Some(&id) {
+                    self.autos.chosen.insert(t, Some(tab));
                 }
                 self.edit_matrix("automation-enable", |x| *x = m);
             }
             AutoMsg::Remove(id) => {
                 if self.auto_chosen(t).as_ref() == Some(&id) {
                     self.choose_auto(t, None);
+                }
+                if id.target.what == What::Gain {
+                    self.projects.set_auto_view(t, |v| v.no_gain = true);
                 }
                 if id.row.is_some() {
                     self.edit_matrix("automation-remove", |m| auto_tabs::remove(m, &id));
@@ -678,6 +709,15 @@ impl Tangents {
             CurveInput::Release { .. } if self.autos.span_from.take().is_some() => return,
             _ => {}
         }
+        // A click with the select tool that moved nothing makes nothing (see `autos_follow`).
+        if matches!(input, CurveInput::Release { .. })
+            && matches!(self.mx.curve.drag, Some(CurveDrag::Move(_) | CurveDrag::Grip { .. } | CurveDrag::Box { .. }))
+            && let Some(p) = &self.autos.pending
+            && self.projects.meta.matrix.curve(p.curve).is_some_and(|c| c.strokes == p.strokes)
+        {
+            self.mx.curve = CurveEdit::default();
+            return;
+        }
         let Some(row) = self.mx.curve_open else { return };
         let Some(curve) = auto_tabs::curve_of(&self.projects.meta.matrix, row) else { return };
         let plot = self.auto_plot(&TabId { row: Some(row), ..id.clone() }, self.autos.pass, size.height);
@@ -695,7 +735,7 @@ impl Tangents {
             let strokes = m.curve(curve).map(|c| c.strokes.clone()).unwrap_or_default();
             self.matrix_live(LIVE, |x| *x = m);
             self.autos.pending = Some(Pending { before, was: id.clone(), curve, strokes });
-            self.autos.chosen.insert(tab.target.track, tab);
+            self.autos.chosen.insert(tab.target.track, Some(tab));
         }
         true
     }
@@ -730,7 +770,7 @@ impl Tangents {
                 if !drawn {
                     self.projects.set_matrix(p.before);
                     self.apply_matrix();
-                    self.autos.chosen.insert(p.was.target.track, p.was);
+                    self.autos.chosen.insert(p.was.target.track, Some(p.was));
                 }
             }
             if !drawn {
@@ -886,21 +926,22 @@ impl Tangents {
 
     // ---- shown -------------------------------------------------------------------------------
 
-    /// Track `t`'s strip (a piano roll's or a drum track's).
+    /// Track `t`'s strip (a piano roll's, a drum or an audio track's).
     pub(super) fn auto_strip(&self, t: TrackId) -> Element<'_, Message> {
-        let mut tabs = row![].spacing(2).align_y(Alignment::Center);
-        for e in self.auto_tab_row(t.0) {
-            tabs = tabs.push(e);
+        if !self.autos_open(t.0) {
+            return self.auto_folded(t.0);
         }
+        let tabs = Row::with_children(self.auto_tab_row(t.0)).spacing(2).align_y(Alignment::Center);
         self.auto_frame(t.0, t.0, tabs.into())
     }
 
     /// The lane under the canvas: a group of tabs per instrument, the active one's open.
     pub(super) fn auto_canvas_lane(&self) -> Element<'_, Message> {
+        if !self.autos_open(CANVAS) {
+            return self.auto_folded(CANVAS);
+        }
         let insts = self.studio.instruments();
         let inks = self.inst_inks();
-        let open = self.autos_open(CANVAS);
-        let cell = cell_h(open);
         let mut groups = row![].spacing(10).align_y(Alignment::Center);
         for (i, inst) in insts.iter().enumerate() {
             let on = i == self.studio.active;
@@ -916,16 +957,14 @@ impl Tangents {
             ]
             .spacing(5)
             .align_y(Alignment::Center);
-            if n > 0 && !(on && open) {
+            if n > 0 && !on {
                 words = words.push(text(n.to_string()).type_size(theme::CAPTION).color(theme::text_faint()));
             }
             let press = Message::Autos(t, AutoMsg::Tab(self.auto_chosen(t)));
-            let label = button(container(words).center_y(Length::Fill)).padding([0, 6]).height(cell).style(theme::trigger(false)).on_press(press);
+            let label = button(container(words).center_y(Length::Fill)).padding([0, 6]).height(CELL_H).style(theme::trigger(false)).on_press(press);
             let mut group = row![label].spacing(2).align_y(Alignment::Center);
-            if on && open {
-                for e in self.auto_tab_row(t) {
-                    group = group.push(e);
-                }
+            if on {
+                group = group.extend(self.auto_tab_row(t));
             }
             groups = groups.push(group);
         }
@@ -933,16 +972,65 @@ impl Tangents {
         self.auto_frame(CANVAS, t, groups.into())
     }
 
+    /// A tab's curve in miniature, in `color` (fainter while it is off).
+    fn auto_mini(&self, tab: &Tab, color: iced::Color) -> Mini {
+        let h = self.auto_heard(tab);
+        Mini { id: h.id, signal: h.signal, levels: h.levels, color: if tab.on { color } else { theme::fade(color, 0.4) } }
+    }
+
+    /// What strip `key` shows folded: a miniature of each of its curves (the canvas' lane: of
+    /// each of its instruments', in their order).
+    pub(super) fn auto_minis(&self, key: u64) -> Vec<Mini> {
+        let tracks = if key == CANVAS { self.studio.instruments().iter().map(|i| i.track.0).collect() } else { vec![key] };
+        let ink = crate::ui::drums::row_name_ink();
+        tracks.into_iter().flat_map(|t| self.auto_tabs(t)).filter(|x| !Self::auto_ready(&x.id)).map(|x| self.auto_mini(&x, ink)).collect()
+    }
+
+    /// Strip `key` folded: its label and its curves in miniature; a click opens it.
+    fn auto_folded(&self, key: u64) -> Element<'_, Message> {
+        let minis = Minis { curves: self.auto_minis(key), height: FOLD_H };
+        let grip = self.auto_grip(key, false, Some(minis.view()));
+        self.auto_head(container(grip).width(Length::Fill).clip(true).into(), FOLD_H)
+    }
+
+    /// A strip's label with its chevron (and `more` after it): a click folds or opens it, a drag
+    /// sets its height.
+    fn auto_grip<'a>(&self, key: u64, open: bool, more: Option<Element<'a, Message>>) -> Element<'a, Message> {
+        let msg = move |m: AutoMsg| Message::Autos(key, m);
+        let ink = crate::ui::drums::row_name_ink();
+        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, ink);
+        let title = text("automation").type_size(crate::ui::drums::ROW_NAME_SIZE).color(ink).wrapping(text::Wrapping::None);
+        let words = row![chevron, title].push(more.map(|m| container(m).padding(iced::Padding { left: 7.0, ..iced::Padding::ZERO }))).spacing(5);
+        let grip = button(container(words.align_y(Alignment::Center)).center_y(Length::Fill))
+            .padding([0, 6])
+            .height(if open { CELL_H } else { FOLD_H })
+            .style(theme::trigger(false))
+            .on_press(msg(AutoMsg::Fold));
+        crate::ui::drag_value::drag_value(grip, move |dy, _| msg(AutoMsg::Drag(dy)), msg(AutoMsg::DragEnd))
+            .slop(super::heights::SLOP)
+            .on_double(msg(AutoMsg::Double))
+            .into()
+    }
+
+    /// `row` as a strip's header, `h` tall, in the tracks' headers' margins.
+    fn auto_head<'a>(&self, row: Element<'a, Message>, h: f32) -> Element<'a, Message> {
+        let block = self.view.block(self.studio.total_ticks());
+        container(container(row).height(h).align_y(Alignment::Center))
+            .padding(iced::Padding { left: theme::HEADER_PAD_X + self.header_indent(), right: block.width() - block.unit(), ..iced::Padding::ZERO })
+            .width(block.width())
+            .into()
+    }
+
     /// "all", track `t`'s tabs, "+".
     fn auto_tab_row(&self, t: u64) -> Vec<Element<'_, Message>> {
         let msg = move |m: AutoMsg| Message::Autos(t, m);
         let chosen = self.auto_chosen(t);
-        let open = self.autos_open(self.auto_key(t));
-        let high = cell_h(open);
+        let high = CELL_H;
+        let ink = theme::track_ink(self.track_color(TrackId(t)));
         let word = |s: String, on: bool, off: bool| {
             let ink = if off {
                 theme::text_faint()
-            } else if on && open {
+            } else if on {
                 theme::text()
             } else {
                 theme::text_dim()
@@ -952,7 +1040,7 @@ impl Tangents {
         // A thin line under the tab chosen.
         let lined = move |e: Element<'static, Message>, on: bool| -> Element<'static, Message> {
             let line = container(space().width(Length::Fill).height(1.0)).style(move |_: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(if on && open { theme::accent() } else { iced::Color::TRANSPARENT })),
+                background: Some(iced::Background::Color(if on { theme::accent() } else { iced::Color::TRANSPARENT })),
                 ..container::Style::default()
             });
             iced::widget::stack![e].push(container(line).padding([0, 5]).align_bottom(Length::Fill)).into()
@@ -967,16 +1055,10 @@ impl Tangents {
         for tab in tabs {
             let on = chosen.as_ref() == Some(&tab.id);
             let hover = self.autos.hover.as_ref() == Some(&tab.id);
-            // The dot: filled while heard; a ring while off.
-            let color = tab.color;
-            let lit = tab.on;
-            let dot = container(space().width(7).height(7)).style(move |_: &iced::Theme| container::Style {
-                background: lit.then_some(iced::Background::Color(color)),
-                border: iced::Border { color, width: 1.0, radius: 3.5.into() },
-                ..container::Style::default()
-            });
-            let dot = button(container(dot).center(Length::Fill))
-                .width(16)
+            // Its curve in miniature, in the track's colour (fainter while off).
+            let mini = Minis { curves: vec![self.auto_mini(&tab, ink)], height: high };
+            let dot = button(container(mini.view()).center(Length::Fill))
+                .width(MINI_W + 6.0)
                 .height(high)
                 .padding(0)
                 .style(theme::icon_button(false))
@@ -1038,25 +1120,14 @@ impl Tangents {
         crate::ui::menu::panel(crate::ui::menu::filtered(&self.autos.filter, |s| Message::Autos(CANVAS, AutoMsg::Filter(s)), list))
     }
 
-    /// Strip `key`: its header round `tabs`, and track `t`'s curves under it while open.
+    /// Strip `key` open: its header round `tabs`, and track `t`'s curves under it.
     fn auto_frame<'a>(&'a self, key: u64, t: u64, tabs: Element<'a, Message>) -> Element<'a, Message> {
         let block = self.view.block(self.studio.total_ticks());
-        let open = self.autos_open(key);
-        let msg = move |m: AutoMsg| Message::Autos(key, m);
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint());
-        let title = text("automation").type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
-        let grip = button(container(row![chevron, title].spacing(5).align_y(Alignment::Center)).center_y(Length::Fill))
-            .padding([0, 6])
-            .height(cell_h(open))
-            .style(theme::trigger(false))
-            .on_press(msg(AutoMsg::Fold));
-        let grip = crate::ui::drag_value::drag_value(grip, move |dy, _| msg(AutoMsg::Drag(dy)), msg(AutoMsg::DragEnd))
-            .slop(super::heights::SLOP)
-            .on_double(msg(AutoMsg::Double));
+        let grip = self.auto_grip(key, true, None);
         let bar = iced::widget::scrollable::Scrollbar::hidden();
         let tabs = iced::widget::scrollable(tabs).direction(iced::widget::scrollable::Direction::Horizontal(bar)).width(Length::Fill);
         let mut tools = row![].spacing(1).align_y(Alignment::Center);
-        if open && self.auto_chosen(t).is_some() {
+        if self.auto_chosen(t).is_some() {
             for (tool, name, _) in CANVAS_TOOLS.into_iter().filter(|x| x.0.draws() || x.0 == CanvasTool::Select) {
                 let on = self.mx.tool == tool;
                 let glyph = icon(tool.icon(self.view.wave_kind), 11.0, if on { theme::text() } else { theme::text_dim() });
@@ -1069,12 +1140,8 @@ impl Tangents {
                 tools = tools.push(tipped(b.into(), name));
             }
         }
-        let head = row![grip, tabs, tools].spacing(6).align_y(Alignment::Center).height(if open { HEAD_H } else { FOLD_H });
-        let head = container(head)
-            .padding(iced::Padding { left: theme::HEADER_PAD_X + self.header_indent(), right: block.width() - block.unit(), ..iced::Padding::ZERO })
-            .width(block.width());
-        let body: Element<'_, Message> = if open { self.auto_body(key, t, block.width()) } else { space().height(0).into() };
-        iced::widget::column![head, body].into()
+        let head = self.auto_head(row![grip, tabs, tools].spacing(6).align_y(Alignment::Center).into(), HEAD_H);
+        iced::widget::column![head, self.auto_body(key, t, block.width())].into()
     }
 
     fn auto_body(&self, key: u64, t: u64, w: f32) -> Element<'_, Message> {
@@ -1123,6 +1190,7 @@ impl Tangents {
         let (what, which) = (it.next()?, it.next()?);
         let t = match which {
             "drums" => self.studio.base_drums.0,
+            "audio" => self.audio.first()?.track.0,
             "roll" => self.studio.roll_tracks().first()?.track.0,
             i => self.studio.instruments().get(i.parse::<usize>().ok()?)?.track.0,
         };
@@ -1148,7 +1216,14 @@ impl Tangents {
             "off" => drop(self.autos_msg(t, AutoMsg::Enable(tab(self, arg)?, false))),
             "menu" => drop(self.autos_msg(t, AutoMsg::Menu(true))),
             "fold" => self.open_autos(key, false),
-            "open" => self.open_autos(key, true),
+            "open" if !self.autos_open(key) => drop(self.autos_msg(key, AutoMsg::Fold)),
+            "open" => {}
+            // The gain slider at a value, `autos-gain:audio:<gain>`.
+            "gain" => {
+                let v = arg.parse().ok()?;
+                let r = self.studio.action("gain", |s, k| s.set_gain(k, TrackId(t), v));
+                self.report(r);
+            }
             // Cmd d on what is selected (its key waits for the text fields' answer, which a
             // picture does not run).
             "dup" => drop(self.update(Message::Duplicate)),
@@ -1177,10 +1252,8 @@ impl Tangents {
     }
 }
 
-/// How tall a header's words and buttons are.
-fn cell_h(open: bool) -> f32 {
-    if open { HEAD_H - 4.0 } else { FOLD_H }
-}
+/// How tall an open header's words and buttons are.
+const CELL_H: f32 = HEAD_H - 4.0;
 
 fn tipped<'a>(e: Element<'a, Message>, tip: &'static str) -> Element<'a, Message> {
     let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);

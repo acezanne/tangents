@@ -11,6 +11,8 @@ use soundcraft_model::{AutoParam, AutomationMode, INSERT_SLOTS, Insert, SEND_SLO
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("mix.volume", "Set Volume", [], None, "{tracks?, db: -144..12 | delta_db}", has_selection, volume),
+        // tangents fork: a track's gain (see `soundcraft_mix::gain_set`).
+        cmd!("mix.track_gain", "Track Gain", [], None, "{track, gain|null} — 0 silence, 1 (null) as it is, 2 twice as loud", always, track_gain),
         cmd!("mix.pan", "Set Pan", [], None, "{tracks?, pan: -1..1, index?: 0|1 (stereo: required, 0 = left, 1 = right)}", has_selection, pan),
         cmd!("mix.mute", "Mute", [], Some("Shift+M"), "{tracks?, value?: bool}", has_selection, |e, p| toggle(
             e,
@@ -234,6 +236,26 @@ fn toggle_runtime(
         set(s, *t, v);
     }
     Ok(json!({"value": v}))
+}
+
+/// tangents fork: track `track`'s gain (see `soundcraft_mix::gain_set`), in the edit values.
+fn track_gain(e: &mut Engine, p: &Value) -> Result<Value> {
+    let t = p.get("track").and_then(Value::as_u64).map(TrackId).ok_or_else(|| bad("mix.track_gain", "`track` required"))?;
+    if e.session().track(t).is_none() {
+        return Err(bad("mix.track_gain", "no such track"));
+    }
+    let v = p.get("gain").and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| v.clamp(0.0, f64::from(soundcraft_mix::GAIN_MAX)));
+    let v = v.filter(|v| *v != 1.0);
+    let k = soundcraft_mix::gain_key(t);
+    if e.session().edit.values.get(&k).copied() == v {
+        return Ok(json!({"changed": 0}));
+    }
+    let s = e.session_mut();
+    match v {
+        Some(v) => s.edit.values.insert(k, v),
+        None => s.edit.values.remove(&k),
+    };
+    Ok(json!({"changed": 1}))
 }
 
 fn volume(e: &mut Engine, p: &Value) -> Result<Value> {

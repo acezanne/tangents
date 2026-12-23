@@ -103,6 +103,12 @@ pub enum DrumInput {
     },
 }
 
+/// The names of a grid's rows (and what is styled as them: the automation strips' label).
+pub const ROW_NAME_SIZE: f32 = 10.5;
+pub fn row_name_ink() -> Color {
+    theme::text_dim()
+}
+
 /// One layer of a grid: through its cache, or (no cache of its own) drawn afresh.
 fn layer(renderer: &Renderer, size: Size, cache: Option<&Layer>, key: u64, draw: impl FnOnce(&mut Frame)) -> Geometry {
     match cache {
@@ -311,7 +317,7 @@ impl DrumGrid<'_> {
             } else if self.sounding == Some(row) {
                 theme::text()
             } else if sounds {
-                theme::text_dim()
+                row_name_ink()
             } else {
                 ink(80)
             };
@@ -319,7 +325,7 @@ impl DrumGrid<'_> {
             if self.row_h >= 11.0 {
                 let name = self.custom.as_ref().and_then(|c| c.names[row].as_deref()).unwrap_or(name);
                 let short: String = name.chars().take(6).collect();
-                label(f, &short, Point::new(NAME_X, y + self.row_h / 2.0 + 0.5), 10.5, color, Alignment::Left);
+                label(f, &short, Point::new(NAME_X, y + self.row_h / 2.0 + 0.5), ROW_NAME_SIZE, color, Alignment::Left);
             }
             // The name's toggle (a click on it mutes the row): an LED before it, lit in the
             // track's colour while the row plays, a faint ring when muted.

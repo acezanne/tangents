@@ -96,6 +96,8 @@ pub enum ModParam {
     /// (on from a half), read as each note starts (see `pitch_maps`).
     ChordDepth,
     ChordDim,
+    /// An audio track's gain, linear (0 silence, 1 as it is, 2 twice; see `gain`).
+    Gain,
 }
 
 /// The parts a connection or driver is tied to (none: any part or none, always).
@@ -666,6 +668,7 @@ fn kind(p: &ModParam) -> u8 {
         ModParam::BendRange => 7,
         ModParam::ChordDepth => 8,
         ModParam::ChordDim => 9,
+        ModParam::Gain => 10,
     }
 }
 
@@ -697,7 +700,16 @@ impl<'a> Mods<'a> {
 
     /// The fader over the grid cell: its first sample, and the dB there and at its last.
     pub(crate) fn volume(&self) -> Option<(Samples, f32, f32)> {
-        let i = self.find(&ModParam::Volume)?;
+        self.over_cell(&ModParam::Volume)
+    }
+
+    /// The track's gain over the grid cell, as [`Self::volume`].
+    pub(crate) fn gain(&self) -> Option<(Samples, f32, f32)> {
+        self.over_cell(&ModParam::Gain)
+    }
+
+    fn over_cell(&self, p: &ModParam) -> Option<(Samples, f32, f32)> {
+        let i = self.find(p)?;
         let at = self.driven(i)?;
         // A handover inside the cell: at its end.
         Some((self.cell, at, if self.end[i].is_nan() { at } else { self.end[i] }))

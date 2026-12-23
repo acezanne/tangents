@@ -49,15 +49,18 @@ pub(crate) fn bend_range(s: &Session, t: &Track, mods: Option<Mods<'_>>) -> f32 
     if let Some(v) = mods.and_then(|m| m.value(&ModParam::BendRange)).filter(|v| v.is_finite()) {
         return v.clamp(BEND_RANGE_MIN, BEND_RANGE_MAX);
     }
-    const PREFIX: &str = "slide.range.";
+    edit_value(s, "slide.range.", t.id).map_or(BEND_RANGE_DEFAULT, |v| v.clamp(BEND_RANGE_MIN, BEND_RANGE_MAX))
+}
+
+/// The session's edit value `<prefix><track>`, found without formatting a key.
+pub(crate) fn edit_value(s: &Session, prefix: &str, t: soundcraft_model::TrackId) -> Option<f32> {
     s.edit
         .values
-        .range::<str, _>((std::ops::Bound::Included(PREFIX), std::ops::Bound::Unbounded))
-        .take_while(|(k, _)| k.starts_with(PREFIX))
-        .find(|(k, _)| k.get(PREFIX.len()..).and_then(|id| id.parse::<u64>().ok()) == Some(t.id.0))
+        .range::<str, _>((std::ops::Bound::Included(prefix), std::ops::Bound::Unbounded))
+        .take_while(|(k, _)| k.starts_with(prefix))
+        .find(|(k, _)| k.get(prefix.len()..).and_then(|id| id.parse::<u64>().ok()) == Some(t.0))
         .map(|(_, v)| *v as f32)
         .filter(|v| v.is_finite())
-        .map_or(BEND_RANGE_DEFAULT, |v| v.clamp(BEND_RANGE_MIN, BEND_RANGE_MAX))
 }
 
 /// A slide of `semis` as a MIDI pitch bend in a range of `range` semitones (clamped there).

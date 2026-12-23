@@ -48,6 +48,8 @@ impl Studio {
             let p = json!({"track": copy, "slot": slot, "state": soundcraft_engine::model::b64::encode(&data)});
             self.merged(key, "mix.insert_state", &p)?;
         }
+        // (Its gain is kept by the track's number.)
+        self.set_gain(key, TrackId(copy), self.gain(t))?;
         Ok(TrackId(copy))
     }
 }

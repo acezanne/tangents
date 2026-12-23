@@ -1277,6 +1277,16 @@ impl Studio {
         self.engine.session().edit.values.get(&soundcraft_mix::range_key(t)).copied().filter(|v| v.is_finite()).unwrap_or(d)
     }
 
+    /// Audio track `t`'s gain as set (0 silence, 1 as it is, 2 twice as loud).
+    pub fn gain(&self, t: TrackId) -> f64 {
+        f64::from(soundcraft_mix::gain_set(self.engine.session(), t))
+    }
+
+    /// Sets audio track `t`'s gain, within gesture `key`.
+    pub fn set_gain(&mut self, key: &str, t: TrackId, gain: f64) -> Res<()> {
+        self.merged(key, "mix.track_gain", &json!({"track": t.0, "gain": gain})).map(drop)
+    }
+
     /// Sets track `t`'s bend range (semitones), within gesture `key`.
     pub fn set_bend_range(&mut self, key: &str, t: TrackId, semis: f64) -> Res<()> {
         let v = (semis.round() != f64::from(soundcraft_mix::BEND_RANGE_DEFAULT)).then_some(semis);

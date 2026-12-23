@@ -390,6 +390,7 @@ fn lane_values(t: &Track, p: &ModParam, v: f32) -> Vec<(AutoParam, f32)> {
             vec![(soundcraft_mix::variance_param(which), v)]
         }
         ModParam::AuxSolo => vec![(soundcraft_mix::aux_solo_param(), v)],
+        ModParam::Gain => vec![(soundcraft_mix::gain_param(), v)],
         ModParam::Velocity(_) | ModParam::BendRange | ModParam::ChordDepth | ModParam::ChordDim => Vec::new(),
     }
 }

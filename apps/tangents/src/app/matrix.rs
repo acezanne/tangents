@@ -292,6 +292,9 @@ impl Tangents {
         let mut push = |thing: &str, param: &str, kind: Kind, what: What| {
             out.push(Offer { track: name.clone(), thing: thing.into(), param: param.into(), kind, target: Target { track: id, what } });
         };
+        if self.studio.is_audio_track(t.id) {
+            push("mixer", "gain", Kind::Mixer, What::Gain);
+        }
         push("mixer", "volume", Kind::Mixer, What::Volume);
         // Main's pan is not offered: the mixer applies a modulated pan where a track is routed,
         // and main is not routed anywhere (see `soundcraft_mix`).
@@ -433,6 +436,8 @@ impl Tangents {
             What::ChordSet { .. } => return Err(STEPPED_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
+            What::Gain if self.studio.is_audio_track(t.id) => (ModParam::Gain, ModRange::Linear { min: 0.0, max: soundcraft_mix::GAIN_MAX }),
+            What::Gain => return Err("not an audio track"),
             What::BendRange => (ModParam::BendRange, ModRange::Steps { min: soundcraft_mix::BEND_RANGE_MIN, max: soundcraft_mix::BEND_RANGE_MAX }),
         };
         Ok(ModTarget { track: t.id, param, range, rest: None })
@@ -475,6 +480,7 @@ impl Tangents {
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
             What::AuxSolo => "aux solo".to_string(),
             What::BendRange => "bend range".to_string(),
+            What::Gain => "gain".to_string(),
             What::ChordSet { param } => return format!("chords · chord field · {}", param.label()),
             What::Chord => return "chords · chord field · chord".into(),
             What::Part => return "chords · parts · part".into(),
@@ -651,6 +657,7 @@ impl Tangents {
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
             What::AuxSolo => "aux solo".into(),
             What::BendRange => "bend range".into(),
+            What::Gain => "gain".into(),
             What::ShapeXf { field, .. } => field.label().into(),
             What::ChordSet { param } => param.label().into(),
             What::Chord => "chord".into(),

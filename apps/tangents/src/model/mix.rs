@@ -74,6 +74,11 @@ pub fn db_text(db: f32) -> String {
     if db <= DB_LOW { "off".into() } else { format!("{db:+.1} db").replace("+0.0", "0.0") }
 }
 
+/// A track's gain (0 silence, 1 as it is, 2 twice as loud) as the faders read theirs.
+pub fn gain_text(gain: f32) -> String {
+    db_text(if gain > 0.0 { 20.0 * gain.log10() } else { DB_LOW })
+}
+
 /// The aux sends' top level (the xy pad's far edge), and their bottom (just above off).
 pub const SEND_HIGH: f32 = 0.0;
 pub const SEND_LOW: f32 = -48.0;

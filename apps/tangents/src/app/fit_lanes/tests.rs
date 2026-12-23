@@ -142,7 +142,7 @@ mod window {
                 let newly: Vec<TrackId> = was.iter().copied().filter(|t| folded(&look.app, *t)).collect();
                 if !newly.is_empty() {
                     // Folded only when the canvas at its least could not make the room.
-                    let added = look.app.track_h(new) + crate::model::drums::HEADER_H;
+                    let added = look.app.lane_h(new) + crate::model::drums::HEADER_H;
                     assert!(h0 - CANVAS_MIN_H < added, "{size} #{k}: folded too soon ({h0}, {added})");
                     folds_before_min += 1;
                 }

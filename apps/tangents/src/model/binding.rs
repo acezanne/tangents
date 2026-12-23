@@ -32,7 +32,12 @@ pub enum Scale {
     /// A physics setting (a tangent's or a row's transformer's): its range, gravity's centre
     /// detent, its readout as the popup words it ("↑50%", "off").
     Physics(soundcraft_mix::physics::Param),
+    /// An audio track's gain: even in loudness factor, silence to twice as loud, as it is in the
+    /// middle; read in decibels.
+    Gain,
 }
+
+const GAIN: ModRange = ModRange::Linear { min: 0.0, max: soundcraft_mix::GAIN_MAX };
 
 /// Whether `p` is tg-mid's `sound` (its readout numbered).
 fn is_mid_sound(p: &'static ParamInfo) -> bool {
@@ -66,6 +71,11 @@ impl Spec {
         Spec { scale: Scale::Range { range, decimals, unit }, default, relative: false }
     }
 
+    /// An audio track's gain.
+    pub fn of_gain() -> Spec {
+        Spec { scale: Scale::Gain, default: 1.0, relative: false }
+    }
+
     /// A physics setting.
     pub fn of_physics(p: soundcraft_mix::physics::Param) -> Spec {
         Spec { scale: Scale::Physics(p), default: f64::from(p.default_value()), relative: false }
@@ -77,6 +87,7 @@ impl Spec {
             Scale::Field(f) => f.norm(v) as f32,
             Scale::Param(p) => p.to_normalized(v as f32),
             Scale::Range { range, .. } => range.travel(v as f32),
+            Scale::Gain => GAIN.travel(v as f32),
             Scale::Physics(p) => {
                 let (lo, hi) = p.range();
                 (v as f32 - lo) / (hi - lo)
@@ -92,6 +103,7 @@ impl Spec {
             Scale::Field(f) => snapped(f, f.value(f64::from(u))),
             Scale::Param(p) => f64::from(p.clamp(p.from_normalized(u))),
             Scale::Range { range, .. } => f64::from(range.value(u)),
+            Scale::Gain => f64::from(GAIN.value(u)),
             Scale::Physics(p) => {
                 let (lo, hi) = p.range();
                 let v = lo + u * (hi - lo);
@@ -106,7 +118,7 @@ impl Spec {
             Scale::Field(f) => f.stepped(),
             Scale::Param(p) => matches!(p.unit, soundcraft_dsp::Unit::Choice | soundcraft_dsp::Unit::Toggle),
             Scale::Range { range, .. } => matches!(range, ModRange::Steps { .. }),
-            Scale::Physics(_) => false,
+            Scale::Physics(_) | Scale::Gain => false,
         }
     }
 
@@ -122,6 +134,7 @@ impl Spec {
                 if unit.is_empty() { n } else { format!("{n} {unit}") }
             }
             Scale::Physics(p) => crate::model::physics::value_text(p, v as f32),
+            Scale::Gain => crate::model::mix::gain_text(v as f32),
         }
     }
 

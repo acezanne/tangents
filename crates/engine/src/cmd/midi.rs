@@ -312,6 +312,11 @@ mod tests {
         assert_eq!(e.session().edit.values.get(&soundcraft_mix::range_key(t)), Some(&48.0));
         e.execute("midi.bend_range", &json!({"track": t.0, "semitones": null})).unwrap();
         assert!(!e.session().edit.values.contains_key(&soundcraft_mix::range_key(t)));
+        // A track's gain: set, clamped, back to as it is.
+        for (v, want) in [(json!(0.5), Some(0.5)), (json!(9), Some(2.0)), (json!(1), None), (json!(-1), Some(0.0)), (json!(null), None)] {
+            e.execute("mix.track_gain", &json!({"track": t.0, "gain": v})).unwrap();
+            assert_eq!(e.session().edit.values.get(&soundcraft_mix::gain_key(t)).copied(), want);
+        }
     }
 
     #[test]

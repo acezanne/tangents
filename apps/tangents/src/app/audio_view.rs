@@ -49,7 +49,7 @@ impl Tangents {
         for a in &self.audio {
             let t = a.track;
             let folded = self.audio_folded(t.0);
-            natural += crate::model::drums::HEADER_H + self.audio_lane_height(a.track, folded);
+            natural += crate::model::drums::HEADER_H + self.lane_h(t);
             let header = Header {
                 track: t.0,
                 name: self.studio.engine.session().track(t).map_or_else(|| "audio".into(), |x| x.name.to_lowercase()),
@@ -72,6 +72,7 @@ impl Tangents {
                 out.push(self.rec_helper_placed(t, unit));
             }
             out.push(self.audio_lane(a, folded));
+            out.push(if folded { space().height(0).into() } else { self.auto_strip(t) });
         }
         (out, natural)
     }

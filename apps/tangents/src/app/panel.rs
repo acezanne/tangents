@@ -933,11 +933,34 @@ impl Tangents {
                 "delete this track (undo brings it back)",
             ));
         }
+        if let Channel::Audio(t) = ch {
+            r = r.push(self.gain_line(t, ch, color)).width(Length::Fill);
+        }
         // A track's "midi out" toggle at the strip's right end, beside the sends pad; its
         // channel and port show under the head while it is on (see `head_switch`).
         let Some(t) = self.inspected_track().filter(|_| midi) else { return hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0) };
         let r = r.push(space().width(Length::Fill)).push(self.midi_out_toggle(t)).width(Length::Fill);
         hang(r, (HEAD_STRIP_H - 13.0) / 2.0, TOGGLE_INSET)
+    }
+
+    /// Audio track `t`'s gain, from beside its icons to the sends pad: silence at the left, as it
+    /// is in the middle, twice as loud at the right (see `soundcraft_mix::gain_set`).
+    fn gain_line(&self, t: u64, ch: Channel, color: Color) -> Element<'_, Message> {
+        use crate::model::matrix::{Target, What};
+        use crate::ui::fader::Fader;
+        let Some(b) = self.binding(vec![vec![Target { track: t, what: What::Gain }]], "gain", None) else { return space().into() };
+        let Some(a) = b.axes.first() else { return space().into() };
+        let says = format!("gain {}: before the effects and the fader · double click: as it is", a.readout());
+        let f = Fader {
+            origin: a.spec.norm(a.spec.default),
+            color,
+            height: HEAD_STRIP_H - 4.0,
+            ..Fader::new(a.travel(), a.readout())
+        };
+        let slider = container(self.bound_lying(&b, Some(self.sends_host(ch)), f)).padding(Padding { left: 6.0, ..Padding::ZERO }).width(Length::Fill);
+        iced::widget::tooltip(slider, container(text(says).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), iced::widget::tooltip::Position::Bottom)
+            .gap(4)
+            .into()
     }
 
     /// An audio track's line at the top of its inspector: what it is (a loop, a one-shot).

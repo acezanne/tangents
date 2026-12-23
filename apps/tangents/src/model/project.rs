@@ -499,6 +499,9 @@ pub struct AutoView {
     /// Its curves' height by hand (points).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h: Option<f32>,
+    /// An audio track's ready "gain" tab taken away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_gain: bool,
 }
 
 /// The tangents file of a project.

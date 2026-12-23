@@ -431,6 +431,7 @@ impl Tangents {
             What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
             What::BendRange => self.studio.bend_range(track) as f32,
+            What::Gain => self.studio.gain(track) as f32,
         };
         Some(range.travel(v))
     }
@@ -452,6 +453,7 @@ impl Tangents {
             What::Pan => crate::model::mix::pan_text(v),
             What::AuxSolo => if v >= 0.5 { "on" } else { "off" }.to_string(),
             What::BendRange => format!("±{v:.0} st"),
+            What::Gain => crate::model::mix::gain_text(v),
             What::Param { slot, param } => {
                 let plugin = match slot {
                     Slot::Instrument => {

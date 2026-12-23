@@ -283,6 +283,9 @@ impl Tangents {
                 folded.push(copy.0);
             }
         }
+        if self.projects.meta.autos.get(&src.0).is_some_and(|v| v.no_gain) {
+            self.projects.set_auto_view(copy.0, |v| v.no_gain = true);
+        }
         if self.studio.stopped(src) {
             let running = self.player.is_playing();
             self.studio.set_stopped(copy, true, running);

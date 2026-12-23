@@ -134,6 +134,8 @@ pub(crate) struct Strip {
     /// An audio track's last block, so a jump to a new layout is smoothed (tangents fork, see
     /// `jumps`).
     pub(crate) jumps: super::jumps::Jumps,
+    /// The track's gain at the last sample (tangents fork, see `gain`; NaN: none yet).
+    pub(crate) gain: f32,
 }
 
 /// Most latency delay compensation handles: 2^20 samples, about 22 s at 48 kHz. A strip reports
@@ -256,6 +258,7 @@ impl Strip {
             fade: super::stops::Fade::default(),
             stopped: false,
             jumps: super::jumps::Jumps::default(),
+            gain: f32::NAN,
         }
     }
 }
@@ -945,6 +948,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
             c.iter_mut().take(frames).for_each(|x| *x *= trim);
         }
     }
+    super::gain::apply(s, t, strip, blk, live.mods.track(t.id), live.sample_rate);
     run_inserts(s, t, strip, blk, &transport, input_age, live);
     let soloed_out = solo_muted(s, t, any_solo);
     strip.muted = t.mixer.mute || soloed_out;
