@@ -167,6 +167,10 @@ fn the_piano_rooms_words_are_in_the_middle_of_its_lower_half_and_read_on_the_roo
     let w = s.room.expect("its words");
     let t = s.tiles.iter().find(|t| t.contains(w.center())).expect("its tile");
     assert!((w.center_x() - t.center_x()).abs() < 0.6 && (w.center_y() - (t.y + 1.5 * tile::HALF_H)).abs() < 0.6, "{w:?} in {t:?}");
+    // The piano stands midway between the tile's top and them.
+    let (top, foot) = crate::ui::room3d::still_piano(iced::Size::new(tile::TILE_W - 2.0 * tile::EDGE, tile::GRID_H - 2.0 * tile::EDGE));
+    let (over, under) = (top + tile::EDGE, w.y - t.y - foot - tile::EDGE);
+    assert!(over > 0.0 && (over - under).abs() < 2.0, "{over} over the piano, {under} under it");
     for p in [theme::Palette::DARK, theme::Palette::LIGHT] {
         theme::install(p);
         let bg = Tangents::room_default_scene().bg;

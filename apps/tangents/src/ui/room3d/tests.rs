@@ -302,7 +302,7 @@ fn a_still_is_the_arrivals_view_enlarged_a_little_down_over_twice_its_height() {
     assert!(still.fade[0] >= 0.5 && still.fade[0] < still.fade[1] && still.fade[1] < 1.0 && whole.fade == [0.0; 2]);
 }
 
-fn dummy() -> super::Room<()> {
+pub fn dummy() -> super::Room<()> {
     dummy_on(|_| ())
 }
 

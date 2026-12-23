@@ -316,6 +316,22 @@ impl<M> Still<M> {
     }
 }
 
+/// The piano's top and foot in a still `size` big, from its top.
+#[cfg(test)]
+pub fn still_piano(size: iced::Size) -> (f32, f32) {
+    let m = Still { room: tests::dummy(), corner: 0.0 }.frame(size).view_proj;
+    let (x, back, front) = upright::FOOTPRINT;
+    let ys = [-x, x].into_iter().flat_map(|x| [back, front].map(|z| (x, z))).flat_map(|(x, z)| {
+        // (The lid ends at the key slip's back: only the feet stand out in front.)
+        let lid = if z > 0.0 { 0.0 } else { upright::HEIGHT };
+        [0.0, lid].map(|y| {
+            let r = |k: usize| m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
+            (1.0 - r(1) / r(3)) * size.height / 2.0
+        })
+    });
+    ys.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)))
+}
+
 /// What a still shows of the arrival's view: the middle of the piano and its candles (in the
 /// view's −1 … 1, y up) enlarged this much, and its lines' weight against the room's (it is a
 /// small picture of a large one).
@@ -323,8 +339,8 @@ const STILL_AT: [f32; 2] = [-0.12, -0.04];
 const STILL_ZOOM: f32 = 1.35;
 const STILL_FINE: f32 = 0.4;
 /// How far down the picture it stands from the middle of the top half (the view's units: 2 the
-/// picture's height).
-const STILL_DOWN: f32 = 0.11;
+/// picture's height): the piano midway between the welcome tile's top and its words.
+const STILL_DOWN: f32 = 0.235;
 /// Where the floor begins to fade and where it is gone, from the picture's top (0 … 1).
 const STILL_FADE: [f32; 2] = [0.5, 0.86];
 
