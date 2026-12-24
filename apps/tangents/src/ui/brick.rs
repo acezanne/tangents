@@ -422,6 +422,7 @@ mod tests {
         // Every pad of the family, and the sends' and performance pads: what each draws.
         let pads = [
             ("brick", include_str!("brick.rs")),
+            ("brick_bands", include_str!("brick_bands.rs")),
             ("basics", include_str!("basics.rs")),
             ("chop", include_str!("chop.rs")),
             ("dub", include_str!("dub.rs")),

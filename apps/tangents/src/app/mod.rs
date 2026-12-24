@@ -1640,9 +1640,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             Message::Rec(record::RecMsg::Toggle(t))
         }
         // The main channel's effects with tg-space or tg-dub on, and its popover open.
-        "space" | "dub" | "space-pick" | "dub-mode" | "brick" | "tune" => {
+        "space" | "dub" | "space-pick" | "dub-mode" | "brick" | "brick-premium" | "tune" => {
             let id = match name {
-                "brick" => "tg-brick",
+                "brick" | "brick-premium" => "tg-brick",
                 "tune" => "tg-tune",
                 n if n.starts_with("space") => "tg-space",
                 _ => "tg-dub",
@@ -1653,6 +1653,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             match name {
                 "space-pick" => Message::Toggle(Popup::Space(Channel::Main, slot)),
                 "dub-mode" => Message::Toggle(Popup::DubMode(Channel::Main, slot)),
+                "brick-premium" => {
+                    app.look_brick_premium(slot);
+                    return true;
+                }
                 _ => return true,
             }
         }

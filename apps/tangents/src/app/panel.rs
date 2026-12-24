@@ -1291,7 +1291,143 @@ impl Tangents {
                 text(format!("ceiling {:.1} dbtp", soundcraft_dsp::plugins::brick::CEILING_DB)).type_size(theme::CAPTION).color(theme::text_faint()),
             );
         }
-        column![pad, foot].spacing(6).into()
+        // Premium: its switch (a row of its own), and its chain's controls while it is on.
+        let premium = self.studio.fx_param(ch, slot, "premium").unwrap_or(0.0) >= 0.5;
+        let switch = self.bound_toggle(
+            self.mix_axes(Target::Fx(ch, slot), "premium", ch),
+            None,
+            premium,
+            move |on, mark, press| {
+                button(row![controls::led(on, theme::accent(), true), text("premium").type_size(TEXT_SM)].spacing(5).align_y(Alignment::Center))
+                    .padding([2, 4])
+                    .style(controls::toggle_style_mark(on, mark))
+                    .on_press(press)
+                    .into()
+            },
+            move |i| mix(MixMsg::BrickSet(ch, slot, "premium", i as f32)),
+        );
+        let says = if premium { "eq › bands › tape › width" } else { "a mastering chain" };
+        let says = text(says).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        let head = row![switch, space().width(Length::Fill), says].spacing(10).align_y(Alignment::Center);
+        let mut col = column![pad, foot, head].spacing(6);
+        if premium {
+            col = col.push(self.brick_premium(ch, slot, d.reading.premium.unwrap_or_default()));
+        }
+        col.into()
+    }
+
+    /// tg-brick's premium chain, in the order it sounds: tg-basics' equalizer between its
+    /// filters' sliders, the band pad (three compressors between two crossovers), then tape,
+    /// width and "mono below" beside what the chain reads now.
+    fn brick_premium(&self, ch: Channel, slot: usize, reading: soundcraft_dsp::plugins::brick::PremiumReading) -> Element<'_, Message> {
+        use super::basics::Path;
+        use super::brick::BAND_RESET;
+        use crate::app::bind::{BoundEvent, BoundInput};
+        use crate::ui::basics::{self as basics_ui};
+        use crate::ui::brick_bands::{self, BandsInput};
+        use soundcraft_dsp::plugins::basics::{BAND_IDS, BANDS, band_travel, highpass_hz, lowpass_hz};
+        use soundcraft_dsp::plugins::brick::BRICK_INFO;
+        use soundcraft_dsp::plugins::brick::premium::{BAND_NAMES, BAND_PADS, bands, width};
+        let target = Target::Fx(ch, slot);
+        let ink = self.channel_color(ch);
+        let side = self.pad_side(true);
+        let inner = pads::inner(self.pane_w());
+        let head = self.player.position();
+        let default = |id: &str| BRICK_INFO.param(id).map_or(0.0, |p| p.default);
+        let sounding = |id: &'static str| self.studio.fx_sounding(ch, slot, id, head).unwrap_or_else(|| default(id));
+        let stored = |id: &'static str| self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
+        let shown = |id: &'static str| self.moved_or(&self.param_press(target, id, ch), 0, stored(id));
+        // The equalizer: tg-basics' graph and input, on tg-brick's parameters of the same ids.
+        let filter = |id: &'static str, short: &str| {
+            let v = shown(id);
+            let hz = if id == "lowpass" { lowpass_hz(v) } else { highpass_hz(v) };
+            let mut f = Fader::new(v, if v <= 0.0 { "open".to_string() } else { chop_hz(hz) });
+            f.label = Some(short.to_string());
+            f.width = CHOP_FADER_W;
+            pads::fit_beside(&mut f, side);
+            f.automated = self.studio.fx_automated(ch, slot, id);
+            f.color = ink;
+            self.param_bound(target, id, ch, f)
+        };
+        let mut handles = [(0.0, 0.5); BANDS];
+        let mut automated = [false; BANDS];
+        let mut values = vec![("highpass", sounding("highpass")), ("lowpass", sounding("lowpass"))];
+        for (n, ids) in BAND_IDS.iter().enumerate() {
+            handles[n] = self.pad_at(ch, slot, [ids[2], ids[3]], (default(ids[2]), 0.5));
+            automated[n] = ids.iter().any(|id| self.studio.fx_automated(ch, slot, id));
+            values.extend(ids.iter().map(|id| (*id, sounding(id))));
+        }
+        let graph = basics_ui::Eq { values, handles, ink, sample_rate: self.studio.engine.session().sample_rate.as_f64() as f32, automated };
+        let eq_axes: Vec<Vec<Vec<crate::model::matrix::Target>>> = BAND_IDS.iter().map(|ids| self.fx_axes(ch, slot, &[ids[2], ids[3]])).collect();
+        let bound = |axes: Vec<Vec<crate::model::matrix::Target>>, input, apply: Message| {
+            Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Xy(input), host: None, apply: Some(Box::new(apply)) }))
+        };
+        let graph = self.pickable(basics_ui::eq(graph, move |i| {
+            let apply = mix(MixMsg::BasicsEq(ch, slot, Path::Channel, i));
+            match i {
+                basics_ui::EqInput::Band(n, input) => bound(eq_axes.get(n).cloned().unwrap_or_default(), input, apply),
+                _ => apply,
+            }
+        }));
+        let graph = pads::wide(Some("eq"), graph, (String::new(), String::new()), side);
+        let eq = pads::flanked_one(inner, side, filter("lowpass", "lp"), graph, filter("highpass", "hp"));
+        // The bands: the crossovers as they sound, each band's puck a bound pad.
+        let (lo, hi) = bands::splits(sounding("split_lo"), sounding("split_hi"));
+        let pad = brick_bands::Bands {
+            splits: [band_travel(lo), band_travel(hi)],
+            pucks: std::array::from_fn(|n| self.pad_at(ch, slot, BAND_PADS[n], BAND_RESET)),
+            ink,
+            reading: reading.bands,
+            automated: std::array::from_fn(|n| BAND_PADS[n].iter().any(|id| self.studio.fx_automated(ch, slot, id))),
+        };
+        let split_text = pad.splits_text();
+        let band_axes: Vec<Vec<Vec<crate::model::matrix::Target>>> = BAND_PADS.iter().map(|ids| self.fx_axes(ch, slot, ids)).collect();
+        let pad = self.pickable(brick_bands::view(pad, move |i| {
+            let apply = mix(MixMsg::BrickBands(ch, slot, i));
+            match i {
+                BandsInput::Band(n, input) => bound(band_axes.get(n).cloned().unwrap_or_default(), input, apply),
+                BandsInput::Split(..) => apply,
+            }
+        }));
+        let bands_row = pads::alone(Some("bands"), pad, (split_text, "levels kept".to_string()), self.pad_side(false));
+        // Tape, width and the bass's width; beside them what the chain reads.
+        let upright = |id: &'static str, label: &str, origin: f32, says: &dyn Fn(f32) -> String| {
+            let v = shown(id);
+            let mut f = Fader::new(v, says(v));
+            f.origin = origin;
+            f.label = Some(label.to_string());
+            f.width = PARAM_W;
+            f.height = PARAM_H;
+            f.automated = self.studio.fx_automated(ch, slot, id);
+            f.color = ink;
+            self.param_bound(target, id, ch, f)
+        };
+        let percent = |v: f32| if v <= 0.0 { "off".to_string() } else { format!("{:.0}%", v * 100.0) };
+        let wide = |v: f32| {
+            if v <= 0.005 {
+                "mono".to_string()
+            } else if (v - 0.5).abs() <= 0.005 {
+                "as it is".to_string()
+            } else {
+                format!("{:.0}%", width::side_gain(v) * 100.0)
+            }
+        };
+        let below = |v: f32| if v <= 0.0 { "off".to_string() } else { format!("{:.0} hz", width::mono_hz(v)) };
+        let figure = |name: &'static str, v: String| {
+            let name = text(name).type_size(theme::CAPTION).color(theme::text_faint());
+            row![name, space().width(Length::Fill), text(v).type_size(TEXT_SM).color(theme::text())].spacing(8).align_y(Alignment::Center)
+        };
+        let mut reads = Column::new().spacing(3).width(108);
+        for (n, name) in BAND_NAMES.iter().enumerate() {
+            reads = reads.push(figure(name, format!("-{:.1} db", reading.bands.gr_db[n])));
+        }
+        // How alike left and right are: +1 mono, 0 wide, below 0 parts go missing in mono.
+        reads = reads.push(figure("corr", reading.correlation.map_or_else(|| "–".to_string(), |c| format!("{c:+.2}"))));
+        let tape = upright("tape", "tape", 0.0, &percent);
+        let stage = upright("width", "width", 0.5, &wide);
+        let mono = upright("mono_below", "mono <", 0.0, &below);
+        let last = row![tape, stage, mono, space().width(Length::Fill), reads].spacing(4).align_y(Alignment::Center);
+        column![eq, bands_row, last].spacing(8).into()
     }
 
     /// tg-space: the space chooser and its credits, the pad (size across, decay up) over the
