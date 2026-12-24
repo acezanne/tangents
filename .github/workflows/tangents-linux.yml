@@ -54,7 +54,6 @@ jobs:
       - name: Build tangents
         run: cargo build --release --locked -p tangents
       - name: Self-check
-        continue-on-error: true
         run: ./target/release/tangents --smoke
       - name: Pack
         run: |

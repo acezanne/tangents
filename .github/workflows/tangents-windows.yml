@@ -92,7 +92,6 @@ jobs:
       # fail on a non-zero exit or a missing "ok" line.
       - name: Self-check
         shell: pwsh
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath ./target/release/tangents.exe -ArgumentList '--smoke' -NoNewWindow -Wait -PassThru -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-err.txt
           Get-Content smoke.txt, smoke-err.txt
