@@ -873,5 +873,37 @@ pub fn shown(links: &[Group], s: &Score, t: u64) -> Vec<Shown> {
     out
 }
 
+impl Shown {
+    /// Whether `o` lies inside this copy, which is more than it: whole bars round a selection,
+    /// or a larger region of its kind.
+    fn round(&self, o: &Shown) -> bool {
+        let lanes = match (self.lanes, o.lanes) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(a), Some(b)) => a.0 <= b.0 && b.1 <= a.1,
+        };
+        let more = self.lanes.is_none() && o.lanes.is_some() || (self.from, self.to, self.lanes) != (o.from, o.to, o.lanes);
+        self.group != o.group && more && lanes && self.from <= o.from && o.to <= self.to
+    }
+
+    fn holds(&self, lane: u8, start: i64) -> bool {
+        (self.from..self.to).contains(&start) && self.lanes.is_none_or(|(lo, hi)| (lo..=hi).contains(&lane))
+    }
+}
+
+/// The groups of `shown` to find at once: the topmost (no copy of theirs lies inside another
+/// group's: a selection linked inside linked bars is a level down), and those with a copy that
+/// holds one of the notes `picked` (lane, start).
+pub fn found(shown: &[Shown], picked: &[(u8, i64)]) -> Vec<u64> {
+    let mut out: Vec<u64> = shown.iter().map(|s| s.group).collect();
+    out.sort_unstable();
+    out.dedup();
+    out.retain(|g| {
+        let mut mine = shown.iter().filter(|s| s.group == *g);
+        mine.clone().all(|s| !shown.iter().any(|o| o.round(s))) || mine.any(|s| picked.iter().any(|(l, t)| s.holds(*l, *t)))
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests;

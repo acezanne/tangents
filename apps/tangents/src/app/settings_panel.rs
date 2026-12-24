@@ -232,12 +232,12 @@ impl Tangents {
     /// short).
     /// The panel hanging from the corner's gear (the welcome screen's, the piano room's).
     pub(super) fn settings_panel(&self) -> Element<'_, Message> {
-        container(self.settings_ground()).width(PANEL_W).style(theme::popover).into()
+        container(self.settings_ground()).width(PANEL_W).style(theme::dialog).into()
     }
 
     /// The panel off the main screen's right edge (see `settings_side`): as tall as its room.
     pub(super) fn settings_panel_side(&self) -> Element<'_, Message> {
-        container(self.settings_ground()).width(PANEL_W).height(Length::Fill).style(theme::popover).into()
+        container(self.settings_ground()).width(PANEL_W).height(Length::Fill).style(theme::dialog).into()
     }
 
     /// The panel's content over its pinstriped ground.

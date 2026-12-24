@@ -199,7 +199,7 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         let (t0, _, _, d1) = app.canvas.shapes.get(i)?.bounds()?;
         let (x, y) = app.canvas_view().to_screen(Pt::new(t0, d1));
         app.view.shape_sel = app.with_groups(&[i]);
-        app.open_context(Point::new(x + 120.0, y + 60.0), Some(i));
+        app.open_context(Point::new(x + 120.0, y + 60.0), Some(i), super::context::Under::Object);
         return Some(true);
     }
     if let Some(i) = name.strip_prefix("make-curve:") {

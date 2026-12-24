@@ -582,7 +582,7 @@ impl Tangents {
             ),
             Dialog::Tracks { offer, picks } => self.bring_tracks_view(offer, picks, cancel.into()),
         };
-        let panel = container(column![top, body, foot].spacing(14)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::popover);
+        let panel = container(column![top, body, foot].spacing(14)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::dialog);
         let scrim = mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
             background: Some(iced::Background::Color(crate::ui::theme::scrim())),
             ..container::Style::default()

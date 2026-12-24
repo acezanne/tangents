@@ -376,7 +376,7 @@ impl Tangents {
         let top = row![title, space().width(Length::Fill), close].align_y(Alignment::Center);
         let body =
             theme::scroll(container(self.setup_body()).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Shrink);
-        let panel = container(column![top, body].spacing(12)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::popover);
+        let panel = container(column![top, body].spacing(12)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::dialog);
         let scrim =
             mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
                 background: Some(iced::Background::Color(theme::scrim())),

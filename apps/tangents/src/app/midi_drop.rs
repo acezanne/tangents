@@ -743,7 +743,7 @@ impl Tangents {
             .max_width(W)
             .height(Length::Fill)
             .max_height(680)
-            .style(theme::popover);
+            .style(theme::dialog);
         let scrim = mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
             background: Some(iced::Background::Color(crate::ui::theme::scrim())),
             ..container::Style::default()

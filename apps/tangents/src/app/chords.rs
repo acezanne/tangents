@@ -923,7 +923,7 @@ pub(super) fn block_body<'a>(label: Element<'a, Message>, on: bool, glow: f32, t
 /// its body (see [`block_body`]) washed in `tint` (none: the accent), lit when `on` (`glow` its
 /// strength); a button pressing `press`.
 pub(super) fn block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, inks: Vec<iced::Color>, size: (f32, f32), press: Message) -> Element<'a, Message> {
-    button(block_body(label, on, glow, tint, inks)).width(size.0).height(size.1).padding(0).style(theme::chord_block(on, glow, tint)).on_press(press).into()
+    super::context::object(button(block_body(label, on, glow, tint, inks)).width(size.0).height(size.1).padding(0).style(theme::chord_block(on, glow, tint)).on_press(press))
 }
 
 /// The same block as a plain container, for a `mouse_area` to drive (the chord panel's, which

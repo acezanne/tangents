@@ -23,6 +23,8 @@
 //! mute and solo in the margin and the dot, nothing else over the grid (the lane's group labels
 //! are the names then); the row under the pointer shows whole.
 //!
+//! Folded, the lane's handle lies under the list, in the canvas' corner.
+//!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
 //! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
 //! selects them all and fits the canvas to them. Their flags are kept with the instruments', by
@@ -288,8 +290,8 @@ impl Tangents {
             col = col.push(r);
         }
         // From the margin's columns on (see the module notes).
-        let pad = Padding { left: MARGIN_X, bottom: 6.0, ..Padding::ZERO };
-        Some(container(col).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
+        let pad = Padding { left: MARGIN_X, bottom: 6.0 + self.canvas_grip_h(), ..Padding::ZERO };
+        Some(container(super::context::object(col)).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
     }
 
     /// The modulation curves' row (none while there are none): a dotted wave in the curve

@@ -6,7 +6,9 @@
 //! one goes to its tab), then a tab per automated parameter, then "+" (what else the track has
 //! that can be automated, as the modulation matrix offers it; picked, it gets a flat curve at the
 //! control's value now). A tab's curve in miniature turns it off (kept, not heard) and on, its ×
-//! takes it away. Folded, a strip is its label and a miniature of each curve. An audio track's
+//! takes it away. Folded, a strip is a chevron and a miniature of each curve (none: a dotted curve), "automation"
+//! beside them under the pointer; it lies over the bottom of the lane or the canvas, taking no
+//! room (a drum grid's cells go all the way down: its is a row under the grid). An audio track's
 //! has its gain ready, first and chosen, before anything is drawn (see `Tangents::auto_ready`). In the canvas' lane each instrument is a group with tabs of its own; the active
 //! instrument's is open, the others are their label.
 //!
@@ -49,10 +51,12 @@ use std::time::Instant;
 
 /// The canvas' lane, where the strips are named by their track.
 pub const CANVAS: u64 = u64::MAX;
-/// A strip's header; folded, a thin handle (a new project's two fit the smallest window with
-/// every drum row and the canvas at its least).
+/// A strip's header; folded, a thin handle: a drum track's in a row under its grid, the others'
+/// over their lane or the canvas (see [`Tangents::with_auto_strip`]).
 pub const HEAD_H: f32 = 22.0;
 pub const FOLD_H: f32 = 15.0;
+/// How far a folded handle over a lane is in from its corner.
+const OVER_PAD: f32 = 5.0;
 /// Its curves' height: its own, at least, at most.
 pub const BODY_H: f32 = 96.0;
 pub const BODY_MIN: f32 = 48.0;
@@ -68,6 +72,8 @@ pub enum AutoMsg {
     Fold,
     /// The header dragged by this much (points, down positive) since the last one.
     Drag(f32),
+    /// The pointer on the handle, or off it.
+    Over(bool),
     DragEnd,
     /// A double click on it: its own height again.
     Double,
@@ -147,6 +153,8 @@ pub struct Autos {
     pub menu: Option<u64>,
     filter: String,
     hover: Option<TabId>,
+    /// The strip whose handle the pointer is on.
+    pub over: Option<u64>,
     /// Strips open by themselves that were shut for want of room.
     pub shut: HashSet<u64>,
     /// What a track's grid, and a strip's curves, give of their height while a strip is open and
@@ -236,7 +244,17 @@ impl Tangents {
 
     /// Strip `key`'s height, header and all.
     pub(super) fn auto_strip_h(&self, key: u64) -> f32 {
-        if self.autos_open(key) { HEAD_H + self.auto_body_h(key) } else { FOLD_H }
+        if self.autos_open(key) { HEAD_H + self.auto_body_h(key) } else { self.auto_fold_h(key) }
+    }
+
+    /// The room strip `key` takes folded: a drum track's its row, the others lie over the lane.
+    fn auto_fold_h(&self, key: u64) -> f32 {
+        if key != CANVAS && self.studio.is_drum_track(TrackId(key)) { FOLD_H } else { 0.0 }
+    }
+
+    /// The room the folded lane's handle takes in the canvas' corner (see `canvas_list`).
+    pub(super) fn canvas_grip_h(&self) -> f32 {
+        if self.view.editor == Editor::Canvas && !self.autos_open(CANVAS) { FOLD_H + OVER_PAD } else { 0.0 }
     }
 
     /// The lane under the canvas (none under the old piano roll).
@@ -263,7 +281,7 @@ impl Tangents {
             return 0.0;
         }
         self.autos.shut.insert(key);
-        HEAD_H + self.auto_body_h(key) - FOLD_H
+        HEAD_H + self.auto_body_h(key) - self.auto_fold_h(key)
     }
 
     // ---- the tabs ----------------------------------------------------------------------------
@@ -544,6 +562,8 @@ impl Tangents {
                 self.choose_auto(t, id);
             }
             AutoMsg::Hover(id) => self.autos.hover = id,
+            AutoMsg::Over(true) => self.autos.over = Some(key),
+            AutoMsg::Over(false) => self.autos.over = self.autos.over.filter(|k| *k != key),
             AutoMsg::Menu(open) => {
                 self.autos.menu = open.then_some(t);
                 self.autos.filter.clear();
@@ -926,20 +946,42 @@ impl Tangents {
 
     // ---- shown -------------------------------------------------------------------------------
 
-    /// Track `t`'s strip (a piano roll's, a drum or an audio track's).
-    pub(super) fn auto_strip(&self, t: TrackId) -> Element<'_, Message> {
-        if !self.autos_open(t.0) {
-            return self.auto_folded(t.0);
-        }
+    /// `over` (track `key`'s lane or grid, or the canvas) with its strip: open, under it; folded,
+    /// its handle over the bottom of it (a drum grid's in a row under it); none while the track
+    /// is `folded`. The handle is one widget in every state, a layer of its own, so a press on it
+    /// outlives the strip opening.
+    pub(super) fn with_auto_strip<'a>(&'a self, key: u64, over: Element<'a, Message>, folded: bool) -> Element<'a, Message> {
+        let open = !folded && self.autos_open(key);
+        let room = if folded { 0.0 } else { self.auto_fold_h(key) };
+        let strip = match (open, key) {
+            (true, CANVAS) => self.auto_canvas_lane(),
+            (true, t) => self.auto_strip(TrackId(t)),
+            _ => space().height(room).into(),
+        };
+        let base = iced::widget::column![over, strip].height(if key == CANVAS { Length::Fill } else { Length::Shrink });
+        let grip = if folded { space().width(0).height(0).into() } else { super::context::object(self.auto_grip(key, open, !open && room == 0.0)) };
+        let block = self.view.block(self.studio.total_ticks());
+        let head = theme::HEADER_PAD_X + self.header_indent();
+        let (left, bottom) = if open {
+            (head, self.auto_body_h(key) + (HEAD_H - CELL_H) / 2.0)
+        } else if room > 0.0 {
+            (head, 0.0)
+        } else {
+            // (Clear of the links' scissors under a piano roll's lane.)
+            (GUTTER + OVER_PAD, OVER_PAD + if key == CANVAS { 0.0 } else { self.link_strip_h(TrackId(key)) })
+        };
+        let pad = iced::Padding { top: 0.0, right: block.width() - block.unit(), bottom, left };
+        iced::widget::stack![base, container(grip).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill)].into()
+    }
+
+    /// Track `t`'s strip, open (a piano roll's, a drum or an audio track's).
+    fn auto_strip(&self, t: TrackId) -> Element<'_, Message> {
         let tabs = Row::with_children(self.auto_tab_row(t.0)).spacing(2).align_y(Alignment::Center);
         self.auto_frame(t.0, t.0, tabs.into())
     }
 
-    /// The lane under the canvas: a group of tabs per instrument, the active one's open.
-    pub(super) fn auto_canvas_lane(&self) -> Element<'_, Message> {
-        if !self.autos_open(CANVAS) {
-            return self.auto_folded(CANVAS);
-        }
+    /// The lane under the canvas, open: a group of tabs per instrument, the active one's open.
+    fn auto_canvas_lane(&self) -> Element<'_, Message> {
         let insts = self.studio.instruments();
         let inks = self.inst_inks();
         let mut groups = row![].spacing(10).align_y(Alignment::Center);
@@ -986,30 +1028,43 @@ impl Tangents {
         tracks.into_iter().flat_map(|t| self.auto_tabs(t)).filter(|x| !Self::auto_ready(&x.id)).map(|x| self.auto_mini(&x, ink)).collect()
     }
 
-    /// Strip `key` folded: its label and its curves in miniature; a click opens it.
-    fn auto_folded(&self, key: u64) -> Element<'_, Message> {
-        let minis = Minis { curves: self.auto_minis(key), height: FOLD_H };
-        let grip = self.auto_grip(key, false, Some(minis.view()));
-        self.auto_head(container(grip).width(Length::Fill).clip(true).into(), FOLD_H)
+    /// What strip `key`'s handle shows: its curves in miniature (folded), the dotted curve (folded
+    /// with none), its word (open, or the pointer on it).
+    pub(super) fn auto_grip_shows(&self, key: u64, open: bool) -> (Vec<Mini>, bool, bool) {
+        let minis = if open { Vec::new() } else { self.auto_minis(key) };
+        let dotted = !open && minis.is_empty();
+        (minis, dotted, open || self.autos.over == Some(key))
     }
 
-    /// A strip's label with its chevron (and `more` after it): a click folds or opens it, a drag
-    /// sets its height.
-    fn auto_grip<'a>(&self, key: u64, open: bool, more: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    /// A strip's handle: its chevron and what it shows; a click folds or opens it, a drag sets
+    /// its height. `shaded`: over a lane, on a ground of its own.
+    fn auto_grip(&self, key: u64, open: bool, shaded: bool) -> Element<'_, Message> {
         let msg = move |m: AutoMsg| Message::Autos(key, m);
         let ink = crate::ui::drums::row_name_ink();
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, ink);
-        let title = text("automation").type_size(crate::ui::drums::ROW_NAME_SIZE).color(ink).wrapping(text::Wrapping::None);
-        let words = row![chevron, title].push(more.map(|m| container(m).padding(iced::Padding { left: 7.0, ..iced::Padding::ZERO }))).spacing(5);
+        let (minis, dotted, word) = self.auto_grip_shows(key, open);
+        let mut words = row![icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, ink)].spacing(5);
+        if dotted {
+            words = words.push(icon(Icon::ModCurve, 15.0, theme::text_dim()));
+        } else if !minis.is_empty() {
+            words = words.push(Minis { curves: minis, height: FOLD_H }.view());
+        }
+        if word {
+            words = words.push(text(WORD).type_size(crate::ui::drums::ROW_NAME_SIZE).color(ink).wrapping(text::Wrapping::None));
+        }
         let grip = button(container(words.align_y(Alignment::Center)).center_y(Length::Fill))
             .padding([0, 6])
             .height(if open { CELL_H } else { FOLD_H })
             .style(theme::trigger(false))
             .on_press(msg(AutoMsg::Fold));
-        crate::ui::drag_value::drag_value(grip, move |dy, _| msg(AutoMsg::Drag(dy)), msg(AutoMsg::DragEnd))
+        let grip = container(grip).style(move |_: &iced::Theme| container::Style {
+            background: shaded.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
+            border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
+            ..container::Style::default()
+        });
+        let grip = crate::ui::drag_value::drag_value(grip, move |dy, _| msg(AutoMsg::Drag(dy)), msg(AutoMsg::DragEnd))
             .slop(super::heights::SLOP)
-            .on_double(msg(AutoMsg::Double))
-            .into()
+            .on_double(msg(AutoMsg::Double));
+        crate::ui::over_grip::over_grip(grip, self.autos.over == Some(key), move |on| msg(AutoMsg::Over(on))).into()
     }
 
     /// `row` as a strip's header, `h` tall, in the tracks' headers' margins.
@@ -1123,7 +1178,8 @@ impl Tangents {
     /// Strip `key` open: its header round `tabs`, and track `t`'s curves under it.
     fn auto_frame<'a>(&'a self, key: u64, t: u64, tabs: Element<'a, Message>) -> Element<'a, Message> {
         let block = self.view.block(self.studio.total_ticks());
-        let grip = self.auto_grip(key, true, None);
+        // (The handle lies over this room: see `with_auto_strip`.)
+        let grip = space().width(theme::text_w(WORD, crate::ui::drums::ROW_NAME_SIZE) + 32.0);
         let bar = iced::widget::scrollable::Scrollbar::hidden();
         let tabs = iced::widget::scrollable(tabs).direction(iced::widget::scrollable::Direction::Horizontal(bar)).width(Length::Fill);
         let mut tools = row![].spacing(1).align_y(Alignment::Center);
@@ -1140,7 +1196,7 @@ impl Tangents {
                 tools = tools.push(tipped(b.into(), name));
             }
         }
-        let head = self.auto_head(row![grip, tabs, tools].spacing(6).align_y(Alignment::Center).into(), HEAD_H);
+        let head = super::context::object(self.auto_head(row![grip, tabs, tools].spacing(6).align_y(Alignment::Center).into(), HEAD_H));
         iced::widget::column![head, self.auto_body(key, t, block.width())].into()
     }
 
@@ -1252,6 +1308,8 @@ impl Tangents {
     }
 }
 
+/// The handle's word.
+const WORD: &str = "automation";
 /// How tall an open header's words and buttons are.
 const CELL_H: f32 = HEAD_H - 4.0;
 

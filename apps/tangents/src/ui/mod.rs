@@ -4,6 +4,8 @@
 pub mod add_menu;
 pub mod adsr;
 pub mod auto_strip;
+pub mod over_grip;
+pub mod sticky;
 pub mod autorepeat;
 pub mod catch;
 pub mod audio_header;

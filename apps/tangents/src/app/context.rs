@@ -2,7 +2,8 @@
 //!
 //! A right click on the arrangement (the editors and the space around them; not the rail, the
 //! panel, the toolbar or a dialog) opens a menu at the pointer: the drawing tools (and the wave
-//! tool's kinds), then the three new-track entries of the rail's "+", then, on a canvas shape,
+//! tool's kinds), then, on empty space, the three new-track entries of the rail's "+" (see [`Under`]), "unlink" on
+//! a linked part, then, on a canvas shape,
 //! its modulation (the matrix rows it drives: a line opens the matrix window on that row, its
 //! LED bypasses it, × removes it; "add modulation target") and what can be done to a made shape
 //! (a new variation of a random or perlin wave, "reset shape" for a distorted one, "make plain
@@ -60,10 +61,21 @@ pub struct CtxMenu {
     pub kind: MenuKind,
 }
 
+/// What the arrangement's menu was opened on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Under {
+    #[default]
+    Empty,
+    /// A shape, a note, a hit, a clip, a track's header, a chord.
+    Object,
+    /// A linked part of a drum or piano roll track: the track, the group's id, the copy's place.
+    Part(u64, u64, usize),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuKind {
     /// The arrangement's menu; on a canvas shape (by index), its sections too.
-    Arrange { shape: Option<usize> },
+    Arrange { shape: Option<usize>, under: Under },
     /// The canvas playhead handle's menu (see `the_one`), the playhead's place when it opened
     /// (ticks).
     Head { ticks: i64 },
@@ -81,6 +93,10 @@ pub enum MenuKind {
 pub enum CtxMsg {
     /// A right click that nothing else took, at this place in the window.
     Open(Point),
+    /// The same on something ([`object`]).
+    OpenOn(Point, Under),
+    /// The same on track `.0`'s lane or grid (none: the piano roll editor): in the window, in it.
+    OpenIn(Option<u64>, Point, Point),
     Close,
     /// A menu entry: the menu closes, then this happens.
     Do(Box<Message>),
@@ -138,7 +154,9 @@ pub(super) fn short(s: &str, max: usize) -> String {
 impl Tangents {
     pub(super) fn ctx_msg(&mut self, m: CtxMsg) -> Task<Message> {
         match m {
-            CtxMsg::Open(at) => self.open_context(at, None),
+            CtxMsg::Open(at) => self.open_context(at, None, Under::Empty),
+            CtxMsg::OpenOn(at, under) => self.open_context(at, None, under),
+            CtxMsg::OpenIn(t, at, local) => self.open_context(at, None, self.under(t, local)),
             CtxMsg::Close => {
                 self.ctx.menu = None;
                 self.ctx.len = None;
@@ -256,7 +274,7 @@ impl Tangents {
 
     /// A right click at `at` (window) on the arrangement, over canvas shape `shape` if any:
     /// the menu, or in pick mode the end of it.
-    pub(super) fn open_context(&mut self, at: Point, shape: Option<usize>) {
+    pub(super) fn open_context(&mut self, at: Point, shape: Option<usize>, under: Under) {
         if self.ctx.picking.take().is_some() {
             self.ctx.menu = None;
             self.ctx.axes.clear();
@@ -264,7 +282,47 @@ impl Tangents {
             return;
         }
         self.view.popup = None;
-        self.ctx.menu = Some(CtxMenu { at, kind: MenuKind::Arrange { shape } });
+        self.ctx.menu = Some(CtxMenu { at, kind: MenuKind::Arrange { shape, under } });
+    }
+
+    /// What is at `at` in track `t`'s lane or grid as it shows (none: in the piano roll editor).
+    pub(super) fn under(&self, t: Option<u64>, at: Point) -> Under {
+        let hit = |notes: &[crate::model::notes::NoteKey], v: &crate::model::notes::RollView| crate::model::notes::hit_test(notes, at, v).is_some();
+        let Some(id) = t else { return if hit(&self.notes, &self.view.roll()) { Under::Object } else { Under::Empty } };
+        let t = soundcraft_engine::model::TrackId(id);
+        if let Some((g, c)) = self.note_links_on(t).copy_at(at) {
+            return Under::Part(id, g, c);
+        }
+        let on = if self.studio.is_drum_track(t) {
+            let (rows, row_h, steps) = (self.drum_rows(t), self.drum_row_h_of(t), self.grid_of(t).steps_in(self.studio.ticks_per_bar()));
+            let l = crate::model::drum_select::Layout { rows: &rows, row_h, vp: self.view.vp, steps };
+            self.all_hits.get(&t).is_some_and(|h| l.hit_at(h, at.x, at.y).is_some())
+        } else if let Some(a) = self.audio.iter().find(|a| a.track == t) {
+            let tick = self.view.vp.ticks_at(at.x) as i64;
+            at.x >= crate::model::viewport::GUTTER && a.clips.iter().any(|c| (c.0..c.0 + c.1).contains(&tick))
+        } else {
+            let (scroll_y, row_h) = self.roll_view_of(t);
+            let v = crate::model::notes::RollView { vp: self.view.vp, scroll_y, row_h, top: 0.0 };
+            self.studio.roll_tracks().iter().find(|r| r.track == t).is_some_and(|r| hit(&self.studio.notes_of(r.clip), &v))
+        };
+        if on { Under::Object } else { Under::Empty }
+    }
+
+    /// Track `t`'s lane or grid `e`, a right click told by what is under it (folded: the track).
+    pub(super) fn track_area<'a>(&self, t: u64, folded: bool, e: Element<'a, Message>) -> Element<'a, Message> {
+        crate::ui::context_area::context_area_at(e, move |p, local| {
+            Message::Ctx(if folded { CtxMsg::OpenOn(p, Under::Object) } else { CtxMsg::OpenIn(Some(t), p, local) })
+        })
+        .into()
+    }
+
+    /// "unlink" for what the menu was opened on: a linked shape or a linked part.
+    fn unlink_of(&self, shape: Option<usize>, under: Under) -> Option<Message> {
+        if let Under::Part(t, g, c) = under {
+            return Some(Message::NoteLinks(t, crate::ui::note_links::LinkInput::Press(crate::ui::note_links::Spot::Cut(g, c))));
+        }
+        let i = shape.filter(|i| self.canvas.shapes.get(*i).is_some_and(|s| s.link != 0))?;
+        Some(Message::Canvas(crate::ui::canvas::CanvasInput::Unlink(i)))
     }
 
     /// A right click on the canvas at `at` (canvas) and `window`: the shape under it is
@@ -286,7 +344,7 @@ impl Tangents {
             self.view.shape_sel = self.with_groups(&[i]);
             self.view.anchor_sel = None;
         }
-        self.open_context(window, hit);
+        self.open_context(window, hit, if hit.is_some() { Under::Object } else { Under::Empty });
     }
 
     /// Escape: closes the menu or ends pick mode. False if neither was open.
@@ -430,7 +488,7 @@ impl Tangents {
     pub(super) fn context_layer(&self) -> Option<Element<'_, Message>> {
         let menu = self.ctx.menu.as_ref()?;
         let panel = match &menu.kind {
-            MenuKind::Arrange { shape } => self.arrange_menu(*shape),
+            MenuKind::Arrange { shape, under } => self.arrange_menu(*shape, *under),
             MenuKind::Head { ticks } => self.head_menu(*ticks),
             MenuKind::Todo => self.todo_menu(),
             MenuKind::Fx { ch, slot } => self.fx_menu(*ch, *slot),
@@ -480,7 +538,7 @@ impl Tangents {
     /// A right click on the canvas playhead's handle at `window`, the playhead at `ticks`.
     pub(super) fn open_head_menu(&mut self, window: Point, ticks: i64) {
         if self.ctx.picking.is_some() {
-            self.open_context(window, None);
+            self.open_context(window, None, Under::Object);
             return;
         }
         self.view.popup = None;
@@ -535,7 +593,7 @@ impl Tangents {
         self.with_todo(container(col).width(MENU_W))
     }
 
-    fn arrange_menu(&self, shape: Option<usize>) -> Element<'_, Message> {
+    fn arrange_menu(&self, shape: Option<usize>, under: Under) -> Element<'_, Message> {
         let canvas = self.view.editor == crate::state::Editor::Canvas;
         let tools = iced::widget::Row::from_iter(CANVAS_TOOLS.iter().map(|(t, label, _)| {
             let on = canvas && self.view.canvas_tool == *t;
@@ -551,9 +609,16 @@ impl Tangents {
         }))
         .spacing(4);
         let mut col = column![menu::caption("tools"), tools, self.wave_kinds(true)].spacing(6);
-        col = col.push(hairline());
-        col = col.push(menu::caption("new track"));
-        col = col.push(self.add_rows(wrap));
+        if under == Under::Empty {
+            col = col.push(hairline());
+            col = col.push(menu::caption("new track"));
+            col = col.push(self.add_rows(wrap));
+        }
+        if let Some(m) = self.unlink_of(shape, under) {
+            col = col.push(hairline());
+            col = col.push(menu::caption("linked copy"));
+            col = col.push(entry("unlink", wrap(m)));
+        }
         if let Some(i) = shape
             && let Some(s) = self.canvas.shapes.get(i)
         {
@@ -694,6 +759,11 @@ impl Tangents {
         }
         col.into()
     }
+}
+
+/// `e`, something of the arrangement: a right click on it that it does not take is on an object.
+pub(super) fn object<'a>(e: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    crate::ui::context_area::context_area(e, |p| Message::Ctx(CtxMsg::OpenOn(p, Under::Object))).into()
 }
 
 pub(super) fn chip<'a>(label: &str, on: Message) -> Element<'a, Message> {

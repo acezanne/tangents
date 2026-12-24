@@ -71,8 +71,7 @@ impl Tangents {
                 natural += HELPER_H;
                 out.push(self.rec_helper_placed(t, unit));
             }
-            out.push(self.audio_lane(a, folded));
-            out.push(if folded { space().height(0).into() } else { self.auto_strip(t) });
+            out.push(self.with_auto_strip(t.0, self.track_area(t.0, folded, self.audio_lane(a, folded)), folded));
         }
         (out, natural)
     }
@@ -377,7 +376,7 @@ impl Tangents {
         ]
         .spacing(6)
         .align_x(Alignment::Center);
-        let words = container(words).padding([18, 28]).style(theme::popover);
+        let words = container(words).padding([18, 28]).style(theme::dialog);
         let frame = container(container(words).center(Length::Fill)).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
             // A veil of deep space over the window, so the words read over the lanes.
             background: Some(iced::Color { r: 0.02, g: 0.02, b: 0.06, a: 0.62 }.into()),

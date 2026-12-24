@@ -47,7 +47,7 @@ pub struct Chord<'a, M> {
 
 pub struct ContextArea<'a, M> {
     content: Element<'a, M>,
-    on_right: Box<dyn Fn(Point) -> M + 'a>,
+    on_right: Box<dyn Fn(Point, Point) -> M + 'a>,
     on_left: Option<(M, M)>,
     chord: Option<Chord<'a, M>>,
 }
@@ -64,6 +64,11 @@ struct AreaState {
 
 /// `content`, with `on_right(window point)` on a right press over it that nothing took.
 pub fn context_area<'a, M: 'a>(content: impl Into<Element<'a, M>>, on_right: impl Fn(Point) -> M + 'a) -> ContextArea<'a, M> {
+    context_area_at(content, move |p, _| on_right(p))
+}
+
+/// [`context_area`], `on_right` told the pointer's place in the content too (window, content).
+pub fn context_area_at<'a, M: 'a>(content: impl Into<Element<'a, M>>, on_right: impl Fn(Point, Point) -> M + 'a) -> ContextArea<'a, M> {
     ContextArea { content: content.into(), on_right: Box::new(on_right), on_left: None, chord: None }
 }
 
@@ -163,7 +168,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for ContextArea<'_, M> {
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
             && let Some(p) = cursor.position_over(layout.bounds())
         {
-            shell.publish((self.on_right)(p));
+            let b = layout.bounds();
+            shell.publish((self.on_right)(p, Point::new(p.x - b.x, p.y - b.y)));
             shell.capture_event();
         }
     }

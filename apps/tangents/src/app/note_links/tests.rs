@@ -442,3 +442,20 @@ fn a_click_and_a_paint_on_the_grid_with_the_pen_reach_every_bar() {
     let _ = a.update(Message::Undo);
     assert_eq!(count(&a, 9), 0);
 }
+
+#[test]
+fn a_right_click_on_a_linked_part_unlinks_it() {
+    let mut a = app(1);
+    for t in both(&a) {
+        put(&mut a, t, &[note(1, 0)]);
+    }
+    a.bar_step(BarStep::Add);
+    a.bar_step(BarStep::Add);
+    let t = a.studio.drums;
+    let x = a.view.vp.x_of(bar(&a) + S) + 2.0;
+    let crate::app::context::Under::Part(id, g, c) = a.under(Some(t.0), iced::Point::new(x, 6.0)) else { panic!("a linked part") };
+    let n = a.projects.meta.note_links.iter().find(|l| l.id == g).unwrap().copies.len();
+    let _ = a.update(Message::NoteLinks(id, LinkInput::Press(Spot::Cut(g, c))));
+    assert_eq!(a.projects.meta.note_links.iter().find(|l| l.id == g).unwrap().copies.len(), n - 1);
+    assert_eq!(a.under(Some(t.0), iced::Point::new(x, 6.0)), crate::app::context::Under::Empty, "its own again");
+}

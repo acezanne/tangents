@@ -114,10 +114,16 @@ pub fn scissors_rect(groups: &[Group], i: usize) -> Option<Rectangle> {
     Some(Rectangle { x: at.x - SCISSORS / 2.0, y: at.y - SCISSORS / 2.0, width: SCISSORS, height: SCISSORS })
 }
 
-/// Draws `g`: brighter while it is `lit` (a member selected or under the pointer); with scissors
-/// (`cut`: the select tool is on), those of shape `hot` under the pointer.
-pub fn draw(f: &mut Frame, g: &Group, lit: bool, cut: bool, hot: Option<usize>) {
-    let line = fade(theme::text(), if lit { 0.5 } else { 0.2 });
+/// A connector's colour: the accent for one to find at once (`accent`), else the ink, brighter
+/// while `lit`.
+pub fn line_ink(accent: bool, lit: bool) -> Color {
+    if accent { theme::accent() } else { fade(theme::text(), if lit { 0.5 } else { 0.2 }) }
+}
+
+/// Draws `g`, its lines in `line`: its scissors brighter while it is `lit` (a member selected or
+/// under the pointer); with scissors (`cut`: the select tool is on), those of shape `hot` under
+/// the pointer.
+pub fn draw(f: &mut Frame, g: &Group, line: Color, lit: bool, cut: bool, hot: Option<usize>) {
     let dots =
         |c: Color| Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: g.nth % 4 }, ..Stroke::default().with_width(1.0).with_color(c) };
     let y = g.y.round() + 0.5;
@@ -173,5 +179,13 @@ mod tests {
         assert_eq!(scissors_at(&g, Point::new(200.0, g[0].y)), None);
         // Near the lower edge the lines stay in sight.
         assert!(laid(vec![vec![stem(0, 100.0, 550.0), stem(1, 200.0, 550.0)]], size)[0].y < 600.0);
+    }
+
+    #[test]
+    fn a_connector_to_find_is_in_the_accent() {
+        let same = |a: Color, b: Color| (a.r, a.g, a.b) == (b.r, b.g, b.b);
+        for lit in [false, true] {
+            assert!(same(line_ink(true, lit), theme::accent()) && same(line_ink(false, lit), theme::text()));
+        }
     }
 }

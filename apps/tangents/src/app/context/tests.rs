@@ -182,14 +182,14 @@ fn the_menu_has_the_tools_the_new_tracks_and_a_shapes_sections() {
     let mut a = canvas_app(vec![line((0.0, 0.0), (4.0, 0.0))]);
     // On empty space: the general menu.
     let _ = a.update(Message::Ctx(CtxMsg::Open(Point::new(300.0, 200.0))));
-    assert_eq!(a.ctx.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Arrange { shape: None }));
+    assert_eq!(a.ctx.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Arrange { shape: None, under: Under::Empty }));
     assert!(a.context_layer().is_some());
     let _ = a.update(escape());
     assert!(a.ctx.menu.is_none(), "escape closes it");
     // On the shape: it is selected, the menu has its sections.
     let p = at(&a, 2.0, 0.0);
     canvas(&mut a, CanvasInput::Context { at: p, window: Point::new(400.0, 300.0) });
-    assert_eq!(a.ctx.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Arrange { shape: Some(0) }));
+    assert_eq!(a.ctx.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Arrange { shape: Some(0), under: Under::Object }));
     assert_eq!(a.view.shape_sel, vec![0]);
     // A key other than escape does nothing while it is open.
     let _ = a.update(letter("b", key::Code::KeyB, false));
@@ -329,4 +329,45 @@ fn wave_shapes_are_matrix_sources_with_their_jumps_and_tangent() {
     assert!(tan.iter().all(|v| (0.0..=1.0).contains(v)));
     // Rising between the jumps; the jump (beat 4) itself counts as a jump, not the slope scale.
     assert!(tan[200] > 0.6 && tan[600] > 0.6, "{} {}", tan[200], tan[600]);
+}
+
+#[test]
+fn new_tracks_are_offered_on_empty_space_only_and_unlink_on_what_is_linked() {
+    let mut a = canvas_app(vec![line((0.0, 0.0), (4.0, 0.0))]);
+    let Ok(mut look) = crate::look::Look::new({
+        a.canvas.shapes[0].link = 7;
+        a
+    }) else {
+        return;
+    };
+    let mut menu = |under: Under, shape: Option<usize>| {
+        look.app.open_context(Point::new(300.0, 200.0), shape, under);
+        look.settle(&[]);
+        let t = look.texts();
+        [t.iter().any(|x| x == "new track"), t.iter().any(|x| x == "unlink")]
+    };
+    assert_eq!(menu(Under::Empty, None), [true, false]);
+    assert_eq!(menu(Under::Object, None), [false, false]);
+    assert_eq!(menu(Under::Object, Some(0)), [false, true], "a linked shape");
+    assert_eq!(menu(Under::Part(1, 2, 0), None), [false, true], "a linked part");
+}
+
+#[test]
+fn a_right_click_knows_a_hit_a_note_and_empty_space() {
+    let mut a = app();
+    let _ = a.update(Message::SetEditor(Editor::Canvas));
+    let _ = a.update(Message::AddRollTrack);
+    let (d, r) = (a.studio.drums, a.studio.synth);
+    let old = a.studio.drum_hits_of(d);
+    a.studio.action("setup", |s, k| s.delete_drum_hits(k, d, &old).and_then(|()| s.add_drum_hits(k, d, &[(0, 480, 240, 100, 0)]))).unwrap();
+    a.studio.action("note", |s, k| s.add_note(k, &crate::model::notes::NoteKey { pitch: 55, start: 480, length: 240 })).unwrap();
+    a.sync();
+    let x = a.view.vp.x_of(480) + 4.0;
+    let rows = a.drum_rows(d);
+    let y = crate::model::drums::row_top_in(&rows, 0, a.drum_row_h_of(d)).unwrap() + 3.0;
+    assert_eq!((a.under(Some(d.0), Point::new(x, y)), a.under(Some(d.0), Point::new(x + 200.0, y))), (Under::Object, Under::Empty));
+    let (scroll_y, row_h) = a.roll_view_of(r);
+    let v = crate::model::notes::RollView { vp: a.view.vp, scroll_y, row_h, top: 0.0 };
+    let y = v.y_of(55) + row_h / 2.0;
+    assert_eq!((a.under(Some(r.0), Point::new(x, y)), a.under(Some(r.0), Point::new(x + 200.0, y))), (Under::Object, Under::Empty));
 }

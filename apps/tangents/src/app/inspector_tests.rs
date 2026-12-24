@@ -563,8 +563,8 @@ fn context_menus_are_as_wide_as_their_content_and_stay_in_the_window() {
         let last = look.app.canvas.shapes.len().checked_sub(1);
         assert!(last.is_some(), "shapes on the canvas");
         let kinds = [
-            MenuKind::Arrange { shape: None },
-            MenuKind::Arrange { shape: last },
+            MenuKind::Arrange { shape: None, under: Default::default() },
+            MenuKind::Arrange { shape: last, under: Default::default() },
             MenuKind::Head { ticks: 0 },
             MenuKind::Todo,
             MenuKind::Fx { ch: Channel::Inst(0), slot: 0 },

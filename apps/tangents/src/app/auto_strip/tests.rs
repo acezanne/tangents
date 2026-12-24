@@ -89,13 +89,22 @@ fn every_kind_of_track_has_its_strip_all_first_and_tabs_come_and_go() {
         let key = a.auto_key(t);
         assert_eq!(key == CANVAS, k == 0, "the canvas instruments share one lane");
         assert!(!a.autos_open(key) && a.auto_chosen(t).is_none(), "folded with nothing in it, on all");
-        assert_eq!(a.auto_strip_h(key), FOLD_H);
+        // Folded, only a drum track's takes a row of its own: the others lie over the lane.
+        assert_eq!(a.auto_strip_h(key), if k == 2 { FOLD_H } else { 0.0 });
+        let (minis, dotted, word) = a.auto_grip_shows(key, false);
+        assert!(minis.is_empty() && dotted && !word, "a dotted curve, no word");
+        send(&mut a, t, AutoMsg::Over(true));
+        assert!(a.auto_grip_shows(key, false).2, "the word under the pointer");
+        send(&mut a, t, AutoMsg::Over(false));
+        assert!(!a.auto_grip_shows(key, false).2 && a.auto_grip_shows(key, true).2, "and while open");
         let volume = a.target_travel(&Target { track: t, what: What::Volume }).unwrap();
         let v = add(&mut a, t, "volume");
         assert!(a.autos_open(key), "open now");
         assert!(near(heard(&a, &v, 1.5), volume), "flat where the control stands");
         let p = add(&mut a, t, "pan");
         assert_eq!(names(&a, t), ["volume", "pan"], "in the order they were made");
+        let (minis, dotted, _) = a.auto_grip_shows(key, false);
+        assert_eq!((minis.len(), dotted), (2, false), "its curves in place of the dotted one");
         assert!(a.auto_offers(t).iter().all(|o| o.target != v.target && o.target != p.target), "+ offers what has no tab");
         let first = a.auto_offers(t)[0].param.clone();
         let rate = add(&mut a, t, &first);
@@ -300,7 +309,8 @@ fn the_canvas_lane_opens_the_selected_instruments_group() {
     send(&mut a, insts[1], AutoMsg::Tab(tab));
     assert_eq!(a.studio.active, 1);
     send(&mut a, CANVAS, AutoMsg::Fold);
-    assert_eq!(a.canvas_lane_h(), FOLD_H, "a thin handle");
+    assert_eq!(a.canvas_lane_h(), 0.0, "over the canvas");
+    assert!(a.canvas_grip_h() > FOLD_H, "the list makes room for its handle");
     assert!(!a.list_compact());
 }
 
@@ -407,7 +417,7 @@ fn an_audio_tracks_strip_opens_on_its_gain_and_makes_nothing_until_it_is_drawn_o
     let clean = a.projects.meta.matrix.clone();
     assert!(!a.autos_open(t), "folded with nothing drawn");
     assert!(a.auto_minis(t).is_empty(), "nothing drawn, no miniature");
-    assert!((a.lane_h(TrackId(t)) - a.track_h(TrackId(t)) - FOLD_H).abs() < 0.01, "its strip is under it");
+    assert_eq!(a.lane_h(TrackId(t)), a.track_h(TrackId(t)), "its handle is over it");
     send(&mut a, t, AutoMsg::Fold);
     assert!(a.autos_open(t));
     let gain = a.auto_chosen(t).unwrap();
@@ -518,4 +528,46 @@ fn folded_a_strip_is_its_label_and_a_miniature_of_each_curve() {
     add(&mut a, other, "volume");
     a.open_autos(CANVAS, false);
     assert_eq!(a.auto_minis(CANVAS).len(), 3);
+}
+
+/// The folded handle over a piano roll's lane: a press beside it is the lane's, one on it opens
+/// the strip, and a drag up from it goes on to its release.
+#[test]
+fn the_handle_over_a_lane_takes_only_its_own_presses_and_drags_open() {
+    let Ok(mut look) = crate::look::Look::new(app()) else { return };
+    look.settle(&[]);
+    let t = look.app.studio.roll_tracks()[0].track;
+    struct Lane(Option<iced::Rectangle>);
+    impl iced::advanced::widget::Operation for Lane {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+            if id == Some(&iced::advanced::widget::Id::new(crate::app::roll_tracks::LANE_ID)) {
+                self.0 = Some(bounds);
+            }
+        }
+    }
+    let handle = |look: &mut crate::look::Look| {
+        let mut lane = Lane(None);
+        look.operate(&mut lane);
+        let r = lane.0.expect("the lane");
+        Point::new(r.x + GUTTER + OVER_PAD + 10.0, r.y + r.height - OVER_PAD - FOLD_H / 2.0)
+    };
+    let on = handle(&mut look);
+    let beside = Point::new(on.x + 120.0, on.y);
+    let is_lane = |m: &Message| matches!(m, Message::OnRoll(..));
+    assert!(look.press_messages(beside).iter().any(is_lane), "the lane's");
+    look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+    assert!(!look.press_messages(on).iter().any(is_lane), "the handle's");
+    look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+    assert!(look.app.autos_open(t.0), "a click opens it");
+    look.app.open_autos(t.0, false);
+    look.app.projects.set_auto_view(t.0, |v| v.h = None);
+    std::thread::sleep(crate::ui::drag_value::DOUBLE + std::time::Duration::from_millis(30));
+    look.settle(&[]);
+    let on = handle(&mut look);
+    look.step(&format!("drag={},{},{},{},{},{},{},{}", on.x, on.y, on.x, on.y - 30.0, on.x, on.y - 60.0, on.x, on.y - 90.0)).unwrap();
+    assert!(look.app.autos_open(t.0) && look.app.view.resizing.is_none(), "open, and let go");
+    assert_eq!(look.app.projects.meta.autos[&t.0].h, Some(90.0), "all of the drag");
 }

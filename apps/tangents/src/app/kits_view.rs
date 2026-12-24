@@ -120,7 +120,7 @@ impl Tangents {
             .max_width(W)
             .height(Length::Fill)
             .max_height(720)
-            .style(theme::popover);
+            .style(theme::dialog);
         // Presses around the panel stop there (and close its choosers).
         let scrim = mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
             background: Some(iced::Background::Color(crate::ui::theme::scrim())),

@@ -217,7 +217,7 @@ impl Lane<'_> {
                     // Beside the point, flipped to stay inside the lane.
                     let x = if c.x + 10.0 + w > timeline::right(size.width) { c.x - 10.0 - w } else { c.x + 10.0 };
                     let y = (c.y - 9.0).clamp(1.0, size.height - 19.0);
-                    rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::popover_fill());
+                    rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::secondary_ground());
                     label(f, &text, Point::new(x + w / 2.0, y + 9.0), theme::CAPTION, theme::text(), Alignment::Center);
                 }
             });

@@ -605,7 +605,7 @@ impl Tangents {
             .spacing(8)
             .padding(Padding { left: 12.0, right: 12.0, bottom: 12.0, top: 0.0 })
             .height(Length::Fill);
-        let panel = container(Column::new().push(header).push(body)).width(w).height(h).style(theme::popover);
+        let panel = container(Column::new().push(header).push(body)).width(w).height(h).style(theme::dialog);
         let right = mouse_area(space().width(EDGE).height(Length::Fill))
             .on_press(msg(LoopMsg::Grab(Grab::Right)))
             .interaction(iced::mouse::Interaction::ResizingHorizontally);

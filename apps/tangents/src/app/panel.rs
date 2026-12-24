@@ -376,7 +376,10 @@ impl Tangents {
         let switch: Element<'_, Message> = if main { empty() } else { over_tabs(self.insp_switch_row((INSPECTOR_LEFT, INSPECTOR_RIGHT))) };
         // The list reaches over the panel's left margin (its rows inside it as before), so that
         // the tabs' lines run from edge to edge.
-        let list = container(self.head_rows(true).push(switch).push(sound).push(fx)).padding(Padding { left: INSPECTOR_LEFT, ..Padding::ZERO });
+        // The tabs stay at the list's top once it is scrolled past them (see `ui::sticky`).
+        let under = column![sound, fx].spacing(theme::CARD_GAP).into();
+        let list = crate::ui::sticky::sticky(self.head_rows(true).into(), switch, under, theme::CARD_GAP, section_tabs::ABOVE - theme::CARD_GAP);
+        let list = container(list).padding(Padding { left: INSPECTOR_LEFT, ..Padding::ZERO });
         let list = theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill);
         column![self.head_block(false), hang(list, INSPECTOR_LEFT, 0.0)].spacing(theme::CARD_GAP).into()
     }

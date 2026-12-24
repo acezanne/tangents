@@ -241,16 +241,30 @@ impl Tangents {
             return NoteLinks::default();
         }
         let shown = note_link::shown(&self.projects.meta.note_links, &self.linked_score(), t.0);
+        let accent = note_link::found(&shown, &self.picked_on(t));
         let vp = &self.view.vp;
-        if self.studio.is_drum_track(t) {
+        let laid = if self.studio.is_drum_track(t) {
             let (rows, row_h, steps) = (self.drum_rows(t), self.drum_row_h_of(t), self.time_of(t).steps);
             let row = |l: u8| crate::model::drums::row_top_in(&rows, usize::from(l), row_h).map(|y| (y, row_h));
             let wide = |n: &Note| vp.width_of(steps.len(steps.index(n.start))).max(3.0);
-            return layout(&shown, vp, rows.len() as f32 * row_h, row, wide);
+            layout(&shown, vp, rows.len() as f32 * row_h, row, wide)
+        } else {
+            let (scroll_y, row_h) = self.roll_view_of(t);
+            let v = crate::model::notes::RollView { vp: *vp, scroll_y, row_h, top: 0.0 };
+            layout(&shown, vp, self.roll_body_h(t), |l| Some((v.y_of(l), row_h)), |n| vp.width_of(n.len).max(3.0))
+        };
+        NoteLinks { accent, ..laid }
+    }
+
+    /// The hits or notes selected on track `t`: lanes and starts.
+    fn picked_on(&self, t: TrackId) -> Vec<(u8, i64)> {
+        if t == self.studio.drums {
+            self.view.drum_sel.iter().filter_map(|h| Some((u8::try_from(h.0).ok()?, h.1))).collect()
+        } else if t == self.studio.synth {
+            self.view.selection.iter().map(|n| (n.pitch, n.start)).collect()
+        } else {
+            Vec::new()
         }
-        let (scroll_y, row_h) = self.roll_view_of(t);
-        let v = crate::model::notes::RollView { vp: *vp, scroll_y, row_h, top: 0.0 };
-        layout(&shown, vp, self.roll_body_h(t), |l| Some((v.y_of(l), row_h)), |n| vp.width_of(n.len).max(3.0))
     }
 
     /// `grid` (track `t`'s, `w` by `h`) with its links over it and their strip under it. Always

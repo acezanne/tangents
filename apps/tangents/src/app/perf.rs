@@ -261,7 +261,7 @@ impl Tangents {
         if let Some(link) = self.phone_block() {
             col = col.push(container(link).padding(Padding { left: 12.0, right: 12.0, bottom: 8.0, top: 0.0 }));
         }
-        container(col.push(body).push(foot)).width(w).height(h).style(theme::popover).into()
+        container(col.push(body).push(foot)).width(w).height(h).style(theme::dialog).into()
     }
 
     /// Where control `id` is now: as a curve drives it (each axis not held), else as set.

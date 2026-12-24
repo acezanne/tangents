@@ -64,7 +64,7 @@ impl Tangents {
                 // In pick mode a right click cancels; a hit with variations has its own menu;
                 // anywhere else the arrangement's.
                 if self.ctx.picking.is_some() || !self.hit_menu(at) {
-                    self.open_context(window, None);
+                    self.open_context(window, None, self.under(Some(self.studio.drums.0), at));
                 }
             }
             DrumInput::Drag { .. } if self.carried_away() => {}

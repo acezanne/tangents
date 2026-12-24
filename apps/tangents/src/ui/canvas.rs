@@ -1425,7 +1425,7 @@ impl Canvas<'_> {
         };
         for g in &self.links {
             let lit = g.stems.iter().any(|s| over == Some(s.shape) || self.selected.contains(&s.shape));
-            crate::ui::links::draw(f, g, lit, self.tool == CanvasTool::Select, hot);
+            crate::ui::links::draw(f, g, crate::ui::links::line_ink(false, lit), lit, self.tool == CanvasTool::Select, hot);
         }
     }
 

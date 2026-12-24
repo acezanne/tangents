@@ -1,6 +1,6 @@
 //! Two sections as tabs: a word (in capitals) at each side, and thin lines for the tabs' edges.
 //! One line runs over the chosen tab, sweeps down in the middle and goes on under the other;
-//! from where they cross a second sweeps up and goes on over the other. So the other tab is
+//! from where they cross a second, fainter, sweeps up and goes on over the other. So the other tab is
 //! closed all round, on the secondary background, and the chosen one is open to what is under
 //! it. Both sections shown side by side: each tab's line comes down to the crossing, no ground.
 //!
@@ -154,7 +154,8 @@ impl<M> canvas::Program<M> for Lines {
             p.line_to(edge(other, foot));
         });
         f.stroke(&along, stroke);
-        f.stroke(&Path::new(|p| over(p, other)), stroke);
+        // (The other tab's own line over it: only hinted at, its ground sets it apart.)
+        f.stroke(&Path::new(|p| over(p, other)), stroke.with_color(theme::fade(theme::line_tabs(), 0.35)));
         vec![f.into_geometry()]
     }
 }

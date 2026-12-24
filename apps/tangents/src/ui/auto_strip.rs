@@ -213,7 +213,7 @@ impl AutoStrip<'_> {
             let px = p.x.clamp(GUTTER, right);
             let x = if px + 14.0 + w > right { px - 14.0 - w } else { px + 14.0 };
             let y = (p.y - 22.0).clamp(1.0, (size.height - 19.0).max(1.0));
-            rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::popover_fill());
+            rounded(f, Rectangle { x, y, width: w, height: 18.0 }, 5.0, theme::secondary_ground());
             label(f, &text, Point::new(x + w / 2.0, y + 9.0), theme::CAPTION, theme::text(), Alignment::Center);
         }
     }

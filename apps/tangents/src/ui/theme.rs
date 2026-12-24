@@ -296,7 +296,7 @@ pub fn grid_field() -> Color {
     by_mode(rgba(130, 140, 255, 7), rgba(60, 60, 120, 10))
 }
 
-/// Popovers, menus, dropdowns and dialog panels: one opaque surface, so nothing behind shows
+/// Dialog panels (menus and tooltips: [`secondary_ground`]): one opaque surface, so nothing behind shows
 /// through their text (even 97 % let bright text behind read as ghosts). Dark: the panel colour a
 /// quarter brighter; light: the panel colour towards white.
 pub fn popover_fill() -> Color {
@@ -1267,8 +1267,14 @@ pub fn secondary_strip(_theme: &Theme) -> container::Style {
     floating(secondary_ground(), 999.0)
 }
 
-/// A popover's surface.
-pub fn popover(_theme: &Theme) -> container::Style {
+/// The surface of what opens over the window: context menus, dropdowns, tooltips and their
+/// panels, on the secondary ground (see [`secondary_ground`]).
+pub fn popover(theme: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(secondary_ground())), ..dialog(theme) }
+}
+
+/// A dialog's surface (settings, setup, the loop dialog).
+pub fn dialog(_theme: &Theme) -> container::Style {
     container::Style {
         text_color: Some(text()),
         background: Some(Background::Color(popover_fill())),
@@ -1681,7 +1687,8 @@ mod tests {
             // The grounds text sits on: the background, a panel over it, the mixer's wash over
             // that, a popover.
             let panel = over(panel_fill(), bg);
-            for (name, ground) in [("background", bg), ("panel", panel), ("mixer", over(secondary_bg(), panel)), ("popover", popover_fill())] {
+            assert_eq!(popover(&Theme::Dark).background, Some(Background::Color(over(secondary_bg(), panel))), "menus and tooltips");
+            for (name, ground) in [("background", bg), ("panel", panel), ("mixer", over(secondary_bg(), panel)), ("popover", popover_fill()), ("menu", secondary_ground())] {
                 let primary = contrast(over(text(), ground), ground);
                 let dim = contrast(over(text_dim(), ground), ground);
                 let faint = contrast(over(text_faint(), ground), ground);

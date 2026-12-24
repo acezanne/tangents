@@ -398,7 +398,7 @@ impl Tangents {
     pub(super) fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
         let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
         let indent = self.header_indent();
-        row![space().width(indent), container(header).width(w - indent), space().width(unit + TAIL - w)].into()
+        row![space().width(indent), container(super::context::object(header)).width(w - indent), space().width(unit + TAIL - w)].into()
     }
 
     /// How long the track headers keep their indent after a press that began with it (a
@@ -457,7 +457,8 @@ impl Tangents {
         let roll = self.editor_roll();
         let w = self.view.block(self.studio.total_ticks()).width();
         let e: Element<'_, _> = canvas(roll).width(w).height(Length::Fill).into();
-        self.with_tips(super::margin::Owner::Roll, e.map(Message::Roll), w)
+        let e = self.with_tips(super::margin::Owner::Roll, e.map(Message::Roll), w);
+        crate::ui::context_area::context_area_at(e, |p, local| Message::Ctx(super::context::CtxMsg::OpenIn(None, p, local))).into()
     }
 
     /// The piano roll editor's canvas as it is drawn now.
@@ -720,7 +721,8 @@ impl Tangents {
         self.editors_h.set(h);
         let block = self.view.block(self.studio.total_ticks());
         let canvas = self.view.editor == Editor::Canvas;
-        let top = if canvas { self.canvas_editor() } else { self.roll() };
+        // (With the canvas instruments' automation along its bottom edge, see `auto_strip`.)
+        let top = if canvas { self.with_auto_strip(super::auto_strip::CANVAS, self.canvas_editor(), false) } else { self.roll() };
         // The chord field over the editor, from the bars' left edge.
         // The note colours' switch in the margin left of it (the lane's toggle is at its right).
         let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
@@ -740,10 +742,6 @@ impl Tangents {
             if self.view.lane_open {
                 editors = editors.push(self.lane());
             }
-        }
-        // The canvas instruments' automation along its bottom edge (see `auto_strip`).
-        if canvas {
-            editors = editors.push(self.auto_canvas_lane());
         }
         let (lanes, lanes_h) = self.drum_area(block.unit(), self.lanes_room(h));
         let editors = editors.push(lanes);
@@ -801,8 +799,9 @@ impl Tangents {
                 let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
                 col = col.push(row![space().width(left), container(self.drum_rec_helper(t)).width(w), space().width(rest)]);
             }
-            col = col.push(self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
-            col = col.push(if self.drum_folded(t.0) { space().height(0).into() } else { self.auto_strip(t) });
+            let folded = self.drum_folded(t.0);
+            let grid = self.track_area(t.0, folded, self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
+            col = col.push(self.with_auto_strip(t.0, grid, folded));
         }
         let scrolls = self.view.resizing.map_or(natural > room + super::fit_lanes::SLACK, |r| r.scrolls);
         self.lanes_scroll.set(scrolls);

@@ -275,7 +275,7 @@ fn every_right_click_menu_ends_with_create_todo_and_an_empty_place_has_it_alone(
     };
     let at = Point::new(500.0, 400.0);
     // The arrangement's menu, the playhead's, and the small one.
-    for kind in [MenuKind::Arrange { shape: None }, MenuKind::Head { ticks: 0 }, MenuKind::Todo] {
+    for kind in [MenuKind::Arrange { shape: None, under: Default::default() }, MenuKind::Head { ticks: 0 }, MenuKind::Todo] {
         l.app.ctx.menu = Some(CtxMenu { at, kind: kind.clone() });
         l.settle(&[]);
         assert!(has(&mut l, "create to-do"), "{kind:?}");

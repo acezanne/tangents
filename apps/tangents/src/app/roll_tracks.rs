@@ -608,9 +608,9 @@ impl Tangents {
             // below where they were in the column, their handles' presses held.
             if folded {
                 natural += crate::model::drums::OVERVIEW_H;
-                out.push(self.roll_folded(t, inst.clip));
+                out.push(super::context::object(self.roll_folded(t, inst.clip)));
             } else {
-                out.push(column![self.roll_strip(t, inst.clip), self.roll_lane(t, inst.clip), self.auto_strip(t)].into());
+                out.push(column![self.roll_strip(t, inst.clip), self.with_auto_strip(t.0, self.track_area(t.0, false, self.roll_lane(t, inst.clip)), false)].into());
             }
         }
         (out, natural)
@@ -1201,6 +1201,7 @@ impl canvas::Program<Message> for Strip {
         let blocks = self.blocks(bounds.width, bounds.height);
         let right = crate::ui::timeline::right(bounds.width);
         f.with_clip(iced::Rectangle::new(iced::Point::new(gutter, 0.0), iced::Size::new((right - gutter).max(0.0), bounds.height)), |f| {
+            f.fill_rectangle(iced::Point::new(gutter, 0.0), iced::Size::new((right - gutter).max(0.0), bounds.height), theme::secondary_ground());
             for (i, r) in &blocks {
                 let c = &self.chords[*i];
                 let hot = state.hover == Some(*i);

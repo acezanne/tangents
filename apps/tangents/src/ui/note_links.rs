@@ -65,6 +65,8 @@ pub struct Region {
 pub struct NoteLinks {
     pub regions: Vec<Region>,
     pub groups: Vec<Group>,
+    /// The groups (by id) whose connectors are in the accent: the topmost, the selection's.
+    pub accent: Vec<u64>,
 }
 
 /// Lays `shown` out over a grid `body` tall: `row` says where a lane is (top, height; none: not
@@ -126,7 +128,7 @@ pub fn layout(shown: &[Shown], vp: &Viewport, body: f32, row: impl Fn(u8) -> Opt
             Group { stems, y: body + LINE_AT + STAGGER.0 * (nth % STAGGER.1) as f32, nth }
         })
         .collect();
-    NoteLinks { regions, groups }
+    NoteLinks { regions, groups, accent: Vec::new() }
 }
 
 impl NoteLinks {
@@ -141,10 +143,10 @@ impl NoteLinks {
         self.regions.iter().flat_map(|r| &r.gone).find(|(r, _)| r.contains(p)).map(|(_, n)| *n)
     }
 
-    /// The group whose copy is under `p` (the smallest).
-    fn group_at(&self, p: Point) -> Option<u64> {
+    /// The copy under `p` (the smallest): its group, its place in it.
+    pub fn copy_at(&self, p: Point) -> Option<(u64, usize)> {
         let under = self.regions.iter().filter(|r| r.rect.is_some_and(|x| x.contains(p)));
-        under.min_by(|a, b| width(a).total_cmp(&width(b))).map(|r| r.group)
+        under.min_by(|a, b| width(a).total_cmp(&width(b))).map(|r| (r.group, r.copy))
     }
 
     /// Where `spot` is, for its tooltip (a pen's: the first copy's, or the one under `near`).
@@ -232,7 +234,7 @@ impl canvas::Program<LinkInput> for NoteLinks {
                 Some(Action::publish(m).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
-                let (spot, ghost, group) = at.map_or((None, None, None), |p| (self.spot_at(p), self.ghost_at(p), self.group_at(p)));
+                let (spot, ghost, group) = at.map_or((None, None, None), |p| (self.spot_at(p), self.ghost_at(p), self.copy_at(p).map(|c| c.0)));
                 let same = state.spot == spot;
                 let redraw = !same || state.group != group;
                 *state = Pointer { spot, ghost, group };
@@ -256,8 +258,9 @@ impl canvas::Program<LinkInput> for NoteLinks {
         }
         let hot = self.regions.iter().position(|r| state.spot == Some(Spot::Cut(r.group, r.copy)));
         for g in &self.groups {
-            let on = g.stems.first().and_then(|s| self.regions.get(s.shape)).is_some_and(|r| lit(r.group, r.pen));
-            links::draw(&mut f, g, on, true, hot);
+            let of = g.stems.first().and_then(|s| self.regions.get(s.shape));
+            let on = of.is_some_and(|r| lit(r.group, r.pen));
+            links::draw(&mut f, g, links::line_ink(of.is_some_and(|r| self.accent.contains(&r.group)), on), on, true, hot);
         }
         vec![f.into_geometry()]
     }
