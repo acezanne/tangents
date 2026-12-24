@@ -33,7 +33,6 @@ async-task	4.7.1	Apache-2.0 OR MIT	https://github.com/smol-rs/async-task
 atomic-waker	1.1.2	Apache-2.0 OR MIT	https://github.com/smol-rs/atomic-waker
 audio_thread_priority	0.35.1	MPL-2.0	https://github.com/padenot/audio_thread_priority
 autocfg	1.5.1	Apache-2.0 OR MIT	https://github.com/cuviper/autocfg
-base64	0.23.1	MIT OR Apache-2.0	https://github.com/marshallpierce/rust-base64
 bit-set	0.8.0	Apache-2.0 OR MIT	https://github.com/contain-rs/bit-set
 bit-vec	0.8.0	Apache-2.0 OR MIT	https://github.com/contain-rs/bit-vec
 bitflags	1.3.2	MIT/Apache-2.0	https://github.com/bitflags/bitflags
@@ -152,7 +151,6 @@ futures-task	0.3.34	MIT OR Apache-2.0	https://github.com/rust-lang/futures-rs
 futures-util	0.3.34	MIT OR Apache-2.0	https://github.com/rust-lang/futures-rs
 generic-array	0.14.7	MIT	https://github.com/fizyk20/generic-array.git
 gethostname	1.1.0	Apache-2.0	https://codeberg.org/swsnr/gethostname.rs.git
-getrandom	0.2.17	MIT OR Apache-2.0	https://github.com/rust-random/getrandom
 getrandom	0.3.4	MIT OR Apache-2.0	https://github.com/rust-random/getrandom
 getrandom	0.4.3	MIT OR Apache-2.0	https://github.com/rust-random/getrandom
 gilrs	0.11.2	Apache-2.0/MIT	https://gitlab.com/gilrs-project/gilrs
@@ -176,8 +174,6 @@ hashbrown	0.17.1	MIT OR Apache-2.0	https://github.com/rust-lang/hashbrown
 heck	0.5.0	MIT OR Apache-2.0	https://github.com/withoutboats/heck
 hermit-abi	0.5.3	MIT OR Apache-2.0	https://github.com/hermit-os/hermit-rs
 hexf-parse	0.2.1	CC0-1.0	https://github.com/lifthrasiir/hexf
-http	1.5.0	MIT OR Apache-2.0	https://github.com/hyperium/http
-httparse	1.10.1	MIT OR Apache-2.0	https://github.com/seanmonstar/httparse
 iana-time-zone	0.1.65	MIT OR Apache-2.0	https://github.com/strawlab/iana-time-zone
 iana-time-zone-haiku	0.1.2	MIT OR Apache-2.0	https://github.com/strawlab/iana-time-zone
 iced	0.14.0	MIT	https://github.com/iced-rs/iced
@@ -272,7 +268,6 @@ objc2-io-kit	0.3.2	Zlib OR Apache-2.0 OR MIT	https://github.com/madsmtm/objc2
 objc2-ui-kit	0.2.2	MIT	https://github.com/madsmtm/objc2
 once_cell	1.21.4	MIT OR Apache-2.0	https://github.com/matklad/once_cell
 once_cell_polyfill	1.70.2	MIT OR Apache-2.0	https://github.com/polyfill-rs/once_cell_polyfill
-openssl-probe	0.2.1	MIT OR Apache-2.0	https://github.com/rustls/openssl-probe
 orbclient	0.3.55	MIT	https://gitlab.redox-os.org/redox-os/orbclient
 ordered-float	5.5.1	MIT	https://github.com/reem/rust-ordered-float
 owned_ttf_parser	0.25.1	Apache-2.0	https://github.com/alexheretic/owned-ttf-parser
@@ -316,7 +311,6 @@ redox_syscall	0.9.5	MIT	https://gitlab.redox-os.org/redox-os/kernel
 regex-lite	0.1.9	MIT OR Apache-2.0	https://github.com/rust-lang/regex
 renderdoc-sys	1.1.0	MIT OR Apache-2.0	https://github.com/ebkalderon/renderdoc-rs
 rfd	0.17.2	MIT	https://github.com/PolyMeilex/rfd
-ring	0.17.14	Apache-2.0 AND ISC	https://github.com/briansmith/ring
 roxmltree	0.21.2	MIT OR Apache-2.0	https://github.com/RazrFalcon/roxmltree
 rustc-hash	1.1.0	Apache-2.0/MIT	https://github.com/rust-lang-nursery/rustc-hash
 rustc-hash	2.1.3	Apache-2.0 OR MIT	https://github.com/rust-lang/rustc-hash
@@ -324,21 +318,12 @@ rustc_version	0.4.1	MIT OR Apache-2.0	https://github.com/djc/rustc-version-rs
 rustfft	6.4.1	MIT OR Apache-2.0	https://github.com/ejmahler/RustFFT
 rustix	0.38.44	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/rustix
 rustix	1.1.6	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/rustix
-rustls	0.23.46	Apache-2.0 OR ISC OR MIT	https://github.com/rustls/rustls
-rustls-native-certs	0.8.5	Apache-2.0 OR ISC OR MIT	https://github.com/rustls/rustls-native-certs
-rustls-pki-types	1.15.1	MIT OR Apache-2.0	https://github.com/rustls/pki-types
-rustls-platform-verifier	0.7.1	MIT OR Apache-2.0	https://github.com/rustls/rustls-platform-verifier
-rustls-platform-verifier-android	0.2.0	MIT OR Apache-2.0	https://github.com/rustls/rustls-platform-verifier
-rustls-webpki	0.103.16	ISC	https://github.com/rustls/webpki
 rustversion	1.0.23	MIT OR Apache-2.0	https://github.com/dtolnay/rustversion
 rustysynth	1.3.8	MIT	https://github.com/sinshu/rustysynth
 same-file	1.0.6	Unlicense/MIT	https://github.com/BurntSushi/same-file
-schannel	0.1.30	MIT	https://github.com/steffengy/schannel-rs
 scoped-tls	1.0.1	MIT/Apache-2.0	https://github.com/alexcrichton/scoped-tls
 scopeguard	1.2.0	MIT OR Apache-2.0	https://github.com/bluss/scopeguard
 sctk-adwaita	0.10.1	MIT	https://github.com/PolyMeilex/sctk-adwaita
-security-framework	3.7.0	MIT OR Apache-2.0	https://github.com/kornelski/rust-security-framework
-security-framework-sys	2.17.0	MIT OR Apache-2.0	https://github.com/kornelski/rust-security-framework
 self_cell	1.3.0	Apache-2.0 OR GPL-2.0-only	https://github.com/Voultapher/self_cell
 semver	1.0.28	MIT OR Apache-2.0	https://github.com/dtolnay/semver
 serde	1.0.229	MIT OR Apache-2.0	https://github.com/serde-rs/serde
@@ -367,7 +352,6 @@ static_assertions	1.1.0	MIT OR Apache-2.0	https://github.com/nvzqz/static-assert
 strength_reduce	0.2.4	MIT OR Apache-2.0	http://github.com/ejmahler/strength_reduce
 strict-num	0.1.1	MIT	https://github.com/RazrFalcon/strict-num
 strsim	0.11.1	MIT	https://github.com/rapidfuzz/strsim-rs
-subtle	2.6.1	BSD-3-Clause	https://github.com/dalek-cryptography/subtle
 svg_fmt	0.4.5	MIT/Apache-2.0	https://github.com/nical/rust_debug
 swash	0.2.10	Apache-2.0 OR MIT	https://github.com/dfrg/swash
 symphonia	0.6.1	MPL-2.0	https://github.com/pdeljanov/Symphonia
@@ -414,17 +398,12 @@ unicode-linebreak	0.1.5	Apache-2.0	https://github.com/axelf4/unicode-linebreak
 unicode-script	0.5.9	MIT OR Apache-2.0	https://github.com/unicode-rs/unicode-script
 unicode-segmentation	1.13.3	MIT OR Apache-2.0	https://github.com/unicode-rs/unicode-segmentation
 unicode-width	0.2.2	MIT OR Apache-2.0	https://github.com/unicode-rs/unicode-width
-untrusted	0.9.0	ISC	https://github.com/briansmith/untrusted
-ureq	3.5.0	MIT OR Apache-2.0	https://github.com/algesten/ureq
-ureq-proto	0.6.5	MIT OR Apache-2.0	https://github.com/algesten/ureq-proto
-utf8-zero	0.8.1	MIT OR Apache-2.0	https://github.com/algesten/utf8-zero
 utf8parse	0.2.2	Apache-2.0 OR MIT	https://github.com/alacritty/vte
 uuid	1.29.0	Apache-2.0 OR MIT	https://github.com/uuid-rs/uuid
 vec_map	0.8.2	MIT/Apache-2.0	https://github.com/contain-rs/vec-map
 version_check	0.9.5	MIT/Apache-2.0	https://github.com/SergioBenitez/version_check
 vst3	0.3.0	MIT OR Apache-2.0	https://github.com/coupler-rs/vst3-rs
 walkdir	2.5.0	Unlicense/MIT	https://github.com/BurntSushi/walkdir
-wasi	0.11.1+wasi-snapshot-preview1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/wasi
 wasip2	1.0.4+wasi-0.2.12	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/wasi-rs
 wasm-bindgen	0.2.129	MIT OR Apache-2.0	https://github.com/wasm-bindgen/wasm-bindgen
 wasm-bindgen-futures	0.4.79	MIT OR Apache-2.0	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures
@@ -445,7 +424,6 @@ wayland-scanner	0.31.11	MIT	https://github.com/smithay/wayland-rs
 wayland-sys	0.31.11	MIT	https://github.com/smithay/wayland-rs
 web-sys	0.3.106	MIT OR Apache-2.0	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys
 web-time	1.1.0	MIT OR Apache-2.0	https://github.com/daxpedda/web-time
-webpki-root-certs	1.0.11	CDLA-Permissive-2.0	https://github.com/rustls/webpki-roots
 wgpu	27.0.1	MIT OR Apache-2.0	https://github.com/gfx-rs/wgpu
 wgpu-core	27.0.3	MIT OR Apache-2.0	https://github.com/gfx-rs/wgpu
 wgpu-core-deps-apple	27.0.0	MIT OR Apache-2.0	https://github.com/gfx-rs/wgpu
@@ -512,7 +490,6 @@ yazi	0.2.2	Apache-2.0 OR MIT	https://github.com/dfrg/yazi
 zeno	0.3.3	Apache-2.0 OR MIT	https://github.com/dfrg/zeno
 zerocopy	0.8.63	BSD-2-Clause OR Apache-2.0 OR MIT	https://github.com/google/zerocopy
 zerocopy-derive	0.8.63	BSD-2-Clause OR Apache-2.0 OR MIT	https://github.com/google/zerocopy
-zeroize	1.9.1	Apache-2.0 OR MIT	https://github.com/RustCrypto/utils
 zip	9.1.3	MIT	https://github.com/zip-rs/zip2
 zlib-rs	0.6.8	Zlib	https://github.com/trifectatechfoundation/zlib-rs
 zmij	1.0.23	MIT	https://github.com/dtolnay/zmij

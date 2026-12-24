@@ -7,6 +7,7 @@
 //! proxy), and the provider's key in `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or
 //! `OPENROUTER_API_KEY`. `--list` prints the parameters that would be sent and stops.
 
+use crate::param_names::{family, is_midi_proxy};
 use crate::studio::Studio;
 use serde_json::{Value, json};
 use std::process::ExitCode;
@@ -233,29 +234,4 @@ fn pick(params: Vec<ParamSpec>, intent: &str) -> Vec<ParamSpec> {
         .map(|(_, p)| p)
         .take(MAX_PARAMS)
         .collect()
-}
-
-/// A name without a leading one-letter scene/part prefix (`A `, `B `) and, unless
-/// `keep_digits`, without its digits.
-fn family(name: &str, keep_digits: bool) -> String {
-    let lower = name.to_lowercase();
-    let mut words: Vec<&str> = lower.split_whitespace().collect();
-    if words.len() > 1 && words.first().is_some_and(|w| w.len() == 1) {
-        words.remove(0);
-    }
-    words.join(" ").chars().filter(|c| keep_digits || !c.is_ascii_digit()).collect()
-}
-
-/// Hosts expose a parameter per MIDI controller (`MIDI CC 74`, `CC 1 [Mod Wheel]`, pitch bend,
-/// aftertouch) so plugins can be automated through them; they are not the instrument's own.
-pub(crate) fn is_midi_proxy(name: &str) -> bool {
-    let n = family(name, true);
-    n.starts_with("midi cc")
-        || n.starts_with("cc ")
-        || n.starts_with("ctrl ")
-        || n.contains("midi cc")
-        || n.starts_with("pitch bend")
-        || n.starts_with("pitchbend")
-        || n.contains("aftertouch")
-        || n.starts_with("program change")
 }
