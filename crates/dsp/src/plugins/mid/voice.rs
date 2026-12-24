@@ -21,6 +21,10 @@ const MIN_RELEASE: f32 = 0.006;
 /// A voice is let go no sooner than this (s) after it starts.
 const MIN_LIFE: f32 = 0.002;
 
+/// The most a sample is moved by, in semitones either way (eight octaves): a bank's tuning,
+/// scale and modulation depths together stay inside this.
+const MOST_SEMIS: f32 = 96.0;
+
 /// What every voice of an instrument reads while it renders: the rate, the pitch moves (pitch
 /// bend, the mod wheel's vibrato, the tune: semitones) and the filter pad's coefficients per
 /// sample (`open`: the pad passes the sound untouched).
@@ -319,8 +323,12 @@ impl Voice {
         let vib = tri(t, r.viblfo);
         let modl = tri(t, r.modlfo);
         let pitch = f32::from(self.note) + vib * (r.viblfo_pitch + ctx.wheel) + modl * r.modlfo_pitch + self.me_value * r.modenv_pitch + ctx.bend;
+        // A bank can say any tuning and scale: kept within what a sample can be moved by, so the
+        // step through the sample stays a number the loop below can wrap.
         let semis = r.scale * (pitch - r.root) + r.tune + ctx.tune;
-        self.step = f64::from(2f32.powf(semis / 12.0) * r.rate / sr);
+        let semis = if semis.is_finite() { semis.clamp(-MOST_SEMIS, MOST_SEMIS) } else { 0.0 };
+        let step = f64::from(2f32.powf(semis / 12.0) * r.rate / sr);
+        self.step = if step.is_finite() { step.max(0.0) } else { 0.0 };
         self.vol_mod = if r.modlfo_volume.abs() > 0.05 { 10f32.powf(r.modlfo_volume * modl / 20.0) } else { 1.0 };
         let cents = modl * r.modlfo_cutoff + self.me_value * r.modenv_cutoff;
         let want = (r.cutoff * 2f32.powf(cents / 1200.0)).clamp(10.0, 100_000.0);
@@ -345,7 +353,9 @@ impl Voice {
         let data = bank.data();
         let (start, end) = (reg.start as usize, reg.end as usize);
         let (ls, le) = (reg.loop_start as usize, reg.loop_end as usize);
-        let span = (le - ls) as f64;
+        // A loop that ends before it starts (a broken bank) is no loop.
+        let span = le.saturating_sub(ls);
+        let looped = span > 0;
         let min_life = (MIN_LIFE * ctx.sr) as u32;
         for ((ol, or), c) in l.iter_mut().zip(r.iter_mut()).zip(ctx.pad.iter()) {
             if let Some(rel) = self.pending.filter(|_| self.t >= min_life) {
@@ -355,11 +365,11 @@ impl Voice {
                 self.control(&reg, ctx);
             }
             // The sample.
-            if self.looping {
-                while self.pos >= le as f64 {
-                    self.pos -= span;
+            if self.looping && looped {
+                if self.pos >= le as f64 {
+                    self.pos = ls as f64 + (self.pos - ls as f64) % span as f64;
                 }
-            } else if self.pos >= (end - 1) as f64 {
+            } else if self.pos >= end.saturating_sub(1) as f64 {
                 *self = Voice::off();
                 return;
             }
@@ -367,7 +377,7 @@ impl Voice {
             let f = (self.pos - i) as f32;
             let i = i as usize;
             let at = |k: usize| -> f32 {
-                let k = if self.looping && k >= le { k - (le - ls) } else { k };
+                let k = if self.looping && looped && k >= le { k - span } else { k };
                 if k < start || k >= end { 0.0 } else { f32::from(data.get(k).copied().unwrap_or(0)) * (1.0 / 32_768.0) }
             };
             let (xm1, x0, x1, x2) = (if i > start { at(i - 1) } else { at(i) }, at(i), at(i + 1), at(i + 2));

@@ -31,6 +31,12 @@
 
 mod custom;
 mod kits;
+
+/// Decodes the bundled kits now (tangents fork): for a thread of the host's at start, so the
+/// first drum sampler made does not wait for them.
+pub fn warm() {
+    kits::kits();
+}
 mod shape;
 mod table;
 

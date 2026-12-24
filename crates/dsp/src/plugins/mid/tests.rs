@@ -415,3 +415,36 @@ fn on_the_real_bank_the_pitch_is_what_rustysynths_own_synthesizer_plays() {
         assert!(cents.abs() < 2.0, "{}: {ours:.2} hz, rustysynth {theirs:.2} hz", SOUNDS[usize::from(program)]);
     }
 }
+
+/// A bank may say anything: a loop that ends before it starts or has no length, a tuning or a
+/// scale far out of any range. The voice still renders each block (it returns), with numbers.
+#[test]
+fn a_broken_banks_loops_and_tunings_neither_hang_nor_panic() {
+    use super::bank::{Looping, Region};
+    let bends: [(&str, fn(&mut Region)); 5] = [
+        ("a loop that ends before it starts", |r| {
+            r.looping = Looping::Always;
+            (r.loop_start, r.loop_end) = (r.end, r.start);
+        }),
+        ("a loop of no length", |r| {
+            r.looping = Looping::Always;
+            r.loop_end = r.loop_start;
+        }),
+        ("a tuning out of range", |r| {
+            r.looping = Looping::Always;
+            r.tune = 1.0e9;
+        }),
+        ("a scale out of range", |r| {
+            r.looping = Looping::Always;
+            r.scale = -1.0e9;
+        }),
+        ("a tuning that is no number", |r| r.tune = f32::NAN),
+    ];
+    for (what, bend) in bends {
+        let bank = GmBank::read(&super::tiny::bytes()).expect("the tiny soundfont reads").bent(bend);
+        let mut m = Mid::with_bank(Some(Arc::new(bank)));
+        m.prepare(SR, 512, 2);
+        let out = render_in(&mut m, &[(0, Ev::On(60, 100)), (0, Ev::On(96, 100)), (0, Ev::On(12, 100))], 4096, &[512]);
+        assert!(out.iter().flatten().all(|x| x.is_finite()), "{what}");
+    }
+}

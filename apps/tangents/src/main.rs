@@ -136,6 +136,9 @@ fn usage() -> ExitCode {
 fn window(plan: Option<shot::Plan>) -> ExitCode {
     // tg-space's worker, here rather than where the first one is made (perhaps the audio thread).
     soundcraft_dsp::plugins::space::start_worker();
+    // The drum sampler's bundled kits, decoded on a thread of their own: the first drum sampler
+    // made (on the window's thread, when a project opens) finds them ready or waits less.
+    let _ = std::thread::Builder::new().name("tangents-kits".into()).spawn(soundcraft_dsp::plugins::drum_sampler::warm);
     // Screenshots never read or write the user's projects (nor its log).
     let root = if plan.is_some() { None } else { model::project::default_root() };
     if let Some(r) = &root {
