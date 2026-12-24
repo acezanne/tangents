@@ -93,8 +93,8 @@ pub struct Pipeline {
     blit_layout: wgpu::BindGroupLayout,
     srgb: bool,
     targets: Option<Targets>,
-    /// Drawn since the last trim: the targets are let go of after a frame without the object.
-    used: bool,
+    /// Whether it was drawn of late: when the targets are let go of (see `ui::trim3d`).
+    used: crate::ui::trim3d::Use,
 }
 
 fn premultiplied(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> {
@@ -265,10 +265,10 @@ impl shader::Pipeline for Pipeline {
     /// After each frame: a frame that did not draw the object frees its targets (tens of
     /// megabytes at scale 2), so a put-away object costs no GPU memory but its mesh.
     fn trim(&mut self) {
-        if !self.used {
+        // Not at the first trim without a draw (see `ui::trim3d`): another window's frame is one.
+        if self.used.trimmed() {
             self.targets = None;
         }
-        self.used = false;
     }
 
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
@@ -323,7 +323,7 @@ impl shader::Pipeline for Pipeline {
             blit_layout,
             srgb: format.is_srgb(),
             targets: None,
-            used: false,
+            used: crate::ui::trim3d::Use::new(),
         }
     }
 }
@@ -344,7 +344,7 @@ impl shader::Primitive for Draw {
         let max = device.limits().max_texture_dimension_2d.min(8192);
         let (x, y, w, h) = physical(bounds, viewport.scale_factor(), max);
         pipeline.targets(device, (w, h));
-        pipeline.used = true;
+        pipeline.used.drawn();
         queue.write_buffer(&pipeline.uniforms, 0, &self.0.bytes(pipeline.srgb, [x as f32, y as f32]));
     }
 

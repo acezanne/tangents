@@ -37,8 +37,8 @@ pub struct Pipeline {
     targets: Option<Targets>,
     /// Where the picture goes, in the target's pixels.
     at: Rectangle<u32>,
-    /// Drawn since the last trim (see `object3d::gpu`).
-    used: bool,
+    /// Whether it was drawn of late: when the targets are let go of (see `ui::trim3d`).
+    used: crate::ui::trim3d::Use,
 }
 
 /// The pixels the picture takes, from the widget's corner: `shows` within a widget of `size`
@@ -67,10 +67,10 @@ pub fn cropped(view_proj: &[f32; 16], at: Rectangle<u32>, size: Size<u32>) -> [f
 
 impl shader::Pipeline for Pipeline {
     fn trim(&mut self) {
-        if !self.used {
+        // Not at the first trim without a draw (see `ui::trim3d`): another window's frame is one.
+        if self.used.trimmed() {
             self.targets = None;
         }
-        self.used = false;
     }
 
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
@@ -125,7 +125,7 @@ impl shader::Pipeline for Pipeline {
             srgb: format.is_srgb(),
             targets: None,
             at: Rectangle { x: 0, y: 0, width: 0, height: 0 },
-            used: false,
+            used: crate::ui::trim3d::Use::new(),
         }
     }
 }
@@ -144,7 +144,7 @@ impl shader::Primitive for Draw {
         if pipeline.targets.as_ref().is_none_or(|t| t.size != (at.width, at.height)) {
             pipeline.targets = Some(Targets::new(device, &pipeline.blit_layout, &pipeline.uniforms, (at.width, at.height)));
         }
-        pipeline.used = true;
+        pipeline.used.drawn();
         let corner = Point::new((bounds.x * scale).round().max(0.0) as u32, (bounds.y * scale).round().max(0.0) as u32);
         pipeline.at = Rectangle { x: at.x + corner.x, y: at.y + corner.y, ..at };
         let frame = Frame { view_proj: cropped(&self.frame.view_proj, at, size), ..self.frame.clone() };

@@ -185,7 +185,7 @@ pub struct Pipeline {
     blit_layout: wgpu::BindGroupLayout,
     srgb: bool,
     targets: Option<(Targets, wgpu::TextureView)>,
-    used: bool,
+    used: crate::ui::trim3d::Use,
 }
 
 fn premultiplied(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> {
@@ -249,10 +249,10 @@ impl Shared<'_> {
 
 impl shader::Pipeline for Pipeline {
     fn trim(&mut self) {
-        if !self.used {
+        // Not at the first trim without a draw (see `ui::trim3d`): another window's frame is one.
+        if self.used.trimmed() {
             self.targets = None;
         }
-        self.used = false;
     }
 
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
@@ -348,7 +348,7 @@ impl shader::Pipeline for Pipeline {
             blit_layout,
             srgb: format.is_srgb(),
             targets: None,
-            used: false,
+            used: crate::ui::trim3d::Use::new(),
         }
     }
 }
@@ -395,7 +395,7 @@ impl shader::Primitive for Draw {
         let scale = viewport.scale_factor();
         let (x, y, w, h) = physical(bounds, scale, max);
         pipeline.targets(device, (w, h));
-        pipeline.used = true;
+        pipeline.used.drawn();
         queue.write_buffer(&pipeline.uniforms, 0, &self.0.bytes(pipeline.srgb, (w, h), scale, [x as f32, y as f32]));
         if self.0.roll != super::RollMod::Off {
             queue.write_buffer(&pipeline.marks, 0, &self.0.mark_bytes());
