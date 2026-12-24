@@ -149,6 +149,62 @@ fn undo_and_redo_reach_across_a_restart() {
     assert_eq!(doc(&a), states[2].0);
 }
 
+/// How a project is looked at and what it is called are no undo steps: saved with only those
+/// changed, it opens on the step it was left on, and the first undo undoes that step.
+#[test]
+fn a_project_saved_with_only_its_view_changed_opens_on_the_step_it_was_left_on() {
+    let dir = TempDir::new("tangents-history-view");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = boot(&store);
+    a.studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
+    settle(&mut a);
+    a.projects.save(&mut a.studio).unwrap();
+    let left = (steps(&a), head_label(&a));
+    a.projects.rename("another name");
+    a.projects.set_height(a.studio.synth, Some(77.0));
+    a.projects.set_tab(crate::model::mix::Channel::Inst(0));
+    a.projects.save(&mut a.studio).unwrap();
+    drop(a);
+    let mut a = boot(&store);
+    assert_eq!(a.projects.meta.name, "another name", "the view as saved");
+    assert_eq!((steps(&a), head_label(&a)), left, "no step for it");
+    let before = doc(&a);
+    let _ = a.update(Message::Undo);
+    assert_ne!(doc(&a), before, "the first undo undoes the last step");
+}
+
+/// A step taken back for good (a take thrown away, whose files go) is not what redo leads to,
+/// now or after the project is opened anew.
+#[test]
+fn a_step_taken_back_for_good_is_never_redone() {
+    let dir = TempDir::new("tangents-history-forget");
+    let store = Store::new(dir.to_path_buf());
+    let mut a = boot(&store);
+    a.studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
+    settle(&mut a);
+    let kept = doc(&a);
+    a.studio.action("bars", |s, k| s.set_bars(k, 3)).unwrap();
+    settle(&mut a);
+    assert_eq!(steps(&a), 3);
+    a.history(false);
+    a.drop_redo();
+    settle(&mut a);
+    assert_eq!((doc(&a), steps(&a)), (kept.clone(), 2), "taken back, and out of the history");
+    let _ = a.update(Message::Redo);
+    assert_eq!(doc(&a), kept, "nothing to redo");
+    a.projects.save(&mut a.studio).unwrap();
+    drop(a);
+    let mut a = boot(&store);
+    assert_eq!(steps(&a), 2, "nor after a restart");
+    let _ = a.update(Message::Redo);
+    assert_eq!(doc(&a), kept);
+    // What is done next follows the step kept.
+    a.studio.action("bars", |s, k| s.set_bars(k, 4)).unwrap();
+    settle(&mut a);
+    let _ = a.update(Message::Undo);
+    assert_eq!(doc(&a), kept);
+}
+
 /// Audio a kept step uses stays; a trim that keeps none of them sends it to the trash.
 #[test]
 fn audio_stays_while_a_step_uses_it_and_a_trim_frees_it() {

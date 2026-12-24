@@ -165,7 +165,16 @@ enum Record {
     Step(Step),
     Head { id: String, time: String },
     Audio { source: AudioKey, path: String },
+    /// Step `id` and all that follows it are no longer part of the history (a step taken back
+    /// for good, see [`History::forget`]). A tangents from before this record reads past it
+    /// and still shows the step.
+    Forget { id: String },
 }
+
+/// What a step restores of the tangents file (see `app::history::meta_at`). The rest of the file
+/// is how the project is looked at and what it is called: a change there is no step.
+const STEP_FIELDS: [&str; 10] =
+    ["shapes", "grid", "tracks", "matrix", "sections", "scratchpad", "progressions", "structures", "note_links", "chords"];
 
 /// The history as known: its steps, the current one, and what the log says about audio.
 #[derive(Debug, Default)]
@@ -356,6 +365,33 @@ impl Tree {
             Record::Audio { source, path } => {
                 self.aliases.insert(source, path);
             }
+            Record::Forget { id } => self.forget(&id),
+        }
+    }
+
+    /// Step `id` and every step after it leave the tree. Was one of them current, the step
+    /// before `id` is.
+    fn forget(&mut self, id: &str) {
+        if !self.steps.contains_key(id) {
+            return;
+        }
+        let before = self.steps.get(id).and_then(|s| s.parent.clone());
+        let mut gone = HashSet::new();
+        let mut next = vec![id.to_string()];
+        while let Some(x) = next.pop() {
+            if gone.insert(x.clone()) {
+                next.extend(self.kids.remove(&x).unwrap_or_default());
+            }
+        }
+        self.steps.retain(|k, _| !gone.contains(k));
+        self.order.retain(|k| !gone.contains(k));
+        self.visits.retain(|k, _| !gone.contains(k));
+        self.damaged.retain(|k| !gone.contains(k));
+        for kids in self.kids.values_mut() {
+            kids.retain(|k| !gone.contains(k));
+        }
+        if self.head.as_ref().is_some_and(|h| gone.contains(h)) {
+            self.head = before.filter(|b| self.steps.contains_key(b));
         }
     }
 
@@ -440,6 +476,7 @@ enum Job {
     Step { step: Step, session: Arc<Session>, meta: Box<ProjectFile> },
     Opened { id: String, session: Arc<Session>, meta: Box<ProjectFile>, mark: u64, reply: Sender<()> },
     Head { id: String },
+    Forget { id: String },
     Audio { key: AudioKey, path: String },
     Flush(Sender<()>),
     Survey { in_use: InUse, reply: Sender<Result<Survey, String>> },
@@ -549,6 +586,19 @@ impl History {
         s.tree.visit(id);
         drop(s);
         self.send(Job::Head { id: id.to_string() });
+    }
+
+    /// Step `id` and all that follows it are taken out of the history: a step taken back for
+    /// good (a take thrown away, whose files go), which redo must not lead to again, now or after
+    /// the project is opened anew. Their objects go with the next trim.
+    pub fn forget(&self, id: &str) {
+        let mut s = lock(&self.shared);
+        if !s.tree.steps.contains_key(id) {
+            return;
+        }
+        s.tree.forget(id);
+        drop(s);
+        self.send(Job::Forget { id: id.to_string() });
     }
 
     /// Step `id` is current for now, not yet written (the timeline's handle on its way):
@@ -1112,6 +1162,12 @@ impl Worker {
                     self.trouble(e);
                 }
             }
+            Job::Forget { id } => {
+                self.tracks_of.remove(&id);
+                if let Err(e) = self.append(&Record::Forget { id }) {
+                    self.trouble(e);
+                }
+            }
             Job::Audio { key, path } => {
                 if let Err(e) = self.append(&Record::Audio { source: key, path }) {
                     self.trouble(e);
@@ -1224,17 +1280,21 @@ impl Worker {
         let current = head.as_deref().and_then(|h| lock(&self.shared).tree.step(h).cloned());
         let (root, tracks) = self.store_session(session)?;
         let tangents = self.objects.store(serde_json::to_value(meta).map_err(|e| e.to_string())?)?;
-        // The session's name is the file's when opened, and the zoom (a changed length is fitted,
-        // see `app::bars`) no undo step: not changes.
+        // The session's name is the file's when opened: not a change.
         let same = |was: &str, is: &str, but: &str| {
             was == is || {
                 let without = |h: &str| self.objects.json(h).ok().map(|mut v| v.as_object_mut().map(|m| m.remove(but)).map(|_| v));
                 matches!((without(was), without(is)), (Some(a), Some(b)) if a == b)
             }
         };
+        // Of the tangents file, what a step restores: the tab shown, the zoom (a changed length
+        // is fitted, see `app::bars`), heights, colours and the project's name are no undo
+        // steps, so a project saved with only those changed opens on the step it was left on.
+        let content = |h: &str| self.objects.json(h).ok().map(|v| STEP_FIELDS.map(|k| v.get(k).cloned()));
+        let same_content = |was: &str, is: &str| was == is || matches!((content(was), content(is)), (Some(a), Some(b)) if a == b);
         if let Some(c) = &current
             && same(&c.session, &root, "name")
-            && same(&c.tangents, &tangents, "zoom")
+            && same_content(&c.tangents, &tangents)
         {
             self.tracks_of.insert(c.id.clone(), tracks);
             return Ok(());

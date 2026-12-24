@@ -852,7 +852,7 @@ impl Tangents {
                     if self.studio.engine.undo_history().len() > before {
                         let r = self.studio.undo().map(|_| ());
                         self.report(r);
-                        self.studio.engine.drop_redo();
+                        self.drop_redo();
                     }
                     let (x, y) = self.pad_at(ch, slot, ids, reset);
                     if (x - reset.0).abs() > 1e-6 || (y - reset.1).abs() > 1e-6 {

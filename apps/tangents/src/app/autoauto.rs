@@ -709,7 +709,7 @@ impl Tangents {
             self.history(false);
             guard += 1;
         }
-        self.studio.engine.drop_redo();
+        self.drop_redo();
         // The app as the document now is (the canvas's shapes under its restored mark), before
         // anything is made on top of it.
         self.sync();
