@@ -327,7 +327,7 @@ impl Tangents {
             | Message::GroupsOpen(..) | Message::CanvasListLeave(..) | Message::TrackHeight(..) | Message::Perf(..) | Message::Loop(..)
             | Message::AddHover(..) | Message::Gallery(..) | Message::Move(..) | Message::InRow(..) | Message::Bound(..) | Message::Auto(..)
             | Message::MidiFile(..) | Message::Bring(..) | Message::Phone(..) | Message::Look(..) | Message::History(..) | Message::Rewind(..)
-            | Message::Sess(..) => {}
+            | Message::Sess(..) | Message::Autos(..) => {}
         }
         Task::none()
     }
