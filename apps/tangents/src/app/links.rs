@@ -6,15 +6,17 @@ use super::Tangents;
 use crate::ui::links;
 
 impl Tangents {
-    /// The linked shapes' lines on the canvas; none (and no work) while nothing is linked.
+    /// The selected shapes' lines to their linked copies on the canvas; none (and no work) while
+    /// nothing linked is selected.
     pub(super) fn link_groups(&self) -> Vec<links::Group> {
-        if self.canvas.shapes.iter().all(|s| s.link == 0) {
+        let picked: Vec<u64> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).map(|s| s.link).filter(|l| *l != 0).collect();
+        if picked.is_empty() {
             return Vec::new();
         }
         let (insts, curves, groups) = (self.inst_flags(), self.curve_flags(), self.group_view_flags().1);
         let hidden = |s: &crate::model::shapes::Shape| {
             let layer = if s.mod_curve { curves.1 } else { insts.get(s.inst).is_some_and(|f| f.1) };
-            layer || s.group.iter().any(|g| groups.contains(g))
+            !picked.contains(&s.link) || layer || s.group.iter().any(|g| groups.contains(g))
         };
         links::groups(&self.shown_shapes(), self.canvas_view(), self.view.roll_size, hidden, self.editable_mask())
     }

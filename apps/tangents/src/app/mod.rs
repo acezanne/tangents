@@ -19,6 +19,7 @@ pub mod edge_handles;
 pub mod events;
 mod autorepeat;
 mod links;
+mod lit;
 pub mod tempo_lock;
 mod stairs;
 mod wrap_draw;
@@ -480,6 +481,8 @@ pub enum Message {
     Project(project_panel::PanelMsg),
     /// "Create to-do" with a capture, and the ripples (see `todo_pick`).
     Todo(todo_pick::TodoMsg),
+    /// Where the controls lit at this time are (see `lit`).
+    Lit(Instant, Vec<(usize, iced::Rectangle)>),
     /// The quick tool switch (see `quick_tool`).
     Quick(quick_tool::QuickMsg),
     /// The settings' "open log folder".
@@ -872,6 +875,8 @@ pub struct Tangents {
     /// The project panel's own state (see `project_panel`).
     pub(crate) pp: project_panel::ProjectPanel,
     pub(crate) todo: todo_pick::TodoPick,
+    /// What the last apply changed, lit for a moment.
+    pub(crate) lit: Option<lit::Lit>,
     /// The quick tool switch (see `quick_tool`).
     pub(crate) qt: quick_tool::QuickTool,
     /// The last save before quitting failed: the next close quits anyway.
@@ -1905,7 +1910,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             return true;
         }
         "noise" | "noise-busy" | "noise-held" | "noise-pick" => return look_noise(app, name),
-        "events" | "events:open" | "events:menu" | "events:chords" | "events:chords-menu" => return events::look::look(app, name),
+        _ if name == "events" || name.starts_with("events:") => return events::look::look(app, name),
         "duck" | "duck-pick" => {
             let ch = Channel::Inst(0);
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
@@ -2277,6 +2282,7 @@ impl Tangents {
             dots: lead::Dots::default(),
             pp: project_panel::ProjectPanel::default(),
             todo: todo_pick::TodoPick::default(),
+            lit: None,
             qt: quick_tool::QuickTool::default(),
             quit_anyway: false,
             locking: false,
@@ -2385,6 +2391,11 @@ impl Tangents {
         self.autos_follow();
         self.lane_fit_follow();
         self.length_follow(&length);
+        // Where the controls just applied to are (see `lit`).
+        let task = match self.lit_look() {
+            Some(look) => Task::batch([task, look]),
+            None => task,
+        };
         // A lane just opened low in the inspector: scrolled into view (see `autoauto`).
         match self.auto_reveal() {
             Some(reveal) => Task::batch([task, reveal]),
@@ -2624,6 +2635,7 @@ impl Tangents {
             Message::MarginWheel(d) => return self.margin_wheel(d),
             Message::Project(m) => return self.project_panel_msg(m),
             Message::Todo(m) => return self.todo_msg(m),
+            Message::Lit(since, found) => self.lit_found(since, &found),
             Message::Quick(m) => return self.quick_msg(m),
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
@@ -3256,6 +3268,7 @@ impl Tangents {
         if self.status.as_ref().is_some_and(|s| now.duration_since(s.1) > STATUS_FOR) {
             self.status = None;
         }
+        self.lit_tick();
         // Not in the middle of a gesture (a save there would write a whole, consistent state,
         // only a needless one, and stall the drag); one held very long is saved through.
         if !self.gesture_in_progress() || self.projects.waiting(now) > GESTURE_SAVE_AFTER {

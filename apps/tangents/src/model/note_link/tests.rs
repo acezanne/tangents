@@ -217,11 +217,12 @@ fn links_read_back_as_they_were() {
 }
 
 #[test]
-fn the_topmost_links_and_the_selections_are_the_ones_to_find() {
+fn only_the_selections_links_are_the_ones_to_find() {
     let of = |group: u64, copy: usize, from: i64, to: i64, lanes: Option<(u8, u8)>| Shown { group, copy, from, to, lanes, pen: false, differs: Vec::new(), gone: Vec::new(), added: Vec::new() };
     // Whole bars linked (1), a selection in them linked (2), a selection beside them (3).
     let s = [of(1, 0, 0, 960, None), of(1, 1, 960, 1920, None), of(2, 0, 0, 240, Some((3, 4))), of(2, 1, 480, 720, Some((3, 4))), of(3, 0, 1920, 2160, Some((3, 3))), of(3, 1, 2400, 2640, Some((3, 3)))];
-    assert_eq!(found(&s, &[]), [1, 3], "a level down is left out");
-    assert_eq!(found(&s, &[(3, 500)]), [1, 2, 3], "unless the selection is in it");
-    assert_eq!(found(&s, &[(7, 500)]), [1, 3], "another lane is not");
+    assert!(found(&s, &[]).is_empty(), "nothing selected: none");
+    assert_eq!(found(&s, &[(3, 500)]), [1, 2], "those the selection is in");
+    assert_eq!(found(&s, &[(7, 500)]), [1], "another lane is not in the second");
+    assert!(found(&s, &[(3, 3000)]).is_empty(), "a selection in no copy");
 }

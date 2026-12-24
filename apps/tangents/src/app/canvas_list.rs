@@ -25,6 +25,8 @@
 //!
 //! Folded, the lane's handle lies under the list, in the canvas' corner.
 //!
+//! Groups, while there are any, are the topmost rows.
+//!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
 //! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
 //! selects them all and fits the canvas to them. Their flags are kept with the instruments', by
@@ -241,7 +243,8 @@ impl Tangents {
         let flags = self.inst_flags();
         let active = self.studio.active;
         let compact = self.list_compact();
-        let mut col = Column::new().spacing(0);
+        // The groups first (see the module notes).
+        let mut col = self.group_rows().into_iter().fold(Column::new().spacing(0), Column::push);
         for (i, inst) in insts.iter().enumerate().take(MOST) {
             let n = self.canvas.shapes.iter().filter(|s| s.inst == i && !s.mod_curve).count();
             let on = i == active;
@@ -282,9 +285,6 @@ impl Tangents {
                 container(text(format!("+{} more", insts.len() - MOST)).type_size(theme::TEXT_SM).color(theme::text_faint()))
                     .padding(Padding { left: INSIDE_X - MARGIN_X + 18.0, ..Padding::ZERO }),
             );
-        }
-        for r in self.group_rows() {
-            col = col.push(r);
         }
         if let Some(r) = self.curves_row() {
             col = col.push(r);
@@ -575,6 +575,41 @@ mod tests {
         let _ = a.update(Message::CanvasFlag(1, Flag::Hide));
         click(&mut a, 1.0, 2.0);
         assert_eq!(a.view.shape_sel, vec![1]);
+    }
+
+    #[test]
+    fn the_groups_are_the_topmost_rows() {
+        #[derive(Default)]
+        struct Texts(Vec<(String, f32)>);
+        impl iced::advanced::widget::Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+                self.0.push((text.to_string(), bounds.y));
+            }
+        }
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else { return };
+        assert!(crate::app::look_step(&mut look.app, "group-demo"));
+        look.settle(&[]);
+        let size = iced::Size::new(600.0, 600.0);
+        // As few groups as show, and more than do (folded under "groups").
+        for first in ["group 1", "groups"] {
+            if first == "groups" {
+                for k in 0..4 {
+                    let s = Shape { group: vec![10 + k], ..look.app.canvas.shapes[0].clone() };
+                    look.app.canvas.shapes.push(s);
+                }
+            }
+            let list = look.app.canvas_list().unwrap();
+            let mut t = Texts::default();
+            let mut other = crate::look::Look::new(Tangents::boot(None)).unwrap();
+            other.operate_on(list, size, &mut t);
+            let y = |w: &str| t.0.iter().find(|x| x.0 == w).unwrap_or_else(|| panic!("{w} in {:?}", t.0)).1;
+            let least = t.0.iter().map(|x| x.1).fold(f32::INFINITY, f32::min);
+            assert!((y(first) - least).abs() < 4.0, "{first} first: {:?}", t.0);
+            assert!(y(first) < y("curves"));
+        }
     }
 
     #[test]

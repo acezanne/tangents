@@ -209,6 +209,24 @@ fn deleting_leaves_the_others_linked_and_the_last_one_alone() {
 }
 
 #[test]
+fn the_lines_and_scissors_show_only_for_the_selected_shapes_copies() {
+    let mut a = three();
+    let mut all = a.canvas.shapes.clone();
+    all.extend([curve().shifted(0.0, 5.0), curve().shifted(4.0, 5.0), curve().shifted(8.0, 9.0)]);
+    crate::model::link::join(&mut all, 3, 4);
+    a.edit_shapes("another pair and one alone", all);
+    let of = |a: &Tangents| a.link_groups().iter().map(|g| g.stems.iter().map(|s| s.shape).collect::<Vec<_>>()).collect::<Vec<_>>();
+    a.view.shape_sel = Vec::new();
+    assert!(of(&a).is_empty(), "nothing selected");
+    a.view.shape_sel = vec![5];
+    assert!(of(&a).is_empty(), "one linked to nothing");
+    a.view.shape_sel = vec![1];
+    assert_eq!(of(&a), [vec![0, 1, 2]]);
+    a.view.shape_sel = vec![1, 3];
+    assert_eq!(of(&a), [vec![0, 1, 2], vec![3, 4]]);
+}
+
+#[test]
 fn the_scissors_unlink_one_in_one_step_and_have_a_tip() {
     let mut a = three();
     let groups = a.link_groups();
@@ -294,6 +312,7 @@ fn pasted_into_another_project_they_are_linked_among_themselves_only() {
 fn copies_on_two_tracks_connect_and_a_hidden_tracks_leave_an_open_end() {
     let mut a = app(vec![curve()]);
     a.duplicate_channel(crate::model::mix::Channel::Inst(0));
+    a.view.shape_sel = vec![0];
     let g = a.link_groups();
     assert_eq!((g.len(), g[0].stems.len()), (1, 2));
     a.view.shape_sel = vec![1];

@@ -694,6 +694,34 @@ fn the_lane_draws_no_playhead_while_the_song_plays() {
     assert_eq!(beam(&a), None);
 }
 
+#[test]
+fn a_loops_length_reads_in_bars_and_beats() {
+    let four = (4.0, 1.0);
+    for (beats, says) in [(4.0, "1 bar"), (8.0, "2 bars"), (9.0, "2 bars 1 beat"), (7.0, "1 bar 3 beats"), (1.0, "1 beat"), (2.5, "2.5 beats"), (0.0, "0 beats")] {
+        assert_eq!(bars_beats(beats, four), says);
+    }
+    assert_eq!(bars_beats(4.5, (3.0, 0.5)), "1 bar 3 beats", "six eighths a bar");
+}
+
+#[test]
+fn a_short_loops_strip_is_as_wide_as_its_words_and_stays_over_the_lane() {
+    let mut a = rig();
+    a.sections.fake = None;
+    note_at(&mut a, 4.0, 0.0, 60);
+    note_at(&mut a, 60.0, 30.0, 62);
+    a.events_refresh();
+    let (end, o) = (a.events.cap.end(), a.events.cap.origin);
+    for room in [400.0, 1100.0] {
+        for (from, to) in [(0.0, 1.0), (end - 1.0, end), (end / 2.0, end / 2.0 + 1.0), (0.0, end)] {
+            a.events.region = Some(Region { from: o + from, to: o + to, unit: 1.0 });
+            let (x, w) = a.events_over_at(room).unwrap();
+            assert!(x >= 0.0 && x + w <= room + 0.01 && w >= 100.0, "{from}..{to} in {room}: {x} {w}");
+        }
+    }
+    a.events.region = None;
+    assert!(a.events_over_at(400.0).is_none());
+}
+
 // ---- an action's message over the lane (see `status_pill`) ---------------------------------
 
 /// The texts of the window with where they are.
@@ -875,6 +903,7 @@ fn the_navigator_forgets_what_is_older_than_the_memorys_reach() {
 #[derive(Default)]
 struct Seen {
     slot: Option<iced::Rectangle>,
+    strip: Option<iced::Rectangle>,
     texts: Vec<(String, iced::Rectangle)>,
 }
 
@@ -885,6 +914,8 @@ impl iced::advanced::widget::Operation for Seen {
     fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
         if id == Some(&iced::advanced::widget::Id::new(SLOT_ID)) {
             self.slot = Some(bounds);
+        } else if id == Some(&iced::advanced::widget::Id::new(LOOP_STRIP_ID)) {
+            self.strip = Some(bounds);
         }
     }
     fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
@@ -953,7 +984,6 @@ fn in_the_window_the_lane_picks_at_its_new_height_and_apply_and_cancel_stand_ove
         let r = look.app.events.region.expect("a loop");
         let span = (0.0, end);
         let lx = |at: f64| left + crate::ui::scope_lane::x_in(right - left, span, at - o);
-        let centre = (lx(r.from) + lx(r.to)) / 2.0;
         let look_over = look.app.events_over_at(right - left);
         let s = seen(&mut look);
         let find = |w: &str| s.texts.iter().find(|(t, _)| t == w).map(|(_, r)| *r).unwrap_or_else(|| panic!("{size}: {w} in {:?}, over {:?}", s.texts.iter().map(|t| &t.0).collect::<Vec<_>>(), look_over));
@@ -962,8 +992,20 @@ fn in_the_window_the_lane_picks_at_its_new_height_and_apply_and_cancel_stand_ove
             assert!(b.y + b.height <= top && b.y >= top - 40.0, "{size}: {w} above the lane at {top}: {b:?}");
             assert!(b.x >= left - 1.0 && b.x + b.width <= right + 1.0, "{size}: {w} within the lane: {b:?}");
         }
-        let pair = (ap.x + ca.x + ca.width) / 2.0;
-        assert!((pair - centre).abs() < 40.0, "{size}: over the loop at {centre}: {pair}");
+        // The strip lies on the loop, from its start to its end, on the lane's upper edge, with
+        // its length at its end.
+        let strip = s.strip.expect("the strip");
+        assert!((strip.x - lx(r.from)).abs() < 1.0 && (strip.x + strip.width - lx(r.to)).abs() < 1.0 || strip.width > lx(r.to) - lx(r.from), "{size}: {strip:?}");
+        assert!((strip.y + strip.height - top).abs() < 0.6 && strip.x >= left - 0.5 && strip.x + strip.width <= right + 0.5);
+        let long = find("2 bars");
+        assert!(ap.x < ca.x && ca.x + ca.width < long.x && long.x + long.width <= strip.x + strip.width - 7.0, "{size}: in one line, clear of its end");
+        // One end dragged: it follows.
+        let _ = look.app.update(Message::Events(EventsMsg::Lane(LaneInput::Pick { a, b: b - bar, bars: true })));
+        look.settle(&[]);
+        assert!(seen(&mut look).texts.iter().any(|(t, _)| t == "1 bar"), "{size}: while dragged");
+        let _ = look.app.update(Message::Events(EventsMsg::Lane(LaneInput::Pick { a, b, bars: true })));
+        let _ = look.app.update(Message::Events(EventsMsg::Lane(LaneInput::Release)));
+        look.settle(&[]);
         assert!(margin(&mut look).is_empty(), "{size}: still none in the margin");
         let press = |look: &mut crate::look::Look, b: iced::Rectangle| look.click_messages(Point::new(b.center_x(), b.center_y()));
         assert!(press(&mut look, ap).iter().any(|m| matches!(m, Message::Events(EventsMsg::Apply))), "{size}: apply");

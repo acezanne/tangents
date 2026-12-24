@@ -39,6 +39,7 @@
 //! still as new things come in, and its hint reads "now ›" (a press there follows again). A loop
 //! picks in the window shown.
 
+use super::lit::Mark;
 use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region};
 use crate::model::events::{self as ev, Cat, EventMemory, EventPrefs, Now};
@@ -63,13 +64,15 @@ pub mod tap;
 pub const LANE_H: f32 = scope_lane::HEIGHT * 0.6;
 /// The lane's tooltip: how a loop is picked.
 pub const PICK_TIP: &str = "pick a loop: upper half beats, lower bars";
-/// "apply" and "cancel" over a picked loop: their widths, height, the space between them and
-/// the room under them (above the lane).
-pub const APPLY_W: f32 = 70.0;
-pub const CANCEL_W: f32 = 76.0;
-pub const LOOP_BUTTON_H: f32 = 18.0;
-const LOOP_BUTTON_GAP: f32 = 4.0;
-const LOOP_BUTTON_LIFT: f32 = 2.0;
+/// The strip over a picked loop ("apply", "cancel", how long it is): its height, the space
+/// between its words and at its ends, the checkmark's size and the space after it.
+pub const LOOP_STRIP_H: f32 = 18.0;
+const LOOP_STRIP_GAP: f32 = 12.0;
+const LOOP_STRIP_PAD: f32 = 8.0;
+const CHECK: f32 = 11.0;
+const CHECK_GAP: f32 = 4.0;
+/// The strip's id, for the window's tests.
+pub const LOOP_STRIP_ID: &str = "events.loop";
 /// A category's lane, open (tall enough to take picks).
 pub const SUB_H: f32 = 44.0;
 /// Room above the lane, and between the open lanes.
@@ -739,8 +742,8 @@ impl Tangents {
             self.status = Some(("nothing in the loop to apply".into(), Instant::now()));
             return;
         }
-        let (_, name) = self.new_part(r.beats(), steps);
-        self.status = Some((format!("kept as part {name}"), Instant::now()));
+        let (id, name) = self.new_part(r.beats(), steps);
+        self.say_lit(format!("kept as part {name}"), vec![Mark::Part(id)], Vec::new());
         self.events_clear();
     }
 
@@ -821,7 +824,12 @@ impl Tangents {
     /// it (the lane dimmed only there), a thin edge; a long one cut short. Nothing takes the
     /// pointer (text and containers only). An empty slot while there is none.
     fn status_pill(&self, room: f32) -> Element<'_, Message> {
-        let Some((words, _)) = &self.status else { return space().width(0).height(0).into() };
+        let Some((words, _)) = self.status.as_ref().filter(|_| !self.status_beside()) else { return space().width(0).height(0).into() };
+        self.pill(words, room)
+    }
+
+    /// The message `words` as a pill in `room`, as strong as it shows now.
+    pub(super) fn pill<'a>(&self, words: &str, room: f32) -> Element<'a, Message> {
         let a = self.status_alpha();
         let words = crate::ui::toolbar::cut_in(words, (room - 2.0 * PILL_PAD_X - 12.0).max(46.0), |s| theme::text_w(s, theme::TEXT_SM));
         let pill = text(words).type_size(theme::TEXT_SM).color(theme::fade(theme::text(), a)).wrapping(text::Wrapping::None);
@@ -934,22 +942,31 @@ impl Tangents {
         tooltip(btn, tip, tooltip::Position::Left).gap(4).into()
     }
 
-    /// Where "apply" and "cancel" go over a lane `room` wide (their row's left, from the lane's
-    /// left edge): just above the loop, centred over it, kept within the lane. None: no
-    /// loop picked (or the lane is not shown).
-    pub(super) fn events_over_at(&self, room: f32) -> Option<f32> {
+    /// Where the strip with "apply", "cancel" and the loop's length lies over a lane `room` wide
+    /// (its left, from the lane's left edge, and its width): on the loop, from its start to its
+    /// end; over one too short for the words as wide as they are, centred, kept within the lane.
+    /// None: no loop picked (or the lane is not shown).
+    pub(super) fn events_over_at(&self, room: f32) -> Option<(f32, f32)> {
         if self.events.prefs.hidden || self.sections.take.is_some() {
             return None;
         }
         let r = self.events.region?;
         let o = self.events.cap.origin;
-        let mid = scope_lane::x_in(room, self.events_span(), (r.from + r.to) / 2.0 - o);
-        let w = APPLY_W + LOOP_BUTTON_GAP + CANCEL_W;
-        Some((mid - w / 2.0).clamp(0.0, (room - w).max(0.0)))
+        let x = |at: f64| scope_lane::x_in(room, self.events_span(), at - o).clamp(0.0, room);
+        let (a, b) = (x(r.from.min(r.to)), x(r.from.max(r.to)));
+        let word = |s: &str| theme::text_w(s, theme::TEXT_SM);
+        let least = 2.0 * LOOP_STRIP_PAD + CHECK + CHECK_GAP + word("apply") + word("cancel") + word(&self.events_loop_length()) + 3.0 * LOOP_STRIP_GAP + 4.0;
+        let w = (b - a).max(least).min(room);
+        Some((((a + b - w) / 2.0).clamp(0.0, (room - w).max(0.0)), w))
     }
 
-    /// Over the window, between the toolbar (or the key panel) and the lane: "apply" and
-    /// "cancel" above a picked loop, and the lane's tooltip above its right end while the pointer
+    /// How long the picked loop is, in bars and beats (none picked: nothing).
+    fn events_loop_length(&self) -> String {
+        self.events.region.map_or_else(String::new, |r| bars_beats(r.beats().abs(), self.events_bar()))
+    }
+
+    /// Over the window, between the toolbar (or the key panel) and the lane: on a
+    /// picked loop a strip on the secondary ground with "apply", "cancel" and its length, and the lane's tooltip above its right end while the pointer
     /// rests on it. Always the same widgets (empty and no width while they do not show), so the
     /// tree keeps its shape.
     pub(super) fn events_over_layer(&self) -> Element<'_, Message> {
@@ -959,23 +976,31 @@ impl Tangents {
         // The lane's top left in the window (the history's timeline is wider than the rail).
         let side = if self.hist.rewind.is_some() { self.rewind_width() - theme::RAIL_W } else { 0.0 };
         let left = self.canvas_origin().0 + side + crate::model::viewport::GUTTER;
-        let y = super::tool_row::TOP + self.key_panel_h() + PAD - LOOP_BUTTON_LIFT - LOOP_BUTTON_H;
-        let x = left + at.unwrap_or(0.0);
+        let y = super::tool_row::TOP + self.key_panel_h() + PAD - LOOP_STRIP_H;
+        let (x, w) = at.map_or((left, 0.0), |(x, w)| (left + x, w));
         let picked = at.is_some();
         let what = if picked { format!("{}\n", self.events_hint()) } else { String::new() };
         let apply_words = format!(
             "{what}apply the loop: its chords make the next part; notes or curves in it, a menu (one way only: applied at once; controller data no matrix row reads is shown, not applied)"
         );
-        let apply = loop_button(Icon::Check, "apply", APPLY_W, true, picked.then_some(EventsMsg::Apply), apply_words);
+        let apply = loop_link(true, "apply", picked.then_some(EventsMsg::Apply), apply_words);
         // Made only while the menu is open (it reads the loop's contents).
         let items = if self.events.menu { self.events_menu_items() } else { Vec::new() };
         let menu = (!items.is_empty()).then(|| crate::ui::menu::panel(crate::ui::menu::list(items, None, 320.0, 200.0)));
         let apply = crate::ui::popover::anchored(apply, menu, crate::ui::popover::Align::Start, Message::Events(EventsMsg::Menu(false)));
-        let cancel = loop_button(Icon::Reset, "cancel", CANCEL_W, false, picked.then_some(EventsMsg::Clear), "let the loop go (esc)".into());
-        let buttons = container(row![apply, cancel].spacing(LOOP_BUTTON_GAP))
-            .width(if picked { Length::Shrink } else { Length::Fixed(0.0) })
-            .height(LOOP_BUTTON_H)
-            .clip(true);
+        let cancel = loop_link(false, "cancel", picked.then_some(EventsMsg::Clear), "let the loop go (esc)".into());
+        let long = text(self.events_loop_length()).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None);
+        let line = row![apply, cancel, space().width(Length::Fill), long].spacing(LOOP_STRIP_GAP).align_y(Alignment::Center);
+        let strip = container(container(line).padding([0.0, LOOP_STRIP_PAD]).center_y(Length::Fill))
+            .width(w)
+            .height(LOOP_STRIP_H)
+            .clip(true)
+            .id(LOOP_STRIP_ID)
+            .style(|_| container::Style {
+                background: Some(iced::Background::Color(theme::secondary_ground())),
+                border: iced::Border { radius: iced::border::top(4.0), ..iced::Border::default() },
+                ..container::Style::default()
+            });
         // The tooltip (see `tips`): after its delay, while no loop is picked.
         let tip_on = main
             && !picked
@@ -989,7 +1014,7 @@ impl Tangents {
             .style(theme::popover);
         let tip = container(tip).width(if tip_on { Length::Shrink } else { Length::Fixed(0.0) }).clip(true);
         iced::widget::stack![
-            pin(buttons).x(x).y(y).width(Length::Fill).height(Length::Fill),
+            pin(strip).x(x).y(y).width(Length::Fill).height(Length::Fill),
             pin(tip).x(left + (room - tip_w).max(0.0)).y(y).width(Length::Fill).height(Length::Fill),
         ]
         .into()
@@ -1028,24 +1053,45 @@ impl Tangents {
     }
 }
 
-/// "apply" or "cancel" over a picked loop: an icon and its word in an action pill (the main
-/// one in the accent), `w` wide, on the window's ground so it reads over the chord row.
-fn loop_button<'a>(which: Icon, word: &'static str, w: f32, primary: bool, m: Option<EventsMsg>, words: String) -> Element<'a, Message> {
-    let c = if primary { theme::text() } else { theme::text_dim() };
-    let face = row![icon(which, 12.0, c), text(word).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center);
-    let btn = button(container(face).center_x(Length::Fill).center_y(Length::Fill))
-        .width(w)
-        .height(LOOP_BUTTON_H)
-        .padding([0, 8])
-        .style(crate::ui::controls::action_style(primary))
-        .on_press_maybe(m.map(Message::Events));
-    let ground = container(btn).style(|_| container::Style {
-        background: Some(iced::Background::Color(theme::background())),
-        border: iced::Border { radius: 999.0.into(), ..iced::Border::default() },
-        ..container::Style::default()
+/// "apply" (`main`: a checkmark in the accent before it) or "cancel" on a picked loop's strip:
+/// plain words, brighter under the pointer.
+fn loop_link<'a>(main: bool, word: &'static str, m: Option<EventsMsg>, words: String) -> Element<'a, Message> {
+    let word = text(word).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None);
+    let mut face = row![].spacing(CHECK_GAP).align_y(Alignment::Center);
+    if main {
+        face = face.push(icon(Icon::Check, CHECK, theme::accent()));
+    }
+    let btn = button(container(face.push(word)).center_y(Length::Fill)).height(LOOP_STRIP_H).padding(0).style(move |_, status| button::Style {
+        background: None,
+        text_color: match status {
+            button::Status::Hovered | button::Status::Pressed => theme::text(),
+            _ if main => theme::fade(theme::text(), 0.85),
+            _ => theme::text_dim(),
+        },
+        ..button::Style::default()
     });
     let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover);
-    tooltip(ground, tip, tooltip::Position::Top).gap(4).into()
+    tooltip(btn.on_press_maybe(m.map(Message::Events)), tip, tooltip::Position::Top).gap(4).into()
+}
+
+/// `beats` (quarter notes) in bars and beats of `bar` and `beat` quarters: "2 bars 1 beat".
+fn bars_beats(beats: f64, (bar, beat): (f64, f64)) -> String {
+    let beat = beat.max(1e-9);
+    let per = (bar / beat).round().max(1.0);
+    let all = (beats / beat * 100.0).round() / 100.0;
+    let bars = (all / per).floor();
+    let rest = ((all - bars * per) * 100.0).round() / 100.0;
+    let word = |n: f64, one: &str| format!("{n} {one}{}", if n == 1.0 { "" } else { "s" });
+    match (bars > 0.0, rest > 0.0) {
+        (true, true) => format!("{} {}", word(bars, "bar"), word(rest, "beat")),
+        (true, false) => word(bars, "bar"),
+        _ => word(rest, "beat"),
+    }
+}
+
+/// How big a message's pill is, its words cut to `room`.
+pub(super) fn pill_size(words: &str, room: f32) -> iced::Size {
+    iced::Size::new((theme::text_w(words, theme::TEXT_SM) + 2.0 * PILL_PAD_X + 2.0).min(room), theme::TEXT_SM * 1.3 + 10.0)
 }
 
 #[cfg(test)]

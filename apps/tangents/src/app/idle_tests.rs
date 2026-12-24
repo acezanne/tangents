@@ -965,6 +965,15 @@ fn ripples_and_a_todos_outline_rest_once_they_have_spread_and_faded() {
 }
 
 #[test]
+fn what_an_apply_lit_rests_once_it_has_faded() {
+    rests("a loop's chords applied, their part lit", |l| {
+        msg(l, "events:pick");
+        let _ = l.app.update(Message::Events(crate::app::events::EventsMsg::ApplyChords));
+        assert!(l.app.lit.is_some() && l.app.busy_reasons().contains(&"status"));
+    });
+}
+
+#[test]
 fn pick_mode_waiting_for_a_drag_rests() {
     rests("creating a to-do: picking", |l| {
         msg(l, "todo-start");

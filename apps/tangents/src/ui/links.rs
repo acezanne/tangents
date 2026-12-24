@@ -2,6 +2,7 @@
 //! selection box would end, a faint dotted line goes down as far as the aux xy pad is tall and
 //! meets the dotted line that connects the copies. On the way sits a pair of scissors: a click
 //! cuts that shape out ("unlink"). The lines are only drawn; the scissors alone take the pointer.
+//! Both show only for the copies of what is selected: the lines in the accent, the scissors white.
 //!
 //! Copies on several instruments connect the same (the canvas shows every instrument). Where all
 //! the others are hidden, the line down ends in a small open ring instead. Copies right on top of
@@ -114,16 +115,15 @@ pub fn scissors_rect(groups: &[Group], i: usize) -> Option<Rectangle> {
     Some(Rectangle { x: at.x - SCISSORS / 2.0, y: at.y - SCISSORS / 2.0, width: SCISSORS, height: SCISSORS })
 }
 
-/// A connector's colour: the accent for one to find at once (`accent`), else the ink, brighter
-/// while `lit`.
-pub fn line_ink(accent: bool, lit: bool) -> Color {
-    if accent { theme::accent() } else { fade(theme::text(), if lit { 0.5 } else { 0.2 }) }
+/// A connector's colour, and its scissors' (`hot`: under the pointer).
+pub fn inks(hot: bool) -> (Color, Color) {
+    (theme::accent(), fade(theme::text(), if hot { 1.0 } else { 0.8 }))
 }
 
-/// Draws `g`, its lines in `line`: its scissors brighter while it is `lit` (a member selected or
-/// under the pointer); with scissors (`cut`: the select tool is on), those of shape `hot` under
-/// the pointer.
-pub fn draw(f: &mut Frame, g: &Group, line: Color, lit: bool, cut: bool, hot: Option<usize>) {
+/// Draws `g`; with scissors (`cut`: the select tool is on), those of shape `hot` under the
+/// pointer.
+pub fn draw(f: &mut Frame, g: &Group, cut: bool, hot: Option<usize>) {
+    let line = inks(false).0;
     let dots =
         |c: Color| Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: g.nth % 4 }, ..Stroke::default().with_width(1.0).with_color(c) };
     let y = g.y.round() + 0.5;
@@ -135,15 +135,8 @@ pub fn draw(f: &mut Frame, g: &Group, line: Color, lit: bool, cut: bool, hot: Op
                 let gap = SCISSORS / 2.0 + 1.0;
                 f.stroke(&Path::line(Point::new(x, s.from.y), Point::new(x, at.y - gap)), dots(line));
                 f.stroke(&Path::line(Point::new(x, at.y + gap), Point::new(x, end)), dots(line));
-                let on = hot == Some(s.shape);
-                let a = if on {
-                    1.0
-                } else if lit {
-                    0.7
-                } else {
-                    0.24
-                };
-                icons::draw_weighted(f, Icon::Scissors, Point::new(x, at.y), SCISSORS, fade(theme::text(), a), THIN);
+                let ink = inks(hot == Some(s.shape)).1;
+                icons::draw_weighted(f, Icon::Scissors, Point::new(x, at.y), SCISSORS, ink, THIN);
             }
             None => f.stroke(&Path::line(Point::new(x, s.from.y), Point::new(x, end)), dots(line)),
         }
@@ -182,10 +175,10 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_to_find_is_in_the_accent() {
+    fn the_lines_are_in_the_accent_and_the_scissors_white() {
         let same = |a: Color, b: Color| (a.r, a.g, a.b) == (b.r, b.g, b.b);
-        for lit in [false, true] {
-            assert!(same(line_ink(true, lit), theme::accent()) && same(line_ink(false, lit), theme::text()));
+        for hot in [false, true] {
+            assert!(same(inks(hot).0, theme::accent()) && same(inks(hot).1, theme::text()));
         }
     }
 }

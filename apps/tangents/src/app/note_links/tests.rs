@@ -320,9 +320,17 @@ fn the_scissors_cut_one_copy_loose_in_one_step() {
     for which in 0..2 {
         let (mut a, t) = three(which);
         let was = notes(&a, t);
+        // Nothing selected: no lines, and nothing to press where the scissors would be.
+        a.view.drum_sel.clear();
+        a.view.selection.clear();
+        let none = a.note_links_on(t);
+        assert!(none.groups.is_empty() && none.regions.len() == 3, "the copies' outlines and pens stay");
+        select(&mut a, t, &[was[0]]);
         let ui = a.note_links_on(t);
+        assert_eq!(ui.groups.len(), 1);
         let p = ui.groups[0].stems[1].scissors.unwrap();
         let spot = ui.spot_at(p).unwrap();
+        assert_eq!(none.spot_at(p), None);
         assert_eq!(spot, Spot::Cut(links(&a)[0].id, 1));
         let h = a.track_h(t);
         assert!(p.y > ui.regions[1].rect.unwrap().height && p.y < h, "in the strip under the grid");

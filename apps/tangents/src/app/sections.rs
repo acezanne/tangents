@@ -1102,7 +1102,7 @@ impl Tangents {
         });
         let what = format!("part {} · {} · click plays it (alt and its place's digit too), right-click renames or deletes", s.name, bars_words(Region { from: 0.0, to: s.beats, unit: 1.0 }, self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64));
         let tipped = tooltip(block, container(text(what).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
-        anchored(tipped, menu, Align::End, Message::Dismiss).into()
+        Self::lit_box(anchored(tipped, menu, Align::End, Message::Dismiss).into(), self.lit_id(|m| *m == super::lit::Mark::Part(id)))
     }
 
     /// The look-only instance's steps (see `look`): `chords:<idle|recording|stopped|parts:<n>|

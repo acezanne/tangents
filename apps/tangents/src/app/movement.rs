@@ -1459,7 +1459,7 @@ impl Tangents {
                 bars,
                 head,
                 color: colors[k.min(1)],
-                crosshair: self.mx.tool != CanvasTool::Select,
+                tool: self.mx.tool,
             }
             .view(ch, move |i| Message::Move(MoveMsg::Curve(k, i)));
             // The y axis in the parameter's units: top, middle, bottom.

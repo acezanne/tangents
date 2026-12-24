@@ -65,7 +65,7 @@ impl Tangents {
                 extract: self.extract_open(t.0).then(|| self.extract_panel(t.0)),
                 loop_open: self.loops.dialog.as_ref().is_some_and(|d| matches!(d.origin, super::loop_dialog::Origin::Track(x) if x == t)),
             };
-            out.push(self.headed(header.view(), unit));
+            out.push(self.headed(Some(t), header.view(), unit));
             // The recording helper under the header, over the waveform, as wide as the lane.
             if self.rec.open == Some(t) {
                 natural += HELPER_H;

@@ -530,6 +530,60 @@ fn folded_a_strip_is_its_label_and_a_miniature_of_each_curve() {
     assert_eq!(a.auto_minis(CANVAS).len(), 3);
 }
 
+/// Folded or open, the handles' chevrons are under the track headers' own, in the left margin,
+/// and take no row but a drum track's.
+#[test]
+fn the_handles_stand_in_the_margin_under_the_tracks_chevrons() {
+    let Ok(mut look) = crate::look::Look::new(app()) else { return };
+    /// The track chevrons' boxes, and the handles'.
+    struct Seen(Vec<iced::Rectangle>, Vec<iced::Rectangle>);
+    impl iced::advanced::widget::Operation for Seen {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+            if id == Some(&iced::advanced::widget::Id::new(theme::CHEVRON_ID)) {
+                self.0.push(bounds);
+            } else if id == Some(&iced::advanced::widget::Id::new(GRIP_ID)) {
+                self.1.push(bounds);
+            }
+        }
+    }
+    for size in ["1440x1400", "1440x900", "960x640"] {
+        look.step(&format!("size={size}")).unwrap();
+        for open in [false, true] {
+            let keys = [CANVAS, kinds(&look.app)[1], kinds(&look.app)[2]];
+            if look.app.drum_folded(keys[2]) {
+                look.app.toggle_fold(false, keys[2]);
+            }
+            for k in keys {
+                look.app.open_autos(k, open);
+            }
+            look.settle(&[]);
+            let mut s = Seen(Vec::new(), Vec::new());
+            look.operate(&mut s);
+            assert!(s.0.len() >= 2 && s.1.len() >= 2 && (size != "1440x1400" || s.1.len() == 3), "{size}: {} and {}", s.0.len(), s.1.len());
+            let axis = s.0[0].center_x();
+            for g in &s.1 {
+                assert!((g.x + GRIP_PAD + GRIP_CHEVRON / 2.0 - axis).abs() < 0.6, "{size}, open {open}: {g:?} on {axis}");
+                assert!(open || g.x + g.width <= axis - theme::CHEVRON_X + GUTTER, "with no curve it stays in the margin: {g:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_curve_with_nothing_drawn_on_it_has_no_miniature() {
+    let mut a = app();
+    let t = kinds(&a)[1];
+    let v = add(&mut a, t, "volume");
+    a.open_autos(t, false);
+    assert_eq!(a.auto_minis(t).len(), 1);
+    a.edit_auto(&v, "cleared", |_| Vec::new());
+    let (minis, dotted, _) = a.auto_grip_shows(t, false);
+    assert!(minis.is_empty() && dotted);
+}
+
 /// The folded handle over a piano roll's lane: a press beside it is the lane's, one on it opens
 /// the strip, and a drag up from it goes on to its release.
 #[test]
@@ -552,7 +606,7 @@ fn the_handle_over_a_lane_takes_only_its_own_presses_and_drags_open() {
         let mut lane = Lane(None);
         look.operate(&mut lane);
         let r = lane.0.expect("the lane");
-        Point::new(r.x + GUTTER + OVER_PAD + 10.0, r.y + r.height - OVER_PAD - FOLD_H / 2.0)
+        Point::new(r.x + theme::CHEVRON_X, r.y + r.height - OVER_PAD - FOLD_H / 2.0)
     };
     let on = handle(&mut look);
     let beside = Point::new(on.x + 120.0, on.y);
@@ -570,4 +624,156 @@ fn the_handle_over_a_lane_takes_only_its_own_presses_and_drags_open() {
     look.step(&format!("drag={},{},{},{},{},{},{},{}", on.x, on.y, on.x, on.y - 30.0, on.x, on.y - 60.0, on.x, on.y - 90.0)).unwrap();
     assert!(look.app.autos_open(t.0) && look.app.view.resizing.is_none(), "open, and let go");
     assert_eq!(look.app.projects.meta.autos[&t.0].h, Some(90.0), "all of the drag");
+}
+
+/// Brush strokes on the four bars, through `pts` (bar, height), pressed with `mods`.
+fn brush(a: &mut Tangents, t: u64, pts: &[(f64, f32)]) {
+    a.mx.tool = CanvasTool::Brush;
+    let (size, mods) = (Size::new(1000.0, H), Mods::default());
+    let p: Vec<Point> = pts.iter().map(|p| at(a, p.0, p.1)).collect();
+    curve(a, t, CurveInput::Press { at: p[0], size, double: false, mods });
+    for p in &p[1..] {
+        curve(a, t, CurveInput::Drag { at: *p, size, mods });
+    }
+    curve(a, t, CurveInput::Release { at: p[p.len() - 1], size });
+}
+
+/// A wave over bars 0.5 to 3.5.
+fn wavy() -> Vec<(f64, f32)> {
+    (0..=120).map(|k| (0.5 + f64::from(k) / 40.0, 0.5 + 0.35 * (k as f32 / 120.0 * 9.0).sin())).collect()
+}
+
+fn click(a: &mut Tangents, t: u64, p: Point, double: bool) {
+    let (size, mods) = (Size::new(1000.0, H), Mods::default());
+    curve(a, t, CurveInput::Press { at: p, size, double, mods });
+    curve(a, t, CurveInput::Release { at: p, size });
+}
+
+/// Where handle `k` of the selected stroke is on the strip, and how many there are.
+fn handle(a: &Tangents, id: &TabId, k: usize) -> (Point, usize) {
+    let s = &a.auto_strokes(id)[a.mx.curve.selected.unwrap()];
+    let (x, y) = crate::ui::matrix::curve_xy(s.anchors[k].at, a.auto_plot(id, a.autos.pass, H));
+    (Point::new(x, y), s.anchors.len())
+}
+
+#[test]
+fn a_brush_stroke_gets_handles_that_drag_come_and_go_on_every_kind_of_track() {
+    for (k, name) in [(0, "volume"), (1, "pan"), (2, "volume"), (1, "time warp")] {
+        let mut a = app();
+        let t = kinds(&a)[k];
+        add(&mut a, t, name);
+        brush(&mut a, t, &wavy());
+        let id = a.auto_chosen(t).unwrap();
+        let n = handle(&a, &id, 0).1;
+        assert!((4..=10).contains(&n), "{name}: {n} handles");
+        for (bar, v) in wavy() {
+            assert!((heard(&a, &id, bar.min(3.49)) - v).abs() < 0.12, "{name}: at bar {bar}");
+        }
+        let drawn = a.auto_strokes(&id).to_vec();
+        // Dragged with the brush: its neighbours come along; one undo step.
+        let (size, mid) = (Size::new(1000.0, H), n / 2);
+        let from = handle(&a, &id, mid).0;
+        let to = Point::new(from.x, from.y + if from.y > H / 2.0 { -20.0 } else { 20.0 });
+        for alt in [false, true] {
+            let mods = Mods { alt, ..Mods::default() };
+            curve(&mut a, t, CurveInput::Press { at: from, size, double: false, mods });
+            curve(&mut a, t, CurveInput::Drag { at: Point::new(from.x, (from.y + to.y) / 2.0), size, mods });
+            curve(&mut a, t, CurveInput::Drag { at: to, size, mods });
+            curve(&mut a, t, CurveInput::Release { at: to, size });
+            let now = a.auto_strokes(&id).to_vec();
+            assert_eq!(now.len(), drawn.len(), "no new stroke");
+            let i = a.mx.curve.selected.unwrap();
+            let by = |k: usize| (now[i].anchors[k].at.d - drawn[i].anchors[k].at.d).abs();
+            assert!((by(mid) - 20.0 / f64::from(H - 2.0 * PAD)).abs() < 1e-3);
+            if alt {
+                assert!(by(mid - 1) == 0.0 && by(mid + 1) == 0.0, "alt: only the one");
+            } else {
+                assert!(by(mid - 1) > 0.01 && by(mid - 1) < by(mid) && by(mid + 1) > 0.01, "pulled along");
+            }
+            let _ = a.update(Message::Undo);
+            assert_eq!(a.auto_strokes(&id).to_vec(), drawn, "one step");
+        }
+        // A click on it changes nothing; a double click takes it out, one on the line puts one in.
+        a.studio.reset_history();
+        click(&mut a, t, from, false);
+        assert!(!a.studio.engine.can_undo());
+        click(&mut a, t, from, true);
+        assert_eq!(handle(&a, &id, 0).1, n - 1, "taken out");
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.auto_strokes(&id).to_vec(), drawn);
+        let v = heard(&a, &id, 0.7);
+        let on = at(&a, 0.7, v);
+        click(&mut a, t, on, false);
+        assert_eq!(a.auto_strokes(&id).to_vec(), drawn, "the first click of two draws nothing");
+        click(&mut a, t, on, true);
+        assert_eq!(handle(&a, &id, 0).1, n + 1, "put in");
+        assert!(near(heard(&a, &id, 0.7), v));
+        let _ = a.update(Message::Undo);
+        assert_eq!(a.auto_strokes(&id).to_vec(), drawn, "one step");
+    }
+}
+
+#[test]
+fn a_click_shows_the_handles_of_what_has_no_curve_of_its_own_yet_and_makes_nothing() {
+    let mut a = app();
+    let t = old_lane(&mut a);
+    a.open_autos(CANVAS, true);
+    let id = a.auto_tabs(t)[0].id.clone();
+    send(&mut a, t, AutoMsg::Tab(Some(id.clone())));
+    let clean = a.projects.meta.matrix.clone();
+    a.mx.tool = CanvasTool::Brush;
+    let p = at(&a, 1.0, heard(&a, &id, 1.0));
+    click(&mut a, t, p, false);
+    assert_eq!((a.mx.curve.selected, a.auto_chosen(t)), (Some(0), Some(id.clone())));
+    assert!(a.projects.meta.matrix == clean && !a.studio.engine.can_undo(), "still the lane");
+    // Its handle dragged makes it a curve, one step.
+    let (p, _) = handle(&a, &id, 0);
+    let (size, mods) = (Size::new(1000.0, H), Mods::default());
+    let to = Point::new(p.x, p.y - 15.0);
+    curve(&mut a, t, CurveInput::Press { at: p, size, double: false, mods });
+    curve(&mut a, t, CurveInput::Drag { at: to, size, mods });
+    curve(&mut a, t, CurveInput::Release { at: to, size });
+    assert!(a.auto_chosen(t).unwrap().row.is_some());
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.matrix, clean);
+}
+
+#[test]
+fn an_old_projects_curve_loads_to_the_bit_and_plays_the_same() {
+    let mut a = app();
+    let t = kinds(&a)[1];
+    let id = add(&mut a, t, "volume");
+    let pts: Vec<Pt> = (0..=40).map(|k| Pt::new(f64::from(k) / 40.0, 0.5 + 0.4 * (f64::from(k) * 0.7).sin())).collect();
+    a.edit_auto(&id, "as the brush made them before", |_| vec![Shape::new(0, shapes::smooth(&pts))]);
+    let json = serde_json::to_string(&a.projects.meta).unwrap();
+    let back: ProjectFile = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.matrix, a.projects.meta.matrix);
+    assert_eq!(serde_json::to_string(&back).unwrap(), json, "written as it was read");
+    // Clicked at (its handles show) it is as it was.
+    a.mx.tool = CanvasTool::Brush;
+    let p = at(&a, 1.3, heard(&a, &id, 1.3));
+    click(&mut a, t, p, false);
+    assert!(a.mx.curve.selected.is_some());
+    assert_eq!(a.projects.meta.matrix, back.matrix);
+}
+
+#[test]
+fn a_shuffles_points_are_handles() {
+    let mut a = app();
+    let t = kinds(&a)[1];
+    assert_eq!(a.autos_look("autos-shuffle:roll:66"), Some(true));
+    let id = a.auto_chosen(t).unwrap();
+    a.mx.tool = CanvasTool::Brush;
+    let was = a.auto_strokes(&id).to_vec();
+    let p = at(&a, 0.25, heard(&a, &id, 0.25));
+    click(&mut a, t, p, false);
+    assert_eq!(a.mx.curve.selected, Some(0));
+    let (p, n) = handle(&a, &id, 5);
+    assert_eq!(n, was[0].anchors.len());
+    let (size, mods) = (Size::new(1000.0, H), Mods { alt: true, ..Mods::default() });
+    curve(&mut a, t, CurveInput::Press { at: p, size, double: false, mods });
+    curve(&mut a, t, CurveInput::Drag { at: Point::new(p.x, p.y - 12.0), size, mods });
+    curve(&mut a, t, CurveInput::Release { at: Point::new(p.x, p.y - 12.0), size });
+    let now = a.auto_strokes(&id).to_vec();
+    assert!(now[0].anchors[5].at.d > was[0].anchors[5].at.d + 0.1 && now[1..] == was[1..]);
 }

@@ -385,10 +385,11 @@ impl Look {
                 match s.as_mut().poll_next(&mut cx) {
                     std::task::Poll::Pending if waits < 2 => waits += 1,
                     std::task::Poll::Ready(Some(iced_runtime::Action::Widget(op))) => ops.push(op),
-                    // Only creating a to-do's answers (the element found, the capture) and a
+                    // Only creating a to-do's answers (the element found, the capture), where lit
+                    // controls are, and a
                     // screen key's and the tool switch's key (once no text field has focus): what other tasks output
                     // stays unheard here, as it always was.
-                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ (Message::Todo(_) | Message::Nav(_) | Message::Quick(_))))) => outputs.push(m),
+                    std::task::Poll::Ready(Some(iced_runtime::Action::Output(m @ (Message::Todo(_) | Message::Nav(_) | Message::Quick(_) | Message::Lit(..))))) => outputs.push(m),
                     std::task::Poll::Ready(Some(iced_runtime::Action::Window(iced_runtime::window::Action::Screenshot(_, channel)))) => {
                         let (w, h, rgba) = self.pixels();
                         let _ = channel.send(window::Screenshot::new(rgba, Size::new(w, h), self.scale));

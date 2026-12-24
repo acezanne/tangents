@@ -7,9 +7,10 @@
 //! that can be automated, as the modulation matrix offers it; picked, it gets a flat curve at the
 //! control's value now). A tab's curve in miniature turns it off (kept, not heard) and on, its ×
 //! takes it away. "time warp" is one whose curve moves the notes themselves in time (see
-//! `time_warp`). Folded, a strip is a chevron and a miniature of each curve (none: a dotted curve), "automation"
-//! beside them under the pointer; it lies over the bottom of the lane or the canvas, taking no
-//! room (a drum grid's cells go all the way down: its is a row under the grid). An audio track's
+//! `time_warp`). Folded, a strip is a chevron, on the axis of the track headers' own, and a miniature of each curve
+//! (none drawn: a dotted curve alone), "automation" beside them under the pointer; it lies in
+//! the left margin at the bottom of the lane or the canvas, taking no room (a drum grid's cells
+//! go all the way down: its is a row under the grid). An audio track's
 //! has its gain ready, first and chosen, before anything is drawn (see `Tangents::auto_ready`). In the canvas' lane each instrument is a group with tabs of its own; the active
 //! instrument's is open, the others are their label.
 //!
@@ -19,15 +20,16 @@
 //! on one makes it a curve of the matrix and takes the lane away, in the same undo step.
 //!
 //! **Drawing** is the matrix window's (`matrix_window::curve_input_on`), its curve lying on the
-//! strip's time axis: points land on the track's grid (alt: free; the brush always is). With the
-//! select tool a drag over nothing picks a span of time: copied, cut, pasted (into the bar the
+//! strip's time axis: points land on the track's grid (alt: free; the brush always is). A brushed
+//! line gets a few handles (see `model::curve_handles`): dragged they pull their neighbours (alt:
+//! only the one), a double click puts one in or takes one out. With the select tool a drag over nothing picks a span of time: copied, cut, pasted (into the bar the
 //! playhead is in, as notes are) and duplicated (right after itself) by the usual keys while the
 //! strip has them. What duplicates notes and shapes carries their curves: see `auto_carry`.
 //!
 //! Folds and heights are view settings (`ProjectFile::autos`), never undo steps: open while there
 //! is automation unless folded by hand (or there was no room, see `fit_lanes`).
 
-use super::matrix_window::{CurveDrag, CurveEdit};
+use super::matrix_window::{CurveDrag, CurveEdit, stroke_under};
 use super::{Message, Tangents};
 use crate::model::auto_tabs::{self, TabId};
 use crate::model::curve_span;
@@ -53,11 +55,16 @@ use std::time::Instant;
 /// The canvas' lane, where the strips are named by their track.
 pub const CANVAS: u64 = u64::MAX;
 /// A strip's header; folded, a thin handle: a drum track's in a row under its grid, the others'
-/// over their lane or the canvas (see [`Tangents::with_auto_strip`]).
+/// in the margin of their lane or the canvas (see [`Tangents::with_auto_strip`]).
 pub const HEAD_H: f32 = 22.0;
 pub const FOLD_H: f32 = 15.0;
-/// How far a folded handle over a lane is in from its corner.
+/// How far a folded handle over a lane is above its lower edge.
 const OVER_PAD: f32 = 5.0;
+/// A handle's chevron, the room round its words, and where it starts: its chevron's middle on the
+/// track headers' chevrons' axis.
+const GRIP_CHEVRON: f32 = 10.0;
+const GRIP_PAD: f32 = 6.0;
+const GRIP_X: f32 = theme::CHEVRON_X - GRIP_PAD - GRIP_CHEVRON / 2.0;
 /// Its curves' height: its own, at least, at most.
 pub const BODY_H: f32 = 96.0;
 pub const BODY_MIN: f32 = 48.0;
@@ -741,13 +748,17 @@ impl Tangents {
             CurveInput::Release { .. } if self.autos.span_from.take().is_some() => return,
             _ => {}
         }
-        // A click with the select tool that moved nothing makes nothing (see `autos_follow`).
+        // A click that moved nothing makes nothing (see `autos_follow`); the stroke it was on
+        // stays selected.
         if matches!(input, CurveInput::Release { .. })
-            && matches!(self.mx.curve.drag, Some(CurveDrag::Move(_) | CurveDrag::Grip { .. } | CurveDrag::Box { .. }))
+            && self.mx.curve.drag.as_ref().is_some_and(CurveDrag::may_be_a_click)
             && let Some(p) = &self.autos.pending
             && self.projects.meta.matrix.curve(p.curve).is_some_and(|c| c.strokes == p.strokes)
         {
-            self.mx.curve = CurveEdit::default();
+            let brush = matches!(self.mx.curve.drag, Some(CurveDrag::Brush(_)));
+            let selected = if brush { stroke_under(&p.strokes, at, self.mx.curve.plot) } else { self.mx.curve.selected };
+            self.mx.curve_open = p.was.row;
+            self.mx.curve = CurveEdit { selected, ..CurveEdit::default() };
             return;
         }
         let Some(row) = self.mx.curve_open else { return };
@@ -959,8 +970,8 @@ impl Tangents {
     // ---- shown -------------------------------------------------------------------------------
 
     /// `over` (track `key`'s lane or grid, or the canvas) with its strip: open, under it; folded,
-    /// its handle over the bottom of it (a drum grid's in a row under it); none while the track
-    /// is `folded`. The handle is one widget in every state, a layer of its own, so a press on it
+    /// its handle in the margin at the bottom of it (a drum grid's in a row under it), its chevron
+    /// under the track header's; none while the track is `folded`. The handle is one widget in every state, a layer of its own, so a press on it
     /// outlives the strip opening.
     pub(super) fn with_auto_strip<'a>(&'a self, key: u64, over: Element<'a, Message>, folded: bool) -> Element<'a, Message> {
         let open = !folded && self.autos_open(key);
@@ -973,14 +984,14 @@ impl Tangents {
         let base = iced::widget::column![over, strip].height(if key == CANVAS { Length::Fill } else { Length::Shrink });
         let grip = if folded { space().width(0).height(0).into() } else { super::context::object(self.auto_grip(key, open, !open && room == 0.0)) };
         let block = self.view.block(self.studio.total_ticks());
-        let head = theme::HEADER_PAD_X + self.header_indent();
-        let (left, bottom) = if open {
-            (head, self.auto_body_h(key) + (HEAD_H - CELL_H) / 2.0)
+        let left = GRIP_X + self.header_indent();
+        let bottom = if open {
+            self.auto_body_h(key) + (HEAD_H - CELL_H) / 2.0
         } else if room > 0.0 {
-            (head, 0.0)
+            0.0
         } else {
-            // (Clear of the links' scissors under a piano roll's lane.)
-            (GUTTER + OVER_PAD, OVER_PAD + if key == CANVAS { 0.0 } else { self.link_strip_h(TrackId(key)) })
+            // (Clear of the links' strip under a piano roll's lane.)
+            OVER_PAD + if key == CANVAS { 0.0 } else { self.link_strip_h(TrackId(key)) }
         };
         let pad = iced::Padding { top: 0.0, right: block.width() - block.unit(), bottom, left };
         iced::widget::stack![base, container(grip).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill)].into()
@@ -1033,11 +1044,11 @@ impl Tangents {
     }
 
     /// What strip `key` shows folded: a miniature of each of its curves (the canvas' lane: of
-    /// each of its instruments', in their order).
+    /// each of its instruments', in their order); one with nothing drawn on it is none.
     pub(super) fn auto_minis(&self, key: u64) -> Vec<Mini> {
         let tracks = if key == CANVAS { self.studio.instruments().iter().map(|i| i.track.0).collect() } else { vec![key] };
         let ink = crate::ui::drums::row_name_ink();
-        tracks.into_iter().flat_map(|t| self.auto_tabs(t)).filter(|x| !Self::auto_ready(&x.id)).map(|x| self.auto_mini(&x, ink)).collect()
+        tracks.into_iter().flat_map(|t| self.auto_tabs(t)).filter(|x| !Self::auto_ready(&x.id) && !self.auto_strokes(&x.id).is_empty()).map(|x| self.auto_mini(&x, ink)).collect()
     }
 
     /// What strip `key`'s handle shows: its curves in miniature (folded), the dotted curve (folded
@@ -1054,7 +1065,7 @@ impl Tangents {
         let msg = move |m: AutoMsg| Message::Autos(key, m);
         let ink = crate::ui::drums::row_name_ink();
         let (minis, dotted, word) = self.auto_grip_shows(key, open);
-        let mut words = row![icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, ink)].spacing(5);
+        let mut words = row![icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, GRIP_CHEVRON, ink)].spacing(5);
         if dotted {
             words = words.push(icon(Icon::ModCurve, 15.0, theme::text_dim()));
         } else if !minis.is_empty() {
@@ -1064,11 +1075,12 @@ impl Tangents {
             words = words.push(text(WORD).type_size(crate::ui::drums::ROW_NAME_SIZE).color(ink).wrapping(text::Wrapping::None));
         }
         let grip = button(container(words.align_y(Alignment::Center)).center_y(Length::Fill))
-            .padding([0, 6])
+            .padding(iced::Padding::from([0.0, GRIP_PAD]))
             .height(if open { CELL_H } else { FOLD_H })
             .style(theme::trigger(false))
             .on_press(msg(AutoMsg::Fold));
-        let grip = container(grip).style(move |_: &iced::Theme| container::Style {
+        let id = self.lit_id(|m| *m == super::lit::Mark::Autos(key)).unwrap_or(iced::widget::Id::new(GRIP_ID));
+        let grip = container(grip).id(id).style(move |_: &iced::Theme| container::Style {
             background: shaded.then(|| iced::Background::Color(theme::fade(theme::background(), 0.72))),
             border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
             ..container::Style::default()
@@ -1191,7 +1203,7 @@ impl Tangents {
     fn auto_frame<'a>(&'a self, key: u64, t: u64, tabs: Element<'a, Message>) -> Element<'a, Message> {
         let block = self.view.block(self.studio.total_ticks());
         // (The handle lies over this room: see `with_auto_strip`.)
-        let grip = space().width(theme::text_w(WORD, crate::ui::drums::ROW_NAME_SIZE) + 32.0);
+        let grip = space().width(theme::text_w(WORD, crate::ui::drums::ROW_NAME_SIZE) + 36.0);
         let bar = iced::widget::scrollable::Scrollbar::hidden();
         let tabs = iced::widget::scrollable(tabs).direction(iced::widget::scrollable::Direction::Horizontal(bar)).width(Length::Fill);
         let mut tools = row![].spacing(1).align_y(Alignment::Center);
@@ -1233,7 +1245,7 @@ impl Tangents {
                 selected: if this { self.mx.curve.selected } else { None },
                 draft: if this { self.curve_draft() } else { None },
                 color: if tab.on { tab.color } else { theme::fade(tab.color, 0.4) },
-                select: self.mx.tool == CanvasTool::Select,
+                tool: self.mx.tool,
                 text: Box::new(move |d| self.target_text(&target, map.map_or(d, |(st, lo, hi)| lo + st.apply(d) * (hi - lo)))),
                 label: if this { self.curve_wave_label() } else { None },
             }
@@ -1311,6 +1323,24 @@ impl Tangents {
                 self.view.focus = Focus::Autos;
                 self.autos.span = Some((arg.parse::<f64>().ok()? * q, it.next()?.parse::<f64>().ok()? * q));
             }
+            // A wavy line brushed on the chosen tab, its handles showing.
+            "brush" => {
+                self.auto_tool(CanvasTool::Brush);
+                let size = Size::new(self.view.block(self.studio.total_ticks()).width(), self.auto_body_h(key));
+                let mods = crate::model::transform::Mods::default();
+                let at = |k: i32| {
+                    let x = k as f32 / 160.0;
+                    let y = 0.5 - 0.36 * (x * 9.0).sin() * (1.0 - 0.45 * x) + 0.004 * (k as f32 * 2.3).sin();
+                    Point::new(GUTTER + (0.04 + 0.8 * x) * (size.width - 2.0 * GUTTER), y * size.height)
+                };
+                let id = self.auto_chosen(t)?;
+                self.auto_curve(t, &id, CurveInput::Press { at: at(0), size, double: false, mods });
+                let id = self.auto_chosen(t)?;
+                for k in 1..=160 {
+                    self.auto_curve(t, &id, CurveInput::Drag { at: at(k), size, mods });
+                }
+                self.auto_curve(t, &id, CurveInput::Release { at: at(160), size });
+            }
             // A line half drawn on the chosen tab.
             "draw" => {
                 self.auto_tool(CanvasTool::Line);
@@ -1328,6 +1358,8 @@ impl Tangents {
     }
 }
 
+/// Every handle's id, for where it stands.
+const GRIP_ID: &str = "automation.handle";
 /// The handle's word.
 const WORD: &str = "automation";
 /// How tall an open header's words and buttons are.

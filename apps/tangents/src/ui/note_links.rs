@@ -1,7 +1,7 @@
 //! Linked copies on a drum grid or a piano roll lane (see `model::note_link`), drawn over it as
 //! the canvas draws its linked shapes (`ui::links`): a faint outline round each copy, a dotted
 //! line down from it, a dotted line that connects the copies, the scissors on the way that cut
-//! one out. The lines meet in a strip under the grid ([`STRIP`]), there while the track has
+//! one out: lines and scissors only for the groups the selection is in. The lines meet in a strip under the grid ([`STRIP`]), there while the track has
 //! links, so the scissors are never over a cell.
 //!
 //! Top right in each copy sits the pen (over a selection's corner, where there is room): on, an edit of one copy is an edit of all of them. What
@@ -64,14 +64,13 @@ pub struct Region {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteLinks {
     pub regions: Vec<Region>,
+    /// The connectors of the groups the selection is in.
     pub groups: Vec<Group>,
-    /// The groups (by id) whose connectors are in the accent: the topmost, the selection's.
-    pub accent: Vec<u64>,
 }
 
 /// Lays `shown` out over a grid `body` tall: `row` says where a lane is (top, height; none: not
-/// shown), `wide` how wide a note is drawn.
-pub fn layout(shown: &[Shown], vp: &Viewport, body: f32, row: impl Fn(u8) -> Option<(f32, f32)>, wide: impl Fn(&Note) -> f32) -> NoteLinks {
+/// shown), `wide` how wide a note is drawn. Only the groups `picked` have their connectors.
+pub fn layout(shown: &[Shown], picked: &[u64], vp: &Viewport, body: f32, row: impl Fn(u8) -> Option<(f32, f32)>, wide: impl Fn(&Note) -> f32) -> NoteLinks {
     let at = |n: &Note| {
         let (y, h) = row(n.lane)?;
         let r = Rectangle { x: vp.x_of(n.start), y, width: wide(n), height: h };
@@ -95,7 +94,8 @@ pub fn layout(shown: &[Shown], vp: &Viewport, body: f32, row: impl Fn(u8) -> Opt
         let stem = Stem { shape: regions.len(), from, scissors: Some(Point::new(from.x, body + CUT_AT)) };
         match by.iter_mut().find(|g| g.0 == s.group) {
             Some(g) => g.1.push(stem),
-            None => by.push((s.group, vec![stem])),
+            None if picked.contains(&s.group) => by.push((s.group, vec![stem])),
+            None => {}
         }
         regions.push(Region {
             group: s.group,
@@ -128,7 +128,7 @@ pub fn layout(shown: &[Shown], vp: &Viewport, body: f32, row: impl Fn(u8) -> Opt
             Group { stems, y: body + LINE_AT + STAGGER.0 * (nth % STAGGER.1) as f32, nth }
         })
         .collect();
-    NoteLinks { regions, groups, accent: Vec::new() }
+    NoteLinks { regions, groups }
 }
 
 impl NoteLinks {
@@ -258,9 +258,7 @@ impl canvas::Program<LinkInput> for NoteLinks {
         }
         let hot = self.regions.iter().position(|r| state.spot == Some(Spot::Cut(r.group, r.copy)));
         for g in &self.groups {
-            let of = g.stems.first().and_then(|s| self.regions.get(s.shape));
-            let on = of.is_some_and(|r| lit(r.group, r.pen));
-            links::draw(&mut f, g, links::line_ink(of.is_some_and(|r| self.accent.contains(&r.group)), on), on, true, hot);
+            links::draw(&mut f, g, true, hot);
         }
         vec![f.into_geometry()]
     }

@@ -6,7 +6,8 @@
 use crate::model::matrix::Standard;
 use crate::model::shapes::Shape;
 use crate::model::viewport::GUTTER;
-use crate::ui::matrix::{CurveInput, CurveState, Plot, curve_events, draw_draft, draw_strokes};
+use crate::state::CanvasTool;
+use crate::ui::matrix::{CurveInput, CurveState, Grabs, Plot, curve_events, draw_draft, draw_strokes};
 use crate::ui::piano_roll::{Layer, label};
 use crate::ui::theme::{self, fade};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded, vline};
@@ -81,8 +82,8 @@ pub struct Edited<'a> {
     pub selected: Option<usize>,
     pub draft: Option<Shape>,
     pub color: Color,
-    /// The select tool: the selection's handles.
-    pub select: bool,
+    /// The tool in hand: what of the selection it takes hold of.
+    pub tool: CanvasTool,
     /// The value at a height (0…1 up), in the parameter's units.
     pub text: Box<dyn Fn(f32) -> String + 'a>,
     /// Shown by the pointer instead of the value (a wave's cycles).
@@ -190,7 +191,7 @@ impl AutoStrip<'_> {
                 }
             }
             if let Some(e) = &self.edited {
-                draw_strokes(f, e.plot, &e.strokes, e.selected, e.color, e.select, at);
+                draw_strokes(f, e.plot, &e.strokes, e.selected, e.color, Grabs::of(e.tool), (at, pressed));
                 draw_draft(f, e.plot, e.draft.as_ref());
             }
             if let Some(h) = self.hint {
@@ -248,7 +249,7 @@ impl canvas::Program<StripInput> for AutoStrip<'_> {
         if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) = event {
             state.zoom = m.command() || m.control();
         }
-        let crosshair = self.edited.as_ref().is_none_or(|e| !e.select);
+        let crosshair = self.edited.as_ref().is_none_or(|e| e.tool != CanvasTool::Select);
         if let Some(a) = curve_events(&mut state.curve, event, bounds, cursor, crosshair, StripInput::Curve) {
             return Some(a);
         }
@@ -293,7 +294,10 @@ impl canvas::Program<StripInput> for AutoStrip<'_> {
             return mouse::Interaction::default();
         };
         match &self.edited {
-            Some(e) if !e.select => mouse::Interaction::Crosshair,
+            Some(e) if Grabs::of(e.tool).handle(&e.strokes, e.selected, e.plot, p).is_some() => {
+                if state.curve.pressed() { mouse::Interaction::Grabbing } else { mouse::Interaction::Grab }
+            }
+            Some(e) if e.tool != CanvasTool::Select => mouse::Interaction::Crosshair,
             Some(_) if state.curve.pressed() => mouse::Interaction::Grabbing,
             Some(_) => mouse::Interaction::default(),
             None if Self::nearest(&self.time, &self.heard, p, bounds.height, 8.0).is_some() => mouse::Interaction::Pointer,

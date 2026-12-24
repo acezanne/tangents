@@ -393,14 +393,14 @@ nudge: pushing moves the value along, let go it stays",
             bars,
             head,
             color,
-            crosshair: self.mx.tool != CanvasTool::Select,
+            tool: self.mx.tool,
         }
         .view(CURVE_H, move |i| msg(MatrixMsg::Curve(cid, i)));
         let hint = match self.mx.tool {
             CanvasTool::Select => {
                 "click a stroke to select it, drag it or its box; cmd on a corner distorts, cmd alt tapers, cmd on an edge skews; alt wheel: a wave's frequency"
             }
-            CanvasTool::Brush => "draw freely; later strokes win where they overlap, the last value holds between",
+            CanvasTool::Brush => "draw freely; drag a stroke's handles (alt: only the one), double-click adds or removes one; later strokes win where they overlap",
             CanvasTool::Line => "drag a straight line",
             CanvasTool::Curve => "click anchors; return or a double-click ends it, escape drops it",
             CanvasTool::Wave => "drag a box; the wheel while dragging sets the frequency",

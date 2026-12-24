@@ -161,10 +161,11 @@ impl Tangents {
         if let Some(m) = self.context_layer() {
             layers = layers.push(m);
         }
-        // An action's message: over the events lane while it shows (see `events::status_pill`),
+        layers = layers.push(self.lit_layer());
+        // An action's message: beside what it is about (see `lit`), over the events lane while it shows (see `events::status_pill`),
         // else at the foot as before. The layer is always there (the tree keeps its shape).
         let toast: Element<'_, Message> = match &self.status {
-            Some((s, _)) if !self.status_in_lane() => {
+            Some((s, _)) if !self.status_in_lane() && !self.status_beside() => {
                 let toast = container(text(s.clone()).type_size(TEXT_SM)).padding([8, 16]).style(theme::toast);
                 container(toast).center_x(Length::Fill).align_bottom(Length::Fill).padding(22).into()
             }
@@ -395,10 +396,11 @@ impl Tangents {
     /// header is indented so its fold chevron starts on the canvas' left border (the panel would
     /// cover it); its controls on the right give way as in a narrow header. Always the same
     /// widgets (the indent no width otherwise).
-    pub(super) fn headed<'a>(&self, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
+    pub(super) fn headed<'a>(&self, track: Option<TrackId>, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
         let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
         let indent = self.header_indent();
-        row![space().width(indent), container(super::context::object(header)).width(w - indent), space().width(unit + TAIL - w)].into()
+        let lit = track.and_then(|t| self.lit_id(|m| *m == super::lit::Mark::Track(t.0)));
+        row![space().width(indent), Self::lit_box(container(super::context::object(header)).width(w - indent).into(), lit), space().width(unit + TAIL - w)].into()
     }
 
     /// How long the track headers keep their indent after a press that began with it (a
@@ -738,7 +740,7 @@ impl Tangents {
         let panel = row![space().width(gutter), self.key_panel(block.grid_w)];
         let mut editors = column![panel, field, chord_panel, top].width(block.width()).height(Length::Fill);
         if !canvas {
-            editors = editors.push(self.headed(self.lane_header(), block.unit()));
+            editors = editors.push(self.headed(None, self.lane_header(), block.unit()));
             if self.view.lane_open {
                 editors = editors.push(self.lane());
             }
@@ -790,7 +792,7 @@ impl Tangents {
             let t = d.track;
             let rows = self.drum_rows(t);
             natural += crate::model::drums::HEADER_H + self.lane_h(t);
-            let head = self.headed(self.drum_header(t), unit);
+            let head = self.headed(Some(t), self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
             // The recording helper under the header, as wide as the grid (as a piano roll's).
             if self.roll_rec.open == Some(t) {

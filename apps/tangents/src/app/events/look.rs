@@ -1,4 +1,5 @@
-//! The look steps (`msg=events`, `events:open`, `events:menu`, `events:chords[-menu]`): the lane with made-up content
+//! The look steps (`msg=events`, `events:open`, `events:menu`, `events:pick` (a loop picked),
+//! `events:apply-<chords|notes|curves>` (and applied: lit), `events:chords[-menu]`): the lane with made-up content
 //! in every category, stopped, on a made-up wall clock.
 
 use super::super::{Message, Tangents};
@@ -16,7 +17,7 @@ fn cc(n: u8) -> crate::controls::Control {
 
 /// Whether `name` was one of the events lane's look steps (and it was done).
 pub fn look(app: &mut Tangents, name: &str) -> bool {
-    if !matches!(name, "events" | "events:open" | "events:menu" | "events:chords" | "events:chords-menu") {
+    if !matches!(name, "events" | "events:open" | "events:menu" | "events:pick" | "events:apply-chords" | "events:apply-notes" | "events:apply-curves" | "events:chords" | "events:chords-menu") {
         return false;
     }
     app.events.fake_secs = Some(0.0);
@@ -27,12 +28,21 @@ pub fn look(app: &mut Tangents, name: &str) -> bool {
     app.events.prefs.open = name == "events:open";
     app.events.shown = None;
     app.events_refresh();
-    if name.ends_with("menu") {
+    if name.ends_with("menu") || name == "events:pick" || name.starts_with("events:apply") {
         let (o, end) = (app.events.cap.origin, app.events.mem.newest().unwrap_or(0.0));
         let (a, b) = (end - 30.0 - o, end - 14.0 - o);
         let _ = app.update(Message::Events(EventsMsg::Lane(LaneInput::Pick { a, b, bars: true })));
         let _ = app.update(Message::Events(EventsMsg::Lane(LaneInput::Release)));
-        let _ = app.update(Message::Events(EventsMsg::Apply));
+        let apply = match name {
+            "events:pick" => return true,
+            "events:apply-chords" => EventsMsg::ApplyChords,
+            "events:apply-notes" => EventsMsg::NotesNew,
+            "events:apply-curves" => EventsMsg::Curves(Cat::Controls.index()),
+            _ => EventsMsg::Apply,
+        };
+        let _ = app.update(Message::Events(apply));
+        // (Lit a while ago: as it shows.)
+        app.lit_ago(std::time::Duration::from_millis(900));
     }
     true
 }

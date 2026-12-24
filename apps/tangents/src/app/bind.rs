@@ -39,7 +39,8 @@
 //! its readout; the driven value while rows (or a loop being tried) act on it, with its own
 //! setting as a quiet mark drawn in the control's own canvas (the widget tree keeps its shape);
 //! a double-click resets it; shift is finer; the wheel steps; a press to its release is one undo
-//! step; a right click opens the move menu; pick mode outlines it; tips.
+//! step; a right click opens the move menu; pick mode outlines it; tips; lit when something was
+//! just applied to it (see `lit`).
 
 use crate::ui::theme::Typeset as _;
 use super::autoauto::{HostAt, Touch};
@@ -478,12 +479,13 @@ impl Tangents {
     /// `f` lying down across its place, wired to `b` (its input as [`Self::bound_hslider`]'s).
     pub(super) fn bound_lying<'a>(&'a self, b: &Binding, host: Option<HostAt>, mut f: Fader) -> Element<'a, Message> {
         let axes = b.targets();
+        let lit = self.lit_control(&axes);
         f.horizontal = true;
         f.fill = true;
         f.set_mark = b.axes.first().and_then(crate::model::binding::Axis::set_mark);
         let msg =
             move |input: KnobInput| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: None }));
-        self.pickable(fader::view(f, msg))
+        Self::lit_box(self.pickable(fader::view(f, msg)), lit)
     }
 
     /// A lying slider in a row: its name (a double-click on it resets), the app's lying fader
@@ -575,10 +577,11 @@ impl Tangents {
         if f.set_mark.is_none() {
             f.set_mark = self.driven_mark(&axes);
         }
+        let lit = self.lit_control(&axes);
         let msg = move |input: KnobInput| {
             Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
         };
-        self.pickable(fader::view(f, msg))
+        Self::lit_box(self.pickable(fader::view(f, msg)), lit)
     }
 
     /// Any control that speaks the knob's language (`ui::pan`'s bead) as a bound control on
@@ -591,10 +594,11 @@ impl Tangents {
         draw: impl FnOnce(KnobOn<'a>) -> Element<'a, Message>,
         apply: impl Fn(KnobInput) -> Message + 'a,
     ) -> Element<'a, Message> {
+        let lit = self.lit_control(&axes);
         let msg = move |input: KnobInput| {
             Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Knob(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
         };
-        self.pickable(draw(Box::new(msg)))
+        Self::lit_box(self.pickable(draw(Box::new(msg))), lit)
     }
 
     /// A device parameter's bar (`ui::device_bar`) as a bound control on `axes`: its inputs as
@@ -608,7 +612,8 @@ impl Tangents {
         bar: Element<'a, crate::ui::device_bar::BarInput>,
         apply: impl Fn(crate::ui::device_bar::BarInput) -> Message + 'a,
     ) -> Element<'a, Message> {
-        self.pickable(bar.map(move |i| bar_msg(axes.clone(), host.clone(), i, apply(i))))
+        let lit = self.lit_control(&axes);
+        Self::lit_box(self.pickable(bar.map(move |i| bar_msg(axes.clone(), host.clone(), i, apply(i)))), lit)
     }
 
     /// An xy pad (any of the app's: `ui::xy`, `ui::synth_pads`, the effects' pads) as a bound
@@ -622,12 +627,13 @@ impl Tangents {
         apply: impl Fn(XyInput) -> Message + 'a,
     ) -> Element<'a, Message> {
         let over = self.pad_target_boxes(&axes);
+        let lit = self.lit_control(&axes);
         let msg = move |input: XyInput| {
             Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Xy(input), host: host.clone(), apply: Some(Box::new(apply(input))) }))
         };
         // Always a stack, the pad its first layer and as big as it: the pad keeps its state
         // when pick mode comes and goes.
-        let pad = self.pickable(draw(Box::new(msg)));
+        let pad = Self::lit_box(self.pickable(draw(Box::new(msg))), lit);
         let size = pad.as_widget().size();
         iced::widget::stack![pad, over].width(size.width).height(size.height).into()
     }
@@ -666,6 +672,7 @@ impl Tangents {
         apply: impl Fn(usize, KnobInput) -> Message + 'a,
     ) -> Element<'a, Message> {
         use crate::ui::range::RangeInput;
+        let lit = self.lit_control(heads.iter().flatten());
         let msg = move |input: RangeInput| {
             let (head, input) = match input {
                 RangeInput::Begin(h) => (h, KnobInput::Begin),
@@ -677,7 +684,7 @@ impl Tangents {
             let axes = heads.get(head).or(heads.first()).cloned().unwrap_or_default();
             Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Knob(input), host: host.clone(), apply: Some(Box::new(apply(head, input))) }))
         };
-        self.pickable(crate::ui::range::view(r, msg))
+        Self::lit_box(self.pickable(crate::ui::range::view(r, msg)), lit)
     }
 
     /// An on/off switch (`ui::switch`) as a bound control on `axes`: `sw` as its caller draws it
@@ -694,7 +701,8 @@ impl Tangents {
         use crate::ui::switch;
         sw.driven |= axes.first().and_then(|a| a.first()).is_some_and(|t| self.read_shown(t).is_some());
         let c: Element<'a, SwitchInput> = iced::widget::canvas(sw).width(switch::WIDTH).height(switch::HEIGHT).into();
-        self.pickable(c.map(move |i| switch_msg(axes.clone(), host.clone(), i, apply(i))))
+        let lit = self.lit_control(&axes);
+        Self::lit_box(self.pickable(c.map(move |i| switch_msg(axes.clone(), host.clone(), i, apply(i)))), lit)
     }
 
     /// While the first target of `axes` is driven: the whole step it is on (0 …: a choice's
@@ -721,10 +729,11 @@ impl Tangents {
         apply: impl Fn(usize) -> Message + 'a,
     ) -> Element<'a, Message> {
         let driven = self.driven_step(&axes);
+        let lit = self.lit_control(&axes);
         let (axes2, host2) = (axes.clone(), host.clone());
         let pick = move |i: usize| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Pick(i), host: host.clone(), apply: Some(Box::new(apply(i))) }));
         let body = draw(driven, Box::new(pick));
-        self.pickable(context_menu(body, axes2, host2))
+        Self::lit_box(self.pickable(context_menu(body, axes2, host2)), lit)
     }
 
     /// An on/off toggle that is clicked (`controls::toggle`, an LED button) as a bound control
@@ -762,10 +771,11 @@ impl Tangents {
         draw: impl FnOnce(StepOn<'a>) -> Element<'a, Message>,
         apply: impl Fn(i8) -> Message + 'a,
     ) -> Element<'a, Message> {
+        let lit = self.lit_control(&axes);
         let (axes2, host2) = (axes.clone(), host.clone());
         let step = move |by: i8| Message::Bound(Box::new(BoundEvent { axes: axes.clone(), input: BoundInput::Step(by), host: host.clone(), apply: Some(Box::new(apply(by))) }));
         let body = draw(Box::new(step));
-        self.pickable(context_menu(body, axes2, host2))
+        Self::lit_box(self.pickable(context_menu(body, axes2, host2)), lit)
     }
 
     /// The shapes' field `f` as a binding: on the selected shapes that have it (None: none

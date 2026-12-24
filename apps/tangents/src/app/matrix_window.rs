@@ -22,13 +22,14 @@ use super::matrix::{Kind, Missing, Offer};
 use super::{Message, Tangents, keys};
 use crate::controls::{Control, Learn, PadInput, StickMode};
 use crate::model::canvas::Pick;
+use crate::model::curve_handles;
 use crate::model::matrix::{self, Link, MAX_ROWS, MAX_TARGETS, Source, Standard, Target};
 use crate::model::notes::DRAG_THRESHOLD;
 use crate::model::project::WindowPlace;
 use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::{self, BoxHandle, Mods, Rect};
 use crate::state::{CanvasTool, Tool};
-use crate::ui::matrix::{CurveInput, End, Plot, RangeInput, curve_affine, curve_pick, curve_pt, curve_pt_free, curve_rect, curve_xy};
+use crate::ui::matrix::{CurveInput, End, Grabs, Plot, RangeInput, curve_affine, curve_pick, curve_pt, curve_pt_free, curve_rect, curve_xy};
 use crate::ui::xy::{self, XyInput};
 use iced::{Point, Size, Task, window};
 use std::collections::HashMap;
@@ -41,8 +42,8 @@ pub const MIN_SIZE: Size = Size::new(1060.0, 400.0);
 pub const PREVIEW_POINTS: usize = 1024;
 /// Id of the picker's search field.
 pub const SEARCH_ID: &str = "tangents-matrix-search";
-/// The brush's tolerance (pixels) when its stroke is simplified.
-const BRUSH_TOLERANCE: f32 = 2.0;
+/// How near (pixels) the curve through a brush stroke's handles keeps to it.
+const BRUSH_TOLERANCE: f32 = 3.5;
 /// How near (pixels) a press must be to a stroke to take it.
 const HIT_TOL: f32 = 6.0;
 
@@ -246,6 +247,14 @@ pub enum CurveDrag {
     /// The wave tool's box (curve space), its cycle length (None: one across) and the wheel's
     /// travel not yet a step.
     Wave(Pt, Pt, Option<f64>, f32),
+    /// Handle `k` of the selected stroke held (see `model::curve_handles`): the stroke as it was,
+    /// where the press was, whether it has moved since.
+    Handle {
+        k: usize,
+        orig: Shape,
+        from: Point,
+        moved: bool,
+    },
     /// The selected wave's frequency handle (or a pulse's width handle, `width`) held: the
     /// stroke as it was, where the press was.
     Grip {
@@ -261,6 +270,23 @@ pub enum CurveDrag {
         orig: Shape,
         from: Point,
     },
+}
+
+impl CurveDrag {
+    /// Whether letting go now may be the end of a click: nothing drawn or, as far as this knows,
+    /// moved.
+    pub fn may_be_a_click(&self) -> bool {
+        match self {
+            CurveDrag::Brush(pts) => pts.iter().all(|p| p.distance(pts[0]) < DRAG_THRESHOLD),
+            CurveDrag::Line(..) | CurveDrag::Wave(..) => false,
+            CurveDrag::Move(_) | CurveDrag::Handle { .. } | CurveDrag::Grip { .. } | CurveDrag::Box { .. } => true,
+        }
+    }
+}
+
+/// The stroke whose line is under `at` (the top one).
+pub(super) fn stroke_under(strokes: &[Shape], at: Point, plot: Plot) -> Option<usize> {
+    shapes::hit_test(strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, plot))
 }
 
 /// What a curve's shape menu does to the selected stroke.
@@ -1029,6 +1055,9 @@ impl Tangents {
         match input {
             CurveInput::Press { at, double, mods, .. } => {
                 let pt = plot.snapped(at, mods.alt);
+                if matches!(self.mx.tool, CanvasTool::Select | CanvasTool::Brush) && self.handle_press(cid, &strokes, at, plot, double) {
+                    return;
+                }
                 match self.mx.tool {
                     CanvasTool::Select => self.curve_select(&strokes, at, plot, mods),
                     CanvasTool::Brush => self.mx.curve.drag = Some(CurveDrag::Brush(vec![at])),
@@ -1059,6 +1088,13 @@ impl Tangents {
                             }
                         });
                     }
+                    Some(CurveDrag::Handle { moved, from, .. }) => {
+                        *moved |= from.distance(at) >= DRAG_THRESHOLD;
+                        let (true, Some(d)) = (*moved, self.mx.curve.drag.clone()) else { return };
+                        if let Some(new) = self.curve_held(&d, at, plot, mods) {
+                            self.set_stroke_live(cid, new);
+                        }
+                    }
                     Some(CurveDrag::Grip { .. } | CurveDrag::Box { .. }) => {
                         let Some(d) = self.mx.curve.drag.clone() else { return };
                         if let Some(new) = self.curve_held(&d, at, plot, mods) {
@@ -1068,18 +1104,21 @@ impl Tangents {
                     None => {}
                 }
             }
-            CurveInput::Release { .. } => match self.mx.curve.drag.take() {
+            CurveInput::Release { at, .. } => match self.mx.curve.drag.take() {
+                // A click: the stroke under it, its handles to be taken.
+                Some(d @ CurveDrag::Brush(_)) if d.may_be_a_click() => {
+                    self.mx.curve.selected = stroke_under(&strokes, at, plot);
+                }
                 Some(CurveDrag::Brush(pts)) => {
-                    let raw: Vec<(f32, f32)> = pts.iter().map(|p| (p.x, p.y)).collect();
-                    let kept: Vec<Pt> = shapes::simplify(&raw, BRUSH_TOLERANCE).into_iter().map(|(x, y)| curve_pt(Point::new(x, y), plot)).collect();
-                    self.add_stroke(cid, shapes::smooth(&kept));
+                    self.add_stroke(cid, brushed(&pts, plot));
+                    self.mx.curve.selected = Some(strokes.len());
                 }
                 Some(CurveDrag::Line(a, b)) => {
                     if a != b {
                         self.add_stroke(cid, vec![Anchor::corner(a), Anchor::corner(b)]);
                     }
                 }
-                Some(CurveDrag::Move(_) | CurveDrag::Grip { .. } | CurveDrag::Box { .. }) => self.matrix_done(),
+                Some(CurveDrag::Move(_) | CurveDrag::Handle { .. } | CurveDrag::Grip { .. } | CurveDrag::Box { .. }) => self.matrix_done(),
                 Some(CurveDrag::Wave(a, b, period, _)) if (b.t - a.t).abs() > 1e-3 => {
                     let w = self.curve_wave(a, b, period);
                     self.add_curve_shape(cid, Shape::of_wave(0, w));
@@ -1090,7 +1129,7 @@ impl Tangents {
             CurveInput::Wheel { at, dy, lines, mods, .. } => self.curve_wheel(cid, &strokes, at, plot, dy, lines, mods),
             CurveInput::Context { at, .. } => {
                 if self.mx.curve.drag.is_none() {
-                    let hit = shapes::hit_test(&strokes, (at.x, at.y), HIT_TOL, |p| curve_xy(p, plot));
+                    let hit = stroke_under(&strokes, at, plot);
                     if hit.is_some() {
                         self.mx.tool = CanvasTool::Select;
                     }
@@ -1098,6 +1137,29 @@ impl Tangents {
                 }
             }
         }
+    }
+
+    /// A press on a handle of the selected stroke (it is held; a double click takes it out), or a
+    /// double click on a stroke's line (a new handle there, held). Whether it was either.
+    fn handle_press(&mut self, cid: u64, strokes: &[Shape], at: Point, plot: Plot, double: bool) -> bool {
+        let sel = self.mx.curve.selected;
+        let k = Grabs::of(self.mx.tool).handle(strokes, sel, plot, at);
+        if let (Some(k), Some(s)) = (k, sel.and_then(|i| strokes.get(i))) {
+            if !double {
+                self.mx.curve.drag = Some(CurveDrag::Handle { k, orig: s.clone(), from: at, moved: false });
+            } else if let Some(new) = curve_handles::removed(s, k) {
+                self.set_stroke_live(cid, new);
+                self.matrix_done();
+            }
+            return true;
+        }
+        let Some(i) = double.then(|| stroke_under(strokes, at, plot)).flatten().filter(|i| !strokes[*i].is_made()) else { return false };
+        let Some(on) = shapes::nearest(&strokes[i], (at.x, at.y), |p| curve_xy(p, plot)) else { return false };
+        let (orig, k) = curve_handles::inserted(&strokes[i], on.seg, on.u);
+        self.mx.curve.selected = Some(i);
+        self.set_stroke_live(cid, orig.clone());
+        self.mx.curve.drag = Some(CurveDrag::Handle { k, orig, from: at, moved: false });
+        true
     }
 
     /// A press with the select tool: a wave's handle, the box's, a stroke (selected and moved)
@@ -1125,6 +1187,11 @@ impl Tangents {
     fn curve_held(&self, d: &CurveDrag, at: Point, plot: Plot, mods: Mods) -> Option<Shape> {
         let to_pt = move |x: f32, y: f32| curve_pt_free(Point::new(x, y), plot);
         match d {
+            CurveDrag::Handle { k, orig, from, .. } => {
+                let by = to_pt(at.x, at.y).sub(to_pt(from.x, from.y));
+                let beat = self.curve_bar() * self.studio.ticks_per_beat() as f64 / self.studio.ticks_per_bar().max(1) as f64;
+                Some(curve_handles::dragged(orig, *k, by, mods.alt, crate::model::note_grips::PULL_BEATS * beat))
+            }
             CurveDrag::Grip { width, orig, from } => {
                 let w = orig.wave?;
                 (from.distance(at) >= DRAG_THRESHOLD)
@@ -1311,6 +1378,16 @@ impl Tangents {
             _ => None,
         }
     }
+}
+
+/// The brush's path (pixels) as a stroke of a few handles (see `model::curve_handles`).
+fn brushed(pts: &[Point], plot: Plot) -> Vec<Anchor> {
+    let inside: Vec<(f32, f32)> = pts.iter().map(|p| curve_xy(curve_pt(*p, plot), plot)).collect();
+    let (w, h) = (f64::from(plot.w.max(1.0)), f64::from(plot.h.max(1.0)));
+    let off = |p: Pt| Pt::new(p.t / w, -p.d / h);
+    let on = |p: Pt| curve_pt(Point::new(p.t as f32, p.d as f32), plot);
+    let fitted = curve_handles::fit(&inside, BRUSH_TOLERANCE);
+    fitted.into_iter().map(|a| Anchor { at: on(a.at), h_in: a.h_in.map(off), h_out: a.h_out.map(off), note: None }).collect()
 }
 
 /// `x` in or out of `list` (in only while it holds fewer than `cap`).

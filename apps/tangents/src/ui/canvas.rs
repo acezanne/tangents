@@ -1416,16 +1416,11 @@ impl Canvas<'_> {
         self.draw_playhead(f, size);
     }
 
-    /// The linked copies' lines: a group with a member selected or under the pointer brighter.
+    /// The selected shapes' lines to their linked copies.
     fn draw_links(&self, f: &mut Frame, state: &Pointer) {
         let hot = if let Hover::Scissors(i) = state.hover { Some(i) } else { None };
-        let over = match state.hover {
-            Hover::Grid(Pick::Shape(i) | Pick::Voice(i, _)) => Some(i),
-            _ => hot,
-        };
         for g in &self.links {
-            let lit = g.stems.iter().any(|s| over == Some(s.shape) || self.selected.contains(&s.shape));
-            crate::ui::links::draw(f, g, crate::ui::links::line_ink(false, lit), lit, self.tool == CanvasTool::Select, hot);
+            crate::ui::links::draw(f, g, self.tool == CanvasTool::Select, hot);
         }
     }
 

@@ -15,6 +15,7 @@ use crate::model::canvas::{GRIP_TOL, Pick, pick_with};
 use crate::model::grid::Steps;
 use crate::model::shapes::{Pt, Shape};
 use crate::model::transform::{self, Affine, BOX_PAD, Mods, Rect};
+use crate::state::CanvasTool;
 use crate::ui::piano_roll::label;
 use crate::ui::theme::{self, fade, ink};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineCap, LineDash, LineJoin, Path, Stroke};
@@ -377,15 +378,41 @@ pub fn curve_rect(strokes: &[Shape], sel: Option<usize>, plot: impl Into<Plot>) 
     Some(Rect { x0, y0, x1: x1.max(x0), y1: y1.max(y0) })
 }
 
+/// How near the pointer takes a curve's handle.
+const HANDLE_TOL: f32 = 8.0;
+/// Rings nearer each other than this are dots (until the pointer is on one).
+const RINGS_APART: f32 = 14.0;
+
+/// The handle (anchor, see `model::curve_handles`) of the selected stroke `sel` under `p`: the
+/// nearest; a made stroke (a wave, or distorted) has none.
+pub fn handle_under(strokes: &[Shape], sel: Option<usize>, plot: impl Into<Plot>, p: Point) -> Option<usize> {
+    let plot = plot.into();
+    let s = strokes.get(sel?).filter(|s| !s.is_made())?;
+    let far = |a: &crate::model::shapes::Anchor| {
+        let (x, y) = curve_xy(a.at, plot);
+        (x - p.x).hypot(y - p.y)
+    };
+    s.anchors.iter().map(far).enumerate().filter(|x| x.1 <= HANDLE_TOL).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+}
+
 /// What the select tool would take hold of at `p` on a curve's plot, stroke `sel`
-/// selected: its wave's handles, its box's, a stroke (in a curve's small rectangle a stroke's
-/// ends often sit on the box's edge handles; the box wins there).
+/// selected: its handles (anchors), its wave's, its box's, a stroke (where a handle and one of
+/// the box's are both near, the nearer; a stroke's end at the plot's edge sits on the box's, which
+/// wins there).
 pub fn curve_pick(strokes: &[Shape], sel: Option<usize>, plot: impl Into<Plot>, p: Point) -> Pick {
     let size = plot.into();
     let list: Vec<usize> = sel.into_iter().collect();
     let rect = curve_rect(strokes, sel, size);
+    if let (Some(k), Some(s)) = (handle_under(strokes, sel, size, p), sel.and_then(|i| strokes.get(i))) {
+        let (x, y) = curve_xy(s.anchors[k].at, size);
+        let far = |x: f64, y: f64| (x - f64::from(p.x)).hypot(y - f64::from(p.y));
+        let boxed = rect.map(|r| transform::box_handles(&r, 0.0)).unwrap_or_default().into_iter().map(|(_, (x, y))| far(x, y)).fold(f64::INFINITY, f64::min);
+        if far(f64::from(x), f64::from(y)) + 1.0 < boxed {
+            return Pick::Anchor(k);
+        }
+    }
     match pick_with(move |q| curve_xy(q, size), rect, 0.0, strokes, &list, None, (p.x, p.y)) {
-        // Anchors are not edited one by one here: the box's handles come first, else the stroke.
+        // (Not one of its own handles, those are above: the box's, else the stroke.)
         Pick::Anchor(_) | Pick::Handle(..) => rect
             .and_then(|r| transform::hit_box(&r, (f64::from(p.x), f64::from(p.y)), f64::from(GRIP_TOL), 0.0))
             .map_or_else(|| sel.map_or(Pick::Empty, Pick::Shape), Pick::Box),
@@ -410,7 +437,7 @@ pub struct CurveCanvas<'a> {
     /// The playhead, across (0 … 1), while it means something.
     pub head: Option<f32>,
     pub color: Color,
-    pub crosshair: bool,
+    pub tool: CanvasTool,
 }
 
 #[derive(Default)]
@@ -497,24 +524,68 @@ pub fn curve_events<M>(
     }
 }
 
-/// A curve's strokes, the selected one brighter with its points; its box and handles with the
-/// select tool, what the pointer (`at`) would take brightened.
-pub fn draw_strokes(f: &mut Frame, plot: Plot, strokes: &[Shape], selected: Option<usize>, color: Color, handles: bool, at: Option<Point>) {
+/// What the tool in hand takes hold of on a curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grabs {
+    Nothing,
+    /// The brush: the selected stroke's handles.
+    Handles,
+    /// The select tool: those, its box and its wave's.
+    All,
+}
+
+impl Grabs {
+    pub fn of(tool: CanvasTool) -> Grabs {
+        match tool {
+            CanvasTool::Select => Grabs::All,
+            CanvasTool::Brush => Grabs::Handles,
+            _ => Grabs::Nothing,
+        }
+    }
+
+    /// The handle the pointer at `p` would take.
+    pub fn handle(self, strokes: &[Shape], sel: Option<usize>, plot: Plot, p: Point) -> Option<usize> {
+        match self {
+            Grabs::Nothing => None,
+            Grabs::Handles => handle_under(strokes, sel, plot, p),
+            Grabs::All => match curve_pick(strokes, sel, plot, p) {
+                Pick::Anchor(k) => Some(k),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The handles of stroke `s`: rings with a dot in them, as the canvas' note handles; dots where
+/// rings would crowd each other, and while the tool takes none. `hot`: the one to take, `held`.
+fn draw_handles(f: &mut Frame, plot: Plot, s: &Shape, rings: bool, hot: Option<usize>, held: bool) {
+    let mut last: Option<Point> = None;
+    for (k, a) in s.anchors.iter().enumerate() {
+        let (x, y) = curve_xy(a.at, plot);
+        let p = Point::new(x, y);
+        let on = hot == Some(k);
+        if on || (rings && last.is_none_or(|q| q.distance(p) >= RINGS_APART)) {
+            last = Some(p);
+            crate::ui::ring::draw(f, p, crate::ui::ring::R, crate::ui::ring::Ring { hot: on, held: on && held, dim: false });
+            crate::ui::note_mark::glyph(f, crate::ui::note_mark::Glyph::Dot, p, fade(theme::text(), if on { 1.0 } else { 0.8 }));
+        } else {
+            f.fill(&Path::circle(p, 2.0), fade(theme::text(), 0.8));
+        }
+    }
+}
+
+/// A curve's strokes, the selected one brighter with its handles; its box too with the select
+/// tool, what the pointer (`at`; `held`: the button down) would take brightened.
+pub fn draw_strokes(f: &mut Frame, plot: Plot, strokes: &[Shape], selected: Option<usize>, color: Color, grabs: Grabs, (at, held): (Option<Point>, bool)) {
     for (i, s) in strokes.iter().enumerate() {
         let path = stroke_path(s, plot);
         let sel = selected == Some(i);
         f.stroke(&path, line(4.0, fade(color, if sel { 0.3 } else { 0.14 })));
         f.stroke(&path, line(if sel { 2.0 } else { 1.5 }, fade(color, if sel { 1.0 } else { 0.85 })));
-        if sel && !s.is_made() {
-            for a in &s.anchors {
-                let (x, y) = curve_xy(a.at, plot);
-                f.fill(&Path::rectangle(Point::new(x - 2.5, y - 2.5), Size::new(5.0, 5.0)), theme::text());
-            }
-        }
     }
     // The selected stroke's box and, if it is made, its envelope and wave handles (select
     // tool), what the pointer would take brightened.
-    if handles
+    if grabs == Grabs::All
         && let Some(i) = selected
         && let Some(s) = strokes.get(i)
     {
@@ -528,6 +599,10 @@ pub fn draw_strokes(f: &mut Frame, plot: Plot, strokes: &[Shape], selected: Opti
             Point::new(x, y)
         };
         crate::ui::canvas::made_marks(f, s, to, hot == Pick::Freq(i), hot == Pick::Width(i));
+    }
+    if let Some(s) = selected.and_then(|i| strokes.get(i)).filter(|s| !s.is_made()) {
+        let hot = at.and_then(|p| grabs.handle(strokes, selected, plot, p));
+        draw_handles(f, plot, s, grabs != Grabs::Nothing, hot, held);
     }
 }
 
@@ -546,10 +621,10 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
     type State = CurveState;
 
     fn update(&self, state: &mut CurveState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<CurveInput>> {
-        curve_events(state, event, bounds, cursor, self.crosshair, |i| i)
+        curve_events(state, event, bounds, cursor, self.tool != CanvasTool::Select, |i| i)
     }
 
-    fn draw(&self, _: &CurveState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &CurveState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         let size = bounds.size();
         field(&mut f, size, true);
@@ -562,7 +637,7 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
             let y = (size.height * q).round() + 0.5;
             f.stroke(&Path::line(Point::new(2.0, y), Point::new(size.width - 2.0, y)), line(1.0, ink(if q == 0.5 { 16 } else { 8 })));
         }
-        draw_strokes(&mut f, size.into(), self.strokes, self.selected, self.color, !self.crosshair, cursor.position_in(bounds));
+        draw_strokes(&mut f, size.into(), self.strokes, self.selected, self.color, Grabs::of(self.tool), (cursor.position_in(bounds), state.pressed));
         draw_draft(&mut f, size.into(), self.draft.as_ref());
         if let Some(h) = self.head {
             let x = (size.width * h.clamp(0.0, 1.0)).round() + 0.5;
@@ -572,9 +647,12 @@ impl canvas::Program<CurveInput> for CurveCanvas<'_> {
     }
 
     fn mouse_interaction(&self, state: &CurveState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        let handle = cursor.position_in(bounds).and_then(|p| Grabs::of(self.tool).handle(self.strokes, self.selected, bounds.size().into(), p));
         if !cursor.is_over(bounds) && !state.pressed {
             mouse::Interaction::default()
-        } else if self.crosshair {
+        } else if handle.is_some() {
+            if state.pressed { mouse::Interaction::Grabbing } else { mouse::Interaction::Grab }
+        } else if self.tool != CanvasTool::Select {
             mouse::Interaction::Crosshair
         } else if state.pressed {
             mouse::Interaction::Grabbing

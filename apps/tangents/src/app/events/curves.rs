@@ -27,6 +27,11 @@ const HOLD: f64 = 1.0 / 32.0;
 /// A bound control's axes and their values before its message is handled.
 pub type Before = Vec<(Vec<Target>, f32)>;
 
+/// The parameters `takes` move.
+fn moved(takes: &[LoopTake]) -> Vec<Target> {
+    takes.iter().filter(|t| t.curve.is_some()).flat_map(|t| t.links.iter().cloned()).collect()
+}
+
 impl Tangents {
     /// Before a message is handled: a bound control's touch, its axes' values now.
     pub(in crate::app) fn events_control_before(&self, m: &Message) -> Option<Before> {
@@ -195,9 +200,10 @@ impl Tangents {
             return;
         }
         let n = takes.len();
+        let on = moved(&takes);
         let what = format!("events · {} · {}", cat.word(), aa::beats_text(r.beats()));
         self.put_loop_takes(&what, takes, &[]);
-        self.status = Some((format!("{n} {} → automation", if n == 1 { "curve" } else { "curves" }), std::time::Instant::now()));
+        self.say_lit_curves(format!("{n} {} → automation", if n == 1 { "curve" } else { "curves" }), None, on);
         self.events_clear();
     }
 
@@ -228,14 +234,15 @@ impl Tangents {
         let curves = format!("{n} {}", if n == 1 { "curve" } else { "curves" });
         let turned = |takes: &mut Vec<LoopTake>, at: f64| takes.iter_mut().for_each(|t| t.cycle.at = at.rem_euclid(t.cycle.beats.max(1e-9)));
         let len = aa::beats_text(r.beats());
-        let done = match to {
+        let on = moved(&takes);
+        let (done, part) = match to {
             ApplyTo::Part => {
                 let Some(id) = self.part_playing() else { return };
                 let name = self.projects.meta.sections.iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
                 let at = self.events_part_beat(r).unwrap_or(0.0);
                 turned(&mut takes, at);
                 self.put_loop_takes(&format!("events · part {name} · {len}"), takes, &[id]);
-                format!("{curves} → part {name}")
+                (format!("{curves} → part {name}"), Some(id))
             }
             ApplyTo::New => {
                 let mut steps = self.events_loop_steps(r);
@@ -248,14 +255,14 @@ impl Tangents {
                 let (all, id, name) = self.with_part(r.beats(), steps);
                 self.projects.set_sections(all);
                 self.put_loop_takes(&format!("part {name} · {len}"), takes, &[id]);
-                format!("kept as part {name} · {curves}")
+                (format!("kept as part {name} · {curves}"), Some(id))
             }
             ApplyTo::Global => {
                 self.put_loop_takes(&format!("events · {len}"), takes, &[]);
-                format!("{curves} → automation")
+                (format!("{curves} → automation"), None)
             }
         };
-        self.status = Some((done, std::time::Instant::now()));
+        self.say_lit_curves(done, part, on);
         self.events_clear();
     }
 

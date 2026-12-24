@@ -17,6 +17,7 @@
 //! files' going never breaks a project.
 
 use super::super::Tangents;
+use super::super::lit::Mark;
 use super::Cat;
 use crate::model::events::audio::{self as ea, Chans, Edge, Gate, GateSet, PreRoll, Segment};
 use crate::model::rec_take;
@@ -613,15 +614,15 @@ impl Tangents {
         let Some(r) = self.events.region else { return };
         self.events.menu = false;
         match self.events_audio_place(r, into) {
-            Ok(n) => {
-                self.status = Some((format!("audio → {n}"), Instant::now()));
+            Ok((n, made)) => {
+                self.say_lit(format!("audio → {n}"), made.into_iter().map(|t| Mark::Track(t.0)).collect(), Vec::new());
                 self.events_clear();
             }
             Err(e) => self.report(Err(e)),
         }
     }
 
-    fn events_audio_place(&mut self, r: crate::model::autoauto::Region, into: Option<TrackId>) -> Result<String, String> {
+    fn events_audio_place(&mut self, r: crate::model::autoauto::Region, into: Option<TrackId>) -> Result<(String, Vec<TrackId>), String> {
         let (piece, rate) = self.events_loop_audio(r)?.ok_or("no audio in the loop")?;
         let (bar, _) = self.events_bar();
         let reps = rec_take::audio_repeats(r.beats() / bar);
@@ -664,11 +665,12 @@ impl Tangents {
             }
         };
         self.sync();
-        Ok(match (into, made.as_slice()) {
+        let words = match (into, made.as_slice()) {
             (Some(t), _) => format!("replaced in {}", self.events_track_name(t)),
             (None, [_]) => "a new track".into(),
             (None, m) => format!("{} new tracks", m.len()),
-        })
+        };
+        Ok((words, made))
     }
 
     fn events_track_name(&self, t: TrackId) -> String {

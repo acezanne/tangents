@@ -15,6 +15,7 @@ pub mod canvas;
 pub mod capture;
 pub mod chord_params;
 pub mod chords;
+pub mod curve_handles;
 pub mod curve_span;
 pub mod depth;
 pub mod events;

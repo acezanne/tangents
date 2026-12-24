@@ -596,7 +596,7 @@ impl Tangents {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
             natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.lane_h(t) };
-            out.push(self.headed(self.roll_header(t, folded, unit), unit));
+            out.push(self.headed(Some(t), self.roll_header(t, folded, unit), unit));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
                 natural += super::audio_view::HELPER_H;

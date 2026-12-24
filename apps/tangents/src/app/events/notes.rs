@@ -9,6 +9,7 @@
 //! (stopped, on the bar), one undo step.
 
 use super::super::Tangents;
+use super::super::lit::Mark;
 use super::Cat;
 use crate::model::autoauto::Region;
 use crate::model::events::{LoopNote, Note};
@@ -155,11 +156,11 @@ impl Tangents {
         }
         let res = match into {
             None => self.events_notes_new(&notes, part),
-            Some(t) => self.events_notes_replace(t, &notes, part),
+            Some(t) => self.events_notes_replace(t, &notes, part).map(|name| (t, name)),
         };
         match res {
-            Ok(name) => {
-                self.status = Some((format!("{} notes → {name}", notes.len()), Instant::now()));
+            Ok((t, name)) => {
+                self.say_lit(format!("{} notes → {name}", notes.len()), vec![Mark::Track(t.0)], Vec::new());
                 self.events_clear();
             }
             Err(e) => self.report(Err(e)),
@@ -171,7 +172,7 @@ impl Tangents {
     }
 
     /// A new piano roll instrument (as `add_roll_track` makes one) holding `notes`.
-    fn events_notes_new(&mut self, notes: &[(NoteKey, u8)], part: Option<settings::Part>) -> Result<String, String> {
+    fn events_notes_new(&mut self, notes: &[(NoteKey, u8)], part: Option<settings::Part>) -> Result<(TrackId, String), String> {
         let key = self.studio.gesture("events notes");
         let r = (|| -> Result<TrackId, String> {
             let t = self.studio.add_roll_track(&key, None)?;
@@ -196,7 +197,7 @@ impl Tangents {
         self.studio.monitor_all();
         self.player.update_session(self.studio.engine.session_arc());
         self.edit_roll(t);
-        Ok(self.track_name(t))
+        Ok((t, self.track_name(t)))
     }
 
     /// Piano roll instrument `t`'s notes replaced by `notes`, its part by `part` (as a replacing

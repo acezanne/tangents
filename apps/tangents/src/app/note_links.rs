@@ -235,25 +235,25 @@ impl Tangents {
         if linked { STRIP } else { 0.0 }
     }
 
-    /// Track `t`'s links over its grid or lane.
+    /// Track `t`'s links over its grid or lane: every copy's outline and pen, the lines and the
+    /// scissors only of the groups the selection is in.
     pub(super) fn note_links_on(&self, t: TrackId) -> NoteLinks {
         if self.link_strip_h(t) == 0.0 {
             return NoteLinks::default();
         }
         let shown = note_link::shown(&self.projects.meta.note_links, &self.linked_score(), t.0);
-        let accent = note_link::found(&shown, &self.picked_on(t));
+        let picked = note_link::found(&shown, &self.picked_on(t));
         let vp = &self.view.vp;
-        let laid = if self.studio.is_drum_track(t) {
+        if self.studio.is_drum_track(t) {
             let (rows, row_h, steps) = (self.drum_rows(t), self.drum_row_h_of(t), self.time_of(t).steps);
             let row = |l: u8| crate::model::drums::row_top_in(&rows, usize::from(l), row_h).map(|y| (y, row_h));
             let wide = |n: &Note| vp.width_of(steps.len(steps.index(n.start))).max(3.0);
-            layout(&shown, vp, rows.len() as f32 * row_h, row, wide)
+            layout(&shown, &picked, vp, rows.len() as f32 * row_h, row, wide)
         } else {
             let (scroll_y, row_h) = self.roll_view_of(t);
             let v = crate::model::notes::RollView { vp: *vp, scroll_y, row_h, top: 0.0 };
-            layout(&shown, vp, self.roll_body_h(t), |l| Some((v.y_of(l), row_h)), |n| vp.width_of(n.len).max(3.0))
-        };
-        NoteLinks { accent, ..laid }
+            layout(&shown, &picked, vp, self.roll_body_h(t), |l| Some((v.y_of(l), row_h)), |n| vp.width_of(n.len).max(3.0))
+        }
     }
 
     /// The hits or notes selected on track `t`: lanes and starts.
@@ -386,6 +386,12 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
             if app.drum_folded(drums.0) {
                 app.toggle_fold(false, drums.0);
             }
+            Some(true)
+        }
+        // The first hit and the first note picked: their groups' lines.
+        "note-links-select" => {
+            app.view.drum_sel = app.studio.link_score().tracks.get(&drums.0)?.notes.first().map(|n| (usize::from(n.lane), n.start)).into_iter().collect();
+            app.view.selection = app.notes.first().copied().into_iter().collect();
             Some(true)
         }
         "note-links-pen" => {
