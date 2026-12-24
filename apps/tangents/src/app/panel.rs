@@ -1183,27 +1183,40 @@ impl Tangents {
 
     pub(in crate::app) fn effects(&self) -> Element<'_, Message> {
         let ch = self.tab();
-        let mut col = Column::new().spacing(6);
-        let title = if ch == Channel::Main { "main inserts" } else { "fx" };
-        col = col.push(caption(title));
-        let chain = self.studio.effects(ch);
         // Each effect a row (see `rows`): its header (its switch, gamepad, bin, flame and
         // chevron) over its controls while open.
         let s = self.scope(ch, false);
+        let chain = self.studio.effects(ch);
         let slots: Vec<usize> = chain.iter().map(|fx| fx.slot).collect();
-        let rows: Vec<RowKind> = chain.into_iter().map(|fx| RowKind::Fx(fx.slot, fx.plugin)).collect();
+        let kinds: Vec<RowKind> = chain.into_iter().map(|fx| RowKind::Fx(fx.slot, fx.plugin)).collect();
+        let on_menu = move |k: usize, at| Message::Ctx(super::context::CtxMsg::FxMenu(ch, slots.get(k).copied().unwrap_or(usize::MAX), at));
+        let space = Padding { top: 4.0, ..Padding::ZERO };
         // Their headers drag them into another order (see `fx_order`).
-        let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &rows), move |from, to| mix(MixMsg::MoveFx(ch, from, to)), move |k, at| {
-            Message::Ctx(super::context::CtxMsg::FxMenu(ch, slots.get(k).copied().unwrap_or(usize::MAX), at))
-        });
-        col.push(container(rows).padding(Padding { top: 4.0, ..Padding::ZERO })).push(self.add_fx_row()).into()
+        if ch != Channel::Main {
+            let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &kinds), None, move |from, to, _| mix(MixMsg::MoveFx(ch, from, to)), on_menu);
+            return column![caption("fx"), container(rows).padding(space), self.add_fx_row(false)].spacing(6).into();
+        }
+        let place = |from, to, mastering| mix(MixMsg::PlaceFx(from, to, mastering));
+        // A mixdown's own chain is mastering only (see `mastering_panel`).
+        if self.page_scoped() {
+            let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &kinds), None, move |from, to, _| place(from, to, true), on_menu);
+            return column![container(rows).padding(space), self.add_fx_row(true)].spacing(6).into();
+        }
+        // Main's: its inserts, a thin line, its mastering preview (see `soundcraft_mix::mastering`).
+        let (inserts, mastering) = kinds.split_at(self.studio.main_inserts().min(kinds.len()));
+        let line = container(space_line()).padding(Padding { top: 4.0, bottom: 2.0, ..Padding::ZERO });
+        let between = column![self.add_fx_row(false), line, caption("mastering preview")].spacing(6).width(Length::Fill);
+        let rows = self.rows_after(self.rows_after(Column::new(), &s, inserts).push(between), &s, mastering);
+        let rows = crate::ui::fx_chain::chain(rows, Some(inserts.len()), place, on_menu);
+        column![caption("inserts"), container(rows).padding(space), self.add_fx_row(true)].spacing(6).into()
     }
 
     /// The chain's last row, also when it is empty: a whole row as tall as the chord lane's
     /// blocks, in their style (a plus and a puzzle piece, "add fx"); it opens the list of effects
-    /// to add.
-    fn add_fx_row(&self) -> Element<'_, Message> {
-        let open = self.view.popup == Some(Popup::Fx);
+    /// to add (`mastering`: to main's mastering preview).
+    fn add_fx_row(&self, mastering: bool) -> Element<'_, Message> {
+        let popup = if mastering { Popup::MasteringFx } else { Popup::Fx };
+        let open = self.view.popup == Some(popup);
         let ink = if open { theme::text() } else { theme::text_dim() };
         let words = row![icon(Icon::Plus, 12.0, ink), icon(Icon::Puzzle, 15.0, ink), text("add fx").type_size(TEXT_SM).color(ink).wrapping(text::Wrapping::None)]
             .spacing(6)
@@ -1213,8 +1226,8 @@ impl Tangents {
             .height(super::sections::BLOCK_H)
             .padding(0)
             .style(add_fx_style(open))
-            .on_press(Message::Toggle(Popup::Fx));
-        anchored(add, open.then(|| self.fx_list(|id| mix(MixMsg::AddFx(id)))), Align::End, Message::Dismiss).into()
+            .on_press(Message::Toggle(popup));
+        anchored(add, open.then(|| self.fx_list(move |id| mix(if mastering { MixMsg::AddMastering(id) } else { MixMsg::AddFx(id) }))), Align::End, Message::Dismiss).into()
     }
 
     /// An effect's controls: a tg- effect's own panel, a built-in's faders, or a scanned
@@ -1231,6 +1244,10 @@ impl Tangents {
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, slot),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch),
+            // (On a mixdown's page it is said: the export goes through the chain, too.)
+            None if self.page_scoped() && self.fx_absent(ch, slot) => {
+                text("not available here: played and exported without it").type_size(theme::CAPTION).color(theme::error()).into()
+            }
             None => button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").type_size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
                 .padding([3, 12])
                 .style(theme::pill)
@@ -2175,6 +2192,11 @@ impl Tangents {
         let list = menu::grouped(items, &groups, 240.0, 320.0);
         menu::panel(menu::filtered(&self.view.fx_filter, fx_filter, list))
     }
+}
+
+/// The thin line between main's two sections.
+fn space_line<'a>() -> Element<'a, Message> {
+    container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())).into()
 }
 
 /// A strip's play/stop: the glyph alone; a faint ground under the pointer; armed, a soft glow in

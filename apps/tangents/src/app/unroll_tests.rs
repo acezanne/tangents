@@ -183,6 +183,7 @@ fn perform(passes: i64, script: &[(f64, Act)], edited: bool) -> Played {
         recovered: false,
         dropped: 0,
         latency_ms: None,
+        mastering: None,
         summary: Summary::default(),
     };
     meta.bars = meta.bars_in(meta.frames);
@@ -351,6 +352,7 @@ fn quiet_session(a: &mut Tangents, passes: i64) -> (Store, String, String, i64) 
         recovered: false,
         dropped: 0,
         latency_ms: None,
+        mastering: None,
         summary: Summary::default(),
     };
     ss::write(&dir, &meta).unwrap();

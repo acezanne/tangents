@@ -598,6 +598,7 @@ fn a_session_unrolls_a_group_as_one_track_that_plays_as_it_did() {
         recovered: false,
         dropped: 0,
         latency_ms: None,
+        mastering: None,
         summary: Default::default(),
     };
     let (arr, am) = crate::app::unroll::unroll(&r.a, &meta, &events);

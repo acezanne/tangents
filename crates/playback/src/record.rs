@@ -109,6 +109,11 @@ impl CaptureRing {
         self.tail.store(self.head.load(Ordering::Acquire), Ordering::Release);
     }
 
+    /// tangents fork: samples waiting for the consumer.
+    pub(crate) fn queued(&self) -> usize {
+        self.slots.len().saturating_sub(self.room())
+    }
+
     /// tangents fork: room for the producer, in samples.
     pub(crate) fn room(&self) -> usize {
         self.slots.len().saturating_sub(self.head.load(Ordering::Relaxed).wrapping_sub(self.tail.load(Ordering::Acquire)))

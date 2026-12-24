@@ -70,7 +70,7 @@ fn processed_insert_age_is_uncapped_while_pdc_stays_capped_and_overflow_falls_ba
     fn slot(latency: usize) -> PluginSlot {
         let mut inner = soundcraft_dsp::create("gain").unwrap();
         inner.prepare(48_000.0, 16, 1);
-        PluginSlot::test_instance("gain".into(), 1, Box::new(DeclaredDelay { inner, latency }))
+        PluginSlot::holding("gain".into(), 1, Box::new(DeclaredDelay { inner, latency }))
     }
     let mut source = Session::default();
     source.edit.delay_compensation = false;

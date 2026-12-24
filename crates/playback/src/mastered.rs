@@ -1,0 +1,233 @@
+//! tangents fork: a 24-bit capture (see `session_rec`) heard as it was played: its pad undone,
+//! then the mastering effects kept with it, then main's fader as it was. The file is only read.
+//! What comes out has the file's length: the effects' delay is taken off its start and run out at
+//! its end.
+
+use crate::session_rec::{HEADER, frame_bytes, frames_in, header};
+use soundcraft_mix::mastering::{CHAIN_BLOCK, Chain};
+use std::fs::File;
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// The effects a capture is heard through: a [`Chain`] (an export), or the main channel of a
+/// player's session, whose audio thread the caller runs (listening: the player keeps the
+/// plug-ins, their windows, states and meters as it does for the project).
+pub trait Effects: Send {
+    /// Starts afresh, the next sound at frame `from`.
+    fn start(&mut self, from: u64);
+    /// Their delay in frames.
+    fn delay(&self) -> usize;
+    /// `io` (stereo, interleaved) through them, in place.
+    fn run(&mut self, io: &mut [f32]);
+}
+
+impl Effects for Chain {
+    fn start(&mut self, from: u64) {
+        self.reset();
+        self.seek(from);
+    }
+
+    fn delay(&self) -> usize {
+        self.latency()
+    }
+
+    fn run(&mut self, io: &mut [f32]) {
+        self.process(io);
+    }
+}
+
+impl Effects for crate::Driver {
+    fn start(&mut self, from: u64) {
+        self.feed_start(from);
+    }
+
+    fn delay(&self) -> usize {
+        self.feed_delay()
+    }
+
+    fn run(&mut self, io: &mut [f32]) {
+        self.feed(io);
+    }
+}
+
+/// What a capture is heard through. The effects are shared with the UI, which drops them.
+#[derive(Clone)]
+pub struct Through {
+    /// The gain that undoes the pad, and the fader after the effects.
+    pub pre: f32,
+    pub post: f32,
+    pub chain: Arc<Mutex<dyn Effects>>,
+}
+
+/// A capture being read through its mastering, block by block.
+pub struct Mastered {
+    file: File,
+    through: Through,
+    rate: u32,
+    from: u64,
+    total: u64,
+    /// Frames of the file still to read, frames still to give, and frames of delay to drop.
+    unread: u64,
+    left: u64,
+    skip: u64,
+    bytes: Vec<u8>,
+}
+
+impl Mastered {
+    /// The capture at `path` from frame `from`, the effects starting afresh there.
+    pub fn open(path: &Path, from: u64, through: &Through) -> Result<Mastered, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        if frame_bytes(path) != 6 {
+            return Err(format!("{}: not a 24-bit capture", path.display()));
+        }
+        let mut file = File::open(path).map_err(err)?;
+        let mut h = [0u8; HEADER as usize];
+        file.read_exact(&mut h).map_err(err)?;
+        let rate = u32::from_le_bytes([h[24], h[25], h[26], h[27]]);
+        let total = frames_in(path);
+        let from = from.min(total);
+        file.seek(SeekFrom::Start(HEADER + from * 6)).map_err(err)?;
+        let skip = {
+            let mut chain = through.chain.lock().unwrap_or_else(PoisonError::into_inner);
+            chain.start(from);
+            chain.delay() as u64
+        };
+        let left = total - from;
+        Ok(Mastered { file, through: through.clone(), rate, from, total, unread: left, left, skip, bytes: Vec::new() })
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn from(&self) -> u64 {
+        self.from
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// The next frames into `out` (stereo, interleaved; it may be left empty while the effects'
+    /// delay fills). False: all were given.
+    pub fn next(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+        out.clear();
+        if self.left == 0 {
+            return Ok(false);
+        }
+        let n = self.unread.min(CHAIN_BLOCK as u64);
+        self.bytes.resize(n as usize * 6, 0);
+        self.file.read_exact(&mut self.bytes).map_err(|e| e.to_string())?;
+        self.unread -= n;
+        let pre = self.through.pre;
+        out.extend(self.bytes.as_chunks::<3>().0.iter().map(|c| (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8_388_608.0 * pre));
+        // Past the end: silence, which runs the delay out.
+        out.resize(CHAIN_BLOCK * 2, 0.0);
+        self.through.chain.lock().unwrap_or_else(PoisonError::into_inner).run(out);
+        let post = self.through.post;
+        out.iter_mut().for_each(|x| *x *= post);
+        let drop = self.skip.min(CHAIN_BLOCK as u64);
+        self.skip -= drop;
+        out.drain(..drop as usize * 2);
+        out.truncate(usize::try_from(self.left.saturating_mul(2)).unwrap_or(usize::MAX));
+        self.left -= (out.len() / 2) as u64;
+        Ok(true)
+    }
+}
+
+/// Renders the capture `src` through its mastering into a new 32-bit float WAV at `dst`; `tell`
+/// hears how far it is (0…1) and says whether to go on. Returns the frames written.
+pub fn render(src: &Path, dst: &Path, through: &Through, mut tell: impl FnMut(f32) -> bool) -> Result<u64, String> {
+    let err = |e: std::io::Error| format!("{}: {e}", dst.display());
+    let mut m = Mastered::open(src, 0, through)?;
+    let mut to = BufWriter::new(File::create(dst).map_err(err)?);
+    to.write_all(&header(m.rate, m.total, false)).map_err(err)?;
+    let (mut buf, mut done) = (Vec::new(), 0u64);
+    while m.next(&mut buf)? {
+        for x in &buf {
+            to.write_all(&x.to_le_bytes()).map_err(err)?;
+        }
+        done += (buf.len() / 2) as u64;
+        if !tell(done as f32 / m.total.max(1) as f32) {
+            return Err("stopped".into());
+        }
+    }
+    to.flush().map_err(err)?;
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_rec::{Listen, Listening, SessionCapture, SessionTap};
+    use soundcraft_model::Insert;
+
+    fn brick() -> Insert {
+        let mut i = Insert::new("tg-brick");
+        i.params.insert("amount".into(), 0.9);
+        i
+    }
+
+    fn floats(p: &Path) -> Vec<f32> {
+        std::fs::read(p).unwrap()[44..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
+    }
+
+    /// A capture rendered and listened to through its chain is what the live chain gave (its delay
+    /// taken off), the file untouched.
+    #[test]
+    fn a_capture_through_its_chain_is_what_was_heard() {
+        let d = std::env::temp_dir().join(format!("tangents-mastered-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let tap = Arc::new(SessionTap::new(48_000));
+        let (file, out) = (d.join("m.wav"), d.join("o.wav"));
+        let cap = SessionCapture::start_cued(Arc::clone(&tap), &file, 48_000, None, Some(0.25)).unwrap();
+        tap.cue(false);
+        let n = 30_000;
+        let x: Vec<f32> = (0..n).map(|i| (i as f32 * 0.04).sin() * (0.3 + i as f32 / n as f32)).collect();
+        tap.write(&[x.clone(), x.clone()], n, None, 48_000);
+        cap.finish().unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let through = Through { pre: 4.0, post: 0.5, chain: Arc::new(Mutex::new(Chain::new(48_000, 120.0, &[brick()]))) };
+        assert_eq!(render(&file, &out, &through, |_| true).unwrap(), n as u64);
+        let got = floats(&out);
+        // Live: the sound at once through the same effect, then the fader.
+        let mut chain = Chain::new(48_000, 120.0, &[brick()]);
+        chain.reset();
+        let late = chain.latency();
+        let mut live: Vec<f32> = x.iter().flat_map(|v| [*v, *v]).chain(vec![0.0; late * 2]).collect();
+        chain.process(&mut live);
+        assert_eq!(got.len(), n * 2);
+        let off = got.iter().zip(&live[late * 2..]).map(|(a, b)| (a - b * 0.5).abs()).fold(0.0, f32::max);
+        assert!(late > 0 && off < 1e-4, "{late} {off}");
+        // Listened to through a player's main channel: the same frames, and its meters.
+        let mut doc = soundcraft_model::Session::default();
+        doc.edit.click = false;
+        let main = doc.add_track(soundcraft_model::TrackKind::Master, soundcraft_model::ChannelFormat::Stereo, None);
+        if let Some(slot) = doc.track_mut(main).unwrap().mixer.inserts.first_mut() {
+            *slot = Some(brick());
+        }
+        let (player, driver) = crate::Player::driven(Arc::new(doc));
+        let chain: Arc<Mutex<dyn Effects>> = Arc::new(Mutex::new(driver));
+        let listen = Arc::new(Listen::new(48_000));
+        let l = Listening::start_through(&listen, &file, 0, &Through { chain: Arc::clone(&chain), ..through }).unwrap();
+        let (mut heard, mut block) = (Vec::new(), vec![0.0f32; 512]);
+        let t0 = std::time::Instant::now();
+        while !l.finished() && t0.elapsed().as_secs() < 10 {
+            let at = l.position() as usize;
+            block.fill(0.0);
+            listen.mix_into(&mut block, 2);
+            let k = (l.position() as usize).saturating_sub(at);
+            heard.extend_from_slice(&block[..k * 2]);
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        assert_eq!(heard.len(), got.len());
+        let off = heard.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(off < 1e-4, "{off}");
+        let mut m = crate::MeterSnapshot::default();
+        assert!(player.take_meters(&mut m) && m.tracks[&main].brick.is_some());
+        drop(l);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

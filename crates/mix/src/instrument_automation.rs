@@ -127,7 +127,7 @@ mod tests {
         other.set_point(0, 9.0);
         tr.automation.push(other);
         let sent = Arc::new(Mutex::new(Vec::new()));
-        let mut slot = PluginSlot::test_instance("vst3:test".into(), 2, Box::new(Hosted(Arc::clone(&sent))));
+        let mut slot = PluginSlot::holding("vst3:test".into(), 2, Box::new(Hosted(Arc::clone(&sent))));
         for pos in [0, 0, 500, 500, 2000] {
             apply_params(&mut slot, &ins, tr, INSTRUMENT_SLOT, pos, crate::Mods::default());
         }

@@ -531,7 +531,7 @@ fn session_cmd(c: &SessionCmd, g: &Global, out: &mut dyn Write) -> Result<(), Fa
             if !crate::app::arrangement::exists(&dir) {
                 return Err(Fail::Failed(format!("{} has no arrangement yet: `tangents session unroll` it first", m.name)));
             }
-            let c = crate::app::arrangement::compare(&dir.join(crate::model::sessions::MASTER), &dir.join(crate::model::unroll::BOUNCE_FILE))?;
+            let c = crate::app::arrangement::compare(&dir, &m, &dir.join(crate::model::unroll::BOUNCE_FILE))?;
             let am = crate::model::unroll::ArrangeMeta { comparison: Some(c), ..crate::model::unroll::ArrangeMeta::default() };
             json!({"comparison": am.comparison, "text": am.comparison_text()})
         }

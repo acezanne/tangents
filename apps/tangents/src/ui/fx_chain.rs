@@ -12,6 +12,9 @@
 //!   thin glowing line shows where it lands; release drops it ([`Chain::on_move`]: from, to),
 //!   escape cancels. Nothing is asked of the app until the drop.
 //! - Alt ↑ / alt ↓ with the pointer on a header moves that row one place.
+//! - Main's chain has two sections: one child of the column, the divider, is not an effect
+//!   ([`Chain::divider`]). A row let go above it goes to the first section, below it to the
+//!   second, also when its place in the chain stays the same.
 //! - A right press on a header asks for its menu ([`Chain::on_menu`], the place in the window).
 
 use crate::model::fx_order;
@@ -33,17 +36,21 @@ const LIFT: f32 = 2.0;
 
 pub struct Chain<'a, M> {
     content: Element<'a, M>,
-    on_move: Box<dyn Fn(usize, usize) -> M + 'a>,
+    divider: Option<usize>,
+    on_move: Box<dyn Fn(usize, usize, bool) -> M + 'a>,
     on_menu: Box<dyn Fn(usize, Point) -> M + 'a>,
 }
 
-/// `rows` (the chain's column: each child a row whose first child is its header), reorderable.
+/// `rows` (the chain's column: each child a row whose first child is its header), reorderable;
+/// `divider`: how many effects are before the child between the two sections. `on_move`: from,
+/// to, and whether past the divider.
 pub fn chain<'a, M: 'a>(
     rows: impl Into<Element<'a, M>>,
-    on_move: impl Fn(usize, usize) -> M + 'a,
+    divider: Option<usize>,
+    on_move: impl Fn(usize, usize, bool) -> M + 'a,
     on_menu: impl Fn(usize, Point) -> M + 'a,
 ) -> Chain<'a, M> {
-    Chain { content: rows.into(), on_move: Box::new(on_move), on_menu: Box::new(on_menu) }
+    Chain { content: rows.into(), divider, on_move: Box::new(on_move), on_menu: Box::new(on_menu) }
 }
 
 /// A press on a header, not a drag yet.
@@ -60,6 +67,8 @@ struct Drag {
     grab: f32,
     y: f32,
     ins: usize,
+    /// Past the divider.
+    second: bool,
 }
 
 #[derive(Default)]
@@ -71,10 +80,17 @@ struct State {
     window_at: Option<Point>,
 }
 
-/// Each row's bounds and its header's.
-fn rows(layout: Layout<'_>) -> Vec<(Rectangle, Rectangle)> {
+/// The divider's bounds.
+fn divider_at(layout: Layout<'_>, divider: Option<usize>) -> Option<Rectangle> {
+    Some(layout.children().next()?.children().nth(divider?)?.bounds())
+}
+
+/// Each row's bounds and its header's (not the divider's).
+fn rows(layout: Layout<'_>, divider: Option<usize>) -> Vec<(Rectangle, Rectangle)> {
     let Some(col) = layout.children().next() else { return Vec::new() };
     col.children()
+        .enumerate()
+        .filter_map(|(k, r)| (Some(k) != divider).then_some(r))
         .map(|r| {
             let b = r.bounds();
             (b, r.children().next().map_or(b, |h| h.bounds()))
@@ -96,11 +112,39 @@ fn spans(rows: &[(Rectangle, Rectangle)]) -> Vec<(f32, f32)> {
     rows.iter().map(|(b, _)| (b.y, b.height)).collect()
 }
 
+/// Whether the pointer at `y` is past the divider `line`.
+fn past(line: Option<Rectangle>, y: f32) -> bool {
+    line.is_some_and(|l| y > l.y + l.height / 2.0)
+}
+
 impl<M: Clone> Chain<'_, M> {
     fn begin(&self, state: &mut State, row: usize, y: f32, shell: &mut Shell<'_, M>) {
         state.press = None;
-        state.drag = Some(Drag { row, grab: y, y, ins: row });
+        state.drag = Some(Drag { row, grab: y, y, ins: row, second: self.second(row) });
         shell.request_redraw();
+    }
+
+    /// Whether effect `row` is past the divider.
+    fn second(&self, row: usize) -> bool {
+        self.divider.is_some_and(|d| row >= d)
+    }
+
+    /// Whether the drag would change something, let go now.
+    fn moves(&self, d: &Drag) -> bool {
+        fx_order::place_after(d.row, d.ins) != d.row || d.second != self.second(d.row)
+    }
+
+    /// Where the line of a drag is drawn: between two rows, at a section's own end by the divider.
+    fn line_y(&self, d: &Drag, layout: Layout<'_>) -> Option<f32> {
+        let all = spans(&rows(layout, self.divider));
+        match (self.divider, divider_at(layout, self.divider)) {
+            (Some(at), Some(line)) if at == d.ins => Some(if d.second {
+                line.y + line.height + 2.0
+            } else {
+                at.checked_sub(1).and_then(|k| all.get(k)).map_or(line.y - 2.0, |(top, h)| (top + h + line.y) / 2.0)
+            }),
+            _ => fx_order::line_y(&all, d.ins),
+        }
     }
 
     /// While dragging: everything goes here (the rows underneath see none of it).
@@ -113,14 +157,14 @@ impl<M: Clone> Chain<'_, M> {
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 if let Some(p) = cursor.land().position() {
                     d.y = p.y;
-                    d.ins = fx_order::insertion(&spans(&rows(layout)), p.y);
+                    d.ins = fx_order::insertion(&spans(&rows(layout, self.divider)), p.y);
+                    d.second = past(divider_at(layout, self.divider), p.y);
                     shell.request_redraw();
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                let to = fx_order::place_after(d.row, d.ins);
-                if to != d.row {
-                    shell.publish((self.on_move)(d.row, to));
+                if self.moves(d) {
+                    shell.publish((self.on_move)(d.row, fx_order::place_after(d.row, d.ins), d.second));
                 }
                 state.drag = None;
                 shell.request_redraw();
@@ -188,7 +232,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Chain<'_, M> {
         if self.dragging(state, event, layout, cursor, shell) {
             return;
         }
-        let all = rows(layout);
+        let all = rows(layout, self.divider);
         let over = cursor.position().and_then(|p| header_at(&all, p));
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => match (over, cursor.position()) {
@@ -213,6 +257,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Chain<'_, M> {
                     if let Some(d) = state.drag.as_mut() {
                         d.y = position.y;
                         d.ins = fx_order::insertion(&spans(&all), position.y);
+                        d.second = past(divider_at(layout, self.divider), position.y);
                     }
                     shell.capture_event();
                     return;
@@ -230,9 +275,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Chain<'_, M> {
                 if modifiers.alt() && !modifiers.command() =>
             {
                 if let Some((k, _)) = over {
-                    let to = if *n == Named::ArrowUp { k.checked_sub(1) } else { Some(k + 1).filter(|t| *t < all.len()) };
+                    let up = *n == Named::ArrowUp;
+                    // Next to the divider: over it, its place in the chain the same.
+                    let over = self.divider.is_some_and(|d| if up { k == d } else { k + 1 == d });
+                    let to = if over {
+                        Some(k)
+                    } else if up {
+                        k.checked_sub(1)
+                    } else {
+                        Some(k + 1).filter(|t| *t < all.len())
+                    };
                     if let Some(to) = to {
-                        shell.publish((self.on_move)(k, to));
+                        shell.publish((self.on_move)(k, to, self.second(k) != over));
                     }
                     shell.capture_event();
                     return;
@@ -248,7 +302,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Chain<'_, M> {
         if state.drag.is_some() {
             return mouse::Interaction::Grabbing;
         }
-        if cursor.position().and_then(|p| header_at(&rows(layout), p)).is_some_and(|(_, grip)| grip) {
+        if cursor.position().and_then(|p| header_at(&rows(layout, self.divider), p)).is_some_and(|(_, grip)| grip) {
             return mouse::Interaction::Grab;
         }
         let Some(inner) = layout.children().next() else { return mouse::Interaction::None };
@@ -258,7 +312,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Chain<'_, M> {
     fn draw(&self, tree: &Tree, renderer: &mut Renderer, theme: &Theme, style: &renderer::Style, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle) {
         let Some(inner) = layout.children().next() else { return };
         let state = tree.state.downcast_ref::<State>();
-        let all = rows(layout);
+        let all = rows(layout, self.divider);
         let Some(d) = state.drag else {
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, inner, cursor, viewport);
             if let Some((k, grip)) = cursor.position().and_then(|p| header_at(&all, p))
@@ -275,8 +329,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Chain<'_, M> {
         quad(renderer, head, theme::fade(theme::background(), 0.6), 4.0);
         // Where it lands: a line past both ends of the rows, so the lifted header over it
         // leaves its ends showing (and it glows through).
-        if fx_order::place_after(d.row, d.ins) != d.row
-            && let Some(y) = fx_order::line_y(&spans(&all), d.ins)
+        if self.moves(&d)
+            && let Some(y) = self.line_y(&d, layout)
         {
             let b = inner.bounds();
             renderer.with_layer(Rectangle { x: b.x - GRIP_W - 8.0, y: y - 4.0, width: b.width + GRIP_W + 16.0, height: 8.0 }, |r| {

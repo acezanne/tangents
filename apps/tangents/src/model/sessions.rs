@@ -9,8 +9,13 @@
 //!
 //! - `session.json` ([`SessionMeta`]): written when the recording begins (`complete: false`)
 //!   and again when it ends. Renaming rewrites it (through a temporary file and a rename).
-//! - `master.wav`: the main output, 32-bit float stereo at `rate`, from the recording's first
-//!   frame to its last; its header is brought up to date every second while recording.
+//! - `master.wav`: the recording, stereo at `rate`, from its first frame to its last; its header
+//!   is brought up to date every second while recording. With `mastering` in `session.json`
+//!   ([`Mastering`]) it is the main mix after main's inserts and before its mastering preview,
+//!   24-bit, `pad_db` lower than it was before main's fader (headroom; peaks past even that are
+//!   limited, and said so); it is heard and exported with the pad undone, through the chain kept
+//!   there, then main's fader. Without (recordings before 24 dec 2026) it is the main output as
+//!   heard, mastering included, 32-bit float, and is played and exported as it is.
 //! - `master.peaks`: one byte per 1024 frames, the louder channel's peak (square root scaled to
 //!   0…255), for the waveform.
 //! - `events.jsonl`: the event log, one JSON object per line, appended as it happens and flushed
@@ -45,6 +50,11 @@
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use soundcraft_dsp::db_to_gain;
+use soundcraft_engine::model::Insert;
+use soundcraft_mix::mastering::Chain;
+use soundcraft_playback::mastered::{Effects, Through};
 
 pub const FORMAT: u32 = 1;
 pub const DIR: &str = crate::model::project::EXPORTS_DIR;
@@ -110,6 +120,64 @@ pub struct SessionMeta {
     pub latency_ms: Option<f64>,
     #[serde(default)]
     pub summary: Summary,
+    /// How the file was kept and what it is heard through (none: its mastering is recorded in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mastering: Option<Mastering>,
+}
+
+/// A recording's mastering (see the module notes on `master.wav`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mastering {
+    /// The file is this much lower than the sound was (dB, negative).
+    pub pad_db: f32,
+    /// Main's fader when it began: it comes after the mastering effects.
+    #[serde(default)]
+    pub fader_db: f32,
+    /// Peaks past the pad's headroom were limited.
+    #[serde(default)]
+    pub limited: bool,
+    /// The mastering effects and their settings: main's when it ended, then this recording's own.
+    #[serde(default)]
+    pub chain: Vec<Insert>,
+}
+
+/// Headroom kept in a 24-bit recording.
+const PAD_DB: f32 = -12.0;
+/// A fader lower than this is left in the file (undone, it would lift the file's noise).
+const LOW_FADER_DB: f32 = -24.0;
+
+impl Mastering {
+    /// Of a recording made with main's fader at `fader_db`, no effects yet.
+    pub fn new(fader_db: f32) -> Mastering {
+        Mastering { pad_db: PAD_DB, fader_db: if fader_db < LOW_FADER_DB { 0.0 } else { fader_db }, limited: false, chain: Vec::new() }
+    }
+
+    /// The gain the main mix (at main's fader) is written at.
+    pub fn capture_gain(&self) -> f32 {
+        db_to_gain(self.pad_db - self.fader_db)
+    }
+
+    /// The gain that makes the file as loud as the main mix was, without its mastering.
+    pub fn undo_gain(&self) -> f32 {
+        db_to_gain(self.fader_db - self.pad_db)
+    }
+
+    /// What the file is heard through, its effects being `chain`.
+    pub fn through(&self, chain: Arc<Mutex<dyn Effects>>) -> Through {
+        Through { pre: db_to_gain(-self.pad_db), post: db_to_gain(self.fader_db), chain }
+    }
+}
+
+/// The recording in `dir` as a file that sounds as it is heard: its `master.wav` as it is when its
+/// mastering is recorded in, else rendered through its chain to `to` (32-bit float); with how many
+/// of the chain's effects are not available here. `tell`: see `mastered::render`.
+pub fn heard(dir: &Path, meta: &SessionMeta, to: &Path, tell: impl FnMut(f32) -> bool) -> Result<(PathBuf, usize), String> {
+    let master = dir.join(MASTER);
+    let Some(m) = &meta.mastering else { return Ok((master, 0)) };
+    let chain = Chain::new(meta.rate, meta.bpm, &m.chain);
+    let missing = chain.missing();
+    soundcraft_playback::mastered::render(&master, to, &m.through(Arc::new(Mutex::new(chain))), tell)?;
+    Ok((to.to_path_buf(), missing))
 }
 
 impl SessionMeta {
@@ -342,6 +410,7 @@ mod tests {
             dropped: 0,
             latency_ms: None,
             summary: Summary::default(),
+            mastering: None,
         }
     }
 

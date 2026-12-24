@@ -583,13 +583,23 @@ impl Tangents {
         self.with_todo(container(col).width(MENU_W + 80.0))
     }
 
-    /// An effect header's menu: "move up", "move down" (each where it can go), "create to-do".
+    /// An effect header's menu: "move up", "move down" (each where it can go), on main "move to
+    /// mastering preview" / "move to inserts" (not for an effect that is always mastering),
+    /// "create to-do".
     fn fx_menu(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         let chain = self.studio.effects(ch);
         let at = chain.iter().position(|f| f.slot == slot);
-        let up = at.is_some_and(|a| a > 0).then(|| wrap(Message::Mix(super::mixer::MixMsg::NudgeFx(ch, slot, true))));
-        let down = at.is_some_and(|a| a + 1 < chain.len()).then(|| wrap(Message::Mix(super::mixer::MixMsg::NudgeFx(ch, slot, false))));
-        let col = column![key_entry("move up", "⌥↑", up), key_entry("move down", "⌥↓", down)].spacing(1).width(Length::Fill);
+        let main = ch == Channel::Main;
+        let (inserts, stays) = (self.studio.main_inserts(), at.and_then(|a| chain.get(a)).is_some_and(|f| soundcraft_mix::mastering::always(&f.plugin)));
+        // On main a place up or down may be over the line between its sections.
+        let up = at.is_some_and(|a| if main && a == inserts { !stays } else { a > 0 }).then(|| wrap(Message::Mix(super::mixer::MixMsg::NudgeFx(ch, slot, true))));
+        let down = at.is_some_and(|a| a + 1 < chain.len() || (main && a + 1 == inserts)).then(|| wrap(Message::Mix(super::mixer::MixMsg::NudgeFx(ch, slot, false))));
+        let mut col = column![key_entry("move up", "⌥↑", up), key_entry("move down", "⌥↓", down)].spacing(1).width(Length::Fill);
+        if main && !stays {
+            let to = !self.studio.in_mastering(ch, slot);
+            let words = if to { "move to mastering preview" } else { "move to inserts" };
+            col = col.push(entry(words, wrap(Message::Mix(super::mixer::MixMsg::SectionFx(slot, to)))));
+        }
         self.with_todo(container(col).width(MENU_W))
     }
 

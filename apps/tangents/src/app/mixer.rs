@@ -60,10 +60,18 @@ pub enum MixMsg {
     /// `<pad>_var`): one undo step.
     DrumChoice(u64, &'static str, f32),
     AddFx(String),
+    /// As [`MixMsg::AddFx`], to main's mastering preview.
+    AddMastering(String),
     RemoveFx(usize),
     /// `ch`'s effect at chain place `from` to place `to` (a drag of its header, alt ↑ / ↓; see
     /// `fx_order`).
     MoveFx(Channel, usize, usize),
+    /// Main's effect at chain place `.0` to place `.1`, in its mastering preview (true) or its
+    /// inserts.
+    PlaceFx(usize, usize, bool),
+    /// Main's effect in the slot over the line between its sections: to the mastering preview
+    /// (true) or the inserts.
+    SectionFx(usize, bool),
     /// `ch`'s effect in `slot` one place up (true) or down (its header's menu).
     NudgeFx(Channel, usize, bool),
     Bypass(usize),
@@ -345,43 +353,11 @@ impl Tangents {
                 self.studio.toggle_row_mute(row);
                 self.projects.note_row_mutes(&self.studio);
             }
-            MixMsg::AddFx(plugin) => {
-                let ch = self.tab();
-                self.view.popup = None;
-                // The new effect where it shows: the fx tab (see `inspector_tabs`).
-                self.show_fx_tab();
-                // tg-chop cranks the track's two sends: made (at off) if missing.
-                let chop = plugin == soundcraft_dsp::plugins::chop::CHOP_INFO.id;
-                let track = self.studio.channel_track(ch).map(|t| t.0);
-                let missing: Vec<usize> = track.filter(|_| chop).map_or_else(Vec::new, |t| (0..2).filter(|n| !self.has_send(t, *n)).collect());
-                match self.studio.action("fx-add", |s, k| {
-                    let slot = s.add_effect(k, ch, &plugin)?;
-                    s.store_defaults(k, ch, slot)?;
-                    // tg-sunnnnnnn's serial number: its wear's own (see `app::sunnnnnnn`).
-                    if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
-                        let serial = super::sunnnnnnn::serial_for(s, ch, slot);
-                        s.set_fx_param(k, ch, slot, "serial", serial)?;
-                    }
-                    for n in &missing {
-                        s.set_send(k, ch, *n, crate::model::mix::send_db(0.0))?;
-                    }
-                    Ok(slot)
-                }) {
-                    Ok(slot) => {
-                        self.view.fx_open = Some(slot);
-                        // A plugin with a window of its own shows it at once.
-                        if let Some(t) = self.studio.channel_track(ch) {
-                            self.player.update_session(self.studio.engine.session_arc());
-                            if self.player.has_editor(t, slot) {
-                                let r = self.player.open_editor(t, slot).map_err(|e| format!("editor: {e}"));
-                                self.report(r);
-                            }
-                        }
-                    }
-                    Err(e) => self.report(Err(e)),
-                }
-            }
+            MixMsg::AddFx(plugin) => self.add_fx_msg(&plugin, false),
+            MixMsg::AddMastering(plugin) => self.add_fx_msg(&plugin, true),
             MixMsg::MoveFx(ch, from, to) => self.move_fx(ch, from, to),
+            MixMsg::PlaceFx(from, to, mastering) => self.place_fx(from, to, mastering),
+            MixMsg::SectionFx(slot, mastering) => self.section_fx(slot, mastering),
             MixMsg::NudgeFx(ch, slot, up) => self.nudge_fx(ch, slot, up),
             MixMsg::RemoveFx(slot) => {
                 let ch = self.tab();
@@ -545,8 +521,47 @@ impl Tangents {
         }
     }
 
+    /// Adds `plugin` to the channel inspected (on main: to its mastering preview when `mastering`).
+    fn add_fx_msg(&mut self, plugin: &str, mastering: bool) {
+        let ch = self.tab();
+        self.view.popup = None;
+        // The new effect where it shows: the fx tab (see `inspector_tabs`).
+        self.show_fx_tab();
+        // tg-chop cranks the track's two sends: made (at off) if missing.
+        let chop = plugin == soundcraft_dsp::plugins::chop::CHOP_INFO.id;
+        let track = self.studio.channel_track(ch).map(|t| t.0);
+        let missing: Vec<usize> = track.filter(|_| chop).map_or_else(Vec::new, |t| (0..2).filter(|n| !self.has_send(t, *n)).collect());
+        let added = self.add_fx(ch, plugin, mastering, |s, k, slot| {
+            s.store_defaults(k, ch, slot)?;
+            // tg-sunnnnnnn's serial number: its wear's own (see `app::sunnnnnnn`).
+            if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
+                let serial = super::sunnnnnnn::serial_for(s, ch, slot);
+                s.set_fx_param(k, ch, slot, "serial", serial)?;
+            }
+            missing.iter().try_for_each(|n| s.set_send(k, ch, *n, crate::model::mix::send_db(0.0)))
+        });
+        match added {
+            Ok(slot) => {
+                self.view.fx_open = Some(slot);
+                // A plugin with a window of its own shows it at once.
+                if let Some(t) = self.studio.channel_track(ch) {
+                    self.player.update_session(self.studio.engine.session_arc());
+                    if self.player.has_editor(t, slot) {
+                        let r = self.player.open_editor(t, slot).map_err(|e| format!("editor: {e}"));
+                        self.report(r);
+                    }
+                }
+            }
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
     /// The channel inspected (an instrument's tab is always the active instrument's).
     pub(super) fn tab(&self) -> Channel {
+        // A mixdown's chain is on main (see `mastering_panel`).
+        if self.page_scoped() {
+            return Channel::Main;
+        }
         // The piano room's own channel while its document stands in (see `piano_room::doc`).
         if self.room_scoped() {
             return Channel::Inst(self.studio.active);

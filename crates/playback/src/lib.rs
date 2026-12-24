@@ -55,6 +55,8 @@ pub mod record;
 pub mod repeat;
 // tangents fork: the latest samples of the main output.
 pub mod scope;
+/// tangents fork: a capture played and rendered through its mastering.
+pub mod mastered;
 pub mod session_rec;
 
 pub use devices::AudioConfig;
@@ -277,6 +279,22 @@ impl Driver {
     /// allocated here, so a stress run times the callback alone.
     pub fn render_into(&mut self, out: &mut [f32]) {
         self.state.fill(out, 2);
+    }
+
+    /// The next sound given to [`Driver::feed`] is at frame `from`, the effects starting afresh.
+    pub fn feed_start(&mut self, from: u64) {
+        self.state.feed_start(i64::try_from(from).unwrap_or(0));
+    }
+
+    /// The delay of main's effects, in frames.
+    pub fn feed_delay(&self) -> usize {
+        self.state.feed_delay()
+    }
+
+    /// `io` (stereo, interleaved, at the session's rate) through the session's main channel, in
+    /// place, its transport left alone (a capture heard through a mastering section).
+    pub fn feed(&mut self, io: &mut [f32]) {
+        self.state.feed(io);
     }
 
     /// The buffer of `frames` just rendered took `took` seconds, as the device callback tells
@@ -769,6 +787,11 @@ impl Player {
     /// True when the plugin in this slot has its own editor.
     pub fn has_editor(&self, track: TrackId, slot: usize) -> bool {
         self.side().editors.contains_key(&(track, slot))
+    }
+
+    /// tangents fork: the plugin in this slot could not be made (it is not here): sound passes.
+    pub fn absent(&self, track: TrackId, slot: usize) -> bool {
+        self.side().shadow.get(&(track, slot)).is_some_and(|x| !x.2)
     }
 
     /// Opens the plugin's own editor window. Main thread only.

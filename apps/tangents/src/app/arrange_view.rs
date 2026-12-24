@@ -479,6 +479,7 @@ impl Tangents {
     }
 
     fn arr_listen(&mut self) {
+        let through = self.page_through();
         let listen = Arc::clone(&self.sess.listen);
         let Some(v) = &mut self.sess.arr else { return };
         if let Some(l) = v.listening.take() {
@@ -490,7 +491,12 @@ impl Tangents {
         }
         self.player.stop();
         let file = v.dir.join(if v.arranged { un::BOUNCE_FILE } else { ss::MASTER });
-        match Listening::start(&listen, &file, v.at) {
+        // The recording as its page plays it.
+        let started = match through.filter(|_| !v.arranged) {
+            Some(t) => Listening::start_through(&listen, &file, v.at, &t),
+            None => Listening::start(&listen, &file, v.at),
+        };
+        match started {
             Ok(l) => v.listening = Some(l),
             Err(e) => self.report(Err(e)),
         }
@@ -681,6 +687,7 @@ impl Tangents {
             recovered: false,
             dropped: 0,
             latency_ms: None,
+            mastering: None,
             summary: ss::Summary { moves: 24, controls: 1, controller_moves: 0, controllers: 0, mutes: 2, transport: 0, steps: 0 },
         };
         meta.bars = meta.bars_in(meta.frames);
@@ -728,7 +735,7 @@ impl Tangents {
             std::fs::write(dir.join(ss::MASTER), wav).map_err(|e| e.to_string())?;
             std::fs::write(dir.join(ss::PEAKS), peaks).map_err(|e| e.to_string())?;
             let mut am = ArrangeMeta::read(&dir)?;
-            am.comparison = Some(super::arrangement::compare(&dir.join(ss::MASTER), &dir.join(un::BOUNCE_FILE))?);
+            am.comparison = Some(super::arrangement::compare(&dir, &meta, &dir.join(un::BOUNCE_FILE))?);
             am.write(&dir)
         })();
         if let Err(e) = &r {

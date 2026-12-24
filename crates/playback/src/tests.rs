@@ -2499,7 +2499,7 @@ fn a_cued_session_capture_begins_at_the_wrap_or_with_play() {
     for _ in 0..12 {
         st.fill(&mut out, 2);
     }
-    let cap = session_rec::SessionCapture::start_cued(Arc::clone(&tap), &dir.join("a.wav"), 48_000, None).unwrap();
+    let cap = session_rec::SessionCapture::start_cued(Arc::clone(&tap), &dir.join("a.wav"), 48_000, None, None).unwrap();
     let mut played = 6_000;
     while played < 20_000 {
         st.fill(&mut out, 2);
@@ -2518,7 +2518,7 @@ fn a_cued_session_capture_begins_at_the_wrap_or_with_play() {
     // Stopped, then armed: it begins with play.
     tx.send(Cmd::Stop).unwrap();
     st.fill(&mut out, 2);
-    let cap = session_rec::SessionCapture::start_cued(Arc::clone(&tap), &dir.join("b.wav"), 48_000, None).unwrap();
+    let cap = session_rec::SessionCapture::start_cued(Arc::clone(&tap), &dir.join("b.wav"), 48_000, None, None).unwrap();
     st.fill(&mut out, 2);
     assert!(!cap.begun());
     tx.send(Cmd::Play { from: 0, end: None, looped: Some(Range::new(0, 20_000)) }).unwrap();

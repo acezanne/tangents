@@ -7,7 +7,9 @@
 //! in one command (one undo step): `order` lists the slots as they come to be, by the slot each
 //! comes from (`[1, 0, 2]`: slots 0 and 1 change places). It must be a permutation of
 //! `0..order.len()` (at most [`INSERT_SLOTS`]); the slots past it stay. Lanes on the reserved
-//! slots past the chain (the instrument's, variance, trim) are not touched.
+//! slots past the chain (the instrument's, variance, trim) are not touched. With `mastering`, a
+//! slot, the inserts from there on (in the new order) become a master track's mastering preview
+//! and the ones before it do not (see `soundcraft_mix::mastering`).
 
 use super::{CommandSpec, bad, has_selection, tracks_required};
 use crate::{Engine, Result, cmd};
@@ -22,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Reorder Inserts",
         [],
         None,
-        "{track?, order: [slot…]} — slot k gets the insert (and its lanes) of slot order[k]",
+        "{track?, order: [slot…], mastering?: slot} — slot k gets the insert (and its lanes) of slot order[k]; mastering: the inserts from that slot on are the mastering preview, the others not",
         has_selection,
         insert_order
     )]
@@ -48,6 +50,7 @@ fn order_of(p: &Value) -> Result<Vec<usize>> {
 fn insert_order(e: &mut Engine, p: &Value) -> Result<Value> {
     let t = tracks_required(e, CMD, p)?.first().copied().ok_or_else(|| bad(CMD, "no track"))?;
     let order = order_of(p)?;
+    let mastering = p.get("mastering").map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| bad(CMD, "`mastering` is a slot"))).transpose()?;
     let s = e.session_mut();
     let tr = s.track_mut(t).ok_or_else(|| bad(CMD, "no track"))?;
     if tr.mixer.inserts.len() < order.len() {
@@ -72,6 +75,13 @@ fn insert_order(e: &mut Engine, p: &Value) -> Result<Value> {
             && let Ok(k) = u8::try_from(k)
         {
             *slot = k;
+        }
+    }
+    if let Some(from) = mastering {
+        for (k, ins) in tr.mixer.inserts.iter_mut().enumerate() {
+            if let Some(ins) = ins {
+                soundcraft_mix::mastering::mark(ins, k >= from);
+            }
         }
     }
     Ok(json!({"track": t.0, "order": order}))
@@ -117,6 +127,25 @@ mod tests {
         e.execute("edit.undo", &json!({})).unwrap();
         assert_eq!(lane_slots(&e), before);
         assert_eq!(e.session().tracks[0].mixer.inserts[0].as_ref().map(|i| i.plugin.as_str()), Some("gain"));
+    }
+
+    #[test]
+    fn the_mastering_section_is_set_with_the_order_and_undone_with_it() {
+        let mut e = Engine::default();
+        e.execute("track.new", &json!({"kind": "master"})).unwrap();
+        let t = e.session().tracks[0].id.0;
+        for p in ["gain", "eq_1band", "trim"] {
+            e.execute("mix.insert", &json!({"track": t, "plugin": p})).unwrap();
+        }
+        let at = |e: &Engine| soundcraft_mix::mastering::starts_at(&e.session().tracks[0].mixer.inserts);
+        assert!(at(&e) >= 3);
+        e.execute("mix.insert_order", &json!({"track": t, "order": [2, 0, 1], "mastering": 1})).unwrap();
+        assert_eq!(at(&e), 1);
+        e.execute("mix.insert_order", &json!({"track": t, "order": [0, 1, 2], "mastering": 2})).unwrap();
+        assert_eq!(at(&e), 2, "the mark is taken off what is before it");
+        e.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(at(&e), 1);
+        assert!(e.execute("mix.insert_order", &json!({"track": t, "order": [0], "mastering": "x"})).is_err());
     }
 
     #[test]

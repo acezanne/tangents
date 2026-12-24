@@ -1,4 +1,5 @@
-//! "Export audio": a recorded session's master (32-bit float stereo WAV, see `model::sessions`)
+//! "Export audio": a recorded session's master (32-bit float stereo WAV: as recorded, or rendered
+//! through its mastering, see `model::sessions::heard`)
 //! written in another file format, on the caller's thread (the app's runs it off the UI's; see
 //! `app::session_export`), with progress and a cancel.
 //!
@@ -26,6 +27,7 @@ const AFCONVERT: &str = "/usr/bin/afconvert";
 /// The master's header, bytes, and a frame's.
 const HEADER: u64 = 44;
 const FRAME: u64 = 8;
+const FRAME24: u64 = 6;
 /// Seconds worked on at a time, and read around them for the rate conversion.
 const BLOCK_SECS: u64 = 4;
 const PAD_SECS: u64 = 1;
@@ -105,6 +107,10 @@ pub struct Master {
     file: File,
     pub frames: u64,
     pub rate: u32,
+    /// Three bytes a sample (24-bit), else four (float).
+    pcm24: bool,
+    /// What the samples read are multiplied by.
+    pub gain: f32,
 }
 
 impl Master {
@@ -114,21 +120,28 @@ impl Master {
         let mut head = [0u8; HEADER as usize];
         file.read_exact(&mut head).map_err(|e| say(e.to_string()))?;
         let half = |i: usize| u16::from_le_bytes([head[i], head[i + 1]]);
-        if &head[..4] != b"RIFF" || &head[8..12] != b"WAVE" || (half(20), half(22), half(34)) != (3, 2, 32) {
+        let kind = (half(20), half(22), half(34));
+        if &head[..4] != b"RIFF" || &head[8..12] != b"WAVE" || ![(3, 2, 32), (1, 2, 24)].contains(&kind) {
             return Err(say("not a session's master".into()));
         }
         // (Its header's length can be a second behind what was written.)
         let len = file.metadata().map_err(|e| say(e.to_string()))?.len();
         let rate = u32::from_le_bytes([head[24], head[25], head[26], head[27]]).max(1);
-        Ok(Master { file, frames: len.saturating_sub(HEADER) / FRAME, rate })
+        let pcm24 = kind.2 == 24;
+        Ok(Master { file, frames: len.saturating_sub(HEADER) / if pcm24 { FRAME24 } else { FRAME }, rate, pcm24, gain: 1.0 })
     }
 
     /// Up to `n` frames from `from` on, left and right in turn (fewer at the end).
     pub fn read(&mut self, from: u64, n: usize) -> Vec<f32> {
         let n = u64::try_from(n).unwrap_or(0).min(self.frames.saturating_sub(from));
         let mut raw = Vec::new();
-        if n == 0 || self.file.seek(SeekFrom::Start(HEADER + from * FRAME)).is_err() || (&mut self.file).take(n * FRAME).read_to_end(&mut raw).is_err() {
+        let frame = if self.pcm24 { FRAME24 } else { FRAME };
+        if n == 0 || self.file.seek(SeekFrom::Start(HEADER + from * frame)).is_err() || (&mut self.file).take(n * frame).read_to_end(&mut raw).is_err() {
             return Vec::new();
+        }
+        if self.pcm24 {
+            let gain = self.gain;
+            return raw.as_chunks::<3>().0.iter().map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0 * gain).collect();
         }
         let sample = |b: &[u8; 4]| Some(f32::from_le_bytes(*b)).filter(|x| x.is_finite()).unwrap_or(0.0);
         raw.as_chunks::<4>().0.iter().map(sample).collect()

@@ -107,7 +107,12 @@ impl Tangents {
     /// The drum pads' levels and the chosen pad's panel go as one: the pads' line across closes
     /// the panel's top (see [`Tangents::drum_pad_well`]).
     pub(in crate::app) fn inspector_rows(&self, s: &Scope, kinds: &[RowKind]) -> Element<'_, Message> {
-        let mut c = Column::new().spacing(ROW_GAP);
+        self.rows_after(Column::new(), s, kinds).into()
+    }
+
+    /// Rows `kinds` of `s` under what `c` has.
+    pub(in crate::app) fn rows_after<'a>(&'a self, c: Column<'a, Message>, s: &Scope, kinds: &[RowKind]) -> Column<'a, Message> {
+        let mut c = c.spacing(ROW_GAP);
         let mut i = 0;
         while let Some(k) = kinds.get(i) {
             let next = kinds.get(i + 1);
@@ -120,7 +125,7 @@ impl Tangents {
                 i += 1;
             }
         }
-        c.width(Length::Fill).into()
+        c.width(Length::Fill)
     }
 
     /// The chosen drum pad's row on the secondary background, a padded panel; `lidded`: the

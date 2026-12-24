@@ -42,24 +42,49 @@ pub fn moved_to(order: &[usize]) -> Vec<usize> {
     to
 }
 
-/// When `new` is `old` in another order (the same things, each once), where each old place
-/// went; None when it is not (something came, went or changed) or nothing moved. Equal things
-/// keep their order among themselves.
-pub fn permutation<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<usize>> {
-    if old.len() != new.len() || old == new {
+/// When `new` is `old` in another order (the same things, each once; `same` says which are),
+/// where each old place went; one thing may have come or gone with it. None when it is not
+/// (something changed, or more came or went) or nothing moved. A thing equal to
+/// the one before in its place stays.
+pub fn permutation<T>(old: &[Option<T>], new: &[Option<T>], same: impl Fn(&T, &T) -> bool) -> Option<Vec<usize>> {
+    if old.len() != new.len() {
         return None;
     }
-    let mut used = vec![false; new.len()];
-    let mut to = Vec::with_capacity(old.len());
-    for (i, x) in old.iter().enumerate() {
-        // Its own place first, so what did not move stays.
-        let j = std::iter::once(i).chain(0..new.len()).find(|j| !used.get(*j).copied().unwrap_or(true) && new.get(*j) == Some(x))?;
-        if let Some(u) = used.get_mut(j) {
-            *u = true;
+    let is = |i: usize, j: usize| matches!((old.get(i), new.get(j)), (Some(Some(a)), Some(Some(b))) if same(a, b));
+    let n = old.len();
+    let mut to: Vec<Option<usize>> = vec![None; n];
+    let mut used = vec![false; n];
+    let take = |i: usize, j: usize, to: &mut Vec<Option<usize>>, used: &mut Vec<bool>| {
+        if let (Some(t), Some(u)) = (to.get_mut(i), used.get_mut(j)) {
+            (*t, *u) = (Some(j), true);
         }
-        to.push(j);
+    };
+    // Their own places first, so what did not move stays.
+    for i in (0..n).filter(|i| is(*i, *i)) {
+        take(i, i, &mut to, &mut used);
     }
-    Some(to)
+    for i in 0..n {
+        if to.get(i) == Some(&None)
+            && let Some(j) = (0..n).find(|j| used.get(*j) == Some(&false) && is(i, *j))
+        {
+            take(i, j, &mut to, &mut used);
+        }
+    }
+    let gone = old.iter().zip(&to).filter(|(x, t)| x.is_some() && t.is_none()).count();
+    let came = new.iter().zip(&used).filter(|(x, u)| x.is_some() && !**u).count();
+    if gone + came > 1 {
+        return None;
+    }
+    // The empty places take what is left, their own first.
+    for i in 0..n {
+        if to.get(i) == Some(&None)
+            && let Some(j) = std::iter::once(i).chain(0..n).find(|j| used.get(*j) == Some(&false))
+        {
+            take(i, j, &mut to, &mut used);
+        }
+    }
+    let to: Vec<usize> = to.into_iter().flatten().collect();
+    (to.iter().enumerate().any(|(i, j)| i != *j)).then_some(to)
 }
 
 /// The place among `rows` (each its top and height, top to bottom) the pointer at `y` puts a
@@ -106,12 +131,21 @@ mod tests {
 
     #[test]
     fn a_permutation_is_found_and_anything_else_is_not() {
-        assert_eq!(permutation(&["a", "b", ""], &["b", "a", ""]), Some(vec![1, 0, 2]));
-        assert_eq!(permutation(&["a", "", "b"], &["b", "", "a"]), Some(vec![2, 1, 0]));
-        assert_eq!(permutation(&["a", "b"], &["a", "b"]), None, "nothing moved");
-        assert_eq!(permutation(&["a", "b"], &["a", "c"]), None, "one changed");
+        let p = |a: &[&'static str], b: &[&'static str]| {
+            let of = |v: &[&'static str]| v.iter().map(|x| Some(*x).filter(|x| !x.is_empty())).collect::<Vec<_>>();
+            permutation(&of(a), &of(b), |x, y| x == y)
+        };
+        assert_eq!(p(&["a", "b", ""], &["b", "a", ""]), Some(vec![1, 0, 2]));
+        assert_eq!(p(&["a", "", "b"], &["b", "", "a"]), Some(vec![2, 1, 0]));
+        assert_eq!(p(&["a", "b"], &["a", "b"]), None, "nothing moved");
+        assert_eq!(p(&["a", "b"], &["a", "c"]), None, "one changed");
         // Two the same keep their order.
-        assert_eq!(permutation(&["x", "x", "y"], &["y", "x", "x"]), Some(vec![1, 2, 0]));
+        assert_eq!(p(&["x", "x", "y"], &["y", "x", "x"]), Some(vec![2, 1, 0]));
+        // One came before others, or went: the others are followed.
+        assert_eq!(p(&["a", "b", ""], &["n", "a", "b"]), Some(vec![1, 2, 0]));
+        assert_eq!(p(&["n", "a", "b"], &["a", "b", ""]), Some(vec![2, 0, 1]));
+        assert_eq!(p(&["a", "", ""], &["a", "n", ""]), None);
+        assert_eq!(p(&["x", "x", ""], &["", "x", ""]), None);
     }
 
     #[test]

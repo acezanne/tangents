@@ -79,7 +79,7 @@ pub fn make(store: &Store, project: &str, id: &str, progress: Progress<'_>) -> R
         if !progress(0.92, "comparing with the recording") {
             return Err("cancelled".to_string());
         }
-        am.comparison = Some(compare(&dir.join(ss::MASTER), &wav)?);
+        am.comparison = Some(compare(&dir, &meta, &wav)?);
         sources_from_session(&mut arr);
         arr.pool = Default::default();
         let text = soundcraft_engine::model::write_session(&arr, soundcraft_engine::model::MAX_SESSION_BYTES).map_err(|e| e.to_string())?;
@@ -138,9 +138,11 @@ pub fn bounce(s: &Arc<Session>, meta: &ArrangeMeta, path: &Path, float: bool, pr
     }
 }
 
-/// The recording at `master` against the bounce at `got`.
-pub fn compare(master: &Path, got: &Path) -> Result<un::Comparison, String> {
-    let (rate, want) = un::read_wav(master)?;
+/// The recording in `dir`, as it is heard, against the bounce at `got`.
+pub fn compare(dir: &Path, session: &ss::SessionMeta, got: &Path) -> Result<un::Comparison, String> {
+    let tmp = crate::tempdir::TempDir::new("tangents-compare");
+    let (master, _) = ss::heard(dir, session, &tmp.join(ss::MASTER), |_| true)?;
+    let (rate, want) = un::read_wav(&master)?;
     let (_, have) = un::read_wav(got)?;
     Ok(un::compare(&want, &have, rate))
 }
@@ -244,7 +246,8 @@ pub fn export(dir: &Path, out: &Path, progress: Progress<'_>) -> Result<Vec<Stri
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
         files.push((format!("{}.mid", file_name(&s.name)), path));
     }
-    files.push(("master.wav".into(), dir.join(ss::MASTER)));
+    // The recording as it is heard.
+    files.push(("master.wav".into(), ss::heard(dir, &session, &tmp.join("master.wav"), |_| true)?.0));
     let mut names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
     names.push("README.txt".into());
     let text = readme(&meta, &s, &session, &names);

@@ -76,6 +76,10 @@ pub struct Page {
     /// "export audio…" is open; what went wrong with the last one.
     pub exporting: bool,
     pub export_error: Option<String>,
+    /// Its mastering chain, and whether the panel is folded (see `mastering_panel`; none: its
+    /// mastering is recorded in).
+    pub doc: Option<super::mastering_panel::Doc>,
+    pub folded: bool,
 }
 
 impl Page {
@@ -141,6 +145,7 @@ impl Tangents {
             }
         };
         self.view.popup = None;
+        self.close_session_page();
         self.player.stop();
         let arrangement = crate::model::unroll::ArrangeMeta::read(&dir).ok();
         self.sess.arr = None;
@@ -167,11 +172,15 @@ impl Tangents {
             prefs: self.projects.store.as_ref().map(|s| s.prefs().session_page).unwrap_or_default(),
             exporting: false,
             export_error: None,
+            doc: None,
+            folded: false,
         });
+        self.master_open();
         self.page_pictures();
     }
 
     pub(super) fn close_session_page(&mut self) {
+        self.master_close(true);
         self.sess.arr = None;
         self.sess.page = None;
     }
@@ -216,6 +225,7 @@ impl Tangents {
                 }
             }
             SessMsg::NameDone => {
+                self.master_save();
                 let Some(p) = &mut self.sess.page else { return Task::none() };
                 match ss::rename(&p.dir, &p.name) {
                     Ok(m) => {
@@ -265,12 +275,14 @@ impl Tangents {
             SessMsg::ExportCancel => self.session_export_cancel(),
             SessMsg::Delete => self.delete_session(),
             SessMsg::Arr(m) => return self.arr_msg(m),
+            SessMsg::Master(m) => return self.master_msg(m),
             SessMsg::Toggle | SessMsg::Cancel => {}
         }
         Task::none()
     }
 
-    fn listen_toggle(&mut self) {
+    pub(super) fn listen_toggle(&mut self) {
+        let through = self.page_through();
         let listen = std::sync::Arc::clone(&self.sess.listen);
         let Some(p) = &mut self.sess.page else { return };
         if let Some(l) = p.listening.take() {
@@ -281,7 +293,12 @@ impl Tangents {
             p.at = 0;
         }
         self.player.stop();
-        match Listening::start(&listen, &p.dir.join(ss::MASTER), p.at) {
+        let file = p.dir.join(ss::MASTER);
+        let started = match &through {
+            Some(t) => Listening::start_through(&listen, &file, p.at, t),
+            None => Listening::start(&listen, &file, p.at),
+        };
+        match started {
             Ok(l) => p.listening = Some(l),
             Err(e) => self.report(Err(e)),
         }
@@ -390,6 +407,9 @@ impl Tangents {
         p.listening = None;
         let r = ss::delete(&p.dir);
         let name = p.meta.name.clone();
+        if r.is_ok() {
+            self.master_close(false);
+        }
         match r {
             Ok(()) => {
                 self.sess.page = None;
@@ -449,7 +469,8 @@ impl Tangents {
         .max_width(PAGE_W);
         let side = theme::OUTER + 24.0;
         let page = container(page).center_x(Length::Fill).padding(Padding { top: 14.0, bottom: theme::OUTER + 12.0, left: side, right: side });
-        theme::scroll(page).width(Length::Fill).height(Length::Fill).into()
+        let page = theme::scroll(page).width(Length::Fill).height(Length::Fill);
+        row![page, self.master_panel(p)].height(Length::Fill).into()
     }
 
     /// The toolbar's list of the open project's sessions.
@@ -564,6 +585,11 @@ fn page_notes(p: &Page) -> Element<'_, Message> {
     let mut notes = Column::new().spacing(5).align_x(Alignment::End).push(line(format!("captured: {}", summary_text(m)), theme::text_dim()));
     if m.edited {
         notes = notes.push(line("edited while recording: only the audio is exact".into(), theme::error()));
+    }
+    match &m.mastering {
+        Some(k) if k.limited => notes = notes.push(line("peaks were limited: louder than a recording holds".into(), theme::error())),
+        Some(_) => {}
+        None => notes = notes.push(line("its mastering is recorded in".into(), theme::text_faint())),
     }
     if m.recovered {
         notes = notes.push(line("recovered after an interruption".into(), theme::text_dim()));

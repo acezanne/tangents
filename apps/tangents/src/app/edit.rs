@@ -763,7 +763,7 @@ impl Tangents {
             self.player.anew();
         }
         // Another document: its chains are not this one's in another order.
-        self.fx_seen = None;
+        super::scoped::Scoped::set_main(&mut self.fx_seen, None);
         self.pending_states.clear();
         super::scoped::Scoped::set_main(&mut self.studio, studio);
         super::scoped::Scoped::set_main(&mut self.projects, projects);

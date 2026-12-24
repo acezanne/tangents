@@ -106,7 +106,13 @@ impl Tangents {
 
     /// The inspector's width, as its controls are laid out (the room's panel's, in its scope).
     pub(in crate::app) fn pane_w(&self) -> f32 {
-        if self.room_scoped() { self.room_col() + PANE_W - super::place::COL_W } else { self.col_w() }
+        if self.page_scoped() {
+            crate::app::mastering_panel::CONTROLS_W
+        } else if self.room_scoped() {
+            self.room_col() + PANE_W - super::place::COL_W
+        } else {
+            self.col_w()
+        }
     }
 
     /// The audition that reaches the studio in place: the room's in its scope.
@@ -162,12 +168,17 @@ impl Tangents {
         Scoped::set_alt(&mut self.studio, Some(studio));
         Scoped::set_alt(&mut self.player, Some(player));
         Scoped::set_alt(&mut self.projects, Some(projects));
+        Scoped::set_alt(&mut self.fx_seen, Some(None));
         self.in_room(|a| a.want_piano_hd());
         Some(sound)
     }
 
     /// The room's document kept and let go (its player closes).
     pub(super) fn room_doc_drop(&mut self) {
+        // (A mixdown's chain is not the room's, see `mastering_panel`.)
+        if self.page_doc() {
+            return;
+        }
         self.room_save();
         if let Some(p) = Scoped::alt_mut(&mut self.player) {
             p.close_editors();
@@ -176,12 +187,16 @@ impl Tangents {
         Scoped::set_alt(&mut self.projects, None);
         Scoped::set_alt(&mut self.player, None);
         Scoped::set_alt(&mut self.studio, None);
+        Scoped::set_alt(&mut self.fx_seen, None);
     }
 
     /// The app's output is about to open again (another device, rate or buffer): the room's
     /// player, while there is one, is kept (its plug-ins' states) and closed; what it was handed
     /// (its MIDI feed, the click) for the one [`Self::room_output_open`] opens.
     pub(in crate::app) fn room_output_close(&mut self) -> Option<soundcraft_playback::Handed> {
+        if self.page_doc() {
+            return None;
+        }
         Scoped::alt(&self.player)?;
         self.room_save();
         let old = Scoped::set_alt(&mut self.player, None)?;
@@ -215,6 +230,9 @@ impl Tangents {
     /// The room's document written now, as a project is (see the module notes); nothing without
     /// a data folder or a document.
     pub(in crate::app) fn room_save(&mut self) {
+        if self.page_doc() {
+            return;
+        }
         let Some(store) = Scoped::main(&self.projects).store.clone() else { return };
         let d = dir(&store);
         let r = self.in_room(|a| {

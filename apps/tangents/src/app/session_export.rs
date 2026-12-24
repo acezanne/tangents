@@ -1,5 +1,6 @@
 //! "Export audio" on a session's page: the master written as a WAV, AIFF, MP3 or AAC file (see
-//! `encode`) on a thread of its own, its progress on the page with a cancel. A finished one is
+//! `encode`), one with a mastering chain rendered through it first (`model::sessions::heard`), on
+//! a thread of its own, its progress on the page with a cancel. A finished one is
 //! recorded with the project's mixdowns; what went wrong is said on the page.
 
 use super::sessions::SessMsg;
@@ -24,7 +25,31 @@ pub struct Job {
     /// Progress, in thousandths.
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
-    done: Arc<Mutex<Option<Result<f64, String>>>>,
+    /// Its length in seconds, and how many mastering effects are not available here.
+    done: Arc<Mutex<Option<Result<(f64, usize), String>>>>,
+}
+
+/// The share of the progress the rendering through the mastering has.
+const RENDER: f32 = 0.5;
+
+/// The recording in `dir` written to `to` as `format`, through its mastering if it has one: its
+/// seconds, and how many mastering effects are not available here.
+fn export(format: Format, dir: &std::path::Path, meta: &ss::SessionMeta, to: &std::path::Path, tell: &mut dyn FnMut(f32) -> bool) -> Result<(f64, usize), String> {
+    if meta.mastering.is_none() {
+        return Ok((encode::export(format, &dir.join(ss::MASTER), &meta.name, to, tell)?, 0));
+    }
+    let tmp = crate::tempdir::TempDir::new("tangents-mixdown");
+    let mut go = true;
+    let rendered = ss::heard(dir, meta, &tmp.join(ss::MASTER), |x| {
+        go = tell(x * RENDER);
+        go
+    });
+    if !go {
+        return Err(encode::CANCELLED.into());
+    }
+    let (from, missing) = rendered?;
+    let secs = encode::export(format, &from, &meta.name, to, &mut |x| tell(RENDER + x * (1.0 - RENDER)))?;
+    Ok((secs, missing))
 }
 
 impl Tangents {
@@ -45,11 +70,12 @@ impl Tangents {
     }
 
     pub(super) fn session_export_start(&mut self, to: Option<PathBuf>) -> Result<(), String> {
+        self.master_save();
         let (Some(p), Some(path)) = (&self.sess.page, to) else { return Ok(()) };
         if self.sess.export.is_some() {
             return Err("an export is already under way".into());
         }
-        let (format, from, title) = (p.prefs.format, p.dir.join(ss::MASTER), p.meta.name.clone());
+        let (format, dir, meta) = (p.prefs.format, p.dir.clone(), p.meta.clone());
         let session = p.meta.id.clone();
         self.remember_dir(&path);
         let (progress, cancel, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
@@ -61,7 +87,7 @@ impl Tangents {
                     at.store((x * 1000.0) as u32, Ordering::Relaxed);
                     !stop.load(Ordering::Relaxed)
                 };
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encode::export(format, &from, &title, &to, &mut tell)))
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| export(format, &dir, &meta, &to, &mut tell)))
                     .unwrap_or_else(|_| Err("the export failed unexpectedly".into()));
                 *end.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
             })
@@ -82,10 +108,15 @@ impl Tangents {
         let Some(r) = done else { return };
         let Some(job) = self.sess.export.take() else { return };
         match r {
-            Ok(secs) => {
+            Ok((secs, missing)) => {
                 self.record_mixdown(&job.path, None, Some(secs));
                 let name = job.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                self.status = Some((format!("audio exported: {name}"), Instant::now()));
+                let without = match missing {
+                    0 => String::new(),
+                    1 => " · without a mastering effect that is not available here".into(),
+                    n => format!(" · without {n} mastering effects that are not available here"),
+                };
+                self.status = Some((format!("audio exported: {name}{without}"), Instant::now()));
             }
             Err(e) if e == encode::CANCELLED => self.status = Some((e, Instant::now())),
             Err(e) => {
@@ -110,7 +141,7 @@ impl Tangents {
             let now = p.prefs.format;
             let options =
                 Format::ALL.iter().map(|f| (f.label().to_string(), *f == now, s(SessMsg::ExportFormat(*f)).filter(|_| f.unavailable().is_none()))).collect();
-            let mut about = now.about().to_string();
+            let mut about = if now == Format::Wav && p.meta.mastering.is_some() { "32-bit float".to_string() } else { now.about().to_string() };
             if let Some(why) = Format::ALL.iter().find_map(|f| f.unavailable()) {
                 about = format!("{about} · {why}");
             }

@@ -130,16 +130,17 @@ mod tests {
         crate::app::scoped::Scoped::set_main(&mut a.projects, Projects::new(Some(store.clone()), ProjectFile::new("n".into(), 1), a.studio.engine.revision));
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Main)));
         assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open), (Some(true), None), "open, though not chosen");
-        // Another effect opened beside it leaves it open.
+        // Another effect opened beside it (an insert, before it) leaves it open.
         let _ = a.update(Message::Mix(MixMsg::AddFx(DUB_INFO.id.into())));
-        assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open), (Some(true), Some(1)));
-        let _ = a.update(Message::Mix(MixMsg::Expand(0)));
-        let main = crate::app::mixer::fold_key(a.studio.main_track().unwrap(), 0);
-        assert_eq!((a.default_open(Channel::Main, 0), a.projects.meta.folded.contains(&main)), (Some(false), true), "folded by the user");
+        assert_eq!((a.default_open(Channel::Main, 1), a.view.fx_open), (Some(true), Some(0)));
+        let _ = a.update(Message::Mix(MixMsg::Expand(1)));
+        let main = crate::app::mixer::fold_key(a.studio.main_track().unwrap(), 1);
+        assert_eq!((a.default_open(Channel::Main, 1), a.projects.meta.folded.contains(&main)), (Some(false), true), "folded by the user");
         // Leaving main and coming back, it stays folded; undo does not open it.
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Drums)));
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Main)));
-        a.studio.undo().unwrap();
+        let _ = a.update(Message::Undo);
+        let main = crate::app::mixer::fold_key(a.studio.main_track().unwrap(), 0);
         assert_eq!(a.default_open(Channel::Main, 0), Some(false));
         // Kept with the project: saved and read again.
         a.projects.save(&mut a.studio).unwrap();

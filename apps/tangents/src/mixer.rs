@@ -16,7 +16,7 @@
 use crate::model::mix::{Channel, DB_OFF, pan_of, pans_for};
 use crate::studio::{Res, Studio};
 use serde_json::json;
-use soundcraft_engine::model::{Insert, Route, TrackId, TrackKind};
+use soundcraft_engine::model::{INSERT_SLOTS, Insert, Route, TrackId, TrackKind};
 
 /// The aux returns' names (their bus's and their track's).
 pub const AUX: [&str; 2] = ["aux 1", "aux 2"];
@@ -233,18 +233,75 @@ impl Studio {
         Some(ins.params.get(id).copied().unwrap_or(info.default))
     }
 
-    /// Appends `plugin` to `ch`'s chain (the first free slot); returns the slot.
+    /// Whether the effect in `slot` of `ch` is in main's mastering preview (heard, not recorded
+    /// into a mixdown; see `soundcraft_mix::mastering`).
+    pub fn in_mastering(&self, ch: Channel, slot: usize) -> bool {
+        ch == Channel::Main && slot >= self.mastering_slot()
+    }
+
+    /// How many of main's effects are inserts (the mastering preview's come after them).
+    pub fn main_inserts(&self) -> usize {
+        let from = self.mastering_slot();
+        self.effects(Channel::Main).iter().filter(|f| f.slot < from).count()
+    }
+
+    fn mastering_slot(&self) -> usize {
+        let main = self.main_track().and_then(|t| self.engine.session().track(t));
+        main.map_or(0, |t| soundcraft_mix::mastering::starts_at(&t.mixer.inserts))
+    }
+
+    /// Appends `plugin` to `ch`'s chain (the first free slot; on main to its inserts, a mastering
+    /// effect to its mastering preview, see [`Self::add_effect_in`]); returns the slot.
     pub fn add_effect(&mut self, key: &str, ch: Channel, plugin: &str) -> Res<usize> {
+        self.add_effect_in(key, ch, plugin, false).map(|(slot, _)| slot)
+    }
+
+    /// [`Self::add_effect`]; on main at the end of its mastering preview (`mastering`, or an
+    /// effect that is always there), else at the end of its inserts. The effects after it may move
+    /// to other slots: where each old slot went is returned too.
+    pub fn add_effect_in(&mut self, key: &str, ch: Channel, plugin: &str, mastering: bool) -> Res<(usize, Option<Vec<usize>>)> {
+        let inserts = self.main_inserts();
         let t = self.track_for_edit(key, ch)?;
         let v = self.merged(key, "mix.insert", &json!({"track": t.0, "plugin": plugin}))?;
-        v["slot"].as_u64().and_then(|s| usize::try_from(s).ok()).ok_or_else(|| "mix.insert: no slot".to_string())
+        let slot = v["slot"].as_u64().and_then(|s| usize::try_from(s).ok()).ok_or_else(|| "mix.insert: no slot".to_string())?;
+        if ch != Channel::Main {
+            return Ok((slot, None));
+        }
+        let mastering = mastering || soundcraft_mix::mastering::always(plugin);
+        let chain = self.effects(ch);
+        let from = chain.iter().position(|f| f.slot == slot).unwrap_or(0);
+        let to = if mastering { chain.len().saturating_sub(1) } else { inserts };
+        let moved = self.place_main_effect(key, from, to, inserts + usize::from(!mastering))?;
+        Ok((chain.get(to).map_or(slot, |f| f.slot), moved))
+    }
+
+    /// Within gesture `key`: main's effect at chain place `from` goes to place `to`, and the first
+    /// `inserts` of the chain are then its inserts, the rest its mastering preview. Where each old
+    /// slot went (None: none moved).
+    pub fn place_main_effect(&mut self, key: &str, from: usize, to: usize, inserts: usize) -> Res<Option<Vec<usize>>> {
+        let t = self.track_for_edit(key, Channel::Main)?;
+        let slots: Vec<usize> = self.effects(Channel::Main).iter().map(|f| f.slot).collect();
+        let order = crate::model::fx_order::order_for_move(&slots, from, to, INSERT_SLOTS);
+        if order.is_none() && self.main_inserts() == inserts {
+            return Ok(None);
+        }
+        let moved = order.as_deref().map(crate::model::fx_order::moved_to);
+        let order = order.unwrap_or_else(|| (0..INSERT_SLOTS).collect());
+        let mastering = slots.get(inserts).copied().unwrap_or(INSERT_SLOTS);
+        self.merged(key, "mix.insert_order", &json!({"track": t.0, "order": order, "mastering": mastering}))?;
+        Ok(moved)
     }
 
     /// Removes the effect in `slot` of `ch`, and its automation lanes' points with it (a lane
-    /// addresses a slot, so they would drive whatever goes there next).
+    /// addresses a slot, so they would drive whatever goes there next). Main's other effects stay
+    /// in their sections.
     pub fn remove_effect(&mut self, key: &str, ch: Channel, slot: usize) -> Res<()> {
+        let inserts = self.main_inserts() - usize::from(ch == Channel::Main && !self.in_mastering(ch, slot) && self.insert(ch, slot).is_some());
         let t = self.track_for_edit(key, ch)?;
         self.merged(key, "mix.insert_remove", &json!({"track": t.0, "slot": slot}))?;
+        if ch == Channel::Main {
+            self.place_main_effect(key, 0, 0, inserts)?;
+        }
         self.clear_slot_lanes(key, t, slot)
     }
 

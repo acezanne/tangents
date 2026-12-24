@@ -6,6 +6,10 @@
 //! place with alt ↑ / alt ↓ while the pointer is on its header, or with "move up" / "move down"
 //! in its header's menu (a right click). One undo step, "fx-move".
 //!
+//! **Main's two sections** (inserts, heard and recorded into a mixdown, then the mastering
+//! preview, heard only; see `soundcraft_mix::mastering`): a drag, a nudge and the menu's "move to
+//! …" take an effect from one to the other; a mastering effect (tg-brick) stays in its own.
+//!
 //! **Everything that names an effect follows it.** An effect is named by its insert slot
 //! everywhere (the session's automation lanes, the matrix's targets, the gamepad panels, the
 //! folded and hotspot rows, the open row, the tuner, the plugin windows), so a move changes the
@@ -27,27 +31,87 @@ use std::sync::Arc;
 impl Tangents {
     /// Moves `ch`'s effect at chain place `from` to place `to`: one undo step.
     pub(super) fn move_fx(&mut self, ch: Channel, from: usize, to: usize) {
+        if ch == Channel::Main {
+            // Into the section of the effect whose place it takes.
+            return self.place_fx(from, to, to >= self.studio.main_inserts());
+        }
         let Some(t) = self.studio.channel_track(ch) else { return };
         let slots: Vec<usize> = self.studio.effects(ch).iter().map(|f| f.slot).collect();
         let Some(order) = fx_order::order_for_move(&slots, from, to, INSERT_SLOTS) else { return };
         let moved = fx_order::moved_to(&order);
         let key = self.studio.gesture("fx-move");
-        let mut r = self.studio.merged(&key, "mix.insert_order", &serde_json::json!({"track": t.0, "order": order})).map(drop);
-        if r.is_ok() {
-            let mut m = self.projects.meta.matrix.clone();
-            if m.follow_inserts(t.0, &moved) {
-                r = self.put_matrix(&key, m);
-            }
-        }
+        let r = self.studio.merged(&key, "mix.insert_order", &serde_json::json!({"track": t.0, "order": order}));
+        let r = r.and_then(|_| self.targets_follow(&key, t, &moved));
         self.studio.end_gesture();
         self.report(r);
         self.apply_matrix();
+    }
+
+    /// Within gesture `key`: the matrix's targets on track `t`'s effects follow them.
+    fn targets_follow(&mut self, key: &str, t: TrackId, moved: &[usize]) -> crate::studio::Res<()> {
+        let mut m = self.projects.meta.matrix.clone();
+        if m.follow_inserts(t.0, moved) { self.put_matrix(key, m) } else { Ok(()) }
+    }
+
+    /// Moves main's effect at chain place `from` to place `to`, in its mastering preview
+    /// (`mastering`) or its inserts: one undo step. A mastering effect does not go to the inserts.
+    pub(super) fn place_fx(&mut self, from: usize, to: usize, mastering: bool) {
+        let chain = self.studio.effects(Channel::Main);
+        let (Some(fx), Some(t)) = (chain.get(from), self.studio.main_track()) else { return };
+        if !mastering && soundcraft_mix::mastering::always(&fx.plugin) {
+            return;
+        }
+        // The inserts there are without it, then with it.
+        let others = self.studio.main_inserts() - usize::from(from < self.studio.main_inserts());
+        let to = if mastering { to.max(others) } else { to.min(others) }.min(chain.len() - 1);
+        let key = self.studio.gesture("fx-move");
+        let r = self.studio.place_main_effect(&key, from, to, others + usize::from(!mastering));
+        let r = r.and_then(|moved| moved.map_or(Ok(()), |m| self.targets_follow(&key, t, &m)));
+        self.studio.end_gesture();
+        self.report(r);
+        self.apply_matrix();
+    }
+
+    /// Main's effect in `slot` into its mastering preview (as its first), or its inserts (as the
+    /// last).
+    pub(super) fn section_fx(&mut self, slot: usize, mastering: bool) {
+        let Some(at) = self.studio.effects(Channel::Main).iter().position(|f| f.slot == slot) else { return };
+        let inserts = self.studio.main_inserts();
+        self.place_fx(at, if mastering { inserts.saturating_sub(1) } else { inserts }, mastering);
+    }
+
+    /// Adds `plugin` to `ch` (on main to its mastering preview when `mastering`), then `more`
+    /// with its slot, as one undo step; returns the slot. What names the effects after it follows
+    /// them.
+    pub(super) fn add_fx(
+        &mut self,
+        ch: Channel,
+        plugin: &str,
+        mastering: bool,
+        more: impl FnOnce(&mut crate::studio::Studio, &str, usize) -> crate::studio::Res<()>,
+    ) -> crate::studio::Res<usize> {
+        // (The chains as they are, to tell where they go.)
+        self.follow_moved_inserts();
+        let key = self.studio.gesture("fx-add");
+        let r = self.studio.add_effect_in(&key, ch, plugin, mastering).and_then(|(slot, moved)| {
+            if let (Some(moved), Some(t)) = (moved, self.studio.channel_track(ch)) {
+                self.targets_follow(&key, t, &moved)?;
+            }
+            more(&mut self.studio, &key, slot).map(|()| slot)
+        });
+        self.studio.end_gesture();
+        self.follow_moved_inserts();
+        r
     }
 
     /// `ch`'s effect in `slot` one place up (`up`) or down the chain, if it can go.
     pub(super) fn nudge_fx(&mut self, ch: Channel, slot: usize, up: bool) {
         let chain = self.studio.effects(ch);
         let Some(at) = chain.iter().position(|f| f.slot == slot) else { return };
+        if ch == Channel::Main && at == if up { self.studio.main_inserts() } else { self.studio.main_inserts().wrapping_sub(1) } {
+            // Over the line between the sections.
+            return self.section_fx(slot, !up);
+        }
         let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|n| *n < chain.len()) };
         if let Some(to) = to {
             self.move_fx(ch, at, to);
@@ -132,7 +196,7 @@ pub fn moved_chains(was: &Session, now: &Session) -> Vec<(TrackId, Vec<usize>)> 
         .iter()
         .filter_map(|t| {
             let old = was.track(t.id)?;
-            fx_order::permutation(&old.mixer.inserts, &t.mixer.inserts).map(|to| (t.id, to))
+            fx_order::permutation(&old.mixer.inserts, &t.mixer.inserts, soundcraft_mix::mastering::same).map(|to| (t.id, to))
         })
         .collect()
 }

@@ -334,7 +334,7 @@ impl Tangents {
         self.open_project(&glass.id);
         self.name_text = self.projects.meta.name.clone();
         self.gallery.welcome = None;
-        let _ = self.look_session_made();
+        let _ = self.look_session_made(true, false);
         let _ = self.update(Message::Toggle(crate::state::Popup::Projects));
         true
     }

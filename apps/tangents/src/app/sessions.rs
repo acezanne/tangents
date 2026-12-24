@@ -90,6 +90,8 @@ pub enum SessMsg {
     ExportCancel,
     /// First press arms, second deletes.
     Delete,
+    /// The mastering panel (see `mastering_panel`).
+    Master(super::mastering_panel::MasterMsg),
     /// The session's arrangement (see `arrange_view`).
     Arr(super::arrange_view::ArrMsg),
 }
@@ -298,11 +300,14 @@ impl Tangents {
             dropped: 0,
             latency_ms: None,
             summary: Summary::default(),
+            // (Should it be interrupted, the mastering as it was when it began.)
+            mastering: Some(super::mastering_panel::kept(self.studio.volume(crate::model::mix::Channel::Main), self.project_mastering())),
         };
         let made = (|| {
             ss::write(&dir, &meta)?;
             let log = Log::create(&dir, rate)?;
-            let cap = SessionCapture::start_cued(Arc::clone(&self.sess.tap), &dir.join(ss::MASTER), rate, Some(&dir.join(ss::PEAKS)))?;
+            let gain = meta.mastering.as_ref().map(ss::Mastering::capture_gain);
+            let cap = SessionCapture::start_cued(Arc::clone(&self.sess.tap), &dir.join(ss::MASTER), rate, Some(&dir.join(ss::PEAKS)), gain)?;
             Ok::<_, String>((log, cap))
         })();
         let (log, cap) = match made {
@@ -679,17 +684,22 @@ impl Tangents {
             return;
         }
         let master = live.dir.join(ss::MASTER);
-        let (frames, dropped) = match live.cap.finish() {
-            Ok(c) => (c.frames, c.dropped),
+        let (frames, dropped, limited) = match live.cap.finish() {
+            Ok(c) => (c.frames, c.dropped, c.limited),
             Err(e) => {
                 self.report(Err(e));
-                (soundcraft_playback::session_rec::frames_in(&master), 0)
+                (soundcraft_playback::session_rec::frames_in(&master), 0, false)
             }
         };
         if let Err(e) = live.log.event(frames, "end", json!({"frames": frames})).and_then(|()| live.log.flush()) {
             crate::applog::line(&format!("session log: {e}"));
         }
+        // Main's mastering preview as it is now goes with it.
+        let chain = self.project_mastering();
         let m = &mut live.meta;
+        if let Some(k) = &mut m.mastering {
+            (k.chain, k.limited) = (chain, limited);
+        }
         m.frames = frames;
         m.seconds = frames as f64 / f64::from(m.rate.max(1));
         m.bars = m.bars_in(frames);
@@ -770,8 +780,9 @@ impl Tangents {
     }
 
     /// Screenshots: a made-up finished session on the open project (a 2:14 master at a low
-    /// rate, its peaks and log), listed.
-    pub(super) fn look_session_made(&mut self) -> bool {
+    /// rate, its peaks and log), listed; `mastered`: kept before the mastering preview, with the
+    /// project's (else recorded before there was one), its peaks `limited`.
+    pub(super) fn look_session_made(&mut self, mastered: bool, limited: bool) -> bool {
         self.projects.placeholder = false;
         let Some(project) = self.project_dir() else { return false };
         let _ = self.projects.save(&mut self.studio);
@@ -805,25 +816,28 @@ impl Tangents {
             recovered: false,
             dropped: 0,
             latency_ms: None,
+            mastering: mastered.then(|| ss::Mastering { limited, ..super::mastering_panel::kept(0.0, self.project_mastering()) }),
             summary: Summary { moves: 214, controls: 6, controller_moves: 1380, controllers: 3, mutes: 9, transport: 0, steps: 0 },
         };
         meta.bars = meta.bars_in(frames);
         meta.passes = (meta.bars / meta.loop_bars.max(1) as f64).ceil() as u64;
         let r = (|| {
             ss::write(&dir, &meta)?;
-            let mut wav = Vec::with_capacity(44 + frames as usize * 8);
-            let data = u32::try_from(frames * 8).unwrap_or(u32::MAX);
+            let gain = meta.mastering.as_ref().map(ss::Mastering::capture_gain);
+            let frame: u16 = if gain.is_some() { 6 } else { 8 };
+            let mut wav = Vec::with_capacity(44 + frames as usize * usize::from(frame));
+            let data = u32::try_from(frames * u64::from(frame)).unwrap_or(u32::MAX);
             wav.extend_from_slice(b"RIFF");
             wav.extend_from_slice(&(data + 36).to_le_bytes());
             wav.extend_from_slice(b"WAVEfmt ");
             wav.extend_from_slice(&16u32.to_le_bytes());
-            for v in [3u16, 2] {
+            for v in [if gain.is_some() { 1u16 } else { 3 }, 2] {
                 wav.extend_from_slice(&v.to_le_bytes());
             }
-            for v in [rate, rate * 8] {
+            for v in [rate, rate * u32::from(frame)] {
                 wav.extend_from_slice(&v.to_le_bytes());
             }
-            for v in [8u16, 32] {
+            for v in [frame, frame * 4] {
                 wav.extend_from_slice(&v.to_le_bytes());
             }
             wav.extend_from_slice(b"data");
@@ -837,7 +851,10 @@ impl Tangents {
                 let swell = 0.35 + 0.3 * (t / (f64::from(rate) * 20.0)).sin().abs();
                 let v = (((t * 0.07).sin() * env * swell) as f32).clamp(-1.0, 1.0);
                 for x in [v, v * 0.9] {
-                    wav.extend_from_slice(&x.to_le_bytes());
+                    match gain {
+                        Some(g) => wav.extend_from_slice(&((x * g * 8_388_607.0) as i32).to_le_bytes()[..3]),
+                        None => wav.extend_from_slice(&x.to_le_bytes()),
+                    }
                 }
                 peak = peak.max(v.abs());
                 if (i + 1) % soundcraft_playback::session_rec::PEAK_FRAMES == 0 {
@@ -1113,7 +1130,8 @@ pub(crate) mod tests {
         while a.sess.export.is_some() {
             run_for(&mut a, 15);
         }
-        assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(sessions_dir(&a).join(&id).join(ss::MASTER)).unwrap());
+        // (Through its mastering: see `mastering_panel`'s tests.)
+        assert_eq!(soundcraft_playback::session_rec::frames_in(&to), soundcraft_playback::session_rec::frames_in(&sessions_dir(&a).join(&id).join(ss::MASTER)));
         // Deleted: twice.
         let _ = a.update(sess(SessMsg::Delete));
         assert!(a.sess.page.is_some());

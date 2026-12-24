@@ -175,6 +175,7 @@ mod roll;
 pub mod roll_record;
 pub mod roll_take;
 pub mod roll_tracks;
+mod mastering_panel;
 mod session_page;
 mod session_export;
 mod session_strips;
@@ -672,7 +673,8 @@ pub struct Tangents {
     ctx: context::CtxState,
     phys: physics::PhysState,
     /// The meters in the mixer's faders.
-    meters: mixer::Meters,
+    /// (While a mixdown's page is open: its chain's too, see `mastering_panel`.)
+    meters: scoped::Scoped<mixer::Meters>,
     lane_drag: Option<lane::LaneDrag>,
     /// The synth instrument's automatable parameters, the ones with automation, and the points of
     /// the lane's parameter (read at every revision).
@@ -705,7 +707,7 @@ pub struct Tangents {
     /// Plugins whose state changed in their editor and is still to be stored (see `poll_editor`).
     pending_states: Vec<(TrackId, usize)>,
     /// The session as last seen by `fx_order` (to tell chains put in another order).
-    fx_seen: Option<std::sync::Arc<soundcraft_engine::model::Session>>,
+    fx_seen: scoped::Scoped<Option<std::sync::Arc<soundcraft_engine::model::Session>>>,
     /// The automation strips (see `auto_strip`).
     autos: auto_strip::Autos,
     roll_caches: piano_roll::Caches,
@@ -1502,7 +1504,13 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // in the project; the toolbar's list; the newest one's page.
         "session-arm" => return app.look_session(None),
         "session-rec" => return app.look_session(Some((83.0, 3))),
-        "session-made" => return app.look_session_made(),
+        // (`-old`: with its mastering recorded in; `-limited`: its peaks were.)
+        "session-made" => return app.look_session_made(true, false),
+        "session-made-old" => return app.look_session_made(false, false),
+        "session-made-limited" => return app.look_session_made(true, true),
+        // A mixdown's mastering panel folded or open; main's two sections with an effect in each.
+        "session-mastering-fold" => Message::Sess(sessions::SessMsg::Master(mastering_panel::MasterMsg::Fold)),
+        "main-sections" => return app.look_main_sections(),
         "project-panel" => return app.look_project_panel(),
         // The 3D object experiment (see `object::look_object`).
         "object-section" | "object" => return app.look_object(name),
@@ -2171,7 +2179,7 @@ impl Tangents {
             brick_lufs,
             ctx: context::CtxState::default(),
             phys: physics::PhysState::default(),
-            meters: mixer::Meters::default(),
+            meters: scoped::Scoped::new(mixer::Meters::default(), &scope_on),
             lane_drag: None,
             lane_params: lane::LaneParams::Unavailable(String::new()),
             automated: Vec::new(),
@@ -2189,7 +2197,7 @@ impl Tangents {
             shot_hover: None,
             shot_play: None,
             pending_states: Vec::new(),
-            fx_seen: None,
+            fx_seen: scoped::Scoped::new(None, &scope_on),
             autos: auto_strip::Autos::default(),
             roll_caches: piano_roll::Caches::default(),
             drum_caches: std::collections::HashMap::new(),
@@ -2780,6 +2788,7 @@ impl Tangents {
             ("screenshot", self.shot.is_some()),
             ("spectrum", lively && self.spectrum.live()),
             ("meters", lively && self.meters.live()),
+            ("mastering meters", scoped::Scoped::alt(&self.meters).is_some_and(mixer::Meters::live)),
             ("history scrub", scrubbing),
             ("pad glow", self.pad_glow_live()),
             ("auto-automate lane", self.auto_live()),
@@ -2916,6 +2925,8 @@ impl Tangents {
         self.poll_editor();
         // The piano room's sound is kept too (see `piano_room::doc`).
         self.room_save();
+        // And a mixdown's mastering.
+        self.master_save();
         // So is what was played there (see `piano_room::capture`).
         self.room_capture_close();
         if let Err(e) = self.projects.save(&mut self.studio)
@@ -3242,6 +3253,7 @@ impl Tangents {
         self.follow_parts();
         self.spectrum.tick(now, self.studio.engine.session().sample_rate.as_f64() as f32);
         self.meters.tick(&self.player, now);
+        self.master_tick(now);
         self.rec_tick();
         self.roll_rec_tick();
         self.rec_lane_tick();

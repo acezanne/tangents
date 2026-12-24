@@ -1067,6 +1067,7 @@ impl Tangents {
     }
 
     fn room_enter(&mut self) {
+        self.close_session_page();
         self.view.popup = None;
         self.room.open = true;
         self.room.since = Some(Instant::now());

@@ -48,9 +48,9 @@ pub(crate) struct PluginSlot {
     pub(crate) retried: bool,
 }
 
-#[cfg(test)]
 impl PluginSlot {
-    pub(crate) fn test_instance(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
+    /// `plugin`, prepared for `ch` channels, nothing sent to it yet.
+    pub(crate) fn holding(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
         Self { id, ch, plugin, applied: Vec::new(), keys: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
     }
 }
@@ -316,18 +316,7 @@ impl SlotCtx<'_> {
                 create_instance_for(&ins.plugin, state.as_deref(), self.sr, self.mb, ch, self.offline).map(|n| n.plugin)
             }
         }?;
-        Some(PluginSlot {
-            id: ins.plugin.clone(),
-            ch,
-            plugin,
-            applied: Vec::new(),
-            keys: Vec::new(),
-            lanes: Vec::new(),
-            unmapped: Vec::new(),
-            modded: Vec::new(),
-            failed: false,
-            retried: false,
-        })
+        Some(PluginSlot::holding(ins.plugin.clone(), ch, plugin))
     }
 }
 
@@ -1125,7 +1114,7 @@ fn apply_modded(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mods: sup
 }
 
 /// Sends each stored param (as mapped by `value`) to the plugin when it changed since last time.
-fn apply_values(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mut value: impl FnMut(&str, f32) -> f32) {
+pub(crate) fn apply_values(slot: &mut PluginSlot, ins: &soundcraft_model::Insert, mut value: impl FnMut(&str, f32) -> f32) {
     if slot.keys.len() != ins.params.len() || !slot.keys.iter().zip(ins.params.keys()).all(|(a, b)| a == b) {
         restore_dropped(slot, ins);
     }

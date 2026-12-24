@@ -547,7 +547,7 @@ fn the_add_fx_row_ends_every_chain_empty_or_not_and_opens_the_list() {
             let _ = look.app.update(Message::Mix(MixMsg::RemoveFx(fx)));
         }
         let s = seen(&mut look);
-        assert_eq!(count(&s, "add fx"), 1, "{setup}: empty chain: the row");
+        assert_eq!(count(&s, "add fx"), if ch == Channel::Main { 2 } else { 1 }, "{setup}: empty chain: the row (main: one per section)");
         assert!(!s.texts.iter().any(|(t, _)| t.starts_with("no effects")), "{setup}: no sentence");
         // A press on it opens the list of effects, as the chooser did.
         let r = *find(&s, "add fx").unwrap_or_else(|| panic!("{setup}"));
@@ -557,6 +557,38 @@ fn the_add_fx_row_ends_every_chain_empty_or_not_and_opens_the_list() {
         assert!(count(&s, "tg-space") >= 1, "{setup}: the list open");
         let _ = look.app.update(Message::Dismiss);
     }
+}
+
+/// Main's effects dragged over the line between its sections: an insert goes to the mastering
+/// preview and back, its place in the chain the same; tg-brick stays.
+#[test]
+fn a_drag_over_the_line_takes_an_effect_to_the_other_section() {
+    let Some(mut look) = window("1440x1400") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let _ = look.app.update(Message::Mix(MixMsg::Tab(Channel::Main)));
+    let _ = look.app.update(Message::Mix(MixMsg::AddFx("tg-brick".into())));
+    step(&mut look, "msg=main-sections");
+    let order = |look: &Look| {
+        let s = &look.app.studio;
+        (s.effects(Channel::Main).into_iter().map(|f| f.plugin).collect::<Vec<_>>(), s.main_inserts())
+    };
+    let was = order(&look);
+    assert_eq!(was.1, 1);
+    let y = |look: &mut Look, w: &str| {
+        let s = seen(look);
+        let r = *find(&s, w).unwrap_or_else(|| panic!("{w}"));
+        (r.x + 4.0, r.center_y())
+    };
+    let ((ex, ey), (_, line), (bx, by)) = (y(&mut look, "eq 1-band"), y(&mut look, "mastering preview"), y(&mut look, "tg-brick"));
+    step(&mut look, &format!("drag={ex},{ey},{ex},{}", line + 8.0));
+    assert_eq!(order(&look), (was.0.clone(), 0), "past the line, still the first");
+    let ((ex, ey), (_, top)) = (y(&mut look, "eq 1-band"), y(&mut look, "inserts"));
+    step(&mut look, &format!("drag={ex},{ey},{ex},{}", top + 10.0));
+    assert_eq!(order(&look), was, "and back");
+    step(&mut look, &format!("drag={bx},{by},{bx},{}", top + 10.0));
+    assert_eq!(order(&look), was, "the brick stays");
 }
 
 // ---- two columns: the head across both, the switch across both; main; the synth's rows -----
@@ -633,11 +665,11 @@ fn main_has_no_switch_its_inserts_show_and_its_aux_sends_stay_reachable() {
         let s = seen(&mut look);
         assert_eq!(look.app.tab(), Channel::Main);
         assert!(count(&s, "SOUND") == 0 && count(&s, "FX") == 0 && s.bands.is_empty(), "two {two}: no switch");
-        for w in ["main inserts", "add fx", "aux sends", "aux 1", "aux 2"] {
-            assert_eq!(count(&s, w), 1, "two {two}: {w}");
+        for (w, n) in [("inserts", 1), ("mastering preview", 1), ("add fx", 2), ("aux sends", 1), ("aux 1", 1), ("aux 2", 1)] {
+            assert_eq!(count(&s, w), n, "two {two}: {w}");
         }
         if two {
-            let ins = *find(&s, "main inserts").unwrap_or_else(|| panic!("inserts"));
+            let ins = *find(&s, "inserts").unwrap_or_else(|| panic!("inserts"));
             assert!(ins.x < find(&s, "aux sends").map_or(0.0, |r| r.x), "the inserts left, the aux sends right");
         }
     }

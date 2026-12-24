@@ -1041,10 +1041,12 @@ impl AudioState {
         } else {
             None
         };
+        // A capture takes the mix before main's mastering preview (tangents fork).
+        self.mix.capturing = self.session_tap.as_ref().is_some_and(|t| t.armed());
         self.mix.render(&self.session, self.pos, n, &mut self.pending);
         self.shared.scope.write(&self.pending, n);
-        if let Some(tap) = &self.session_tap {
-            tap.write(&self.pending, n, self.mix.click_part(), self.session.sample_rate.hz());
+        if let Some(tap) = self.session_tap.as_ref().filter(|_| self.mix.capturing) {
+            tap.write(self.mix.captured(), n, None, self.session.sample_rate.hz());
         }
         self.send_garbage();
         self.pending_len = n;
@@ -1057,6 +1059,44 @@ impl AudioState {
             self.free_pos += n as i64;
             self.shared.free_position.store(self.free_pos, Ordering::Relaxed);
             self.shared.position.store(self.pos, Ordering::Relaxed);
+        }
+    }
+
+    /// See `Driver::feed_start`.
+    pub(crate) fn feed_start(&mut self, from: Samples) {
+        self.drain();
+        self.mix.sync(&self.session);
+        // A block at the settings before the effects start afresh, so none glides to them.
+        self.mix.feed = Some(vec![vec![0.0; BLOCK]; 2]);
+        self.feed(&mut [0.0; 2]);
+        self.mix.reset();
+        self.pos = from;
+    }
+
+    pub(crate) fn feed_delay(&self) -> usize {
+        self.mix.main_latency(&self.session)
+    }
+
+    /// See `Driver::feed`.
+    pub(crate) fn feed(&mut self, io: &mut [f32]) {
+        self.drain();
+        for part in io.chunks_mut(BLOCK * 2) {
+            let n = part.len() / 2;
+            if let Some([l, r]) = self.mix.feed.as_deref_mut() {
+                for (f, (l, r)) in part.as_chunks::<2>().0.iter().zip(l.iter_mut().zip(r)) {
+                    (*l, *r) = (f[0], f[1]);
+                }
+            }
+            self.mix.monitor_only = false;
+            self.mix.render(&self.session, self.pos, n, &mut self.pending);
+            self.send_garbage();
+            self.publish_meters();
+            self.pos += n as i64;
+            for (i, f) in part.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                for (x, c) in f.iter_mut().zip(&self.pending) {
+                    *x = c.get(i).copied().unwrap_or(0.0);
+                }
+            }
         }
     }
 

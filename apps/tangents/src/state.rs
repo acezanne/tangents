@@ -139,6 +139,8 @@ pub enum Popup {
     Pan(crate::model::mix::Channel),
     /// The effect chooser of the inspected channel.
     Fx,
+    /// The effect chooser of main's mastering preview.
+    MasteringFx,
     /// The effect chooser of aux return 1 or 2 (0-based).
     AuxFx(usize),
     /// The drum instrument chooser in the panel's drums tab (the drum editor's header has its own).

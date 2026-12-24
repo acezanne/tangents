@@ -91,6 +91,10 @@ impl Tangents {
             let events = un::parse(&std::fs::read_to_string(dir.join(ss::LOG)).unwrap_or_default());
             let map = Arc::new(session_map::build(&session, &file, &meta, &events));
             let mut master = crate::encode::Master::open(&dir.join(ss::MASTER)).ok();
+            // As loud as it was heard before its mastering.
+            if let (Some(m), Some(k)) = (&mut master, &meta.mastering) {
+                m.gain = k.undo_gain();
+            }
             let mut read = |from: u64, n: usize| master.as_mut().map_or_else(Vec::new, |m| m.read(from, n));
             if let Some(sound) = sv::analyse(meta.frames, meta.rate, &mut read, &|| s.load(Ordering::Relaxed)) {
                 *d.lock().unwrap_or_else(PoisonError::into_inner) = Some(Pictures { sound: Arc::new(sound), map });

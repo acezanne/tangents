@@ -1,11 +1,11 @@
 //! tangents fork: the session record: what the main output plays, captured to a WAV file for as
 //! long as it is on, through stops and starts of the transport.
 //!
-//! The audio thread hands each rendered block of the main mix (at the session rate, after the
-//! main fader, without the metronome click) to a [`SessionTap`]: a preallocated lock-free ring
+//! The audio thread hands each rendered block of the main mix (at the session rate, before
+//! main's mastering preview, without the metronome click: `MixEngine::captured`) to a [`SessionTap`]: a preallocated lock-free ring
 //! of interleaved stereo samples (the take recorder's ring). It never locks or allocates; frames
 //! that do not fit are counted, and owed as silence so the file keeps its timing. A writer thread
-//! ([`SessionCapture`]) streams the ring into a 32-bit float WAV, rewriting its header every
+//! ([`SessionCapture`]) streams the ring into a WAV (32-bit float, or 24-bit: see below), rewriting its header every
 //! second so a crash leaves a playable file, and notes where sound begins and ends (for trimming
 //! silence, [`copy_frames`]).
 //!
@@ -23,7 +23,13 @@
 //! output, added after the main mix (so never captured), streamed from disk by a reader thread
 //! through a lock-free ring; a seek starts a new reader (a generation count tells the audio
 //! thread to drop what the old one queued).
+//!
+//! **Kept with a pad** ([`SessionCapture::start_cued`] with a gain): the file is 24-bit, written
+//! `gain` times what was tapped (a pad leaves headroom over full scale), and an emergency limiter
+//! in the writer thread ([`Limiter`]) holds what would still not fit; [`Captured::limited`] says
+//! whether it ever had to. Such a file is played through its mastering (see `crate::mastered`).
 
+use crate::mastered::{Mastered, Through};
 use crate::record::CaptureRing;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -36,7 +42,7 @@ use std::time::Duration;
 const RING_SECONDS: usize = 8;
 /// Above this (about -80 dBFS) a sample counts as sound, for trimming.
 const LOUD: f32 = 1e-4;
-const HEADER: u64 = 44;
+pub(crate) const HEADER: u64 = 44;
 
 /// The audio thread's side: what it writes each block into.
 pub struct SessionTap {
@@ -126,6 +132,11 @@ impl SessionTap {
         self.dropped.fetch_add(((want - kept) / 2) as u64, Ordering::Relaxed);
     }
 
+    /// The audio thread: whether it takes the next block.
+    pub fn armed(&self) -> bool {
+        self.armed.load(Ordering::Acquire)
+    }
+
     /// Starts taking blocks at `rate` (the ring emptied, the counts at 0), now or (`cued`) from
     /// the next [`SessionTap::cue`].
     fn arm(&self, rate: u32, cued: bool) {
@@ -159,7 +170,13 @@ pub struct Captured {
     /// Frames a full ring lost (written as silence).
     pub dropped: u64,
     pub rate: u32,
+    /// The emergency limiter had to hold peaks (a 24-bit capture only).
+    pub limited: bool,
 }
+
+/// What a writer thread comes back with: the frames, where sound begins and ends, whether peaks
+/// were limited.
+type Written = (u64, Option<(u64, u64)>, bool);
 
 /// One byte of a peak file stands for this many frames.
 pub const PEAK_FRAMES: u64 = 1024;
@@ -168,7 +185,7 @@ pub const PEAK_FRAMES: u64 = 1024;
 pub struct SessionCapture {
     tap: Arc<SessionTap>,
     stop: Arc<AtomicBool>,
-    writer: Option<std::thread::JoinHandle<Result<(u64, Option<(u64, u64)>), String>>>,
+    writer: Option<std::thread::JoinHandle<Result<Written, String>>>,
     path: PathBuf,
     rate: u32,
 }
@@ -176,22 +193,23 @@ pub struct SessionCapture {
 impl SessionCapture {
     /// Creates `path` (a new file) and captures what `tap` is given at `rate` into it.
     pub fn start(tap: Arc<SessionTap>, path: &Path, rate: u32) -> Result<SessionCapture, String> {
-        SessionCapture::open(tap, path, rate, None, false)
+        SessionCapture::open(tap, path, rate, None, false, None)
     }
 
     /// As [`SessionCapture::start`], from the loop's next start (see [`SessionTap::cue`]), with
-    /// a peak file at `peaks` (see [`PEAK_FRAMES`]).
-    pub fn start_cued(tap: Arc<SessionTap>, path: &Path, rate: u32, peaks: Option<&Path>) -> Result<SessionCapture, String> {
-        SessionCapture::open(tap, path, rate, peaks, true)
+    /// a peak file at `peaks` (see [`PEAK_FRAMES`]; of the sound as tapped). `gain`: a 24-bit file
+    /// at that gain, its peaks limited if they must be (see the module notes); none: a float file.
+    pub fn start_cued(tap: Arc<SessionTap>, path: &Path, rate: u32, peaks: Option<&Path>, gain: Option<f32>) -> Result<SessionCapture, String> {
+        SessionCapture::open(tap, path, rate, peaks, true, gain)
     }
 
-    fn open(tap: Arc<SessionTap>, path: &Path, rate: u32, peaks: Option<&Path>, cued: bool) -> Result<SessionCapture, String> {
+    fn open(tap: Arc<SessionTap>, path: &Path, rate: u32, peaks: Option<&Path>, cued: bool, gain: Option<f32>) -> Result<SessionCapture, String> {
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
         let mut file = BufWriter::new(File::options().write(true).create_new(true).open(path).map_err(err)?);
-        file.write_all(&header(rate, 0)).map_err(err)?;
+        file.write_all(&header(rate, 0, gain.is_some())).map_err(err)?;
         let peaks = match peaks {
             Some(p) => {
                 Some(BufWriter::new(File::options().write(true).create(true).truncate(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?))
@@ -203,7 +221,7 @@ impl SessionCapture {
         let (t, s, p) = (Arc::clone(&tap), Arc::clone(&stop), path.to_path_buf());
         let writer = std::thread::Builder::new()
             .name("session writer".into())
-            .spawn(move || write_capture(&t, &s, file, peaks, rate).map_err(|e| format!("{}: {e}", p.display())));
+            .spawn(move || write_capture(&t, &s, file, peaks, rate, gain).map_err(|e| format!("{}: {e}", p.display())));
         match writer {
             Ok(w) => Ok(SessionCapture { tap, stop, writer: Some(w), path: path.to_path_buf(), rate }),
             Err(e) => {
@@ -251,12 +269,12 @@ impl SessionCapture {
     pub fn finish(mut self) -> Result<Captured, String> {
         self.tap.disarm();
         self.stop.store(true, Ordering::Release);
-        let (frames, sound) = match self.writer.take().map(std::thread::JoinHandle::join) {
+        let (frames, sound, limited) = match self.writer.take().map(std::thread::JoinHandle::join) {
             Some(Ok(r)) => r?,
             Some(Err(_)) => return Err("the session writer stopped unexpectedly".into()),
-            None => (0, None),
+            None => (0, None, false),
         };
-        Ok(Captured { path: self.path.clone(), frames, sound, dropped: self.tap.dropped.load(Ordering::Relaxed), rate: self.rate })
+        Ok(Captured { path: self.path.clone(), frames, sound, dropped: self.tap.dropped.load(Ordering::Relaxed), rate: self.rate, limited })
     }
 }
 
@@ -290,7 +308,52 @@ pub fn read_peaks(path: &Path) -> Vec<u8> {
 /// The frames a capture file at `path` holds, from its size (a file a crash left: its header may
 /// be a second behind).
 pub fn frames_in(path: &Path) -> u64 {
-    std::fs::metadata(path).map_or(0, |m| m.len().saturating_sub(HEADER) / 8)
+    std::fs::metadata(path).map_or(0, |m| m.len().saturating_sub(HEADER) / frame_bytes(path))
+}
+
+/// The bytes of one frame of the capture at `path`: 6 (24-bit), else 8 (float).
+pub fn frame_bytes(path: &Path) -> u64 {
+    let mut h = [0u8; HEADER as usize];
+    let read = File::open(path).and_then(|mut f| f.read_exact(&mut h));
+    if read.is_ok() && h[34..36] == 24u16.to_le_bytes() { 6 } else { 8 }
+}
+
+/// The most a 24-bit sample holds.
+const FULL: f32 = 8_388_607.0 / 8_388_608.0;
+
+/// The emergency limiter: exactly transparent until a frame would not fit in the file, then its
+/// gain drops at once (both sides together) and comes back over about a tenth of a second.
+struct Limiter {
+    gain: f32,
+    back: f32,
+    engaged: bool,
+}
+
+impl Limiter {
+    fn new(rate: u32) -> Limiter {
+        Limiter { gain: 1.0, back: 1.0 - (-1.0 / (0.03 * rate.max(1) as f32)).exp(), engaged: false }
+    }
+
+    fn frame(&mut self, f: [f32; 2]) -> [f32; 2] {
+        if self.gain < 1.0 {
+            self.gain += (1.0 - self.gain) * self.back;
+            if self.gain > 0.9999 {
+                self.gain = 1.0;
+            }
+        }
+        let peak = f[0].abs().max(f[1].abs());
+        if peak * self.gain > FULL {
+            self.gain = FULL / peak;
+            self.engaged = true;
+        }
+        if self.gain < 1.0 { f.map(|x| x * self.gain) } else { f }
+    }
+}
+
+/// `x` (within full scale) as a 24-bit sample's bytes.
+fn bytes24(x: f32) -> [u8; 3] {
+    let b = ((f64::from(x) * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32).to_le_bytes();
+    [b[0], b[1], b[2]]
 }
 
 /// The writer thread: drains the ring into `file` (and the peaks into `peaks`) until told to
@@ -301,7 +364,9 @@ fn write_capture(
     mut file: BufWriter<File>,
     mut peaks: Option<BufWriter<File>>,
     rate: u32,
-) -> std::io::Result<(u64, Option<(u64, u64)>)> {
+    gain: Option<f32>,
+) -> std::io::Result<Written> {
+    let mut limiter = Limiter::new(rate);
     let mut buf: Vec<f32> = Vec::with_capacity(1 << 16);
     let mut bytes: Vec<u8> = Vec::with_capacity(1 << 18);
     let mut peak_bytes: Vec<u8> = Vec::with_capacity(1 << 10);
@@ -318,9 +383,10 @@ fn write_capture(
             if f.iter().any(|x| x.abs() > LOUD) {
                 sound = Some(sound.map_or((at, at), |(a, _)| (a, at)));
             }
-            for x in f {
-                bytes.extend_from_slice(&x.to_le_bytes());
-                peak = peak.max(x.abs());
+            peak = peak.max(f[0].abs()).max(f[1].abs());
+            match gain {
+                Some(g) => limiter.frame(f.map(|x| x * g)).iter().for_each(|x| bytes.extend_from_slice(&bytes24(*x))),
+                None => f.iter().for_each(|x| bytes.extend_from_slice(&x.to_le_bytes())),
             }
             if (at + 1).is_multiple_of(PEAK_FRAMES) {
                 peak_bytes.push(peak_byte(peak));
@@ -342,7 +408,7 @@ fn write_capture(
             let f = file.get_mut();
             let end = f.stream_position()?;
             f.seek(SeekFrom::Start(0))?;
-            f.write_all(&header(rate, frames))?;
+            f.write_all(&header(rate, frames, gain.is_some()))?;
             f.seek(SeekFrom::Start(end))?;
             if let Some(p) = &mut peaks {
                 p.flush()?;
@@ -354,7 +420,7 @@ fn write_capture(
             if let Some(p) = &mut peaks {
                 p.flush()?;
             }
-            return Ok((frames, sound));
+            return Ok((frames, sound, limiter.engaged));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -427,16 +493,33 @@ impl Listening {
     pub fn start(listen: &Arc<Listen>, path: &Path, from: u64) -> Result<Listening, String> {
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         let mut file = File::open(path).map_err(err)?;
-        let total = file.metadata().map_err(err)?.len().saturating_sub(HEADER) / 8;
+        let total = frames_in(path);
         let from = from.min(total);
         file.seek(SeekFrom::Start(HEADER + from * 8)).map_err(err)?;
+        Listening::read(listen, from, total, move |l, s, generation| read_into(l, s, file, generation, total - from))
+    }
+
+    /// As [`Listening::start`], a 24-bit capture through its mastering (see [`Through`]): little is
+    /// queued ahead, so a change of its settings is heard at once.
+    pub fn start_through(listen: &Arc<Listen>, path: &Path, from: u64, through: &Through) -> Result<Listening, String> {
+        let mastered = Mastered::open(path, from, through)?;
+        let (from, total) = (mastered.from(), mastered.total());
+        Listening::read(listen, from, total, move |l, s, generation| read_mastered(l, s, mastered, generation))
+    }
+
+    fn read(
+        listen: &Arc<Listen>,
+        from: u64,
+        total: u64,
+        read: impl FnOnce(&Listen, &AtomicBool, u64) + Send + 'static,
+    ) -> Result<Listening, String> {
         let generation = listen.want.fetch_add(1, Ordering::AcqRel) + 1;
         listen.on.store(true, Ordering::Release);
         let stop = Arc::new(AtomicBool::new(false));
         let (l, s) = (Arc::clone(listen), Arc::clone(&stop));
         let reader = std::thread::Builder::new()
             .name("session listen".into())
-            .spawn(move || read_into(&l, &s, file, generation, total - from))
+            .spawn(move || read(&l, &s, generation))
             .map_err(|e| e.to_string())?;
         Ok(Listening { listen: Arc::clone(listen), stop, reader: Some(reader), generation, from, total })
     }
@@ -496,21 +579,45 @@ fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64
     }
 }
 
-/// A 32-bit float stereo WAV header for `frames` frames at `rate`.
-fn header(rate: u32, frames: u64) -> [u8; HEADER as usize] {
-    let data = u32::try_from(frames.saturating_mul(8)).unwrap_or(u32::MAX - 36);
+/// Seconds of a mastered capture queued ahead.
+const AHEAD_SECONDS: f64 = 0.15;
+
+/// As [`read_into`], through the mastering.
+fn read_mastered(listen: &Listen, stop: &AtomicBool, mut m: Mastered, generation: u64) {
+    let ahead = (f64::from(m.rate()) * AHEAD_SECONDS) as usize * 2;
+    let mut out: Vec<f32> = Vec::new();
+    while !stop.load(Ordering::Acquire) {
+        if listen.have.load(Ordering::Acquire) != generation {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        if listen.ring.queued() >= ahead {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        if !matches!(m.next(&mut out), Ok(true)) {
+            return;
+        }
+        listen.ring.push(out.len(), |i| out.get(i).copied().unwrap_or(0.0));
+    }
+}
+
+/// A stereo WAV header for `frames` frames at `rate`: 24-bit (`pcm24`) or 32-bit float.
+pub(crate) fn header(rate: u32, frames: u64, pcm24: bool) -> [u8; HEADER as usize] {
+    let (frame, format, bits) = if pcm24 { (6u16, 1u16, 24u16) } else { (8, 3, 32) };
+    let data = u32::try_from(frames.saturating_mul(u64::from(frame))).unwrap_or(u32::MAX - 36);
     let mut h = [0u8; HEADER as usize];
     let mut put = |at: usize, b: &[u8]| h[at..at + b.len()].copy_from_slice(b);
     put(0, b"RIFF");
     put(4, &data.saturating_add(36).to_le_bytes());
     put(8, b"WAVEfmt ");
     put(16, &16u32.to_le_bytes());
-    put(20, &3u16.to_le_bytes());
+    put(20, &format.to_le_bytes());
     put(22, &2u16.to_le_bytes());
     put(24, &rate.to_le_bytes());
-    put(28, &(rate.saturating_mul(8)).to_le_bytes());
-    put(32, &8u16.to_le_bytes());
-    put(34, &32u16.to_le_bytes());
+    put(28, &(rate.saturating_mul(u32::from(frame))).to_le_bytes());
+    put(32, &frame.to_le_bytes());
+    put(34, &bits.to_le_bytes());
     put(36, b"data");
     put(40, &data.to_le_bytes());
     h
@@ -520,16 +627,17 @@ fn header(rate: u32, frames: u64) -> [u8; HEADER as usize] {
 pub fn copy_frames(src: &Path, dst: &Path, rate: u32, range: Option<(u64, u64)>) -> Result<u64, String> {
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let mut from = File::open(src).map_err(|e| err(src, e))?;
-    let total = from.metadata().map_err(|e| err(src, e))?.len().saturating_sub(HEADER) / 8;
+    let size = frame_bytes(src);
+    let total = from.metadata().map_err(|e| err(src, e))?.len().saturating_sub(HEADER) / size;
     let (a, b) = range.map_or((0, total), |(a, b)| (a.min(total), (b + 1).min(total)));
     let frames = b.saturating_sub(a);
-    from.seek(SeekFrom::Start(HEADER + a * 8)).map_err(|e| err(src, e))?;
+    from.seek(SeekFrom::Start(HEADER + a * size)).map_err(|e| err(src, e))?;
     let mut to = BufWriter::new(File::options().write(true).create_new(true).open(dst).map_err(|e| err(dst, e))?);
-    to.write_all(&header(rate, frames)).map_err(|e| err(dst, e))?;
-    let copied = std::io::copy(&mut from.take(frames * 8), &mut to).map_err(|e| err(dst, e))?;
+    to.write_all(&header(rate, frames, size == 6)).map_err(|e| err(dst, e))?;
+    let copied = std::io::copy(&mut from.take(frames * size), &mut to).map_err(|e| err(dst, e))?;
     to.flush().map_err(|e| err(dst, e))?;
     to.get_ref().sync_all().map_err(|e| err(dst, e))?;
-    Ok(copied / 8)
+    Ok(copied / size)
 }
 
 #[cfg(test)]
@@ -626,7 +734,7 @@ mod tests {
     fn a_cued_capture_begins_at_the_cue_and_counts_wraps_with_peaks() {
         let d = dir("cued");
         let tap = Arc::new(SessionTap::new(48_000));
-        let cap = SessionCapture::start_cued(Arc::clone(&tap), &d.join("m.wav"), 48_000, Some(&d.join("m.peaks"))).unwrap();
+        let cap = SessionCapture::start_cued(Arc::clone(&tap), &d.join("m.wav"), 48_000, Some(&d.join("m.peaks")), None).unwrap();
         // Before the cue nothing is taken; the loop wrapping begins it.
         tap.write(&[vec![0.9; 64]], 64, None, 48_000);
         assert!(!cap.begun() && cap.frames() == 0);
@@ -635,7 +743,7 @@ mod tests {
         tap.write(&[vec![0.9; 64]], 64, None, 48_000);
         assert_eq!(cap.frames(), 64);
         let tap2 = Arc::new(SessionTap::new(48_000));
-        let cap2 = SessionCapture::start_cued(Arc::clone(&tap2), &d.join("n.wav"), 48_000, Some(&d.join("n.peaks"))).unwrap();
+        let cap2 = SessionCapture::start_cued(Arc::clone(&tap2), &d.join("n.wav"), 48_000, Some(&d.join("n.peaks")), None).unwrap();
         tap2.write(&[vec![0.9; 64]], 64, None, 48_000);
         assert!(!cap2.begun() && cap2.frames() == 0, "nothing before the cue");
         tap2.cue(false);
@@ -698,6 +806,44 @@ mod tests {
         out.iter_mut().for_each(|x| *x = 0.0);
         listen.mix_into(&mut out, 2);
         assert!(out.iter().all(|x| *x == 0.0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A 24-bit capture is what was tapped at its pad, to a 24-bit step, and nothing is limited up
+    /// to the pad's headroom; over it the peaks are held and it says so.
+    #[test]
+    fn a_padded_capture_is_exact_below_its_headroom_and_limited_above() {
+        let d = dir("pad");
+        let pad = 0.25f32;
+        let take = |name: &str, x: &[f32]| {
+            let tap = Arc::new(SessionTap::new(48_000));
+            let cap = SessionCapture::start_cued(Arc::clone(&tap), &d.join(name), 48_000, None, Some(pad)).unwrap();
+            tap.cue(false);
+            tap.write(&[x.to_vec(), x.iter().map(|v| v * 0.5).collect()], x.len(), None, 48_000);
+            let done = cap.finish().unwrap();
+            let b = std::fs::read(&done.path).unwrap();
+            assert_eq!((b.len() as u64, frames_in(&done.path)), (HEADER + 6 * done.frames, done.frames));
+            let s: Vec<f32> = b[44..].as_chunks::<3>().0.iter().map(|c| (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8_388_608.0).collect();
+            (done, s)
+        };
+        // Up to +12 dBFS less a hair.
+        let x: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.03).sin() * 3.99).collect();
+        let (done, got) = take("a.wav", &x);
+        assert!(!done.limited);
+        for (i, v) in x.iter().enumerate() {
+            assert!((got[2 * i] - v * pad).abs() < 2e-7 && (got[2 * i + 1] - v * pad * 0.5).abs() < 2e-7, "{i}");
+        }
+        // One peak at +18: held, both sides by the same, and the sound before it untouched.
+        let mut y = x.clone();
+        y[2400] = 8.0;
+        let (done, held) = take("b.wav", &y);
+        assert!(done.limited);
+        assert_eq!(held[..4800], got[..4800]);
+        assert!(held.iter().all(|v| v.abs() <= 1.0) && held[4800] > 0.999 && (held[4801] - held[4800] * 0.5).abs() < 1e-6);
+        assert!((held[9598] - got[9598]).abs() < got[9598].abs() * 0.3 + 1e-4, "it lets go");
+        // A cut keeps the format.
+        assert_eq!(copy_frames(&done.path, &d.join("c.wav"), 48_000, Some((10, 19))).unwrap(), 10);
+        assert_eq!((frame_bytes(&d.join("c.wav")), frames_in(&d.join("c.wav"))), (6, 10));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

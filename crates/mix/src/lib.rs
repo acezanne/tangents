@@ -69,6 +69,8 @@ mod instances;
 // tangents fork: instrument parameter automation.
 mod instrument_automation;
 mod live_midi;
+/// tangents fork: the main channel's inserts and its mastering preview.
+pub mod mastering;
 mod meter;
 mod midi;
 // tangents fork: muted pitches per track (drum row mutes).
@@ -226,6 +228,14 @@ pub struct MixEngine {
     /// every channel), and whether there was one: so a capture of the output can leave it out.
     click_buf: Vec<Vec<f32>>,
     clicked: bool,
+    /// tangents fork: whether the host captures the main mix (see [`MixEngine::captured`]), the
+    /// last block of it, and whether the piece being rendered wrote its part at the divider.
+    pub capturing: bool,
+    kept: Vec<Vec<f32>>,
+    kept_piece: bool,
+    /// tangents fork: sound that joins the main mix before main's inserts (stereo, a block): a
+    /// capture heard through a mastering section of its own.
+    pub feed: Option<Vec<Vec<f32>>>,
     main_fmt: ChannelFormat,
     pub meters: HashMap<TrackId, StripMeter>,
     pub main_meter: StripMeter,
@@ -365,6 +375,10 @@ impl MixEngine {
             dry_on: false,
             click_buf: vec![vec![0.0; max_block]],
             clicked: false,
+            capturing: false,
+            kept: vec![vec![0.0; max_block]; MAIN_CHANNELS],
+            kept_piece: false,
+            feed: None,
             main_fmt: ChannelFormat::Stereo,
             meters: HashMap::new(),
             main_meter: StripMeter::default(),
@@ -518,6 +532,24 @@ impl MixEngine {
     /// was one (so a capture of what is heard can leave it out).
     pub fn click_part(&self) -> Option<&[f32]> {
         self.clicked.then(|| self.click_buf.first().map(Vec::as_slice)).flatten()
+    }
+
+    /// tangents fork: the last block rendered as a capture takes it (stereo; written while
+    /// `capturing`): the main mix after main's inserts and before its mastering preview, at
+    /// main's fader, without the click. With no mastering preview it is the main mix.
+    pub fn captured(&self) -> &[Vec<f32>] {
+        &self.kept
+    }
+
+    /// tangents fork: the delay of main's effects switched on in `s`, in frames.
+    pub fn main_latency(&self, s: &Session) -> usize {
+        let main = s.tracks.iter().filter(|t| t.kind == TrackKind::Master && !t.inactive);
+        let of = |t: &Track| {
+            let slots = self.strips.get(&t.id).map(|x| &x.plugins).into_iter().flatten();
+            let on = |i: &&Option<soundcraft_model::Insert>| i.as_ref().is_some_and(|i| i.active && !i.bypass);
+            t.mixer.inserts.iter().zip(slots).filter(|(i, _)| on(i)).filter_map(|(_, p)| p.as_ref()).map(|p| p.plugin.latency()).sum::<usize>()
+        };
+        main.map(of).sum()
     }
 
     /// Channels of the main mix as of the last sync.
@@ -821,7 +853,7 @@ impl MixEngine {
         self.render_auxes(s, &order, blk);
         self.order = order;
         self.aux_solo_join(frames);
-        self.render_masters(s, blk);
+        self.render_masters(s, blk, at);
         match self.tap {
             Some(bus) => {
                 self.write_output(s, blk, &mut [], at);
@@ -1068,8 +1100,16 @@ impl MixEngine {
     }
 
     /// Master faders process the main mix.
-    fn render_masters(&mut self, s: &Session, blk: Block) {
+    fn render_masters(&mut self, s: &Session, blk: Block, at: usize) {
         let Block { pos, frames, .. } = blk;
+        self.kept_piece = false;
+        if let Some(feed) = &self.feed {
+            for (m, f) in self.main.iter_mut().zip(feed) {
+                for (d, x) in m.iter_mut().take(frames).zip(f.iter().skip(at)) {
+                    *d += x;
+                }
+            }
+        }
         // Master faders process the main mix.
         let transport = transport_at(s, pos, !self.monitor_only, self.recording);
         for t in s.tracks.iter().filter(|t| t.kind == TrackKind::Master && !t.inactive) {
@@ -1108,7 +1148,14 @@ impl MixEngine {
                 let mut chop = None;
                 let mut basics = None;
                 let mut amp = None;
+                let divider = if self.capturing && !self.kept_piece { mastering::starts_at(&t.mixer.inserts) } else { usize::MAX };
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
+                    if i == divider {
+                        // At main's fader, which comes after the mastering preview.
+                        copy_with_gain(&[volume_level(t, mods)], pos, frames, f32::INFINITY, &strip.buf, &mut self.main);
+                        keep(&self.main, frames, &mut self.kept, at);
+                        self.kept_piece = true;
+                    }
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
                         && !ins.bypass
@@ -1166,6 +1213,9 @@ impl MixEngine {
     /// Add the metronome and copy the main mix to `out`.
     fn write_output(&mut self, s: &Session, blk: Block, out: &mut [Vec<f32>], at: usize) {
         let Block { pos, frames, .. } = blk;
+        if self.capturing && !self.kept_piece {
+            keep(&self.main, frames, &mut self.kept, at);
+        }
         // Metronome: summed after the master fader, so it reaches the speakers without passing
         // through any track, send or insert. Only the playback engine sets `metronome`.
         // Not while monitoring only (transport stopped): the position does not advance there, so the
@@ -1329,6 +1379,15 @@ impl MixEngine {
 
 std::thread_local! {
     static AUDIO_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The first `frames` of `main` (a mono one on both sides) into the capture from frame `at`.
+fn keep(main: &[Vec<f32>], frames: usize, kept: &mut [Vec<f32>], at: usize) {
+    for (c, d) in kept.iter_mut().enumerate() {
+        if let (Some(d), Some(x)) = (d.get_mut(at..at + frames), main.get(c).or(main.first()).and_then(|x| x.get(..frames))) {
+            d.copy_from_slice(x);
+        }
+    }
 }
 
 fn is_live(t: &Track) -> bool {
