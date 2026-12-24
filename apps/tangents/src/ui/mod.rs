@@ -11,6 +11,7 @@ pub mod audio_lane;
 pub mod backdrop;
 pub mod basics;
 pub mod brick;
+pub mod brick_bands;
 pub mod canvas;
 pub mod links;
 pub mod note_links;

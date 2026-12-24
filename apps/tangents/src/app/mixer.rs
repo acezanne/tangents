@@ -81,6 +81,11 @@ pub enum MixMsg {
     Brick(usize, XyInput),
     /// tg-brick's loudness readout on or off (app-wide).
     BrickLufs,
+    /// One of tg-brick's switches (premium) set: one undo step.
+    BrickSet(Channel, usize, &'static str, f32),
+    /// tg-brick premium's band pad in insert `slot` of a channel: a band's puck (across
+    /// character, up amount) or a crossover.
+    BrickBands(Channel, usize, crate::ui::brick_bands::BandsInput),
     /// One of tg-tune's pads in insert `slot`: "pitch" (across speed, up strength) or "voice"
     /// (across throat, up glitch).
     Tune(usize, Which, XyInput),
@@ -484,6 +489,11 @@ impl Tangents {
                 self.report(r);
             }
             MixMsg::TuneKey(slot, change) => self.tune_key(slot, change),
+            MixMsg::BrickSet(ch, slot, id, v) => {
+                let r = self.studio.action("tg-brick", |s, k| s.set_fx_param(k, ch, slot, id, v));
+                self.report(r);
+            }
+            MixMsg::BrickBands(ch, slot, input) => self.brick_bands(ch, slot, input),
             MixMsg::BrickLufs => {
                 self.brick_lufs = !self.brick_lufs;
                 if let Some(store) = &self.projects.store {
@@ -608,7 +618,7 @@ impl Tangents {
         }
     }
 
-    fn end_fader(&mut self) {
+    pub(super) fn end_fader(&mut self) {
         if self.fader.take().is_some() {
             self.studio.end_gesture();
         }
