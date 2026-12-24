@@ -2286,6 +2286,13 @@ impl Tangents {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.on_main_thread &= std::thread::current().name() == Some("main");
+        // The main window's own event (a key, a press, a drop: see `window_event`) is the message
+        // it wraps, taken out here. Handed on wrapped it came back through this function (see
+        // `window_msg`), and all that follows a message ran twice for every key and press.
+        let message = match message {
+            Message::In(id, m) if self.in_main(id) && !matches!(*m, Message::Resized(_) | Message::Moved(_)) => *m,
+            m => m,
+        };
         // A row's control: its row noted, and auto-automate's capture (see `autoauto`).
         let message = self.auto_unwrap(message);
         let message = self.lock_lower(message);
