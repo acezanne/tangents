@@ -51,6 +51,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The interface fonts are kept out of git: fetched from the `build-assets` release of this
+      # repository (fonts.zip, unmodified, licences beside them). A build without them fails.
+      - name: Fonts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download build-assets -R "$GITHUB_REPOSITORY" -p fonts.zip -D fonts-dl
+          unzip -q fonts-dl/fonts.zip -d apps/tangents/assets
+          rm -rf fonts-dl
+          test -f apps/tangents/assets/fonts-trial/satoshi/Satoshi-Regular.otf
       - name: Rust toolchain
         shell: pwsh
         run: |
@@ -109,6 +120,9 @@ jobs:
           Copy-Item -Recurse apps/tangents/assets/samples/gm "$d/Resources/samples/gm"
           # The piano room's library (classical MIDI files, their licences in LICENSES.md), when there.
           if (Test-Path apps/tangents/assets/library/library.json) { Copy-Item -Recurse apps/tangents/assets/library "$d/Resources/library" }
+          # The interface fonts (fetched above), where the app looks for them.
+          Copy-Item -Recurse apps/tangents/assets/fonts-trial "$d/Resources/fonts"
+          if (-not (Test-Path "$d/Resources/fonts/satoshi/Satoshi-Regular.otf")) { throw 'the fonts are not in the package' }
           # The licence, its notice, upstream SoundCraft's licences and the attributions.
           Copy-Item LICENSE, NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md "$d/"
           Get-ChildItem -Recurse $d | Measure-Object -Property Length -Sum | Select-Object Count, Sum

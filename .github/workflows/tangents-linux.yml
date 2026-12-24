@@ -45,6 +45,17 @@ jobs:
             libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
             libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libgl1-mesa-dev \
             libasound2-dev libudev-dev
+      # The interface fonts are kept out of git: fetched from the `build-assets` release of this
+      # repository (fonts.zip, unmodified, licences beside them). A build without them fails.
+      - name: Fonts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download build-assets -R "$GITHUB_REPOSITORY" -p fonts.zip -D fonts-dl
+          unzip -q fonts-dl/fonts.zip -d apps/tangents/assets
+          rm -rf fonts-dl
+          test -f apps/tangents/assets/fonts-trial/satoshi/Satoshi-Regular.otf
       - name: Rust toolchain
         run: |
           rustup update stable --no-self-update
@@ -67,6 +78,9 @@ jobs:
           # The piano room's library (classical MIDI files, their licences in LICENSES.md), when there.
           if [ -f apps/tangents/assets/library/library.json ]; then cp -R apps/tangents/assets/library "$d/Resources/library"; fi
           cp apps/tangents/assets/tangents.icns "$d/Resources/" 2>/dev/null || true
+          # The interface fonts (fetched above), where the app looks for them.
+          cp -R apps/tangents/assets/fonts-trial "$d/Resources/fonts"
+          test -f "$d/Resources/fonts/satoshi/Satoshi-Regular.otf"
           # The licence, its notice, upstream SoundCraft's licences and the attributions.
           cp LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "$d/"
           ldd "$d/bin/tangents" | sort

@@ -43,6 +43,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The interface fonts are kept out of git: fetched from the `build-assets` release of this
+      # repository (fonts.zip, unmodified, licences beside them). A build without them fails.
+      - name: Fonts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download build-assets -R "$GITHUB_REPOSITORY" -p fonts.zip -D fonts-dl
+          unzip -q fonts-dl/fonts.zip -d apps/tangents/assets
+          rm -rf fonts-dl
+          test -f apps/tangents/assets/fonts-trial/satoshi/Satoshi-Regular.otf
       - name: Rust toolchain
         run: |
           rustup update stable --no-self-update
@@ -78,6 +89,8 @@ jobs:
           TANGENTS_APP: dist/tangents.app
           TANGENTS_SIGN: skip
         run: sh apps/tangents/bundle-macos.sh
+      - name: Fonts are in the bundle
+        run: test -f dist/tangents.app/Contents/Resources/fonts/satoshi/Satoshi-Regular.otf
       - name: Sign ad hoc
         if: env.HAS_CERT != 'true'
         run: codesign --force -s - dist/tangents.app
