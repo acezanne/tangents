@@ -323,8 +323,8 @@ impl Projects {
     /// Only the flags of groups `ids` kept: mute and solo, lock and hide (see `groups`).
     pub fn keep_group_flags(&mut self, ids: &[u64]) {
         let gone = |t: &u64| {
-            let g = u64::MAX - 1 - *t;
-            *t >= u64::MAX / 2 && *t != u64::MAX && !ids.contains(&g)
+            // (`u64::MAX` itself is no group's flag: nothing to take from.)
+            *t >= u64::MAX / 2 && (u64::MAX - 1).checked_sub(*t).is_some_and(|g| !ids.contains(&g))
         };
         let (m, s) = (self.meta.group_muted.clone(), self.meta.group_soloed.clone());
         self.set_group_flags(m.into_iter().filter(|g| ids.contains(g)).collect(), s.into_iter().filter(|g| ids.contains(g)).collect());
