@@ -200,6 +200,7 @@ mod shots;
 mod space;
 mod spectrum;
 mod sunnnnnnn;
+mod time_warp;
 mod timing;
 mod tips;
 pub mod physics;
@@ -773,6 +774,8 @@ pub struct Tangents {
     pub(crate) phone: phone::PhoneState,
     /// The global modulation matrix's table (see `matrix`).
     pub(crate) matrix: matrix::MatrixState,
+    /// The tracks' time warps (see `time_warp`).
+    warp: time_warp::WarpState,
     /// The aux solo's hold key (see `aux_solo`).
     aux_hold: aux_solo::AuxHold,
     /// The controllers: their thread, the rows' cells (see `controllers`).
@@ -2225,6 +2228,7 @@ impl Tangents {
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
+            warp: time_warp::WarpState::default(),
             aux_hold: aux_solo::AuxHold::default(),
             ctl,
             ar,
@@ -2360,6 +2364,7 @@ impl Tangents {
         self.note_links_follow();
         self.sync();
         self.autorepeat_follow(drawing);
+        self.warp_follow();
         self.timing_follow();
         self.prune_rows();
         self.route_live_input();

@@ -81,6 +81,7 @@ pub mod tidy;
 pub mod timing;
 pub mod transform;
 pub mod viewport;
+pub mod warp;
 pub mod wave;
 pub mod xy_route;
 pub mod zoom_glide;

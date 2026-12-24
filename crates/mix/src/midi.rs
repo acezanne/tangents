@@ -23,7 +23,8 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// first block after a start or seek), notes already sounding at `pos` are struck at the block
 /// start too, so a chord that began before a seek is heard rather than skipped until the next one.
 ///
-/// With `swing` above 0 (tangents fork, see `swing`), note-ons and offs are played on swung time.
+/// With `groove` (tangents fork, see `swing` and `warp`), note-ons and offs are played on swung
+/// and warped time.
 ///
 /// `live` holds the notes played live on the same instrument. Instruments end notes by pitch, so
 /// a clip note-off is not sent while a live key holds that pitch: the key's own release ends it.
@@ -62,14 +63,14 @@ pub(crate) fn schedule_notes(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
+    (chase, muted, groove, pitch, from): (bool, u128, super::Groove<'_>, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
     (floor, until, index): (Samples, Samples, Option<&super::NoteIndex>),
     mods: super::Mods<'_>,
 ) {
     let led = pitch.and_then(|(m, c)| Some((m, c?))).filter(|(m, _)| m.held_lead(t.id));
     let Some((maps, clock)) = led else {
-        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, swing, pitch, from), passes, (floor, until, index), mods);
+        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, groove, pitch, from), passes, (floor, until, index), mods);
     };
     let end = clock.saturating_add(frames as i64);
     let offset = midi_offset(s, t);
@@ -81,7 +82,7 @@ pub(crate) fn schedule_notes(
             let done = usize::try_from(x - clock).unwrap_or(0);
             let run = usize::try_from(stop - x).unwrap_or(0);
             let mut shifted = Shifted { inner: &mut *inst, shift: done };
-            let piece = (chase && done == 0, muted, swing, Some((maps, Some(x))), from.saturating_sub(done));
+            let piece = (chase && done == 0, muted, groove, Some((maps, Some(x))), from.saturating_sub(done));
             schedule_piece(s, t, pos.saturating_add(done as i64), run, &mut shifted, (&mut *held, &mut *sounding), &mut *live, piece, passes, (floor, until, index), mods);
             x = stop;
         }
@@ -114,7 +115,7 @@ fn schedule_piece(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
+    (chase, muted, groove, pitch, from): (bool, u128, super::Groove<'_>, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
     (floor, until, index): (Samples, Samples, Option<&super::NoteIndex>),
     mods: super::Mods<'_>,
@@ -144,7 +145,12 @@ fn schedule_piece(
         // starts on it. Not moved by the real-time properties (they belong to the curve).
         for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
             let Some(cents) = super::slides::slide_cents(c) else { continue };
-            let at = s.tempo.tick_to_samples(base.saturating_add(c.tick), sr);
+            // (With the note, where the track is warped.)
+            let tick = base.saturating_add(c.tick);
+            let at = match groove.warp {
+                Some(_) => samples_at(s, super::Groove { swing: 0.0, ..groove }.onset(None, tick as f64)),
+                None => s.tempo.tick_to_samples(tick, sr),
+            };
             if at >= first && at < end && at < clip.end() {
                 let r = *range.get_or_insert_with(|| super::slides::bend_range(s, t, Some(mods)));
                 super::slides::deliver(inst, usize::try_from(at - pos).unwrap_or(0), cents as f32 / 100.0, r);
@@ -165,18 +171,21 @@ fn schedule_piece(
         // The block in clip ticks, one tick wider on each side so rounding never drops an event
         // (and before it as far as swing can delay a note).
         // (And, with the touch, as far back as a note-off can be held on.)
-        let early = if swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
+        // (And the time warp, either way.)
+        let warp = groove.warp.map_or(0, |w| w.reach());
+        let early = warp + if groove.swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
         let reach = touch.map_or(0, |_| (TOUCH_REACH_S * sr.as_f64()) as i64);
         // Manual offsets (tangents fork, see `timing`): as far either way as one can move a note.
         let nudged = super::timing::has_nudges(s, clip.id);
         let nudge = if nudged { (super::timing::MAX_MS / 1000.0 * sr.as_f64()).ceil() as i64 } else { 0 };
         let near = s.tempo.samples_to_ticks(pos.saturating_sub(reach + nudge), sr).saturating_sub(base).saturating_sub(1 + early)
-            ..=s.tempo.samples_to_ticks(end.saturating_add(nudge), sr).saturating_sub(base).saturating_add(1);
+            ..=s.tempo.samples_to_ticks(end.saturating_add(nudge), sr).saturating_sub(base).saturating_add(1 + warp);
         let ctx = super::timing::Ctx {
             s,
             clip,
             notes: &sequence.notes,
-            swing,
+            swing: groove.swing,
+            warp: groove.warp,
             touch: touch.map(|a| (a, t.id.0)),
             floor,
             until,
@@ -418,7 +427,11 @@ impl Sounding {
 /// Where timeline tick `tick` sounds with swing `amount`, in samples (between whole ticks by
 /// linear interpolation, so swing does not round to the tick grid).
 pub(crate) fn swung_samples(s: &Session, tick: i64, amount: f64) -> Samples {
-    let t = super::swung_tick(tick as f64, amount);
+    samples_at(s, super::swung_tick(tick as f64, amount))
+}
+
+/// Timeline tick `t` (between whole ones too) in samples.
+pub(crate) fn samples_at(s: &Session, t: f64) -> Samples {
     let whole = t.floor();
     let a = s.tempo.tick_to_samples(whole as i64, s.sample_rate);
     let frac = t - whole;
@@ -611,7 +624,7 @@ pub(crate) fn schedule_part(
     inst: &mut dyn Plugin,
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
-    (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
+    (chase, muted, groove, pitch, from): (bool, u128, super::Groove<'_>, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     (mods, index): (super::Mods<'_>, Option<&super::NoteIndex>),
 ) {
     // Playing through, on the free clock (offline, none: the timeline).
@@ -638,7 +651,7 @@ pub(crate) fn schedule_part(
             &mut shifted,
             (&mut *held, &mut *sounding),
             &mut *live,
-            (chase && done == 0, muted, swing, pitch, first),
+            (chase && done == 0, muted, groove, pitch, first),
             None,
             (start, start.saturating_add(len), index),
             mods,

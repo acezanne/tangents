@@ -830,7 +830,10 @@ pub(crate) fn schedule(
     let len = s.tempo.tick_to_samples(pass_ticks, sr);
     let clock0 = live.free_clock.unwrap_or(pos);
     let a0 = phrase_origin(s, &kit, origin, len);
-    let early = if notes.swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
+    let early = if notes.groove.swing > 0.0 { TICKS_PER_QUARTER / 8 } else { 0 };
+    // The time warp (see `warp`) moves hits either way, over bar lines too.
+    let warp = notes.groove.warp;
+    let reach = warp.map_or(0, |w| w.reach());
     let nudged = t.clips().iter().any(|c| super::timing::has_nudges(s, c.id));
     let mut at = 0usize;
     while at < frames {
@@ -845,50 +848,72 @@ pub(crate) fn schedule(
         let n = usize::try_from(bar_end.saturating_sub(p)).unwrap_or(1).clamp(1, frames - at);
         let start = p.saturating_add(notes.from.saturating_sub(at) as i64);
         let end = p.saturating_add(n as i64);
-        gather(s, t, &kit, first, notes.passes, st.src);
-        let b = Bar { kit: &kit, src: st.src, abs, phrase: abs - a0 };
         // Manual offsets (tangents fork, see `timing`): as far either way as one moves a hit.
         let nudge = if nudged { (super::timing::MAX_MS / 1000.0 * sr.as_f64()).ceil() as i64 } else { 0 };
-        let lo = s.tempo.samples_to_ticks(start.saturating_sub(nudge), sr) - first - 1 - early;
-        let hi = s.tempo.samples_to_ticks(end.saturating_add(nudge), sr) - first + 1;
-        let bar_start = s.tempo.tick_to_samples(first, sr);
-        let (k_lo, k_hi) = (kit.index(lo.max(0)), kit.index(hi.clamp(0, bar_ticks - 1)));
-        for k in k_lo..=k_hi {
-            let c = controls_at(t, s.tempo.tick_to_samples(first + kit.at(k), sr), live_c);
-            // The modulation matrix wins over the lanes and the controls (tangents fork).
-            let mods = live.mods.track(t.id);
-            let c = Controls {
-                intensity: mods.value(&crate::ModParam::Variance(0)).map_or(c.intensity, |v| v.clamp(0.0, 1.0)),
-                predict: mods.value(&crate::ModParam::Variance(1)).map_or(c.predict, |v| v.clamp(0.0, 1.0)),
-            };
-            step(&b, k, c, &mut |o: Out| {
-                let on_tick = first.saturating_add(o.tick);
-                let off_tick = on_tick.saturating_add(o.length.max(1));
-                // A kept hit with a manual offset: written + offset, unswung, within its bar.
-                let manual = if nudged && o.kept { super::timing::manual_at(s, t, on_tick, o.pitch, (bar_start, bar_end)) } else { None };
-                let (on_at, off_at) = if let Some(d) = manual {
-                    (s.tempo.tick_to_samples(on_tick, sr) + d, s.tempo.tick_to_samples(off_tick, sr) + d)
-                } else if notes.swing > 0.0 {
-                    (super::midi::swung_samples(s, on_tick, notes.swing), super::midi::swung_samples(s, off_tick, notes.swing))
-                } else {
-                    (s.tempo.tick_to_samples(on_tick, sr), s.tempo.tick_to_samples(off_tick, sr))
+        let lo = s.tempo.samples_to_ticks(start.saturating_sub(nudge), sr) - first - 1 - early - reach;
+        let hi = s.tempo.samples_to_ticks(end.saturating_add(nudge), sr) - first + 1 + reach;
+        // Warped, the bars beside it (of the same pass) can reach into this one.
+        let (back, on) = (i64::from(warp.is_some() && lo < 0), i64::from(warp.is_some() && hi >= bar_ticks));
+        for d in -back..=on {
+            let (first, abs, lo, hi) = (first + d * bar_ticks, abs + d, lo - d * bar_ticks, hi - d * bar_ticks);
+            if d != 0 && abs.div_euclid(kit.bars.max(1)) != pass {
+                continue;
+            }
+            gather(s, t, &kit, first, notes.passes, st.src);
+            let b = Bar { kit: &kit, src: st.src, abs, phrase: abs - a0 };
+            let bar_start = s.tempo.tick_to_samples(first, sr);
+            // A nudged hit stays in its bar; a warped one's bar moves with it.
+            let bar = if warp.is_some() { (Samples::MIN, Samples::MAX) } else { (bar_start, bar_end) };
+            let (k_lo, k_hi) = (kit.index(lo.clamp(0, bar_ticks - 1)), kit.index(hi.clamp(0, bar_ticks - 1)));
+            for k in k_lo..=k_hi {
+                let c = controls_at(t, s.tempo.tick_to_samples(first + kit.at(k), sr), live_c);
+                // The modulation matrix wins over the lanes and the controls (tangents fork).
+                let mods = live.mods.track(t.id);
+                let c = Controls {
+                    intensity: mods.value(&crate::ModParam::Variance(0)).map_or(c.intensity, |v| v.clamp(0.0, 1.0)),
+                    predict: mods.value(&crate::ModParam::Variance(1)).map_or(c.predict, |v| v.clamp(0.0, 1.0)),
                 };
-                // Struck only with room to keep its note-off, so nothing is left hanging.
-                if on_at < start || on_at >= end || super::NoteMutes::muted(notes.muted, o.pitch) || st.offs.len() >= OFFS.min(st.offs.capacity()) {
-                    return;
-                }
-                let f = usize::try_from(on_at - pos).unwrap_or(0);
-                st.sounding.on(o.pitch, o.pitch);
-                inst.note_on_variant(f, o.pitch, mods.velocity(o.pitch, o.velocity.max(1)), o.var);
-                if !st.held.contains(&o.pitch) && st.held.len() < 128 {
-                    st.held.push(o.pitch);
-                }
-                st.offs.push((clock0.saturating_add(off_at.max(on_at + 1) - pos), o.pitch));
-            });
+                step(&b, k, c, &mut |o: Out| {
+                    let on_tick = first.saturating_add(o.tick);
+                    // A kept hit with a manual offset: written + offset, unswung, within its bar.
+                    let manual = if nudged && o.kept { super::timing::manual_at(s, t, (on_tick, o.pitch), bar, warp) } else { None };
+                    let before = b.src.iter().filter(|h| h.pitch == o.pitch).map(|h| first + h.tick);
+                    let (on_at, off_at) = hit_at(s, notes.groove, (on_tick, o.length.max(1), o.pitch), manual, before);
+                    // Struck only with room to keep its note-off, so nothing is left hanging.
+                    if on_at < start || on_at >= end || super::NoteMutes::muted(notes.muted, o.pitch) || st.offs.len() >= OFFS.min(st.offs.capacity()) {
+                        return;
+                    }
+                    let f = usize::try_from(on_at - pos).unwrap_or(0);
+                    st.sounding.on(o.pitch, o.pitch);
+                    inst.note_on_variant(f, o.pitch, mods.velocity(o.pitch, o.velocity.max(1)), o.var);
+                    if !st.held.contains(&o.pitch) && st.held.len() < 128 {
+                        st.held.push(o.pitch);
+                    }
+                    st.offs.push((clock0.saturating_add(off_at.max(on_at + 1) - pos), o.pitch));
+                });
+            }
         }
         at += n;
     }
     end_offs(inst, st.held, st.sounding, st.offs, clock0, frames);
+}
+
+/// Where a variation's hit (its tick, length and pitch) sounds and ends (samples): a manual offset
+/// from its unswung place, else as the groove has it; `before`: the ticks of its pitch's hits.
+fn hit_at(s: &Session, groove: super::Groove<'_>, (tick, len, pitch): (i64, i64, u8), manual: Option<Samples>, before: impl Iterator<Item = i64>) -> (Samples, Samples) {
+    let sr = s.sample_rate;
+    let off = tick.saturating_add(len);
+    let g = super::Groove { swing: if manual.is_some() { 0.0 } else { groove.swing }, ..groove };
+    let (a, b) = if g.warp.is_some() {
+        let (a, b) = super::warp::hit_ticks(&g, pitch, tick, len, before);
+        (super::midi::samples_at(s, a), super::midi::samples_at(s, b))
+    } else if g.swing > 0.0 {
+        (super::midi::swung_samples(s, tick, g.swing), super::midi::swung_samples(s, off, g.swing))
+    } else {
+        (s.tempo.tick_to_samples(tick, sr), s.tempo.tick_to_samples(off, sr))
+    };
+    let d = manual.unwrap_or(0);
+    (a + d, b + d)
 }
 
 /// Before a block of a track that plays (`chase`: from a start or a seek): its note-offs to

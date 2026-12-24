@@ -1537,6 +1537,11 @@ impl Studio {
         self.swing.amount_for(t)
     }
 
+    /// How track `t`'s notes play around the grid: its shuffle, its time warp.
+    pub fn groove(&self, t: TrackId) -> soundcraft_mix::Groove<'_> {
+        soundcraft_mix::Groove { swing: f64::from(self.swing.amount_for(t)), warp: self.engine.warps.as_deref().and_then(|w| w.of(t)) }
+    }
+
     /// The tracks with their own shuffle.
     pub fn tracks_with_swing(&self) -> Vec<TrackId> {
         self.track_swing.keys().copied().collect()
@@ -2324,6 +2329,7 @@ impl Studio {
                 e.stretches = self.engine.stretches.clone();
                 e.variance = self.engine.variance.clone();
                 e.modulation = self.engine.modulation.clone();
+                e.warps = self.engine.warps.clone();
                 run(&mut e, "file.bounce_mix", &p)?
             }
         };
@@ -2360,6 +2366,7 @@ impl Studio {
                 e.stretches = self.engine.stretches.clone();
                 e.variance = self.engine.variance.clone();
                 e.modulation = self.engine.modulation.clone();
+                e.warps = self.engine.warps.clone();
                 soundcraft_engine::cmd::bounce_job(&e, &p)
             }
         };

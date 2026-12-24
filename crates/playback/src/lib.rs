@@ -186,6 +186,8 @@ enum Cmd {
     Stretches(Arc<soundcraft_mix::Stretches>),
     /// The global modulation matrix (tangents fork, see `soundcraft_mix::Modulation`).
     Modulation(Arc<soundcraft_mix::Modulation>),
+    /// The tracks' time warps (tangents fork, see `soundcraft_mix::Warps`).
+    Warps(Arc<soundcraft_mix::Warps>),
     /// The main output, captured while a session record runs (tangents fork, see `session_rec`).
     SessionTap(Arc<session_rec::SessionTap>),
     /// A capture file played over the output (tangents fork, see `session_rec::Listen`).
@@ -363,6 +365,9 @@ pub struct Handed {
     pub modulation: Option<Arc<soundcraft_mix::Modulation>>,
     /// Like `stretches_kept`, for the matrices (their signals are freed off the audio thread).
     modulation_kept: Vec<Arc<soundcraft_mix::Modulation>>,
+    pub warps: Option<Arc<soundcraft_mix::Warps>>,
+    /// Like `stretches_kept`, for the time warps.
+    warps_kept: Vec<Arc<soundcraft_mix::Warps>>,
 }
 
 impl Player {
@@ -976,6 +981,16 @@ impl Player {
         let _ = self.tx.send(Cmd::Modulation(modulation));
     }
 
+    /// tangents fork: the tracks' time warps (see `soundcraft_mix::Warps`), a new table for each
+    /// change, kept like [`Player::set_stretches`]'s.
+    pub fn set_warps(&self, warps: Arc<soundcraft_mix::Warps>) {
+        let mut h = self.handed();
+        h.warps_kept.retain(|k| Arc::strong_count(k) > 1);
+        h.warps_kept.push(Arc::clone(&warps));
+        h.warps = Some(Arc::clone(&warps));
+        let _ = self.tx.send(Cmd::Warps(warps));
+    }
+
     pub fn set_stretches(&self, stretches: Arc<soundcraft_mix::Stretches>) {
         let mut h = self.handed();
         h.stretches_kept.retain(|k| Arc::strong_count(k) > 1);
@@ -1043,6 +1058,8 @@ impl Player {
             stretches_kept: _,
             modulation,
             modulation_kept: _,
+            warps,
+            warps_kept: _,
             stops,
             watchdog,
         } = h.clone();
@@ -1051,6 +1068,9 @@ impl Player {
         }
         if let Some(x) = modulation {
             self.set_modulation(x);
+        }
+        if let Some(x) = warps {
+            self.set_warps(x);
         }
         if let Some(x) = stops {
             self.set_stops(x);

@@ -367,6 +367,8 @@ impl AudioState {
                 Cmd::PitchMaps(m) => self.mix.pitch_maps = Some(m),
                 // The table before is still held by the player (`set_stretches`): not freed here.
                 Cmd::Stretches(k) => self.mix.stretches = Some(k),
+                // Likewise held by the player (`set_warps`).
+                Cmd::Warps(w) => self.mix.warps = Some(w),
                 // Likewise held by the player (`set_modulation`).
                 Cmd::Modulation(m) => self.mix.modulation = Some(m),
                 Cmd::SessionTap(t) => self.session_tap = Some(t),
@@ -416,6 +418,7 @@ impl AudioState {
                         let _ = self.garbage.send(old.drain_plugins());
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
+                        self.mix.warps = old.warps.take();
                         self.mix.note_index = old.note_index.take();
                         self.mix.watchdog = old.watchdog.take();
                         self.mix.live_targets = old.live_targets.take();

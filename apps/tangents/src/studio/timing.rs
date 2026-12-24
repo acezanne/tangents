@@ -18,8 +18,8 @@ use std::collections::HashMap;
 pub type NudgeId = (u8, i64, u8);
 
 /// A note's timing as it plays, for the marks: where it is written (clip ticks), its pitch and
-/// layer (channel), the automatic offset (ms; 0: none), the manual one as played (clamped; it
-/// overrides the automatic one) and as kept.
+/// layer (channel), the automatic offset (ms; 0: none), the manual one as it sounds (clamped, a
+/// time warp's added; it overrides the automatic one).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteTiming {
     pub key: NoteKey,
@@ -143,7 +143,8 @@ impl Studio {
             s,
             clip: c,
             notes: &sequence.notes,
-            swing: f64::from(self.swing.amount_for(t)),
+            swing: self.groove(t).swing,
+            warp: self.groove(t).warp,
             touch,
             floor: i64::MIN,
             until: i64::MAX,
@@ -164,7 +165,7 @@ impl Studio {
                 key: NoteKey { pitch: n.pitch, start: n.start, length: n.length },
                 channel: n.channel,
                 auto_ms: ms(p.timing.automatic()),
-                manual_ms: p.timing.manual.map(ms),
+                manual_ms: p.timing.manual.map(|_| ms(p.timing.offset())),
             });
         }
         out

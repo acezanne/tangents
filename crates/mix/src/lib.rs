@@ -97,6 +97,8 @@ mod stretch;
 mod seams;
 // tangents fork: an audio track's jumps to a new layout smoothed.
 mod jumps;
+// tangents fork: tracks' time warps.
+mod warp;
 // tangents fork: the global modulation matrix.
 mod modulation;
 /// tangents fork: tangential physics, a ball that follows a curve (pure; shared by the host's
@@ -164,6 +166,7 @@ use strip::{
 #[cfg(test)]
 use strip::{DelayLine, MAX_LATENCY};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
+pub use warp::{Groove, OPEN as WARP_OPEN, TrackWarp, WarpCurve, Warps, note_ticks};
 use threads::run_strips;
 pub use threads::{mark_audio_thread, on_audio_thread};
 pub use watchdog::{Pressure, THINNED, TrackLoad, WATCHDOG_DEVICES, WATCHDOG_TRACKS, Watchdog, WatchdogStatus};
@@ -268,6 +271,8 @@ pub struct MixEngine {
     pub note_mutes: Option<Arc<NoteMutes>>,
     /// Swing of clip notes (tangents fork, see `swing`).
     pub swing: Option<Arc<Swing>>,
+    /// The tracks' time warps (tangents fork, see `warp`).
+    pub warps: Option<Arc<Warps>>,
     /// Where a block's notes are in the session's dense clips (tangents fork, see `note_index`).
     /// Without it, or with another session's, every note is asked.
     pub note_index: Option<Arc<NoteIndex>>,
@@ -381,6 +386,7 @@ impl MixEngine {
             click: None,
             note_mutes: None,
             swing: None,
+            warps: None,
             note_index: None,
             watchdog: None,
             live_targets: None,
@@ -845,6 +851,7 @@ impl MixEngine {
             recording: self.recording,
             note_mutes: self.note_mutes.as_deref(),
             swing: self.swing.as_deref(),
+            warps: self.warps.as_deref(),
             note_index: self.note_index.as_deref(),
             watchdog: self.watchdog.as_deref(),
             targets: self.live_targets.as_deref(),

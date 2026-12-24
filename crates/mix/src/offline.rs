@@ -219,6 +219,11 @@ impl RangeRender {
         self.eng.swing = swing;
     }
 
+    /// Plays clip notes with the tracks' time warps (tangents fork, see `warp`).
+    pub fn set_warps(&mut self, warps: Option<std::sync::Arc<super::Warps>>) {
+        self.eng.warps = warps;
+    }
+
     /// The engine, for tests that hand it fake hosted plugins.
     #[cfg(test)]
     pub(crate) fn engine(&mut self) -> &mut MixEngine {

@@ -60,7 +60,7 @@ fn never_before_the_start_nor_at_or_past_the_end() {
 
 #[test]
 fn the_breakdown_says_what_moved_it() {
-    let auto = Timing { swing: 100, touch: 50, manual: None };
+    let auto = Timing { swing: 100, touch: 50, warp: 0, manual: None };
     assert_eq!((auto.automatic(), auto.offset(), auto.sources()), (150, 150, SWING | TOUCH));
     let manual = Timing { manual: Some(-30), ..Timing::default() };
     assert_eq!((manual.offset(), manual.sources()), (-30, MANUAL));
@@ -243,6 +243,7 @@ fn place_gives_the_display_what_the_scheduling_plays() {
         s: &s,
         clip,
         notes: &sequence.notes,
+        warp: None,
         swing,
         touch: Some((1.0, s.tracks[0].id.0)),
         floor: Samples::MIN,

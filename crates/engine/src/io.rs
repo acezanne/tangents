@@ -351,6 +351,8 @@ pub struct Bounce {
     variance: Option<Arc<soundcraft_mix::Variance>>,
     /// The global modulation matrix (tangents fork, see `soundcraft_mix::Modulation`).
     modulation: Option<Arc<soundcraft_mix::Modulation>>,
+    /// The tracks' time warps (tangents fork, see `soundcraft_mix::Warps`).
+    warps: Option<Arc<soundcraft_mix::Warps>>,
     /// Instrument tracks kept silent (tangents fork, see `soundcraft_mix::MidiOut`).
     silent: Option<Arc<soundcraft_mix::MidiOut>>,
     /// Instrument tracks re-pitched (tangents fork, see `soundcraft_mix::PitchMaps`).
@@ -446,6 +448,7 @@ impl Bounce {
             locked: None,
             variance: None,
             modulation: None,
+            warps: None,
             silent: None,
             pitch_maps: None,
             pitch_depth: soundcraft_mix::PitchDepth::default(),
@@ -462,6 +465,13 @@ impl Bounce {
     /// `soundcraft_mix::Swing`), as playback does.
     pub fn with_swing(self, amount: f64) -> Bounce {
         self.with_swings(amount, &[])
+    }
+
+    /// tangents fork: the tracks' time warps, as playback plays them (see `soundcraft_mix::Warps`).
+    pub fn with_warps(mut self, warps: Option<Arc<soundcraft_mix::Warps>>) -> Bounce {
+        self.render.set_warps(warps.clone());
+        self.warps = warps;
+        self
     }
 
     /// [`Bounce::with_swing`] with tracks' own amounts (tangents fork).
@@ -757,6 +767,7 @@ impl Bounce {
                     self.measuring = false;
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_swing(self.swing.clone());
+                    self.render.set_warps(self.warps.clone());
                     self.render.set_grains(self.grains.clone());
                     self.render.set_stretches(self.stretches.clone());
                     self.render.set_free_run(self.locked.clone());

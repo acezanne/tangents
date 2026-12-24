@@ -18,7 +18,7 @@
 //! Velocity [`KEY_VELOCITY`], with shift [`ACCENT`].
 //!
 //! **Quantise** ([`quantise`]): a hit snaps to the step of the grid nearest to where it was
-//! played, comparing where each step sounds (its shuffle applied); the difference is kept as the
+//! played, comparing where each step sounds (its shuffle and time warp applied); the difference is kept as the
 //! hit's manual micro-timing offset (ms; it overrides the shuffle, see `soundcraft_mix::timing`),
 //! unless the hit was played within a millisecond of where the step sounds: then none, and the
 //! hit follows the shuffle as a drawn one does. "grid" timing drops every offset.
@@ -112,25 +112,47 @@ pub struct Hit {
     pub ms: Option<f64>,
 }
 
-/// What quantising needs: the grid's steps, the shuffle (0…1) and a tick's length (ms).
+/// What quantising needs: the grid's steps, how the track plays around them (its shuffle, its time
+/// warp), its rows' pitches, the ticks its loop goes round and a tick's length (ms).
 #[derive(Clone, Copy, Debug)]
-pub struct Grid {
+pub struct Grid<'a> {
     pub steps: crate::model::grid::Steps,
-    pub swing: f64,
+    pub groove: soundcraft_mix::Groove<'a>,
+    pub map: &'a DrumMap,
+    pub lap: (i64, i64),
     pub ms_per_tick: f64,
     /// Grid timing: offsets dropped.
     pub hard: bool,
 }
 
+impl Grid<'_> {
+    /// Where a hit of `row` at tick `t` (counted straight on round the loop) sounds: with a manual
+    /// offset (`nudged`, from there) it is not shuffled.
+    fn sounds(&self, row: usize, t: i64, nudged: bool) -> f64 {
+        let swing = if nudged { 0.0 } else { self.groove.swing };
+        if self.groove.warp.is_none() {
+            return soundcraft_mix::swung_tick(t as f64, swing);
+        }
+        let (a, b) = self.lap;
+        let by = if t >= b && b > a { (t - a).div_euclid(b - a) * (b - a) } else { 0 };
+        soundcraft_mix::Groove { swing, ..self.groove }.onset(Some(self.map.note(row)), (t - by) as f64) + by as f64
+    }
+
+    /// Where hit `h` sounds.
+    pub fn heard(&self, h: &Hit) -> f64 {
+        self.sounds(h.row, h.start, h.ms.is_some()) + h.ms.unwrap_or(0.0) / self.ms_per_tick
+    }
+}
+
 /// `s` on the grid (see the module notes).
-pub fn quantise(s: &Struck, g: &Grid) -> Hit {
+pub fn quantise(s: &Struck, g: &Grid<'_>) -> Hit {
     let steps = g.steps;
     let k0 = steps.index(s.at.floor() as i64);
-    let sounds = |k: i64| soundcraft_mix::swung_tick(steps.at(k) as f64, g.swing);
+    let sounds = |k: i64| g.sounds(s.row, steps.at(k), false);
     let k = (k0 - 1..=k0 + 1).min_by(|a, b| (sounds(*a) - s.at).abs().total_cmp(&(sounds(*b) - s.at).abs())).unwrap_or(k0);
     let start = steps.at(k);
     let off_swung = (s.at - sounds(k)) * g.ms_per_tick;
-    let ms = (!g.hard && off_swung.abs() >= 1.0).then(|| ((s.at - start as f64) * g.ms_per_tick).clamp(-MAX_MS, MAX_MS));
+    let ms = (!g.hard && off_swung.abs() >= 1.0).then(|| ((s.at - g.sounds(s.row, start, true)) * g.ms_per_tick).clamp(-MAX_MS, MAX_MS));
     Hit { row: s.row, start, len: steps.len(k), velocity: s.velocity, ms }
 }
 

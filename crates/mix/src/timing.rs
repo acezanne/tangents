@@ -13,6 +13,9 @@
 //!   place plus the offset, unswung and without the touch's lag (the touch's velocity and its
 //!   length change still apply). An offset of 0 is no offset: the note is automatic again.
 //!
+//! A **time warp** (see `warp`) moves the whole of a track, so it is added to either: a nudged
+//! note is its offset away from where the warp has its written place.
+//!
 //! [`place`] is the one function that says where a note sounds: the scheduling (live and
 //! bounced alike) and the editors' timing marks both ask it, so what is drawn is what is heard.
 //!
@@ -45,6 +48,8 @@ pub const SWING: u8 = 1;
 pub const TOUCH: u8 = 2;
 /// A manual offset.
 pub const MANUAL: u8 = 4;
+/// The track's time warp (with a manual offset too).
+pub const WARP: u8 = 8;
 
 /// The edit value key of a note's manual offset: its clip, channel, start (ticks from the clip
 /// start, as written) and pitch.
@@ -134,27 +139,31 @@ pub struct Timing {
     pub swing: Samples,
     /// The autotouch's onset lag (0 when none or overridden).
     pub touch: Samples,
-    /// The manual offset as played (clamped), overriding the two above.
+    /// The time warp's share (0 when none), under a manual offset too.
+    pub warp: Samples,
+    /// The manual offset as played (clamped), overriding the swing and the touch.
     pub manual: Option<Samples>,
 }
 
 impl Timing {
     /// The automatic offset.
     pub fn automatic(&self) -> Samples {
-        self.swing.saturating_add(self.touch)
+        self.swing.saturating_add(self.warp).saturating_add(self.touch)
     }
 
     /// The offset the note sounds with.
     pub fn offset(&self) -> Samples {
-        self.manual.unwrap_or_else(|| self.automatic())
+        self.manual.map_or_else(|| self.automatic(), |d| d.saturating_add(self.warp))
     }
 
-    /// Which sources move it ([`SWING`], [`TOUCH`], [`MANUAL`]): a manual one alone.
+    /// Which sources move it ([`SWING`], [`TOUCH`], [`MANUAL`], [`WARP`]): a manual one
+    /// alone, but for the warp.
     pub fn sources(&self) -> u8 {
+        let warp = if self.warp != 0 { WARP } else { 0 };
         if self.manual.is_some() {
-            return MANUAL;
+            return MANUAL | warp;
         }
-        (if self.swing != 0 { SWING } else { 0 }) | (if self.touch != 0 { TOUCH } else { 0 })
+        warp | (if self.swing != 0 { SWING } else { 0 }) | (if self.touch != 0 { TOUCH } else { 0 })
     }
 }
 
@@ -167,6 +176,7 @@ pub struct Ctx<'a> {
     pub clip: &'a Clip,
     pub notes: &'a [Note],
     pub swing: f64,
+    pub warp: Option<super::TrackWarp<'a>>,
     pub touch: Option<(f64, u64)>,
     pub floor: Samples,
     pub until: Samples,
@@ -201,9 +211,10 @@ pub fn place(c: &Ctx<'_>, idx: usize, n: &Note, touch_here: impl Fn(Samples, Sam
     let manual = if c.nudged { manual_ms(s, c.clip.id, &n0) } else { None };
     let end = c.clip.end().min(c.until);
     let (mut on, mut off, mut timing) = match manual {
+        _ if c.warp.is_some() => warped(c, idx, n, base, manual, end),
         Some(ms) => {
             let room = Room { written: w_on, prev: None, next: None, floor: c.clip.start.max(c.floor), horizon: end };
-            let room = neighbours(c, idx, n.start - n0.start, room);
+            let room = neighbours(c, idx, n.start - n0.start, room, |_, at| at);
             let d = clamp(ms, &room, sr.as_f64());
             // Its end before the earliest the next note of its pitch can start, nudged or not.
             let last = room.next.map_or(Samples::MAX, |x| x - ((x - w_on) as f64 * SHARE).floor() as Samples - 1);
@@ -234,10 +245,49 @@ pub fn place(c: &Ctx<'_>, idx: usize, n: &Note, touch_here: impl Fn(Samples, Sam
     Placed { on, off: off.max(on.saturating_add(1)), velocity, written: w_on, timing }
 }
 
+/// The ticks a warped note stays within: its clip's and those of what plays.
+fn warp_bounds(c: &Ctx<'_>) -> (i64, i64) {
+    let tick = |at: Samples| c.s.tempo.samples_to_ticks(at, c.s.sample_rate);
+    (tick(c.clip.start.max(c.floor)), tick(c.clip.end().min(c.until)))
+}
+
+/// Where note `i`, `shift` ticks from its place in the clip, starts warped and unswung (samples).
+fn warped_on(c: &Ctx<'_>, i: usize, shift: i64, base: i64) -> Samples {
+    let Some(n) = c.notes.get(i) else { return 0 };
+    let g = super::Groove { swing: 0.0, warp: c.warp };
+    let n = Note { start: n.start.saturating_add(shift), ..*n };
+    super::midi::samples_at(c.s, super::note_ticks(&g, (c.notes, i), &n, base, warp_bounds(c)).0)
+}
+
+/// [`place`] on a warped track (see `warp`), before the touch: on, off, and what moved it.
+fn warped(c: &Ctx<'_>, idx: usize, n: &Note, base: i64, manual: Option<f64>, end: Samples) -> (Samples, Samples, Timing) {
+    let s = c.s;
+    let on_tick = base.saturating_add(n.start);
+    let written = s.tempo.tick_to_samples(on_tick, s.sample_rate);
+    let g = super::Groove { swing: if manual.is_some() { 0.0 } else { c.swing }, warp: c.warp };
+    let (on, off) = super::note_ticks(&g, (c.notes, idx), n, base, warp_bounds(c));
+    let (on, off) = (super::midi::samples_at(s, on), super::midi::samples_at(s, off));
+    let swung = if g.swing > 0.0 { super::midi::swung_samples(s, on_tick, g.swing) } else { written };
+    let timing = Timing { swing: swung - written, warp: on - swung, ..Timing::default() };
+    let Some(ms) = manual else { return (on, off, timing) };
+    let shift = n.start - c.notes.get(idx).map_or(n.start, |n| n.start);
+    let room = Room { written: on, prev: None, next: None, floor: c.clip.start.max(c.floor), horizon: end };
+    let room = neighbours(c, idx, shift, room, |i, _| warped_on(c, i, shift, base));
+    let d = clamp(ms, &room, s.sample_rate.as_f64());
+    let last = room.next.map_or(Samples::MAX, |x| x - ((x - on) as f64 * SHARE).floor() as Samples - 1);
+    (on.saturating_add(d), off.saturating_add(d).min(last), Timing { manual: Some(d), ..timing })
+}
+
 /// The manual offset (samples, clamped) of the written note of `track` starting at timeline
 /// tick `tick` at `pitch`, kept within `floor .. horizon` (timeline samples), if it has one: for
 /// a drum variation's kept hits (see `variance`), which play from their bar.
-pub(crate) fn manual_at(s: &Session, track: &soundcraft_model::Track, tick: i64, pitch: u8, (floor, horizon): (Samples, Samples)) -> Option<Samples> {
+pub(crate) fn manual_at(
+    s: &Session,
+    track: &soundcraft_model::Track,
+    (tick, pitch): (i64, u8),
+    (floor, horizon): (Samples, Samples),
+    warp: Option<super::TrackWarp<'_>>,
+) -> Option<Samples> {
     let sr = s.sample_rate;
     for clip in track.clips() {
         let soundcraft_model::ClipContent::Midi { sequence } = &clip.content else { continue };
@@ -249,40 +299,44 @@ pub(crate) fn manual_at(s: &Session, track: &soundcraft_model::Track, tick: i64,
         let first = notes.partition_point(|n| n.start < local);
         let Some(idx) = (first..notes.len()).take_while(|i| notes[*i].start == local).find(|i| notes[*i].pitch == pitch) else { continue };
         let Some(ms) = manual_ms(s, clip.id, &notes[idx]) else { continue };
-        let c = Ctx { s, clip, notes, swing: 0.0, touch: None, floor, until: horizon, nudged: true };
-        let w = s.tempo.tick_to_samples(tick, sr);
+        let c = Ctx { s, clip, notes, swing: 0.0, warp, touch: None, floor, until: horizon, nudged: true };
+        let base = tick - local;
+        let on = |i: usize, at: Samples| if warp.is_some() { warped_on(&c, i, 0, base) } else { at };
+        let w = on(idx, s.tempo.tick_to_samples(tick, sr));
         let room = Room { written: w, prev: None, next: None, floor: clip.start.max(floor), horizon: clip.end().min(horizon) };
-        return Some(clamp(ms, &neighbours(&c, idx, 0, room), sr.as_f64()));
+        return Some(clamp(ms, &neighbours(&c, idx, 0, room, on), sr.as_f64()));
     }
     None
 }
 
 /// `room` with the written onsets of note `idx`'s neighbours of its pitch (the notes are sorted
-/// by start; `shift` ticks, as the note plays them moved).
-fn neighbours(c: &Ctx<'_>, idx: usize, shift: i64, mut room: Room) -> Room {
+/// by start; `shift` ticks, as the note plays them moved), each where `sounds` has it (its place,
+/// its written onset).
+fn neighbours(c: &Ctx<'_>, idx: usize, shift: i64, mut room: Room, sounds: impl Fn(usize, Samples) -> Samples) -> Room {
     let s = c.s;
     let sr = s.sample_rate;
     let Some(n0) = c.notes.get(idx) else { return room };
     let base = s.tempo.samples_to_ticks(c.clip.start, sr).saturating_add(shift);
     let reach = (NEIGHBOURS_S * sr.as_f64()) as Samples;
     let at = |n: &Note| s.tempo.tick_to_samples(base.saturating_add(n.start), sr);
-    for n in c.notes[..idx].iter().rev() {
+    let written = at(n0);
+    for (i, n) in c.notes[..idx].iter().enumerate().rev() {
         let t = at(n);
-        if room.written - t > reach {
+        if written - t > reach {
             break;
         }
         if n.pitch == n0.pitch && n.start < n0.start {
-            room.prev = Some(t);
+            room.prev = Some(sounds(i, t));
             break;
         }
     }
-    for n in c.notes.iter().skip(idx + 1) {
+    for (i, n) in c.notes.iter().enumerate().skip(idx + 1) {
         let t = at(n);
-        if t - room.written > reach {
+        if t - written > reach {
             break;
         }
         if n.pitch == n0.pitch && n.start > n0.start {
-            room.next = Some(t);
+            room.next = Some(sounds(i, t));
             break;
         }
     }

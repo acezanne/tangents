@@ -347,6 +347,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) note_mutes: Option<&'a super::NoteMutes>,
     /// Swing of clip notes, per track (tangents fork, see `swing`).
     pub(crate) swing: Option<&'a super::Swing>,
+    /// The tracks' time warps (tangents fork, see `warp`).
+    pub(crate) warps: Option<&'a super::Warps>,
     /// Where a block's notes are in dense clips (tangents fork, see `note_index`).
     pub(crate) note_index: Option<&'a super::NoteIndex>,
     /// The overload watchdog (tangents fork, see `watchdog`).
@@ -384,7 +386,12 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) looped: Option<(Samples, Samples)>,
 }
 
-impl LiveInput<'_> {
+impl<'a> LiveInput<'a> {
+    /// How track `t`'s clip notes play around the grid (tangents fork).
+    pub(crate) fn groove(&self, t: super::TrackId) -> super::Groove<'a> {
+        super::Groove { swing: self.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t))), warp: self.warps.and_then(|w| w.of(t)) }
+    }
+
     /// The free clock running straight on through a loop region's wraps too (see
     /// `MixEngine::region_back`): what waits for a moment (chord and pitch changes) reads it.
     fn straight_clock(&self) -> Option<Samples> {
@@ -393,10 +400,10 @@ impl LiveInput<'_> {
 }
 
 /// How a block's drum variation plays (tangents fork, see `variance`): the muted pitches,
-/// swing, the frame notes start from and a code pattern's pass.
-pub(crate) struct Notes {
+/// groove, the frame notes start from and a code pattern's pass.
+pub(crate) struct Notes<'a> {
     pub(crate) muted: u128,
-    pub(crate) swing: f64,
+    pub(crate) groove: super::Groove<'a>,
     pub(crate) from: usize,
     pub(crate) passes: Option<(i64, i64)>,
 }
@@ -681,7 +688,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             let came_in = std::mem::replace(&mut strip.stopped, false);
             let chase = chase && from == 0 && !came_in;
             let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
-            let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
+            let groove = live.groove(t.id);
             let pitch = live.pitch_maps.map(|m| (m, live.straight_clock()));
             // A code pattern's passes (tangents fork, see `free_run`): the one this pass plays.
             let passes = live.free_run.and_then(|f| f.passes(t.id)).map(|(n, ticks)| {
@@ -702,7 +709,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 super::variance::State { held: &mut strip.held, sounding: &mut strip.sounding, offs: &mut strip.var_offs, src: &mut strip.var_src };
             super::variance::switch(&mut state, (&mut strip.var_on, var.is_some()), chase, &strip.live, &mut tap);
             if let Some(kit) = var {
-                let notes = Notes { muted, swing, from, passes };
+                let notes = Notes { muted, groove, from, passes };
                 super::variance::schedule(s, t, (pos, frames), &mut tap, state, live, kit, (notes, origin));
             } else if let Some(w) = part {
                 super::midi::schedule_part(
@@ -713,7 +720,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut tap,
                     (&mut strip.held, &mut strip.sounding),
                     &mut strip.live,
-                    (chase, muted, swing, pitch, from),
+                    (chase, muted, groove, pitch, from),
                     (live.mods.track(t.id), live.note_index),
                 );
             } else {
@@ -725,7 +732,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut tap,
                     (&mut strip.held, &mut strip.sounding),
                     &mut strip.live,
-                    (chase, muted, swing, pitch, from),
+                    (chase, muted, groove, pitch, from),
                     passes,
                     (Samples::MIN, Samples::MAX, live.note_index),
                     live.mods.track(t.id),

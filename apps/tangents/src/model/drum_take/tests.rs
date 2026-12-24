@@ -66,10 +66,10 @@ fn the_home_row_plays_by_place_the_strong_fingers_on_kick_snare_and_hats() {
     assert_eq!((row_key(row("bd")), row_key(row("cb"))), (Some('f'), None));
 }
 
-fn grid(swing: f64, triplet: bool, hard: bool) -> Grid {
+fn grid(swing: f64, triplet: bool, hard: bool) -> Grid<'static> {
     let g = crate::model::grid::Grid { den: 16, triplet };
     // 120 bpm: a quarter is 500 ms.
-    Grid { steps: g.steps_in(4 * Q), swing, ms_per_tick: 500.0 / Q as f64, hard }
+    Grid { steps: g.steps_in(4 * Q), groove: soundcraft_mix::Groove { swing, warp: None }, map: crate::model::drums::map_for("tg-808"), lap: (0, 8 * Q), ms_per_tick: 500.0 / Q as f64, hard }
 }
 
 fn struck(at: f64) -> Struck {

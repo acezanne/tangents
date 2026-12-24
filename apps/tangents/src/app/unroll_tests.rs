@@ -379,3 +379,32 @@ fn a_part_longer_than_the_loop_plays_through_in_the_right_clips() {
     assert_eq!(pitches, vec![vec![60, 61], vec![62, 63], vec![60, 61]], "the part's bars 1-2, 3-4, then round again");
     assert!(am.caveats.iter().any(|c| c.contains("start counting")), "{:?}", am.caveats);
 }
+
+#[test]
+fn a_time_warp_is_baked_as_the_shuffle_is() {
+    let (mut a, _d) = super::super::sessions::tests::stored_app();
+    let synth = a.studio.synth;
+    a.studio
+        .action("setup", |s, k| {
+            s.set_bars(k, 2)?;
+            [0i64, 240, 720].into_iter().try_for_each(|start| s.add_note(k, &crate::model::notes::NoteKey { pitch: 60, start, length: 200 }))
+        })
+        .unwrap();
+    a.studio.set_swing(0.0);
+    a.projects.meta.swing = 0.0;
+    a.warp_look(synth.0, None, 75.0).unwrap();
+    let (store, project, id, len) = quiet_session(&mut a, 2);
+    super::super::arrangement::make(&store, &project, &id, &mut |_, _| true).unwrap();
+    let (arr, _) = super::super::arrangement::load(&super::super::arrangement::session_dir(&store, &project, &id)).unwrap();
+    let clips = arr.track(synth).unwrap().clips();
+    assert_eq!(clips.iter().map(|c| c.start).collect::<Vec<_>>(), vec![0, len]);
+    let g = a.studio.groove(synth);
+    for c in clips {
+        let ClipContent::Midi { sequence } = &c.content else { panic!("a MIDI clip") };
+        let got: Vec<i64> = sequence.notes.iter().map(|n| n.start).collect();
+        assert_eq!(got, vec![0, 360, 840]);
+        assert_eq!(got, [0i64, 240, 720].map(|t| g.onset(Some(60), t as f64).round() as i64), "as it plays");
+        let end = sequence.notes[1].start + sequence.notes[1].length;
+        assert!((end - g.onset(None, 440.0).round() as i64).abs() <= 1, "ends too: {end}");
+    }
+}

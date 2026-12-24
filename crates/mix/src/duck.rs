@@ -267,7 +267,7 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
     let at = LiveInput { free_clock: clock, ..*live };
     // Row mutes silence the source, not its schedule (see the module text).
     let muted = 0;
-    let swing = live.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t.id)));
+    let groove = live.groove(t.id);
     let passes = live.free_run.and_then(|fr| fr.passes(t.id)).map(|(n, ticks)| {
         let len = s.tempo.tick_to_samples(ticks, s.sample_rate);
         let k = clock.map_or(0, |c| super::free_run::pass_at(c, pos, len));
@@ -279,7 +279,7 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
     let mut state = super::variance::State { held: &mut f.held, sounding: &mut f.sounding, offs: &mut f.offs, src: &mut f.src };
     super::variance::switch(&mut state, (&mut f.var_on, var.is_some()), false, &f.live, &mut fwd);
     if let Some(kit) = var {
-        let notes = Notes { muted, swing, from: 0, passes };
+        let notes = Notes { muted, groove, from: 0, passes };
         super::variance::schedule(s, t, (pos, frames), &mut fwd, state, &at, kit, (notes, origin));
     } else {
         schedule_notes(
@@ -290,7 +290,7 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
             &mut fwd,
             (&mut f.held, &mut f.sounding),
             &mut f.live,
-            (false, muted, swing, None, 0),
+            (false, muted, groove, None, 0),
             passes,
             (Samples::MIN, Samples::MAX, live.note_index),
             live.mods.track(t.id),

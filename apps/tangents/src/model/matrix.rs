@@ -284,6 +284,13 @@ pub enum What {
     /// A setting of the chord field (its target's track is 0): the depth and its dimming the
     /// mixer reads at each note, the others change in steps (see `app::chord_auto`).
     ChordSet { param: crate::model::chord_params::ChordParam },
+    /// How much later or earlier than written a track's notes sound (`pitch`: a drum row's hits
+    /// alone): a drawn curve's, made into a table of its own (see `app::time_warp`), the matrix's
+    /// engine never sees it.
+    TimeWarp {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pitch: Option<u8>,
+    },
     /// An audio track's gain, before its effects and its fader: silence, as it is in the middle,
     /// twice as loud (see `soundcraft_mix::gain_set`).
     Gain,

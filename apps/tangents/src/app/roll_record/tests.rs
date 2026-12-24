@@ -435,3 +435,29 @@ fn a_take_round_a_loop_region_keeps_a_later_round_where_it_was_heard() {
     let part = r.a.settings_of(r.t).part.unwrap();
     assert_eq!((part.len, part.anchor), (bt, 0), "on bar 2's second beat, as heard");
 }
+
+#[test]
+fn a_take_on_a_warped_track_plays_back_where_it_was_played() {
+    for add in [false, true] {
+        let mut r = rig(add);
+        // Off the grid: the first beat's second 16th late by the whole half step.
+        r.a.warp_look(r.t.0, None, 75.0).unwrap();
+        let (sixteenth, at) = (r.bar / 16, |k: i64| 2 * k + 1);
+        let (on, off) = (r.bar + at(1) * sixteenth, r.bar + 6 * sixteenth);
+        r.start(0);
+        for x in [r.bar / 2, r.bar + r.bar / 2, r.bar / 8] {
+            r.to(x);
+        }
+        let events = vec![r.ev(on, true, 60), r.ev(off, false, 60), r.wrap()];
+        r.stop(events);
+        // The bar it was played in goes round: as a part of its own, or repeated.
+        let g = r.a.studio.groove(r.t);
+        let notes = r.notes();
+        assert!(notes.iter().all(|n| n.0 % r.bar_ticks == notes[0].0 % r.bar_ticks) && !notes.is_empty(), "{notes:?}");
+        let (start, pitch, len) = (notes[0].0 % r.bar_ticks, notes[0].1, notes[0].2);
+        let (want, end) = (at(1) * 240, 6 * 240);
+        assert_ne!(start, want, "written elsewhere than it was played");
+        assert!((g.onset(Some(pitch), start as f64) - want as f64).abs() < 1.5, "add {add}: sounds at {}", g.onset(Some(pitch), start as f64));
+        assert!((g.onset(None, (start + len) as f64) - end as f64).abs() < 1.5, "and ends where it was let go");
+    }
+}

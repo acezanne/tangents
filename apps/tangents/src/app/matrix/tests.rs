@@ -77,6 +77,7 @@ pub(in crate::app) fn bounce(a: &App) -> Vec<f32> {
     r.set_variance(a.studio.engine.variance.clone());
     r.set_swing(Some(a.studio.swing_arc()));
     r.set_modulation(a.studio.engine.modulation.clone());
+    r.set_warps(a.studio.engine.warps.clone());
     let mut out = Vec::new();
     while let Some((c, n)) = r.next_block(a.studio.engine.session()) {
         out.extend_from_slice(&c[0][..n]);
@@ -195,6 +196,9 @@ pub(in crate::app) fn live(a: &mut App, frames: usize, block: usize, mut each: i
     player.set_swing(a.studio.swing_arc());
     if let Some(t) = &a.matrix.table {
         player.set_modulation(Arc::clone(t));
+    }
+    if let Some(w) = &a.studio.engine.warps {
+        player.set_warps(Arc::clone(w));
     }
     let (s, e) = a.studio.loop_range();
     player.play(s, None, Some(Range::new(s, e)));

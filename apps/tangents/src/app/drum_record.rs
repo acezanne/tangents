@@ -77,11 +77,13 @@ impl Tangents {
     }
 
     /// The take's grid on drum track `t`: its steps, its shuffle, a tick in ms, the timing.
-    fn drum_take_grid(&self, t: TrackId) -> dt::Grid {
+    fn drum_take_grid(&self, t: TrackId) -> dt::Grid<'_> {
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         dt::Grid {
             steps: self.grid_of(t).steps_in(self.studio.ticks_per_bar()),
-            swing: f64::from(self.studio.swing_arc().amount_for(t)),
+            groove: self.studio.groove(t),
+            map: self.studio.drum_map_of(t),
+            lap: if self.studio.looped_region().is_some() { self.studio.lap_ticks() } else { (0, self.studio.total_ticks()) },
             ms_per_tick: 60_000.0 / (self.studio.bpm().max(1.0) * tpq),
             hard: self.midi_rec_of(t).drum_grid,
         }
@@ -246,10 +248,7 @@ impl Tangents {
         let heard: Vec<(Hit, f64)> = struck
             .iter()
             .map(|s| (dt::quantise(s, &g), s.at))
-            .filter(|(h, _)| {
-                let sounds = h.ms.map_or_else(|| soundcraft_mix::swung_tick(h.start as f64, g.swing), |ms| h.start as f64 + ms / g.ms_per_tick);
-                sounds <= now_tick
-            })
+            .filter(|(h, _)| g.heard(h) <= now_tick)
             .collect();
         if self.roll_rec.drum.heard != Some(heard.len()) {
             self.drum_preview(&heard);

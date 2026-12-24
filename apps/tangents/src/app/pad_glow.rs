@@ -69,13 +69,13 @@ impl Tangents {
         if let Some(ear) = self.ear()
             && self.heard_track(t)
         {
-            let swing = f64::from(self.studio.swing_arc().amount_for(t));
+            let groove = self.studio.groove(t);
             let fade = ear.fade * GLOW_MS / FADE_MS;
             for (row, start, _, v) in self.heard_hits(t, &ear) {
                 if !map.sounds(row) {
                     continue;
                 }
-                let onset = soundcraft_mix::swung_tick(start as f64, swing);
+                let onset = groove.onset(Some(map.note(row)), start as f64);
                 let l = level(onset, 0.0, ear.ticks, fade, ear.total as f64);
                 if l > 0.0 {
                     lift(row, l * by_velocity(v));

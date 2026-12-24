@@ -6,7 +6,8 @@
 //! one goes to its tab), then a tab per automated parameter, then "+" (what else the track has
 //! that can be automated, as the modulation matrix offers it; picked, it gets a flat curve at the
 //! control's value now). A tab's curve in miniature turns it off (kept, not heard) and on, its ×
-//! takes it away. Folded, a strip is a chevron and a miniature of each curve (none: a dotted curve), "automation"
+//! takes it away. "time warp" is one whose curve moves the notes themselves in time (see
+//! `time_warp`). Folded, a strip is a chevron and a miniature of each curve (none: a dotted curve), "automation"
 //! beside them under the pointer; it lies over the bottom of the lane or the canvas, taking no
 //! room (a drum grid's cells go all the way down: its is a row under the grid). An audio track's
 //! has its gain ready, first and chosen, before anything is drawn (see `Tangents::auto_ready`). In the canvas' lane each instrument is a group with tabs of its own; the active
@@ -88,6 +89,9 @@ pub enum AutoMsg {
     Enable(TabId, bool),
     Remove(TabId),
     Tool(CanvasTool),
+    /// A time warp's shuffle: its amount (percent), and laid down (see `time_warp`).
+    ShuffleAmount(f32),
+    Shuffle,
     Input(StripInput),
 }
 
@@ -355,6 +359,8 @@ impl Tangents {
             Kind::Mixer => 3,
             _ => 0,
         });
+        self.warp_offers(TrackId(t), &mut out);
+        out.retain(|o| !have.iter().any(|x| x.target == o.target));
         out
     }
 
@@ -397,7 +403,7 @@ impl Tangents {
 
     /// How long one pass of row `row`'s curve is, and where one starts (ticks): the arrangement,
     /// unless it has a speed or loops on a cycle of its own.
-    fn auto_unit(&self, row: Option<u64>) -> (f64, f64) {
+    pub(super) fn auto_unit(&self, row: Option<u64>) -> (f64, f64) {
         let total = self.studio.total_ticks().max(1) as f64;
         let Some(r) = self.projects.meta.matrix.rows.iter().find(|r| Some(r.id) == row) else { return (total, 0.0) };
         let unit = total / self.row_ratio(r).max(1e-6);
@@ -493,7 +499,7 @@ impl Tangents {
     }
 
     /// The strokes of tab `id` become what `f` makes of them, one undo step named `what`.
-    fn edit_auto(&mut self, id: &TabId, what: &str, f: impl FnOnce(&[Shape]) -> Vec<Shape>) {
+    pub(super) fn edit_auto(&mut self, id: &TabId, what: &str, f: impl FnOnce(&[Shape]) -> Vec<Shape>) {
         let mut m = self.projects.meta.matrix.clone();
         let Some((tab, curve)) = self.auto_alone(&mut m, id) else { return };
         if let Some(c) = m.curve_mut(curve) {
@@ -614,6 +620,12 @@ impl Tangents {
                 }
             }
             AutoMsg::Tool(tool) => self.auto_tool(tool),
+            AutoMsg::ShuffleAmount(v) => self.warp.shuffle = v,
+            AutoMsg::Shuffle => {
+                if let Some(id) = self.auto_chosen(t).filter(|x| matches!(x.target.what, What::TimeWarp { .. })) {
+                    self.warp_shuffle(t, &id);
+                }
+            }
             AutoMsg::Input(i) => self.auto_input(t, i),
         }
         Task::none()
@@ -1183,7 +1195,10 @@ impl Tangents {
         let bar = iced::widget::scrollable::Scrollbar::hidden();
         let tabs = iced::widget::scrollable(tabs).direction(iced::widget::scrollable::Direction::Horizontal(bar)).width(Length::Fill);
         let mut tools = row![].spacing(1).align_y(Alignment::Center);
-        if self.auto_chosen(t).is_some() {
+        if let Some(id) = self.auto_chosen(t) {
+            if let What::TimeWarp { .. } = id.target.what {
+                tools = tools.push(self.warp_tools(t));
+            }
             for (tool, name, _) in CANVAS_TOOLS.into_iter().filter(|x| x.0.draws() || x.0 == CanvasTool::Select) {
                 let on = self.mx.tool == tool;
                 let glyph = icon(tool.icon(self.view.wave_kind), 11.0, if on { theme::text() } else { theme::text_dim() });
@@ -1223,7 +1238,10 @@ impl Tangents {
                 label: if this { self.curve_wave_label() } else { None },
             }
         });
-        let ends = one.map_or_else(Default::default, |x| (self.target_text(&x.id.target, 1.0), self.target_text(&x.id.target, 0.0)));
+        let ends = one.map_or_else(Default::default, |x| match x.id.target.what {
+            What::TimeWarp { .. } => ("late".into(), "early".into()),
+            _ => (self.target_text(&x.id.target, 1.0), self.target_text(&x.id.target, 0.0)),
+        });
         let program = AutoStrip {
             time: self.time_of(TrackId(t)),
             head: self.head(),
@@ -1280,6 +1298,8 @@ impl Tangents {
                 let r = self.studio.action("gain", |s, k| s.set_gain(k, TrackId(t), v));
                 self.report(r);
             }
+            // A shuffle on the track's time warp, or on a drum row's: `autos-shuffle:<track>:<percent>[:<row>]`.
+            "shuffle" => self.warp_look(t, it.next(), arg.parse().ok()?)?,
             // Cmd d on what is selected (its key waits for the text fields' answer, which a
             // picture does not run).
             "dup" => drop(self.update(Message::Duplicate)),
@@ -1313,7 +1333,7 @@ const WORD: &str = "automation";
 /// How tall an open header's words and buttons are.
 const CELL_H: f32 = HEAD_H - 4.0;
 
-fn tipped<'a>(e: Element<'a, Message>, tip: &'static str) -> Element<'a, Message> {
+pub(super) fn tipped<'a>(e: Element<'a, Message>, tip: &'static str) -> Element<'a, Message> {
     let tip = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
     tooltip(e, tip, tooltip::Position::Top).gap(4).into()
 }

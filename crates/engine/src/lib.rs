@@ -272,6 +272,9 @@ pub struct Engine {
     /// tangents fork: the global modulation matrix, which a bounce plays as playback does (see
     /// `soundcraft_mix::Modulation`). Not part of the document.
     pub modulation: Option<Arc<soundcraft_mix::Modulation>>,
+    /// tangents fork: the tracks' time warps, which a bounce plays as playback does (see
+    /// `soundcraft_mix::Warps`). Not part of the document.
+    pub warps: Option<Arc<soundcraft_mix::Warps>>,
 }
 
 impl Default for Engine {
@@ -308,6 +311,7 @@ impl Engine {
             stretches: None,
             variance: None,
             modulation: None,
+            warps: None,
         }
     }
 

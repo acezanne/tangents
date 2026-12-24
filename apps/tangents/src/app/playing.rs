@@ -1,6 +1,6 @@
 //! What the editors light as it is heard (see `model::playing`): the heard playhead, and the
 //! notes and hits sounding at it, as the player plays them — after the drum row mutes, a track's
-//! mute, solo and play/stop, the shuffle, the code patterns' pass and the chord field. Also the
+//! mute, solo and play/stop, the shuffle, the time warp, the code patterns' pass and the chord field. Also the
 //! canvas' quiet layer of every note its shapes render, at the pitch it sounds.
 
 use super::Tangents;
@@ -64,10 +64,6 @@ impl Tangents {
         self.studio.instruments().iter().map(|i| self.heard_track(i.track)).collect()
     }
 
-    fn swing_of(&self, t: TrackId) -> f64 {
-        f64::from(self.studio.swing_arc().amount_for(t))
-    }
-
     /// Track `t`'s pattern notes in the pass `ear` hears.
     pub(super) fn heard_generated(&self, t: TrackId, ear: &Ear) -> Vec<crate::pattern::notes::Gen> {
         let Some((all, n)) = self.pattern.generated.get(&t) else { return Vec::new() };
@@ -84,7 +80,7 @@ impl Tangents {
         if !self.heard_track(t) {
             return Vec::new();
         }
-        let (map, mutes, swing) = (self.studio.drum_map_of(t), self.studio.row_mutes_of(t), self.swing_of(t));
+        let (map, mutes, groove) = (self.studio.drum_map_of(t), self.studio.row_mutes_of(t), self.studio.groove(t));
         let sounds = |row: usize| map.sounds(row) && !mutes.get(row).copied().unwrap_or(false);
         // With variance on: the variation, as the grid shows it for the pass heard.
         let hits: Vec<(usize, i64, i64)> = match self.variation_marks(t) {
@@ -98,7 +94,7 @@ impl Tangents {
         hits.into_iter()
             .filter(|h| sounds(h.0))
             .filter_map(|(row, start, len)| {
-                let l = ear.level(start, len, swing);
+                let l = ear.level(map.note(row), start, len, &groove);
                 (l > 0.0).then_some((row, start, l))
             })
             .collect()
@@ -111,11 +107,11 @@ impl Tangents {
         if !self.heard_track(t) {
             return Vec::new();
         }
-        let swing = self.swing_of(t);
+        let groove = self.studio.groove(t);
         notes
             .iter()
             .filter_map(|n| {
-                let l = ear.level(n.start, n.length, swing);
+                let l = ear.level(n.pitch, n.start, n.length, &groove);
                 (l > 0.0).then_some((*n, l))
             })
             .collect()
@@ -128,7 +124,7 @@ impl Tangents {
         if !self.heard_track(t) {
             return Vec::new();
         }
-        let swing = self.swing_of(t);
+        let groove = self.studio.groove(t);
         let made = self.heard_generated(t, &ear).into_iter().map(|g| NoteKey { pitch: g.pitch, start: g.start, length: g.length });
         self.notes
             .iter()
@@ -136,7 +132,7 @@ impl Tangents {
             .copied()
             .chain(made)
             .filter_map(|n| {
-                let l = ear.level(n.start, n.length, swing);
+                let l = ear.level(n.pitch, n.start, n.length, &groove);
                 (l > 0.0).then_some((n, l))
             })
             .collect()
@@ -190,7 +186,7 @@ impl Tangents {
             if !self.heard_track(inst.track) {
                 continue;
             }
-            let (scale, maps, swing) = (self.inst_scale(i), self.chord_map(inst.track), self.swing_of(inst.track));
+            let (scale, maps, groove) = (self.inst_scale(i), self.chord_map(inst.track), self.studio.groove(inst.track));
             let rendered = self.canvas.rendered.iter().filter(|n| n.inst == i).map(|n| n.key);
             let hand = self.studio.notes_of(inst.clip);
             let made = self.heard_generated(inst.track, ear).into_iter().map(|g| crate::model::notes::NoteKey {
@@ -199,7 +195,7 @@ impl Tangents {
                 length: g.length,
             });
             for n in rendered.chain(hand).chain(made) {
-                let level = ear.level(n.start, n.length, swing);
+                let level = ear.level(n.pitch, n.start, n.length, &groove);
                 if level > 0.0 {
                     out.push(Sounding { level, ..self.mark(i, &scale, maps, n.pitch, n.start, n.length) });
                 }

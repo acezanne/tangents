@@ -437,6 +437,7 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .collect();
     let b = crate::io::Bounce::new(e.session_arc(), std::path::Path::new(&path), r, &opts, bus, normalize, fold)?
         .with_swings(swing, &tracks)
+        .with_warps(e.warps.clone())
         .with_grains(&grains)
         .with_cut_seams(&cut_seams)
         .with_locked(&locked)

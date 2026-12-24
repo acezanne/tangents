@@ -120,6 +120,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("panel.rs", "basics_ui::eq(", 1, "bound inline: each band's handle sends a bound pad's message (tg-basics' graph)"),
     ("panel.rs", "fader::view(", 1, "ui: tg-basics' makeup while auto (a press takes over)"),
     ("settings_view.rs", "slider(", 1, "settings: a track's swing override"),
+    ("time_warp.rs", "slider(", 1, "tool default: the amount of the shuffle its button draws into a time warp's curve (the curve is the sound's)"),
     ("tips.rs", "slider(", 2, "stage 5: the selection's velocity and a brush stroke's expression (the tips panel)"),
     ("zoom.rs", "slider(", 1, "ui only: the horizontal zoom"),
     ("zoom.rs", "vertical_slider(", 1, "ui only: the vertical zoom"),

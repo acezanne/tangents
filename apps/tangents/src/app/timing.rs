@@ -4,8 +4,8 @@
 //! click clears it (back to the shuffle and autotouch). A burst of scrolling is one undo step;
 //! a readout in the toast says the value.
 //!
-//! Also the marks' data: every note's timing as it plays, read again when the session or the
-//! shuffle changes (not every frame).
+//! Also the marks' data: every note's timing as it plays, read again when the session, the
+//! shuffle or a time warp changes (not every frame).
 
 use super::Tangents;
 use crate::model::notes::NoteKey;
@@ -65,7 +65,7 @@ struct Burst {
 #[derive(Debug, Default)]
 pub struct TimingState {
     pub notes: HashMap<ClipId, Vec<NoteTiming>>,
-    read_for: Option<(u64, Vec<(u64, u32)>)>,
+    read_for: Option<(u64, Vec<(u64, u32)>, u64)>,
     burst: Option<Burst>,
     wheel: Wheel,
     click: Option<(Instant, Item)>,
@@ -88,7 +88,7 @@ impl Tangents {
         let mut swing: Vec<(u64, u32)> = self.studio.tracks_with_swing().iter().map(|t| (t.0, self.studio.track_swing_of(*t).to_bits())).collect();
         swing.push((u64::MAX, self.studio.swing().to_bits()));
         swing.sort_unstable();
-        let key = (self.studio.engine.revision, swing);
+        let key = (self.studio.engine.revision, swing, self.warp.generation);
         if self.timing.read_for.as_ref() == Some(&key) {
             return;
         }

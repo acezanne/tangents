@@ -7,7 +7,7 @@
 //!
 //! **Clips.** The recording's playing stretches are cut into the loop's passes
 //! (`model::unroll::pieces`); every track gets one clip per pass, as it played that pass:
-//! - MIDI: the notes heard, with the shuffle baked into their times (to the nearest tick), the
+//! - MIDI: the notes heard, with the shuffle and the time warp baked into their times (to the nearest tick), the
 //!   chord field's re-pitching applied, a code pattern's pass for that pass, a piano roll part's
 //!   window as it falls on the pass (on the free clock when it plays through), and the drum row
 //!   mutes in force at each hit (muted hits are left out). Sound variations ride along.
@@ -102,6 +102,7 @@ struct Loop {
     end: i64,
     pass_ticks: i64,
     swing: BTreeMap<u64, f64>,
+    warps: Option<Arc<soundcraft_mix::Warps>>,
     parts: BTreeMap<u64, PartWindow>,
     passes: BTreeMap<u64, u32>,
     chords: BTreeMap<u64, crate::model::depth::Voiced>,
@@ -144,6 +145,7 @@ impl Loop {
             end,
             pass_ticks: st.total_ticks(),
             swing: ids.iter().map(|t| (*t, f64::from(sw.amount_for(soundcraft_engine::model::TrackId(*t))))).collect(),
+            warps: st.engine.warps.clone(),
             parts: st.part_windows().into_iter().map(|(t, w)| (t.0, w)).collect(),
             passes: st.pattern_passes.iter().filter(|(_, n)| *n > 1).map(|(t, n)| (t.0, *n)).collect(),
             chords: st.chord_maps.iter().filter(|(_, m)| !m.is_identity()).map(|(t, m)| (t.0, m.clone())).collect(),
@@ -183,6 +185,22 @@ impl Loop {
     }
 }
 
+impl Loop {
+    /// Where note `idx` of `notes`, moved to start at clip tick `start`, starts and ends on track
+    /// `track` (samples, fractional), its clip from tick `base` on, playing within `bounds`; `by`
+    /// ticks later all of it.
+    fn heard(&self, track: u64, (notes, idx): (&[Note], usize), start: i64, (base, bounds, by): (i64, (i64, i64), f64)) -> (f64, f64) {
+        let n = Note { start, ..notes[idx] };
+        let (on_t, len) = ((base + start) as f64 + by, n.length as f64);
+        let Some(warp) = self.warps.as_deref().and_then(|w| w.of(soundcraft_engine::model::TrackId(track))) else {
+            return (self.swung(track, on_t), self.swung(track, on_t + len));
+        };
+        let groove = soundcraft_mix::Groove { swing: self.swing.get(&track).copied().unwrap_or(0.0), warp: Some(warp) };
+        let (on, off) = soundcraft_mix::note_ticks(&groove, (notes, idx), &n, base, bounds);
+        (self.samples_f(on + by), self.samples_f(off + by))
+    }
+}
+
 /// A note heard in a piece: when (samples after the piece's start), how long (samples), the note.
 type Heard = (f64, f64, Note);
 
@@ -197,7 +215,7 @@ fn clip_notes(l: &Loop, t: &Track, p: &Piece) -> Vec<Heard> {
         let ClipContent::Midi { sequence } = &clip.content else { continue };
         let base = l.s.tempo.samples_to_ticks(clip.start, sr);
         let clip_end = clip.end() as f64;
-        for n in &sequence.notes {
+        for (i, n) in sequence.notes.iter().enumerate() {
             let mut start = n.start;
             if let Some((k, ticks)) = pass.filter(|(_, t)| *t > 0)
                 && soundcraft_mix::PATTERN_CHANNELS.contains(&n.channel)
@@ -208,9 +226,8 @@ fn clip_notes(l: &Loop, t: &Track, p: &Piece) -> Vec<Heard> {
                 }
                 start -= q * ticks;
             }
-            let on_t = (base + start) as f64;
-            let on = l.swung(t.id.0, on_t);
-            let off = l.swung(t.id.0, on_t + n.length as f64).min(clip_end).min(to);
+            let (on, off) = l.heard(t.id.0, (&sequence.notes, i), start, (base, soundcraft_mix::WARP_OPEN, 0.0));
+            let off = off.min(clip_end).min(to);
             if on >= clip_end {
                 continue;
             }
@@ -242,16 +259,17 @@ fn part_notes(l: &Loop, t: &Track, p: &Piece, w: PartWindow) -> Vec<Heard> {
         if cs as f64 >= cb {
             break;
         }
-        for n in seq.notes.iter().filter(|n| (w.from..w.from + len).contains(&n.start)) {
+        for (i, n) in seq.notes.iter().enumerate().filter(|(_, n)| (w.from..w.from + len).contains(&n.start)) {
             let rel = n.start - w.from;
             let on = (cs + rel) as f64;
             if !(ca..cb).contains(&on) {
                 continue;
             }
-            let off = (cs + rel + n.length).min(cs + len) as f64;
-            let on_t = loop_from + (on - ca);
-            let a = l.swung(t.id.0, on_t);
-            let b = l.swung(t.id.0, on_t + (off - on)).min(p.to as f64);
+            // (Warped where it is in the clip, as its window plays it.)
+            let by = loop_from + (on - ca) - n.start as f64;
+            let (a, b) = l.heard(t.id.0, (&seq.notes, i), n.start, (0, (w.from, w.from + len), by));
+            let a = a.max(p.from as f64);
+            let b = b.min(l.swung(t.id.0, loop_from + ((cs + len) as f64 - ca))).min(p.to as f64);
             out.push((a - p.from as f64, b - a, *n));
         }
         j += 1;

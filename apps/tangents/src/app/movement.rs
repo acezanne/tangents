@@ -403,6 +403,9 @@ impl Tangents {
         if let What::ChordSet { param } = t.what {
             return Some(param.range().travel(param.of(&self.projects.meta.chords)));
         }
+        if let What::TimeWarp { .. } = t.what {
+            return Some(0.5);
+        }
         let range = self.resolve_target(t).ok()?.range;
         let track = TrackId(t.track);
         let ch = self.channel_of_track(track);
@@ -428,7 +431,7 @@ impl Tangents {
                 return Some(if *which == 0 { intensity } else { predict });
             }
             What::Velocity { .. } => return Some(1.0),
-            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } => return None,
+            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } | What::TimeWarp { .. } => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
             What::BendRange => self.studio.bend_range(track) as f32,
             What::Gain => self.studio.gain(track) as f32,
@@ -445,6 +448,9 @@ impl Tangents {
         }
         if let What::ChordSet { param } = t.what {
             return param.word(param.range().value(n));
+        }
+        if let What::TimeWarp { .. } = t.what {
+            return self.warp_text(TrackId(t.track), n);
         }
         let Ok(r) = self.resolve_target(t) else { return pct() };
         let v = r.range.value(n);

@@ -26,10 +26,10 @@ impl Ear {
         Ear { ticks, pass, total, fade: fade_ticks(bpm) }
     }
 
-    /// How brightly a note written at `start`, `len` ticks long, is lit on a track playing with
-    /// shuffle `swing` (0: none): 1 at its onset, 0 when it is not sounding.
-    pub fn level(&self, start: i64, len: i64, swing: f64) -> f32 {
-        let onset = soundcraft_mix::swung_tick(start as f64, swing);
+    /// How brightly a note of `pitch` written at `start`, `len` ticks long, is lit on a track
+    /// playing with `groove`: 1 at its onset, 0 when it is not sounding.
+    pub fn level(&self, pitch: u8, start: i64, len: i64, groove: &soundcraft_mix::Groove<'_>) -> f32 {
+        let onset = groove.onset(Some(pitch), start as f64);
         level(onset, len as f64, self.ticks, self.fade, self.total as f64)
     }
 }
@@ -60,6 +60,10 @@ pub fn level(onset: f64, len: f64, heard: f64, fade: f64, total: f64) -> f32 {
 mod tests {
     use super::{Ear, fade_ticks, level};
 
+    fn swung(swing: f64) -> soundcraft_mix::Groove<'static> {
+        soundcraft_mix::Groove { swing, warp: None }
+    }
+
     #[test]
     fn a_note_lights_at_its_onset_and_fades_over_its_length_or_the_moment() {
         let fade = fade_ticks(120.0);
@@ -79,9 +83,9 @@ mod tests {
     #[test]
     fn shuffle_moves_the_onset_as_the_player_does() {
         let ear = Ear::new(240.0, 0, 7680, 120.0);
-        assert_eq!(ear.level(240, 60, 0.0), 1.0, "straight: the second sixteenth sounds at 240");
-        assert!(ear.level(240, 60, 1.0) == 0.0, "swung: it sounds later");
+        assert_eq!(ear.level(60, 240, 60, &swung(0.0)), 1.0, "straight: the second sixteenth sounds at 240");
+        assert!(ear.level(60, 240, 60, &swung(1.0)) == 0.0, "swung: it sounds later");
         let late = Ear::new(soundcraft_mix::swung_tick(240.0, 1.0), 0, 7680, 120.0);
-        assert_eq!(late.level(240, 60, 1.0), 1.0);
+        assert_eq!(late.level(60, 240, 60, &swung(1.0)), 1.0);
     }
 }

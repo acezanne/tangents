@@ -321,6 +321,11 @@ impl Tangents {
         let had = self.studio.parts.get(&t).copied();
         let (p, from, anchor) = self.roll_period(t);
         let all = self.studio.hand_notes_of(clip);
+        // A warped track's are written where they sound as they were played: found where the clip
+        // plays them (an overdub's in its part's window, else a part's or an arrangement of its own).
+        let over = add && l <= p;
+        let (base, window) = if over { (from + (s0 - anchor).rem_euclid(p), (from, from + p)) } else { (0, (0, l)) };
+        self.unwarp(t, &mut new, (s0, l), (base, window));
         let as_part = |s: &rec_take::Shaped| (s.len != total || s.anchor != 0).then_some(settings::Part { len: s.len, from: 0, window: s.len, anchor: s.anchor });
         // (The part, the notes going, the notes coming.)
         let (part, gone, notes) = if !add {
@@ -364,6 +369,24 @@ impl Tangents {
         res?;
         self.sync();
         Ok(Vec::new())
+    }
+
+    /// Notes `new` as played (song ticks, of the selection `l` long from `s0`) moved to where track
+    /// `t`'s time warp puts them back: `base` is where the selection's start falls in the clip,
+    /// within the `window` that plays. As they are without a warp.
+    fn unwarp(&self, t: TrackId, new: &mut [(NoteKey, u8)], (s0, l): (i64, i64), (base, (a, b)): (i64, (i64, i64))) {
+        let g = self.studio.groove(t);
+        if g.warp.is_none() {
+            return;
+        }
+        for (n, _) in new {
+            let at = a + (base + (n.start - s0).rem_euclid(l) - a).rem_euclid(b - a);
+            let end = at + n.length;
+            let start = g.written(None, at).clamp(a, b - 1);
+            let stop = if end < b { g.written(None, end) } else { end };
+            n.start += start - at;
+            n.length = (stop - start).max(1);
+        }
     }
 
     /// Track `t`'s take so far, faintly in its lane where it lands in the arrangement's loop.

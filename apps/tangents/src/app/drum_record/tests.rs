@@ -374,3 +374,34 @@ fn the_recording_settings_are_kept_and_old_files_read_as_before() {
     let _ = r.a.update(Message::RollRec(RollRecMsg::Add(t.0, false)));
     assert_eq!(r.a.midi_rec_of(t), MidiRec { add: false, drum_replace: true, drum_grid: false });
 }
+
+#[test]
+fn hits_on_a_warped_track_keep_their_step_and_play_back_where_they_were_played() {
+    let mut r = rig();
+    r.a.warp_look(r.t.0, None, 75.0).unwrap();
+    let (s, late) = (r.bar / 16, r.ms(8.0));
+    // The second 16th as the shuffle sounds it (half a step late), and 8 ms after that; one on
+    // the third.
+    let struck = [(1, s + s / 2 + late), (2, 2 * s)];
+    for grid in [false, true] {
+        let _ = r.a.update(Message::RollRec(RollRecMsg::Grid(r.t.0, grid)));
+        r.start(0);
+        r.passes();
+        let mut e: Vec<_> = struck.iter().flat_map(|(_, at)| r.hit(*at, 36, 100)).collect();
+        e.extend([r.wrap(), r.wrap()]);
+        r.stop(e);
+        let bd = row("bd");
+        // (The one bar played in goes round.)
+        let first: Vec<_> = r.hits().into_iter().filter(|h| h.1 < r.bar_ticks).collect();
+        assert_eq!(first, vec![(bd, 240, 100), (bd, 480, 100)], "the steps they were meant for");
+        let nudge = r.a.studio.hit_nudge(r.t, (bd, 240));
+        if grid {
+            assert_eq!(nudge, None);
+        } else {
+            assert!((nudge.unwrap() - 8.0).abs() < 0.6, "from where the step sounds: {nudge:?}");
+            let ms = r.a.studio.hit_nudge(r.t, (bd, 480)).unwrap_or(0.0);
+            assert!(ms.abs() < 0.6, "{ms}");
+        }
+        let _ = r.a.update(Message::RecLane(RecLaneMsg::Discard));
+    }
+}

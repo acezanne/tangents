@@ -434,6 +434,7 @@ impl Tangents {
             What::ShapeXf { .. } => return Err(super::shape_targets::SHAPE_TARGET),
             What::Chord | What::Part => return Err(SELECTOR_TARGET),
             What::ChordSet { .. } => return Err(STEPPED_TARGET),
+            What::TimeWarp { .. } => return Err(super::time_warp::WARP_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
             What::Gain if self.studio.is_audio_track(t.id) => (ModParam::Gain, ModRange::Linear { min: 0.0, max: soundcraft_mix::GAIN_MAX }),
@@ -459,7 +460,7 @@ impl Tangents {
                 Some(_) => None,
             };
         }
-        if target.what.selector() || matches!(target.what, What::ChordSet { .. }) {
+        if target.what.selector() || matches!(target.what, What::ChordSet { .. } | What::TimeWarp { .. }) {
             return None;
         }
         self.resolve_target(target).err().filter(|e| *e != NO_SEND_YET)
@@ -481,6 +482,7 @@ impl Tangents {
             What::AuxSolo => "aux solo".to_string(),
             What::BendRange => "bend range".to_string(),
             What::Gain => "gain".to_string(),
+            What::TimeWarp { pitch } => self.warp_name(TrackId(target.track), *pitch),
             What::ChordSet { param } => return format!("chords · chord field · {}", param.label()),
             What::Chord => return "chords · chord field · chord".into(),
             What::Part => return "chords · parts · part".into(),
@@ -658,6 +660,7 @@ impl Tangents {
             What::AuxSolo => "aux solo".into(),
             What::BendRange => "bend range".into(),
             What::Gain => "gain".into(),
+            What::TimeWarp { pitch } => self.warp_name(TrackId(target.track), *pitch),
             What::ShapeXf { field, .. } => field.label().into(),
             What::ChordSet { param } => param.label().into(),
             What::Chord => "chord".into(),
@@ -804,10 +807,10 @@ impl Tangents {
         }
     }
 
-    /// Whether a row on `t` can be tied to parts: not on what the app draws into the notes or a
+    /// Whether a row on `t` can be tied to parts: not on a time warp, nor on what the app draws into the notes or a
     /// ball's path beforehand (canvas shapes, physics settings), which it moves always.
     pub fn part_scopes(&self, t: &Target) -> bool {
-        !matches!(t.what, What::ShapeXf { .. } | What::Physics { .. })
+        !matches!(t.what, What::ShapeXf { .. } | What::Physics { .. } | What::TimeWarp { .. })
     }
 
     /// Row `row` tied to part `part` or no longer (none: tied to none, as every row at first).
@@ -834,6 +837,7 @@ impl Tangents {
         // The selectors' rows (see `chord_drive`).
         self.drive_build();
         self.chord_rows_build();
+        self.warp_follow();
         let len = self.studio.total_ticks();
         let Built { conns, drivers, slots } = self.matrix_built();
         // Main's aux solo where nothing else decides it travels with the table (see `aux_solo`).
