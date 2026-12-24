@@ -3232,6 +3232,8 @@ impl Tangents {
         self.mod_part_tick();
         self.events_tick();
         self.devices_tick();
+        // What the audio thread logged, written from here (see `applog::install_logger`).
+        crate::applog::write_held();
         self.extract_tick();
         self.setup_tick();
         self.controls_tick();
