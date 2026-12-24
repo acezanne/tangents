@@ -17,6 +17,7 @@ pub mod modulation;
 pub mod noise;
 pub mod piano;
 pub mod pitch;
+pub mod pop;
 pub mod reverb;
 pub mod sampler;
 pub mod space;
@@ -70,6 +71,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &piano::PIANO_INFO,
     &mid::MID_INFO,
     &noise::NOISE_INFO,
+    &pop::POP_INFO,
     &drums::DRUM_INFO,
     &sampler::SAMPLER_INFO,
     &drum_sampler::DRUM_SAMPLER_INFO,
@@ -118,6 +120,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "tg-piano" => Box::new(piano::Piano::new()),
         "tg-mid" => Box::new(mid::Mid::new()),
         "tg-noise" => Box::new(noise::Noise::new()),
+        "tg-pop" => Box::new(pop::Pop::new()),
         "drum_synth" => Box::new(drums::DrumSynth::new()),
         "sampler" => Box::new(sampler::Sampler::new()),
         "drum_sampler" => Box::new(drum_sampler::DrumSampler::new()),
