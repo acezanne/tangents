@@ -44,6 +44,12 @@ pub enum RowKind {
     /// tg-noise: its sticks and triggers; its lift, gate, key and width.
     NoiseDeck,
     NoiseUnder,
+    /// tg-pop: its stick; its plate and springs; where the stick stands and the pickup; how it
+    /// is played and the stored bend.
+    PopStick,
+    PopPlate,
+    PopPickup,
+    PopPlay,
     /// Any other instrument: its sound (a plugin's window, or a built-in's faders).
     Plugin,
     /// The drum sampler: every pad's level; the chosen pad's sound.
@@ -71,6 +77,10 @@ impl RowKind {
             RowKind::MidShape => "mid.env".into(),
             RowKind::NoiseDeck => "noise.deck".into(),
             RowKind::NoiseUnder => "noise.under".into(),
+            RowKind::PopStick => "pop.stick".into(),
+            RowKind::PopPlate => "pop.plate".into(),
+            RowKind::PopPickup => "pop.pickup".into(),
+            RowKind::PopPlay => "pop.play".into(),
             RowKind::Plugin => "plugin".into(),
             RowKind::DrumLevels => "drums.levels".into(),
             RowKind::DrumPad => "drums.pad".into(),
@@ -94,6 +104,10 @@ impl RowKind {
             RowKind::MidShape => "envelope · output",
             RowKind::NoiseDeck => "sticks · triggers",
             RowKind::NoiseUnder => "lift · gate · key",
+            RowKind::PopStick => "stick",
+            RowKind::PopPlate => "plate · springs",
+            RowKind::PopPickup => "mount · pickup",
+            RowKind::PopPlay => "play · bend",
             RowKind::Plugin => "sound",
             RowKind::DrumLevels => "pads · level, on above",
             RowKind::DrumPad => "pad",
@@ -180,6 +194,7 @@ impl Tangents {
                 Some(soundcraft_dsp::plugins::piano::PIANO_ID) => vec![RowKind::PianoPads, RowKind::Touch],
                 Some(soundcraft_dsp::plugins::mid::MID_ID) => vec![RowKind::MidSound, RowKind::MidPads, RowKind::MidShape],
                 Some(soundcraft_dsp::plugins::noise::NOISE_ID) => vec![RowKind::NoiseDeck, RowKind::NoiseUnder],
+                Some(soundcraft_dsp::plugins::pop::POP_ID) => vec![RowKind::PopStick, RowKind::PopPlate, RowKind::PopPickup, RowKind::PopPlay],
                 _ => vec![RowKind::Plugin],
             },
             Channel::Drums | Channel::DrumTrack(_) => match id.as_deref() {

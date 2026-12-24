@@ -59,7 +59,7 @@
 //! - `msg=type:font=<system|quicksand|clash-quicksand|clash|satoshi|karma|roundo|sora|
 //!   synonym>,size=<75..135>,weight=<light|regular|medium|semibold>,spacing=<-5..15>,kerning=<on|off>` (any of them;
 //!   `msg=type:reset`): the typography trial (see `ui::fonts`);
-//! - `msg=inst:<synth|mid|piano|noise|plugin|sampler|off|midi>`: the inspected instrument's switch
+//! - `msg=inst:<synth|mid|piano|noise|pop|plugin|sampler|off|midi>`: the inspected instrument's switch
 //!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi
 //!   out on a made-up port); `msg=inst-six` (`inst-six:off`): a made-up sixth position (see
 //!   `app::inst_switch`);
@@ -70,6 +70,8 @@
 //!   every category (folded; a lane per category; a loop picked, ✓'s menu open); `events:chords`,
 //!   `events:chords-menu`: chords and the chord field's settings moved (after
 //!   `msg=chords:playing:B:3` the menu says where they go);
+//! - `msg=pop`, `msg=pop-open`, `msg=pop-wood`: tg-pop on the synth, its panel; its contraption
+//!   floating in the window; so, a wooden stick on a glass plate with a bend stored (see `app::pop`);
 //! - `msg=bug`: the bug out, or away; `msg=bug:<beat>`: out, dancing as if playing there;
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);

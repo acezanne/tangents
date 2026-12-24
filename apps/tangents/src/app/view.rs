@@ -113,9 +113,10 @@ impl Tangents {
         // The tool's submenu beside its button in the rail (see `tools`).
         // The welcome screen's glow, when set, behind the toolbar (nothing drawn otherwise).
         let glow = crate::ui::glow::layer(crate::ui::glow::at(self.look.prefs.glow));
-        // The floating 3D object (see `object`): always a layer, nothing while put away.
+        // The floating 3D object or tg-pop's contraption (see `object`, `pop`): always a layer,
+        // nothing while put away.
         let mut layers =
-            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.events_over_layer(), self.submenu_layer(), self.shape_margin_layer(), self.object_layer(), self.quick_layer()];
+            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.events_over_layer(), self.submenu_layer(), self.shape_margin_layer(), self.float_layer(), self.quick_layer()];
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }

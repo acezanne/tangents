@@ -218,12 +218,21 @@ fn ratio(a: &[f64], b: &[f64]) -> f64 {
 
 #[test]
 fn each_built_in_instrument_follows_the_slide_and_the_live_path_is_the_mixdown() {
-    use soundcraft_dsp::plugins::{mid::MID_ID, noise::NOISE_ID, piano::PIANO_ID};
-    for inst in [crate::studio::SYNTH, MID_ID, PIANO_ID, NOISE_ID] {
+    use soundcraft_dsp::plugins::{mid::MID_ID, noise::NOISE_ID, piano::PIANO_ID, pop::POP_ID};
+    for inst in [crate::studio::SYNTH, MID_ID, PIANO_ID, NOISE_ID, POP_ID] {
         let mut a = setup(Some(inst));
         let noise = inst == NOISE_ID;
         if noise {
             for (p, v) in [("level", 1.0), ("gate", 1.0), ("focus", 1.0)] {
+                a.studio.action("p", |s, k| s.set_param(k, p, v)).unwrap();
+            }
+        }
+        // tg-pop is plucked: its stick is made to ring through the stretch and heard itself. The
+        // plate, which no slide retunes, is damped, and small and thick, so that its own modes
+        // are far above the notes (near one of them the stick's fundamental is held to the note
+        // while its overtones go their own way, and this measure follows the overtones).
+        if inst == POP_ID {
+            for (p, v) in [("stick_damping", 0.0005), ("plate_damping", 0.3), ("plate_size", 8.0), ("plate_thickness", 10.0), ("pickup_on", 1.0), ("release", 0.0)] {
                 a.studio.action("p", |s, k| s.set_param(k, p, v)).unwrap();
             }
         }

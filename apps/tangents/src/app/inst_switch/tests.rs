@@ -465,16 +465,16 @@ fn the_dormant_instruments_are_saved_and_opened_with_the_project() {
 }
 
 #[test]
-fn the_six_positions_share_two_lines_three_and_three() {
-    let six: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
-    assert_eq!(six.len(), 6);
-    assert_eq!(rows_for(&six[..3]), vec![3], "three in one capsule");
-    assert_eq!(rows_for(&six), vec![3, 3], "six: three and three, tg-noise after tg-piano");
-    assert_eq!(&six[..4], ["tg-synth", "tg-mid", "tg-piano", "tg-noise"]);
-    let mut seven = six.clone();
-    seven.push("tg-strings");
-    assert_eq!(rows_for(&seven).iter().sum::<usize>(), 7);
-    assert!(rows_for(&seven).len() >= 2);
+fn the_seven_positions_share_two_lines_four_and_three() {
+    let seven: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
+    assert_eq!(seven.len(), 7);
+    assert_eq!(rows_for(&seven[..3]), vec![3], "three in one capsule");
+    assert_eq!(rows_for(&seven), vec![4, 3], "seven: four and three, the tg instruments but the newest on the first line");
+    assert_eq!(&seven[..5], ["tg-synth", "tg-mid", "tg-piano", "tg-noise", "tg-pop"]);
+    let mut eight = seven.clone();
+    eight.push("tg-strings");
+    assert_eq!(rows_for(&eight).iter().sum::<usize>(), 8);
+    assert!(rows_for(&eight).len() >= 2);
     // Whatever the count, every option is laid out, none more than once.
     for n in 1..=12 {
         let labels: Vec<&str> = std::iter::repeat_n("tg-instrument", n).collect();
