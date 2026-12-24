@@ -99,6 +99,8 @@ impl Tangents {
             Message::Escape => self.escape(),
             Message::Enter if self.rec_lane_enter() || self.sections_enter() => {}
             Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
+            // Enter with nothing to end, in another editor.
+            Message::Enter => {}
             Message::SetEditor(e) => self.set_editor(e),
             Message::Group(on) => {
                 if self.view.editor == Editor::Canvas {
@@ -303,7 +305,28 @@ impl Tangents {
                 let r = self.studio.action("param", |s, k| s.set_param(k, id, v));
                 self.report(r);
             }
-            _ => {}
+            // The messages `dispatch` handles itself before it hands the rest here (see `mod.rs`),
+            // named one by one and with no catch-all: a message added to `Message` and handled in
+            // neither place does not compile, where it used to do nothing without a word.
+            Message::ZoomH(..) | Message::ZoomV(..) | Message::ZoomFit | Message::Edge(..) | Message::ToStart | Message::KeyPanel(..)
+            | Message::Mid(..) | Message::OnDrums(..) | Message::Hot(..) | Message::Insp(..) | Message::Nav(..) | Message::Info(..)
+            | Message::AddRollTrack | Message::KeysRelease | Message::Focus(..) | Message::MoveHandNotes(..) | Message::OnRoll(..)
+            | Message::NoteLinks(..) | Message::DrumSwitch(..) | Message::Kits(..) | Message::Space(..) | Message::Chop(..) | Message::PadMap(..)
+            | Message::Knob(..) | Message::SynthPad(..) | Message::NoiseLift(..) | Message::Mix(..) | Message::Roll(..) | Message::Canvas(..)
+            | Message::Drums(..) | Message::Lane(..) | Message::Scroll(..) | Message::Ctx(..) | Message::ToggleLoop | Message::ToggleFollow
+            | Message::Key(..) | Message::Tick(..) | Message::Backstop(..) | Message::Scrolled | Message::MarginWheel(..) | Message::Project(..)
+            | Message::Todo(..) | Message::Quick(..) | Message::OpenLogFolder | Message::OpenDataFolder | Message::Credits(..) | Message::Setup(..)
+            | Message::Object(..) | Message::Bug | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
+            | Message::CloseRequested | Message::Screenshot(..) | Message::Audio(..) | Message::Rec(..) | Message::RollRec(..) | Message::RecLane(..)
+            | Message::RollTake(..) | Message::Part(..) | Message::MarginPress | Message::MarginRelease | Message::Strip(..) | Message::Tip(..)
+            | Message::Phys(..) | Message::Midi(..) | Message::Inst(..) | Message::Device(..) | Message::Rig(..) | Message::Chords(..)
+            | Message::Section(..) | Message::Events(..) | Message::Export(..) | Message::Devices(..) | Message::Extract(..) | Message::Pattern(..)
+            | Message::Variance(..) | Message::In(..) | Message::Moved(..) | Message::Resized(..) | Message::Matrix(..) | Message::Super(..)
+            | Message::Controls(..) | Message::PadKey(..) | Message::CanvasInst(..) | Message::CanvasFlag(..) | Message::CanvasListHover(..)
+            | Message::GroupsOpen(..) | Message::CanvasListLeave(..) | Message::TrackHeight(..) | Message::Perf(..) | Message::Loop(..)
+            | Message::AddHover(..) | Message::Gallery(..) | Message::Move(..) | Message::InRow(..) | Message::Bound(..) | Message::Auto(..)
+            | Message::MidiFile(..) | Message::Bring(..) | Message::Phone(..) | Message::Look(..) | Message::History(..) | Message::Rewind(..)
+            | Message::Sess(..) => {}
         }
         Task::none()
     }
