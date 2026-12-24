@@ -453,7 +453,17 @@ impl Tangents {
             };
             let x = button(text("×").type_size(TEXT_SM).color(theme::text_faint())).padding([0, 4]).style(theme::icon_button(false)).on_press(p(PanelMsg::TodoDelete(t.id)));
             let chip = self.todo_chip(t);
-            list = list.push(row![check, words, chip, x].spacing(8).align_y(Alignment::Center).height(24));
+            // Its time in a recorded session (one still there): a press goes there.
+            let there = t.at.filter(|_| self.sess.listed.iter().any(|m| t.mixdown.as_ref() == Some(&m.id)));
+            let time: Element<'_, Message> = match there {
+                Some(at) => button(text(crate::model::sessions::clock(at)).type_size(CAPTION).color(theme::text_dim()))
+                    .padding([0, 6])
+                    .style(theme::pill)
+                    .on_press(Message::Sess(super::sessions::SessMsg::TodoGo(t.id)))
+                    .into(),
+                None => space().width(0).into(),
+            };
+            list = list.push(row![check, words, time, chip, x].spacing(8).align_y(Alignment::Center).height(24));
         }
         let add = text_input("add a to-do", &self.pp.todo_text)
             .id(TODO_ID)

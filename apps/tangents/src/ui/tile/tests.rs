@@ -180,7 +180,7 @@ fn nothing_of_the_picture_is_drawn_outside_the_round_corners() {
     assert_eq!(corner_inset(9.0, 9.0), 0.0);
     assert_eq!(corner_inset(9.0, 0.0), 9.0);
     assert_eq!(corner_inset(0.0, 0.0), 0.0);
-    let l = Look { size: Size::new(200.0, 100.0), strength: 1.0, by_note: false, zoom: VZoom::default(), corner: 9.0, ink: None };
+    let l = Look { size: Size::new(200.0, 100.0), strength: 1.0, by_note: false, zoom: VZoom::default(), across: crate::model::strips::Across::default(), corner: 9.0, ink: None };
     for y in [0.0, 2.0, 4.0, 8.0] {
         let i = corner_inset(9.0, y);
         let (x, w) = l.bar(0.0, 1.0, y);

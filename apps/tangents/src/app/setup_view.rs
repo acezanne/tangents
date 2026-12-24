@@ -7,7 +7,9 @@
 //! A dialog in the app's own style (a scrim, one quiet column, the settings' grid): the three
 //! choices as LED lines, each unfolding its options; local and portable may both be ticked,
 //! "just run from here" is the line lit when neither is. A choice that cannot be done here is
-//! greyed with the reason. The work runs on its own thread, one progress line under the choices;
+//! greyed with the reason. The work runs on its own thread; under the choices its step, a bar and
+//! a cancel (nothing written for a while: said, with the choice to wait on). Closing the app
+//! meanwhile asks first, then stops the work cleanly;
 //! something already there that differs waits for an inline say-so (it is moved aside, kept);
 //! afterwards what was made is listed, with "open the installed copy" (which quits this one).
 //!
@@ -17,14 +19,17 @@
 use super::settings_panel::{self as sp, group, inset, note};
 use super::{Message, Tangents};
 use crate::portable::Os;
-use crate::setup::{self, Chosen, Here, Install, Made, Places, Remembered, Request, What};
+use crate::setup::copying::{self, Meter, Size, Told, Watch};
+use crate::setup::{self, CANCELLED, Chosen, Here, Install, Made, Places, Remembered, Request, What};
 use crate::ui::controls::{action_sm, primary};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM, Typeset as _};
 use iced::widget::{Column, button, column, container, mouse_area, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding, Task};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 /// The panel's widest.
 const W: f32 = 600.0;
@@ -63,13 +68,49 @@ pub enum SetupMsg {
     Launch,
     Remove,
     RemoveYes,
+    /// The work under way stopped, what is half made removed.
+    Cancel,
+    /// Stalled: waited on.
+    WaitOn,
+    /// Closing the app while it works: stop it and quit, or stay.
+    QuitYes,
+    QuitNo,
 }
 
 /// A run's progress, shared with its thread.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Job {
-    pub line: String,
+    pub step: &'static str,
+    pub meter: Meter,
     pub done: Option<Finished>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Job {
+    fn new(now: Instant) -> Job {
+        Job { step: "starting", meter: Meter::new(Size::default(), now), done: None, stop: Arc::default() }
+    }
+
+    fn told(&mut self, t: Told, now: Instant) {
+        match t {
+            Told::Total(all) => self.meter = Meter::new(all, now),
+            Told::Step(words, writing) => {
+                self.step = words;
+                self.meter.step(writing, now);
+            }
+            Told::Done(size) => self.meter.at(size, now),
+        }
+    }
+}
+
+/// Closing the app while the work runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quit {
+    #[default]
+    No,
+    Asked,
+    /// Once the work has stopped.
+    Then,
 }
 
 /// How a run ended.
@@ -80,6 +121,13 @@ pub struct Finished {
     pub program: Option<PathBuf>,
     /// What happens next (the data folder from the next start).
     pub note: Option<String>,
+    /// Where the copy is.
+    pub at: Option<PathBuf>,
+    /// Half-made copies of an earlier run that were removed, and any that could not be.
+    pub cleared: Vec<PathBuf>,
+    pub left: Vec<PathBuf>,
+    /// Nothing done: these are in the way (the say-so is asked).
+    pub in_way: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -105,6 +153,9 @@ pub struct SetupState {
     /// Things in the way, waiting for the say-so.
     pub confirm: Vec<PathBuf>,
     pub job: Option<Arc<Mutex<Job>>>,
+    /// It was told to stop.
+    pub stopping: bool,
+    pub quit: Quit,
     pub done: Option<Finished>,
     pub remembered: Option<Remembered>,
     /// Remove: what it would delete, listed before the say-so.
@@ -115,6 +166,10 @@ pub struct SetupState {
     pub why_here: Vec<String>,
     /// Sizes: the app, the data folder (a copy of it).
     pub sizes: (u64, u64),
+    /// The free space where the program and the portable copy go (read on each change, not each
+    /// frame), and that the portable copy will be slow.
+    pub free: (Option<u64>, Option<u64>),
+    pub slow: Option<String>,
 }
 
 impl SetupState {
@@ -139,9 +194,9 @@ impl SetupState {
     fn refresh(&mut self) {
         let Some(p) = self.places.clone() else { return };
         let r = self.request();
-        let why = |plan: Result<setup::Plan, String>| match plan {
-            Ok(plan) => setup::problems(&plan, &p),
-            Err(e) => vec![e],
+        let why = |plan: &Result<setup::Plan, String>| match plan {
+            Ok(plan) => setup::problems(plan, &p),
+            Err(e) => vec![e.clone()],
         };
         let l = r.local.clone().unwrap_or_else(|| setup::Local {
             program: self.program.clone().unwrap_or_default(),
@@ -149,13 +204,13 @@ impl SetupState {
             desktop: false,
             menu: false,
         });
-        self.why_local = why(setup::plan_local(&l, &p));
-        self.why_portable = match (&r.portable, &self.at) {
-            (Some(pt), _) => why(setup::plan_portable(pt, &p)),
-            (None, Some(at)) => why(setup::plan_portable(&setup::Portable { at: at.clone(), copy_from: None }, &p)),
-            (None, None) => Vec::new(),
-        };
-        self.why_here = why(setup::plan_here(&self.here, &p));
+        self.why_local = why(&setup::plan_local(&l, &p));
+        let copy = r.portable.or_else(|| self.at.clone().map(|at| setup::Portable { at, copy_from: None })).map(|pt| setup::plan_portable(&pt, &p));
+        self.why_portable = copy.as_ref().map(why).unwrap_or_default();
+        self.slow = copy.and_then(|c| setup::slow_words(&c.ok()?, &p));
+        let free = |at: &Option<PathBuf>| at.as_deref().and_then(p.free);
+        self.free = (free(&self.program), free(&self.at));
+        self.why_here = why(&setup::plan_here(&self.here, &p));
     }
 
     /// Whether "set up" can go.
@@ -183,9 +238,23 @@ impl Tangents {
             SetupMsg::Launch => return self.setup_launch(),
             SetupMsg::Remove => self.setup.removing = Some(self.setup.remembered.as_ref().map(Remembered::local_made).unwrap_or_default()),
             SetupMsg::RemoveYes => self.setup_remove(),
+            SetupMsg::Cancel => self.setup_stop(),
+            SetupMsg::WaitOn => {
+                if let Some(job) = &self.setup.job {
+                    job.lock().unwrap_or_else(PoisonError::into_inner).meter.wait_on(self.setup_now());
+                }
+            }
+            SetupMsg::QuitYes => {
+                self.setup_stop();
+                self.setup.quit = Quit::Then;
+            }
+            SetupMsg::QuitNo => self.setup.quit = Quit::No,
             m => self.setup_choose(m),
         }
-        self.setup.refresh();
+        // (Nothing is looked up on a drive being written to.)
+        if !self.setup.running() {
+            self.setup.refresh();
+        }
         Task::none()
     }
 
@@ -284,7 +353,7 @@ impl Tangents {
         Task::perform(async move { dialog.pick_folder().await.map(|h| h.path().to_path_buf()) }, move |p| Message::Setup(SetupMsg::Picked(which, p)))
     }
 
-    /// Set up: the work on its own thread (asked first when something is in the way).
+    /// Set up: the work on its own thread (it asks first when something is in the way).
     fn setup_go(&mut self, aside: bool) {
         let s = &mut self.setup;
         if s.inert || !s.ready() {
@@ -292,23 +361,19 @@ impl Tangents {
         }
         let Some(places) = s.places.clone() else { return };
         let req = s.request();
-        let Ok(whole) = setup::plan(&req, &places) else { return };
-        let in_way = setup::conflicts(&whole);
-        if !aside && !in_way.is_empty() {
-            s.confirm = in_way;
-            return;
-        }
         s.confirm.clear();
         s.done = None;
-        let job = Arc::new(Mutex::new(Job { line: "starting…".into(), done: None }));
+        (s.stopping, s.quit) = (false, Quit::No);
+        let job = Job::new(Instant::now());
+        let stop = Arc::clone(&job.stop);
+        let job = Arc::new(Mutex::new(job));
         let shared = Arc::clone(&job);
         let waker = self.wake.waker();
         let spawned = std::thread::Builder::new().name("tangents setup".into()).spawn(move || {
-            let say = |line: String| {
-                shared.lock().unwrap_or_else(PoisonError::into_inner).line = line;
-                waker.ping();
-            };
-            let done = work(&req, &places, aside, &say);
+            // (The app looks at it while there is a job: no waking for each piece.)
+            let tell = |t: Told| shared.lock().unwrap_or_else(PoisonError::into_inner).told(t, Instant::now());
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&req, &places, aside, &Watch::new(&tell, &stop))));
+            let done = r.unwrap_or_else(|_| Finished { error: Some("setting up failed unexpectedly".into()), ..Finished::default() });
             shared.lock().unwrap_or_else(PoisonError::into_inner).done = Some(done);
             waker.ping();
         });
@@ -318,13 +383,46 @@ impl Tangents {
         }
     }
 
-    /// Upkeep: a finished run is shown, and what is remembered read again.
-    pub(super) fn setup_tick(&mut self) {
-        let Some(job) = &self.setup.job else { return };
-        let Some(done) = job.lock().unwrap_or_else(PoisonError::into_inner).done.take() else { return };
-        self.setup.job = None;
-        self.setup.done = Some(done);
-        self.setup.remembered = self.setup.places.as_ref().and_then(|p| p.system_root.as_deref()).and_then(Remembered::read);
+    fn setup_now(&self) -> Instant {
+        self.last_tick.unwrap_or_else(Instant::now)
+    }
+
+    /// The work under way told to stop.
+    fn setup_stop(&mut self) {
+        if let Some(job) = &self.setup.job {
+            job.lock().unwrap_or_else(PoisonError::into_inner).stop.store(true, Ordering::Relaxed);
+            self.setup.stopping = true;
+        }
+    }
+
+    /// The app is asked to close: true when it stays open for now, the work under way first (it
+    /// asks; stopping already, it quits once stopped; closed yet again, at once).
+    pub(super) fn setup_holds_quit(&mut self) -> bool {
+        let s = &mut self.setup;
+        if !s.running() || s.quit == Quit::Then {
+            return false;
+        }
+        s.quit = if s.stopping { Quit::Then } else { Quit::Asked };
+        true
+    }
+
+    /// Upkeep: a finished run is shown, and what is remembered read again. True: it was the last
+    /// thing before quitting.
+    pub(super) fn setup_tick(&mut self) -> bool {
+        let Some(job) = &self.setup.job else { return false };
+        let Some(done) = job.lock().unwrap_or_else(PoisonError::into_inner).done.take() else { return false };
+        let s = &mut self.setup;
+        s.job = None;
+        s.stopping = false;
+        let quit = std::mem::take(&mut s.quit) == Quit::Then;
+        if done.in_way.is_empty() {
+            s.done = Some(done);
+        } else {
+            s.confirm = done.in_way;
+        }
+        s.remembered = s.places.as_ref().and_then(|p| p.system_root.as_deref()).and_then(Remembered::read);
+        s.refresh();
+        quit
     }
 
     /// Opens the installed copy and quits this one.
@@ -425,7 +523,7 @@ impl Tangents {
                 }
                 Os::Mac => rows.push(note("copied to applications (your own, if the shared one cannot be written to). macos may ask you to confirm opening it the first time.")),
             }
-            rows.push(note(format!("needs about {}{}", setup::mb(s.sizes.0), self.free_words(s.program.as_deref()))));
+            rows.push(note(format!("needs about {}{}", setup::mb(s.sizes.0), free_words(s.free.0))));
         }
         rows.extend(reasons(&s.why_local));
         group("local install", rows)
@@ -455,7 +553,8 @@ impl Tangents {
             }
             rows.push(sp::sub_toggle_line("copy my projects and settings there", s.copy_data, k(SetupMsg::CopyData)));
             let need = s.sizes.0 + if s.copy_data { s.sizes.1 } else { 0 };
-            rows.push(note(format!("this computer's build only · needs about {}{}", setup::mb(need), self.free_words(s.at.as_deref()))));
+            rows.push(note(format!("this computer's build only · needs about {}{}", setup::mb(need), free_words(s.free.1))));
+            rows.extend(s.slow.clone().map(note));
             rows.extend(reasons(&s.why_portable));
         }
         group("portable", rows)
@@ -491,12 +590,6 @@ impl Tangents {
         group("just run from here", rows)
     }
 
-    /// " · N free" at `at`, when known.
-    fn free_words(&self, at: Option<&Path>) -> String {
-        let free = self.setup.places.as_ref().zip(at).and_then(|(p, a)| (p.free)(a));
-        free.map(|f| format!(" · {} free", setup::mb(f))).unwrap_or_default()
-    }
-
     /// Under the choices: the say-so, the progress, the result, removal, and the button.
     fn setup_foot(&self) -> Element<'_, Message> {
         let s = &self.setup;
@@ -510,8 +603,7 @@ impl Tangents {
                 row![primary("move aside and set up", Some(k(SetupMsg::Aside))), action_sm("cancel", Some(k(SetupMsg::Back)), TEXT_SM)].spacing(10),
             ));
         } else if let Some(job) = &s.job {
-            let line = job.lock().unwrap_or_else(PoisonError::into_inner).line.clone();
-            rows.push(inset(row![text("setting up").type_size(TEXT_SM).color(theme::text()), small(line)].spacing(10)));
+            rows.extend(self.setup_progress(&job.lock().unwrap_or_else(PoisonError::into_inner)));
         } else if let Some(done) = &s.done {
             rows.extend(self.setup_done(done));
         } else {
@@ -524,15 +616,63 @@ impl Tangents {
         group("", rows)
     }
 
+    /// The work under way: its step, how far it is, and the ways out of it.
+    fn setup_progress(&self, job: &Job) -> Vec<Element<'static, Message>> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Some(Message::Setup(m));
+        let (m, now) = (&job.meter, self.setup_now());
+        let mut rows: Vec<Element<'static, Message>> = Vec::new();
+        let step = if s.stopping { "stopping, and removing what is half made" } else { job.step };
+        let mut line = row![text(step).type_size(TEXT_SM).color(theme::text())].spacing(10).align_y(Alignment::Center);
+        if m.total.files > 0 {
+            line = line.push(space().width(Length::Fill)).push(small(format!(
+                "{} of {} · {} of {} files",
+                if m.done.bytes == 0 { "0 mb".into() } else { setup::mb(m.done.bytes) },
+                setup::mb(m.total.bytes),
+                m.done.files,
+                m.total.files
+            )));
+        }
+        rows.push(inset(line));
+        rows.push(inset(bar(m.fraction())));
+        if s.stopping {
+            return rows;
+        }
+        let stalled = m.stalled(now);
+        if let Some(secs) = stalled {
+            rows.push(note(format!("stalled: nothing was written for {secs} seconds. the drive may be busy, or gone.")));
+        } else if let Some(left) = m.slow(now) {
+            rows.push(note(format!("this drive is slow: {} left", copying::about(left))));
+        }
+        let mut ways = row![].spacing(10).align_y(Alignment::Center);
+        if s.quit == Quit::Asked {
+            rows.push(inset(text("quit while it is copying? the copy stops and what is half made is removed.").type_size(TEXT_SM).color(theme::text())));
+            ways = ways.push(primary("stop and quit", k(SetupMsg::QuitYes))).push(action_sm("keep copying", k(SetupMsg::QuitNo), TEXT_SM));
+        } else {
+            if stalled.is_some() {
+                ways = ways.push(action_sm("keep waiting", k(SetupMsg::WaitOn), TEXT_SM));
+            }
+            ways = ways.push(action_sm("cancel", k(SetupMsg::Cancel), TEXT_SM));
+        }
+        rows.push(inset(ways));
+        rows
+    }
+
     fn setup_done(&self, done: &Finished) -> Vec<Element<'_, Message>> {
         let k = |m: SetupMsg| Message::Setup(m);
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
-        let head = match &done.error {
-            Some(e) => format!("stopped: {e}"),
-            None if done.made.is_empty() => "done: nothing needed making.".into(),
-            None => "done. made:".into(),
+        let kept = if done.made.is_empty() { "nothing was left there." } else { "left there:" };
+        let head = match (&done.error, &done.at) {
+            (Some(e), _) if e == CANCELLED => format!("cancelled. {kept}"),
+            (Some(e), _) => format!("stopped while {e}"),
+            (None, _) if done.made.is_empty() => "done: nothing needed making.".into(),
+            (None, Some(at)) => format!("done: {}", self.shown(at)),
+            (None, None) => "done. made:".into(),
         };
         rows.push(inset(text(head).type_size(TEXT_SM).color(theme::text())));
+        if done.error.as_ref().is_some_and(|e| e != CANCELLED) {
+            rows.push(note(kept));
+        }
         for m in &done.made {
             let what = match m.what {
                 What::Program => "program",
@@ -544,6 +684,8 @@ impl Tangents {
             };
             rows.push(note(format!("{what} · {}", self.shown(&m.path))));
         }
+        rows.extend(done.cleared.iter().map(|p| note(format!("removed, left half made before · {}", self.shown(p)))));
+        rows.extend(done.left.iter().map(|p| note(format!("half made, could not be removed · {}", self.shown(p)))));
         if let Some(n) = &done.note {
             rows.push(note(n.clone()));
         }
@@ -552,9 +694,12 @@ impl Tangents {
         if open.is_some() {
             buttons = buttons.push(primary("open the installed copy", open));
         }
+        if done.error.is_some() {
+            buttons = buttons.push(primary("try again", self.setup.ready().then(|| k(SetupMsg::Go))));
+        }
         buttons = buttons.push(action_sm("close", Some(k(SetupMsg::Close)), TEXT_SM));
         rows.push(inset(buttons));
-        if done.program.is_some() && cfg!(target_os = "macos") {
+        if done.program.is_some() && done.error.is_none() && cfg!(target_os = "macos") {
             rows.push(note("opening it quits this one. macos may ask you to confirm opening a copied app."));
         }
         rows
@@ -585,37 +730,49 @@ impl Tangents {
 
 /// The work on the setup thread: each part's plan run, what it made recorded beside the
 /// remembered choice.
-fn work(req: &Request, places: &Places, aside: bool, say: &dyn Fn(String)) -> Finished {
+fn work(req: &Request, places: &Places, aside: bool, w: &Watch) -> Finished {
     let sys = places.system_root.as_deref();
     let mut done = Finished::default();
     let mut r = sys.and_then(Remembered::read).unwrap_or_default();
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-    let mut parts: Vec<(&str, Result<setup::Plan, String>)> = Vec::new();
-    if let Some(l) = &req.local {
-        parts.push(("local", setup::plan_local(l, places)));
+    let planned = setup::plans(req, places);
+    let failed = planned.as_ref().err().cloned();
+    let parts = planned.unwrap_or_default();
+    // Looked at again just before: it may have changed since the choices were.
+    let why = parts.iter().flat_map(|(_, p)| setup::problems(p, places)).next();
+    if let Some(e) = failed.or(why) {
+        done.error = Some(format!("looking at what is there: {e}"));
+        return done;
     }
-    if let Some(pt) = &req.portable {
-        parts.push(("portable", setup::plan_portable(pt, places)));
+    if !aside {
+        done.in_way = parts.iter().flat_map(|(_, p)| setup::conflicts(p)).collect();
+        if !done.in_way.is_empty() {
+            return done;
+        }
     }
-    if parts.is_empty() {
-        parts.push(("here", setup::plan_here(&req.here, places)));
-    }
+    (w.tell)(Told::Total(parts.iter().fold(Size::default(), |n, (_, p)| n.plus(setup::need(p).size))));
     for (kind, plan) in parts {
-        let out = match plan {
-            Ok(plan) => {
-                done.program = done.program.or(plan.program.clone());
-                setup::run(&plan, places.os, sys, aside, say)
-            }
-            Err(e) => setup::Outcome { made: Vec::new(), error: Some(e) },
-        };
+        let program = plan.program.clone();
+        let out = setup::run(&plan, places.os, sys, aside, w);
         if kind != "here" && !out.made.is_empty() {
             r.installs.push(Install { kind: kind.into(), when: when.clone(), made: out.made.clone() });
         }
+        done.at = match &req.portable {
+            Some(pt) if kind == "portable" => Some(pt.at.join(setup::APP_DIR)),
+            _ => program.clone(),
+        };
+        done.program = done.program.or(program);
         done.made.extend(out.made);
+        done.cleared.extend(out.cleared);
+        done.left.extend(out.left);
         if out.error.is_some() {
             done.error = out.error;
             break;
         }
+    }
+    // Stopped or failed with nothing made: nothing was chosen.
+    if done.error.is_some() && done.made.is_empty() {
+        return done;
     }
     r.choice = req.chosen();
     r.data = match (&req.local, &req.here) {
@@ -627,15 +784,30 @@ fn work(req: &Request, places: &Places, aside: bool, say: &dyn Fn(String)) -> Fi
     if let Some(s) = sys
         && let Err(e) = r.write(s)
     {
-        done.error = done.error.or(Some(e));
+        done.error = done.error.or(Some(format!("noting the choice: {e}")));
     }
-    if req.local.is_none() && req.portable.is_none() && done.error.is_none() {
+    if done.error.is_some() {
+        return done;
+    }
+    if req.chosen() == Chosen::RunHere {
         done.note = Some("tangents keeps its files there from the next start.".into());
     } else if req.local.as_ref().is_some_and(|l| Some(l.data.as_path()) != sys) {
         done.note = Some("the installed copy keeps its files in the chosen folder from its first start.".into());
     }
-    say("done".into());
     done
+}
+
+/// " · N free", when known.
+fn free_words(free: Option<u64>) -> String {
+    free.map(|f| format!(" · {} free", setup::mb(f))).unwrap_or_default()
+}
+
+/// A thin line, filled as far as `done` (0 … 1).
+fn bar(done: f32) -> Element<'static, Message> {
+    let part = |share: f32, c: iced::Color| {
+        container(space()).width(Length::FillPortion(((share * 1000.0).round() as u16).max(1))).height(2).style(theme::hairline(c))
+    };
+    row![part(done, theme::accent()), part(1.0 - done, theme::line_strong())].width(Length::Fill).into()
 }
 
 /// Where the program ends up in folder `at`.
@@ -731,7 +903,7 @@ fn look_places() -> Places {
 }
 
 /// The look steps (`msg=setup`, `setup:first`, `setup:<local|portable|both|here-folder|
-/// here-other|none|progress|confirm|done|remove>`): the screen on the made-up places.
+/// here-other|none|progress|slow|stalled|quit|failed|confirm|done|remove>`): the screen on the made-up places.
 pub fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     let what = if name == "setup" { "" } else { name.strip_prefix("setup:")? };
     let places = look_places();
@@ -756,10 +928,22 @@ pub fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
             s.at = None;
             (s.local, s.portable) = (true, true);
         }
-        "progress" => {
-            s.local = true;
-            let line = "1 of 2 · /Applications/tangents.app · copying 84 mb of 180 mb".to_string();
-            s.job = Some(Arc::new(Mutex::new(Job { line, done: None })));
+        "progress" | "stalled" | "quit" => {
+            s.portable = true;
+            look_job(s, what);
+        }
+        "slow" => {
+            s.portable = true;
+            if let Some(p) = s.places.as_mut() {
+                p.fs = |_| Some(copying::Fs::Fat32);
+            }
+        }
+        "failed" => {
+            s.portable = true;
+            let file = base.join("Users/you/Downloads/tangents.app/Contents/Resources/samples/piano/c4.flac");
+            let error = Some(format!("copying the app: {}: no space left on device", s.places.as_ref().map(|p| p.shown(&file)).unwrap_or_default()));
+            let cleared = vec![base.join("Volumes/stick/tangents/.tangents.app.tangents-partial-4711")];
+            s.done = Some(Finished { error, cleared, ..Finished::default() });
         }
         "confirm" => {
             s.local = true;
@@ -770,6 +954,17 @@ pub fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     }
     s.refresh();
     Some(true)
+}
+
+/// A made-up copy under way, on a slow drive.
+fn look_job(s: &mut SetupState, what: &str) {
+    let ago = |secs| Instant::now().checked_sub(std::time::Duration::from_secs(secs)).unwrap_or_else(Instant::now);
+    let mut job = Job::new(ago(240));
+    job.told(Told::Total(Size { bytes: 159 << 20, files: 2104 }), ago(240));
+    job.told(Told::Step("copying the app", true), ago(240));
+    job.told(Told::Done(Size { bytes: 61 << 20, files: 812 }), ago(if what == "stalled" { 42 } else { 0 }));
+    s.quit = if what == "quit" { Quit::Asked } else { Quit::No };
+    s.job = Some(Arc::new(Mutex::new(job)));
 }
 
 fn look_done(s: &mut SetupState, base: &Path, removing: bool) {
@@ -786,7 +981,7 @@ fn look_done(s: &mut SetupState, base: &Path, removing: bool) {
     if removing {
         s.removing = s.remembered.as_ref().map(Remembered::local_made);
     } else {
-        s.done = Some(Finished { made, error: None, program: Some(base.join("Applications/tangents.app")), note: None });
+        s.done = Some(Finished { made, program: Some(base.join("Applications/tangents.app")), at: Some(base.join("Volumes/stick/tangents")), ..Finished::default() });
     }
 }
 
@@ -810,6 +1005,7 @@ mod tests {
         let mut p = Places::for_os(Os::Other, env, Some(base.join("dl/tangents")));
         p.volume_roots = vec![base.join("media")];
         p.free = plenty;
+        p.fs = |_| None;
         p
     }
 
@@ -928,17 +1124,74 @@ mod tests {
         a.setup_open(places(&dir), None, false, false);
         let _ = a.update(Message::Setup(SetupMsg::Local));
         let _ = a.update(Message::Setup(SetupMsg::Go));
+        wait(&mut a);
         assert_eq!(a.setup.confirm, std::slice::from_ref(&theirs));
         assert!(a.setup.job.is_none());
         let _ = a.update(Message::Setup(SetupMsg::Back));
         assert!(a.setup.confirm.is_empty());
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "another tangents");
         let _ = a.update(Message::Setup(SetupMsg::Go));
+        wait(&mut a);
         let _ = a.update(Message::Setup(SetupMsg::Aside));
         wait(&mut a);
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "exe");
         let aside = a.setup.done.as_ref().unwrap().made.iter().find(|m| m.what == What::MovedAside).cloned().unwrap();
         assert_eq!(std::fs::read_to_string(aside.path).unwrap(), "another tangents");
+    }
+
+    /// Closing the app during a copy asks; then the copy is stopped, and the app closes once it
+    /// has.
+    #[test]
+    fn quitting_during_a_copy_asks_then_stops_it() {
+        let dir = TempDir::new("tangents-setup-quit");
+        let mut a = app();
+        a.setup_open(places(&dir), None, false, false);
+        assert!(!a.setup_holds_quit(), "nothing under way");
+        let job = Arc::new(Mutex::new(Job::new(Instant::now())));
+        a.setup.job = Some(Arc::clone(&job));
+        let _ = a.update(Message::CloseRequested);
+        assert_eq!((a.setup.quit, a.setup.stopping), (Quit::Asked, false));
+        let _ = a.update(Message::Setup(SetupMsg::QuitNo));
+        assert_eq!(a.setup.quit, Quit::No);
+        let _ = a.update(Message::CloseRequested);
+        let _ = a.update(Message::Setup(SetupMsg::QuitYes));
+        assert!(job.lock().unwrap().stop.load(Ordering::Relaxed) && a.setup.stopping);
+        assert!(!a.setup_tick(), "not before it has stopped");
+        job.lock().unwrap().done = Some(Finished { error: Some(CANCELLED.into()), ..Finished::default() });
+        assert!(a.setup_tick(), "then it quits");
+        assert!(a.setup.job.is_none() && a.busy_reasons().iter().all(|r| *r != "setup"));
+    }
+
+    /// A failure leaves the choices as they were and can be tried again; nothing made, nothing
+    /// is remembered as chosen.
+    #[test]
+    fn a_failed_copy_can_be_tried_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new("tangents-setup-retry");
+        std::fs::create_dir_all(dir.join("dl")).unwrap();
+        std::fs::create_dir_all(dir.join("media/stick")).unwrap();
+        let exe = dir.join("dl/tangents");
+        std::fs::write(&exe, "exe").unwrap();
+        let mode = |m| std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000);
+        let mut a = app();
+        let p = places(&dir);
+        let sys = p.system_root.clone().unwrap();
+        a.setup_open(p, None, false, false);
+        let _ = a.update(Message::Setup(SetupMsg::Portable));
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        wait(&mut a);
+        let done = a.setup.done.clone().unwrap();
+        let e = done.error.unwrap();
+        assert!(e.starts_with("copying the app: ") && e.contains(&exe.display().to_string()), "{e}");
+        assert!(done.made.is_empty() && !dir.join("media/stick/tangents").exists());
+        assert_eq!(Remembered::read(&sys), None);
+        assert!(a.setup.ready());
+        mode(0o755);
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        wait(&mut a);
+        let done = a.setup.done.clone().unwrap();
+        assert_eq!((done.error, done.at), (None, Some(dir.join("media/stick/tangents"))));
     }
 
     #[test]

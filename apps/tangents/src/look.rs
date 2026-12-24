@@ -35,9 +35,9 @@
 //!   `project-panel` (the project panel on made-up projects, tags, notes and to-dos),
 //!   `session-rec` (recording, 1:23 on its third pass, made up), `session-made` (a made-up
 //!   finished session in the project), `sessions` (the toolbar's list), `session-page` (the
-//!   newest session's page), `session-style:<spectrum|notes|loudness|bands>`,
-//!   `session-zoom:<wave|sound|tangents>`, `session-head`, `session-export` (on that page: the
-//!   sound's picture, a strip zoomed, the playhead part way, the export's formats), `paste-setup` (the first bar's hits copied, four bars, the
+//!   newest session's page), `session-style:<spectrum|notes|loudness>`,
+//!   `session-zoom:<bands|sound|tangents|across>`, `session-head`, `session-todo`, `session-todos`, `session-export` (on that page: the
+//!   sound's picture, a strip or all of them zoomed, the playhead part way, a to-do typed or some made, the export's formats), `paste-setup` (the first bar's hits copied, four bars, the
 //!   playhead in bar 3), `paste`, `carry-ghost` (a hit dragged over a second drum track),
 //!   `autorepeat:<drums|canvas|roll|tab>` (autorepeat's ghosts after a hi-hat, a line or a
 //!   roll note; tab: filled, the next stage's ghosts)), `status:<words>` (an action's message,

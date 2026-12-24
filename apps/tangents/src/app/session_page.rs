@@ -1,7 +1,8 @@
 //! A session's page (stage 1), where a recording lands when it ends and where the project's
 //! tiles and the toolbar's session counter open one: its name (renamable), when, how long in
 //! time and bars, three pictures of it over one time scale to play, stop and scrub (see
-//! `session_strips`), a line of what was captured, "export audio…" (the master to a file, see
+//! `session_strips`) with the transport and what was captured over them at the right and a line
+//! to add a to-do under them (the project's own, pointing into the recording), "export audio…" (the master to a file, see
 //! `session_export`), delete, and a way back. The editable arrangement
 //! comes in the next stage; the page says so, quietly.
 //!
@@ -14,14 +15,15 @@ use super::{Message, Tangents};
 use super::session_strips::{Loading, Pictures};
 use crate::model::project::SessionPagePrefs;
 use crate::model::sessions::{self as ss, SessionMeta};
-use crate::model::strips::{Strip, VZoom, Z_MAX};
+use crate::model::jottings;
+use crate::model::strips::{Across, Strip, VZoom, Z_MAX};
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu;
 use crate::ui::theme::{self, CAPTION, TEXT_SM};
 use iced::widget::{Column, button, column, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Task};
-use soundcraft_playback::session_rec::{Listening, read_peaks};
+use soundcraft_playback::session_rec::Listening;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -43,7 +45,6 @@ const TILE_NAMED: usize = 2;
 pub struct Page {
     pub dir: PathBuf,
     pub meta: SessionMeta,
-    pub peaks: Vec<u8>,
     pub name: String,
     pub delete_armed: bool,
     pub listening: Option<Listening>,
@@ -62,6 +63,15 @@ pub struct Page {
     /// Each strip's vertical zoom (while the page is open), and the slider last let go.
     pub zoom: [VZoom; 3],
     let_go: Option<(Strip, f32, Instant)>,
+    /// The part of the recording the strips show.
+    pub across: Across,
+    /// Where the playhead was last put by hand (frames).
+    placed: Option<u64>,
+    /// The to-do being typed, whether it carries a time, and where the playhead was when the
+    /// typing began.
+    todo: String,
+    todo_timed: bool,
+    todo_from: Option<u64>,
     pub prefs: SessionPagePrefs,
     /// "export audio…" is open; what went wrong with the last one.
     pub exporting: bool,
@@ -72,6 +82,11 @@ impl Page {
     /// The playhead (frames).
     pub fn head(&self) -> u64 {
         self.listening.as_ref().map_or(self.at, Listening::position)
+    }
+
+    /// The time a to-do made now points at, seconds.
+    fn todo_at(&self) -> f64 {
+        self.placed.or(self.todo_from).unwrap_or_else(|| self.head()) as f64 / f64::from(self.meta.rate.max(1))
     }
 }
 
@@ -127,14 +142,12 @@ impl Tangents {
         };
         self.view.popup = None;
         self.player.stop();
-        let peaks = read_peaks(&dir.join(ss::PEAKS));
         let arrangement = crate::model::unroll::ArrangeMeta::read(&dir).ok();
         self.sess.arr = None;
         self.sess.page = Some(Page {
             dir,
             name: meta.name.clone(),
             meta,
-            peaks,
             delete_armed: false,
             listening: None,
             at: 0,
@@ -146,6 +159,11 @@ impl Tangents {
             as_it_is: false,
             zoom: [VZoom::default(); 3],
             let_go: None,
+            across: Across::default(),
+            placed: None,
+            todo: String::new(),
+            todo_timed: false,
+            todo_from: None,
             prefs: self.projects.store.as_ref().map(|s| s.prefs().session_page).unwrap_or_default(),
             exporting: false,
             export_error: None,
@@ -223,6 +241,12 @@ impl Tangents {
                 p.prefs.style = style;
             }),
             SessMsg::VZoom(..) | SessMsg::VZoomTo(..) | SessMsg::VZoomEnd(_) => self.page_zoom(&m),
+            SessMsg::Across(to) => {
+                if let Some(p) = &mut self.sess.page {
+                    p.across = to;
+                }
+            }
+            SessMsg::TodoInput(_) | SessMsg::TodoTimed | SessMsg::TodoAdd | SessMsg::TodoGo(_) => self.page_todo(m),
             SessMsg::ExportOpen => {
                 if let Some(p) = &mut self.sess.page {
                     p.exporting = !p.exporting;
@@ -271,6 +295,42 @@ impl Tangents {
             p.resume = true;
         }
         p.at = ((f64::from(x.clamp(0.0, 1.0)) * p.meta.frames as f64) as u64).min(p.meta.frames);
+        p.placed = Some(p.at);
+    }
+
+    /// The line under the strips; a to-do shown where it points.
+    fn page_todo(&mut self, m: SessMsg) {
+        if let SessMsg::TodoGo(id) = m {
+            let Some((session, at)) = self.projects.meta.todos.iter().find(|t| t.id == id).and_then(|t| t.mixdown.clone().zip(t.at)) else { return };
+            self.open_session_page(&session);
+            if let Some(secs) = self.sess.page.as_ref().map(|p| p.meta.seconds.max(1e-3)) {
+                self.page_seek((at / secs) as f32);
+            }
+            return;
+        }
+        let Some(p) = &mut self.sess.page else { return };
+        match m {
+            SessMsg::TodoInput(s) => {
+                p.todo_from = if s.is_empty() { None } else { p.todo_from.or_else(|| Some(p.head())) };
+                p.todo = s;
+            }
+            SessMsg::TodoTimed => p.todo_timed = !p.todo_timed,
+            _ => {
+                let (session, at) = (p.meta.id.clone(), p.todo_timed.then(|| p.todo_at()));
+                let words = std::mem::take(&mut p.todo);
+                p.todo_from = None;
+                let mut id = None;
+                self.projects.edit_jottings(|m| {
+                    id = jottings::add_todo(&mut m.todos, &words, crate::model::project::now());
+                    if let Some(t) = m.todos.iter_mut().find(|t| Some(t.id) == id) {
+                        (t.mixdown, t.at) = (Some(session), at);
+                    }
+                });
+                if id.is_some() {
+                    self.status = Some(("to-do added".into(), Instant::now()));
+                }
+            }
+        }
     }
 
     /// Upkeep: listening ends at the end of the file (the playhead back to the start).
@@ -351,7 +411,7 @@ impl Tangents {
             .on_input(|t| Message::Sess(SessMsg::NameInput(t)))
             .on_submit(Message::Sess(SessMsg::NameDone))
             .ruled(TITLE, [5.0, 8.0])
-            .width(Length::Fixed(480.0));
+            .width(Length::Fill);
         let m = &p.meta;
         let facts = format!(
             "{} · {} at {} bpm · {} {}",
@@ -372,9 +432,16 @@ impl Tangents {
         }
         let page = column![
             back,
-            column![name, text(facts).type_size(BODY).color(theme::text_dim())].spacing(8),
-            column![self.session_strips(p), page_transport(p)].spacing(14),
-            page_notes(p),
+            column![
+                row![
+                    column![name, text(facts).type_size(BODY).color(theme::text_dim())].spacing(8).width(Length::FillPortion(1)),
+                    column![page_transport(p), page_notes(p)].spacing(8).align_x(Alignment::End).width(Length::FillPortion(1)),
+                ]
+                .spacing(24)
+                .align_y(Alignment::End),
+                column![self.session_strips(p), page_todo_line(p)].spacing(6),
+            ]
+            .spacing(14),
             actions,
             self.page_arrangement(p),
         ]
@@ -465,11 +532,36 @@ fn page_transport(p: &Page) -> Element<'_, Message> {
     row![play, time, bar].spacing(16).align_y(Alignment::Center).into()
 }
 
+/// "Add a to-do": a line that shows no field until it is used, and whether it carries a time
+/// (and which).
+fn page_todo_line(p: &Page) -> Element<'_, Message> {
+    let field = text_input("add a to-do", &p.todo)
+        .on_input(|t| Message::Sess(SessMsg::TodoInput(t)))
+        .on_submit(Message::Sess(SessMsg::TodoAdd))
+        .ruled(theme::TEXT_MD, [4.0, 2.0])
+        .width(Length::Fill);
+    let line = theme::field(theme::field_h(theme::sz(theme::TEXT_MD), 4.0));
+    let field = field.style(move |t, status| {
+        let at_rest = matches!(status, text_input::Status::Active | text_input::Status::Hovered);
+        let style = line(t, status);
+        if at_rest { text_input::Style { background: iced::Color::TRANSPARENT.into(), ..style } } else { style }
+    });
+    let ink = if p.todo_timed { theme::text_dim() } else { theme::text_faint() };
+    let on: Element<'_, Message> = if p.todo_timed { icon(Icon::Check, 9.0, ink) } else { space().width(9).height(9).into() };
+    let tick = container(on).center(14).style(move |_: &iced::Theme| container::Style {
+        border: iced::Border { color: theme::fade(ink, 0.6), width: 1.0, radius: 4.0.into() },
+        ..container::Style::default()
+    });
+    let words = text(format!("at {}", ss::clock(p.todo_at()))).type_size(theme::TEXT_MD).color(ink);
+    let timed = button(row![tick, words].spacing(7).align_y(Alignment::Center)).padding([2, 4]).style(theme::icon_button(false)).on_press(Message::Sess(SessMsg::TodoTimed));
+    row![field, timed].spacing(16).align_y(Alignment::Center).padding(Padding { right: 22.0, ..Padding::ZERO }).into()
+}
+
 /// What was captured, and what to know about it.
 fn page_notes(p: &Page) -> Element<'_, Message> {
     let m = &p.meta;
-    let line = |t: String, c| text(t).type_size(SMALL).color(c);
-    let mut notes = Column::new().spacing(5).push(line(format!("captured: {}", summary_text(m)), theme::text_dim()));
+    let line = |t: String, c| text(t).type_size(SMALL).color(c).align_x(Alignment::End);
+    let mut notes = Column::new().spacing(5).align_x(Alignment::End).push(line(format!("captured: {}", summary_text(m)), theme::text_dim()));
     if m.edited {
         notes = notes.push(line("edited while recording: only the audio is exact".into(), theme::error()));
     }

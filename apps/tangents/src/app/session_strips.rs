@@ -1,8 +1,12 @@
-//! The session page's three strips over one time scale: the waveform, the sound's picture (one of
-//! four, see `model::sound_view`), and the session as tangents draws its projects (see
+//! The session page's three strips over one time scale: the sound's bands, its picture (one of
+//! three, see `model::sound_view`), and the session as tangents draws its projects (see
 //! `model::session_map`, `ui::tile`) with its chords and parts along the foot. One playhead runs
 //! through all three; a press or drag on any of them scrubs. Each zooms vertically by its slider
-//! or alt + scroll, and scrolls while part of it is out of view.
+//! or alt + scroll, and scrolls while part of it is out of view. Across they zoom together, as
+//! the editors' lanes do: cmd or ctrl + scroll, about the pointer; scrolling then moves them.
+//!
+//! The project's to-dos with a time in the recording are small marks along the top; a press on
+//! one takes the playhead there.
 //!
 //! The two pictures are worked out once, off the UI thread, and kept for the last few sessions
 //! opened; the strips draw from them, and again only when something they show changes.
@@ -14,7 +18,7 @@ use crate::model::preview::Preview;
 use crate::model::session_map::{self, SessionMap, Span};
 use crate::model::sessions as ss;
 use crate::model::sound_view::{self as sv, SoundView, Style};
-use crate::model::strips::{self, LANE_H, LANES_H, Strip, VZoom, Z_MAX};
+use crate::model::strips::{self, Across, LANE_H, LANES_H, Strip, VZoom, Z_MAX};
 use crate::model::unroll::{self as un, Sounded};
 use crate::ui::chord_block;
 use crate::ui::heat::{Band, heat};
@@ -23,7 +27,6 @@ use crate::ui::tile;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::widget::{canvas as canvas_of, column, container, row, space, stack, vertical_slider};
 use iced::{Alignment, Color, Element, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
-use soundcraft_playback::session_rec::{PEAK_FRAMES, peak_of};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +42,9 @@ const SPEC_LINES: usize = 64;
 /// A semitone quieter than this is not drawn.
 const NOTE_FLOOR: f32 = 0.06;
 const MARGIN: f32 = 2.0;
+/// A to-do's mark: its size, and how near it a press takes it.
+const MARK: f32 = 5.0;
+const MARK_NEAR: f32 = 7.0;
 
 /// Both pictures of a session.
 #[derive(Clone)]
@@ -132,7 +138,7 @@ impl Tangents {
         let mut col = column![].spacing(strips::GAP).width(Length::Fill);
         let mut sliders = column![].spacing(strips::GAP).width(SLIDER_W);
         for s in Strip::ALL {
-            col = col.push(strip(p, s, by_note));
+            col = col.push(strip(p, s, by_note, if s == Strip::Bands { self.page_marks(p) } else { Vec::new() }));
             let z = p.zoom[s.index()].z;
             let h = if s == Strip::Tangents { s.height() - LANES_H } else { s.height() };
             let slider = vertical_slider(0.0f32..=1.0, (z.ln() / Z_MAX.ln()).clamp(0.0, 1.0), move |t| Message::Sess(SessMsg::VZoom(s, t)))
@@ -144,7 +150,7 @@ impl Tangents {
                 .style(theme::zoom_slider);
             sliders = sliders.push(container(slider).height(s.height()).padding([4, 0]).align_x(Alignment::Center).width(Length::Fill));
         }
-        let head = canvas_of(Head { at: p.head(), frames: p.meta.frames }).width(Length::Fill).height(strips::stack_h());
+        let head = canvas_of(Head { at: strips::fraction_of(p.head(), p.meta.frames), across: p.across }).width(Length::Fill).height(strips::stack_h());
         let options = Style::ALL.iter().map(|k| (k.label().to_string(), *k == p.prefs.style, Some(Message::Sess(SessMsg::Style(*k))))).collect();
         let switch = container(crate::ui::controls::group(options)).style(|_: &Theme| container::Style {
             background: Some(fade(crate::ui::note_colour::ground(), 0.86).into()),
@@ -157,16 +163,39 @@ impl Tangents {
 }
 
 impl Tangents {
+    /// Where the project's open to-dos about this recording point, fractions of its length.
+    fn page_marks(&self, p: &Page) -> Vec<f32> {
+        let mine = self.projects.meta.todos.iter().filter(|t| !t.done && t.mixdown.as_ref() == Some(&p.meta.id));
+        mine.filter_map(|t| Some((t.at? / p.meta.seconds.max(1e-3)).clamp(0.0, 1.0) as f32)).collect()
+    }
+
     /// Screenshots: the open page's picture of the sound (`session-style:<spectrum|notes|
-    /// loudness|bands>`), a strip zoomed (`session-zoom:<wave|sound|tangents>`), the export's
-    /// formats, the playhead part way.
+    /// loudness>`), a strip zoomed (`session-zoom:<bands|sound|tangents>`) or all across
+    /// (`session-zoom:across`), the export's formats, the playhead part way, a to-do typed with
+    /// its time (`session-todo`), some made (`session-todos`).
     pub(super) fn look_session_page(&mut self, name: &str) -> bool {
         let m = match name.strip_prefix("session-").unwrap_or_default() {
             "export" => SessMsg::ExportOpen,
             "head" => SessMsg::Seek(0.62),
-            "zoom:wave" => SessMsg::VZoomTo(Strip::Wave, VZoom::default().zoomed(3.0, 0.5)),
+            "zoom:bands" => SessMsg::VZoomTo(Strip::Bands, VZoom::default().zoomed(3.0, 0.5)),
             "zoom:sound" => SessMsg::VZoomTo(Strip::Sound, VZoom::default().zoomed(3.0, 0.3)),
             "zoom:tangents" => SessMsg::VZoomTo(Strip::Tangents, VZoom::default().zoomed(3.0, 0.75)),
+            "zoom:across" => SessMsg::Across(Across::default().zoomed(6.0, 0.55, 1.0)),
+            "todo" => {
+                let _ = self.update(Message::Sess(SessMsg::Seek(0.47)));
+                let _ = self.update(Message::Sess(SessMsg::TodoTimed));
+                SessMsg::TodoInput("snare too loud here".into())
+            }
+            "todos" => {
+                let _ = self.update(Message::Sess(SessMsg::TodoTimed));
+                for (t, x) in [("softer kick", 0.21), ("longer tail", 0.73)] {
+                    let _ = self.update(Message::Sess(SessMsg::Seek(x)));
+                    let _ = self.update(Message::Sess(SessMsg::TodoInput(t.into())));
+                    let _ = self.update(Message::Sess(SessMsg::TodoAdd));
+                }
+                self.status = None;
+                SessMsg::TodoTimed
+            }
             other => match other.strip_prefix("style:").and_then(|l| Style::ALL.into_iter().find(|s| s.label() == l)) {
                 Some(s) => SessMsg::Style(s),
                 None => return false,
@@ -179,15 +208,15 @@ impl Tangents {
 
 /// One strip: its ground, its picture (where it is a grid of colours), and what is drawn and
 /// pressed over it.
-fn strip<'a>(p: &'a Page, s: Strip, by_note: bool) -> Element<'a, Message> {
-    let v = View { page: p, strip: s, by_note };
+fn strip<'a>(p: &'a Page, s: Strip, by_note: bool, marks: Vec<f32>) -> Element<'a, Message> {
+    let v = View { page: p, strip: s, by_note, marks };
     let key = v.key();
     let drawn = canvas_of(v).width(Length::Fill).height(Length::Fill);
     let style = p.prefs.style;
     let picture: Element<'a, Message> = match &p.pictures {
         Some(k) if s == Strip::Sound && !style.centred() => {
-            let (sound, zoom) = (&k.sound, p.zoom[s.index()]);
-            heat(key, move |size| if style == Style::Notes { note_bands(sound, zoom, size) } else { spectrum_bands(sound, zoom, size) })
+            let (sound, zoom, across) = (&k.sound, p.zoom[s.index()], p.across);
+            heat(key, move |size| if style == Style::Notes { note_bands(sound, zoom, across, size) } else { spectrum_bands(sound, zoom, across, size) })
         }
         _ => space().width(Length::Fill).height(Length::Fill).into(),
     };
@@ -214,7 +243,7 @@ fn ramp(v: f32) -> Color {
     theme::mix(a.1, b.1, (v - a.0) / (b.0 - a.0))
 }
 
-fn spectrum_bands(s: &SoundView, z: VZoom, size: Size) -> Vec<Band> {
+fn spectrum_bands(s: &SoundView, z: VZoom, across: Across, size: Size) -> Vec<Band> {
     let cols = size.width.clamp(2.0, SPEC_COLS) as usize;
     let table: Vec<Color> = (0..=255).map(|i| ramp(i as f32 / 255.0)).collect();
     let (lo, hi) = z.range();
@@ -225,8 +254,8 @@ fn spectrum_bands(s: &SoundView, z: VZoom, size: Size) -> Vec<Band> {
         let (a, t) = (r.floor(), r.fract());
         (0..cols)
             .map(|c| {
-                let span = s.span(c, cols);
-                let (p, q) = (s.spec_at(span, a as usize), s.spec_at(span, a as usize + 1));
+                let of = |row: usize| s.over(across, c, cols, |c| s.spec_at((c, c + 1), row));
+                let (p, q) = (of(a as usize), of(a as usize + 1));
                 table[((p + (q - p) * t).powf(1.35) * 255.0) as usize]
             })
             .collect()
@@ -240,7 +269,7 @@ fn spectrum_bands(s: &SoundView, z: VZoom, size: Size) -> Vec<Band> {
         .collect()
 }
 
-fn note_bands(s: &SoundView, z: VZoom, size: Size) -> Vec<Band> {
+fn note_bands(s: &SoundView, z: VZoom, across: Across, size: Size) -> Vec<Band> {
     let cols = size.width.clamp(2.0, SPEC_COLS) as usize;
     let ground = crate::ui::note_colour::ground();
     let inks = crate::ui::note_colour::table();
@@ -252,7 +281,8 @@ fn note_bands(s: &SoundView, z: VZoom, size: Size) -> Vec<Band> {
             continue;
         }
         let ink = inks[(usize::from(sv::NOTE_LO) + r) % 12];
-        let level = |c: usize| s.note_at(s.span(c, cols), r);
+        let levels: Vec<f32> = (0..cols).map(|c| s.over(across, c, cols, |c| s.note_at((c, c + 1), r))).collect();
+        let level = |c: usize| levels[c];
         let cells = (0..cols)
             .map(|c| {
                 // Drawn where it or a neighbour sounds, so it fades in and out.
@@ -270,12 +300,18 @@ struct View<'a> {
     page: &'a Page,
     strip: Strip,
     by_note: bool,
+    /// The to-dos' marks (fractions of the length).
+    marks: Vec<f32>,
 }
 
 #[derive(Default)]
 struct ViewState {
     pressed: bool,
+    /// The press took a to-do's mark (nothing to drag).
+    marked: bool,
     alt: bool,
+    /// Cmd or ctrl held: the wheel zooms across.
+    zoom: bool,
     drawn: canvas::Cache,
     key: Cell<u64>,
 }
@@ -291,13 +327,15 @@ impl View<'_> {
         let z = self.zoom();
         (theme::generation(), z.z.to_bits(), z.mid.to_bits(), self.by_note, self.page.prefs.style as u8).hash(&mut h);
         (&self.page.meta.id, self.page.meta.frames, self.page.pictures.is_some(), self.page.loading.is_some()).hash(&mut h);
+        (self.page.across.z.to_bits(), self.page.across.left.to_bits()).hash(&mut h);
+        self.marks.iter().for_each(|m| m.to_bits().hash(&mut h));
         h.finish()
     }
 
     /// Whether its heights are levels about its middle (then it only grows, never scrolls).
     fn centred(&self) -> bool {
         match self.strip {
-            Strip::Wave => true,
+            Strip::Bands => true,
             Strip::Sound => self.page.prefs.style.centred(),
             Strip::Tangents => false,
         }
@@ -308,26 +346,38 @@ impl View<'_> {
         if self.strip == Strip::Tangents { self.strip.height() - LANES_H } else { self.strip.height() }
     }
 
-    fn wheel(&self, delta: mouse::ScrollDelta, up: f32, alt: bool) -> Option<Action<Message>> {
-        let (dy, lines) = match delta {
-            mouse::ScrollDelta::Lines { y, .. } => (-y * crate::model::zoom_glide::LINE_PX, true),
-            mouse::ScrollDelta::Pixels { y, .. } => (-y, false),
+    fn wheel(&self, delta: mouse::ScrollDelta, at: Point, w: f32, state: &ViewState) -> Option<Action<Message>> {
+        let line = crate::model::zoom_glide::LINE_PX;
+        let (dx, dy, lines) = match delta {
+            mouse::ScrollDelta::Lines { x, y } => (-x * line, -y * line, true),
+            mouse::ScrollDelta::Pixels { x, y } => (-x, -y, false),
         };
-        if dy == 0.0 {
-            return None;
+        // The arrangement's step a notch would take many turns over these ranges.
+        let k = || (crate::model::zoom_glide::wheel_ln(dy, lines) * if lines { 5.0 } else { 2.0 }).exp();
+        let sent = |m: SessMsg| Some(Action::publish(Message::Sess(m)).and_capture());
+        let (z, across) = (self.zoom(), self.page.across);
+        if state.zoom {
+            return sent(SessMsg::Across(across.zoomed(k(), at.x, w)));
         }
-        let z = self.zoom();
-        let to = if alt {
-            // The arrangement's step a notch would take many turns over this range.
-            let k = (crate::model::zoom_glide::wheel_ln(dy, lines) * if lines { 5.0 } else { 2.0 }).exp() as f32;
-            z.zoomed(z.z * k, if self.centred() { 0.5 } else { up })
-        } else if !self.centred() && z.cut() {
-            z.panned(-dy / self.picture_h())
-        } else {
-            return None;
-        };
-        // At its end the page scrolls instead (never while zooming).
-        (to != z || alt).then(|| Action::publish(Message::Sess(SessMsg::VZoomTo(self.strip, to))).and_capture())
+        if state.alt {
+            let up = if self.centred() { 0.5 } else { 1.0 - at.y / self.picture_h() };
+            return sent(SessMsg::VZoomTo(self.strip, z.zoomed(z.z * k() as f32, up)));
+        }
+        if dx.abs() <= dy.abs() && !self.centred() && z.cut() {
+            let to = z.panned(-dy / self.picture_h());
+            return if to == z { None } else { sent(SessMsg::VZoomTo(self.strip, to)) };
+        }
+        // As the drum grid, which has nothing to scroll up and down either. At its end the page
+        // scrolls instead.
+        let to = across.scrolled(if dx.abs() > dy.abs() { dx } else { dy }, w);
+        if to == across { None } else { sent(SessMsg::Across(to)) }
+    }
+
+    /// The to-do's mark at `p`.
+    fn mark_at(&self, p: Point, w: f32) -> Option<f32> {
+        let off = |m: f32| (self.page.across.x(f64::from(m), w) - p.x).abs();
+        let near = self.marks.iter().copied().min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+        (off(near) <= MARK_NEAR && (0.0..=2.0 * MARK_NEAR).contains(&p.y)).then_some(near)
     }
 
     fn draw_on(&self, f: &mut Frame, theme_: &Theme) {
@@ -336,11 +386,11 @@ impl View<'_> {
         let pictures = p.pictures.as_ref();
         bar_lines(f, p, size);
         match (self.strip, pictures) {
-            (Strip::Wave, _) => wave(f, p, self.zoom(), size),
             (_, None) => {
                 let words = if p.loading.is_some() { "looking at the recording…" } else { "the recording could not be read" };
                 say(f, words, Point::new(size.width / 2.0, size.height / 2.0), theme::text_faint(), true);
             }
+            (Strip::Bands, Some(k)) => bands(f, &k.sound, self.zoom().z, p.across, size),
             (Strip::Sound, Some(k)) => match p.prefs.style {
                 Style::Spectrum => {
                     let at = |hz: f32| (hz / sv::F_LO).ln() / (sv::F_HI / sv::F_LO).ln();
@@ -351,19 +401,28 @@ impl View<'_> {
                     let at = |n: i32| (n as f32 + 0.5) / sv::NOTE_ROWS as f32;
                     scale(f, self.zoom(), size, (0..sv::NOTE_ROWS as i32 / 12).map(|o| (at(o * 12), format!("c{}", o + 1))));
                 }
-                Style::Loudness => loudness(f, &k.sound, self.zoom().z, size),
-                Style::Bands => bands(f, &k.sound, self.zoom().z, size),
+                Style::Loudness => loudness(f, &k.sound, self.zoom().z, p.across, size),
             },
             (Strip::Tangents, Some(k)) => {
                 let h = self.picture_h();
-                let look = tile::Look { size: Size::new(size.width, h), strength: 1.0, by_note: self.by_note, zoom: self.zoom(), corner: 0.0, ink: None };
+                let look = tile::Look { size: Size::new(size.width, h), strength: 1.0, by_note: self.by_note, zoom: self.zoom(), across: p.across, corner: 0.0, ink: None };
                 f.with_clip(Rectangle::with_size(look.size), |f| tile::paint(f, &k.map.picture, &look));
                 if empty(&k.map.picture) {
                     let words = if k.map.played { "no notes, hits or audio were heard" } else { "its log does not say what played" };
                     say(f, words, Point::new(size.width / 2.0, h / 2.0), theme::text_faint(), true);
                 }
-                lanes(f, theme_, &k.map, h, size.width, self.by_note);
+                f.with_clip(Rectangle::with_size(size), |f| lanes(f, theme_, &k.map, h, size.width, p.across, self.by_note));
             }
+        }
+        for x in self.marks.iter().map(|m| p.across.x(f64::from(*m), size.width)).filter(|x| (0.0..=size.width).contains(x)) {
+            let flag = Path::new(|b| {
+                b.move_to(Point::new(x - MARK, 0.0));
+                b.line_to(Point::new(x + MARK, 0.0));
+                b.line_to(Point::new(x, MARK * 1.4));
+                b.close();
+            });
+            f.fill(&flag, theme::text());
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, size.height)), Stroke::default().with_width(1.0).with_color(fade(theme::text(), 0.3)));
         }
         let edge = Path::rectangle(Point::new(0.5, 0.5), Size::new(size.width - 1.0, size.height - 1.0));
         f.stroke(&edge, Stroke::default().with_width(1.0).with_color(ink(16)));
@@ -394,13 +453,16 @@ fn bar_lines(f: &mut Frame, p: &Page, size: Size) {
     let bar = p.meta.bar_frames().max(1.0);
     let bars = (total / bar).ceil() as u64;
     let mut every = 1u64;
-    while bars > 0 && size.width / (bars as f32 / every as f32) < 8.0 {
+    while bars > 0 && size.width * p.across.z as f32 / (bars as f32 / every as f32) < 8.0 {
         every *= 2;
     }
     for b in (0..=bars).step_by(every as usize) {
-        let x = (b as f64 * bar / total * f64::from(size.width)) as f32;
+        let x = p.across.x(b as f64 * bar / total, size.width);
         if x > size.width {
             break;
+        }
+        if x < 0.0 {
+            continue;
         }
         let x = x.round() + 0.5;
         f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, size.height)), Stroke::default().with_width(1.0).with_color(ink(14)));
@@ -424,29 +486,6 @@ fn scale(f: &mut Frame, z: VZoom, size: Size, marks: impl Iterator<Item = (f32, 
     }
 }
 
-/// The master's waveform.
-fn wave(f: &mut Frame, p: &Page, z: VZoom, size: Size) {
-    let n = p.peaks.len();
-    if n == 0 {
-        return;
-    }
-    let mid = size.height / 2.0;
-    let cols = size.width.max(1.0) as usize;
-    // Each column the loudest of its peaks; the file's last peaks span the frames.
-    let per = (p.meta.frames.max(1) as f64 / PEAK_FRAMES as f64) / cols as f64;
-    let path = Path::new(|b| {
-        for c in 0..cols {
-            let a = ((c as f64 * per) as usize).min(n - 1);
-            let e = (((c + 1) as f64 * per) as usize).clamp(a + 1, n.max(a + 1));
-            let peak = p.peaks.get(a..e).map_or(0.0, |s| s.iter().copied().map(peak_of).fold(0.0, f32::max));
-            let y = (peak.sqrt() * (mid - MARGIN) * z.z).clamp(0.5, mid);
-            b.move_to(Point::new(c as f32 + 0.5, mid - y));
-            b.line_to(Point::new(c as f32 + 0.5, mid + y));
-        }
-    });
-    f.stroke(&path, Stroke::default().with_width(1.0).with_color(fade(theme::spectrum(), 0.75)));
-}
-
 /// The shape between two heights at each of `cols` columns across `w`.
 fn ribbon(cols: usize, w: f32, top: impl Fn(usize) -> f32, bottom: impl Fn(usize) -> f32) -> Path {
     let x = |c: usize| (c as f32 + 0.5) / cols as f32 * w;
@@ -463,12 +502,11 @@ fn ribbon(cols: usize, w: f32, top: impl Fn(usize) -> f32, bottom: impl Fn(usize
 
 /// The left channel up and the right one down from the middle, the peaks faint behind the rms;
 /// a line sways to the louder side.
-fn loudness(f: &mut Frame, s: &SoundView, z: f32, size: Size) {
+fn loudness(f: &mut Frame, s: &SoundView, z: f32, across: Across, size: Size) {
     let mid = size.height / 2.0;
     let cols = (size.width as usize).max(2);
     let of = |c: usize, ch: usize, peak: bool| {
-        let (a, b) = s.span(c, cols);
-        s.loud.get(a..b).into_iter().flatten().map(|l| if peak { l.peak[ch] } else { l.rms[ch] }).fold(0.0, f32::max)
+        s.over(across, c, cols, |c| s.loud.get(c).map_or(0.0, |l| if peak { l.peak[ch] } else { l.rms[ch] }))
     };
     let y = |v: f32| (v.sqrt() * (mid - MARGIN) * z).min(mid);
     for (peak, color) in [(true, fade(theme::spectrum(), 0.26)), (false, fade(theme::spectrum(), 0.8))] {
@@ -497,18 +535,11 @@ fn loudness(f: &mut Frame, s: &SoundView, z: f32, size: Size) {
 const BAND_NAMES: [&str; sv::BANDS] = ["sub", "low", "mid", "high", "air"];
 
 /// The bands stacked about the middle, the lowest at the bottom.
-fn bands(f: &mut Frame, s: &SoundView, z: f32, size: Size) {
+fn bands(f: &mut Frame, s: &SoundView, z: f32, across: Across, size: Size) {
     let mid = size.height / 2.0;
     let cols = (size.width as usize).max(2);
     let at: Vec<[f32; sv::BANDS]> = (0..cols)
-        .map(|c| {
-            let (a, b) = s.span(c, cols);
-            let mut out = [0.0f32; sv::BANDS];
-            for v in s.bands.get(a..b).into_iter().flatten() {
-                (0..sv::BANDS).for_each(|i| out[i] = out[i].max(v[i]));
-            }
-            out
-        })
+        .map(|c| std::array::from_fn(|i| s.over(across, c, cols, |c| s.bands.get(c).map_or(0.0, |b| b[i]))))
         .collect();
     let edge = |c: usize, i: usize| {
         let all: f32 = at[c].iter().sum();
@@ -536,7 +567,7 @@ fn band_ink(i: usize) -> Color {
 }
 
 /// The chords and the parts over time, as blocks along the foot from height `top` on.
-fn lanes(f: &mut Frame, theme_: &Theme, m: &SessionMap, top: f32, w: f32, by_note: bool) {
+fn lanes(f: &mut Frame, theme_: &Theme, m: &SessionMap, top: f32, w: f32, across: Across, by_note: bool) {
     f.fill_rectangle(Point::new(0.0, top), Size::new(w, 1.0), ink(18));
     if !m.harmony {
         let words = "chords and parts were not logged when this was recorded";
@@ -548,7 +579,7 @@ fn lanes(f: &mut Frame, theme_: &Theme, m: &SessionMap, top: f32, w: f32, by_not
         return;
     }
     for c in &m.chords {
-        let r = block_at(c, top + 2.0, w);
+        let Some(r) = block_at(c, top + 2.0, w, across) else { continue };
         let Sounded { root, tones, words } = &c.what;
         let inks: Vec<Color> = if by_note { tones.iter().map(|t| super::chords::root_ink(*t)).collect() } else { Vec::new() };
         let tint = root.filter(|_| by_note).map(super::chords::root_ink);
@@ -556,7 +587,7 @@ fn lanes(f: &mut Frame, theme_: &Theme, m: &SessionMap, top: f32, w: f32, by_not
         chord_block::draw(f, theme_, r, &chord_block::Block { words, tint, inks: &inks, on: true, hot: false });
     }
     for p in &m.parts {
-        let r = block_at(p, top + 2.0 + LANE_H, w);
+        let Some(r) = block_at(p, top + 2.0 + LANE_H, w, across) else { continue };
         f.fill(&Path::rounded_rectangle(r.position(), r.size(), 3.0.into()), ink(18));
         if chord_block::words_w(&p.what) + 8.0 < r.width {
             say(f, &p.what, Point::new(r.x + 6.0, r.y + r.height / 2.0), theme::text_dim(), false);
@@ -564,32 +595,40 @@ fn lanes(f: &mut Frame, theme_: &Theme, m: &SessionMap, top: f32, w: f32, by_not
     }
 }
 
-fn block_at<T>(s: &Span<T>, y: f32, w: f32) -> Rectangle {
-    Rectangle { x: s.from * w + 0.5, y, width: ((s.to - s.from) * w - 1.0).max(1.0), height: LANE_H - 2.0 }
+/// The part of a block in view, its words with it.
+fn block_at<T>(s: &Span<T>, y: f32, w: f32, across: Across) -> Option<Rectangle> {
+    let (a, b) = (across.x(f64::from(s.from), w).max(0.0), across.x(f64::from(s.to), w).min(w));
+    (b > 0.0 && a < w).then(|| Rectangle { x: a + 0.5, y, width: (b - a - 1.0).max(1.0), height: LANE_H - 2.0 })
 }
 
 impl canvas::Program<Message> for View<'_> {
     type State = ViewState;
 
     fn update(&self, state: &mut ViewState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Message>> {
-        let seek = |p: Point| Action::publish(Message::Sess(SessMsg::Seek(strips::fraction_at(p.x - bounds.x, bounds.width)))).and_capture();
+        let seek = |p: Point| Action::publish(Message::Sess(SessMsg::Seek(self.page.across.at(p.x - bounds.x, bounds.width)))).and_capture();
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                cursor.position_in(bounds)?;
+                let at = cursor.position_in(bounds)?;
+                if let Some(m) = self.mark_at(at, bounds.width) {
+                    // (Let go, a playback it paused goes on from there.)
+                    state.marked = true;
+                    return Some(Action::publish(Message::Sess(SessMsg::Seek(m))).and_capture());
+                }
                 state.pressed = true;
                 Some(seek(cursor.position()?))
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => Some(seek(cursor.position()?)),
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
-                state.pressed = false;
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed || state.marked => {
+                (state.pressed, state.marked) = (false, false);
                 Some(Action::publish(Message::Sess(SessMsg::SeekEnd)).and_capture())
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let at = cursor.position_in(bounds)?;
-                self.wheel(*delta, 1.0 - at.y / self.picture_h(), state.alt)
+                self.wheel(*delta, at, bounds.width, state)
             }
             Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
                 state.alt = m.alt();
+                state.zoom = m.command() || m.control();
                 None
             }
             _ => None,
@@ -611,8 +650,9 @@ impl canvas::Program<Message> for View<'_> {
 
 /// The one playhead, through all the strips (it takes no events).
 struct Head {
-    at: u64,
-    frames: u64,
+    /// Where it is, a fraction of the length.
+    at: f64,
+    across: Across,
 }
 
 impl canvas::Program<Message> for Head {
@@ -620,7 +660,10 @@ impl canvas::Program<Message> for Head {
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let x = strips::x_of(self.at, self.frames, bounds.width);
+        let x = self.across.x(self.at, bounds.width);
+        if !(-0.5..=bounds.width + 0.5).contains(&x) {
+            return Vec::new();
+        }
         f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, bounds.height)), Stroke::default().with_width(1.5).with_color(theme::accent()));
         vec![f.into_geometry()]
     }
@@ -659,7 +702,7 @@ mod tests {
 
     /// Mouse and wheel events on strip `s`, 800 wide at (30, 40), and what they send.
     fn on_strip(a: &Tangents, s: Strip, state: &mut ViewState, e: iced::Event, at: Point) -> Option<SessMsg> {
-        let v = View { page: page(a), strip: s, by_note: true };
+        let v = View { page: page(a), strip: s, by_note: true, marks: a.page_marks(page(a)) };
         let b = Rectangle::new(Point::new(30.0, 40.0), Size::new(800.0, s.height()));
         match v.update(state, &e, b, mouse::Cursor::Available(at))?.into_inner().0? {
             Message::Sess(m) => Some(m),
@@ -684,7 +727,7 @@ mod tests {
                 send(&mut a, m);
                 let total = page(&a).meta.frames;
                 assert!((page(&a).head() as f64 - total as f64 * f64::from(frac)).abs() <= 1.0);
-                assert!((strips::x_of(page(&a).head(), total, 800.0) - frac * 800.0).abs() < 0.5, "the playhead under the pointer");
+                assert!((page(&a).across.x(strips::fraction_of(page(&a).head(), total), 800.0) - frac * 800.0).abs() < 0.5, "the playhead under the pointer");
             }
             let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
             assert!(matches!(on_strip(&a, s, &mut st, up, Point::new(300.0, 50.0)), Some(SessMsg::SeekEnd)));
@@ -706,7 +749,7 @@ mod tests {
             assert!(z.z > 1.5, "{s:?} {z:?}");
             st.alt = false;
             let m = on_strip(&a, s, &mut st, wheel(-1.0), at);
-            assert_eq!(m.is_some(), s != Strip::Wave, "the waveform only grows");
+            assert_eq!(m.is_some(), s != Strip::Bands, "the bands only grow");
             if let Some(m) = m {
                 send(&mut a, m);
                 assert!(page(&a).zoom[s.index()].mid < z.mid);
@@ -719,19 +762,101 @@ mod tests {
         }
     }
 
+    /// Cmd or ctrl + scroll zooms all the strips across, about the pointer; scrolling then moves
+    /// them, and scrubbing and the playhead follow.
+    #[test]
+    fn cmd_scroll_zooms_every_strip_across_about_the_pointer() {
+        let (mut a, _d) = on_a_page();
+        let wheel = |x, y| iced::Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x, y } });
+        let at = Point::new(430.0, 60.0);
+        for m in [iced::keyboard::Modifiers::COMMAND, iced::keyboard::Modifiers::CTRL] {
+            for s in Strip::ALL {
+                send(&mut a, SessMsg::Across(Across::default()));
+                let mut st = ViewState::default();
+                assert!(on_strip(&a, s, &mut st, wheel(3.0, 0.0), at).is_none(), "whole: nothing to scroll");
+                let held = iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m));
+                assert!(on_strip(&a, s, &mut st, held, at).is_none());
+                let to = on_strip(&a, s, &mut st, wheel(0.0, 9.0), at).unwrap();
+                send(&mut a, to);
+                let v = page(&a).across;
+                assert!(v.z > 2.0 && (v.at(400.0, 800.0) - 0.5).abs() < 1e-5, "{s:?} {v:?}");
+                st.zoom = false;
+                for (dx, dy) in [(-2.0, 0.0), (0.0, -2.0)] {
+                    let was = page(&a).across;
+                    let to = on_strip(&a, s, &mut st, wheel(dx, dy), at).unwrap();
+                    send(&mut a, to);
+                    assert!(page(&a).across.left > was.left && page(&a).across.z == was.z);
+                }
+                let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+                let to = on_strip(&a, s, &mut st, press, at).unwrap();
+                send(&mut a, to);
+                let p = page(&a);
+                assert!((p.across.x(strips::fraction_of(p.head(), p.meta.frames), 800.0) - 400.0).abs() < 2.0, "the playhead under the pointer");
+            }
+        }
+    }
+
+    /// A to-do made on the page is the project's own, and says which recording and where in it:
+    /// where the playhead was last put by hand, else where it was when the typing began.
+    #[test]
+    fn a_todo_from_the_page_points_into_the_recording() {
+        let (mut a, _d) = on_a_page();
+        let (id, secs) = (page(&a).meta.id.clone(), page(&a).meta.seconds);
+        let add = |a: &mut Tangents, t: &str| {
+            for i in 1..=t.len() {
+                send(a, SessMsg::TodoInput(t[..i].into()));
+            }
+            send(a, SessMsg::TodoAdd);
+            a.projects.meta.todos.last().cloned().unwrap()
+        };
+        let t = add(&mut a, "plain");
+        assert_eq!((t.text.as_str(), t.mixdown.as_ref(), t.at), ("plain", Some(&id), None));
+        send(&mut a, SessMsg::TodoTimed);
+        // Never put anywhere by hand: where it was as the typing began, not as it ended.
+        let frames = page(&a).meta.frames;
+        a.sess.page.as_mut().unwrap().at = frames / 4;
+        send(&mut a, SessMsg::TodoInput("k".into()));
+        a.sess.page.as_mut().unwrap().at = frames / 2;
+        let t = add(&mut a, "kick");
+        assert!((t.at.unwrap() - secs / 4.0).abs() < 0.01, "{t:?}");
+        // Put there by hand: that, wherever it plays on to.
+        send(&mut a, SessMsg::Seek(0.75));
+        send(&mut a, SessMsg::SeekEnd);
+        a.sess.page.as_mut().unwrap().at = frames / 8;
+        let t = add(&mut a, "hat");
+        assert!((t.at.unwrap() - secs * 0.75).abs() < 0.01, "{t:?}");
+        // Nothing typed, nothing made.
+        send(&mut a, SessMsg::TodoInput("  ".into()));
+        send(&mut a, SessMsg::TodoAdd);
+        assert_eq!(a.projects.meta.todos.len(), 3);
+        // Its mark takes the playhead there; so does the to-do itself, from the project panel.
+        let mut st = ViewState::default();
+        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let m = on_strip(&a, Strip::Bands, &mut st, press, Point::new(30.0 + 603.0, 44.0)).unwrap();
+        assert!(matches!(m, SessMsg::Seek(f) if (f - 0.75).abs() < 1e-3), "{m:?}");
+        send(&mut a, SessMsg::Close);
+        send(&mut a, SessMsg::TodoGo(t.id));
+        assert!((page(&a).head() as f64 / frames as f64 - 0.75).abs() < 0.01);
+        // Kept with the project.
+        a.projects.save(&mut a.studio).unwrap();
+        let kept = a.projects.store.as_ref().unwrap().list();
+        let me = kept.iter().find(|p| p.id == a.projects.meta.id).unwrap();
+        assert_eq!(me.todos, a.projects.meta.todos);
+    }
+
     #[test]
     fn the_style_and_the_format_are_kept_and_the_pictures_made_once() {
         let (mut a, _d) = on_a_page();
         assert_eq!((page(&a).prefs.style, page(&a).prefs.format), (Style::Spectrum, crate::encode::Format::Wav));
         send(&mut a, SessMsg::VZoom(Strip::Sound, 0.6));
-        send(&mut a, SessMsg::Style(Style::Bands));
+        send(&mut a, SessMsg::Style(Style::Loudness));
         assert_eq!(page(&a).zoom[1], VZoom::default(), "another picture, another range");
         send(&mut a, SessMsg::ExportFormat(crate::encode::Format::Mp3Low));
         let id = page(&a).meta.id.clone();
         let first = Arc::clone(&page(&a).pictures.as_ref().unwrap().sound);
         send(&mut a, SessMsg::Close);
         send(&mut a, SessMsg::Open(id));
-        assert_eq!((page(&a).prefs.style, page(&a).prefs.format), (Style::Bands, crate::encode::Format::Mp3Low));
+        assert_eq!((page(&a).prefs.style, page(&a).prefs.format), (Style::Loudness, crate::encode::Format::Mp3Low));
         assert!(Arc::ptr_eq(&first, &page(&a).pictures.as_ref().unwrap().sound), "kept, not made again");
         assert!(!a.sess.busy(), "nothing left to tick for");
     }

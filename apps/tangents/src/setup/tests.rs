@@ -38,6 +38,7 @@ fn places_in(base: &Path, os: Os, exe: &str) -> Places {
     }
     p.volume_roots = vec![base.join("Volumes")];
     p.free = plenty;
+    p.fs = some_drive;
     p
 }
 
@@ -46,7 +47,15 @@ fn write(p: &Path, s: &str) {
     std::fs::write(p, s).unwrap();
 }
 
-fn quiet(_: String) {}
+/// A run nobody watches.
+fn quiet() -> Watch<'static> {
+    static GO: AtomicBool = AtomicBool::new(false);
+    Watch::new(&|_| (), &GO)
+}
+
+fn some_drive(_: &Path) -> Option<Fs> {
+    Some(Fs::Other)
+}
 
 // ---- the data folder ----------------------------------------------------------------------
 
@@ -308,16 +317,16 @@ fn portable_and_run_from_here_on_each_system() {
         assert_eq!(dests(&plan_here(&Here::System, &p).unwrap()), ["pointer None"]);
         assert_eq!(dests(&plan_here(&Here::Other("/b/x".into()), &p).unwrap()), ["dir /b/x", "pointer Some(\"/b/x\")"]);
     }
-    // Both ticked: one plan, the local program the one to open.
+    // Both ticked: a plan each, the local program the one to open.
     let p = places_in(base, Os::Other, "dl/tangents");
     let r = Request {
         local: Some(Local { program: "/b/opt".into(), data: p.system_root.clone().unwrap(), desktop: false, menu: false }),
         portable: Some(Portable { at: "/b/Volumes/Stick".into(), copy_from: None }),
         here: Here::ThisFolder,
     };
-    let both = plan(&r, &p).unwrap();
-    assert_eq!(both.program, Some("/b/opt/tangents/tangents".into()));
-    assert_eq!(both.steps.len(), 3 + 3);
+    let both = plans(&r, &p).unwrap();
+    assert_eq!(both[0].1.program, Some("/b/opt/tangents/tangents".into()));
+    assert_eq!(both.iter().map(|(kind, plan)| (*kind, plan.steps.len())).collect::<Vec<_>>(), [("local", 3), ("portable", 3)]);
     assert_eq!(r.chosen(), Chosen::LocalAndPortable);
     assert_eq!(Request::default().chosen(), Chosen::RunHere);
 }
@@ -341,7 +350,7 @@ fn unwritable_places_and_too_little_space_are_said() {
     let l = Local { program: dir.join("opt"), ..l };
     let plan = plan_local(&l, &p).unwrap();
     assert!(problems(&plan, &p).is_empty());
-    assert_eq!(need(&plan), 4096);
+    assert_eq!(need(&plan).size.bytes, 4096);
     p.free = little;
     let why = problems(&plan, &p);
     assert!(why.len() == 1 && why[0].starts_with("not enough free space: needs 9 mb"), "{why:?}");
@@ -368,8 +377,8 @@ fn a_data_copy_leaves_one_computers_things_behind() {
     }
     let to = dir.join("stick/tangents-data");
     let plan = Plan { steps: vec![Step::Copy { from: src.clone(), to: to.clone(), how: How::Data, what: What::Data }], program: None };
-    assert_eq!(need(&plan), 3);
-    let out = run(&plan, Os::Other, None, false, &quiet);
+    assert_eq!(need(&plan).size, Size { bytes: 3, files: 3 });
+    let out = run(&plan, Os::Other, None, false, &quiet());
     assert_eq!(out.error, None);
     let mut got: Vec<String> = Vec::new();
     for e in walk(&to) {
@@ -408,7 +417,7 @@ fn a_copy_is_all_or_nothing_and_never_overwrites() {
     std::fs::set_permissions(src.join("b/unreadable"), std::fs::Permissions::from_mode(0o000)).unwrap();
     let to = dir.join("out/thing");
     let plan = Plan { steps: vec![Step::Copy { from: src.clone(), to: to.clone(), how: How::Plain, what: What::Program }], program: None };
-    let out = run(&plan, Os::Other, None, false, &quiet);
+    let out = run(&plan, Os::Other, None, false, &quiet());
     assert!(out.error.is_some(), "a file that cannot be read stops it");
     assert!(!to.exists(), "nothing half made in its place");
     let left: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().flatten().collect();
@@ -419,11 +428,11 @@ fn a_copy_is_all_or_nothing_and_never_overwrites() {
     // Something different there: refused, untouched.
     write(&to.join("mine"), "the owner's");
     assert_eq!(conflicts(&plan), std::slice::from_ref(&to));
-    let out = run(&plan, Os::Other, None, false, &quiet);
+    let out = run(&plan, Os::Other, None, false, &quiet());
     assert!(out.error.as_deref().is_some_and(|e| e.contains("is there already")));
     assert_eq!(std::fs::read_to_string(to.join("mine")).unwrap(), "the owner's");
     // With the owner's say-so it is moved aside, kept, and the copy takes its place.
-    let out = run(&plan, Os::Other, None, true, &quiet);
+    let out = run(&plan, Os::Other, None, true, &quiet());
     assert_eq!(out.error, None);
     assert!(to.join("a").exists() && !to.join("mine").exists());
     let aside = out.made.iter().find(|m| m.what == What::MovedAside).unwrap();
@@ -431,7 +440,7 @@ fn a_copy_is_all_or_nothing_and_never_overwrites() {
     assert_eq!(std::fs::read_to_string(aside.path.join("mine")).unwrap(), "the owner's");
     // The same thing there already: nothing to do, nothing in the way.
     assert!(conflicts(&plan).is_empty());
-    let again = run(&plan, Os::Other, None, false, &quiet);
+    let again = run(&plan, Os::Other, None, false, &quiet());
     assert_eq!(again, Outcome::default());
 }
 
@@ -443,7 +452,7 @@ fn run_from_here_in_this_folder_makes_the_portable_folder() {
     let exe = dir.join("app/tangents");
     let is_dir = |q: &Path| q.is_dir();
     assert_eq!(portable::decide(Os::Other, Some(&exe), is_dir, portable::can_write), portable::Choice::System);
-    let out = run(&plan_here(&Here::ThisFolder, &p).unwrap(), Os::Other, p.system_root.as_deref(), false, &quiet);
+    let out = run(&plan_here(&Here::ThisFolder, &p).unwrap(), Os::Other, p.system_root.as_deref(), false, &quiet());
     assert_eq!(out.error, None);
     let made = dir.join("app").join(DIR);
     assert!(made.is_dir());
@@ -464,7 +473,7 @@ fn a_local_install_is_recorded_and_removed_leaving_the_owners_files() {
     // A desktop entry of the owner's own is in the way: moved aside, kept.
     write(&dir.join("home/Desktop/tangents.desktop"), "the owner's own");
     assert_eq!(conflicts(&plan), [dir.join("home/Desktop/tangents.desktop")]);
-    let out = run(&plan, Os::Other, Some(&sys), true, &quiet);
+    let out = run(&plan, Os::Other, Some(&sys), true, &quiet());
     assert_eq!(out.error, None);
     let prog = dir.join("home/.local/opt/tangents/tangents");
     assert_eq!(std::fs::read_to_string(&prog).unwrap(), "exe");
@@ -511,7 +520,7 @@ fn the_packed_app_is_installed_and_copied_with_its_sounds_and_licences() {
     assert_eq!(p.packed(), Some(dir.join("dl/tangents")));
     let sys = p.system_root.clone().unwrap();
     let l = Local { program: p.programs[0].clone(), data: sys.clone(), desktop: false, menu: false };
-    let out = run(&plan_local(&l, &p).unwrap(), Os::Other, Some(&sys), true, &quiet);
+    let out = run(&plan_local(&l, &p).unwrap(), Os::Other, Some(&sys), true, &quiet());
     assert_eq!(out.error, None);
     let app = dir.join("home/.local/opt/tangents");
     assert_eq!(std::fs::read_to_string(app.join("bin/tangents")).unwrap(), "exe");
@@ -526,7 +535,7 @@ fn the_packed_app_is_installed_and_copied_with_its_sounds_and_licences() {
     let pt = Portable { at: dir.join("Volumes/stick"), copy_from: None };
     std::fs::create_dir_all(&pt.at).unwrap();
     let plan = plan_portable(&pt, &p).unwrap();
-    let out = run(&plan, Os::Other, Some(&sys), true, &quiet);
+    let out = run(&plan, Os::Other, Some(&sys), true, &quiet());
     assert_eq!(out.error, None);
     let top = dir.join("Volumes/stick/tangents");
     assert_eq!(plan.program, Some(top.join("bin/tangents")));
@@ -569,7 +578,7 @@ fn a_bundle_copy_keeps_its_signature() {
     let p = places_in(&dir, Os::Mac, "dl/tangents.app/Contents/MacOS/tangents");
     let l = Local { program: dir.join("Applications"), data: p.system_root.clone().unwrap(), desktop: false, menu: false };
     let plan = plan_local(&l, &p).unwrap();
-    let out = run(&Plan { steps: plan.steps[..1].to_vec(), program: None }, Os::Mac, None, false, &quiet);
+    let out = run(&Plan { steps: plan.steps[..1].to_vec(), program: None }, Os::Mac, None, false, &quiet());
     assert_eq!(out.error, None);
     let copy = dir.join("Applications/tangents.app");
     assert!(ok(Command::new("codesign").arg("-v").arg(&copy)), "the copy's signature is valid");
@@ -580,4 +589,181 @@ fn a_bundle_copy_keeps_its_signature() {
     assert_eq!(String::from_utf8_lossy(&attr.stdout).trim(), "kept");
     // Copied again: the same, nothing to do.
     assert!(conflicts(&plan).is_empty());
+}
+
+// ---- under way ------------------------------------------------------------------------------
+
+use super::copying::{FAT32_MAX as LARGEST, Meter, STALL, Told, by_tool, fs_in_mounts, partial_name, partial_pid};
+use std::time::{Duration, Instant};
+
+fn one_copy(from: &Path, to: &Path) -> Plan {
+    Plan {
+        steps: vec![
+            Step::Dir { path: to.parent().unwrap().to_path_buf(), what: What::Folder },
+            Step::Copy { from: from.to_path_buf(), to: to.to_path_buf(), how: How::Plain, what: What::Program },
+        ],
+        program: None,
+    }
+}
+
+#[test]
+fn the_meter_counts_by_bytes_and_says_a_slow_drive_and_a_stall() {
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let total = Size { bytes: 100_000_000, files: 1000 };
+    let mut m = Meter::new(total, t0);
+    m.step(true, t0);
+    assert_eq!((m.fraction(), m.stalled(at(1)), m.slow(at(1))), (0.0, None, None));
+    m.at(Size { bytes: 25_000_000, files: 100 }, at(20));
+    assert!((m.fraction() - 0.25).abs() < 1e-6);
+    // Mostly small files: far more than three times as long to go.
+    let left = m.slow(at(20)).unwrap();
+    assert!(left > 100.0 && left < 300.0, "{left}");
+    assert_eq!(m.stalled(at(20) + STALL / 2), None);
+    assert!(m.stalled(at(20) + STALL).is_some());
+    m.wait_on(at(60));
+    assert_eq!(m.stalled(at(61)), None, "waited on");
+    assert!(m.stalled(at(60) + STALL).is_some());
+    // The same again is not progress; checking does not write, so it does not stall.
+    m.at(Size { bytes: 25_000_000, files: 100 }, at(95));
+    assert!(m.stalled(at(96)).is_some());
+    m.step(false, at(96));
+    assert_eq!(m.stalled(at(900)), None);
+    // Never past the end; a fast drive is not called slow.
+    m.at(Size { bytes: 200_000_000, files: 2000 }, at(97));
+    assert_eq!((m.fraction(), m.done), (1.0, total));
+    let mut fast = Meter::new(total, t0);
+    fast.at(Size { bytes: 60_000_000, files: 600 }, at(6));
+    assert_eq!(fast.slow(at(6)), None);
+    assert_eq!(Meter::new(Size::default(), t0).fraction(), 0.0);
+}
+
+#[test]
+fn a_run_says_its_steps_and_every_byte() {
+    let dir = TempDir::new("tangents-setup-told");
+    write(&dir.join("src/a"), "aaaa");
+    write(&dir.join("src/b/c"), "cc");
+    let told = std::cell::RefCell::new(Vec::new());
+    let (tell, stop) = (|t: Told| told.borrow_mut().push(t), AtomicBool::new(false));
+    let out = run(&one_copy(&dir.join("src"), &dir.join("stick/tangents/thing")), Os::Other, None, false, &Watch::new(&tell, &stop));
+    assert_eq!(out.error, None);
+    let told = told.into_inner();
+    let steps: Vec<&str> = told.iter().filter_map(|t| if let Told::Step(s, _) = t { Some(*s) } else { None }).collect();
+    assert_eq!(steps, ["making folders", "copying the app", "checking"]);
+    let done: Vec<Size> = told.iter().filter_map(|t| if let Told::Done(s) = t { Some(*s) } else { None }).collect();
+    assert!(done.windows(2).all(|w| w[0].bytes <= w[1].bytes && w[0].files <= w[1].files));
+    assert_eq!(done.last(), Some(&Size { bytes: 6, files: 2 }));
+}
+
+#[test]
+fn cancelled_the_half_made_copy_and_the_folder_made_for_it_go() {
+    let dir = TempDir::new("tangents-setup-cancel");
+    for i in 0..5 {
+        write(&dir.join(format!("src/{i}")), "some bytes");
+    }
+    std::fs::create_dir_all(dir.join("stick")).unwrap();
+    let stop = AtomicBool::new(false);
+    let seen = std::cell::Cell::new(false);
+    let tell = |t: Told| {
+        if matches!(t, Told::Done(s) if s.files == 2) {
+            let half = dir.join("stick/tangents").join(partial_name("thing", std::process::id()));
+            seen.set(half.exists());
+            stop.store(true, Ordering::Relaxed);
+        }
+    };
+    let out = run(&one_copy(&dir.join("src"), &dir.join("stick/tangents/thing")), Os::Other, None, false, &Watch::new(&tell, &stop));
+    assert_eq!((out.error.as_deref(), out.made.len(), out.left.len()), (Some(CANCELLED), 0, 0));
+    assert!(seen.get(), "it was under way");
+    assert_eq!(std::fs::read_dir(dir.join("stick")).unwrap().count(), 0);
+}
+
+/// What an earlier run left half made goes, only that, and not one a live tangents is making.
+#[test]
+fn a_stale_half_made_copy_is_cleared_and_a_live_one_left_alone() {
+    let dir = TempDir::new("tangents-setup-stale");
+    write(&dir.join("src/a"), "a");
+    let top = dir.join("stick/tangents");
+    let (stale, live) = (partial_name("tangents.app", 4711), partial_name("tangents.app", 4712));
+    let others = ["tangents.app.tangents-partial-4711", ".x.tangents-partial-", ".x.tangents-partial-47a", ".tangents-partial-4711"];
+    for n in others.iter().copied().chain([stale.as_str(), live.as_str()]) {
+        write(&top.join(n).join("half"), "x");
+    }
+    let above = dir.join("stick").join(&stale);
+    write(&above, "outside the target folder");
+    let mut w = quiet();
+    w.alive = &|pid| pid == 4712;
+    let out = run(&one_copy(&dir.join("src"), &top.join("thing")), Os::Other, None, false, &w);
+    assert_eq!(out.error, None);
+    assert_eq!(out.cleared, [top.join(&stale)]);
+    assert!(!top.join(&stale).exists() && top.join(&live).exists() && above.exists());
+    assert!(others.iter().all(|n| top.join(n).exists()));
+    assert_eq!((partial_pid(&stale), partial_pid("notes")), (Some(4711), None));
+}
+
+#[test]
+fn a_file_too_large_for_the_drive_and_too_little_space_are_refused() {
+    let dir = TempDir::new("tangents-setup-large");
+    write(&dir.join("dl/tangents"), "exe");
+    let song = dir.join("data/projects/a/long take.wav");
+    write(&song, "");
+    // (Sparse: it takes no room.)
+    std::fs::File::options().write(true).open(&song).unwrap().set_len(LARGEST + 1).unwrap();
+    let mut p = places_in(&dir, Os::Other, "dl/tangents");
+    let pt = Portable { at: dir.join("Volumes/stick"), copy_from: Some(dir.join("data")) };
+    let plan = plan_portable(&pt, &p).unwrap();
+    assert!(problems(&plan, &p).is_empty() && slow_words(&plan, &p).is_none());
+    p.fs = |_| Some(Fs::ExFat);
+    assert!(problems(&plan, &p).is_empty() && slow_words(&plan, &p).unwrap().contains("exfat"));
+    p.fs = |_| Some(Fs::Fat32);
+    let why = problems(&plan, &p);
+    assert!(why.len() == 1 && why[0].contains("long take.wav") && why[0].contains("4 gb"), "{why:?}");
+    p.fs = some_drive;
+    p.free = little;
+    assert!(problems(&plan, &p)[0].starts_with("not enough free space"));
+}
+
+#[test]
+fn a_drives_format_is_read_from_the_mounts() {
+    let mac = "/dev/disk3s1s1 on / (apfs, sealed, local)\n/dev/disk4s1 on /Volumes/MY STICK (msdos, local, nodev)\n/dev/disk5s1 on /Volumes/CARD (exfat, local)";
+    let of = |at: &str| fs_in_mounts(mac, Path::new(at));
+    assert_eq!((of("/Volumes/MY STICK/tangents"), of("/Volumes/CARD"), of("/Users/u")), (Some(Fs::Fat32), Some(Fs::ExFat), Some(Fs::Other)));
+    let linux = "/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 /media/u/MY\\040STICK vfat rw 0 0";
+    assert_eq!(fs_in_mounts(linux, Path::new("/media/u/MY STICK/x")), Some(Fs::Fat32));
+}
+
+/// The system's copy tool ends with the copy: stopped, it is gone, and what it made too; it
+/// failing says which file.
+#[test]
+fn the_copy_tool_never_outlives_the_copy() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new("tangents-setup-tool");
+    let tool = dir.join("tool");
+    let made = |script: &str| {
+        write(&tool, &format!("#!/bin/sh\n{script}\n"));
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(&dir.join("src"), "0123456789");
+    let to = dir.join(partial_name("x", 1));
+    made(&format!("mkdir \"$2\"; printf 01234 > \"$2/half\"; echo $$ > '{}'; exec sleep 60", dir.join("pid").display()));
+    let stop = AtomicBool::new(false);
+    let all = Size { bytes: 10, files: 1 };
+    let half = std::cell::Cell::new(false);
+    let tell = |t: Told| {
+        if matches!(t, Told::Done(s) if s.bytes == 5) && dir.join("pid").exists() {
+            half.set(true);
+            stop.store(true, Ordering::Relaxed);
+        }
+    };
+    let mut w = Watch::new(&tell, &stop);
+    w.tool.clone_from(&tool);
+    assert_eq!(by_tool(&dir.join("src"), &to, all, &w), Err(CANCELLED.into()));
+    assert!(half.get() && !to.exists(), "read off what is there, then removed");
+    let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+    let there = std::process::Command::new("kill").args(["-0", pid.trim()]).stderr(std::process::Stdio::null()).status().unwrap();
+    assert!(!there.success(), "the tool is gone");
+    // Failing: the file is named, by the name it has here.
+    stop.store(false, Ordering::Relaxed);
+    made("echo \"ditto: $2/a.wav: No space left on device\" >&2; exit 1");
+    let e = by_tool(&dir.join("src"), &to, all, &w).unwrap_err();
+    assert_eq!(e, format!("{}/a.wav: No space left on device", dir.join("src").display()));
 }

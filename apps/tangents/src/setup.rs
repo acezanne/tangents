@@ -20,12 +20,18 @@
 //! renames it into place; something already there that differs is only ever moved aside (with
 //! the owner's say-so), never deleted. Removing a local install deletes only what was recorded
 //! made ([`remove`]); the owner's files stay.
+//!
+//! **Under way** (see [`copying`]) a run says its step and how much is done, stops when told to
+//! (what is half made is removed), and first clears what an earlier run left half made.
 
 use crate::portable::{self, DIR, Os};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+pub mod copying;
+use copying::{FAT32_MAX, Fs, Size, Watch, clear_partial};
 
 /// The pointer to a data folder of the owner's choosing, in the system's data folder.
 pub const POINTER_FILE: &str = "location.json";
@@ -242,6 +248,8 @@ pub struct Places {
     pub system_drive: Option<PathBuf>,
     /// The free space at a folder, in bytes.
     pub free: fn(&Path) -> Option<u64>,
+    /// The format of the drive at a folder.
+    pub fs: fn(&Path) -> Option<Fs>,
     /// Paths are shown relative to this (the look-only instance's made-up places).
     pub shown_root: Option<PathBuf>,
 }
@@ -262,6 +270,7 @@ impl Places {
             volume_roots: Vec::new(),
             system_drive: None,
             free: free_space,
+            fs: copying::fs_of,
             shown_root: None,
         };
         match os {
@@ -654,21 +663,14 @@ pub fn plan_here(h: &Here, p: &Places) -> Result<Plan, String> {
     Ok(Plan { steps, program: None })
 }
 
-/// The whole request's work: local and portable as asked, else running from here.
-pub fn plan(r: &Request, p: &Places) -> Result<Plan, String> {
-    let mut all = Plan::default();
+/// The whole request's work, part by part: local and portable as asked, else running from here.
+pub fn plans(r: &Request, p: &Places) -> Result<Vec<(&'static str, Plan)>, String> {
     if r.local.is_none() && r.portable.is_none() {
-        return plan_here(&r.here, p);
+        return Ok(vec![("here", plan_here(&r.here, p)?)]);
     }
-    if let Some(l) = &r.local {
-        all = plan_local(l, p)?;
-    }
-    if let Some(pt) = &r.portable {
-        let more = plan_portable(pt, p)?;
-        all.steps.extend(more.steps);
-        all.program = all.program.or(more.program);
-    }
-    Ok(all)
+    let local = r.local.as_ref().map(|l| plan_local(l, p).map(|x| ("local", x)));
+    let portable = r.portable.as_ref().map(|pt| plan_portable(pt, p).map(|x| ("portable", x)));
+    local.into_iter().chain(portable).collect()
 }
 
 // ---- checks -------------------------------------------------------------------------------
@@ -687,34 +689,77 @@ pub fn skipped(rel: &Path) -> bool {
         || name.starts_with(".tangents-write")
 }
 
-/// The bytes in `p` (links count nothing; a data copy without what it leaves out).
-pub fn size_of(p: &Path, how: How) -> u64 {
-    fn walk(p: &Path, rel: &Path, how: How) -> u64 {
-        if how == How::Data && !rel.as_os_str().is_empty() && skipped(rel) {
-            return 0;
-        }
-        let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
-        if m.is_dir() {
-            std::fs::read_dir(p).map(|es| es.flatten().map(|e| walk(&e.path(), &rel.join(e.file_name()), how)).sum()).unwrap_or(0)
-        } else if m.is_file() {
-            m.len()
-        } else {
-            0
-        }
-    }
-    walk(p, Path::new(""), how)
+/// What a file or folder holds: its size, and its largest file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Measure {
+    pub size: Size,
+    pub largest: Option<(u64, PathBuf)>,
 }
 
-/// The bytes a plan copies.
-pub fn need(plan: &Plan) -> u64 {
-    plan.steps
-        .iter()
-        .map(|s| match s {
-            Step::Copy { from, how, .. } => size_of(from, *how),
-            Step::File { bytes, .. } => bytes.len() as u64,
-            _ => 0,
-        })
-        .sum()
+/// Measures `p` (links count nothing, nor does what a drive without extended attributes keeps
+/// them in; a data copy without what it leaves out).
+pub fn measure(p: &Path, how: How) -> Measure {
+    fn walk(p: &Path, rel: &Path, how: How, out: &mut Measure) {
+        if how == How::Data && !rel.as_os_str().is_empty() && skipped(rel) {
+            return;
+        }
+        let Ok(m) = std::fs::symlink_metadata(p) else { return };
+        if m.is_dir() {
+            for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+                walk(&e.path(), &rel.join(e.file_name()), how, out);
+            }
+        } else if m.is_file() && !beside_attributes(p) {
+            out.size = out.size.plus(Size { bytes: m.len(), files: 1 });
+            if out.largest.as_ref().is_none_or(|l| l.0 < m.len()) {
+                out.largest = Some((m.len(), p.to_path_buf()));
+            }
+        }
+    }
+    let mut out = Measure::default();
+    walk(p, Path::new(""), how, &mut out);
+    out
+}
+
+/// A `._name` file: another file's extended attributes, on a drive that has none.
+fn beside_attributes(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("._"))
+}
+
+/// The bytes in `p`.
+pub fn size_of(p: &Path, how: How) -> u64 {
+    measure(p, how).size.bytes
+}
+
+/// What a plan copies.
+pub fn need(plan: &Plan) -> Measure {
+    let mut out = Measure::default();
+    for s in &plan.steps {
+        let m = match s {
+            Step::Copy { from, how, .. } => measure(from, *how),
+            Step::File { bytes, .. } => Measure { size: Size { bytes: bytes.len() as u64, files: 1 }, largest: None },
+            _ => continue,
+        };
+        out.size = out.size.plus(m.size);
+        if m.largest.as_ref().map(|l| l.0) > out.largest.as_ref().map(|l| l.0) {
+            out.largest = m.largest;
+        }
+    }
+    out
+}
+
+/// Where a plan's first copy goes.
+fn copies_to(plan: &Plan) -> Option<&Path> {
+    plan.steps.iter().find_map(|s| match s {
+        Step::Copy { to, .. } => Some(to.as_path()),
+        _ => None,
+    })
+}
+
+/// That a plan's copy will be slow, and about how slow (none: nothing says so).
+pub fn slow_words(plan: &Plan, p: &Places) -> Option<String> {
+    let fs = (p.fs)(copies_to(plan)?).filter(|f| *f != Fs::Other)?;
+    let size = need(plan).size;
+    Some(format!("a {} drive is slow with many small files: {} for {} file{}, roughly", fs.label(), copying::about(size.cost()), size.files, if size.files == 1 { "" } else { "s" }))
 }
 
 /// Megabytes, as shown.
@@ -747,15 +792,21 @@ pub fn problems(plan: &Plan, p: &Places) -> Vec<String> {
         out.push("the system's data folder cannot be written to".into());
     }
     let need = need(plan);
-    let first = plan.steps.iter().find_map(|s| match s {
-        Step::Copy { to, .. } => Some(to.clone()),
-        _ => None,
-    });
-    if let Some(at) = first.filter(|_| need > 0) {
-        let margin = need / 20 + 8 * 1_048_576;
-        if let Some(free) = (p.free)(&at).filter(|f| *f < need + margin) {
-            out.push(format!("not enough free space: needs {}, {} free", mb(need + margin), mb(free)));
-        }
+    let Some(at) = copies_to(plan) else { return out };
+    if let Some((_, f)) = need.largest.filter(|l| l.0 > FAT32_MAX && (p.fs)(at) == Some(Fs::Fat32)) {
+        out.push(format!("{} is larger than 4 gb, more than a fat32 drive can hold in one file: use a drive in another format (exfat)", p.shown(&f)));
+    }
+    let bytes = need.size.bytes;
+    let margin = bytes / 20 + 8 * 1_048_576;
+    // (What an earlier copy left half made there goes first.)
+    let stale = || -> u64 {
+        let dir = at.parent().unwrap_or(at);
+        copying::stale_partials(dir, &crate::lock::alive).iter().map(|s| size_of(s, How::Plain)).sum()
+    };
+    if bytes > 0
+        && let Some(free) = (p.free)(at).filter(|f| *f < bytes + margin && f + stale() < bytes + margin)
+    {
+        out.push(format!("not enough free space: needs {}, {} free", mb(bytes + margin), mb(free)));
     }
     out
 }
@@ -776,6 +827,11 @@ pub fn conflicts(plan: &Plan) -> Vec<PathBuf> {
 /// Whether `to` holds what `from` does (the same files at the same sizes; a data folder never
 /// counts as the same).
 fn same(from: &Path, to: &Path, how: How) -> bool {
+    how != How::Data && difference(from, to).is_none()
+}
+
+/// The first file that is not in both `from` and `to`, or not of the same size.
+fn difference(from: &Path, to: &Path) -> Option<PathBuf> {
     fn list(root: &Path, p: &Path, out: &mut Vec<(PathBuf, u64)>) {
         let Ok(m) = std::fs::symlink_metadata(p) else { return };
         let rel = p.strip_prefix(root).unwrap_or(p).to_path_buf();
@@ -785,48 +841,91 @@ fn same(from: &Path, to: &Path, how: How) -> bool {
                     list(root, &e.path(), out);
                 }
             }
-        } else {
+        } else if m.is_symlink() {
+            out.push((rel, 0));
+        } else if !beside_attributes(p) {
             out.push((rel, m.len()));
         }
-    }
-    if how == How::Data {
-        return false;
     }
     let (mut a, mut b) = (Vec::new(), Vec::new());
     list(from, from, &mut a);
     list(to, to, &mut b);
     a.sort();
     b.sort();
-    a == b
+    let odd = a.iter().find(|f| b.binary_search(f).is_err()).or_else(|| b.iter().find(|f| a.binary_search(f).is_err()));
+    odd.map(|f| from.join(&f.0))
 }
 
 // ---- doing it -----------------------------------------------------------------------------
+
+/// What a run stopped on request ends with.
+pub const CANCELLED: &str = "cancelled";
 
 /// What a run made, and how it ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub made: Vec<Made>,
+    /// The step and what went wrong, on which file or folder ([`CANCELLED`]: stopped on request).
     pub error: Option<String>,
+    /// Half-made copies of an earlier run, removed first.
+    pub cleared: Vec<PathBuf>,
+    /// Half-made copies that could not be removed.
+    pub left: Vec<PathBuf>,
 }
 
 /// Does `plan`. Something there already that differs stops it unless `aside` (then it is moved
-/// aside, kept). `system`: where the pointer goes. `say`: a progress line.
-pub fn run(plan: &Plan, os: Os, system: Option<&Path>, aside: bool, say: &dyn Fn(String)) -> Outcome {
-    let mut out = Outcome::default();
-    let n = plan.steps.len();
-    for (i, step) in plan.steps.iter().enumerate() {
-        let what = step.dest().or(system).map(|d| d.display().to_string()).unwrap_or_default();
-        say(format!("{} of {n} · {what}", i + 1));
-        if let Err(e) = run_step(step, os, system, aside, &mut out.made, say) {
-            out.error = Some(e);
+/// aside, kept). `system`: where the pointer goes. Stopped or failed, what was half made is
+/// removed, and the folders made if they are empty.
+pub fn run(plan: &Plan, os: Os, system: Option<&Path>, aside: bool, w: &Watch) -> Outcome {
+    let mut out = Outcome { cleared: clear_stale(plan, w), ..Outcome::default() };
+    for step in &plan.steps {
+        let done = w.go_on().and_then(|()| run_step(step, os, system, aside, &mut out.made, w));
+        if let Err(e) = done {
+            out.error = Some(if e == CANCELLED { e } else { format!("{}: {e}", w.step.get()) });
+            out.made.reverse();
+            out.made.retain(|m| m.what != What::Folder || std::fs::remove_dir(&m.path).is_err());
+            out.made.reverse();
             break;
         }
     }
+    out.left = w.left.take();
     out
 }
 
-fn run_step(step: &Step, os: Os, system: Option<&Path>, aside: bool, made: &mut Vec<Made>, say: &dyn Fn(String)) -> Result<(), String> {
+/// Removes what earlier runs left half made in the folders `plan` copies into. What went.
+fn clear_stale(plan: &Plan, w: &Watch) -> Vec<PathBuf> {
+    let mut gone = Vec::new();
+    for s in &plan.steps {
+        let Step::Copy { to, .. } = s else { continue };
+        for p in to.parent().map(|d| copying::stale_partials(d, w.alive)).unwrap_or_default() {
+            w.step("removing a copy left half made before", false);
+            if clear_partial(&p) {
+                gone.push(p);
+            } else if !w.left.borrow().contains(&p) {
+                w.left.borrow_mut().push(p);
+            }
+        }
+    }
+    gone
+}
+
+impl Step {
+    /// What it does, in plain words.
+    fn words(&self) -> &'static str {
+        match self {
+            Step::Dir { .. } => "making folders",
+            Step::Copy { how: How::Data, .. } => "copying projects",
+            Step::Copy { to, .. } if to.file_name().is_some_and(|n| n == PACKED[0]) => "copying sounds",
+            Step::Copy { .. } => "copying the app",
+            Step::File { .. } | Step::Shortcut { .. } => "making shortcuts",
+            Step::Pointer(_) => "noting the data folder",
+        }
+    }
+}
+
+fn run_step(step: &Step, os: Os, system: Option<&Path>, aside: bool, made: &mut Vec<Made>, w: &Watch) -> Result<(), String> {
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    w.step(step.words(), matches!(step, Step::Copy { .. }));
     match step {
         Step::Dir { path, what } => {
             if !path.is_dir() {
@@ -835,27 +934,32 @@ fn run_step(step: &Step, os: Os, system: Option<&Path>, aside: bool, made: &mut 
             }
         }
         Step::Copy { from, to, how, what } => {
-            if to.exists() && same(from, to, *how) {
-                return Ok(());
+            let all = measure(from, *how).size;
+            if !to.exists() || !same(from, to, *how) {
+                place(to, aside, made, w, |tmp| {
+                    copy(from, tmp, *how, all, os, w)?;
+                    if *how == How::Data {
+                        return Ok(());
+                    }
+                    w.step("checking", false);
+                    difference(from, tmp).map_or(Ok(()), |f| Err(format!("{} is not the same in the copy", f.display())))
+                })?;
+                made.push(Made { path: to.clone(), what: *what });
             }
-            make_room(to, aside, made)?;
-            place(to, |tmp| copy(from, tmp, *how, os, say))?;
-            made.push(Made { path: to.clone(), what: *what });
+            w.copied(all);
         }
         Step::File { path, bytes, exec } => {
-            if std::fs::read(path).ok().as_deref() == Some(bytes.as_slice()) {
-                return Ok(());
+            if std::fs::read(path).ok().as_deref() != Some(bytes.as_slice()) {
+                place(path, aside, made, w, |tmp| {
+                    std::fs::write(tmp, bytes).map_err(|e| err(path, e))?;
+                    if *exec { set_exec(tmp) } else { Ok(()) }
+                })?;
+                made.push(Made { path: path.clone(), what: What::Shortcut });
             }
-            make_room(path, aside, made)?;
-            place(path, |tmp| {
-                std::fs::write(tmp, bytes).map_err(|e| err(tmp, e))?;
-                if *exec { set_exec(tmp) } else { Ok(()) }
-            })?;
-            made.push(Made { path: path.clone(), what: What::Shortcut });
+            w.copied(Size { bytes: bytes.len() as u64, files: 1 });
         }
         Step::Shortcut { path, target } => {
-            make_room(path, aside, made)?;
-            place(path, |tmp| windows_shortcut(tmp, target))?;
+            place(path, aside, made, w, |tmp| windows_shortcut(tmp, target))?;
             made.push(Made { path: path.clone(), what: What::Shortcut });
         }
         Step::Pointer(data) => {
@@ -871,13 +975,10 @@ fn run_step(step: &Step, os: Os, system: Option<&Path>, aside: bool, made: &mut 
     Ok(())
 }
 
-/// Something at `to` already: moved aside (`<name> (old <when>)`) if `aside`, else an error.
-fn make_room(to: &Path, aside: bool, made: &mut Vec<Made>) -> Result<(), String> {
+/// Something at `to` already: moved aside (`<name> (old <when>)`), kept.
+fn make_room(to: &Path, made: &mut Vec<Made>) -> Result<(), String> {
     if std::fs::symlink_metadata(to).is_err() {
         return Ok(());
-    }
-    if !aside {
-        return Err(format!("{} is there already", to.display()));
     }
     let stem = to.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = to.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
@@ -889,45 +990,40 @@ fn make_room(to: &Path, aside: bool, made: &mut Vec<Made>) -> Result<(), String>
 }
 
 /// Makes `to` all at once: `fill` writes it under a temporary name beside it, then it is
-/// renamed into place (half a copy is cleared away, never left as the real thing).
-fn place(to: &Path, fill: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+/// renamed into place, what was there moved aside if `aside`, else an error (half a copy is
+/// cleared away, never left as the real thing).
+fn place(to: &Path, aside: bool, made: &mut Vec<Made>, w: &Watch, fill: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    if !aside && std::fs::symlink_metadata(to).is_ok() {
+        return Err(format!("{} is there already", to.display()));
+    }
     let parent = to.parent().ok_or_else(|| format!("{}: no folder", to.display()))?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = parent.join(format!(".{name}.tangents-partial-{}", std::process::id()));
+    let tmp = parent.join(copying::partial_name(&name, std::process::id()));
     clear_partial(&tmp);
-    let done = fill(&tmp).and_then(|()| std::fs::rename(&tmp, to).map_err(|e| format!("{}: {e}", to.display())));
+    let done = fill(&tmp)
+        .and_then(|()| w.go_on())
+        .and_then(|()| make_room(to, made))
+        .and_then(|()| std::fs::rename(&tmp, to).map_err(|e| format!("{}: {e}", to.display())));
     if done.is_err() {
-        clear_partial(&tmp);
+        // (The step that failed is the one said.)
+        (w.tell)(copying::Told::Step("removing the half-made copy", false));
+        if !clear_partial(&tmp) {
+            w.left.borrow_mut().push(tmp);
+        }
     }
     done
 }
 
-/// Removes a half-made temporary copy (only ever our own temporary name).
-fn clear_partial(tmp: &Path) {
-    if tmp.file_name().is_some_and(|n| n.to_string_lossy().contains(".tangents-partial-")) {
-        let _ = std::fs::remove_dir_all(tmp).or_else(|_| std::fs::remove_file(tmp));
-    }
-}
-
-/// Copies `from` to `to` (not there yet).
-fn copy(from: &Path, to: &Path, how: How, os: Os, say: &dyn Fn(String)) -> Result<(), String> {
+/// Copies `from` (holding `all`) to `to` (not there yet).
+fn copy(from: &Path, to: &Path, how: How, all: Size, os: Os, w: &Watch) -> Result<(), String> {
     if how == How::Bundle && os == Os::Mac && cfg!(target_os = "macos") {
-        say(format!("copying {} (ditto)", from.display()));
-        let st = std::process::Command::new("ditto").arg(from).arg(to).status().map_err(|e| format!("ditto: {e}"))?;
-        return if st.success() { Ok(()) } else { Err(format!("ditto could not copy {}", from.display())) };
+        return copying::by_tool(from, to, all, w);
     }
-    let total = size_of(from, how).max(1);
-    let mut done = 0u64;
-    copy_tree(from, to, Path::new(""), how, &mut |n| {
-        done += n;
-        if n > 0 {
-            say(format!("copying · {} of {}", mb(done), mb(total)));
-        }
-    })
+    copy_tree(from, to, Path::new(""), how, w, &mut Size::default())
 }
 
-fn copy_tree(from: &Path, to: &Path, rel: &Path, how: How, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+fn copy_tree(from: &Path, to: &Path, rel: &Path, how: How, w: &Watch, done: &mut Size) -> Result<(), String> {
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let m = std::fs::symlink_metadata(from).map_err(|e| err(from, e))?;
     if m.file_type().is_symlink() {
@@ -942,14 +1038,36 @@ fn copy_tree(from: &Path, to: &Path, rel: &Path, how: How, progress: &mut dyn Fn
             if how == How::Data && skipped(&r) {
                 continue;
             }
-            copy_tree(&e.path(), &to.join(e.file_name()), &r, how, progress)?;
+            copy_tree(&e.path(), &to.join(e.file_name()), &r, how, w, done)?;
         }
         let _ = std::fs::set_permissions(to, m.permissions());
         return Ok(());
     }
-    let n = std::fs::copy(from, to).map_err(|e| err(from, e))?;
-    progress(n);
+    copy_file(from, to, w, done)?;
+    let _ = std::fs::set_permissions(to, m.permissions());
+    done.files += 1;
+    w.at(*done);
     Ok(())
+}
+
+/// A file piece by piece, so it can be stopped and says how far it is.
+fn copy_file(from: &Path, to: &Path, w: &Watch, done: &mut Size) -> Result<(), String> {
+    use std::io::{Read as _, Write as _};
+    let read = |e: std::io::Error| format!("{}: {e}", from.display());
+    let written = |e: std::io::Error| format!("{} could not be written there: {e}", from.display());
+    let mut a = std::fs::File::open(from).map_err(read)?;
+    let mut b = std::fs::File::create(to).map_err(written)?;
+    let mut piece = vec![0u8; 1 << 18];
+    loop {
+        w.go_on()?;
+        let n = a.read(&mut piece).map_err(read)?;
+        if n == 0 {
+            return Ok(());
+        }
+        b.write_all(&piece[..n]).map_err(written)?;
+        done.bytes += n as u64;
+        w.at(*done);
+    }
 }
 
 /// A link copied as a link (Unix); elsewhere what it points to.

@@ -8,6 +8,7 @@
 //!
 //! Levels are kept as bytes: 0 the floor, 255 the recording's loudest cell.
 
+use crate::model::strips::Across;
 use serde::{Deserialize, Serialize};
 use soundcraft_dsp::spectrum::{bin_hz, magnitude_db};
 
@@ -31,29 +32,29 @@ const SKIRT: f32 = 14.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {
+    // (The bands were one of these once: they have a strip of their own.)
     #[default]
+    #[serde(alias = "bands")]
     Spectrum,
     Notes,
     Loudness,
-    Bands,
 }
 
 impl Style {
-    pub const ALL: [Style; 4] = [Style::Spectrum, Style::Notes, Style::Loudness, Style::Bands];
+    pub const ALL: [Style; 3] = [Style::Spectrum, Style::Notes, Style::Loudness];
 
     pub fn label(self) -> &'static str {
         match self {
             Style::Spectrum => "spectrum",
             Style::Notes => "notes",
             Style::Loudness => "loudness",
-            Style::Bands => "bands",
         }
     }
 
     /// Its heights are levels round a middle line: zoomed, it grows about that line (never
-    /// panned), as the waveform does.
+    /// panned), as the bands do.
     pub fn centred(self) -> bool {
-        matches!(self, Style::Loudness | Style::Bands)
+        self == Style::Loudness
     }
 }
 
@@ -210,11 +211,21 @@ impl SoundView {
         (cols.0..cols.1.max(cols.0 + 1)).map(|c| self.cell(&self.notes, NOTE_ROWS, c, row)).fold(0.0, f32::max)
     }
 
-    /// The columns pixel `x` of `w` stands for (at least one).
-    pub fn span(&self, x: usize, w: usize) -> (usize, usize) {
-        let a = (x * self.cols / w.max(1)).min(self.cols.saturating_sub(1));
-        let b = (x + 1) * self.cols / w.max(1);
-        (a, b.clamp(a + 1, self.cols.max(a + 1)))
+    /// A level over time where step `i` of `n` across `view` is: the loudest of the columns it
+    /// covers, or between two of them when it covers less than one.
+    pub fn over(&self, view: Across, i: usize, n: usize, level: impl Fn(usize) -> f32) -> f32 {
+        let last = self.cols.saturating_sub(1);
+        let step = self.cols as f64 / view.z / n.max(1) as f64;
+        let from = view.left * self.cols as f64 + i as f64 * step;
+        if step < 1.0 {
+            let mid = (from + step / 2.0 - 0.5).clamp(0.0, last as f64);
+            let (a, t) = (mid.floor(), mid.fract() as f32);
+            let (p, q) = (level(a as usize), level((a as usize + 1).min(last)));
+            return p + (q - p) * t;
+        }
+        let a = (from as usize).min(last);
+        let b = ((from + step).ceil() as usize).clamp(a + 1, self.cols.max(a + 1));
+        (a..b).map(level).fold(0.0, f32::max)
     }
 }
 
@@ -264,13 +275,20 @@ mod tests {
     }
 
     #[test]
-    fn every_pixel_has_columns_and_they_cover_the_recording() {
+    fn every_step_has_its_columns_and_none_is_missed() {
         let v = view(8_000);
-        for w in [1, 37, v.cols, 3 * v.cols] {
-            assert_eq!(v.span(0, w).0, 0);
-            assert_eq!(v.span(w - 1, w).1, v.cols);
-            assert!((0..w).all(|x| v.span(x, w).0 < v.span(x, w).1 && v.span(x, w).1 <= v.cols));
+        let whole = Across::default();
+        let w = v.cols / 3;
+        for loud in [0, 7, v.cols / 2, v.cols - 1] {
+            let at = |c: usize| if c == loud { 1.0 } else { 0.0 };
+            assert!((0..w).any(|i| v.over(whole, i, w, at) == 1.0), "{loud}");
         }
+        // Zoomed in past the columns, the levels go evenly from one to the next.
+        let near = whole.zoomed(16.0, 40.0, 80.0);
+        let up: Vec<f32> = (0..800).map(|i| v.over(near, i, 800, |c| c as f32)).collect();
+        assert!(up.windows(2).all(|p| p[1] >= p[0] && p[1] - p[0] < 0.1));
+        assert!((up[400] / v.cols as f32 - near.at(400.0, 800.0)).abs() < 0.01);
+        assert_eq!(serde_json::from_str::<Style>("\"bands\"").unwrap(), Style::Spectrum, "kept from before");
     }
 
     #[test]
@@ -279,6 +297,6 @@ mod tests {
         assert!(analyse(48_000, 48_000, &mut none, &|| true).is_none());
         let v = analyse(0, 48_000, &mut none, &|| false).unwrap();
         assert_eq!((v.cols, v.loud[0]), (1, Loud::default()));
-        assert!(v.span(5, 10).0 < v.cols);
+        assert_eq!(v.over(Across::default(), 5, 10, |c| c as f32), 0.0);
     }
 }

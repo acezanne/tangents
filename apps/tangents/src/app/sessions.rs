@@ -31,7 +31,7 @@ use crate::model::structures::{Line, PartRef};
 use crate::controls::Control;
 use crate::model::matrix::Target;
 use crate::model::sessions::{self as ss, Log, SessionMeta, Summary};
-use crate::model::strips::{Strip, VZoom};
+use crate::model::strips::{Across, Strip, VZoom};
 use crate::model::unroll::Sounded;
 use serde_json::json;
 use soundcraft_playback::session_rec::{Listen, SessionCapture, SessionTap};
@@ -64,7 +64,7 @@ pub enum SessMsg {
     NameDone,
     /// Play or stop the master on the page.
     Listen,
-    /// The page's waveform pressed or dragged at a fraction of the length, and let go.
+    /// A strip of the page pressed or dragged at a fraction of the length, and let go.
     Seek(f32),
     SeekEnd,
     /// How the second strip shows the sound.
@@ -73,6 +73,14 @@ pub enum SessMsg {
     VZoom(Strip, f32),
     VZoomEnd(Strip),
     VZoomTo(Strip, VZoom),
+    /// The part of the recording the strips show (the wheel).
+    Across(Across),
+    /// The to-do line under the strips: typed, its "at time", entered; and a to-do of the
+    /// project shown where it points (its session's page, the playhead there).
+    TodoInput(String),
+    TodoTimed,
+    TodoAdd,
+    TodoGo(u64),
     /// "export audio…": its formats shown or put away, one chosen, the save dialog, where to,
     /// and a cancel (see `session_export`).
     ExportOpen,

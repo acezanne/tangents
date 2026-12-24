@@ -4,7 +4,7 @@
 
 use crate::ui::theme::Typeset as _;
 use crate::model::preview::Preview;
-use crate::model::strips::VZoom;
+use crate::model::strips::{Across, VZoom};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
@@ -86,6 +86,8 @@ pub struct Look {
     pub by_note: bool,
     /// Which part of its height shows (all of it on a tile).
     pub zoom: VZoom,
+    /// Which part of its time shows (all of it on a tile).
+    pub across: Across,
     /// See [`Thumb::corner`] and [`Thumb::ink`].
     pub corner: f32,
     pub ink: Option<Color>,
@@ -109,7 +111,7 @@ impl Look {
     }
 
     fn x(&self, t: f32) -> f32 {
-        t * (self.size.width - 2.0) + 1.0
+        self.across.x(f64::from(t), self.size.width - 2.0) + 1.0
     }
 
     /// `x` at height `y`, kept `m` inside the round top corners.
@@ -122,7 +124,7 @@ impl Look {
     /// corners.
     fn bar(&self, t: f32, len: f32, y: f32) -> (f32, f32) {
         let x = self.x(t);
-        let end = x + (len * (self.size.width - 2.0)).max(1.5);
+        let end = x + (len * self.across.z as f32 * (self.size.width - 2.0)).max(1.5);
         let (a, b) = (self.inside(x, y, 0.0), self.inside(end, y, 0.0));
         (a, b - a)
     }
@@ -136,7 +138,7 @@ impl<M> canvas::Program<M> for Thumb<'_> {
         if let Some(p) = self.preview {
             bar_lines(&mut f, p, bounds.size(), self.flush || self.corner > 0.0);
             let strength = if self.dim { 0.35 } else { 1.0 };
-            paint(&mut f, p, &Look { size: bounds.size(), strength, by_note: self.by_note, zoom: VZoom::default(), corner: self.corner, ink: self.ink });
+            paint(&mut f, p, &Look { size: bounds.size(), strength, by_note: self.by_note, zoom: VZoom::default(), across: Across::default(), corner: self.corner, ink: self.ink });
         }
         if let Some(a) = self.mark {
             let (w, h) = (bounds.width, bounds.height);

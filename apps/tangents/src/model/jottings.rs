@@ -30,6 +30,12 @@ pub struct Todo {
     /// Where in the app it was made ("canvas · project panel"), when made from a capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// The recorded session it is about, by id, when made on that one's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixdown: Option<String>,
+    /// Where in it, seconds from its start, when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
 }
 
 /// A rectangle of the window as fractions of its size (0 … 1 each way, so it can be shown again
@@ -115,7 +121,7 @@ pub fn add_todo(todos: &mut Vec<Todo>, text: &str, now: i64) -> Option<u64> {
     }
     let id = next_id(todos);
     let at = todos.iter().position(|t| t.done).unwrap_or(todos.len());
-    todos.insert(at, Todo { id, text: text.to_string(), done: false, created: now, region: None, shot: None, context: None });
+    todos.insert(at, Todo { id, text: text.to_string(), done: false, created: now, region: None, shot: None, context: None, mixdown: None, at: None });
     Some(id)
 }
 
@@ -189,11 +195,12 @@ mod tests {
 
     #[test]
     fn a_todo_reads_back_with_room_for_a_capture() {
-        let t = Todo { id: 3, text: "x".into(), done: true, created: 9, region: Some(Region { x: 0.1, y: 0.2, w: 0.3, h: 0.4, win_w: 960.0, win_h: 640.0 }), shot: Some(shot_path(3)), context: Some("canvas".into()) };
+        let t = Todo { id: 3, text: "x".into(), done: true, created: 9, region: Some(Region { x: 0.1, y: 0.2, w: 0.3, h: 0.4, win_w: 960.0, win_h: 640.0 }), shot: Some(shot_path(3)), context: Some("canvas".into()), mixdown: Some("5e".into()), at: Some(83.25) };
         let back: Todo = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(back, t);
         let old: Todo = serde_json::from_str(r#"{"id":1,"text":"y"}"#).unwrap();
-        assert!(!old.done && old.region.is_none() && old.shot.is_none());
+        assert!(!old.done && old.region.is_none() && old.shot.is_none() && old.mixdown.is_none() && old.at.is_none());
+        assert!(!serde_json::to_string(&old).unwrap().contains("mixdown"), "written as before");
     }
 
     #[test]

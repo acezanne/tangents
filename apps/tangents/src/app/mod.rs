@@ -1515,7 +1515,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
         "session-unrolled" => return app.look_session_unrolled(),
         "arrangement" | "arr-lane" | "arr-zoom-in" => return app.look_arrangement(name),
-        "session-export" | "session-head" => return app.look_session_page(name),
+        "session-export" | "session-head" | "session-todo" | "session-todos" => return app.look_session_page(name),
         _ if name.starts_with("session-style:") || name.starts_with("session-zoom:") => return app.look_session_page(name),
         "sessions" => Message::Toggle(Popup::Sessions),
         // Copy and paste, a drag across editors (see `note_clip`, `carry`): the first bar's
@@ -2900,7 +2900,11 @@ impl Tangents {
     /// The window's close button: plugin editors close (their last states kept), a session
     /// being recorded is ended and kept, the project is saved, then the app quits. When that last
     /// save fails the app stays open with the reason shown: closing again quits anyway.
+    /// A copy under way (see `setup_view`) is asked about first.
     fn close_requested(&mut self) -> Task<Message> {
+        if self.setup_holds_quit() {
+            return Task::none();
+        }
         // The matrix window's place is kept for next time.
         self.keep_matrix_place();
         // The super matrix' too, and what plays from it stops.
@@ -3259,7 +3263,9 @@ impl Tangents {
         // What the audio thread logged, written from here (see `applog::install_logger`).
         crate::applog::write_held();
         self.extract_tick();
-        self.setup_tick();
+        if self.setup_tick() {
+            return self.close_requested();
+        }
         self.controls_tick();
         self.phone_tick();
         self.history_tick();
