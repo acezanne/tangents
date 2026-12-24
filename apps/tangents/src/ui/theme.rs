@@ -598,6 +598,27 @@ pub fn slide_warn() -> Color {
 pub fn spectrum() -> Color {
     by_mode(Color::from_rgb8(0xc8, 0xd4, 0xff), Color::from_rgb8(0x3a, 0x44, 0x80))
 }
+/// The heat ramp's stops, quiet to loud: out of the strips' ground through the palette's purple,
+/// then magenta, red and orange to a pale yellow; on paper the other way in brightness, from the
+/// paper through lilac and magenta to a deep red-purple.
+pub fn heat_stops() -> [(f32, Color); 6] {
+    [
+        (0.0, over(grid_field(), background())),
+        (0.2, by_mode(Color::from_rgb8(0x2c, 0x1a, 0x5e), Color::from_rgb8(0xc3, 0xb0, 0xd6))),
+        (0.42, by_mode(Color::from_rgb8(0x7c, 0x2a, 0x96), Color::from_rgb8(0xb0, 0x74, 0xbe))),
+        (0.62, by_mode(Color::from_rgb8(0xd4, 0x3a, 0x68), Color::from_rgb8(0xc0, 0x36, 0x7c))),
+        (0.8, by_mode(Color::from_rgb8(0xf8, 0x84, 0x3c), Color::from_rgb8(0x9c, 0x16, 0x40))),
+        (1.0, by_mode(Color::from_rgb8(0xff, 0xf2, 0xb8), Color::from_rgb8(0x44, 0x06, 0x30))),
+    ]
+}
+
+/// A level's colour (0 silence, 1 the loudest) on the heat ramp.
+pub fn heat(v: f32) -> Color {
+    let stops = heat_stops();
+    let i = stops.iter().rposition(|s| v >= s.0).unwrap_or(0).min(stops.len() - 2);
+    let (a, b) = (stops[i], stops[i + 1]);
+    mix(a.1, b.1, (v - a.0) / (b.0 - a.0))
+}
 /// Engine errors.
 pub fn error() -> Color {
     by_mode(Color::from_rgb8(0xff, 0xb4, 0xd2), Color::from_rgb8(0xa8, 0x22, 0x58))
@@ -1521,6 +1542,24 @@ pub fn scroller(_theme: &Theme, status: scrollable::Status) -> scrollable::Style
 #[cfg(test)]
 mod tests {
     use iced::Color;
+
+    /// The heat ramp goes from the ground to its hot colour, brighter all the way in the dark and
+    /// darker all the way on paper.
+    #[test]
+    fn the_heat_ramp_runs_evenly_from_the_ground_to_the_hot_colour_in_both_modes() {
+        use super::*;
+        let of = |p| {
+            scoped(p, || {
+                let c: Vec<Color> = (0..=255).map(|i| heat(i as f32 / 255.0)).collect();
+                assert_eq!((bytes(c[0]), bytes(c[255])), (bytes(crate::ui::note_colour::ground()), bytes(heat_stops()[5].1)));
+                c
+            })
+        };
+        let (dark, light) = (of(Palette::DARK), of(Palette::LIGHT));
+        assert!(dark.windows(2).all(|w| luminance(w[1]) > luminance(w[0])), "brighter with every step");
+        assert!(light.windows(2).all(|w| luminance(w[1]) < luminance(w[0])), "darker with every step");
+        assert!(dark.iter().zip(&light).all(|(d, l)| d != l), "each mode its own");
+    }
 
     /// Every one-line field: no box, no fill, a hairline of one point along its foot, the accent
     /// with the focus.

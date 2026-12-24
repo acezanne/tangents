@@ -231,25 +231,9 @@ fn strip<'a>(p: &'a Page, s: Strip, by_note: bool, marks: Vec<f32>) -> Element<'
         .into()
 }
 
-/// A level's colour, quiet to loud: out of the ground, through the spectrum's and the accent, to
-/// the ink.
-fn ramp(v: f32) -> Color {
-    let ground = crate::ui::note_colour::ground();
-    let stops = [
-        (0.0f32, ground),
-        (0.35, theme::mix(ground, theme::accent(), 0.35)),
-        (0.7, theme::accent()),
-        (0.9, theme::mix(theme::accent(), theme::spectrum(), 0.8)),
-        (1.0, Color { a: 1.0, ..theme::text() }),
-    ];
-    let i = stops.iter().rposition(|s| v >= s.0).unwrap_or(0).min(stops.len() - 2);
-    let (a, b) = (stops[i], stops[i + 1]);
-    theme::mix(a.1, b.1, (v - a.0) / (b.0 - a.0))
-}
-
 fn spectrum_bands(s: &SoundView, z: VZoom, across: Across, size: Size) -> Vec<Band> {
     let cols = size.width.clamp(2.0, SPEC_COLS) as usize;
-    let table: Vec<Color> = (0..=255).map(|i| ramp(i as f32 / 255.0)).collect();
+    let table: Vec<Color> = (0..=255).map(|i| theme::heat(i as f32 / 255.0)).collect();
     let (lo, hi) = z.range();
     // A line of colours at a height of the strip, from the rows either side of it.
     let line = |j: usize| -> Vec<Color> {
@@ -260,7 +244,8 @@ fn spectrum_bands(s: &SoundView, z: VZoom, across: Across, size: Size) -> Vec<Ba
             .map(|c| {
                 let of = |row: usize| s.over(across, c, cols, |c| s.spec_at((c, c + 1), row));
                 let (p, q) = (of(a as usize), of(a as usize + 1));
-                table[((p + (q - p) * t).powf(1.35) * 255.0) as usize]
+                // The levels are in decibels already, evenly from the floor to the loudest.
+                table[((p + (q - p) * t) * 255.0).round() as usize]
             })
             .collect()
     };
