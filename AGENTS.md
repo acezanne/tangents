@@ -94,3 +94,13 @@ For the crates you changed: `cargo fmt`, `cargo clippy -p <crate> --all-targets`
 - Interface language: `Setup > Appearance > Language` or the `ui.language` command (English by default); catalogs are checked for placeholder parity and unique keys.
 - Contributor credits: `docs/contributors.md`.
 - `plan/` is an optional gitignored notebook.
+
+### tangents (this fork)
+This repository is the tangents fork (GPL-3.0-or-later; see `NOTICE`): the app in `apps/tangents` on the SoundCraft crates above, some of them extended for it (changes there are marked "tangents fork").
+
+- Layout: `apps/tangents/src` holds `model/` (the tangents file and what it describes), `studio.rs` (the engine as tangents uses it), `app/` (the iced application: state, update, views), `ui/` (widgets, canvases, the 3D views), `cli/` (`tangents <command>`: the same edits without the window), `history.rs` (the project's history on disk) and the audio-side helpers.
+- UI: iced 0.14 with wgpu, not egui. Rules written for egui apply in spirit; iced exposes no accessibility tree.
+- Checks: `cargo clippy -p tangents --all-targets`, `cargo test -p tangents`, then `tangents --smoke`. Do not run `cargo fmt` on the tree as it stands: it is not rustfmt-clean and the run rewrites hundreds of files. Format a new file alone (`rustfmt --edition 2024 --config max_width=150,use_small_heuristics=Max <file>`) and edits by hand.
+- Tools: `tangents --smoke` (self-check), `tangents --stress [scenario]...` (heavy projects through the real callback, timed against the buffer; `apps/tangents/src/stress.rs`), `tangents --screenshot out.png <scene> msg=<step>` (the window drawn without one).
+- `unsafe`: also in `apps/tangents/src/controls/apple_pads.rs` (Apple's game-controller bindings; the file's header says why), nowhere else in the app; a test fails on any other file.
+- Upstream fixes are picked commit by commit, the original author kept, the message ending "Picked from storytold/soundcraft <hash>".
