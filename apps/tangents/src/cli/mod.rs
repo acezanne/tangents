@@ -202,10 +202,13 @@ fn find_project(store: &Store, what: &str) -> Result<ProjectFile, Fail> {
 /// Refuses project `p` when the running app holds it.
 fn refuse_locked(store: &Store, p: &ProjectFile) -> Result<(), Fail> {
     match crate::lock::holder(&store.dir(&p.id)) {
-        Some(h) => Err(Fail::Failed(format!(
-            "`{}` is open in tangents (pid {}): close it there first, or leave out --in-place to work on a new version",
-            p.name, h.pid
-        ))),
+        Some(h) => {
+            let who = if h.pid == 0 { String::new() } else { format!(" (pid {})", h.pid) };
+            Err(Fail::Failed(format!(
+                "`{}` is open in tangents{who}: close it there first, or leave out --in-place to work on a new version",
+                p.name
+            )))
+        }
         None => Ok(()),
     }
 }
@@ -338,6 +341,13 @@ fn dispatch(cli: &Cli, out: &mut dyn Write) -> Result<(), Fail> {
 
 /// Runs edit `c` on the project `w` names and saves it (a dry run: nothing written).
 fn edit(store: &Store, w: &Written, c: &Command, dry: bool) -> Result<Reply, Fail> {
+    // One writer a project: held while this command writes (see `lock`), so neither the app nor
+    // a second command opens it meanwhile.
+    let _held = if dry {
+        None
+    } else {
+        Some(crate::lock::take(&store.dir(&w.meta.id)).map_err(|e| Fail::Failed(format!("`{}` is {e}: try again when it is done", w.meta.name)))?)
+    };
     let mut a = agent::open_project(store, &w.meta.id, !dry)?;
     let reply = a.agent(c)?;
     if !dry {

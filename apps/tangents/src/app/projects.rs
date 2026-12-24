@@ -834,6 +834,34 @@ mod tests {
         drop(a);
     }
 
+    /// A project another tangents holds is not opened here; the one on the screen stays, and
+    /// the user is told. Once the other lets go, it opens.
+    #[test]
+    fn a_project_another_tangents_holds_is_not_opened() {
+        use crate::app::{Message, Tangents};
+        let (store, _dir) = temp_store();
+        let (studio, projects, _) = Projects::boot(Some(store.clone()));
+        let mut a = Tangents::with(studio, projects);
+        a.projects.save(&mut a.studio).unwrap();
+        let first = a.projects.meta.id.clone();
+        a.locking = true;
+        let _ = a.update(Message::NewProject);
+        let second = a.projects.meta.id.clone();
+        assert_ne!(first, second);
+        // Another tangents: a file of its own, open and locked, as the system sees one.
+        let other = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(store.dir(&first).join(crate::lock::LOCK_FILE)).unwrap();
+        other.try_lock().unwrap();
+        a.status = None;
+        let _ = a.update(Message::OpenProject(first.clone()));
+        assert_eq!(a.projects.meta.id, second, "the project on the screen stays");
+        assert!(a.status.as_ref().is_some_and(|(s, _)| s.contains("open in another tangents")), "{:?}", a.status);
+        drop(other);
+        let _ = a.update(Message::OpenProject(first.clone()));
+        assert_eq!(a.projects.meta.id, first);
+        a.locking = false;
+        a.lock = None;
+    }
+
     /// A last save that fails keeps the app open and says why; closing again quits anyway.
     #[test]
     fn a_failed_save_on_quit_is_shown_and_a_second_close_quits() {

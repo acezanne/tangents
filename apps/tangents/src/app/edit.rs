@@ -867,7 +867,16 @@ impl Tangents {
 
     pub(super) fn open_project(&mut self, id: &str) {
         self.view.popup = None;
-        if id == self.projects.meta.id || !self.leave_current() {
+        if id == self.projects.meta.id {
+            return;
+        }
+        // One writer a project (see `lock`): one another tangents has open stays there.
+        let held = self.projects.store.as_ref().filter(|_| self.locking).and_then(|s| crate::lock::holder(&s.dir(id)));
+        if let Some(h) = held {
+            self.report(Err(format!("that project is {}: close it there first", crate::lock::held_text(&h))));
+            return;
+        }
+        if !self.leave_current() {
             return;
         }
         let Some(store) = self.projects.store.take() else { return };
