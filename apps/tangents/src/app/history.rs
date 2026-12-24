@@ -455,6 +455,7 @@ impl Tangents {
         self.report(r);
         let in_use = self.in_use();
         let Some(h) = &self.projects.history else { return Ok(()) };
+        let aside = trash.is_none();
         let freed = h.trim(keep, in_use, trash)?;
         self.studio.engine.clear_undo();
         let head = h.read(|t| t.head().map(str::to_string));
@@ -467,7 +468,19 @@ impl Tangents {
         self.hist.survey = None;
         let r = self.projects.save(&mut self.studio);
         self.report(r);
-        self.status = Some((format!("history trimmed: {} freed", crate::history::size_text(freed.total())), std::time::Instant::now()));
+        // Audio that could not go to the system's trash is still on the disk, and said so.
+        let text = if aside && freed.audio_files > 0 {
+            format!(
+                "history trimmed: {} freed, {} of audio set aside in {}/{}",
+                crate::history::size_text(freed.objects),
+                crate::history::size_text(freed.audio),
+                crate::history::DIR,
+                crate::history::TRIMMED
+            )
+        } else {
+            format!("history trimmed: {} freed", crate::history::size_text(freed.total()))
+        };
+        self.status = Some((text, std::time::Instant::now()));
         Ok(())
     }
 }

@@ -1303,20 +1303,29 @@ impl Worker {
     }
 
     /// The files the sources of the kept steps' sessions name (as found in the project), with
-    /// the paths the log gives their audio.
-    fn audio_used(&self, steps: &[Step]) -> HashSet<PathBuf> {
-        let mut out = HashSet::new();
+    /// the paths the log gives their audio. A kept step whose sources cannot be read makes all
+    /// of it [`Used::unknown`]: nobody can say then which files it plays.
+    fn audio_used(&self, steps: &[Step]) -> Used {
+        let mut out = Used::default();
         let aliases = lock(&self.shared).tree.aliases.clone();
         for s in steps {
-            let Ok(root) = self.objects.json(&s.session) else { continue };
-            let Some(sources) = root.get("sources").cloned().and_then(|v| self.objects.expand(v).ok()) else { continue };
+            // A session without sources uses no audio; one that cannot be read may use any.
+            let Ok(root) = self.objects.json(&s.session) else {
+                out.unknown = true;
+                continue;
+            };
+            let Some(sources) = root.get("sources").cloned() else { continue };
+            let Ok(sources) = self.objects.expand(sources) else {
+                out.unknown = true;
+                continue;
+            };
             for src in sources.as_array().into_iter().flatten() {
                 if let Some(p) = src.get("path").and_then(Value::as_str) {
-                    out.insert(normal(&self.project.join(p)));
+                    out.add(&self.project.join(p));
                 }
                 let key = serde_json::from_value::<soundcraft_engine::model::Source>(src.clone()).ok().map(|x| AudioKey::of(&x));
                 if let Some(p) = key.and_then(|k| aliases.get(&k).cloned()) {
-                    out.insert(normal(&self.project.join(p)));
+                    out.add(&self.project.join(p));
                 }
             }
         }
@@ -1351,10 +1360,12 @@ impl Worker {
             }
         }
         let mut used = self.audio_used(&kept);
-        used.extend(in_use.files.iter().map(|p| normal(p)));
+        for p in &in_use.files {
+            used.add(p);
+        }
         let mut audio = Vec::new();
         for (path, size) in self.audio_files() {
-            if !used.contains(&path) {
+            if !used.has(&path) {
                 freed.audio += size;
                 freed.audio_files += 1;
                 audio.push(path);
@@ -1407,7 +1418,7 @@ impl Worker {
         }
         let used = self.audio_used(&kept);
         for (k, p) in &aliases {
-            if used.contains(&normal(&self.project.join(p))) {
+            if used.has(&self.project.join(p)) {
                 text.push_str(&serde_json::to_string(&Record::Audio { source: k.clone(), path: p.clone() }).map_err(|e| e.to_string())?);
                 text.push('\n');
             }
@@ -1433,14 +1444,63 @@ impl Worker {
         self.objects.known.clear();
         self.last = None;
         self.tracks_of.retain(|id, _| ids.contains(id.as_str()));
+        let aside = self.root.join(TRIMMED);
+        empty_old(&aside, chrono::Utc::now().date_naive());
+        let today = aside.join(chrono::Utc::now().date_naive().to_string());
         for p in &audio {
-            discard(p, trash);
+            discard(p, trash, &today);
         }
         let tree = Tree::parse(&text);
         let mut s = lock(&self.shared);
         let damaged: HashSet<String> = s.tree.damaged.iter().filter(|d| tree.steps.contains_key(*d)).cloned().collect();
         s.tree = Tree { damaged, bytes: folder_size(&self.root), ..tree };
         Ok(freed)
+    }
+}
+
+/// The audio files in use: by name, and by which file on the disk a name reaches. A session can
+/// name a file in other letters than the folder lists it under (another case, another Unicode
+/// form, after a copy between computers or a rename in the file manager) and still play it; such
+/// a file is in use.
+#[derive(Default)]
+struct Used {
+    paths: HashSet<PathBuf>,
+    files: HashSet<FileId>,
+    /// Some kept step's audio could not be read: every file counts as in use.
+    unknown: bool,
+}
+
+impl Used {
+    fn add(&mut self, p: &Path) {
+        self.files.extend(file_id(p));
+        self.paths.insert(normal(p));
+    }
+
+    fn has(&self, p: &Path) -> bool {
+        self.unknown || self.paths.contains(&normal(p)) || file_id(p).is_some_and(|id| self.files.contains(&id))
+    }
+}
+
+/// Which file on the disk a path reaches (none: there is no such file).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum FileId {
+    /// The volume and the file's number on it.
+    #[cfg(unix)]
+    Node(u64, u64),
+    /// The path as the system spells it.
+    #[cfg(not(unix))]
+    Real(PathBuf),
+}
+
+fn file_id(p: &Path) -> Option<FileId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(p).ok().map(|m| FileId::Node(m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::canonicalize(p).ok().map(FileId::Real)
     }
 }
 
@@ -1459,27 +1519,49 @@ fn normal(p: &Path) -> PathBuf {
     out
 }
 
-/// Moves file `p` into `trash` (under a free name), or deletes it when there is no trash or the
-/// move fails (another volume).
-fn discard(p: &Path, trash: Option<&Path>) {
-    if let (Some(trash), Some(name)) = (trash, p.file_name()) {
-        let name = name.to_string_lossy();
-        let (stem, ext) = match name.rsplit_once('.') {
-            Some((s, e)) => (s.to_string(), format!(".{e}")),
-            None => (name.to_string(), String::new()),
-        };
-        for n in 0..1000 {
-            let to = if n == 0 { trash.join(&*name) } else { trash.join(format!("{stem} {n}{ext}")) };
-            if to.exists() {
-                continue;
-            }
-            if std::fs::rename(p, &to).is_ok() {
-                return;
-            }
-            break;
+/// Moves file `p` into `trash` (under a free name); when there is no trash or the move fails
+/// (another volume), into `aside`, a folder in the history's (see [`TRIMMED`]). Never deleted
+/// here: a file a trim took by mistake can be put back.
+fn discard(p: &Path, trash: Option<&Path>, aside: &Path) {
+    if trash.is_some_and(|t| moved_into(p, t)) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(aside);
+    let _ = moved_into(p, aside);
+}
+
+/// Moves `p` into folder `to` under a free name; whether it did.
+fn moved_into(p: &Path, to: &Path) -> bool {
+    let Some(name) = p.file_name() else { return false };
+    let name = name.to_string_lossy();
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s.to_string(), format!(".{e}")),
+        None => (name.to_string(), String::new()),
+    };
+    for n in 0..1000 {
+        let at = if n == 0 { to.join(&*name) } else { to.join(format!("{stem} {n}{ext}")) };
+        if !at.exists() {
+            return std::fs::rename(p, &at).is_ok();
         }
     }
-    let _ = std::fs::remove_file(p);
+    false
+}
+
+/// Where a trim sets aside the audio it cannot move to the system's trash: this folder in the
+/// history's, in one folder per day (named by its date). A day's folder is deleted by the first
+/// trim more than [`TRIMMED_DAYS`] after it.
+pub const TRIMMED: &str = "trimmed";
+pub const TRIMMED_DAYS: i64 = 30;
+
+/// Deletes the days' folders in `aside` that are more than [`TRIMMED_DAYS`] before `today`.
+/// Anything there that is not named by a date is left alone.
+fn empty_old(aside: &Path, today: chrono::NaiveDate) {
+    for f in std::fs::read_dir(aside).into_iter().flatten().filter_map(Result::ok) {
+        let day = f.file_name().to_str().and_then(|n| n.parse::<chrono::NaiveDate>().ok());
+        if day.is_some_and(|d| (today - d).num_days() > TRIMMED_DAYS) {
+            let _ = std::fs::remove_dir_all(f.path());
+        }
+    }
 }
 
 /// The sources of the saved session file at `path` whose audio is in the project (relative
@@ -1497,7 +1579,8 @@ pub fn saved_audio(path: &Path) -> Vec<(AudioKey, String)> {
 }
 
 /// The system's trash, where a trim's audio goes (macOS: `~/.Trash`; elsewhere, and on a
-/// portable data folder, whose files never go to the computer's: none, deleted).
+/// portable data folder, whose files never go to the computer's: none, and the audio is set
+/// aside in the history's folder, see [`TRIMMED`]).
 pub fn system_trash() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") || crate::isolation::offline() || crate::portable::active() {
         return None;

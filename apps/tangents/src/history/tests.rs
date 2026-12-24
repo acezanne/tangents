@@ -195,6 +195,51 @@ fn trimming_keeps_what_it_says_and_frees_what_it_reports() {
     assert!(h.load(last).is_ok());
 }
 
+/// A trim with no trash to move audio to sets it aside in the history's folder; a file the
+/// session names in other letters than the folder lists it under is the file in use; and when a
+/// kept step cannot be read, no audio goes at all.
+#[test]
+fn a_trim_never_deletes_audio_and_keeps_a_file_named_in_other_letters() {
+    let dir = TempDir::new("tangents-history");
+    let h = History::open(&dir);
+    let mut studio = big(4, 0);
+    one_more(&mut studio);
+    let id = h.append(None, "note", studio.engine.session_arc(), &meta(), 0);
+    h.flush();
+    let audio = dir.join("Audio Files");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join("Kick.wav"), vec![1u8; 1000]).unwrap();
+    std::fs::write(audio.join("gone.wav"), vec![2u8; 3000]).unwrap();
+    // The same file under a second name: what a folder that ignores case, or keeps names in
+    // another Unicode form, makes of the session's "kick.wav".
+    std::fs::hard_link(audio.join("Kick.wav"), dir.join("kick-as-the-session-says.wav")).unwrap();
+    let in_use = InUse { files: vec![dir.join("kick-as-the-session-says.wav")] };
+    let freed = h.trim(Keep::Nothing, in_use.clone(), None).unwrap();
+    assert_eq!(freed.audio_files, 1, "only the file nothing names");
+    assert!(audio.join("Kick.wav").is_file(), "the file in use stays, whatever it is called");
+    let aside = dir.join(super::DIR).join(super::TRIMMED);
+    let days: Vec<_> = std::fs::read_dir(&aside).unwrap().filter_map(Result::ok).map(|d| d.path()).collect();
+    assert_eq!(days.len(), 1, "one folder for the day");
+    assert_eq!(std::fs::read(days[0].join("gone.wav")).unwrap(), vec![2u8; 3000], "set aside whole, not deleted");
+    // A day's folder is deleted once it is old; a newer one and anything else there stay.
+    let today = chrono::Utc::now().date_naive();
+    let old = aside.join((today - chrono::Days::new(40)).to_string());
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("old.wav"), b"x").unwrap();
+    std::fs::write(aside.join("notes.txt"), b"x").unwrap();
+    super::empty_old(&aside, today);
+    assert!(!old.exists() && days[0].join("gone.wav").is_file() && aside.join("notes.txt").is_file());
+    // The kept step's session can no longer be read: nobody knows what it plays.
+    std::fs::write(audio.join("other.wav"), vec![3u8; 10]).unwrap();
+    let session = h.read(|t| t.step(&id).map(|s| s.session.clone())).unwrap();
+    std::fs::write(dir.join(super::DIR).join(super::OBJECTS).join(&session[..2]).join(&session[2..]), b"\x00{}").unwrap();
+    drop(h);
+    let h = History::open(&dir);
+    let freed = h.trim(Keep::Nothing, InUse { files: Vec::new() }, None).unwrap();
+    assert_eq!(freed.audio_files, 0);
+    assert!(audio.join("other.wav").is_file() && audio.join("Kick.wav").is_file());
+}
+
 /// Appending a step for an ordinary edit (one note) to a project of 23,000 notes and a 2 MB
 /// hosted plugin state (both on the edited track, the worst case), and each alone: the time on
 /// the worker and the bytes written.
