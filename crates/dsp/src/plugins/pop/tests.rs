@@ -427,6 +427,28 @@ fn the_wheel_and_a_slide_restiffen_a_sounding_stick() {
     assert!((cents(pitch(None, -5.0), plain) + 500.0).abs() < 6.0, "a slide a fourth down");
 }
 
+/// A slide that comes while the stick rings (as the canvas' do, a little at a time) moves its
+/// pitch from there on: an octave up in steps, and the stick still sounds.
+#[test]
+fn a_slide_under_way_retunes_the_ringing_stick() {
+    let mut p = pop_at(SR);
+    for (id, v) in [("pickup_on", 1.0), ("stick_damping", 0.0005), ("plate_damping", 0.3), ("release", 0.0)] {
+        p.set_param(id, v);
+    }
+    p.note_on(0, 45, 100);
+    let before = run(&mut p, SR, 0.4);
+    let low = strongest(&before[0][4800..], 110.0, 30.0, SR);
+    for step in 1..=48 {
+        assert!(p.slide(0, step as f32 * 0.25));
+        run(&mut p, SR, 0.01);
+    }
+    let after = run(&mut p, SR, 0.4);
+    let high = strongest(&after[0], 220.0, 60.0, SR);
+    assert!((cents(high, low) - 1200.0).abs() < 8.0, "an octave up: {low} to {high}");
+    assert!(peak(&after[0]) > 0.02 * peak(&before[0]), "still ringing: {} of {}", peak(&after[0]), peak(&before[0]));
+    assert!(after.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1.0));
+}
+
 /// What a voice costs and how loud the presets come out. A measurement, not a check:
 /// `cargo test --release -p soundcraft-dsp pop::tests::measure -- --ignored --nocapture`.
 #[test]
