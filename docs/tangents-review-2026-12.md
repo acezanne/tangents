@@ -446,3 +446,41 @@ Two more failed on the base commit and no longer fail:
 - `app::project_panel::tests::tags_notes_and_todos_survive_a_save_and_a_reopen_and_are_no_undo_steps` failed in two of three runs here and passed in the last. It asserts that a background index has finished, so it is timing-dependent; I did not change anything near it.
 
 The reviews behind sections 5 to 9 were done by reading the code. Where a line number is given, the mechanism was read there; nothing in those sections was reproduced by running it, except where the text says measured.
+
+## 12. What was implemented afterwards
+
+After the review the "before the beta" list of section 10 was worked through on the same branch, one commit an item or pair of items. This section says what each commit does, what was left out and why, and how each was checked. Nothing in it ran on macOS, on Windows or with a sound card.
+
+| # | Item | State | Commit | Checked by |
+|---|---|---|---|---|
+| 1 | Integrate the branch | **Yours**: merging into `tangents` is not done | | |
+| 2 | Lost device surfaced; log backend | Done: a lost output is reopened and said in the status line; records from the engine's `log` calls reach the app's log | `d3c76c1f` | Tests with a failing stream; no real device |
+| 3 | Upstream picks | Three of four: `105af58d`, `3c27dc04`, `eaf115b0`. **`42bba17b` does not apply**: it needs a first-bar number this fork's tempo map does not have | `66adc201`, `ee458e5a`, `dd09ddad` | The picked tests pass (mix, playback). The Windows priority change is compiled for Linux only |
+| 4 | tg-mid loop and underflow; kits warmed | Done | `8c3e5a51` | New test, seen to fail on the old code |
+| 5 | H1 trim | Done: trim moves audio to the system's trash, or into `History/trimmed/<date>` for 30 days where there is none; files are matched by identity; an unreadable step means no audio is trimmed | `1ca23bc2` | New test |
+| 6 | H2 single writer | Done: the lock is the system's advisory lock on the lock file (pid file where a file system has none); the window refuses a project another tangents holds; the command line holds the lock while it writes | `2c6480d9` | New tests, on Linux. Windows' lock behaves differently (it also blocks reads of the lock file): read, not run |
+| 7 | H3 newer formats | Done for refusing: a newer project or history format is neither opened nor written. **Not done**: carrying unknown fields through a save (it breaks the number-keyed maps in the file); the version must be raised for any change an older build would destroy, and the constant's comment says so | `1e34e0a1` | New tests |
+| 8 | H4 durable files; recovery | Done: `tangents.json` and `prefs.json` are written to the side and renamed; an unreadable `prefs.json` is kept aside, not overwritten; a lost or damaged `tangents.json` is made again from the history's last step, in the gallery and as `tangents project recover <id>`. Tags, notes and to-dos are not in the history and start empty, and the app says so. No `.bak` copy was added | `1e34e0a1` | New tests |
+| 9 | M2, M4 | Done: a step dropped from redo for good is forgotten on disk too; a project whose view alone changed opens on the step it was left on | `aa3e7bb0` | New tests, both seen to fail before |
+| 10 | macOS | Entitlements and minimum version (14.2) done. **The quit path is not**: Cmd-Q needs winit's `with_close_requested_on_terminate`, and iced builds the event loop itself with no way to set it. It needs a patched `iced_winit` or a change upstream | `0d437e89`, `b1cbfb7e` | The plist parses; nothing ran on a Mac |
+| 11 | Installs copy the resources | Done for the in-app install and the portable copy, and for removal. The ten places that each look the resources folder up were not merged into one | `3d032e82` | New test |
+| 12 | CI smoke can fail | Done, as a commit of its own that touches only the workflows. **The workflows have not run**: the first run may show a smoke failure that was hidden until now | `b1cbfb7e` | The YAML parses |
+| 13 | Licensing flags | LAME and ASIO are named in `NOTICE`. **Open**: the fonts (yours), and whether the LGPL's text must travel with the bundles | `b03a269f` | |
+| 14 | Exhaustive dispatch | Done | `70a8252c` | Compiles; each listed message checked to have an arm in `dispatch` |
+| 15 | Developer tools behind a feature | Done for the two that are only a developer's: `--llm-demo` and the notation spike. The shipped app no longer links an HTTPS client (23 crates fewer). The diagnostics a tester may be asked to run stay in | `47af9bec` | Both builds compile; `cargo tree`; credits list regenerated |
+| 16 | Formatting commit; AGENTS.md | AGENTS.md has a tangents section. **The formatting commit is not made** (286 files; it should land when no other branch is open) | `b03a269f` | |
+| 17 | Chord sheet | Done | `a2cd8cfa` | Renders the same pixel for pixel; the lag itself needs a live window |
+| 18 | 3D targets | Done | `99141005` | The rule has a test; the saving was not measured |
+| 19 | Wrapped messages; piano-room tick | The unwrapping is done. **The tick is left alone**: it also takes what a MIDI keyboard plays into the room, which must go on while another window is in front | `7b16ceb8` | The full test suite |
+
+Checks on the branch's last commit:
+
+| Check | Result |
+|---|---|
+| `cargo test -p tangents` | 2498 passed, 8 failed, 15 ignored. The eight are those of section 11, with one change: `the_crate_list_is_current` passes here once the crates are fetched (`cargo fetch --locked`), and `tags_notes_and_todos_survive…` (timing-dependent, section 11) failed in these runs |
+| `cargo test -p soundcraft-mix -p soundcraft-playback` | Passed: mix 290 (1 ignored) + 33 + 15 + 6, playback 164 |
+| `cargo test -p soundcraft-dsp` | 283 passed, 2 failed, 12 ignored. The two (`sunnnnnnn … input_at_its_default_plays_bit_for_bit_as_before`, `synth … poly_by_default_sounds_bit_identical_to_before_the_switch`) compare a hash of the output bit for bit and fail the same way with the base commit's `crates/dsp` |
+| `cargo clippy --all-targets` for tangents, dsp, mix, playback | Warnings only in files not touched (the list of section 11) |
+| `tangents --smoke` (release, default features) | Passed |
+| `cargo check -p tangents --features dev-tools --all-targets` | Compiles |
+| The three workflows, macOS, Windows, a real audio device | **Not run** |
