@@ -87,6 +87,7 @@ mod swing;
 // tangents fork: audio tracks whose clips run on through loop wraps.
 mod free_run;
 mod variance;
+mod watchdog;
 // tangents fork: the 90s sampler's cyclic time stretch of audio tracks.
 mod grains;
 // tangents fork: the clean, pitch-keeping time stretch of audio loops.
@@ -164,6 +165,7 @@ use strip::{DelayLine, MAX_LATENCY};
 pub use swing::{SWING_TRACKS, Swing, swung_tick};
 use threads::run_strips;
 pub use threads::{mark_audio_thread, on_audio_thread};
+pub use watchdog::{Pressure, THINNED, TrackLoad, WATCHDOG_DEVICES, WATCHDOG_TRACKS, Watchdog, WatchdogStatus};
 
 /// Top of the clip effects gain slider; a stored or wired gain is clamped to it (#884).
 pub const CLIP_FX_MAX_GAIN_DB: f32 = 24.0;
@@ -268,6 +270,9 @@ pub struct MixEngine {
     /// Where a block's notes are in the session's dense clips (tangents fork, see `note_index`).
     /// Without it, or with another session's, every note is asked.
     pub note_index: Option<Arc<NoteIndex>>,
+    /// The overload watchdog (tangents fork, see `watchdog`): told what each strip costs, asked
+    /// which tracks strike fewer notes under pressure. None: nothing is timed or shed.
+    pub watchdog: Option<Arc<Watchdog>>,
     /// The track each channel of the app's own MIDI port reaches (tangents fork, see
     /// `live_targets`).
     pub live_targets: Option<Arc<LiveTargets>>,
@@ -376,6 +381,7 @@ impl MixEngine {
             note_mutes: None,
             swing: None,
             note_index: None,
+            watchdog: None,
             live_targets: None,
             midi_out: None,
             out_ns: None,
@@ -793,7 +799,9 @@ impl MixEngine {
         let live_in = self.live_input();
         run_strips(&mut work, |(i, st)| {
             if let Some(t) = s.tracks.get(*i) {
+                let timed = watchdog::Timed::start(live_in.watchdog);
                 process_strip(s, t, st, &busses, &live_in, blk);
+                timed.stop(t.id, None, blk.frames, live_in.sample_rate);
             }
         });
         self.busses = busses;
@@ -836,6 +844,7 @@ impl MixEngine {
             note_mutes: self.note_mutes.as_deref(),
             swing: self.swing.as_deref(),
             note_index: self.note_index.as_deref(),
+            watchdog: self.watchdog.as_deref(),
             targets: self.live_targets.as_deref(),
             midi_out: self.midi_out.as_deref(),
             out_ns: self.out_ns,
@@ -999,7 +1008,9 @@ impl MixEngine {
                 st.scratch.resize(self.max_block, 0.0);
             }
             let live_in = self.live_input();
+            let timed = watchdog::Timed::start(live_in.watchdog);
             process_strip(s, t, &mut st, &self.busses, &live_in, blk);
+            timed.stop(t.id, None, blk.frames, live_in.sample_rate);
             let ch = st.buf.len();
             st.align.set(if pdc { lmax_a.saturating_sub(st.latency) } else { 0 }, ch);
             st.align.process(&mut st.buf, frames);
@@ -1358,6 +1369,9 @@ mod send_fx_tests;
 
 #[cfg(test)]
 mod note_index_tests;
+
+#[cfg(test)]
+mod watchdog_tests;
 
 /// The matrix as evaluated for the piece being rendered, from the engine's fields (so it can be
 /// read while other fields are borrowed).

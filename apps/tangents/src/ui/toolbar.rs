@@ -88,11 +88,24 @@ pub struct Toolbar<'a> {
     pub sheet_open: bool,
     /// The performance panel's button: shown once a control exists; whether it is open.
     pub perf: Option<bool>,
+    /// The overload watchdog's dog (see `app::watchdog`): there while the audio load is heavy,
+    /// and its popover while open.
+    pub dog: Option<Dog>,
+    pub dog_panel: Option<Element<'a, Message>>,
     /// The way back to the welcome screen: the wordmark's handle as a dot (see `app::lead`),
     /// first in the left group, in the round buttons' slot.
     pub home: Option<Element<'a, Message>>,
     /// The piano room's dot after the corner's buttons (see `window_corner`).
     pub corner_dot: Option<Element<'a, Message>>,
+}
+
+/// The overload watchdog as the toolbar shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dog {
+    /// Notes are being dropped (else the load is only heavy).
+    pub dropping: bool,
+    /// The audio callback's share of its buffer period lately (1.0: all of it).
+    pub load: f32,
 }
 
 /// What the toolbar shows at a width (see [`fit`]).
@@ -432,6 +445,10 @@ impl<'a> Toolbar<'a> {
         if let Some(open) = self.perf {
             make = make.push(perf_button(open, c.round));
         }
+        if let Some(dog) = self.dog {
+            let open = self.open(Popup::Watchdog);
+            make = make.push(anchored(dog_button(dog, open, c.round), self.dog_panel.take(), Align::Start, Message::Dismiss));
+        }
         make.into()
     }
 
@@ -760,6 +777,27 @@ fn follow_button<'a>(on: bool, d: f32) -> Element<'a, Message> {
         .style(theme::flat_round)
         .on_press(Message::ToggleFollow);
     let tip = if on { "follow playhead on" } else { "follow playhead off: the view stays put" };
+    tipped(b.into(), tip, iced::widget::tooltip::Position::Bottom)
+}
+
+/// The overload watchdog's dog: its face in a ring, in the warning colour while notes are
+/// dropped. It opens its popover (what is heavy, and a longer buffer).
+fn dog_button<'a>(dog: Dog, open: bool, d: f32) -> Element<'a, Message> {
+    let ink = if dog.dropping { theme::error() } else { theme::text() };
+    let b = button(container(icon(Icon::Dog, d * 0.62, ink)).center(Length::Fill))
+        .width(d)
+        .height(d)
+        .padding(0)
+        .style(move |_, status| {
+            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: (hot || open).then_some(iced::Background::Color(theme::surface())),
+                border: iced::Border { color: if hot || open { ink } else { theme::fade(ink, 0.7) }, width: 1.5, radius: (d / 2.0).into() },
+                ..button::Style::default()
+            }
+        })
+        .on_press(Message::Toggle(Popup::Watchdog));
+    let tip = if dog.dropping { "audio overloaded: dropping notes to keep the beat" } else { "audio load is heavy" };
     tipped(b.into(), tip, iced::widget::tooltip::Position::Bottom)
 }
 

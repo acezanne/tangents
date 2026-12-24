@@ -9,6 +9,8 @@ pub enum Icon {
     /// Unlink a linked copy (see `ui::links`).
     Scissors,
     Play,
+    /// The overload watchdog (see `app::watchdog`).
+    Dog,
     Undo,
     Redo,
     Folder,
@@ -572,6 +574,27 @@ fn shape(icon: Icon) -> (Path, bool) {
                 b.move_to(p(x + 0.5, y));
                 b.circle(p(x, y), 0.5);
             }
+        }
+        Icon::Dog => {
+            // The head, two ears hanging from its top, the eyes, the nose and a smile.
+            b.move_to(p(18.0, 12.5));
+            b.circle(p(12.0, 12.5), 6.0);
+            b.move_to(p(7.6, 8.4));
+            b.bezier_curve_to(p(4.0, 5.6), p(2.2, 9.5), p(4.6, 14.6));
+            b.bezier_curve_to(p(5.4, 14.2), p(5.9, 13.2), p(6.1, 12.0));
+            b.move_to(p(16.4, 8.4));
+            b.bezier_curve_to(p(20.0, 5.6), p(21.8, 9.5), p(19.4, 14.6));
+            b.bezier_curve_to(p(18.6, 14.2), p(18.1, 13.2), p(17.9, 12.0));
+            b.move_to(p(10.3, 11.2));
+            b.circle(p(9.7, 11.2), 0.6);
+            b.move_to(p(14.9, 11.2));
+            b.circle(p(14.3, 11.2), 0.6);
+            poly(b, &[(11.0, 13.6), (13.0, 13.6), (12.0, 14.8)]);
+            b.close();
+            poly(b, &[(12.0, 14.8), (12.0, 15.6)]);
+            b.move_to(p(10.0, 15.4));
+            b.bezier_curve_to(p(10.6, 16.6), p(11.6, 16.5), p(12.0, 15.6));
+            b.bezier_curve_to(p(12.4, 16.5), p(13.4, 16.6), p(14.0, 15.4));
         }
         Icon::Perf => {
             b.rounded_rectangle(p(3.5, 4.5), Size::new(12.0, 15.0), 2.0.into());

@@ -346,6 +346,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) swing: Option<&'a super::Swing>,
     /// Where a block's notes are in dense clips (tangents fork, see `note_index`).
     pub(crate) note_index: Option<&'a super::NoteIndex>,
+    /// The overload watchdog (tangents fork, see `watchdog`).
+    pub(crate) watchdog: Option<&'a super::Watchdog>,
     /// Which track the app's own MIDI port addresses, channel by channel (tangents fork, see
     /// `live_targets`).
     pub(crate) targets: Option<&'a super::LiveTargets>,
@@ -617,7 +619,10 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // sends (tangents fork, see `midi_out`).
         let out = super::midi_out::OutBlock::of(live.midi_out, t.id, live.out_ns, live.sample_rate);
         let range = super::slides::bend_range(s, t, Some(live.mods.track(t.id)));
-        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out, range };
+        // Under pressure a costly track strikes only so many clip notes (tangents fork, see
+        // `watchdog`); what it is sent besides, and the keys played live, always pass.
+        let budget = live.watchdog.map_or(u32::MAX, |w| w.budget(t.id));
+        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out, range, budget, shed: 0 };
         // Whether the clips' controller values were sent to the instrument for this block.
         // A start or seek: notes already sounding are struck again too (not when only a live
         // source went away, below; those notes are still held).
@@ -752,6 +757,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             }
         }
         strip.live.set_clip_notes(&strip.held);
+        tap.lift(live.watchdog, t.id);
         if midi_thru(t) {
             let map = live.pitch_maps.and_then(|m| m.live_map(t.id));
             strip.live.play_to(t, live.targets, &mut tap, live.midi, live.ports, frames, map.as_ref());
@@ -759,6 +765,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             // Live controllers moved the instrument: the next block sets them from the clips.
             strip.restore_controllers = true;
         }
+        let timed = super::watchdog::Timed::start(live.watchdog);
         if strip.buf.len() >= 2 {
             inst.plugin.process(&mut strip.buf, frames);
         } else if let Some(c0) = strip.buf.first_mut() {
@@ -772,6 +779,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 *x = 0.5 * (*x + *y);
             }
         }
+        timed.stop(t.id, Some(0), frames, live.sample_rate);
         if contain_failure(inst, &mut strip.buf, frames) {
             strip.failures.record(INSTRUMENT_SLOT);
         }
@@ -841,7 +849,9 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
             super::duck::feed_one(s, t, i, duck_rank, slot, &mut strip.ducks, live, blk);
             duck_rank += 1;
         }
+        let timed = super::watchdog::Timed::start(live.watchdog);
         slot.plugin.process(&mut strip.buf, frames);
+        timed.stop(t.id, Some(i + 1), frames, live.sample_rate);
         if contain_failure(slot, &mut strip.buf, frames) {
             strip.failures.record(i);
             continue;

@@ -151,6 +151,7 @@ mod panel;
 pub mod parts;
 pub mod pattern;
 pub mod perf;
+pub mod watchdog;
 pub mod loop_dialog;
 mod collect;
 pub mod phone;
@@ -773,6 +774,8 @@ pub struct Tangents {
     pub(crate) ar: autorepeat::AutoRepeat,
     /// The performance panel's pointer state (see `perf`).
     pub(crate) perf: perf::PerfUi,
+    /// The overload watchdog and its dog in the toolbar (see `watchdog`).
+    pub(crate) guard: watchdog::WatchdogUi,
     /// The audio loop dialog (see `loop_dialog`).
     pub(crate) loops: loop_dialog::LoopUi,
     pub(crate) gallery: gallery::Gallery,
@@ -1080,7 +1083,8 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 14] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 15] = [
+        watchdog::look_step,
         hotspots::look_step,
         slides::look_step,
         note_handles::look_step,
@@ -2015,6 +2019,9 @@ impl Tangents {
         player.set_grains(studio.grains_arc());
         // Tracks stopped by their play/stop: the studio's table (see `track_stops`).
         player.set_stops(studio.stops_arc());
+        // The overload watchdog: told by the callback, read by the toolbar's dog (see `watchdog`).
+        let guard = watchdog::WatchdogUi::default();
+        player.set_watchdog(std::sync::Arc::clone(&guard.table));
         // Tracks sent to MIDI out and tracks kept silent: one shared table (see `midi`).
         let midi = midi::MidiState::default();
         player.set_midi_out(std::sync::Arc::clone(&midi.out));
@@ -2203,6 +2210,7 @@ impl Tangents {
             ctl,
             ar,
             perf: perf::PerfUi::default(),
+            guard,
             loops: loop_dialog::LoopUi::new(loop_place),
             gallery: gallery::Gallery::default(),
             movement: movement::MoveUi::default(),
@@ -3182,6 +3190,7 @@ impl Tangents {
         self.midi_tick();
         self.device_tick();
         self.rig_tick();
+        self.watchdog_tick(now);
         self.physics_tick();
         if crate::ui::gpu_guard::take_new() > 0 {
             self.status = Some(("a frame could not be drawn (a graphics error, written to the log)".into(), Instant::now()));

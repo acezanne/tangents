@@ -126,6 +126,8 @@ pub enum Popup {
     RoomLookPresets,
     Projects,
     Settings,
+    /// The overload watchdog's (the toolbar's dog, see `app::watchdog`).
+    Watchdog,
     Grid,
     SynthInstrument,
     DrumInstrument,

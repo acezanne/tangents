@@ -606,6 +606,12 @@ impl Tangents {
             items.push(menu::item(format!("{b} frames · {:.1} ms", latency_ms(b, rate)), pick(AudioMsg::Buffer(Some(b))), c.buffer_size == Some(b)));
         }
         chooser(&mut rows, Field::Buffer, "buffer", c.buffer_size.map_or(DEFAULT.into(), |b| format!("{b} frames")), items);
+        // The performance monitor: what the audio costs, track by track (see `watchdog`).
+        let monitor = iced::widget::button(text("performance monitor").type_size(crate::ui::theme::TEXT_SM))
+            .padding([4, 10])
+            .style(crate::ui::theme::pill)
+            .on_press(Message::Toggle(crate::state::Popup::Watchdog));
+        rows.push(sp::setting("load", monitor));
         let mut col = Column::with_children(rows).spacing(sp::ROW_GAP);
         if d.systems.is_none() {
             col = col.push(sp::note("looking for audio devices…"));
