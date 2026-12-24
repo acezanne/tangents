@@ -678,6 +678,56 @@ pub fn head_of(project: &Path) -> Option<(String, u64)> {
     Some((head.to_string(), tree.step(head)?.mark))
 }
 
+/// The format of the history in project folder `project` when a newer tangents wrote it (none:
+/// it is this build's, or there is no history). A newer history is not opened: this build would
+/// not know all it says, and a trim would throw away what it does not know.
+pub fn newer(project: &Path) -> Option<u32> {
+    use std::io::BufRead;
+    let mut first = String::new();
+    std::io::BufReader::new(std::fs::File::open(project.join(DIR).join(LOG)).ok()?).read_line(&mut first).ok()?;
+    match serde_json::from_str::<Record>(first.trim_end()).ok()? {
+        Record::History { format } if format > FORMAT => Some(format),
+        _ => None,
+    }
+}
+
+/// Makes project `id`'s tangents file again from the current step of its history, when the file
+/// is missing or cannot be read (a write cut short, say) and the session is there. The file that
+/// could not be read is kept beside it ([`crate::model::project::META_BAD`]). What a step does
+/// not hold is not recovered: the project's tags, notes and to-dos, its mixdowns' markers and
+/// which project it is a version of.
+pub fn recover_meta(store: &crate::model::project::Store, id: &str) -> Result<ProjectFile, String> {
+    use crate::model::project::{META_BAD, META_FILE, NEWER};
+    let dir = store.dir(id);
+    if store.read(id).is_ok() {
+        return Err("its tangents file can be read: nothing to recover".into());
+    }
+    if store.newer(id).is_some() || newer(&dir).is_some() {
+        return Err(format!("it was {NEWER}: update tangents to open it"));
+    }
+    if !store.session_path(id).is_file() {
+        return Err("its session is missing".into());
+    }
+    if let Some(h) = crate::lock::holder(&dir) {
+        return Err(format!("it is {}", crate::lock::held_text(&h)));
+    }
+    let (head, _) = head_of(&dir).ok_or("its history holds no step to recover it from")?;
+    let state = History::open(&dir).load(&head).map_err(|e| format!("its history cannot be read: {e}"))?;
+    let mut meta = state.meta;
+    if meta.id != id {
+        return Err("its history names another project".into());
+    }
+    meta.updated = crate::model::project::now();
+    let file = dir.join(META_FILE);
+    if file.is_file() {
+        std::fs::rename(&file, dir.join(META_BAD)).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    let last = store.last_note();
+    let written = store.write(&meta);
+    store.put_last_note(last.as_deref());
+    written.map(|()| meta)
+}
+
 /// Starts the history of project folder `project` (none there yet) with one step, `label`,
 /// leading to `session` and `meta`, and waits for it to be on disk: its id and its state's root
 /// objects (session, tangents file). A new version's common ancestor with its parent.

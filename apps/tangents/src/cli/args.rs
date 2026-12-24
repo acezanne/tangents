@@ -109,6 +109,12 @@ pub enum ProjectCmd {
     },
     /// A project's facts: id, name, folder, lineage, lock, history
     Info(ProjectArg),
+    /// Make a project's tangents file again from its history, when it is missing or damaged
+    /// (`project list` says so); the unreadable file is kept beside it
+    Recover {
+        /// The project's id (a damaged project has no name to go by)
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

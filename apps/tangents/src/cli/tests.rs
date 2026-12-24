@@ -232,6 +232,63 @@ fn edits_go_into_a_new_version_unless_in_place() {
     assert!(ok(&d, &["project", "info", "song remix"]).contains("version of song"));
 }
 
+/// A project a newer tangents wrote (its tangents file, or its history) is neither opened nor
+/// written by this one: it would drop what it does not know and save the rest.
+#[test]
+fn a_project_from_a_newer_tangents_is_left_alone() {
+    use crate::model::project::{META_FILE, NEWER, VERSION};
+    let d = TempDir::new("tangents-cli-newer");
+    let m = owners_project(&d, "song");
+    let store = store_of(&d);
+    let file = store.dir(&m.id).join(META_FILE);
+    let ours = std::fs::read_to_string(&file).unwrap();
+    let mut v: Value = serde_json::from_str(&ours).unwrap();
+    v["version"] = json!(VERSION + 1);
+    v["something_new"] = json!({"kept": true});
+    let newer = serde_json::to_string_pretty(&v).unwrap();
+    std::fs::write(&file, &newer).unwrap();
+    assert!(store.read(&m.id).unwrap_err().contains(NEWER));
+    assert!(ok(&d, &["project", "list"]).contains(NEWER), "listed, with why it does not open");
+    let (_, err) = fails(&d, &["project", "recover", &m.id]);
+    assert!(err.contains(NEWER), "not made again from an older state either: {err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), newer, "the file is as the newer tangents left it");
+    // The same for a history a newer tangents wrote, under a tangents file this one reads.
+    std::fs::write(&file, &ours).unwrap();
+    let log = store.dir(&m.id).join(crate::history::DIR).join("log");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let first = text.lines().next().unwrap();
+    let mut head: Value = serde_json::from_str(first).unwrap();
+    head["format"] = json!(crate::history::FORMAT + 1);
+    let changed = text.replacen(first, &head.to_string(), 1);
+    std::fs::write(&log, &changed).unwrap();
+    let (_, err) = fails(&d, &["--in-place", "tempo", "song", "100"]);
+    assert!(err.contains(NEWER), "{err}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), changed, "nothing was added to it");
+}
+
+/// A tangents file cut short by a power loss: the project is listed as damaged, and made again
+/// from its history; the file that could not be read is kept.
+#[test]
+fn a_lost_tangents_file_is_made_again_from_the_history() {
+    use crate::model::project::{META_BAD, META_FILE};
+    let d = TempDir::new("tangents-cli-recover");
+    let m = owners_project(&d, "song");
+    let store = store_of(&d);
+    assert!(ok(&d, &["--in-place", "tempo", "song", "90"]).starts_with("in: song ("));
+    let (_, err) = fails(&d, &["project", "recover", &m.id]);
+    assert!(err.contains("nothing to recover"), "a project that reads is left alone: {err}");
+    let file = store.dir(&m.id).join(META_FILE);
+    std::fs::write(&file, "").unwrap();
+    assert!(store.read(&m.id).is_err());
+    assert!(ok(&d, &["project", "list"]).contains("damaged"));
+    assert!(ok(&d, &["project", "recover", &m.id]).contains("recovered"));
+    let back = store.read(&m.id).unwrap();
+    assert_eq!((back.id.as_str(), back.name.as_str()), (m.id.as_str(), "song"));
+    assert!(store.dir(&m.id).join(META_BAD).is_file(), "the unreadable file is kept");
+    // It opens, with what was last done to it.
+    assert!(ok(&d, &["--json", "state", "song"]).contains("90"));
+}
+
 #[test]
 fn a_project_the_app_holds_is_refused_a_stale_lock_is_not() {
     let d = TempDir::new("tangents-cli-lock");

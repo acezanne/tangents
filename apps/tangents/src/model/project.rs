@@ -26,6 +26,11 @@ pub const META_FILE: &str = "tangents.json";
 pub const SESSION_FILE: &str = "session.scraft";
 const LAST_FILE: &str = "last";
 const PREFS_FILE: &str = "prefs.json";
+/// Where a settings file that cannot be read is kept (see [`Store::prefs`]).
+pub const PREFS_BAD: &str = "prefs.unreadable.json";
+/// Where a tangents file that cannot be read is kept when the project is recovered from its
+/// history (see `history::recover_meta`).
+pub const META_BAD: &str = "tangents.unreadable.json";
 
 /// The inspector's layout as kept: the fx tab shown (else sound), two columns, the hotspots'
 /// column.
@@ -495,7 +500,14 @@ impl Default for Prefs {
 /// see `app::projects::pin_old_default`); 4 the start of a recorded part or audio loop longer
 /// than the arrangement at its beginning (older files are repaired on opening, see
 /// `app::parts::repair_long_starts`).
+///
+/// A file with a higher number than this build's is not opened (see [`Store::read`]): this build
+/// would drop what it does not know and save the rest. So the number goes up with every change
+/// an older build must not write over, a new field whose loss matters included.
 pub const VERSION: u32 = 4;
+/// What [`Store::read`] says of a file from a newer tangents (also how such a project is told
+/// from a damaged one).
+pub const NEWER: &str = "made by a newer tangents";
 /// The first version with the signature red.
 pub const SIGNATURE_RED: u32 = 3;
 
@@ -944,6 +956,15 @@ fn io_err(path: &Path, e: impl std::fmt::Display) -> String {
     format!("{}: {e}", path.display())
 }
 
+/// `file` with `bytes` in it, the old contents or the new and never a mix: written beside it
+/// ("<name>.tmp"), put on the disk, then moved into its place (the engine's own way with a
+/// session file).
+fn replace(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".tmp");
+    soundcraft_engine::io::replace_file(Path::new(&tmp), file, bytes).map_err(|e| e.to_string())
+}
+
 impl Store {
     pub fn new(root: PathBuf) -> Store {
         Store { root, machine: None }
@@ -979,21 +1000,36 @@ impl Store {
         self.dir(id).join(SESSION_FILE)
     }
 
-    /// Writes the tangents file (through a temporary file, so a crash never leaves half of one).
+    /// Writes the tangents file: through a temporary file that is on the disk before it takes
+    /// the file's place, so a crash or a power loss leaves the old file or the new one, never
+    /// half of one or an empty one.
     pub fn write(&self, meta: &ProjectFile) -> Result<(), String> {
         let dir = self.dir(&meta.id);
         std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
-        let path = dir.join(META_FILE);
         let text = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
-        let tmp = dir.join("tangents.json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| io_err(&tmp, e))?;
-        std::fs::rename(&tmp, &path).map_err(|e| io_err(&path, e))?;
+        replace(&dir.join(META_FILE), text.as_bytes())?;
         self.set_last(&meta.id)
     }
 
+    /// The version of project `id`'s tangents file when it is from a newer tangents than this
+    /// one (none: it is not, or cannot be read at all).
+    pub fn newer(&self, id: &str) -> Option<u32> {
+        #[derive(Deserialize)]
+        struct Peek {
+            version: u32,
+        }
+        let text = std::fs::read_to_string(self.dir(id).join(META_FILE)).ok()?;
+        serde_json::from_str::<Peek>(&text).ok().map(|p| p.version).filter(|v| *v > VERSION)
+    }
+
+    /// Reads the tangents file. One from a newer tangents is refused ([`NEWER`]), before any of
+    /// it is read as this build understands it.
     pub fn read(&self, id: &str) -> Result<ProjectFile, String> {
         let path = self.dir(id).join(META_FILE);
         let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
+        if let Some(v) = self.newer(id) {
+            return Err(format!("{NEWER} (its file is version {v}, this tangents reads up to {VERSION}): update tangents to open it"));
+        }
         let mut meta: ProjectFile = serde_json::from_str(&text).map_err(|e| io_err(&path, e))?;
         if meta.id != id {
             return Err(io_err(&path, "names another project"));
@@ -1040,6 +1076,8 @@ impl Store {
                             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
                         let reason = if !self.dir(&id).join(META_FILE).is_file() {
                             "its tangents file is missing".to_string()
+                        } else if self.newer(&id).is_some() {
+                            format!("it was {NEWER}: update tangents to open it")
                         } else if !self.session_path(&id).is_file() {
                             "its session is missing".to_string()
                         } else {
@@ -1072,10 +1110,23 @@ impl Store {
         self.session_path(&id).is_file().then_some(id)
     }
 
-    /// The app's settings (the defaults when there are none or they cannot be read).
+    /// The app's settings (the defaults when there are none or they cannot be read). A settings
+    /// file that cannot be read is moved aside ([`PREFS_BAD`]) the first time it is met, so the
+    /// next save does not write the defaults over what may still be put right by hand.
     pub fn prefs(&self) -> Prefs {
         let read = |p: &Path| std::fs::read_to_string(p).ok();
-        let mut prefs: Prefs = read(&self.root.join(PREFS_FILE)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let path = self.root.join(PREFS_FILE);
+        let mut prefs: Prefs = match read(&path).map(|t| serde_json::from_str(&t)) {
+            Some(Ok(p)) => p,
+            Some(Err(e)) => {
+                let aside = self.root.join(PREFS_BAD);
+                let moved = std::fs::rename(&path, &aside).is_ok();
+                let kept = if moved { format!("kept as {}", aside.display()) } else { "left where they are".into() };
+                crate::applog::line(&format!("settings: {} cannot be read ({e}); the defaults are used, the old settings {kept}", path.display()));
+                Prefs::default()
+            }
+            None => Prefs::default(),
+        };
         // This computer's devices, once it has its own (until then, those the shared file has).
         let mine = self.machine.as_ref().and_then(|k| read(&crate::portable::machine_file(&self.root, k)));
         if let Some(m) = mine.and_then(|t| serde_json::from_str::<crate::portable::MachinePrefs>(&t).ok()) {
@@ -1094,11 +1145,11 @@ impl Store {
                 std::fs::create_dir_all(d).map_err(|e| io_err(d, e))?;
             }
             let text = serde_json::to_string_pretty(&mine).map_err(|e| e.to_string())?;
-            std::fs::write(&path, text).map_err(|e| io_err(&path, e))?;
+            replace(&path, text.as_bytes())?;
         }
         let path = self.root.join(PREFS_FILE);
         let text = serde_json::to_string_pretty(&prefs).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| io_err(&path, e))
+        replace(&path, text.as_bytes())
     }
 
     /// A plain copy ([`Store::copy_with`], nothing added).
@@ -1397,7 +1448,7 @@ pub fn relative_years(year: i32, now: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProjectFile, Store, relative_time, relative_years};
+    use super::{PREFS_BAD, PREFS_FILE, Prefs, ProjectFile, Store, relative_time, relative_years};
 
     #[test]
     fn years_ago_are_worded_as_the_shorter_times_are_and_a_year_to_come_is_not() {
@@ -1415,6 +1466,18 @@ mod tests {
     fn temp_store() -> (Store, crate::tempdir::TempDir) {
         let dir = crate::tempdir::TempDir::new("tangents-test");
         (Store::new(dir.to_path_buf()), dir)
+    }
+
+    /// Settings that cannot be read are not written over by the defaults: they are kept aside.
+    #[test]
+    fn unreadable_settings_are_kept_aside_not_written_over() {
+        let (store, dir) = temp_store();
+        std::fs::write(dir.join(PREFS_FILE), "{\"theme\": ").unwrap();
+        assert_eq!(store.prefs(), Prefs::default());
+        assert_eq!(std::fs::read_to_string(dir.join(PREFS_BAD)).unwrap(), "{\"theme\": ");
+        store.write_prefs(&store.prefs()).unwrap();
+        assert!(serde_json::from_str::<Prefs>(&std::fs::read_to_string(dir.join(PREFS_FILE)).unwrap()).is_ok());
+        assert_eq!(std::fs::read_to_string(dir.join(PREFS_BAD)).unwrap(), "{\"theme\": ", "still there after a save");
     }
 
     #[test]
