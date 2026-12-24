@@ -227,6 +227,9 @@ enum Cmd {
     /// tangents fork: the next session is another document; its instances are made anew (see
     /// [`Player::anew`]).
     Anew,
+    /// tangents fork: where a block's notes are in the dense clips of the session sent next
+    /// (see `soundcraft_mix::NoteIndex`), none when it has no such clip.
+    NoteIndex(Option<Arc<soundcraft_mix::NoteIndex>>),
 }
 
 struct Shared {
@@ -264,6 +267,12 @@ impl Driver {
         let mut out = vec![0.0f32; frames * 2];
         self.state.fill(&mut out, 2);
         out
+    }
+
+    /// [`Driver::render`] into `out` (interleaved stereo, its length two per frame): nothing is
+    /// allocated here, so a stress run times the callback alone.
+    pub fn render_into(&mut self, out: &mut [f32]) {
+        self.state.fill(out, 2);
     }
 
     /// [`Driver::render`] for a buffer whose first frame is heard at `heard_ns` (on
@@ -676,11 +685,16 @@ impl Player {
     /// Sends a new session snapshot to the audio thread, with freshly created (state-restored,
     /// prepared) instances of any third-party plugin it newly needs. Call on the UI thread.
     pub fn update_session(&self, s: Arc<Session>) {
-        let (instances, gone, moves) = {
+        let (instances, gone, moves, index) = {
             let mut side = self.side();
             let moves = std::mem::take(&mut side.moves);
-            (side.prepare(&s), side.gone_tracks(&s), moves)
+            (side.prepare(&s), side.gone_tracks(&s), moves, side.note_index(&s))
         };
+        // First, so the callback that takes the session has its index (one that took only the
+        // index asks every note of the clips that changed, as without one).
+        if let Some(index) = index {
+            let _ = self.tx.send(Cmd::NoteIndex(index));
+        }
         let _ = self.tx.send(if moves.is_empty() { Cmd::Session(s, instances) } else { Cmd::SessionMoved(s, instances, moves) });
         if !gone.is_empty() {
             let _ = self.tx.send(Cmd::Forget(gone));

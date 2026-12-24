@@ -748,11 +748,16 @@ fn side_creates_each_missing_instance_once() {
     let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
     s.track_mut(t).unwrap().mixer.inserts[0] = Some(Insert::new("clap:does.not.exist"));
     s.track_mut(t).unwrap().mixer.inserts[1] = Some(Insert::new("gain"));
-    assert!(side.prepare(&s).is_empty(), "the plugin is not installed; built-ins stay with the engine");
+    // tangents fork: the built-in is made here as well, off the audio thread (see `slot_specs`).
+    let made: Vec<(usize, String)> = side.prepare(&s).into_iter().map(|p| (p.slot, p.id)).collect();
+    assert_eq!(made, vec![(1, "gain".to_string())], "the plugin is not installed; the built-in is made");
     assert_eq!(side.shadow.get(&(t, 0)), Some(&("clap:does.not.exist".to_string(), 1, false)));
     assert!(side.prepare(&s).is_empty());
-    assert_eq!(side.shadow.len(), 1, "failures are remembered, not retried every update");
+    assert_eq!(side.shadow.len(), 2, "made once; failures are remembered, not retried every update");
     s.track_mut(t).unwrap().mixer.inserts[0] = None;
+    side.prepare(&s);
+    assert_eq!(side.shadow.len(), 1);
+    s.track_mut(t).unwrap().mixer.inserts[1] = None;
     side.prepare(&s);
     assert!(side.shadow.is_empty());
 }

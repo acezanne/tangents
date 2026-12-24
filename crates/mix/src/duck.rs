@@ -292,7 +292,7 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
             &mut f.live,
             (false, muted, swing, None, 0),
             passes,
-            (Samples::MIN, Samples::MAX),
+            (Samples::MIN, Samples::MAX, live.note_index),
             live.mods.track(t.id),
         );
     }

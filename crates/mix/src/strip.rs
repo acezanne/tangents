@@ -281,17 +281,20 @@ impl SlotCtx<'_> {
         }
     }
 
-    /// True when the host handed over an instance for this slot. It replaces whatever the slot
-    /// holds, even an instance of the same plugin: the host made it because it no longer tracks
-    /// the old one (it was removed and re-added between two renders), and drives its editor.
-    pub(crate) fn waiting(&self, t: TrackId, idx: usize) -> bool {
-        self.external && self.adopt.contains_key(&(t, idx))
+    /// True when the host handed over a third-party instance for this slot. It replaces whatever
+    /// the slot holds, even an instance of the same plugin: the host made it because it no longer
+    /// tracks the old one (it was removed and re-added between two renders), and drives its editor.
+    /// A built-in device (tangents fork: the host makes those as well, see `slot_specs`) never
+    /// replaces a live one of its kind, which keeps its tail: the spare is retired with the
+    /// instances nobody claimed.
+    pub(crate) fn waiting(&self, t: TrackId, idx: usize, id: &str) -> bool {
+        self.external && is_third_party(id) && self.adopt.contains_key(&(t, idx))
     }
 
     /// A new instance for `ins` on track `t`, slot `idx`, prepared for `ch` channels.
     pub(crate) fn make(&mut self, t: TrackId, idx: usize, ins: &soundcraft_model::Insert, ch: usize) -> Option<PluginSlot> {
         let third = is_third_party(&ins.plugin);
-        let plugin = if third && self.external {
+        let handed = if self.external {
             match self.adopt.remove(&(t, idx)) {
                 Some(p) if p.id == ins.plugin && p.ch == ch => Some(p.plugin),
                 Some(p) => {
@@ -301,8 +304,17 @@ impl SlotCtx<'_> {
                 None => None,
             }
         } else {
-            let state = if third { ins.state_bytes() } else { None };
-            create_instance_for(&ins.plugin, state.as_deref(), self.sr, self.mb, ch, self.offline).map(|n| n.plugin)
+            None
+        };
+        // A hosted plugin is only ever made by the host. A built-in device the host did not hand
+        // over (an engine that renders before its host's first session arrives) is made here.
+        let plugin = match handed {
+            Some(p) => Some(p),
+            None if third && self.external => None,
+            None => {
+                let state = if third { ins.state_bytes() } else { None };
+                create_instance_for(&ins.plugin, state.as_deref(), self.sr, self.mb, ch, self.offline).map(|n| n.plugin)
+            }
         }?;
         Some(PluginSlot {
             id: ins.plugin.clone(),
@@ -335,6 +347,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) note_mutes: Option<&'a super::NoteMutes>,
     /// Swing of clip notes, per track (tangents fork, see `swing`).
     pub(crate) swing: Option<&'a super::Swing>,
+    /// Where a block's notes are in dense clips (tangents fork, see `note_index`).
+    pub(crate) note_index: Option<&'a super::NoteIndex>,
     /// Which track the app's own MIDI port addresses, channel by channel (tangents fork, see
     /// `live_targets`).
     pub(crate) targets: Option<&'a super::LiveTargets>,
@@ -695,7 +709,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     (&mut strip.held, &mut strip.sounding),
                     &mut strip.live,
                     (chase, muted, swing, pitch, from),
-                    live.mods.track(t.id),
+                    (live.mods.track(t.id), live.note_index),
                 );
             } else {
                 schedule_notes(
@@ -708,7 +722,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut strip.live,
                     (chase, muted, swing, pitch, from),
                     passes,
-                    (Samples::MIN, Samples::MAX),
+                    (Samples::MIN, Samples::MAX, live.note_index),
                     live.mods.track(t.id),
                 );
             }

@@ -38,21 +38,28 @@ pub struct PreparedInstance {
 /// Every third-party plugin slot (inserts and instruments) of a session, with the channel count
 /// [`MixEngine::sync`] prepares it for. Inactive and master tracks are included (they have strips).
 pub fn instance_specs(s: &Session) -> Vec<InstanceSpec> {
+    let mut out = slot_specs(s);
+    out.retain(|x| is_third_party(&x.id));
+    out
+}
+
+/// tangents fork: every plugin slot of a session, the built-in devices too (they carry no
+/// state: their parameters are the session's). A realtime host makes all of them off the audio
+/// thread and hands them to [`MixEngine::adopt`], so a device added while playing costs the
+/// callback nothing: making and preparing one allocates, and some build tables for milliseconds.
+pub fn slot_specs(s: &Session) -> Vec<InstanceSpec> {
     let main_ch = main_channels(s);
     let mut out = Vec::new();
+    let state = |ins: &soundcraft_model::Insert| if is_third_party(&ins.plugin) { ins.state_bytes() } else { None };
     for t in &s.tracks {
         let ch = strip_channels(t, main_ch);
         for (i, ins) in t.mixer.inserts.iter().enumerate() {
-            if let Some(ins) = ins
-                && is_third_party(&ins.plugin)
-            {
-                out.push(InstanceSpec { track: t.id, slot: i, id: ins.plugin.clone(), ch, state: ins.state_bytes() });
+            if let Some(ins) = ins {
+                out.push(InstanceSpec { track: t.id, slot: i, id: ins.plugin.clone(), ch, state: state(ins) });
             }
         }
-        if let Some(ins) = &t.instrument
-            && is_third_party(&ins.plugin)
-        {
-            out.push(InstanceSpec { track: t.id, slot: INSTRUMENT_SLOT, id: ins.plugin.clone(), ch: ch.max(2), state: ins.state_bytes() });
+        if let Some(ins) = &t.instrument {
+            out.push(InstanceSpec { track: t.id, slot: INSTRUMENT_SLOT, id: ins.plugin.clone(), ch: ch.max(2), state: state(ins) });
         }
     }
     out

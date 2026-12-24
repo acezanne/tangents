@@ -99,6 +99,7 @@ fn processed_insert_age_is_uncapped_while_pdc_stays_capped_and_overflow_falls_ba
         recording: false,
         note_mutes: None,
         swing: None,
+        note_index: None,
         targets: None,
         midi_out: None,
         out_ns: None,
