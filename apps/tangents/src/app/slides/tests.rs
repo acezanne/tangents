@@ -232,7 +232,14 @@ fn each_built_in_instrument_follows_the_slide_and_the_live_path_is_the_mixdown()
         // are far above the notes (near one of them the stick's fundamental is held to the note
         // while its overtones go their own way, and this measure follows the overtones).
         if inst == POP_ID {
-            for (p, v) in [("stick_damping", 0.0005), ("plate_damping", 0.3), ("plate_size", 8.0), ("plate_thickness", 10.0), ("pickup_on", 1.0), ("release", 0.0)] {
+            for (p, v) in [
+                ("stick_damping", 0.0005),
+                ("plate_damping", 0.3),
+                ("plate_size", 8.0),
+                ("plate_thickness", 10.0),
+                ("pickup_on", 1.0),
+                ("release", 0.0),
+            ] {
                 a.studio.action("p", |s, k| s.set_param(k, p, v)).unwrap();
             }
         }
