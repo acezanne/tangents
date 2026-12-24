@@ -187,6 +187,11 @@ impl State {
     pub fn modifiers(&mut self, m: keyboard::Modifiers) {
         self.shift = m.shift();
     }
+
+    /// Whether shift is held (a drag pans).
+    pub fn shift(&self) -> bool {
+        self.shift
+    }
 }
 
 /// The hand's controls, in a view `height` points tall; `over`: the pointer, if it is on the
