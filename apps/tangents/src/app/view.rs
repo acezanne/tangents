@@ -1002,10 +1002,13 @@ impl Tangents {
                     }
                 }
             }
-            col = col.push(choices).push(
-                container(caption("trimming cannot be undone. the project as it is now always stays; audio nothing kept uses goes to the trash."))
-                    .padding([0, 10]),
-            );
+            // Where the audio goes is said as it is on this computer.
+            let note = if crate::history::system_trash().is_some() {
+                "trimming cannot be undone. the project as it is now always stays; audio nothing kept uses goes to the trash."
+            } else {
+                "trimming cannot be undone. the project as it is now always stays; audio nothing kept uses is set aside in the history's \"trimmed\" folder for 30 days."
+            };
+            col = col.push(choices).push(container(caption(note)).padding([0, 10]));
         }
         col.into()
     }
