@@ -104,10 +104,16 @@ pub fn pad_insertion(n: usize, x: f32, y: f32, (per, bw): (usize, f32), h: f32) 
 }
 
 impl Tangents {
-    /// The width of the grid and of what is under it, beside the side panel.
+    /// The width of the grid and of what is under it, beside the side panel, in the window as
+    /// last heard of (what a press is read against; the view lays out by [`Self::super_inner_in`]).
     pub(super) fn super_inner(&self) -> f32 {
+        self.super_inner_in(self.super_ui.size().width)
+    }
+
+    /// The same in a window `width` wide.
+    pub(super) fn super_inner_in(&self, width: f32) -> f32 {
         let side = if self.super_ui.look.panel { PANEL_W } else { 0.0 };
-        self.super_ui.size().width - side - 2.0 * SIDE - theme::SCROLL_GUTTER
+        width - side - 2.0 * SIDE - theme::SCROLL_GUTTER
     }
 
     /// The least width of a block for `a` (see [`Tangents::super_block`]).
@@ -116,15 +122,16 @@ impl Tangents {
         Scale::of(root, &mode).map_or(PAD_W, |s| abs_least(a, &a.name_in(root, &mode), &s))
     }
 
-    pub(super) fn super_view(&self) -> Element<'_, Message> {
-        let u = &self.super_ui;
-        let size = u.size();
-        let inner = self.super_inner();
-        let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(SuperMsg::Drag));
-        let lower = column![self.super_played_row(), self.super_pad(inner), self.super_progressions(inner), self.super_structures(inner)].spacing(10);
+    /// The window's content laid out in `room`, the room the layout gives it now. Its widths come
+    /// from there and not from the window's size as last heard of, which is one event behind
+    /// while the window's edge is dragged: each step of a resize is drawn right the first time,
+    /// not once with the old widths and then again.
+    fn super_body(&self, room: iced::Size) -> Element<'_, Message> {
+        let inner = self.super_inner_in(room.width);
+        let lower = column![self.super_played_row(inner), self.super_pad(inner), self.super_progressions(inner), self.super_structures(inner)].spacing(10);
         let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
             .padding(Padding { top: 10.0, right: SIDE, bottom: SIDE, left: SIDE })
-            .max_height((size.height - TITLE_H) * LOWER_SHARE)
+            .max_height((room.height - TITLE_H) * LOWER_SHARE)
             .width(Length::Fill)
             .style(|_| container::Style { background: Some(theme::secondary_bg().into()), ..container::Style::default() });
         let grid = iced::widget::responsive(move |room| {
@@ -136,11 +143,22 @@ impl Tangents {
             .spacing(8)
             .padding(Padding { top: 0.0, right: SIDE, bottom: 10.0, left: SIDE })
             .height(Length::Fill);
+        column![self.super_title(), row![column![upper, lower].width(Length::Fill), self.super_side()].height(Length::Fill)].into()
+    }
+
+    pub(super) fn super_view(&self) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        let strip = mouse_area(space().width(Length::Fill).height(TITLE_H)).on_press(msg(SuperMsg::Drag));
         let ground = container(space())
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| container::Style { background: Some(theme::panel_fill().into()), ..container::Style::default() });
-        let content = mouse_area(column![self.super_title(), row![column![upper, lower].width(Length::Fill), self.super_side()].height(Length::Fill)]).on_move(|p| msg(SuperMsg::Move(p)));
+        let content = mouse_area(iced::widget::responsive(move |room| self.super_body(room)));
+        // The pointer is followed only while something is held (a chord or an item dragged, a
+        // block's edge): a move over the resting window is no update and no new view of every
+        // window.
+        let held = u.press.is_some() || u.dragging || u.edge.is_some();
+        let content = if held { content.on_move(|p| msg(SuperMsg::Move(p))) } else { content };
         // The chord dragged, under the pointer.
         let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging).and_then(|s| self.super_chord(s)), u.at) {
             (Some(a), Some(at)) => iced::widget::pin(self.super_block(&a, (62.0, 26.0), true, true)).x(at.x - 31.0).y(at.y - 13.0).into(),
