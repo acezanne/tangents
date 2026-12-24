@@ -84,6 +84,7 @@ pub mod section_tabs;
 pub mod shift;
 pub mod shot_view;
 pub mod squiggle;
+#[cfg(any(test, feature = "dev-tools"))]
 pub mod staff;
 pub mod space;
 pub mod spectrum;

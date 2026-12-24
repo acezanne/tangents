@@ -18,6 +18,7 @@
 //!   playing, its editor open, reporting whether that worked;
 //! - `--screenshot-staff <file.mid> <out.png> [--light] [--size WxH] [--json <out.json>]`: the
 //!   staff notation spike, a file transcribed and drawn offscreen (see `ui::staff`, `notation`);
+//!   in builds with the `dev-tools` feature only, like `--llm-demo` below;
 //! - `--gamepads [--raw]`: lists the gamepads there are and reads them for ten seconds (no
 //!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
 //! - `tangents <command> …` (`guide`, `project`, `state`, `pattern`, `render`, `bounce`...): the
@@ -58,6 +59,7 @@ mod isolation;
 mod kits;
 mod library;
 mod live_tempo;
+#[cfg(feature = "dev-tools")]
 mod llm_demo;
 mod lock;
 mod look;
@@ -69,7 +71,9 @@ mod midi_shapes;
 mod mixer;
 mod model;
 mod multitrack;
+#[cfg(any(test, feature = "dev-tools"))]
 mod notation;
+mod param_names;
 mod pattern;
 mod piano_hd;
 mod piano_samples;
@@ -103,6 +107,7 @@ fn main() -> ExitCode {
         Some("--stress") => stress::run(args.get(1..).unwrap_or(&[])),
         Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),
         Some("--gamepads") => controls::pads::probe(),
+        #[cfg(feature = "dev-tools")]
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
         Some("--library-index") => library::tool::run(args.get(1..).unwrap_or(&[])),
         Some("--midi-report") => midi_report::run(args.get(1..).unwrap_or(&[])),
@@ -114,21 +119,31 @@ fn main() -> ExitCode {
         },
         Some("--screenshot") => look::run(args.get(1..).unwrap_or(&[])),
         // The staff notation spike: a file transcribed and drawn offscreen (see `ui::staff`).
+        #[cfg(any(test, feature = "dev-tools"))]
         Some("--screenshot-staff") => ui::staff::shot::run(args.get(1..).unwrap_or(&[])),
         Some("--screenshot-surge") => match args.get(1) {
             Some(path) => window(Some(shot::Plan { path: path.into(), scene: shot::Scene::Surge })),
             None => usage(),
         },
         None => window(None),
+        // A developer's tool this build was made without: said, not passed over as a typo.
+        Some(tool) if DEV_TOOLS.contains(&tool) && !cfg!(feature = "dev-tools") => {
+            eprintln!("tangents: {tool} is a developer's tool, left out of this build (it is in one made with `--features dev-tools`)");
+            ExitCode::from(2)
+        }
         Some(_) => usage(),
     };
     soundcraft_engine::shutdown_plugin_hosts();
     code
 }
 
+/// The switches only a build with the `dev-tools` feature has (see `Cargo.toml`).
+const DEV_TOOLS: [&str; 2] = ["--llm-demo", "--screenshot-staff"];
+
 fn usage() -> ExitCode {
+    let dev = if cfg!(feature = "dev-tools") { " | --llm-demo [--list] [intent] | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]" } else { "" };
     eprintln!(
-        "usage: tangents [--smoke | --probe | --stress [--frames N] [--seconds S] [--json <file>] [scenario]... | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png> | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]]"
+        "usage: tangents [--smoke | --probe | --stress [--frames N] [--seconds S] [--json <file>] [scenario]... | --gamepads [--raw] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png>{dev}]"
     );
     ExitCode::from(2)
 }

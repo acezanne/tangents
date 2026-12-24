@@ -97,7 +97,7 @@ impl LaneParams {
                 .params
                 .iter()
                 .filter(|p| {
-                    !p.name.trim().is_empty() && p.min.is_finite() && p.max.is_finite() && p.min < p.max && !crate::llm_demo::is_midi_proxy(p.name)
+                    !p.name.trim().is_empty() && p.min.is_finite() && p.max.is_finite() && p.min < p.max && !crate::param_names::is_midi_proxy(p.name)
                 })
                 .collect();
             return LaneParams::Hosted(id.to_string(), params);

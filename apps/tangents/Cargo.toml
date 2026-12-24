@@ -28,6 +28,10 @@ type_complexity = "allow"
 # build downloads Steinberg's ASIO SDK (its own licence) and needs LLVM (libclang). The settings
 # popup lists whatever audio systems the build has.
 asio = ["soundcraft-playback/asio"]
+# The developer's command-line tools that the builds people get do without: `--llm-demo` (the
+# only code that talks to a model's API or reads its key; with it goes the HTTPS client) and
+# `--screenshot-staff` (the staff notation spike). Their tests run either way.
+dev-tools = ["dep:tangents-llm", "dep:soundcraft-vst3-host"]
 
 [dependencies]
 # The command line for agents (`cli`): its grammar.
@@ -54,10 +58,10 @@ soundcraft-dsp.workspace = true
 serde.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 serde_json.workspace = true
-# `--llm-demo`: the model-call library, and the VST3 host for a hosted instrument's parameter
+# `--llm-demo` (the `dev-tools` feature): the model-call library, and the VST3 host for a hosted instrument's parameter
 # list (the engine resolves plugin descriptions internally but does not export that lookup).
-tangents-llm.workspace = true
-soundcraft-vst3-host.workspace = true
+tangents-llm = { workspace = true, optional = true }
+soundcraft-vst3-host = { workspace = true, optional = true }
 # The UI. Lean feature set: the wgpu renderer only (no tiny-skia fallback), `canvas` for the piano
 # roll, `advanced` for the backdrop's custom mesh widget, `smol` for `time::every` (the player
 # upkeep tick), `crisp` to snap quads to pixels, `web-colors` to blend in sRGB space as browsers
