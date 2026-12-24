@@ -130,16 +130,6 @@ impl PlateSpec {
     }
 }
 
-/// How far shape `i` moves the two ends of its side, squared and summed: what a spring at each
-/// corner feels of it.
-pub fn corner_reach(i: usize) -> f64 {
-    match i {
-        0 => 2.0,
-        1 => 6.0,
-        _ => 8.0,
-    }
-}
-
 /// The frequency (rad/s) the trapezoid rule has to be given so that a mode rings at `omega` at
 /// the step `dt` (the rule's own warp, undone).
 pub fn prewarp(omega: f64, dt: f64) -> f64 {
@@ -157,11 +147,10 @@ pub struct Material {
 
 /// The materials on offer, soft to stiff (rounded handbook values; the loss factors include what
 /// a mounting typically adds).
-pub static MATERIALS: [Material; 6] = [
+pub static MATERIALS: [Material; 5] = [
     Material { name: "rubber", stiffness: 0.05, density: 1100.0, damping: 0.15 },
     Material { name: "plastic", stiffness: 3.0, density: 1200.0, damping: 0.02 },
     Material { name: "wood", stiffness: 11.0, density: 600.0, damping: 0.01 },
     Material { name: "glass", stiffness: 70.0, density: 2500.0, damping: 0.0015 },
-    Material { name: "aluminium", stiffness: 69.0, density: 2700.0, damping: 0.001 },
     Material { name: "steel", stiffness: 200.0, density: 7850.0, damping: 0.0008 },
 ];
