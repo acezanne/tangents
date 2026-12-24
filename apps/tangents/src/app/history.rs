@@ -199,6 +199,21 @@ impl Tangents {
         self.hist.seen = (u, r, open);
     }
 
+    /// The engine's redo steps forgotten for good (a take thrown away, a gesture cancelled), in
+    /// the history on disk as well: redo must not lead to them again, now or after the project
+    /// is opened anew, when what they need (a take's files) is gone.
+    pub(super) fn drop_redo(&mut self) {
+        let (_, redo) = self.studio.engine.stack_serials();
+        for serial in redo {
+            if let Some(id) = self.hist.steps.remove(&serial)
+                && let Some(h) = &self.projects.history
+            {
+                h.forget(&id);
+            }
+        }
+        self.studio.engine.drop_redo();
+    }
+
     /// A new history step: `what` is its label and the drum row it changed (if one alone).
     fn add_step(
         &mut self,

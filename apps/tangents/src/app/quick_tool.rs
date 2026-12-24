@@ -504,7 +504,7 @@ impl Tangents {
             }
             let r = self.studio.undo();
             self.report(r);
-            self.studio.engine.drop_redo();
+            self.drop_redo();
             guard += 1;
         }
         self.canvas.curve = b.curve;

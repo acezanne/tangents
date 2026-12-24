@@ -773,7 +773,7 @@ impl Tangents {
         if self.studio.engine.undo_history().len() > r.history {
             // Undone and forgotten: a cancelled (or replaced) take leaves no redo step.
             self.history(false);
-            self.studio.engine.drop_redo();
+            self.drop_redo();
         }
         self.matrix.hand.clear();
         self.hold_perf(&panel.targets, false);

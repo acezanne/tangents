@@ -537,7 +537,7 @@ impl Tangents {
             return;
         }
         self.history(false);
-        self.studio.engine.drop_redo();
+        self.drop_redo();
         self.sync();
         for f in files {
             let _ = std::fs::remove_file(f);
