@@ -36,6 +36,34 @@ use std::time::{Duration, Instant};
 /// How often the devices are listed again while the settings popup is open.
 const RESCAN: Duration = Duration::from_secs(2);
 
+/// How often they are listed while a chosen output is missing or there is no output: it is
+/// used again once it is back (see `Tangents::use_returned_devices`).
+const MISSING_RESCAN: Duration = Duration::from_secs(5);
+
+/// An output that stops again this soon after it was opened again is left alone: opening it
+/// over and over would not help, and the user is told to choose a device.
+pub const TROUBLE_CALM: Duration = Duration::from_secs(30);
+
+/// What is done about an output that stopped (see [`recovery`]), and the words for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// The output is opened again (the default device where the chosen one is gone).
+    Reopen(&'static str),
+    Leave(&'static str),
+}
+
+/// What to do when the output stopped with `trouble`, the last time having been at `last`.
+pub fn recovery(trouble: soundcraft_playback::OutputTrouble, last: Option<Instant>, now: Instant) -> Recovery {
+    use soundcraft_playback::OutputTrouble as T;
+    if last.is_some_and(|l| now.duration_since(l) < TROUBLE_CALM) {
+        return Recovery::Leave("the audio output stopped again: choose a device in settings › audio");
+    }
+    match trouble {
+        T::Bug => Recovery::Reopen("the audio engine stopped after an error and was started again"),
+        T::Gone | T::Stalled => Recovery::Reopen("the audio device went away: the output was opened again"),
+    }
+}
+
 /// One chooser of the audio section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -76,6 +104,12 @@ pub struct DeviceState {
     pub external: bool,
     /// When the output was last reopened after its rate was changed under it.
     pub external_at: Option<Instant>,
+    /// When the output last stopped by itself (see [`recovery`]), and whether it was left
+    /// stopped (nothing plays until a device is chosen or one comes back).
+    pub lost_at: Option<Instant>,
+    pub lost: bool,
+    /// A chosen output or input came back while playing or recording: used once that ends.
+    returned: (bool, bool),
     /// The systems and devices last listed (`None` until a listing is in).
     pub systems: Option<Vec<AudioSystem>>,
     /// The chooser whose list is open.
@@ -86,7 +120,20 @@ pub struct DeviceState {
 
 impl DeviceState {
     pub fn new(cfg: AudioConfig, rate_as_is: bool, asked: Option<u32>) -> DeviceState {
-        DeviceState { cfg, rate_as_is, asked, external: false, external_at: None, systems: None, open: None, scan: None, scanned: None }
+        DeviceState {
+            cfg,
+            rate_as_is,
+            asked,
+            external: false,
+            external_at: None,
+            lost_at: None,
+            lost: false,
+            returned: (false, false),
+            systems: None,
+            open: None,
+            scan: None,
+            scanned: None,
+        }
     }
 
     /// A listing is on its way.
@@ -380,6 +427,7 @@ impl Tangents {
             self.toggle_play();
         }
         self.room_output_open(room);
+        self.devices.lost = false;
     }
 
     /// Opens the take recorder on the chosen input (once; it stays open until the choice
@@ -390,10 +438,14 @@ impl Tangents {
         open_recorder(&self.devices.cfg, rate, rate_rule(self.devices.rate_as_is, rate), output)
     }
 
-    /// Upkeep: list the devices while the settings popup is open, and go back to a chosen
-    /// device that was missing once it is there again (while nothing would be cut short).
+    /// Upkeep: list the devices while the settings popup is open or an output is missing, go
+    /// back to a chosen device that was missing once it is there again (while nothing would be
+    /// cut short), and open the output again when it stopped by itself.
     pub(super) fn devices_tick(&mut self) {
-        self.rate_tick(Instant::now());
+        let now = Instant::now();
+        self.rate_tick(now);
+        self.trouble_tick(now);
+        self.returned_tick();
         if let Some(scan) = &self.devices.scan {
             let done = scan.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some(list) = done {
@@ -403,15 +455,74 @@ impl Tangents {
             }
         }
         if self.view.popup != Some(Popup::Settings) {
-            // The next opening lists the devices afresh.
             self.devices.open = None;
-            self.devices.scanned = None;
+            if !self.output_missing() {
+                // The next opening lists the devices afresh.
+                self.devices.scanned = None;
+            } else if self.devices.scan.is_none()
+                && self.devices.scanned.is_none_or(|s| s.elapsed() >= MISSING_RESCAN)
+                && !one_driver_per_process(&self.devices.cfg)
+            {
+                self.scan_devices();
+            }
             return;
         }
         // ASIO loads each driver to list it: once per opening of the popup, not every few seconds.
         let due = self.devices.scanned.is_none_or(|s| s.elapsed() >= RESCAN && !one_driver_per_process(&self.devices.cfg));
         if due && self.devices.scan.is_none() {
             self.scan_devices();
+        }
+    }
+
+    /// Whether the output is not the one wanted: none at all, stopped and left, or the default
+    /// standing in for a chosen device.
+    fn output_missing(&self) -> bool {
+        let stand_in = self.devices.cfg.output.as_deref().is_some_and(|want| want != self.player.device_name);
+        self.player.silent || self.devices.lost || stand_in
+    }
+
+    /// Upkeep: an output that stopped by itself (its device unplugged or switched off, a stream
+    /// that no longer asks for audio, a bug in a block) is opened again, once; the default
+    /// device stands in for a chosen one that is gone.
+    fn trouble_tick(&mut self, now: Instant) {
+        // A rate changed under the output is `rate_tick`'s, which waits for a take to end.
+        if self.devices.external {
+            return;
+        }
+        if let Some(trouble) = self.player.trouble() {
+            self.output_stopped(trouble, now);
+        }
+    }
+
+    /// The output stopped with `trouble`: see [`recovery`]. Said in the status line and the log.
+    pub(super) fn output_stopped(&mut self, trouble: soundcraft_playback::OutputTrouble, now: Instant) {
+        let action = recovery(trouble, self.devices.lost_at, now);
+        self.devices.lost_at = Some(now);
+        let words = match action {
+            Recovery::Reopen(words) => {
+                let _ = self.reopen_audio(true, true);
+                words
+            }
+            Recovery::Leave(words) => {
+                self.devices.lost = true;
+                words
+            }
+        };
+        log::warn!("audio output: {trouble:?}: {words}");
+        self.status = Some((words.to_string(), now));
+    }
+
+    /// Whether a reopen would cut something short now.
+    fn reopen_would_cut(&self) -> bool {
+        self.player.is_playing() || self.rec.take.is_some() || self.sess.live.is_some()
+    }
+
+    /// Upkeep: a device that came back while playing or recording is used once that ends.
+    fn returned_tick(&mut self) {
+        let (output, input) = self.devices.returned;
+        if (output || input) && !self.reopen_would_cut() {
+            self.devices.returned = (false, false);
+            let _ = self.reopen_audio(output, input);
         }
     }
 
@@ -471,9 +582,6 @@ impl Tangents {
     /// would cut short. A device listed but refusing to open is not tried again every scan.
     pub(super) fn use_returned_devices(&mut self, before: Option<&[AudioSystem]>) {
         let Some(systems) = &self.devices.systems else { return };
-        if self.player.is_playing() || self.rec.take.is_some() || self.sess.live.is_some() {
-            return;
-        }
         let cfg = &self.devices.cfg;
         let has = |list: &[AudioSystem], want: &Option<String>, output: bool| {
             want.as_ref()
@@ -482,7 +590,14 @@ impl Tangents {
         let listed = |want: &Option<String>, output: bool| has(systems, want, output) && !before.is_some_and(|b| has(b, want, output));
         let output = listed(&cfg.output, true) && cfg.output.as_deref() != Some(self.player.device_name.as_str());
         let input = listed(&cfg.input, false) && self.rec.recorder.as_ref().is_some_and(|r| cfg.input.as_deref() != Some(r.device_name.as_str()));
-        if output || input {
+        // With no output at all (or one that stopped and was left): any output that appears.
+        let any = |list: &[AudioSystem]| system_of(cfg, list).is_some_and(|s| !s.outputs.is_empty());
+        let appeared = (self.player.silent || self.devices.lost) && any(systems) && !before.is_some_and(any);
+        let output = output || appeared;
+        if self.reopen_would_cut() {
+            // Not now (see `returned_tick`).
+            self.devices.returned = (self.devices.returned.0 || output, self.devices.returned.1 || input);
+        } else if output || input {
             let _ = self.reopen_audio(output, input);
         }
     }
@@ -819,6 +934,58 @@ mod tests {
         let before = a.devices.systems.replace(systems());
         a.use_returned_devices(before.as_deref());
         assert!(Arc::ptr_eq(&now, &a.player.scope()));
+    }
+
+    /// An output that stops by itself is opened again and the beat goes on; when it stops again
+    /// right away it is left, said, and looked for.
+    #[test]
+    fn a_lost_output_is_opened_again_once_and_then_said() {
+        use soundcraft_playback::OutputTrouble;
+        let mut a = app();
+        a.devices.systems = Some(systems());
+        a.toggle_play();
+        assert!(a.player.is_playing());
+        let opened = Arc::clone(&a.player.scope());
+        let start = Instant::now();
+        a.output_stopped(OutputTrouble::Gone, start);
+        assert!(!Arc::ptr_eq(&opened, &a.player.scope()), "a new player");
+        assert!(a.player.is_playing(), "the transport goes on");
+        assert!(!a.devices.lost);
+        assert!(a.status.as_ref().is_some_and(|s| s.0.contains("went away")));
+        // Again within the calm: left alone, and the gear's head says there is no output.
+        let again = Arc::clone(&a.player.scope());
+        a.output_stopped(OutputTrouble::Gone, start + TROUBLE_CALM / 2);
+        assert!(Arc::ptr_eq(&again, &a.player.scope()));
+        assert!(a.devices.lost && a.output_missing());
+        assert_eq!(a.rig_alert(), Some("no output"));
+        // Later the same trouble is worth another try.
+        assert!(matches!(recovery(OutputTrouble::Stalled, Some(start), start + TROUBLE_CALM * 2), Recovery::Reopen(_)));
+    }
+
+    /// A device that comes back while playing is not switched to under the music, but is once
+    /// the transport stops.
+    #[test]
+    fn a_device_that_returns_while_playing_is_used_after_the_stop() {
+        let mut a = app();
+        let mut without = systems();
+        if let Some(s) = without.first_mut() {
+            s.outputs.retain(|d| d.name != "Interface");
+        }
+        a.devices.systems = Some(without);
+        let _ = a.update(Message::Devices(AudioMsg::Output(Some("Interface".into()))));
+        a.toggle_play();
+        let opened = Arc::clone(&a.player.scope());
+        let before = a.devices.systems.replace(systems());
+        a.use_returned_devices(before.as_deref());
+        a.returned_tick();
+        assert!(Arc::ptr_eq(&opened, &a.player.scope()), "not while playing");
+        a.toggle_play();
+        assert!(!a.player.is_playing());
+        a.returned_tick();
+        assert!(!Arc::ptr_eq(&opened, &a.player.scope()), "used once stopped");
+        let now = Arc::clone(&a.player.scope());
+        a.returned_tick();
+        assert!(Arc::ptr_eq(&now, &a.player.scope()), "once");
     }
 
     /// The running rate as the settings and the connected gear say it.

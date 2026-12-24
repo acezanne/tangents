@@ -99,7 +99,7 @@ pub fn folded_by_default() -> RigState {
 impl Tangents {
     /// A problem the folded head still says, short: no output, or dropouts just now.
     pub(super) fn rig_alert(&self) -> Option<&'static str> {
-        if self.player.silent {
+        if self.player.silent || self.devices.lost {
             Some("no output")
         } else if self.rig.warn {
             Some("dropouts")
@@ -159,7 +159,7 @@ impl Tangents {
             self.rig.warn_until = Some(now + WARN);
         }
         self.rig.xruns = Some(xruns);
-        self.rig.warn = self.player.silent || self.rig.warn_until.is_some_and(|u| now < u);
+        self.rig.warn = self.player.silent || self.devices.lost || self.rig.warn_until.is_some_and(|u| now < u);
     }
 
     pub(super) fn rig_msg(&mut self, m: RigMsg) {

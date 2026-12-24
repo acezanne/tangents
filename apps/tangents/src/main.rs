@@ -142,6 +142,8 @@ fn window(plan: Option<shot::Plan>) -> ExitCode {
         applog::init(applog::folder(r));
     }
     applog::install_panic_hook();
+    // What the engine and the libraries log goes to the same log (see `applog::install_logger`).
+    applog::install_logger();
     // On a portable folder each computer keeps its own devices (see `portable`).
     let store = root.map(|r| {
         let machine = portable::is(&r).then(|| portable::this_machine().to_string());
