@@ -340,3 +340,22 @@ Windows builds include audio_thread_priority 0.35.1 by Paul Adenot, unmodified, 
 Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Its source is at
 https://crates.io/crates/audio_thread_priority/0.35.1 and
 https://github.com/padenot/audio_thread_priority.
+
+LAME (dependency, tangents' MP3 export)
+---------------------------------------
+tangents' "export audio" writes MP3 files with LAME 3.100, the LAME project's MP3 encoder
+(https://lame.sourceforge.io/). LAME's C sources are compiled into tangents, unmodified, by the
+mp3lame-sys 0.2.1 crate, which tangents uses through mp3lame-encoder 0.3.0
+(https://crates.io/crates/mp3lame-sys/0.2.1, https://crates.io/crates/mp3lame-encoder/0.3.0); the
+two crates name the GNU Lesser General Public License, version 3, for their own code. LAME itself
+is distributed under the GNU Library General Public License, version 2: the file COPYING beside
+its sources in the mp3lame-sys crate, also at
+https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html. The LAME sources as built are in that
+crate; tangents' own sources, from which it can be built again with a changed LAME, are at
+https://github.com/acezanne/tangents.
+
+ASIO (Windows builds made with the `asio` feature only)
+-------------------------------------------------------
+The Windows build variant made with the `asio` feature is compiled against Steinberg's ASIO SDK
+(https://www.steinberg.net/developers/), through the asio-sys crate. ASIO is a trademark and
+software of Steinberg Media Technologies GmbH. No other build contains it.

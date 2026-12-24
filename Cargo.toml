@@ -53,7 +53,8 @@ cfb = "0.15"
 # Session bundles (one file holding a session and its audio, for the browser): stored entries only.
 zip = { version = "9", default-features = false }
 # MP3 encoding for tangents' "export audio" (LAME 3.100, its C sources built by mp3lame-sys with a C
-# compiler; LGPL-3.0). Pinned: only the exact version checked.
+# compiler; the two crates are LGPL-3.0, LAME itself the GNU Library GPL version 2: see NOTICE).
+# Pinned: only the exact version checked.
 mp3lame-encoder = "=0.3.0"
 cpal = "0.18"
 # MIDI input devices. Pinned: it talks to the system's MIDI service and runs on its threads.
