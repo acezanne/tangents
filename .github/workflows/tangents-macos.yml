@@ -36,7 +36,7 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
       RUST_BACKTRACE: 1
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      MACOSX_DEPLOYMENT_TARGET: "14.2"
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
       HAS_NOTARY: ${{ secrets.MACOS_NOTARY_PASSWORD != '' }}
     steps:
@@ -62,11 +62,16 @@ jobs:
             target/x86_64-apple-darwin/release/tangents
           lipo -archs dist/tangents
       - name: Self-check
-        continue-on-error: true
         run: ./dist/tangents --smoke
+      # A runner without Rosetta cannot run the Intel half: that is said, not a failure. A
+      # self-check that runs and fails is one.
       - name: Self-check (Intel half, under Rosetta when the runner has it)
-        continue-on-error: true
-        run: arch -x86_64 ./dist/tangents --smoke
+        run: |
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 ./dist/tangents --smoke
+          else
+            echo "::notice::no Rosetta on this runner: the Intel half was not run"
+          fi
       - name: Bundle
         env:
           TANGENTS_BIN: dist/tangents
