@@ -496,6 +496,49 @@ fn a_local_install_is_recorded_and_removed_leaving_the_owners_files() {
     assert!(mine.exists());
 }
 
+/// The app as it is packed off macOS (the executable in `bin`, the sounds, device data and
+/// licences beside it) is installed and copied whole: the bundled instruments are not left
+/// silent, the licence travels with the program, and removing the install removes all of it.
+#[test]
+fn the_packed_app_is_installed_and_copied_with_its_sounds_and_licences() {
+    let dir = TempDir::new("tangents-setup-packed");
+    write(&dir.join("dl/tangents/bin/tangents"), "exe");
+    write(&dir.join("dl/tangents/Resources/samples/gm/bank.sf2"), "sounds");
+    write(&dir.join("dl/tangents/LICENSE"), "licence");
+    write(&dir.join("dl/tangents/ATTRIBUTION.md"), "credits");
+    write(&dir.join("dl/tangents/tangents-data/projects/p/tangents.json"), "the owner's work");
+    let p = places_in(&dir, Os::Other, "dl/tangents/bin/tangents");
+    assert_eq!(p.packed(), Some(dir.join("dl/tangents")));
+    let sys = p.system_root.clone().unwrap();
+    let l = Local { program: p.programs[0].clone(), data: sys.clone(), desktop: false, menu: false };
+    let out = run(&plan_local(&l, &p).unwrap(), Os::Other, Some(&sys), true, &quiet);
+    assert_eq!(out.error, None);
+    let app = dir.join("home/.local/opt/tangents");
+    assert_eq!(std::fs::read_to_string(app.join("bin/tangents")).unwrap(), "exe");
+    assert_eq!(std::fs::read_to_string(app.join("Resources/samples/gm/bank.sf2")).unwrap(), "sounds", "where the app looks for them");
+    assert!(app.join("LICENSE").is_file() && app.join("ATTRIBUTION.md").is_file());
+    assert!(!app.join("tangents-data").exists(), "the owner's data is not part of the program");
+    let listed: Vec<Made> = out.made.iter().filter(|m| matches!(m.what, What::Program | What::Folder)).cloned().collect();
+    let left = remove(&listed);
+    assert!(left.is_empty() && !app.exists(), "removed whole: {left:?}");
+    // A portable copy: the same, with its data folder beside `bin` and `Resources`, where the
+    // copy then finds it.
+    let pt = Portable { at: dir.join("Volumes/stick"), copy_from: None };
+    std::fs::create_dir_all(&pt.at).unwrap();
+    let plan = plan_portable(&pt, &p).unwrap();
+    let out = run(&plan, Os::Other, Some(&sys), true, &quiet);
+    assert_eq!(out.error, None);
+    let top = dir.join("Volumes/stick/tangents");
+    assert_eq!(plan.program, Some(top.join("bin/tangents")));
+    assert!(top.join("Resources/samples/gm/bank.sf2").is_file() && top.join("LICENSE").is_file() && top.join("tangents-data").is_dir());
+    let choice = crate::portable::decide(Os::Other, plan.program.as_deref(), Path::is_dir, |_| true);
+    assert_eq!(choice, crate::portable::Choice::Portable(top.join("tangents-data")));
+    // A bare executable (a build run from its checkout) is copied alone, as before.
+    write(&dir.join("build/tangents"), "exe");
+    let bare = places_in(&dir, Os::Other, "build/tangents");
+    assert_eq!(bare.packed(), None);
+}
+
 /// A macOS bundle is copied exactly (links, permissions, extended attributes): its ad-hoc
 /// signature still holds.
 #[test]

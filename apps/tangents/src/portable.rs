@@ -69,7 +69,12 @@ pub fn beside(os: Os, exe: &Path) -> Option<PathBuf> {
 /// The rule, given the executable's path and how to tell whether a folder is there and
 /// writable.
 pub fn decide(os: Os, exe: Option<&Path>, is_dir: impl Fn(&Path) -> bool, writable: impl Fn(&Path) -> bool) -> Choice {
-    let Some(dir) = exe.and_then(|e| beside(os, e)).map(|d| d.join(DIR)) else { return Choice::System };
+    let Some(stands) = exe.and_then(|e| beside(os, e)) else { return Choice::System };
+    // The app as it is packed off macOS stands in `bin`, beside its `Resources`: its data folder
+    // is beside those two (where `setup::plan_portable` puts it), or as ever beside the
+    // executable.
+    let packed = stands.parent().filter(|top| os != Os::Mac && stands.file_name().is_some_and(|n| n == "bin") && is_dir(&top.join("Resources")));
+    let dir = packed.map(|top| top.join(DIR)).filter(|d| is_dir(d)).unwrap_or_else(|| stands.join(DIR));
     if !is_dir(&dir) {
         Choice::System
     } else if writable(&dir) {
