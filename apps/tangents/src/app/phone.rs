@@ -11,9 +11,9 @@
 //! often, so a phone's move shows on the panel within a few tens of milliseconds.
 //!
 //! An open recording helper is mirrored on every device's page (see `rec`), and the mobile
-//! canvas plays an instrument from there (see `mobile_canvas`).
+//! canvas plays an instrument from there (see `mobile_canvas`; its settings, the secure link and
+//! the event log: `setup`).
 
-use crate::ui::theme::{Ruled as _, Typeset as _};
 use super::{Message, Tangents};
 use crate::controls::Control;
 use crate::model::matrix::PerfKind;
@@ -22,6 +22,7 @@ use crate::remote::{self, Ctl, Server};
 use crate::ui::controls::led;
 use crate::ui::qr::QrView;
 use crate::ui::theme;
+use crate::ui::theme::{Ruled as _, Typeset as _};
 use iced::widget::{button, canvas, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 use std::collections::BTreeMap;
@@ -44,6 +45,8 @@ pub enum PhoneMsg {
     Link(String),
     /// The code: small or large.
     Enlarge,
+    /// The secure link: on or off.
+    Secure,
 }
 
 #[derive(Default)]
@@ -61,6 +64,7 @@ pub struct PhoneState {
     /// When the network's address was last looked at (it may change while the link is on).
     checked: Option<std::time::Instant>,
     canvas: mobile_canvas::Canvas,
+    setup: setup::Setup,
     /// Tests: a link on loopback follows the "network" too.
     #[cfg(test)]
     follow_loopback: bool,
@@ -79,6 +83,7 @@ impl Tangents {
             },
             PhoneMsg::Link(_) => {}
             PhoneMsg::Enlarge => self.phone.big = !self.phone.big,
+            PhoneMsg::Secure => self.phone_secure_toggle(),
         }
     }
 
@@ -113,6 +118,7 @@ impl Tangents {
                 // (What a phone left untried on the link before is gone with its lane.)
                 self.phone_canvas_drop();
                 self.phone.server = Some(s);
+                self.phone_setup_start();
                 self.phone_tick();
             }
             Err(e) => self.phone.error = Some(format!("the phone link could not start: {e}")),
@@ -177,6 +183,7 @@ impl Tangents {
         self.phone.sent.extend(changed);
         self.phone_rec_tick();
         self.phone_canvas_tick();
+        self.phone_setup_tick();
     }
 
     /// The LED and its word, for the panel's header.
@@ -206,7 +213,11 @@ impl Tangents {
             return Some(text(e.clone()).type_size(size).color(theme::text_dim()).into());
         }
         let (address, n) = match (&self.phone.server, &self.phone.stand_in) {
-            (Some(s), _) => (s.address().to_string(), s.devices()),
+            (Some(s), _) => {
+                // (The one the code leads to: the secure link has its own port.)
+                let shown = self.phone.link.split('/').nth(2).unwrap_or_default();
+                (shown.to_string(), s.devices())
+            }
             (None, Some(a)) => (a.clone(), 0),
             (None, None) => return None,
         };
@@ -217,7 +228,12 @@ impl Tangents {
         };
         let words = column![
             text(format!("on · {address} · {devices}")).type_size(size).wrapping(iced::widget::text::Wrapping::None),
-            text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).ruled(size, [2.0, 4.0]),
+            row![
+                text_input("", &self.phone.link).on_input(|t| Message::Phone(PhoneMsg::Link(t))).ruled(size, [2.0, 4.0]),
+                self.phone_secure_button(size),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
             text(format!("scan on the same network · a new link each time · at most {}", remote::MAX_DEVICES))
                 .type_size(size)
                 .color(theme::text_dim()),
@@ -235,6 +251,17 @@ impl Tangents {
             None => text("the link is too long for a code").type_size(size).into(),
         };
         Some(row![code, words].spacing(12).align_y(Alignment::Center).into())
+    }
+
+    /// The secure link's switch.
+    fn phone_secure_button(&self, size: f32) -> Element<'_, Message> {
+        let on = self.phone.setup.secure;
+        let word = text("https").type_size(size).color(if on { theme::text() } else { theme::text_dim() });
+        let b = button(row![led(on, theme::SIGNATURE, true), word].spacing(5).align_y(Alignment::Center))
+            .padding([0, 4])
+            .style(crate::ui::controls::toggle_style(on))
+            .on_press(Message::Phone(PhoneMsg::Secure));
+        crate::ui::audio_header::tip(b.into(), "a secure link, for the phone's motion sensors (the phone's settings say how)")
     }
 
     /// The block's height in the performance panel while it shows (none while it does not).
@@ -256,8 +283,10 @@ impl Tangents {
     }
 }
 
+mod event_log;
 pub(super) mod mobile_canvas;
 mod rec;
+mod setup;
 
 #[cfg(test)]
 mod tests;

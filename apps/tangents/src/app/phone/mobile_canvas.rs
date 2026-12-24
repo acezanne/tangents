@@ -5,7 +5,8 @@
 //! At every tick the engine hears the song's clock and what is played on (the instrument chosen
 //! on the phone, the lines of its key, the repeat), and the phones hear of the canvas (its
 //! instruments, lines, choices) and of its lane: what was played while the song played, on the
-//! quantisation's lines, straight on through the song's rounds, the latest [`BARS`] bars of it.
+//! quantisation's lines, straight on through the song's rounds, the latest [`BARS`] bars of it
+//! or so.
 //! The instruments are the canvas' and the piano rolls', not the drums. One choice for all
 //! phones; it goes with the project.
 //!
@@ -30,8 +31,10 @@ use serde_json::json;
 use soundcraft_engine::model::TrackId;
 use std::time::{Duration, Instant};
 
-/// The lane's longest stretch (bars).
+/// The lane's longest stretch (bars): this, or two rounds of a longer arrangement (a whole one
+/// is there while the next is played), up to the most.
 const BARS: i64 = 16;
+const MOST_BARS: i64 = 64;
 /// The lowest and highest line offered.
 const PITCHES: std::ops::RangeInclusive<u8> = 24..=108;
 /// How far (ticks) the song may be from where its clock ran on to before it has jumped.
@@ -134,10 +137,10 @@ pub(super) fn look() -> Look {
     Look { dark: theme::is_dark(), ground: palette::hex(theme::background()), vars: vars.into_iter().map(|(k, c)| (k, css(c))).collect() }
 }
 
-/// The bars the notes are in, from … to, [`BARS`] at most (the latest).
-fn window(notes: &[Note], bar: i64) -> Option<(i64, i64)> {
+/// The bars the notes are in, from … to, `most` at most (the latest).
+fn window(notes: &[Note], bar: i64, most: i64) -> Option<(i64, i64)> {
     let last = notes.iter().map(|n| n.from).max()?.div_euclid(bar) + 1;
-    let first = notes.iter().map(|n| n.from).min()?.div_euclid(bar).max(last - BARS);
+    let first = notes.iter().map(|n| n.from).min()?.div_euclid(bar).max(last - most);
     Some((first * bar, last * bar))
 }
 
@@ -179,6 +182,11 @@ impl Tangents {
         }
         let c = &mut self.phone.canvas;
         (c.pick, c.clock, c.told, c.lane_at, c.note) = (None, None, None, None, None);
+    }
+
+    /// The bars the lane keeps.
+    fn lane_bars(&self) -> i64 {
+        (2 * self.studio.bars()).clamp(BARS, MOST_BARS)
     }
 
     /// Whether a loop from the phone is being tried.
@@ -264,8 +272,15 @@ impl Tangents {
             let scale = self.canvas_scale(o.track);
             PITCHES.filter(|p| scale.degree_of(*p).is_some()).collect()
         });
+        let filter = chosen.as_ref().is_some_and(|o| self.canvas_filter(o.track));
         let inst = chosen.map(|o| (o.track.0, self.studio.audition_channel(o.track)));
-        engine.tune(Tuning { inst, pitches, repeat: self.phone.canvas.repeat });
+        engine.tune(Tuning { inst, pitches, repeat: self.phone.canvas.repeat, filter });
+    }
+
+    /// Whether `t` plays a built-in instrument with a filter the canvas can reach.
+    fn canvas_filter(&self, t: TrackId) -> bool {
+        use crate::app::inst_switch::Pos;
+        matches!(self.inst_pos(t), Pos::Synth | Pos::Mid | Pos::Piano)
     }
 
     fn canvas_ask(&mut self, engine: &Jam, a: JamAsk) {
@@ -299,6 +314,7 @@ impl Tangents {
             // Nothing tried: discard empties the lane.
             JamAsk::Discard => engine.clear_log(),
             JamAsk::Keep => {}
+            JamAsk::Prefs(changes) => self.phone_prefs(&changes),
         }
     }
 
@@ -313,7 +329,7 @@ impl Tangents {
         }
         let log = engine.log();
         let notes = jam::quantised(&log.notes, quant, bar, log.now);
-        let Some((from, to)) = window(&notes, bar) else { return };
+        let Some((from, to)) = window(&notes, bar, self.lane_bars()) else { return };
         let a = (a.div_euclid(bar) * bar).clamp(from, to - bar);
         let b = (b.saturating_add(bar - 1).div_euclid(bar) * bar).clamp(a + bar, to);
         let notes: Vec<Note> =
@@ -396,7 +412,7 @@ impl Tangents {
         let trying = self.trying();
         let lane = {
             let notes = jam::quantised(&log.notes, self.canvas_quant(on.track), bar, log.now);
-            if let Some((from, _)) = window(&notes, bar).filter(|_| !trying) {
+            if let Some((from, _)) = window(&notes, bar, self.lane_bars()).filter(|_| !trying) {
                 engine.trim(from as f64 - bar as f64);
             }
             self.canvas_lane(&notes, &log.began, bar, log.live)
@@ -454,6 +470,7 @@ impl Tangents {
             "repeat": self.phone.canvas.repeat.map(Grid::label),
             "quant": self.canvas_quant(on.track).label(),
             "project": project.label(),
+            "filter": self.canvas_filter(on.track),
             "trying": self.trying(),
             "note": self.phone.canvas.note,
         })
@@ -462,13 +479,13 @@ impl Tangents {
 
     /// The lane: `notes`, on the straight count `began` starts, its bars numbered as the song's.
     fn canvas_lane(&self, notes: &[Note], began: &Clock, bar: i64, live: bool) -> String {
-        let Some((from, to)) = window(notes, bar) else { return json!({"t": "lane", "bars": 0}).to_string() };
+        let Some((from, to)) = window(notes, bar, self.lane_bars()) else { return json!({"t": "lane", "bars": 0}).to_string() };
         let nums: Vec<i64> = (from / bar..to / bar).map(|k| began.song_at((k * bar) as f64).round() as i64 / bar + 1).collect();
         let shown: Vec<_> = notes.iter().filter(|n| n.from >= from).map(|n| json!([n.pitch, n.from - from, n.to - from])).collect();
         let pick = self.phone.canvas.pick.filter(|_| self.trying()).map(|(a, b, _)| [a, b]);
         json!({
             "t": "lane", "bar": bar, "beat": self.studio.ticks_per_beat(), "from": from, "bars": (to - from) / bar,
-            "nums": nums, "notes": shown, "pick": pick, "live": live,
+            "run": self.studio.bars(), "nums": nums, "notes": shown, "pick": pick, "live": live,
         })
         .to_string()
     }

@@ -13,6 +13,15 @@
 //! step after the press is left out (the press was meant for it). A thread of its own strikes
 //! them, on the clock the app hands over at each of its ticks ([`Clock`]), run on in between.
 //!
+//!
+//! **Expression.** Each finger has its own velocity (a held one's is its next repeat's) and may
+//! have its own repeat. What shapes the whole instrument ([`Expr`]: bend, vibrato, the filter,
+//! octave doubling) comes with the fingers in one message, and goes out before the notes it came
+//! with. The vibrato is made here, on the pitch bend, so every instrument has it; the filter is
+//! the built-in instruments' own (`soundcraft_dsp::LIVE_FILTER_CC`). A second after the last
+//! finger lifts the instrument is given back as it was. None of it is written down but the
+//! velocity and the doubled notes.
+//!
 //! **The log.** While the song plays and the log is open each note is written down
 //! ([`Jotted`]): a press where it was heard, a repeat exactly on its line. The app reads it into
 //! the phone's lane (see `app::phone::jam`).
@@ -29,8 +38,14 @@ pub type Out = Arc<dyn Fn(&[u8]) + Send + Sync>;
 /// Tells the app something arrived.
 pub type Ping = Arc<dyn Fn() + Send + Sync>;
 
-/// How hard a note is played (as the play strip's).
+/// How hard a note is played when the finger does not say (as the play strip's).
 const VELOCITY: u8 = crate::model::margin_play::VELOCITY;
+/// The instruments' pitch bend (semitones, either way).
+pub(super) const BEND: f32 = 2.0;
+/// The bend's middle, as sent.
+const BEND_MID: u16 = 8192;
+/// After the last finger lifts, the bend and the filter go back then.
+const REST: Duration = Duration::from_secs(1);
 /// Fingers a device may hold.
 pub(super) const MAX_FINGERS: usize = 10;
 /// Notes written down at most; more are played, not kept.
@@ -133,12 +148,49 @@ pub struct Tuning {
     /// The pitches of its lines: nothing else is played.
     pub pitches: Vec<u8>,
     pub repeat: Option<Grid>,
+    /// It has a filter to play (the built-in instruments with one).
+    pub filter: bool,
+}
+
+/// What a finger is struck again on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    /// The canvas' repeat.
+    Shared,
+    /// Its own (none: it is not).
+    Own(Option<Grid>),
+}
+
+/// A finger on a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finger {
+    pub id: u64,
+    pub pitch: u8,
+    pub vel: u8,
+    pub repeat: Repeat,
+}
+
+/// What shapes the whole instrument while it is played (see the module notes).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Expr {
+    /// Semitones, up to [`BEND`] either way.
+    pub bend: f32,
+    /// The filter's travel (0 dark, 1 open); none: the instrument's own.
+    pub filter: Option<f32>,
+    /// The vibrato's reach (semitones) and speed (a second).
+    pub vibrato: f32,
+    pub rate: f32,
+    /// Each note doubled an octave up, down.
+    pub high: bool,
+    pub low: bool,
 }
 
 struct Voice {
     device: u64,
     finger: u64,
     pitch: u8,
+    vel: u8,
+    repeat: Repeat,
     /// Struck again then (straight count).
     due: Option<f64>,
     /// Its note in the log.
@@ -157,6 +209,13 @@ struct Core {
     fresh: bool,
     /// The clock at its first note.
     began: Clock,
+    expr: Expr,
+    /// The bend and the filter the instrument has now, as sent.
+    sent: (u16, u8),
+    /// The vibrato's place in its round (0 … 1), and when it was worked out.
+    phase: (f32, Instant),
+    /// When the instrument is given back.
+    rest: Option<Instant>,
 }
 
 /// The engine (see the module notes); shared by the connections, the repeats' thread, the app.
@@ -170,7 +229,7 @@ pub struct Jam {
 
 impl Jam {
     pub fn new(out: Out, ping: Ping) -> Arc<Jam> {
-        let tuning = Tuning { inst: None, pitches: Vec::new(), repeat: None };
+        let tuning = Tuning { inst: None, pitches: Vec::new(), repeat: None, filter: false };
         let core = Core {
             tuning,
             clock: Clock::default(),
@@ -180,6 +239,10 @@ impl Jam {
             open: true,
             fresh: false,
             began: Clock::default(),
+            expr: Expr::default(),
+            sent: NEUTRAL,
+            phase: (0.0, Instant::now()),
+            rest: None,
         };
         Arc::new(Jam { core: Mutex::new(core), due: Condvar::new(), stop: AtomicBool::new(false), out, ping })
     }
@@ -201,7 +264,8 @@ impl Jam {
     pub(super) fn run(&self) {
         while !self.stop.load(Ordering::Relaxed) {
             let mut c = self.core();
-            let wait = c.strike_due(Instant::now(), &self.out);
+            let now = Instant::now();
+            let wait = c.strike_due(now, &self.out).min(c.ride(now, &self.out));
             drop(self.due.wait_timeout(c, wait));
         }
     }
@@ -210,21 +274,27 @@ impl Jam {
     pub(super) fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.release_all();
+        self.core().neutral(&self.out);
         self.due.notify_all();
     }
 
-    /// Device `device` holds `held` now: (finger, pitch), every one.
-    pub fn fingers(&self, device: u64, held: &[(u64, u8)]) {
+    /// Device `device` holds `held` now, every finger, and shapes the instrument so (none: as
+    /// before).
+    pub fn fingers(&self, device: u64, held: &[Finger], expr: Option<Expr>) {
         if self.stop.load(Ordering::Relaxed) {
             return;
         }
-        self.fingers_at(device, held, Instant::now());
+        let struck = self.fingers_at(device, held, expr, Instant::now());
         self.due.notify_all();
-        self.ping();
+        // (A finger that only moves on its line is no news for the app.)
+        if struck {
+            self.ping();
+        }
     }
 
-    pub(crate) fn fingers_at(&self, device: u64, held: &[(u64, u8)], now: Instant) {
-        self.core().fingers(device, held, now, &self.out);
+    /// Whether a note began or ended.
+    pub(crate) fn fingers_at(&self, device: u64, held: &[Finger], expr: Option<Expr>, now: Instant) -> bool {
+        self.core().play(device, held, expr, now, &self.out)
     }
 
     pub fn release_all(&self) {
@@ -239,6 +309,7 @@ impl Jam {
         }
         if c.tuning.inst != t.inst {
             c.release_all(Instant::now(), &self.out);
+            c.neutral(&self.out);
             c.clear();
         }
         let again = c.tuning.repeat != t.repeat;
@@ -292,14 +363,20 @@ impl Jam {
     }
 }
 
+/// No bend, the filter the instrument's own.
+const NEUTRAL: (u16, u8) = (BEND_MID, 0);
+
+/// A finger's places among the voices: itself, its octave up, its octave down.
+const PLACES: u64 = 3;
+
 impl Core {
     fn status(&self, kind: u8) -> Option<u8> {
         self.tuning.inst.map(|(_, ch)| kind | (ch.clamp(1, 16) - 1))
     }
 
-    fn on(&self, pitch: u8, out: &Out) {
+    fn on(&self, pitch: u8, vel: u8, out: &Out) {
         if let Some(s) = self.status(0x90) {
-            out(&[s, pitch & 0x7f, VELOCITY]);
+            out(&[s, pitch & 0x7f, vel.clamp(1, 127)]);
         }
     }
 
@@ -309,17 +386,96 @@ impl Core {
         }
     }
 
-    fn fingers(&mut self, device: u64, held: &[(u64, u8)], now: Instant, out: &Out) {
+    fn play(&mut self, device: u64, held: &[Finger], expr: Option<Expr>, now: Instant, out: &Out) -> bool {
+        if let Some(e) = expr {
+            self.expr = e;
+            self.rest = None;
+            self.shape(now, out);
+        }
+        let mut all = Vec::with_capacity(held.len() * PLACES as usize);
+        for f in held.iter().take(MAX_FINGERS).filter(|f| self.tuning.pitches.contains(&f.pitch)) {
+            let up = f.pitch.checked_add(12).filter(|p| *p < 128 && self.expr.high);
+            let down = f.pitch.checked_sub(12).filter(|_| self.expr.low);
+            for (k, p) in [Some(f.pitch), up, down].into_iter().enumerate() {
+                all.extend(p.map(|pitch| Finger { id: f.id.wrapping_mul(PLACES).wrapping_add(k as u64), pitch, ..*f }));
+            }
+        }
+        let struck = self.fingers(device, &all, now, out);
+        if self.voices.is_empty() && (struck || expr.is_some()) {
+            self.rest = Some(now + REST);
+        } else if !self.voices.is_empty() {
+            self.rest = None;
+        }
+        struck
+    }
+
+    /// The bend (with the vibrato where it is now) and the filter go out, if they moved.
+    fn shape(&mut self, now: Instant, out: &Out) {
+        let e = self.expr;
+        let dt = now.saturating_duration_since(self.phase.1).as_secs_f32();
+        self.phase = (if e.vibrato > 0.0 { (self.phase.0 + dt * e.rate).fract() } else { 0.0 }, now);
+        let semis = e.bend + e.vibrato * (self.phase.0 * std::f32::consts::TAU).sin();
+        let mid = f32::from(BEND_MID);
+        let bend = (mid + semis / BEND * mid).round().clamp(0.0, 2.0 * mid - 1.0) as u16;
+        let filter = e.filter.filter(|_| self.tuning.filter).map_or(0, |f| 1 + (f.clamp(0.0, 1.0) * 126.0).round() as u8);
+        self.send((bend, filter), out);
+    }
+
+    fn send(&mut self, to: (u16, u8), out: &Out) {
+        let was = std::mem::replace(&mut self.sent, to);
+        if was.0 != to.0
+            && let Some(s) = self.status(0xE0)
+        {
+            out(&[s, (to.0 & 0x7f) as u8, (to.0 >> 7) as u8]);
+        }
+        if was.1 != to.1
+            && let Some(s) = self.status(0xB0)
+        {
+            out(&[s, soundcraft_dsp::LIVE_FILTER_CC, to.1]);
+        }
+    }
+
+    /// The instrument as it was before it was played.
+    fn neutral(&mut self, out: &Out) {
+        self.rest = None;
+        self.expr = Expr { high: self.expr.high, low: self.expr.low, ..Expr::default() };
+        self.send(NEUTRAL, out);
+    }
+
+    /// The vibrato goes on, or the instrument is given back; how long until there is more to do.
+    fn ride(&mut self, now: Instant, out: &Out) -> Duration {
+        if self.rest.is_some_and(|r| now >= r) {
+            self.neutral(out);
+        }
+        if self.expr.vibrato > 0.0 && (self.rest.is_some() || !self.voices.is_empty()) {
+            self.shape(now, out);
+            return STEP_WAIT;
+        }
+        self.rest.map_or(IDLE_WAIT, |r| r.saturating_duration_since(now).min(IDLE_WAIT))
+    }
+
+    fn grid(&self, r: Repeat) -> Option<Grid> {
+        match r {
+            Repeat::Shared => self.tuning.repeat,
+            Repeat::Own(g) => g,
+        }
+    }
+
+    fn fingers(&mut self, device: u64, held: &[Finger], now: Instant, out: &Out) -> bool {
         let at = self.clock.straight_at(now);
         let mut ended = Vec::new();
-        for &(finger, pitch) in held.iter().take(MAX_FINGERS) {
-            if !self.tuning.pitches.contains(&pitch) {
-                continue;
-            }
+        let mut struck = false;
+        for &Finger { id: finger, pitch, vel, repeat } in held {
             let had = self.voices.iter().position(|v| (v.device, v.finger) == (device, finger));
-            if had.is_some_and(|i| self.voices[i].pitch == pitch) {
+            if let Some(i) = had.filter(|i| self.voices[*i].pitch == pitch) {
+                self.voices[i].vel = vel;
+                if self.voices[i].repeat != repeat {
+                    self.voices[i].repeat = repeat;
+                    self.voices[i].due = self.grid(repeat).map(|g| self.clock.due(g, at, false));
+                }
                 continue;
             }
+            struck = true;
             if let Some(i) = had {
                 let v = self.voices.remove(i);
                 self.end_jot(v.jot, at);
@@ -329,16 +485,16 @@ impl Core {
             if self.voices.iter().any(|v| v.pitch == pitch) {
                 self.off(pitch, out);
             }
-            self.on(pitch, out);
-            let jot = self.jot(pitch, at, None);
-            let due = self.tuning.repeat.map(|g| self.clock.due(g, at, true));
-            self.voices.push(Voice { device, finger, pitch, due, jot });
+            self.on(pitch, vel, out);
+            let jot = self.jot((pitch, vel), at, None);
+            let due = self.grid(repeat).map(|g| self.clock.due(g, at, true));
+            self.voices.push(Voice { device, finger, pitch, vel, repeat, due, jot });
         }
         // Legato: what was let go ends after what is new began.
         let mut i = 0;
         while i < self.voices.len() {
             let v = &self.voices[i];
-            if v.device != device || held.iter().any(|h| h.0 == v.finger) {
+            if v.device != device || held.iter().any(|h| h.id == v.finger) {
                 i += 1;
                 continue;
             }
@@ -346,11 +502,13 @@ impl Core {
             self.end_jot(v.jot, at);
             ended.push(v.pitch);
         }
+        struck |= !ended.is_empty();
         for p in ended {
             if !self.voices.iter().any(|v| v.pitch == p) {
                 self.off(p, out);
             }
         }
+        struck
     }
 
     fn release_all(&mut self, now: Instant, out: &Out) {
@@ -363,20 +521,23 @@ impl Core {
 
     /// Strikes what is due; how long until something may be again.
     fn strike_due(&mut self, now: Instant, out: &Out) -> Duration {
-        let Some(grid) = self.tuning.repeat.filter(|_| !self.voices.is_empty()) else { return IDLE_WAIT };
+        if self.voices.iter().all(|v| v.due.is_none()) {
+            return IDLE_WAIT;
+        }
         // What is sent now sounds `lead` after what is heard now.
         let at = self.clock.straight_at(now) + if self.clock.playing { self.clock.lead } else { 0.0 };
         let mut struck: Vec<u8> = Vec::new();
         for i in 0..self.voices.len() {
             let Some(due) = self.voices[i].due.filter(|d| *d <= at) else { continue };
-            let (pitch, jot) = (self.voices[i].pitch, self.voices[i].jot);
+            let Voice { pitch, vel, repeat, jot, .. } = self.voices[i];
+            let Some(grid) = self.grid(repeat) else { continue };
             self.end_jot(jot, due);
             if !struck.contains(&pitch) {
                 self.off(pitch, out);
-                self.on(pitch, out);
+                self.on(pitch, vel, out);
                 struck.push(pitch);
             }
-            let jot = self.jot(pitch, due, Some(grid));
+            let jot = self.jot((pitch, vel), due, Some(grid));
             // Late by more than a step (the thread was held up): the lines missed are left out.
             let from = due.max(at - grid.steps_in(self.clock.bar).nominal() as f64);
             let due = Some(self.clock.due(grid, from, false));
@@ -389,9 +550,8 @@ impl Core {
     /// The held notes' next repeats, from now.
     fn schedule(&mut self, now: Instant) {
         let at = self.clock.straight_at(now);
-        let (repeat, clock) = (self.tuning.repeat, self.clock);
-        for v in &mut self.voices {
-            v.due = repeat.map(|g| clock.due(g, at, false));
+        for i in 0..self.voices.len() {
+            self.voices[i].due = self.grid(self.voices[i].repeat).map(|g| self.clock.due(g, at, false));
         }
     }
 
@@ -409,7 +569,7 @@ impl Core {
         }
     }
 
-    fn jot(&mut self, pitch: u8, at: f64, repeat: Option<Grid>) -> Option<u64> {
+    fn jot(&mut self, (pitch, vel): (u8, u8), at: f64, repeat: Option<Grid>) -> Option<u64> {
         if !self.open || !self.clock.playing {
             return None;
         }
@@ -423,7 +583,7 @@ impl Core {
             self.began = self.clock;
         }
         self.next_jot += 1;
-        self.log.push((self.next_jot, Jotted { pitch, from: at, to: None, song: self.clock.song_at(at), repeat }));
+        self.log.push((self.next_jot, Jotted { pitch, vel, from: at, to: None, song: self.clock.song_at(at), repeat }));
         Some(self.next_jot)
     }
 
@@ -451,7 +611,7 @@ pub const CHOICES: [Grid; 4] =
     [Grid { den: 4, triplet: false }, Grid { den: 8, triplet: false }, Grid { den: 8, triplet: true }, Grid { den: 16, triplet: false }];
 
 /// What a device may ask of the mobile canvas; the app applies it at its tick.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum JamAsk {
     /// The instrument (its track).
     Inst(u64),
@@ -463,6 +623,8 @@ pub enum JamAsk {
     Pick(i64, i64),
     Keep,
     Discard,
+    /// How the canvas is played and calibrated: (setting, value), checked (see `scheme`).
+    Prefs(Vec<(&'static str, f64)>),
 }
 
 /// A device's message `{"t":"jam","a":…,"v":…}` other than its fingers; none if it is not one.
@@ -479,17 +641,46 @@ pub(super) fn parse(m: &Value) -> Option<JamAsk> {
         "pick" => JamAsk::Pick(v[0].as_i64()?, v[1].as_i64()?),
         "keep" => JamAsk::Keep,
         "discard" => JamAsk::Discard,
+        "pref" => JamAsk::Prefs(super::scheme::parse(v)?),
         _ => return None,
     })
 }
 
-/// `{"t":"jam","a":"play","v":[[finger,pitch],…]}`: every finger down.
-pub(super) fn held(m: &Value) -> Option<Vec<(u64, u8)>> {
+/// `{"t":"jam","a":"play","v":[[finger,pitch,velocity,repeat],…],"e":[…]}`: every finger down,
+/// and what shapes the instrument. A finger's velocity and repeat may be left out (the default,
+/// the canvas'); its repeat is 0 for none, else a place in [`CHOICES`] from 1.
+pub(super) fn held(m: &Value) -> Option<(Vec<Finger>, Option<Expr>)> {
     if m["a"] != "play" {
         return None;
     }
-    let list = m["v"].as_array()?;
-    Some(list.iter().take(MAX_FINGERS).filter_map(|f| Some((f[0].as_u64()?, u8::try_from(f[1].as_u64()?).ok().filter(|p| *p < 128)?))).collect())
+    let finger = |f: &Value| {
+        let id = f[0].as_u64().filter(|n| *n < 1000)?;
+        let pitch = u8::try_from(f[1].as_u64()?).ok().filter(|p| *p < 128)?;
+        let vel = f[2].as_f64().map_or(VELOCITY, |v| v.round().clamp(1.0, 127.0) as u8);
+        let repeat = match f[3].as_u64() {
+            None => Repeat::Shared,
+            Some(0) => Repeat::Own(None),
+            Some(n) => Repeat::Own(Some(*CHOICES.get(usize::try_from(n).ok()? - 1)?)),
+        };
+        Some(Finger { id, pitch, vel, repeat })
+    };
+    Some((m["v"].as_array()?.iter().take(MAX_FINGERS).filter_map(finger).collect(), expr(&m["e"])))
+}
+
+/// `[bend, filter, vibrato, its rate, octaves]`: semitones, a travel or null, semitones, a second,
+/// and 1 for up, 2 for down, 3 for both.
+fn expr(e: &Value) -> Option<Expr> {
+    let n = |i: usize, lo: f64, hi: f64| e[i].as_f64().filter(|x| x.is_finite()).map(|x| x.clamp(lo, hi) as f32);
+    let oct = e[4].as_u64()?;
+    let bend = f64::from(BEND);
+    Some(Expr {
+        bend: n(0, -bend, bend)?,
+        filter: n(1, 0.0, 1.0),
+        vibrato: n(2, 0.0, 1.0)?,
+        rate: n(3, 0.5, 12.0)?,
+        high: oct & 1 != 0,
+        low: oct & 2 != 0,
+    })
 }
 
 #[cfg(test)]

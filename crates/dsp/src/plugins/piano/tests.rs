@@ -264,3 +264,14 @@ fn a_looped_sample_plays_on_while_held() {
     let y = render(&mut q, &[(0, 60, 100)], (3.0 * SR) as usize);
     assert_eq!(rms(&y[y.len() - 4800..]), 0.0, "unlooped it ends with its sample");
 }
+
+#[test]
+fn the_filter_played_live_darkens_and_gives_the_pad_back() {
+    let level = |cc: &[u8]| {
+        let mut p = piano();
+        cc.iter().for_each(|v| p.midi(0, [0xB0, crate::LIVE_FILTER_CC, *v]));
+        rms(&render(&mut p, &[(0, 72, 120)], 9_600)[4_800..])
+    };
+    assert!(level(&[20]) < 0.5 * level(&[]), "{} {}", level(&[20]), level(&[]));
+    assert!(level(&[20, 0]) > 0.9 * level(&[]));
+}

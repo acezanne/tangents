@@ -104,6 +104,13 @@ pub struct Prefs {
     /// MIDI input ports the controllers leave alone (by name; the others are listened to).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_inputs_off: Vec<String>,
+    /// How the phone's mobile canvas is played and calibrated, where it is not the default (see
+    /// `remote::scheme`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub phone: std::collections::BTreeMap<String, f64>,
+    /// The phone link's secure address is on, and the one shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone_secure: bool,
     /// The gamepads' sticks' dead zone (None: the default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_zone: Option<f32>,
@@ -458,6 +465,8 @@ impl Default for Prefs {
             loop_dialog: None,
             copy_audio_off: false,
             midi_inputs_off: Vec::new(),
+            phone: Default::default(),
+            phone_secure: false,
             dead_zone: None,
             game_controller_off: false,
             gamepad_keys_off: Vec::new(),

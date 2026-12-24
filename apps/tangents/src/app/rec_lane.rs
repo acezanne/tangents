@@ -298,7 +298,7 @@ impl Tangents {
         let played: Vec<(NoteKey, u8)> = taken
             .notes
             .iter()
-            .map(|n| (NoteKey { pitch: n.pitch, start: from + n.from, length: (n.to - n.from).max(1) }, crate::model::margin_play::VELOCITY))
+            .map(|n| (NoteKey { pitch: n.pitch, start: from + n.from, length: (n.to - n.from).max(1) }, n.vel))
             .collect();
         if self.rec.lane.is_none() {
             self.rec_lane_begin(t, true, origin, true);

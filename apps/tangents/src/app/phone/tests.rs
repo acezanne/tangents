@@ -97,3 +97,31 @@ fn the_link_follows_the_network() {
     assert!(a.phone.link.contains("[::1]"), "{}", a.phone.link);
     a.phone_stop();
 }
+
+#[test]
+fn how_a_phone_plays_is_kept_for_the_next_start_and_the_log_goes_to_the_log_folder() {
+    let dir = crate::tempdir::TempDir::new("phone-setup");
+    let with_store = || {
+        let mut a = app();
+        a.projects.store = Some(crate::model::project::Store::new(dir.to_path_buf()));
+        a.phone_start(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        a
+    };
+    let mut a = with_store();
+    a.phone_prefs(&[("flip", 1.0), ("log", 1.0)]);
+    a.phone_tick();
+    let logs: Vec<_> = std::fs::read_dir(crate::applog::folder(a.projects.store.as_ref().unwrap().data())).unwrap().collect();
+    assert_eq!(logs.len(), 1);
+    // The secure link: its code is the one shown, and at the next start too.
+    let plain = a.phone.link.clone();
+    let _ = a.update(Message::Phone(PhoneMsg::Secure));
+    assert!(a.phone.link.starts_with("https:") && plain.starts_with("http:"), "{:?}", a.status);
+    a.phone_stop();
+    let mut b = with_store();
+    assert!(b.phone.link.starts_with("https:"));
+    let store = b.projects.store.as_ref().unwrap();
+    assert_eq!(store.prefs().phone, std::collections::BTreeMap::from([("flip".to_string(), 1.0)]), "the log is off again");
+    let _ = b.update(Message::Phone(PhoneMsg::Secure));
+    assert!(b.phone.link.starts_with("http:"));
+    b.phone_stop();
+}

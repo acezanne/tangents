@@ -456,6 +456,17 @@ pub fn is_generator(id: &str) -> bool {
 /// Silence floor used by the dB helpers.
 pub const MIN_DB: f32 = -144.0;
 
+/// tangents fork: the controller that holds the built-in instruments' filter at a travel of its
+/// cutoff while it is played live (the phone's mobile canvas): 1 to 127, dark to open; 0, or Reset
+/// All Controllers, gives the filter back to the `cutoff` parameter. MIDI leaves the number free.
+pub const LIVE_FILTER_CC: u8 = 102;
+
+/// The travel (0 … 1) a [`LIVE_FILTER_CC`] value holds the cutoff at; none: the parameter's own.
+pub(crate) fn live_filter(value: u8) -> Option<f32> {
+    let v = value & 0x7F;
+    (v > 0).then(|| f32::from(v - 1) / 126.0)
+}
+
 /// tangents fork: how far (semitones, either way) a built-in instrument follows a canvas slide
 /// (see [`Plugin::slide`]); the pitch wheel keeps its own ±2.
 pub const SLIDE_SEMIS: f32 = 12.0;

@@ -144,6 +144,8 @@ pub struct Mid {
     slide: f32,
     wheel: f32,
     cutoff: Smoother,
+    /// The cutoff's travel played live (see `crate::LIVE_FILTER_CC`).
+    live_cut: Option<f32>,
     res: Smoother,
     chorus_amt: Smoother,
     reverb_amt: Smoother,
@@ -193,6 +195,7 @@ impl Mid {
             slide: 0.0,
             wheel: 0.0,
             cutoff: Smoother::new(1.0),
+            live_cut: None,
             res: Smoother::new(0.0),
             chorus_amt: Smoother::new(0.0),
             reverb_amt: Smoother::new(0.0),
@@ -232,9 +235,14 @@ impl Mid {
         self.bank.as_ref().map(|b| Arc::as_ptr(b) as usize)
     }
 
+    /// The cutoff goes to what is played live, else to the parameter.
+    fn aim_cutoff(&mut self) {
+        let own = MID_PARAMS[CUTOFF].to_normalized(self.p.v(CUTOFF));
+        self.cutoff.set(self.live_cut.unwrap_or(own));
+    }
+
     fn update(&mut self) {
-        let t = MID_PARAMS[CUTOFF].to_normalized(self.p.v(CUTOFF));
-        self.cutoff.set(t);
+        self.aim_cutoff();
         self.res.set(self.p.v(RES) / 100.0);
         self.chorus_amt.set(self.p.v(CHORUS) / 100.0);
         self.reverb_amt.set(self.p.v(REVERB) / 100.0);
@@ -380,6 +388,8 @@ impl Mid {
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 0.0;
+                self.live_cut = None;
+                self.aim_cutoff();
                 self.slide = 0.0;
                 self.wheel = 0.0;
             }
@@ -510,6 +520,8 @@ impl Plugin for Mid {
         self.voices.iter_mut().for_each(|v| *v = Voice::off());
         self.events.clear();
         self.sustain = false;
+        self.live_cut = None;
+        self.aim_cutoff();
         self.bend = 0.0;
         self.slide = 0.0;
         self.wheel = 0.0;
@@ -611,6 +623,11 @@ impl Plugin for Mid {
             (0xB0, 1) => {
                 // The mod wheel: taken at once (it only deepens the vibrato).
                 self.wheel = WHEEL_SEMIS * f32::from(d2.min(127)) / 127.0;
+                return;
+            }
+            (0xB0, crate::LIVE_FILTER_CC) => {
+                self.live_cut = crate::live_filter(d2);
+                self.aim_cutoff();
                 return;
             }
             (0xB0, 64) => EventKind::Sustain(d2 >= 64),

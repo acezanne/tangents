@@ -428,3 +428,16 @@ fn a_note_struck_with_a_slide_does_not_glide() {
     let x = render_slid(&mut s, Some((0, -5.0)), &[(0, 60, 100)], 9600);
     assert!((pitch(&x[2400..]) / hz(55) - 1.0).abs() < 0.01, "on the curve's pitch at once: {}", pitch(&x[2400..]));
 }
+
+#[test]
+fn the_filter_played_live_darkens_and_gives_the_pad_back() {
+    let level = |cc: &[u8]| {
+        let mut s = synth();
+        s.set_param("cutoff", 18_000.0);
+        cc.iter().for_each(|v| s.midi(0, [0xB0, crate::LIVE_FILTER_CC, *v]));
+        let x = render(s.as_mut(), &[(0, 72, 110)], 9_600);
+        x[4_800..].iter().map(|v| v * v).sum::<f32>()
+    };
+    assert!(level(&[10]) < 0.5 * level(&[]), "{} {}", level(&[10]), level(&[]));
+    assert!(level(&[10, 0]) > 0.9 * level(&[]));
+}

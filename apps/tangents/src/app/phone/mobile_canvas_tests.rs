@@ -3,6 +3,7 @@ use crate::app::Message;
 use crate::app::roll::tests_support::app;
 use crate::model::grid::CYCLE;
 use crate::model::notes::NoteKey;
+use crate::remote::jam::{Finger, Repeat};
 use crate::remote::tests::{Device, origin, wait_for};
 use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr};
@@ -51,9 +52,9 @@ impl Rig {
 
     /// `pitch` held from straight tick `a` to `b`.
     fn play(&mut self, pitch: u8, a: i64, b: i64) {
-        for (t, held) in [(a, vec![(0, pitch)]), (b, vec![])] {
+        for (t, held) in [(a, vec![Finger { id: 0, pitch, vel: 100, repeat: Repeat::Shared }]), (b, vec![])] {
             let when = self.at(t);
-            self.a.phone.server.as_ref().unwrap().jam().fingers_at(7, &held, when);
+            self.a.phone.server.as_ref().unwrap().jam().fingers_at(7, &held, None, when);
         }
     }
 

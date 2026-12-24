@@ -297,6 +297,8 @@ pub struct SubtractiveSynth {
     cutoff: Smoother,
     sustain: bool,
     bend: f32,
+    /// The cutoff's travel played live (see `crate::LIVE_FILTER_CC`).
+    live_cut: Option<f32>,
     /// A canvas slide (semitones): where it goes, where it is (smoothed), the smoothing's
     /// coefficient, and whether a slide came at the sample being played (a note-on there takes
     /// no glide).
@@ -339,6 +341,7 @@ impl SubtractiveSynth {
             cutoff: Smoother::new(2000.0),
             sustain: false,
             bend: 1.0,
+            live_cut: None,
             slide_to: 0.0,
             slide_now: 0.0,
             slide_k: 0.0,
@@ -360,7 +363,7 @@ impl SubtractiveSynth {
         let glide = v(16);
         self.glide_coef = if glide < 0.5 { 0.0 } else { crate::util::time_coef(glide / 3.0, sr) };
         self.level.set(db_to_gain(v(18)));
-        self.cutoff.set(v(5));
+        self.aim_cutoff();
         let mono = self.p.choice(VOICE) == 1;
         if mono != self.mono {
             self.mono = mono;
@@ -370,6 +373,12 @@ impl SubtractiveSynth {
                 self.stack_len = 0;
             }
         }
+    }
+
+    /// The cutoff goes to what is played live, else to the parameter.
+    fn aim_cutoff(&mut self) {
+        let own = self.p.v(5);
+        self.cutoff.set(self.live_cut.and_then(|t| SYNTH_PARAMS.get(5).map(|p| p.from_normalized(t))).unwrap_or(own));
     }
 
     /// Switched to mono: the newest held voice (else the newest sounding) is kept; the held
@@ -593,6 +602,8 @@ impl SubtractiveSynth {
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 1.0;
+                self.live_cut = None;
+                self.aim_cutoff();
                 self.slide_to = 0.0;
                 self.slide_now = 0.0;
             }
@@ -664,6 +675,8 @@ impl Plugin for SubtractiveSynth {
         self.stack_len = 0;
         self.last_freq = None;
         self.level.snap();
+        self.live_cut = None;
+        self.aim_cutoff();
         self.cutoff.snap();
         self.sustain = false;
         self.bend = 1.0;
@@ -730,6 +743,11 @@ impl Plugin for SubtractiveSynth {
     fn midi(&mut self, offset: usize, msg: [u8; 3]) {
         let [status, d1, d2] = msg;
         let kind = match (status & 0xF0, d1) {
+            (0xB0, crate::LIVE_FILTER_CC) => {
+                self.live_cut = crate::live_filter(d2);
+                self.aim_cutoff();
+                return;
+            }
             (0xB0, 64) => EventKind::Sustain(d2 >= 64),
             (0xB0, 120 | 123) => EventKind::AllOff,
             (0xB0, 121) => EventKind::ResetControllers,

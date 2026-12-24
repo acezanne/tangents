@@ -10,7 +10,8 @@
 //!   loopback for the tests): never a public address (see [`lan_address`]).
 //!   Connections from other than private, link-local or loopback addresses are dropped unread.
 //! - Each start draws a new random token (128 bits from the OS) and the link carries it:
-//!   `http://<address>:<port>/<token>`. There are two routes, the page (`/<token>`) and its
+//!   `http://<address>:<port>/<token>`. There are two routes (a third with the secure link, see
+//!   below), the page (`/<token>`) and its
 //!   WebSocket (`/<token>/ws`); everything else, a wrong token included, gets an empty 404. The
 //!   `Host` header must be the server's address (no DNS rebinding), the WebSocket's `Origin` the
 //!   page's own (no other site's page can connect), and no CORS header is ever sent. The page
@@ -23,7 +24,8 @@
 //!   applies it at its tick through the helper's own messages).
 //! - The mobile canvas (see [`jam`]) lets a device play notes on the instrument chosen there
 //!   (only pitches of the lines the app published), choose that instrument from the published
-//!   ones, a repeat and a quantisation from the fixed choices, and try, keep or discard whole
+//!   ones, a repeat and a quantisation from the fixed choices, keep how the
+//!   canvas is played and calibrated (numbers in fixed ranges, see [`scheme`]), and try, keep or discard whole
 //!   bars it played as one undo step on that instrument. A device that leaves lets go of its
 //!   notes. Nothing else: a device cannot open a helper, pick an input, edit anything it did
 //!   not play, or touch a file.
@@ -52,15 +54,25 @@
 //! clock) and of its colours goes out as ready messages, one per [`Topic`], when they change
 //! ([`Server::tell`]); the choices wait for the app's tick ([`Server::take_jam`]).
 //!
-//! Plain HTTP and a WebSocket, not TLS: browsers give device motion (the gyroscope) and the
-//! wake lock only to secure pages, and a certificate a phone trusts on a LAN address would need
-//! certificate generation and TLS crates the tree does not have (rustls is in, rcgen is not), and
-//! a self-signed one a warning on every phone. So there is no gyro yet; the page asks for the
-//! wake lock where the browser offers it.
+//! # The secure link
+//!
+//! Browsers give the motion sensors to secure pages only. Switched on in the app, the same server
+//! listens on a second port with TLS ([`Server::secure`]; the certificate: [`cert`]), same token,
+//! same two routes, and both ports then also give the authority's certificate
+//! (`/<token>/tangents.cer`: public by nature, its key is never sent) for the phone to install.
+//! Plain HTTP stays: it is how a phone gets there first.
+//!
+//! # The event log
+//!
+//! Only while a device's "event log" switch is on, what its fingers and sensors did comes as rows
+//! of numbers ([`EventRow`], [`MAX_ROWS`] waiting at most), which the app writes to a file of its
+//! choosing in its own log folder (see `app::phone::event_log`). A device names no file.
 
+pub mod cert;
 pub mod jam;
 pub mod qr;
 pub mod rec;
+pub mod scheme;
 pub(crate) mod ws;
 
 pub use jam::{Jam, JamAsk};
@@ -101,6 +113,26 @@ const NAME_LEN: usize = 40;
 
 /// The page, self-contained; `{{…}}` are filled in from the app's [`Look`] ([`page`]).
 pub const PAGE: &str = include_str!("page.html");
+
+/// The certificate's route, after the token's.
+const CERT_ROUTE: &str = "/tangents.cer";
+
+/// Event rows waiting for the app at most; more are dropped.
+pub const MAX_ROWS: usize = 8192;
+
+/// A row of the event log: when it came in, from which device, what it is ([`EVENTS`]) and its
+/// numbers (the device's own time in ms, the finger, then as the page sends them).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EventRow {
+    pub at: Instant,
+    pub device: u64,
+    pub kind: &'static str,
+    pub v: [f64; 7],
+}
+
+/// The page's kinds of row, by number: a finger down, moved, up; the phone's motion. ("play" rows
+/// are the server's: the notes as they came in.)
+const EVENTS: [&str; 4] = ["down", "move", "up", "motion"];
 
 /// Asks of the mobile canvas waiting for the app at most.
 const MAX_ASKS: usize = 32;
@@ -145,6 +177,8 @@ pub enum Topic {
     Lane,
     /// The song's clock.
     Clock,
+    /// How the canvas is played, and the secure link.
+    Prefs,
 }
 
 /// Where a device's move goes: control id and value (each 0 to 1; a slider uses the first).
@@ -184,6 +218,16 @@ struct State {
     topic_seq: u64,
     /// What devices asked of the mobile canvas since the app last looked.
     jam_from_devices: Vec<JamAsk>,
+    /// The event log is on, and its rows since the app last looked.
+    logging: bool,
+    rows: Vec<EventRow>,
+}
+
+/// The secure link's side.
+struct SecureDoor {
+    host: String,
+    config: Arc<rustls::ServerConfig>,
+    authority: Vec<u8>,
 }
 
 struct Shared {
@@ -194,6 +238,7 @@ struct Shared {
     turns: std::sync::atomic::AtomicU64,
     /// "address:port", as the Host header must say.
     host: String,
+    secure: std::sync::OnceLock<SecureDoor>,
     token: String,
     sink: Sink,
     jam: Arc<Jam>,
@@ -211,8 +256,9 @@ impl Shared {
 pub struct Server {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
-    /// The mobile canvas' repeats.
+    /// The mobile canvas' repeats, and the secure link.
     repeats: Option<JoinHandle<()>>,
+    secure: Option<JoinHandle<()>>,
 }
 
 /// The computer's address on the local network: the one it would send from towards each
@@ -278,30 +324,51 @@ impl Server {
     }
 
     fn start_with(addr: SocketAddr, sink: Sink, jam: Arc<Jam>, token: String) -> io::Result<Server> {
-        let listener = TcpListener::bind(addr)?;
-        listener.set_nonblocking(true)?;
-        let host = match listener.local_addr()? {
-            SocketAddr::V4(a) => a.to_string(),
-            SocketAddr::V6(a) => format!("[{}]:{}", a.ip(), a.port()),
-        };
+        let (listener, host) = listen(addr)?;
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
             turns: std::sync::atomic::AtomicU64::new(0),
             host,
+            secure: std::sync::OnceLock::new(),
             token,
             sink,
             jam,
             seen: std::sync::atomic::AtomicU64::new(0),
         });
         let sh = Arc::clone(&shared);
-        let thread = std::thread::Builder::new().name("tangents phone link".into()).spawn(move || accept(&listener, &sh))?;
+        let thread = std::thread::Builder::new().name("tangents phone link".into()).spawn(move || accept(&listener, &sh, false))?;
         // (Dropped if the repeats cannot start: the link stops with it.)
-        let mut server = Server { shared, thread: Some(thread), repeats: None };
+        let mut server = Server { shared, thread: Some(thread), repeats: None, secure: None };
         let jam = Arc::clone(&server.shared.jam);
         server.repeats = Some(std::thread::Builder::new().name("tangents phone repeats".into()).spawn(move || jam.run())?);
         Ok(server)
+    }
+
+    /// Listens on a second port with TLS too, from now on (once: a second call changes nothing).
+    pub fn secure(&mut self, s: cert::Secure) -> io::Result<()> {
+        if self.secure.is_some() {
+            return Ok(());
+        }
+        let ip = self.ip().ok_or_else(|| io::Error::other("the link has no address"))?;
+        let (listener, host) = listen(SocketAddr::new(ip, 0))?;
+        let sh = Arc::clone(&self.shared);
+        let _ = sh.secure.set(SecureDoor { host, config: s.config, authority: s.authority });
+        self.secure = Some(std::thread::Builder::new().name("tangents secure link".into()).spawn(move || accept(&listener, &sh, true))?);
+        Ok(())
+    }
+
+    /// The secure link, once it is there.
+    pub fn secure_url(&self) -> Option<String> {
+        self.shared.secure.get().filter(|_| self.secure.is_some()).map(|d| format!("https://{}/{}", d.host, self.shared.token))
+    }
+
+    /// Whether devices send event rows; and those since the last look.
+    pub fn log_events(&self, on: bool) -> Vec<EventRow> {
+        let mut st = self.shared.state();
+        st.logging = on;
+        std::mem::take(&mut st.rows)
     }
 
     /// What the mobile canvas plays through.
@@ -429,7 +496,7 @@ impl Server {
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.jam.stop();
-        for t in [self.thread.take(), self.repeats.take()].into_iter().flatten() {
+        for t in [self.thread.take(), self.repeats.take(), self.secure.take()].into_iter().flatten() {
             let _ = t.join();
         }
     }
@@ -455,12 +522,63 @@ struct DeviceSlot<'a>(&'a Shared, u64);
 
 impl Drop for DeviceSlot<'_> {
     fn drop(&mut self) {
-        self.0.jam.fingers(self.1, &[]);
+        self.0.jam.fingers(self.1, &[], None);
         self.0.state().devices -= 1;
     }
 }
 
-fn accept(listener: &TcpListener, sh: &Arc<Shared>) {
+/// A listener on `addr` that does not block, and its "address:port" as a Host header says it.
+fn listen(addr: SocketAddr) -> io::Result<(TcpListener, String)> {
+    let listener = TcpListener::bind(addr)?;
+    listener.set_nonblocking(true)?;
+    let host = match listener.local_addr()? {
+        SocketAddr::V4(a) => a.to_string(),
+        SocketAddr::V6(a) => format!("[{}]:{}", a.ip(), a.port()),
+    };
+    Ok((listener, host))
+}
+
+/// A connection, plain or with TLS. Its timeouts are the socket's either way.
+enum Wire {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>),
+}
+
+impl Wire {
+    fn socket(&self) -> &TcpStream {
+        match self {
+            Wire::Plain(s) => s,
+            Wire::Tls(s) => s.get_ref(),
+        }
+    }
+}
+
+impl Read for Wire {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Wire::Plain(s) => s.read(b),
+            Wire::Tls(s) => s.read(b),
+        }
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        match self {
+            Wire::Plain(s) => s.write(b),
+            Wire::Tls(s) => s.write(b),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Wire::Plain(s) => s.flush(),
+            Wire::Tls(s) => s.flush(),
+        }
+    }
+}
+
+fn accept(listener: &TcpListener, sh: &Arc<Shared>, tls: bool) {
     while !sh.stop.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, peer)) => {
@@ -474,11 +592,18 @@ fn accept(listener: &TcpListener, sh: &Arc<Shared>) {
                 if stream.set_nonblocking(false).is_err() || stream.set_write_timeout(Some(WRITE_TIME)).is_err() {
                     continue;
                 }
+                let _ = stream.set_nodelay(true);
+                let wire = match sh.secure.get().filter(|_| tls).map(|d| rustls::ServerConnection::new(Arc::clone(&d.config))) {
+                    None if tls => continue,
+                    None => Wire::Plain(stream),
+                    Some(Ok(c)) => Wire::Tls(Box::new(rustls::StreamOwned::new(c, stream))),
+                    Some(Err(_)) => continue,
+                };
                 sh.connections.fetch_add(1, Ordering::Relaxed);
                 let slot = Slot(Arc::clone(sh));
                 // The slot goes back however the connection ends (a panic in it, too), or when
                 // its thread could not start (the closure, holding it, is dropped).
-                let _ = std::thread::Builder::new().name("tangents phone".into()).spawn(move || serve(stream, &slot.0));
+                let _ = std::thread::Builder::new().name("tangents phone".into()).spawn(move || serve(wire, &slot.0));
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(POLL),
             Err(_) => std::thread::sleep(POLL),
@@ -500,8 +625,8 @@ impl Request {
 }
 
 /// Reads a request head (up to the blank line) within the limits; none if it breaks them.
-fn read_head(s: &mut TcpStream, sh: &Shared) -> Option<(Request, Vec<u8>)> {
-    s.set_read_timeout(Some(Duration::from_millis(200))).ok()?;
+fn read_head(s: &mut Wire, sh: &Shared) -> Option<(Request, Vec<u8>)> {
+    s.socket().set_read_timeout(Some(Duration::from_millis(200))).ok()?;
     let started = Instant::now();
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -540,20 +665,38 @@ fn same(a: &str, b: &str) -> bool {
 const NOT_FOUND: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-fn serve(mut s: TcpStream, sh: &Shared) {
-    let Some((req, rest)) = read_head(&mut s, sh) else { return };
+fn serve(mut s: Wire, sh: &Shared) {
+    exchange(&mut s, sh);
+    // The other side hears that it is over (without it a browser may call the page cut short).
+    if let Wire::Tls(t) = &mut s {
+        t.conn.send_close_notify();
+        let _ = t.flush();
+    }
+}
+
+fn exchange(s: &mut Wire, sh: &Shared) {
+    let door = sh.secure.get().filter(|_| matches!(s, Wire::Tls(_)));
+    let (host, http, ws) = door.map_or((&sh.host, "http", "ws"), |d| (&d.host, "https", "wss"));
+    let Some((req, rest)) = read_head(s, sh) else { return };
     let root = format!("/{}", sh.token);
     let socket = format!("{root}/ws");
-    let host_ok = req.header("host").is_some_and(|h| same(h, &sh.host));
+    let host_ok = req.header("host").is_some_and(|h| same(h, host));
     if req.method != "GET" || !host_ok {
         let _ = s.write_all(NOT_FOUND);
+        return;
+    }
+    if let Some(d) = sh.secure.get().filter(|_| same(&req.path, &format!("{root}{CERT_ROUTE}"))) {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-x509-ca-cert\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            d.authority.len()
+        );
+        let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(&d.authority));
         return;
     }
     if same(&req.path, &root) {
         let body = page(&sh.state().look);
         let csp = format!(
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws://{}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-            sh.host
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src {ws}://{host}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         );
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {csp}\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
@@ -565,7 +708,7 @@ fn serve(mut s: TcpStream, sh: &Shared) {
     let upgrade = req.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
         && req.header("connection").is_some_and(|c| c.to_ascii_lowercase().contains("upgrade"))
         && req.header("sec-websocket-version") == Some("13");
-    let origin_ok = req.header("origin").is_some_and(|o| same(o, &format!("http://{}", sh.host)));
+    let origin_ok = req.header("origin").is_some_and(|o| same(o, &format!("{http}://{host}")));
     let key = req.header("sec-websocket-key").filter(|k| k.len() == 24);
     let (true, true, true, Some(key)) = (same(&req.path, &socket), upgrade, origin_ok, key) else {
         let _ = s.write_all(NOT_FOUND);
@@ -652,11 +795,10 @@ impl Told {
 }
 
 /// Device number `device`, connected.
-fn session(mut s: TcpStream, sh: &Shared, device: u64, mut rx: Vec<u8>) {
-    if s.set_read_timeout(Some(POLL)).is_err() {
+fn session(s: &mut Wire, sh: &Shared, device: u64, mut rx: Vec<u8>) {
+    if s.socket().set_read_timeout(Some(POLL)).is_err() {
         return;
     }
-    let _ = s.set_nodelay(true);
     let mut told = Told::new();
     let mut heard = Instant::now();
     let (mut bucket, mut refilled, mut dropped) = (BURST, Instant::now(), 0u32);
@@ -779,13 +921,17 @@ const MAX_BATCH: usize = 32;
 
 /// A device's message: `{"t":"vs","v":[[id,x,y],…]}` sets controls (a slider takes x),
 /// `{"t":"rec",…}` asks the open recording helper (see [`rec`]), `{"t":"jam",…}` plays or asks
-/// the mobile canvas (see [`jam`]), and `{"t":"hi"}` keeps the
+/// the mobile canvas (see [`jam`]), `{"t":"log",…}` adds to the event log, and `{"t":"hi"}` keeps the
 /// connection; anything else is ignored, as are controls not in the panel, values that are not
 /// numbers, and recording asks without that helper open.
 fn take(sh: &Shared, device: u64, text: &str) {
     let Ok(m) = serde_json::from_str::<Value>(text) else { return };
     if m["t"] == "jam" {
         take_jam(sh, device, &m);
+        return;
+    }
+    if m["t"] == "log" {
+        take_log(sh, device, &m);
         return;
     }
     if m["t"] == "rec" {
@@ -820,11 +966,42 @@ fn take(sh: &Shared, device: u64, text: &str) {
     }
 }
 
+fn number(v: &Value) -> f64 {
+    v.as_f64().filter(|x| x.is_finite()).unwrap_or(0.0)
+}
+
+fn log_rows(sh: &Shared, rows: impl Iterator<Item = EventRow>) {
+    let mut st = sh.state();
+    if st.logging {
+        let room = MAX_ROWS.saturating_sub(st.rows.len());
+        st.rows.extend(rows.take(room));
+    }
+}
+
+/// `{"t":"log","v":[[kind,time,finger,…],…]}`: rows for the event log.
+fn take_log(sh: &Shared, device: u64, m: &Value) {
+    let (Some(list), at) = (m["v"].as_array(), Instant::now()) else { return };
+    let row = |r: &Value| {
+        let kind = EVENTS.get(usize::try_from(r[0].as_u64()?).ok()?)?;
+        Some(EventRow { at, device, kind, v: std::array::from_fn(|i| number(&r[i + 1])) })
+    };
+    log_rows(sh, list.iter().take(MAX_BATCH).filter_map(row));
+}
+
 /// A device's message about the mobile canvas: its fingers are played at once, the rest waits
 /// for the app.
 fn take_jam(sh: &Shared, device: u64, m: &Value) {
-    if let Some(held) = jam::held(m) {
-        sh.jam.fingers(device, &held);
+    if let Some((held, expr)) = jam::held(m) {
+        sh.jam.fingers(device, &held, expr);
+        // (Played first, written down after.)
+        let at = Instant::now();
+        let rows = held.iter().map(|f| EventRow {
+            at,
+            device,
+            kind: "play",
+            v: [number(&m["at"]), f.id as f64, f64::from(f.pitch), f64::from(f.vel), 0.0, 0.0, 0.0],
+        });
+        log_rows(sh, rows);
         return;
     }
     let Some(a) = jam::parse(m) else { return };

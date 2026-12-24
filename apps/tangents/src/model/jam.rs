@@ -6,7 +6,8 @@
 //!
 //! As the play strip's rounds (`model::margin_play`), but several notes may sound at once:
 //! they are dealt to voices, each a line of its own. A repeat's run of equal steps becomes one
-//! shape with "note per grid step" on the repeat's grid.
+//! shape with "note per grid step" on the repeat's grid. A shape has one velocity, so notes much
+//! louder or softer than those before them begin another.
 
 use crate::model::grid::{Grid, Steps};
 use crate::model::margin_play::{self as mp, Placed};
@@ -19,6 +20,7 @@ use soundcraft_time::TICKS_PER_QUARTER;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Jotted {
     pub pitch: u8,
+    pub vel: u8,
     pub from: f64,
     pub to: Option<f64>,
     pub song: f64,
@@ -29,6 +31,7 @@ pub struct Jotted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Note {
     pub pitch: u8,
+    pub vel: u8,
     pub from: i64,
     pub to: i64,
     pub repeat: Option<Grid>,
@@ -51,7 +54,7 @@ pub fn quantised(log: &[Jotted], grid: Grid, bar: i64, now: f64) -> Vec<Note> {
             // A repeat ends where the next one was struck, on its own line; else on the grid.
             let e = if j.repeat.is_some() && (to - least as f64).abs() < 1.5 { least } else { steps.snap(to.round() as i64).max(least) };
             let at = |t: i64| (t as f64 + shift).round() as i64;
-            Note { pitch: j.pitch, from: at(s), to: at(e), repeat: j.repeat }
+            Note { pitch: j.pitch, vel: j.vel, from: at(s), to: at(e), repeat: j.repeat }
         })
         .collect();
     out.sort_by_key(|n| (n.from, n.pitch, std::cmp::Reverse(n.to)));
@@ -137,6 +140,12 @@ fn voices(notes: &[Note]) -> Vec<Vec<Note>> {
     out
 }
 
+/// The velocity a shape plays `n` at: in steps of 12 from the default (which needs no saying).
+fn loudness(n: &Note) -> Option<u8> {
+    let off = ((f32::from(n.vel) - f32::from(mp::VELOCITY)) / 12.0).round() as i16 * 12;
+    (off != 0).then(|| (i16::from(mp::VELOCITY) + off).clamp(1, 127) as u8)
+}
+
 fn runs(notes: &[Note], p: &Place<'_>, finish: &impl Fn(Vec<Shape>, Steps) -> Vec<Shape>) -> Vec<Shape> {
     let mut out = Vec::new();
     for v in voices(notes) {
@@ -144,13 +153,18 @@ fn runs(notes: &[Note], p: &Place<'_>, finish: &impl Fn(Vec<Shape>, Steps) -> Ve
         while i < v.len() {
             let n = repeated(&v[i..], p.bar);
             if n > 1 {
-                out.extend(repeat_shape(&v[i..i + n], p, finish));
+                out.extend(repeat_shape(&v[i..i + n], p, finish).into_iter().map(|s| Shape { velocity: loudness(&v[i]), ..s }));
                 i += n;
                 continue;
             }
             // One at a time up to the next gap or repeat: on the grid that has all its lines.
             let mut j = i + 1;
-            while j < v.len() && v[j].from == v[j - 1].to && v[j].pitch != v[j - 1].pitch && repeated(&v[j..], p.bar) < 2 {
+            while j < v.len()
+                && v[j].from == v[j - 1].to
+                && v[j].pitch != v[j - 1].pitch
+                && loudness(&v[j]) == loudness(&v[i])
+                && repeated(&v[j..], p.bar) < 2
+            {
                 j += 1;
             }
             let run: Vec<Placed> = v[i..j].iter().map(|n| (n.pitch, n.from, n.to)).collect();
@@ -161,7 +175,7 @@ fn runs(notes: &[Note], p: &Place<'_>, finish: &impl Fn(Vec<Shape>, Steps) -> Ve
             let grid = grids.into_iter().find(on).unwrap_or(p.grids[0]);
             let own = (grid != p.grids[0]).then(|| grid.label());
             let shapes = mp::shapes_of(&run, p.inst, p.scale).into_iter().map(|s| Shape { grid: own.clone(), ..s }).collect();
-            out.extend(finish(shapes, grid.steps_in(p.bar)));
+            out.extend(finish(shapes, grid.steps_in(p.bar)).into_iter().map(|s| Shape { velocity: loudness(&v[i]), ..s }));
             i = j;
         }
     }
@@ -174,7 +188,7 @@ fn repeated(v: &[Note], bar: i64) -> usize {
     let steps = g.steps_in(bar);
     let step = |n: &Note| steps.snap(n.from) == n.from && n.to == steps.at(steps.index(n.from) + 1);
     let mut n = 0;
-    while n < v.len() && step(&v[n]) && (n == 0 || (v[n].from == v[n - 1].to && v[n].repeat == Some(g))) {
+    while n < v.len() && step(&v[n]) && (n == 0 || (v[n].from == v[n - 1].to && v[n].repeat == Some(g) && loudness(&v[n]) == loudness(&v[0]))) {
         n += 1;
     }
     n
@@ -214,11 +228,11 @@ mod tests {
     const G8T: Grid = Grid { den: 8, triplet: true };
 
     fn jot(pitch: u8, from: f64, to: f64, song: f64) -> Jotted {
-        Jotted { pitch, from, to: Some(to), song, repeat: None }
+        Jotted { pitch, vel: mp::VELOCITY, from, to: Some(to), song, repeat: None }
     }
 
     fn note(pitch: u8, from: i64, to: i64) -> Note {
-        Note { pitch, from, to, repeat: None }
+        Note { pitch, vel: mp::VELOCITY, from, to, repeat: None }
     }
 
     /// What the loop's shapes render, drawn as steps or as curves.
@@ -280,7 +294,7 @@ mod tests {
     fn a_repeat_is_one_shape_and_plays_every_step() {
         for g in [G8, G8T] {
             let st = g.steps_in(CYCLE);
-            let n = |k: i64, pitch: u8| Note { pitch, from: st.at(k), to: st.at(k + 1), repeat: Some(g) };
+            let n = |k: i64, pitch: u8| Note { pitch, vel: mp::VELOCITY, from: st.at(k), to: st.at(k + 1), repeat: Some(g) };
             // Pressed on the line, repeated, then slid up.
             let notes = [Note { repeat: None, ..n(0, 57) }, n(1, 57), n(2, 57), n(3, 60), n(4, 60)];
             let want = keys(notes.iter().map(|n| (n.pitch, n.from, n.to)));

@@ -40,6 +40,10 @@ soundcraft-playback.workspace = true
 soundcraft-time.workspace = true
 # The phone link's token: 128 bits from the OS (already in the tree through other crates).
 getrandom = "0.3"
+# The phone link's own certificate (`remote::cert`: phones give the motion sensors to secure pages
+# only): TLS (already in the tree) and making the certificate, both on ring.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 # Reading dropped Standard MIDI Files (craft-midi's reader, through SoundCraft's MIDI crate).
 soundcraft-midi.workspace = true
 # Only for `INSTRUMENT_SLOT`, the slot number the player gives an instrument track's instrument.

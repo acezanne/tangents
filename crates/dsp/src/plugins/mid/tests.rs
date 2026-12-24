@@ -415,3 +415,11 @@ fn on_the_real_bank_the_pitch_is_what_rustysynths_own_synthesizer_plays() {
         assert!(cents.abs() < 2.0, "{}: {ours:.2} hz, rustysynth {theirs:.2} hz", SOUNDS[usize::from(program)]);
     }
 }
+
+#[test]
+fn the_filter_played_live_darkens_and_gives_the_pad_back() {
+    let cc = |v| Ev::Midi([0xB0, crate::LIVE_FILTER_CC, v]);
+    let x = render(&mut mid(&[("sound", 1.0)]), &[(0, Ev::On(57, 110)), (secs(0.4), cc(40)), (secs(0.8), cc(0))], secs(1.2));
+    let hi = |a, b| bands(&x[0][secs(a)..secs(b)], 2_000.0).1;
+    assert!(hi(0.6, 0.8) < hi(0.2, 0.4) - 20.0 && hi(1.0, 1.2) > hi(0.6, 0.8) + 20.0, "{} {} {}", hi(0.2, 0.4), hi(0.6, 0.8), hi(1.0, 1.2));
+}

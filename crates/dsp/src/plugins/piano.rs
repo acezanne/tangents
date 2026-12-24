@@ -383,6 +383,8 @@ pub struct Piano {
     slid: bool,
     svf: Svf,
     cutoff: Smoother,
+    /// The cutoff's travel played live (see `crate::LIVE_FILTER_CC`).
+    live_cut: Option<f32>,
     dynamics: Dynamics,
     coefs: [f32; 3],
 }
@@ -413,6 +415,7 @@ impl Piano {
             slid: false,
             svf: Svf::default(),
             cutoff: Smoother::new(1.0),
+            live_cut: None,
             dynamics: Dynamics::new(48_000.0),
             coefs: [0.0; 3],
         };
@@ -435,9 +438,14 @@ impl Piano {
         self.voices.iter().filter(|v| v.on).count()
     }
 
+    /// The cutoff goes to what is played live, else to the parameter.
+    fn aim_cutoff(&mut self) {
+        let own = PIANO_PARAMS[CUTOFF].to_normalized(self.p.v(CUTOFF));
+        self.cutoff.set(self.live_cut.unwrap_or(own));
+    }
+
     fn update(&mut self) {
-        let t = PIANO_PARAMS[CUTOFF].to_normalized(self.p.v(CUTOFF));
-        self.cutoff.set(t);
+        self.aim_cutoff();
         self.dynamics.set(self.p.v(GATE) / 100.0, self.p.v(COMP) / 100.0);
         let per = |tau: f32| (-1.0 / (tau * self.sr)).exp();
         self.coefs = [per(RELEASE_TAU_S), per(DAMP_TAU_S), per(STEAL_TAU_S)];
@@ -584,6 +592,8 @@ impl Piano {
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 1.0;
+                self.live_cut = None;
+                self.aim_cutoff();
                 self.slide_to = 0.0;
                 self.slide_now = 0.0;
             }
@@ -699,6 +709,8 @@ impl Plugin for Piano {
         self.voices = [Voice::off(); SLOTS];
         self.events.clear();
         self.sustain = false;
+        self.live_cut = None;
+        self.aim_cutoff();
         self.bend = 1.0;
         self.slide_to = 0.0;
         self.slide_now = 0.0;
@@ -776,6 +788,11 @@ impl Plugin for Piano {
     fn midi(&mut self, offset: usize, msg: [u8; 3]) {
         let [status, d1, d2] = msg;
         let kind = match (status & 0xF0, d1) {
+            (0xB0, crate::LIVE_FILTER_CC) => {
+                self.live_cut = crate::live_filter(d2);
+                self.aim_cutoff();
+                return;
+            }
             (0xB0, 64) => EventKind::Sustain(d2 >= 64),
             (0xB0, 120 | 123) => EventKind::AllOff,
             (0xB0, 121) => EventKind::ResetControllers,

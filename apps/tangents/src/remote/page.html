@@ -49,7 +49,7 @@
   .tog b { font-weight: 400; color: var(--dim); font-size: 11px; }
 
   header {
-    flex: none; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--side) 0;
+    flex: none; height: calc(44px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) var(--side) 0;
     display: flex; align-items: center; gap: 12px;
   }
   header h1 { flex: none; height: 26px; }
@@ -65,27 +65,59 @@
   .tab { flex: 1; min-height: 0; }
 
   /* The mobile canvas. */
-  #jam { display: flex; flex-direction: column; gap: 8px; padding: 4px var(--side) max(10px, env(safe-area-inset-bottom)); }
-  .tools { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
-  .who { grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  #jam { display: flex; flex-direction: column; gap: 6px; padding: 2px var(--side) max(8px, env(safe-area-inset-bottom)); }
+  .tools { flex: none; display: flex; gap: 6px; }
+  .tools .pick { flex: 0 1 50%; }
+  .drop { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 8px; border: 1px solid var(--line2); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  .drop span { overflow: hidden; text-overflow: ellipsis; }
+  .drop[aria-expanded="true"] { background: var(--wash); border-color: var(--accent2); }
+  .drop[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .drop svg { flex: none; width: 10px; height: 10px; fill: none; stroke: var(--dim); stroke-width: 1.5; }
+  .panel { flex: none; display: grid; gap: 6px 12px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .set { display: grid; grid-template-columns: 62px 1fr; align-items: center; gap: 8px; min-width: 0; }
+  .set > span { color: var(--dim); font-size: 11px; }
+  .set .many { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .set .many .seg { flex: 1; }
+  .set .many output { min-width: 28px; text-align: center; font-size: 12px; }
+  .panel .pick { height: 34px; }
+  .panel p { color: var(--dim); font-size: 11px; }
+  .seg button:disabled { color: var(--faint); }
   .pick { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 999px; }
   .pick i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--faint); }
   .pick select { flex: 1; min-width: 0; height: 100%; outline: none; text-overflow: ellipsis; }
   .pick option { background: var(--pop); color: var(--text); }
   .pick select:disabled { color: var(--dim); opacity: 1; }
   .pick svg { flex: none; width: 10px; height: 10px; fill: none; stroke: var(--dim); stroke-width: 1.5; pointer-events: none; }
-  .who output { min-width: 40px; text-align: center; color: var(--dim); font-size: 11px; }
-  .lane { flex: none; display: flex; gap: 8px; height: 76px; }
-  .scope { position: relative; flex: 1; min-width: 0; border: 1px solid var(--rail); border-radius: 4px; background: var(--field); overflow: hidden; }
+  /* Folded, the lane is as high as the toolbar: what is there, the notes, "pick loop". */
+  .lane { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; }
+  .lane.open { height: 84px; }
+  .lane .count { flex: none; min-width: 42px; color: var(--dim); font-size: 10px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+  .lane .count b { display: block; font-weight: 400; color: var(--text); }
+  .lane .pill { height: 34px; }
+  .scope { position: relative; flex: 1; align-self: stretch; min-width: 0; border: 1px solid var(--rail); border-radius: 4px; background: var(--field); overflow: hidden; }
   .scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .scope p { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 14px; color: var(--dim); font-size: 11px; text-align: center; pointer-events: none; }
   #bars { position: absolute; inset: 0; display: flex; }
   #bars button { flex: 1; min-width: 0; touch-action: none; }
   #bars button:focus-visible { outline-offset: -3px; }
-  .lane .acts { flex: none; width: 78px; display: flex; flex-direction: column; justify-content: space-between; }
-  .lane .acts .pill { height: 35px; padding: 0; }
+  .acts { flex: none; display: flex; align-items: center; gap: 6px; }
+  .acts output { flex: 1; min-width: 0; text-align: center; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acts .pill { height: 34px; }
   #jnote { flex: none; color: var(--err); font-size: 12px; }
-  .field { position: relative; flex: 1; min-height: 0; border: 1px solid var(--rail); border-radius: 6px; background: var(--field); overflow: hidden; }
+  .stage { flex: 1; min-height: 0; display: flex; gap: 6px; }
+  .stage.flip { flex-direction: row-reverse; }
+  /* The strip beside the lines: slides and switches, one above the other. */
+  .strip { flex: none; overflow: hidden; width: 62px; display: flex; flex-direction: column; gap: 6px; }
+  .slide { position: relative; flex: 2; min-height: 0; border: 1px solid var(--line2); border-radius: 6px; background: var(--field); overflow: hidden; touch-action: none; }
+  .slide.held { border-color: var(--accent2); }
+  .slide i { position: absolute; left: 0; right: 0; background: var(--wash); pointer-events: none; }
+  .slide b { position: absolute; left: 6px; right: 6px; height: 3px; margin-top: -1.5px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+  .slide span { position: absolute; left: 0; right: 0; bottom: 5px; text-align: center; color: var(--dim); font-size: 10px; pointer-events: none; }
+  .slide:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .octs { flex: 1 0 50px; display: flex; flex-direction: column; gap: 6px; }
+  .octs button { flex: 1; min-height: 0; border: 1px solid var(--line2); border-radius: 6px; background: var(--field); color: var(--dim); font-size: 11px; touch-action: none; }
+  .octs button[aria-pressed="true"] { background: var(--wash); border-color: var(--accent2); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .field { position: relative; flex: 1; min-width: 0; min-height: 0; border: 1px solid var(--rail); border-radius: 6px; background: var(--field); overflow: hidden; }
   .field canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .field canvas:focus-visible { outline-offset: -2px; }
   .field p { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 24px; color: var(--dim); text-align: center; pointer-events: none; }
@@ -144,15 +176,31 @@
   @keyframes beat { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
   @media (prefers-reduced-motion: reduce) { .lamp { animation: none !important; } }
 
+  /* The settings. */
+  #set { overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 4px var(--side) max(16px, env(safe-area-inset-bottom)); }
+  #set * { touch-action: pan-y; }
+  #set section { display: grid; gap: 10px; margin-bottom: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  #set h2 { font-size: 13px; font-weight: 500; }
+  #set p, #set li { color: var(--dim); font-size: 12px; line-height: 1.5; }
+  #set ol { display: grid; gap: 8px; padding-left: 18px; }
+  #set .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  #set .btns .pill { height: 36px; }
+  .knob { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; font-size: 12px; }
+  .knob output { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .knob input { grid-column: 1 / 3; width: 100%; height: 30px; accent-color: var(--accent); touch-action: none !important; }
+  .try { position: relative; display: grid; place-items: center; height: 110px; border: 1px solid var(--line2); border-radius: 6px; background: var(--field); overflow: hidden; touch-action: none !important; text-align: center; }
+  .try i { position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--accent); }
+  .reads { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+
   /* A phone on its side: the canvas' tools on one line, the recording card in two columns. */
   @media (min-aspect-ratio: 4/3) and (max-height: 520px) {
     header { height: calc(42px + env(safe-area-inset-top)); }
-    #jam { gap: 6px; padding-top: 0; }
-    .tools { grid-template-columns: 1.3fr 1fr 1fr; align-items: end; }
-    .who { grid-column: auto; }
-    .cap { margin-bottom: 2px; }
-    .seg, .pick { height: 32px; } .round { width: 32px; height: 32px; }
-    .lane { height: 60px; } .lane .acts .pill { height: 28px; }
+    #jam { gap: 5px; padding-top: 0; }
+    .seg, .pick, .drop, .panel .pick { height: 32px; } .round { width: 32px; height: 32px; }
+    .lane, .lane .pill, .acts .pill { height: 30px; } .lane.open { height: 56px; }
+    .panel { grid-template-columns: 1fr 1fr; }
+    .panel:not([hidden]) ~ .lane:not(.open) { display: none; }
+    #set { columns: 2; column-gap: 8px; } #set section { break-inside: avoid; }
     .card { grid-template-columns: 1fr 1fr; align-items: center; }
     .rhead { grid-column: 1 / 3; }
   }
@@ -166,23 +214,44 @@
     <button type="button" role="tab" id="tabjam" aria-controls="jam" aria-label="canvas"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5H18M2 10H6M14 10H18M2 15H18"/><circle cx="10" cy="10" r="2.6"/></svg></button>
     <button type="button" role="tab" id="tabmain" aria-controls="main" aria-label="controller"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2V9M5 14V18M10 2V4M10 9V18M15 2V11M15 16V18"/><circle cx="5" cy="11.5" r="2.2"/><circle cx="10" cy="6.5" r="2.2"/><circle cx="15" cy="13.5" r="2.2"/></svg></button>
     <button type="button" role="tab" id="tabrec" aria-controls="rec" aria-label="recording helper" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="4"/></svg></button>
+    <button type="button" role="tab" id="tabset" aria-controls="set" aria-label="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2.6"/><circle cx="10" cy="10" r="5.6"/><path d="M10 1.8V4.2M10 15.8V18.2M1.8 10H4.2M15.8 10H18.2M4.2 4.2L5.9 5.9M14.1 14.1L15.8 15.8M15.8 4.2L14.1 5.9M5.9 14.1L4.2 15.8"/></svg></button>
   </div>
 </header>
 <section class="tab" id="jam" role="tabpanel" aria-labelledby="tabjam">
   <div class="tools">
-    <div class="who">
-      <label class="pick"><i id="jsw"></i><span class="sr">instrument</span><select id="jinst"></select><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></label>
-      <button type="button" class="round" id="jdown" aria-label="octave down">−</button><output id="joct" aria-label="lowest note"></output><button type="button" class="round" id="jup" aria-label="octave up">+</button>
-    </div>
-    <div><span class="cap" id="lrep">repeat</span><div class="seg" id="jrep" role="group" aria-labelledby="lrep"></div></div>
-    <div><span class="cap" id="lqua">quantise</span><div class="seg" id="jqua" role="group" aria-labelledby="lqua"></div></div>
+    <label class="pick"><i id="jsw"></i><span class="sr">instrument</span><select id="jinst"></select><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></label>
+    <button type="button" class="drop" id="bnotes" aria-expanded="false" aria-controls="pnotes" aria-label="notes: octave, scale, quantise, repeat"><span id="jsum">notes</span><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></button>
+    <button type="button" class="drop" id="bplay" aria-expanded="false" aria-controls="pplay"><span>controls</span><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></button>
   </div>
-  <div class="lane">
-    <div class="scope" id="scope"><canvas id="lcan" aria-hidden="true"></canvas><p id="lhint"></p><div id="bars" role="group" aria-label="played bars"></div></div>
-    <div class="acts"><button type="button" class="pill main" id="japply" disabled>apply</button><button type="button" class="pill" id="jdis" disabled>clear</button></div>
+  <div class="panel" id="pnotes" hidden>
+    <div class="set"><span>octave</span><div class="many"><button type="button" class="round" id="jdown" aria-label="octave down">−</button><output id="joct" aria-label="lowest note"></output><button type="button" class="round" id="jup" aria-label="octave up">+</button><div class="seg" id="joctaves" role="group" aria-label="octaves shown"></div></div></div>
+    <div class="set"><span id="lqua">quantise</span><div class="seg" id="jqua" role="group" aria-labelledby="lqua"></div></div>
+    <div class="set"><span id="lrep">repeat</span><div class="seg" id="jrep" role="group" aria-labelledby="lrep"></div></div>
+  </div>
+  <div class="panel" id="pplay" hidden>
+    <div class="set"><span id="lx">across</span><div class="seg" id="gx" role="group" aria-labelledby="lx"></div></div>
+    <div class="set"><span id="ls">side strip</span><div class="seg" id="gs" role="group" aria-labelledby="ls"></div></div>
+    <div class="set"><span id="lp">pressure</span><div class="seg" id="gp" role="group" aria-labelledby="lp"></div></div>
+    <div class="set"><span id="lm">motion</span><div class="seg" id="gm" role="group" aria-labelledby="lm"></div></div>
+    <div class="set"><span id="ltlr">tilt sideways</span><label class="pick"><select id="tlr" aria-labelledby="ltlr"></select><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></label></div>
+    <div class="set"><span id="ltfb">tilt forward</span><label class="pick"><select id="tfb" aria-labelledby="ltfb"></select><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5L5 7L8.5 3.5"/></svg></label></div>
+    <p id="pnote" hidden></p>
+  </div>
+  <div class="lane" id="lane">
+    <span class="count" id="lcount"></span>
+    <div class="scope" id="scope"><canvas id="lcan" aria-hidden="true"></canvas><p id="lhint"></p><div id="bars" role="group" aria-label="played bars" hidden></div></div>
+    <button type="button" class="pill" id="lpick" disabled>pick loop</button>
+  </div>
+  <div class="acts" id="lacts" hidden>
+    <button type="button" class="round" id="nback" aria-label="loop a bar back">‹</button><button type="button" class="round" id="nfwd" aria-label="loop a bar forward">›</button>
+    <output id="lsel"></output>
+    <button type="button" class="pill" id="jdis">discard</button><button type="button" class="pill main" id="japply">apply</button>
   </div>
   <div id="jnote" hidden></div>
-  <div class="field"><canvas id="play" tabindex="0" role="application" aria-label="playing area: tap or slide on the lines; with a keyboard, up and down choose a line, space plays it"></canvas><p id="jnone" hidden>no instrument to play yet: add one in tangents</p></div>
+  <div class="stage" id="stage">
+    <div class="strip" id="strip" hidden></div>
+    <div class="field"><canvas id="play" tabindex="0" role="application" aria-label="playing area: tap or slide on the lines; with a keyboard, up and down choose a line, space plays it"></canvas><p id="jnone" hidden>no instrument to play yet: add one in tangents</p></div>
+  </div>
 </section>
 <main class="tab" id="main" role="tabpanel" aria-labelledby="tabmain" hidden></main>
 <section class="tab" id="rec" role="tabpanel" aria-labelledby="tabrec" hidden>
@@ -199,6 +268,34 @@
       <button type="button" class="pill" id="rdis" hidden>discard take</button>
     </div>
   </div>
+</section>
+<section class="tab" id="set" role="tabpanel" aria-labelledby="tabset" hidden>
+  <section aria-labelledby="h1"><h2 id="h1">canvas</h2>
+    <button type="button" class="tog" id="tflip" aria-pressed="false">flip sideways <b>strip on the right, left and right swapped</b></button>
+    <div id="kplay"></div>
+  </section>
+  <section aria-labelledby="h2"><h2 id="h2">pressure</h2>
+    <p id="cword">press here to see what this phone reports. the harder a finger presses, the larger its touch.</p>
+    <div class="try" id="try"><span id="treads" class="reads">press here</span><i id="tbar"></i></div>
+    <div class="btns"><button type="button" class="pill main" id="cgo">calibrate</button></div>
+    <div id="ktouch"></div>
+  </section>
+  <section aria-labelledby="h3"><h2 id="h3">motion <span class="reads">· experimental</span></h2>
+    <p id="mword"></p>
+    <ol id="msteps" hidden>
+      <li>get the certificate: tangents made it for this link only. install it on a network you trust.<div class="btns"><button type="button" class="pill" id="mcert">get the certificate</button></div></li>
+      <li>iphone: settings, "profile downloaded", install. then settings, general, about, certificate trust settings: switch "tangents phone link" on.<br>android: settings, search for "ca certificate", install the file.</li>
+      <li>come back here and go on.<div class="btns"><button type="button" class="pill main" id="mopen">open the secure link</button></div></li>
+    </ol>
+    <div class="btns"><button type="button" class="pill main" id="mon" hidden>switch on</button><button type="button" class="pill" id="mlevel" hidden>hold as you play, then tap here</button></div>
+    <div class="reads" id="mreads"></div>
+    <div id="kmotion"></div>
+  </section>
+  <section aria-labelledby="h4"><h2 id="h4">event log</h2>
+    <button type="button" class="tog" id="tlog" aria-pressed="false">write down touches and motion</button>
+    <p id="logword"></p>
+  </section>
+  <section aria-labelledby="h5"><h2 id="h5">start over</h2><div class="btns"><button type="button" class="pill" id="sreset">reset controls and calibration</button></div></section>
 </section>
 <div class="sr" id="live" aria-live="polite"></div>
 <script>
@@ -425,7 +522,7 @@
 
   /* The tabs: one view at a time. The recording helper's is there while the helper is open in
      the app; it opens with it, and the view before comes back when it closes. */
-  var tab = "jam", back = "jam", names = ["jam", "main", "rec"];
+  var tab = "jam", back = "jam", from = "jam", names = ["jam", "main", "rec", "set"];
   function open(t) {
     tab = t;
     letGo();
@@ -439,7 +536,12 @@
   }
   names.forEach(function (n) {
     var b = $("tab" + n);
-    b.addEventListener("click", function () { open(n); });
+    b.addEventListener("click", function () {
+      /* The settings' again: back to where they were opened from. */
+      if (n === "set" && tab === "set") { open($("tab" + from).hidden ? "jam" : from); return; }
+      if (n === "set") from = tab;
+      open(n);
+    });
     b.addEventListener("keydown", function (e) {
       var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (!d) return;
@@ -456,12 +558,16 @@
   var jam = { insts: [], lines: [], choices: [] };   /* as the app last said */
   var lane = { bars: 0 }, clk = { playing: false, at: 0, rate: 0, round: null, got: 0 };
   var low = 0, shown = 0;             /* the lowest line on screen, how many */
-  var fingers = {};                   /* pointerId -> {n, line, x} */
+  var fingers = {};                   /* key -> {n, line, x, size, force, on, p, …} */
+  var P = {}, start = {};             /* the settings (see `remote::scheme`), and where they start */
+  var secure = null, logName = null;  /* as the app last said */
+  var hands = { bend: 0, fil: 1, hi: false, lo: false, held: 0 };   /* the strip */
+  var latest = null;                  /* the finger that moved last: the whole instrument follows it */
   var cursor = -1, keyed = false;     /* the keyboard's line */
   var lit = {};                       /* pitch -> how bright (0 to 1), and whether held */
-  var sent = "[]", moved = 0, anim = 0, last = 0, drag = null;
+  var sent = "", held = "[]", moved = 0, anim = 0, last = 0, drag = null;
   var still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var WORDS = { "1/4": "quarter notes", "1/8": "eighth notes", "1/8t": "eighth triplets", "1/16": "sixteenth notes" };
+  var WORDS = { "1/4": "quarter notes", "1/8": "eighth notes", "1/8t": "eighth triplets", "1/16": "sixteenth notes", off: "no repeat" };
 
   function tell(a, v) {
     if (!sock || sock.readyState !== 1) return;
@@ -471,23 +577,127 @@
   var ink = {};
   function inks() { ["text", "dim", "faint", "rail", "line2", "accent", "s2", "field"].forEach(function (n) { ink[n] = css(n); }); }
 
-  /* Which notes the fingers hold: all of them each time, sent when that changes. */
-  function hold() {
-    var v = [];
+  function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
+  function on(k) { return P[k] > 0; }
+
+  /* ---- what a touch and the phone say ---- */
+
+  /* The part of the way across the lines (0 to 1), from the other side when flipped. */
+  function along(x) {
+    var l = left(), a = clamp((x - l) / Math.max(1, right() - l), 0, 1);
+    return on("flip") ? 1 - a : a;
+  }
+  /* How hard a finger presses (0 to 1): the force where a screen measures it, else the size of
+     the touch between its soft and its hard, as it lands (`first`) or held. Null: not known. */
+  var forceful = false;
+  function press(f, first) {
+    var v, lo, hi;
+    if (forceful && f.force > 0) v = f.force;
+    else {
+      lo = first ? P.on0 : P.hold0; hi = first ? P.on1 : P.hold1;
+      if (!f.size || hi - lo < 0.5) return null;
+      v = (f.size - lo) / (hi - lo);
+    }
+    return Math.pow(clamp(v, 0, 1), P.curve || 1);
+  }
+  function pressing() { return on("pvel") || on("pfil") || on("pvib"); }
+
+  var TILT = ["off", "velocity", "filter", "pitch bend", "vibrato", "repeat", "octaves"];
+  var mo = { on: false, seen: false, g: null, lr: 0, fb: 0, slow: [0, 0, 0], shake: 0, knock: 0, at: 0 };
+  /* The tilts that drive `what` (1 to 6), each -1 to 1. */
+  function tilts(what) {
+    if (!mo.on) return [];
+    var out = [];
+    if (P.tlr === what) out.push(clamp(mo.lr / P.reach, -1, 1));
+    if (P.tfb === what) out.push(clamp(mo.fb / P.reach, -1, 1));
+    return out;
+  }
+  function half(t) { return (t + 1) / 2; }
+  function mean(l) { return l.reduce(function (a, b) { return a + b; }, 0) / l.length; }
+
+  /* A finger's velocity: the middle of all that drives it; `struck`: as it lands. */
+  function velocity(f, struck) {
+    var l = tilts(1).map(half);
+    if (on("xvel")) l.push(along(f.x));
+    if (on("pvel")) l.push(struck ? f.on : f.p);
+    if (on("knock") && mo.on) l.push(f.knock);
+    return l.length ? Math.round(P.vlo + (Math.max(P.vlo, P.vhi) - P.vlo) * mean(l)) : 100;
+  }
+  /* A third of the way nothing, then a part for each repeat. */
+  function zone(a) { return a < 1 / 3 ? 0 : Math.min(4, 1 + Math.floor((a - 1 / 3) * 6)); }
+  function repeat(f) {
+    if (on("xrep")) return zone(along(f.x));
+    var t = tilts(5);
+    if (t.length) return zone(half(t[0]));
+    return jam.choices.indexOf(jam.repeat) + 1;
+  }
+  /* What shapes the whole instrument: [bend, filter, vibrato, its speed, octaves]. */
+  function shape() {
+    var f = latest || { x: 0, p: 0 }, bend = 0, fil = [], vib = 0, oct = 0;
+    if (on("sbend")) bend += hands.bend;
+    tilts(3).forEach(function (t) { bend += t; });
+    if (on("xfil") && latest) fil.push(along(f.x));
+    if (on("sfil")) fil.push(hands.fil);
+    if (on("pfil") && latest) fil.push(f.p);
+    tilts(2).forEach(function (t) { fil.push(half(t)); });
+    if (on("pvib") && latest) vib += f.p;
+    if (on("shake") && mo.on) vib += mo.shake;
+    tilts(4).forEach(function (t) { vib += Math.abs(t); });
+    if (on("soct")) oct = (hands.hi ? 1 : 0) | (hands.lo ? 2 : 0);
+    tilts(6).forEach(function (t) { oct |= t > 0.5 ? 1 : t < -0.5 ? 2 : 0; });
+    /* Each darkens what the others leave; all the way up is open. */
+    var cut = jam.filter && fil.length ? fil.reduce(function (a, t) { return a * (0.25 + 0.75 * t); }, 1) : null;
+    function near(x, n) { return Math.round(x * n) / n; }
+    return [near(clamp(bend, -1, 1) * P.bend, 500), cut === null ? null : near(cut, 126), near(clamp(vib, 0, 1) * P.vdep, 200), P.vrate, oct];
+  }
+
+  /* Which notes the fingers hold, all of them each time, and what shapes them: sent when that
+     changes. With no finger down only a hand on the strip counts (`strip`). */
+  function hold(strip) {
+    var v = [], e;
+    if (!P.vrate) return;
     Object.keys(fingers).forEach(function (k) {
-      var f = fingers[k], l = jam.lines[f.line];
-      if (l) v.push([f.n, l[0]]);
+      var f = fingers[k], l = jam.lines[f.line], n;
+      if (!l) return;
+      n = repeat(f);
+      /* (What it was struck at stays, unless it is struck again.) */
+      if (f.line !== f.was || !f.vel) { f.vel = velocity(f, !f.vel); f.was = f.line; }
+      else if (n) f.vel = velocity(f, false);
+      v.push([f.n, l[0], f.vel, n]);
     });
-    if (keyed && jam.lines[cursor]) v.push([99, jam.lines[cursor][0]]);
-    var m = JSON.stringify(v);
-    if (m !== sent) { sent = m; tell("play", v); }
+    if (keyed && jam.lines[cursor]) v.push([99, jam.lines[cursor][0], 100, jam.choices.indexOf(jam.repeat) + 1]);
+    e = shape();
+    var m = JSON.stringify([v, e]), notes = JSON.stringify(v);
+    if (m !== sent && (strip || v.length || notes !== held)) {
+      sent = m; held = notes;
+      if (sock && sock.readyState === 1) {
+        var out = { t: "jam", a: "play", v: v, e: e };
+        if (on("log")) out.at = Math.round(performance.now() * 10) / 10;
+        sock.send(JSON.stringify(out));
+      }
+    }
     v.forEach(function (x) { lit[x[1]] = 1; });
     wakeUp();
   }
-  function letGo() { fingers = {}; keyed = false; if (sent !== "[]") hold(); }
+  function letGo() { fingers = {}; keyed = false; latest = null; if (held !== "[]") hold(); }
+
+  /* The event log's rows, a few at a time. */
+  var rows = [];
+  function log(kind, v) {
+    if (!on("log")) return;
+    rows.push([kind, performance.now()].concat(v).map(function (x) { return Math.round((x || 0) * 100) / 100; }));
+    if (rows.length >= 400) rows.length = 0;
+  }
+  setInterval(function () {
+    while (rows.length && sock && sock.readyState === 1) sock.send(JSON.stringify({ t: "log", v: rows.splice(0, 12) }));
+  }, 100);
 
   /* The lines: the lowest at the bottom, each in the middle of its own strip. */
-  function row() { return play.clientHeight / Math.max(1, shown); }
+  /* The lines' ends: the notes' names are on the strip's side. */
+  function left() { return on("flip") ? 10 : 34; }
+  function right() { return play.clientWidth - (on("flip") ? 34 : 10); }
+  /* (Room above them for the names of the repeat's parts.) */
+  function row() { return (play.clientHeight - (on("xrep") ? 14 : 0)) / Math.max(1, shown); }
   function yOf(i) { return play.clientHeight - (i - low + 0.5) * row(); }
   function lineAt(y, was) {
     var f = low + (play.clientHeight - y) / row();
@@ -502,7 +712,7 @@
   function layLines(pitch) {
     var h = play.clientHeight;
     if (!h) return;
-    shown = Math.min(jam.lines.length, Math.max(8, Math.min(24, Math.round(h / 28))));
+    shown = Math.min(jam.lines.length, octave() * (P.octaves || 2) + 1);
     var i = 0;
     while (i < jam.lines.length - 1 && jam.lines[i][0] < pitch) i++;
     low = Math.max(0, Math.min(jam.lines.length - shown, i));
@@ -510,6 +720,7 @@
   }
   function foot() {
     $("joct").textContent = jam.lines[low] ? jam.lines[low][1] : "";
+    $("jsum").textContent = (jam.lines[low] ? jam.lines[low][1] + " · " : "") + (jam.quant || "notes");
     $("jdown").disabled = low <= 0; $("jup").disabled = low >= jam.lines.length - shown;
   }
   function shift(d) {
@@ -520,27 +731,73 @@
   $("jdown").addEventListener("click", function () { shift(-1); });
   $("jup").addEventListener("click", function () { shift(1); });
 
-  function fingerAt(e) {
-    var r = play.getBoundingClientRect(), f = fingers[e.pointerId];
-    f.x = e.clientX - r.left;
-    f.line = lineAt(e.clientY - r.top, f.line);
+  /* A finger's place and touch, from a touch or a pointer. */
+  function read(f, e) {
+    var r = play.getBoundingClientRect(), w = e.radiusX || (e.width || 0) / 2, h = e.radiusY || (e.height || 0) / 2;
+    f.x = e.clientX - r.left; f.y = e.clientY - r.top;
+    f.line = lineAt(f.y, f.line);
+    /* (A mouse says one pixel: no size.) */
+    f.size = w + h > 2 ? (w + h) / 2 : 0;
+    f.force = e.force !== undefined ? e.force : 0;
+    if (f.force > 0 && f.force < 1 && f.force !== 0.5) forceful = true;
   }
-  play.addEventListener("pointerdown", function (e) {
-    e.preventDefault();
+  function row7(f) { return [f.n, f.x, f.y, f.size, f.force, f.p]; }
+  function down(key, e) {
     if (!jam.lines.length) return;
-    try { play.setPointerCapture(e.pointerId); } catch (_) {}
     var used = Object.keys(fingers).map(function (k) { return fingers[k].n; }), n = 0;
     while (used.indexOf(n) >= 0) n++;
-    fingers[e.pointerId] = { n: n, line: -1, x: 0 };
-    fingerAt(e); hold(); keepAwake();
-  });
-  play.addEventListener("pointermove", function (e) {
-    if (!fingers[e.pointerId]) return;
-    e.preventDefault(); fingerAt(e);
+    var f = fingers[key] = { n: n, line: -1, was: -1, x: 0 };
+    read(f, e);
+    /* The note goes out now, at what the first contact says. The touch then spreads for a few
+       hundredths of a second: `p` starts from the same and follows, so the attack is heard as a
+       swell of what pressure drives, not as a wait. */
+    var p = press(f, true);
+    f.on = f.p = p === null ? 0.6 : p;
+    f.knock = clamp(mo.knock / 4 * P.knocks, 0, 1);
+    latest = f;
+    hold(); keepAwake();
+    log(0, row7(f));
+  }
+  function move(key, e) {
+    var f = fingers[key];
+    if (!f) return;
+    read(f, e); latest = f;
+    log(1, row7(f));
     if (!moved) moved = requestAnimationFrame(function () { moved = 0; hold(); });
+  }
+  function up(key) {
+    var f = fingers[key];
+    if (!f) return;
+    delete fingers[key];
+    if (latest === f) { var k = Object.keys(fingers).pop(); if (k) latest = fingers[k]; }
+    log(2, row7(f));
+    hold();
+    if (!Object.keys(fingers).length) latest = null;
+  }
+  /* Touches carry their size and force; the touches there are now are the truth. */
+  var touching = "ontouchstart" in window;
+  function touches(e) {
+    e.preventDefault();
+    var there = {}, i, t;
+    for (i = 0; i < e.targetTouches.length; i++) there["t" + e.targetTouches[i].identifier] = 1;
+    Object.keys(fingers).forEach(function (k) { if (k[0] === "t" && !there[k]) up(k); });
+    for (i = 0; i < e.changedTouches.length; i++) {
+      t = e.changedTouches[i];
+      if (!there["t" + t.identifier]) continue;
+      if (fingers["t" + t.identifier]) move("t" + t.identifier, t); else if (e.type === "touchstart") down("t" + t.identifier, t);
+    }
+  }
+  ["touchstart", "touchmove", "touchend", "touchcancel", "touchforcechange"].forEach(function (k) { play.addEventListener(k, touches, { passive: false }); });
+  function mine(e) { return !(touching && e.pointerType === "touch"); }
+  play.addEventListener("pointerdown", function (e) {
+    if (!mine(e)) return;
+    e.preventDefault();
+    try { play.setPointerCapture(e.pointerId); } catch (_) {}
+    down("p" + e.pointerId, e);
   });
+  play.addEventListener("pointermove", function (e) { if (mine(e)) move("p" + e.pointerId, e); });
   ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (k) {
-    play.addEventListener(k, function (e) { if (fingers[e.pointerId]) { delete fingers[e.pointerId]; hold(); } });
+    play.addEventListener(k, function (e) { if (mine(e)) up("p" + e.pointerId); });
   });
   play.addEventListener("keydown", function (e) {
     var d = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
@@ -570,29 +827,42 @@
   /* Thin lines in their notes' colours; a note played thickens its line and it glows. */
   function drawField() {
     if (tab !== "jam") return;
-    var g = fitCanvas(play), w = play.clientWidth, i, l, y, e, r = row();
+    var g = fitCanvas(play), w = play.clientWidth, i, l, y, e, r = row(), a = left(), b = right(), flip = on("flip");
     g.lineCap = "round"; g.font = "10px -apple-system, system-ui, sans-serif"; g.textBaseline = "middle";
+    /* Across is the repeat: its parts, named. */
+    if (on("xrep")) {
+      g.strokeStyle = ink.line2; g.fillStyle = ink.dim; g.lineWidth = 1; g.textAlign = "center";
+      ["off"].concat(jam.choices).forEach(function (word, n) {
+        var from = n ? 1 / 3 + (n - 1) / 6 : 0, to = 1 / 3 + n / 6, X = function (t) { return flip ? b - t * (b - a) : a + t * (b - a); };
+        if (n) { g.beginPath(); g.moveTo(X(from), 0); g.lineTo(X(from), play.clientHeight); g.stroke(); }
+        g.fillText(word, X((from + to) / 2), 7);
+      });
+      g.textAlign = "left";
+    }
     for (i = low; i < Math.min(jam.lines.length, low + shown); i++) {
       l = jam.lines[i]; y = Math.round(yOf(i)) + 0.5; e = lit[l[0]] || 0;
-      g.strokeStyle = l[2]; g.fillStyle = l[2];
-      if (e > 0) {
-        g.save();
-        g.shadowColor = l[2]; g.shadowBlur = 16 * e; g.lineWidth = 1 + Math.min(5, r * 0.2) * e;
-        g.beginPath(); g.moveTo(34, y); g.lineTo(w - 10, y); g.stroke();
-        g.restore();
-      } else {
-        g.lineWidth = l[3] ? 1.5 : 1;
-        g.beginPath(); g.moveTo(34, y); g.lineTo(w - 10, y); g.stroke();
+      /* Across is the velocity: thicker towards the loud. The filter: brighter towards the open. */
+      var base = l[3] ? 1.5 : 1, t0 = base, t1 = base, more = Math.min(5, r * 0.2) * e;
+      if (on("xvel")) { t0 = 0.5; t1 = Math.min(5, r * 0.22); }
+      if (flip) { var t = t0; t0 = t1; t1 = t; }
+      g.save();
+      g.fillStyle = l[2];
+      if (on("xfil") && jam.filter) {
+        var fade = g.createLinearGradient(a, 0, b, 0);
+        fade.addColorStop(flip ? 1 : 0, ink.faint); fade.addColorStop(flip ? 0 : 1, l[2]); g.fillStyle = fade;
       }
-      g.globalAlpha = 1;
-      if (r > 13 || l[3]) { g.fillStyle = l[3] || e > 0 ? ink.text : ink.dim; g.fillText(l[1], 9, y); }
+      if (e > 0) { g.shadowColor = l[2]; g.shadowBlur = 16 * e; }
+      t0 = (t0 + more) / 2; t1 = (t1 + more) / 2;
+      g.beginPath(); g.moveTo(a, y - t0); g.lineTo(b, y - t1); g.arc(b, y, t1, -Math.PI / 2, Math.PI / 2); g.lineTo(a, y + t0); g.arc(a, y, t0, Math.PI / 2, Math.PI * 1.5); g.fill();
+      g.restore();
+      if (r > 11 || l[3]) { g.fillStyle = l[3] || e > 0 ? ink.text : ink.dim; g.textAlign = flip ? "right" : "left"; g.fillText(l[1], flip ? w - 8 : 8, y); g.textAlign = "left"; }
       if (i === cursor) { g.strokeStyle = ink.accent; g.lineWidth = 1.5; g.strokeRect(4, y - r / 2 + 2, w - 8, r - 4); }
     }
     Object.keys(fingers).forEach(function (k) {
       var f = fingers[k], c = jam.lines[f.line];
       if (!c) return;
       g.save(); g.fillStyle = c[2]; g.shadowColor = c[2]; g.shadowBlur = 18;
-      g.beginPath(); g.arc(f.x, yOf(f.line) + 0.5, 9, 0, 7); g.fill(); g.restore();
+      g.beginPath(); g.arc(f.x, yOf(f.line) + 0.5, pressing() ? 6 + 10 * f.p : 9, 0, 7); g.fill(); g.restore();
     });
   }
 
@@ -611,7 +881,7 @@
   }
   function drawLane() {
     if (tab !== "jam") return;
-    var g = fitCanvas(lcan), w = lcan.clientWidth, h = lcan.clientHeight, i, x;
+    var g = fitCanvas(lcan), w = lcan.clientWidth, h = lcan.clientHeight, i, x, small = h < 50;
     if (!lane.bars) return;
     var span = lane.bar * lane.bars, X = function (t) { return t / span * w; };
     var sel = drag ? [lane.from + drag.a * lane.bar, lane.from + (drag.b + 1) * lane.bar] : lane.pick, c = colour();
@@ -623,10 +893,10 @@
       if (!bar && X(lane.beat) < 5) continue;
       g.beginPath(); g.moveTo(x, 0); g.lineTo(x, bar ? h : 4); g.stroke();
     }
-    g.font = "9px -apple-system, system-ui, sans-serif"; g.fillStyle = ink.dim; g.textBaseline = "alphabetic";
-    for (i = 0; i < lane.bars; i++) if (X(lane.bar) > 14 || i % 2 === 0) g.fillText(String(lane.nums[i]), X(i * lane.bar) + 3, h - 4);
+    if (!small) { g.font = "9px -apple-system, system-ui, sans-serif"; g.fillStyle = ink.dim; g.textBaseline = "alphabetic";
+    for (i = 0; i < lane.bars; i++) if (X(lane.bar) > 14 || i % 2 === 0) g.fillText(String(lane.nums[i]), X(i * lane.bar) + 3, h - 4); }
     var ps = lane.notes.map(function (n) { return n[0]; }), lo = Math.min.apply(null, ps), hi = Math.max.apply(null, ps);
-    var mid = (lo + hi) / 2, half = Math.max(6, (hi - lo) / 2 + 1), top = 9, room = h - 26;
+    var mid = (lo + hi) / 2, half = Math.max(6, (hi - lo) / 2 + 1), top = small ? 5 : 9, room = small ? h - 10 : h - 26;
     g.strokeStyle = c; g.lineWidth = 2; g.lineCap = "round"; g.shadowColor = c; g.shadowBlur = 5;
     lane.notes.forEach(function (n) {
       var y = top + room * (0.5 - (n[0] - mid) / (2 * half));
@@ -656,6 +926,16 @@
       lit[p] -= still ? 1 : dt * 4;
       if (lit[p] <= 0) delete lit[p]; else busy = true;
     });
+    var down = Object.keys(fingers).length > 0, live = pressing() || mo.on;
+    if (down && live) {
+      Object.keys(fingers).forEach(function (k) {
+        var f = fingers[k], to = press(f, false);
+        if (to !== null) f.p += (to - f.p) * (P.smooth > 0 ? 1 - Math.exp(-dt * 1000 / P.smooth) : 1);
+      });
+      busy = true;
+      hold();
+      if (anim) { cancelAnimationFrame(anim); anim = 0; }
+    }
     drawField(); drawLane();
     if ((busy || head() !== null) && !document.hidden && tab === "jam") anim = requestAnimationFrame(turn);
   }
@@ -663,13 +943,39 @@
 
   /* Picking bars: a tap, or a drag over several; heard as the finger lifts. */
   function pickBars(a, b) { tell("pick", [lane.from + a * lane.bar, lane.from + (b + 1) * lane.bar]); }
+  /* The bars played through to their end. */
+  function done() { return !lane.bars ? 0 : lane.live ? clamp(Math.floor((now() - lane.from) / lane.bar), 0, lane.bars) : lane.bars; }
+  /* The whole rounds of the arrangement among them: the bar each starts on. */
+  function runs() {
+    var out = [], n = lane.run || 1;
+    if (n > 1) for (var i = 0; i + n <= done(); i++) if (lane.nums[i] === 1) out.push(i);
+    return out;
+  }
+  function played(a, b) {
+    return lane.notes.some(function (n) { return n[1] >= a * lane.bar && n[1] < (b + 1) * lane.bar; });
+  }
+  /* "pick loop": the last whole round with notes, else the last whole bar with some. */
+  $("lpick").addEventListener("click", function () {
+    var n = lane.run || 1, r = runs().filter(function (i) { return played(i, i + n - 1); });
+    if (r.length) { var i = r[r.length - 1]; pickBars(i, i + n - 1); return; }
+    for (var b = (done() || lane.bars) - 1; b >= 0; b--) if (played(b, b)) { pickBars(b, b); return; }
+    /* (Only the bar being played has any.) */
+    if (lane.bars) pickBars(lane.bars - 1, lane.bars - 1);
+  });
+  function picked() { return lane.pick ? [(lane.pick[0] - lane.from) / lane.bar, (lane.pick[1] - lane.from) / lane.bar - 1] : null; }
+  function nudge(d) {
+    var p = picked();
+    if (p && p[0] + d >= 0 && p[1] + d < lane.bars) pickBars(p[0] + d, p[1] + d);
+  }
+  $("nback").addEventListener("click", function () { nudge(-1); });
+  $("nfwd").addEventListener("click", function () { nudge(1); });
   var barsEl = $("bars");
   function barAt(e) {
     var r = barsEl.getBoundingClientRect();
     return Math.max(0, Math.min(lane.bars - 1, Math.floor((e.clientX - r.left) / r.width * lane.bars)));
   }
   barsEl.addEventListener("pointerdown", function (e) {
-    if (!lane.bars) return;
+    if (!lane.bars || !lane.pick) return;
     try { barsEl.setPointerCapture(e.pointerId); } catch (_) {}
     var k = barAt(e); drag = { id: e.pointerId, from: k, a: k, b: k, at: lane.from }; drawLane();
   });
@@ -728,7 +1034,7 @@
     }
     list.value = String(d.inst); list.disabled = !!d.trying || !d.insts.length;
     $("jsw").style.background = colour();
-    refocus($("jrep"), function () { segments($("jrep"), jam.choices, d.repeat, function (g, on) { tell("repeat", on ? null : g); }); });
+    refocus($("jrep"), function () { segments($("jrep"), ["off"].concat(jam.choices), d.repeat || "off", function (g) { tell("repeat", g === "off" ? null : g); }); });
     var q = jam.choices.slice();
     if (d.project && q.indexOf(d.project) < 0) q.push(d.project);
     refocus($("jqua"), function () { segments($("jqua"), q, d.quant, function (g) { tell("quant", g === d.project ? null : g); }); });
@@ -743,13 +1049,23 @@
       d.lines.some(function (l) { if (l[3] && l[0] >= 45) { start = l[0]; return true; } return false; });
       layLines(base === null ? start : base);
     }
-    acts(); drawField(); drawLane();
+    acts(); foot(); controls2(); drawField(); drawLane();
   }
+  function many(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
   function acts() {
-    var trying = !!lane.pick;
-    $("japply").disabled = !trying; $("jdis").disabled = !lane.bars;
-    $("jdis").textContent = trying ? "discard" : "clear";
-    $("lhint").textContent = lane.bars ? "" : clk.playing ? "play: your notes land here" : "while the song plays, your notes land here";
+    var p = picked(), n = done(), k = runs().length, c = $("lcount");
+    $("lane").classList.toggle("open", !!p); $("lacts").hidden = !p; $("bars").hidden = !p; $("lpick").hidden = !!p;
+    $("lpick").disabled = !lane.bars; c.hidden = !!p;
+    var words = [many(n, "bar"), (lane.run || 1) > 1 ? many(k, "run") : ""];
+    if (c.title !== words.join()) {
+      c.title = words.join(); c.textContent = "";
+      var b = document.createElement("b"); b.textContent = words[0]; c.appendChild(b); c.appendChild(document.createTextNode(words[1]));
+    }
+    if (p) {
+      $("nback").disabled = p[0] <= 0; $("nfwd").disabled = p[1] >= lane.bars - 1;
+      $("lsel").textContent = p[0] === p[1] ? "bar " + (p[0] + 1) + " of " + lane.bars : "bars " + (p[0] + 1) + "–" + (p[1] + 1) + " of " + lane.bars;
+    }
+    $("lhint").textContent = lane.bars ? "" : clk.playing ? "play: your notes land here" : "notes land here while the song plays";
   }
   function showLane(d) {
     var had = lane;
@@ -768,6 +1084,292 @@
   $("japply").addEventListener("click", function () { tell("keep"); });
   $("jdis").addEventListener("click", function () { tell("discard"); });
 
+  /* ---- how it is played: the pop-outs, the strip, the settings ---------------------------- */
+
+  function put(list) {
+    list.forEach(function (x) { P[x[0]] = x[1]; });
+    tell("pref", list);
+    apply();
+  }
+  function prefs(d) {
+    P = d.v; start = d.start; secure = d.secure || null; logName = d.log || null;
+    apply();
+  }
+
+  /* One pop-out at a time, under the toolbar. */
+  var POPS = [["bnotes", "pnotes"], ["bplay", "pplay"]];
+  POPS.forEach(function (x) {
+    $(x[0]).addEventListener("click", function () {
+      var open = $(x[1]).hidden;
+      POPS.forEach(function (y) { $(y[1]).hidden = !(open && y === x); $(y[0]).setAttribute("aria-expanded", String(open && y === x)); });
+      size();
+    });
+  });
+
+  /* A row of switches, each on by itself: [setting, word, why it cannot be (or nothing)]. */
+  function switches(el, list) {
+    if (el.children.length !== list.length) {
+      el.textContent = "";
+      list.forEach(function (x) {
+        var b = document.createElement("button"); b.type = "button"; b.textContent = x[1];
+        b.addEventListener("click", function () { put([[x[0], on(x[0]) ? 0 : 1]]); });
+        el.appendChild(b);
+      });
+    }
+    list.forEach(function (x, i) {
+      el.children[i].setAttribute("aria-pressed", String(on(x[0]) && !x[2]));
+      el.children[i].disabled = !!x[2];
+    });
+  }
+  ["tlr", "tfb"].forEach(function (k) {
+    TILT.forEach(function (w, i) { var o = document.createElement("option"); o.value = String(i); o.textContent = w; $(k).appendChild(o); });
+    $(k).addEventListener("change", function () { put([[k, Number($(k).value)]]); });
+  });
+
+  function controls2() {
+    var dull = jam.insts.length && !jam.filter, off = !mo.on;
+    switches($("gx"), [["xvel", "velocity"], ["xfil", "filter", dull], ["xrep", "repeat"]]);
+    switches($("gs"), [["sbend", "pitch bend"], ["sfil", "filter", dull], ["soct", "octaves"]]);
+    switches($("gp"), [["pvel", "velocity"], ["pfil", "filter", dull], ["pvib", "vibrato"]]);
+    switches($("gm"), [["shake", "shake: vibrato", off], ["knock", "tap: velocity", off]]);
+    ["tlr", "tfb"].forEach(function (k) { $(k).value = String(P[k] || 0); $(k).disabled = off; });
+    var words = [];
+    if (dull) words.push("the filter is for tangents' own instruments with one.");
+    if (off) words.push("motion and tilt: switch them on in the settings, top right.");
+    $("pnote").textContent = words.join(" "); $("pnote").hidden = !words.length;
+    /* (Set by the finger's place or a tilt, the repeat chosen here waits.) */
+    var by = on("xrep") || (mo.on && (P.tlr === 5 || P.tfb === 5));
+    Array.prototype.forEach.call($("jrep").children, function (b) { b.disabled = by; });
+    strip(dull);
+  }
+
+  /* The strip: a slide each for bend and filter, two switches for the octaves. */
+  function slide(kind, word) {
+    var el = document.createElement("div"), fill = document.createElement("i"), bar = document.createElement("b"), name = document.createElement("span"), hold0 = null;
+    el.className = "slide"; el.tabIndex = 0; name.textContent = word;
+    el.setAttribute("role", "slider"); el.setAttribute("aria-label", word); el.setAttribute("aria-orientation", "vertical");
+    el.setAttribute("aria-valuemin", kind === "bend" ? "-100" : "0"); el.setAttribute("aria-valuemax", "100");
+    [fill, bar, name].forEach(function (x) { el.appendChild(x); });
+    function show() {
+      var v = hands[kind], at = kind === "bend" ? 50 - v * 50 : 100 - v * 100, zero = kind === "bend" ? 50 : 100;
+      bar.style.top = "calc(" + clamp(at, 0, 100) + "% + " + (at < 2 ? 3 : at > 98 ? -3 : 0) + "px)";
+      fill.style.top = Math.min(at, zero) + "%"; fill.style.height = Math.abs(at - zero) + "%";
+      el.setAttribute("aria-valuenow", String(Math.round(v * 100)));
+    }
+    function to(v) { hands[kind] = clamp(v, kind === "bend" ? -1 : 0, 1); show(); hold(true); }
+    el.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      if (hold0) return;
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      /* The bend starts from where the finger lands (no jump); the filter goes there. */
+      hold0 = { id: e.pointerId, y: e.clientY }; el.classList.add("held"); keepAwake();
+      if (kind === "fil") at(e);
+    });
+    function at(e) {
+      var r = el.getBoundingClientRect();
+      to(kind === "bend" ? (hold0.y - e.clientY) / (r.height * 0.4) : 1 - (e.clientY - r.top - 6) / (r.height - 12));
+    }
+    el.addEventListener("pointermove", function (e) { if (hold0 && hold0.id === e.pointerId) at(e); });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (k) {
+      el.addEventListener(k, function (e) {
+        if (!hold0 || hold0.id !== e.pointerId) return;
+        hold0 = null; el.classList.remove("held");
+        if (kind === "bend") to(0);
+      });
+    });
+    el.addEventListener("keydown", function (e) {
+      var d = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
+      if (d) { e.preventDefault(); to(hands[kind] + d * 0.1); }
+      else if (e.key === "Home" || e.key === "Escape") { e.preventDefault(); to(kind === "bend" ? 0 : 1); }
+    });
+    if (kind === "bend") el.addEventListener("blur", function () { if (hands.bend) to(0); });
+    show();
+    return el;
+  }
+  var stripped = "";
+  function strip(dull) {
+    var want = [on("sbend"), on("sfil") && !dull, on("soct")].join(), el = $("strip");
+    if (want === stripped) return;
+    stripped = want;
+    hands = { bend: 0, fil: 1, hi: false, lo: false };
+    el.textContent = ""; el.hidden = want === "false,false,false";
+    if (on("sbend")) el.appendChild(slide("bend", "bend"));
+    if (on("sfil") && !dull) el.appendChild(slide("fil", "filter"));
+    if (on("soct")) {
+      var o = document.createElement("div"); o.className = "octs"; o.setAttribute("role", "group"); o.setAttribute("aria-label", "octave doubling");
+      [["hi", "+ high"], ["lo", "+ low"]].forEach(function (x) {
+        var b = document.createElement("button"); b.type = "button"; b.textContent = x[1]; b.setAttribute("aria-pressed", "false");
+        function flick() { hands[x[0]] = !hands[x[0]]; b.setAttribute("aria-pressed", String(hands[x[0]])); hold(true); }
+        /* (As the finger lands; a click from the keyboard.) */
+        b.addEventListener("pointerdown", function (e) { e.preventDefault(); flick(); });
+        b.addEventListener("click", function (e) { if (e.detail === 0) flick(); });
+        o.appendChild(b);
+      });
+      el.appendChild(o);
+    }
+    hold(true);
+  }
+
+  /* The settings' numbers: [setting, words, from, to, step, unit]. */
+  var KNOBS = {
+    kplay: [["vlo", "softest velocity", 1, 127, 1, ""], ["vhi", "loudest velocity", 1, 127, 1, ""], ["bend", "pitch bend", 0.5, 2, 0.5, " semitones"], ["vdep", "deepest vibrato", 0.05, 1, 0.05, " semitones"], ["vrate", "vibrato speed", 2, 10, 0.1, " hz"]],
+    ktouch: [["on0", "landing, soft", 0, 80, 0.5, " px"], ["on1", "landing, hard", 0, 80, 0.5, " px"], ["hold0", "held, soft", 0, 80, 0.5, " px"], ["hold1", "held, hard", 0, 80, 0.5, " px"], ["curve", "curve", 0.3, 3, 0.05, ""], ["smooth", "smoothing", 0, 200, 5, " ms"]],
+    kmotion: [["reach", "tilt for the full effect", 5, 80, 1, "°"], ["shakes", "shake sensitivity", 0.1, 5, 0.1, ""], ["knocks", "tap sensitivity", 0.1, 5, 0.1, ""]]
+  };
+  Object.keys(KNOBS).forEach(function (box) {
+    KNOBS[box].forEach(function (k) {
+      var l = document.createElement("label"), n = document.createElement("span"), o = document.createElement("output"), i = document.createElement("input");
+      l.className = "knob"; n.textContent = k[1]; i.type = "range"; i.min = k[2]; i.max = k[3]; i.step = k[4]; i.id = "k" + k[0];
+      function say() { o.textContent = Number(i.value) + k[5]; i.setAttribute("aria-valuetext", o.textContent); }
+      i.addEventListener("input", function () { P[k[0]] = Number(i.value); say(); });
+      i.addEventListener("change", function () { put([[k[0], Number(i.value)]]); });
+      k.show = function () { if (document.activeElement !== i || Number(i.value) === P[k[0]]) i.value = P[k[0]]; say(); };
+      [n, o, i].forEach(function (x) { l.appendChild(x); });
+      $(box).appendChild(l);
+    });
+  });
+
+  function apply() {
+    if (!P.vrate) return;
+    $("stage").classList.toggle("flip", on("flip"));
+    $("tflip").setAttribute("aria-pressed", String(on("flip")));
+    $("tlog").setAttribute("aria-pressed", String(on("log")));
+    $("logword").textContent = logName ? "writing " + logName + ", in the logs folder of tangents' data folder" : "a table in the logs folder of tangents' data folder, to tune the canvas by";
+    Object.keys(KNOBS).forEach(function (b) { KNOBS[b].forEach(function (k) { k.show(); }); });
+    refocus($("joctaves"), function () {
+      segments($("joctaves"), ["1", "2", "3", "4", "5"], String(P.octaves), function (g) { put([["octaves", Number(g)]]); });
+    });
+    controls2(); motionWords();
+    if (tab === "jam") size();
+  }
+  $("tflip").addEventListener("click", function () { put([["flip", on("flip") ? 0 : 1]]); });
+  $("tlog").addEventListener("click", function () { put([["log", on("log") ? 0 : 1]]); });
+  $("sreset").addEventListener("click", function () {
+    put(Object.keys(start).map(function (k) { return [k, start[k]]; }));
+    $("live").textContent = "controls and calibration are as they were at first";
+  });
+
+  /* ---- calibrating the pressure: soft taps, then hard ones ---- */
+  var cal = null, TAPS = 5, pad = $("try"), probe = null;
+  function middle(l) { l = l.slice().sort(function (a, b) { return a - b; }); return l[Math.floor(l.length / 2)]; }
+  function calWords(w) { $("cword").textContent = w; $("live").textContent = w; }
+  $("cgo").addEventListener("click", function () {
+    cal = cal ? null : { hard: false, first: [[], []], most: [[], []] };
+    $("cgo").textContent = cal ? "stop" : "calibrate";
+    calWords(cal ? "press the field softly, " + TAPS + " times, as in quiet playing" : "stopped: nothing was changed");
+  });
+  function calTap(f) {
+    var k = cal.hard ? 1 : 0, left = TAPS - cal.first[k].length - 1;
+    if (!f.first) { cal = null; $("cgo").textContent = "calibrate"; calWords("this phone does not report the size of a touch: pressure cannot be used here"); return; }
+    cal.first[k].push(f.first); cal.most[k].push(f.most);
+    if (left > 0) { calWords((k ? "hard: " : "softly: ") + left + " more"); return; }
+    if (!k) { cal.hard = true; calWords("now hard, " + TAPS + " times, as loud as you play"); return; }
+    var on0 = middle(cal.first[0]), on1 = middle(cal.first[1]), h0 = middle(cal.most[0]), h1 = middle(cal.most[1]);
+    cal = null; $("cgo").textContent = "calibrate";
+    if (h1 < h0 * 1.08) { calWords("soft and hard came out the same size (" + h0.toFixed(1) + " and " + h1.toFixed(1) + " px): try again pressing harder with the flat of the finger. nothing was changed"); return; }
+    /* (No difference as it lands: the first strike is then in the middle, see `press`.) */
+    var tells = on1 > on0 * 1.08;
+    put([["on0", on0], ["on1", tells ? on1 : on0], ["hold0", h0], ["hold1", h1]]);
+    calWords("calibrated. " + (tells ? "the first moment of a touch already tells soft from hard." : "the first moment of a touch does not tell soft from hard here: a note starts at a middle velocity, pressure shapes it from there."));
+  }
+  function probed(e, kind) {
+    var t = e.changedTouches ? e.changedTouches[0] : e;
+    if (kind === 0) probe = { n: 0, line: 0, first: 0, most: 0, p: 0 };
+    if (!probe) return;
+    if (kind < 2) {
+      read(probe, t);
+      if (!probe.first) probe.first = probe.size;
+      probe.most = Math.max(probe.most, probe.size);
+      probe.p = press(probe, false) || 0;
+      $("treads").textContent = "size " + probe.size.toFixed(1) + " px (landed " + probe.first.toFixed(1) + ") · force " + probe.force.toFixed(2) + " · pressure " + Math.round(probe.p * 100) + "%";
+      $("tbar").style.width = (probe.p * 100) + "%";
+    }
+    log(kind, row7(probe));
+    if (kind === 2) { var f = probe; probe = null; if (cal) calTap(f); }
+  }
+  if (touching) {
+    pad.addEventListener("touchstart", function (e) { e.preventDefault(); if (!probe) probed(e, 0); }, { passive: false });
+    ["touchmove", "touchforcechange"].forEach(function (k) { pad.addEventListener(k, function (e) { e.preventDefault(); probed(e, 1); }, { passive: false }); });
+    ["touchend", "touchcancel"].forEach(function (k) { pad.addEventListener(k, function (e) { e.preventDefault(); probed(e, 2); }, { passive: false }); });
+  } else {
+    pad.addEventListener("pointerdown", function (e) { probed(e, 0); });
+    pad.addEventListener("pointermove", function (e) { probed(e, 1); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (k) { pad.addEventListener(k, function (e) { probed(e, 2); }); });
+  }
+
+  /* ---- motion: only a secure page gets it ---- */
+  var asks = typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function";
+  var apple = /iP(hone|ad|od)|Mac/.test(navigator.platform || "");
+  function motionWords(said) {
+    var here = window.isSecureContext && typeof DeviceMotionEvent !== "undefined", w;
+    $("msteps").hidden = !(!window.isSecureContext && secure);
+    $("mon").hidden = !here || mo.on; $("mlevel").hidden = !mo.on;
+    if (said) w = said;
+    else if (mo.on) w = "on. set the level: hold the phone as you play.";
+    else if (here) w = "tilt, shakes and taps on the case can shape the sound.";
+    else if (window.isSecureContext) w = "this browser has no motion sensors to give.";
+    else if (secure) w = "phones give their motion sensors to secure pages only. once per phone:";
+    else w = "phones give their motion sensors to secure pages only: switch on \"https\" beside the phone link in tangents, then come back here.";
+    $("mword").textContent = w;
+  }
+  $("mcert").addEventListener("click", function () { location.assign(location.pathname + "/tangents.cer"); });
+  $("mopen").addEventListener("click", function () { if (secure) location.assign(secure); });
+  $("mon").addEventListener("click", function () {
+    if (!asks) { listen(); return; }
+    DeviceMotionEvent.requestPermission().then(function (r) {
+      if (r === "granted") listen(); else motionWords("the phone said no: close this page, open it again and allow motion.");
+    }).catch(function () { motionWords("the phone did not give its motion sensors."); });
+  });
+  function listen() {
+    window.addEventListener("devicemotion", motion);
+    motionWords("waiting for the sensors…");
+    setTimeout(function () { if (!mo.on) motionWords("no word from the sensors: this device may have none."); }, 1500);
+  }
+  function motion(e) {
+    var a = e.accelerationIncludingGravity, c = e.acceleration, r = e.rotationRate, t = performance.now();
+    if (!a || a.x === null) return;
+    var dt = Math.min(0.1, (t - (mo.at || t)) / 1000), k = apple ? -1 : 1;
+    mo.at = t;
+    /* Up, as the screen is turned; iphones count it the other way round. */
+    var q = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * Math.PI / 180, cs = Math.cos(q), sn = Math.sin(q);
+    var u = [k * (a.x * cs - a.y * sn), k * (a.x * sn + a.y * cs), k * a.z], len = Math.hypot(u[0], u[1], u[2]);
+    if (len < 1) return;
+    u = u.map(function (x) { return x / len; });
+    var f = mo.g ? 1 - Math.exp(-dt / 0.05) : 1;
+    mo.g = (mo.g || u).map(function (x, i) { return x + (u[i] - x) * f; });
+    tilt();
+    if (r && r.alpha !== null) {
+      /* Quick turning only: a slow tilt is no shake. */
+      var w = [r.alpha, r.beta, r.gamma], fast = 0;
+      w.forEach(function (x, i) { mo.slow[i] += (x - mo.slow[i]) * (1 - Math.exp(-dt / 0.25)); fast += Math.pow(x - mo.slow[i], 2); });
+      var s = clamp((Math.sqrt(fast) - 25) / 120 * P.shakes, 0, 1);
+      mo.shake += (s - mo.shake) * (1 - Math.exp(-dt / (s > mo.shake ? 0.04 : 0.25)));
+    }
+    var hit = c && c.x !== null ? Math.hypot(c.x, c.y, c.z) : Math.abs(len - 9.8);
+    mo.knock = Math.max(hit, mo.knock * Math.exp(-dt / 0.04));
+    if (!mo.on) { mo.on = true; controls2(); motionWords(); }
+    log(3, [0, mo.lr, mo.fb, mo.shake, clamp(mo.knock / 4 * P.knocks, 0, 1)]);
+    if (tab === "set") $("mreads").textContent = "sideways " + Math.round(mo.lr) + "° · forward " + Math.round(mo.fb) + "° · shake " + Math.round(mo.shake * 100) + "% · tap " + Math.round(clamp(mo.knock / 4 * P.knocks, 0, 1) * 100) + "%";
+  }
+  /* How far up has turned from the level set, about the screen's two axes: right side down and
+     top away are more. */
+  function tilt() {
+    var n = [P.nx, P.ny, P.nz], g = mo.g, l = Math.hypot(n[0], n[1], n[2]) || 1;
+    n = n.map(function (x) { return x / l; });
+    var x = [1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]], xl = Math.hypot(x[0], x[1], x[2]);
+    if (xl < 0.1) { x = [0, 0, 1]; xl = 1; }
+    x = x.map(function (v) { return v / xl; });
+    var y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]];
+    function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    mo.lr = -Math.atan2(dot(g, x), dot(g, n)) * 180 / Math.PI;
+    mo.fb = -Math.atan2(dot(g, y), dot(g, n)) * 180 / Math.PI;
+  }
+  $("mlevel").addEventListener("click", function () {
+    if (!mo.g) return;
+    put([["nx", mo.g[0]], ["ny", mo.g[1]], ["nz", mo.g[2]]]);
+    $("live").textContent = "level set";
+  });
+
   /* The app's colours changed. */
   function look(d) {
     Object.keys(d.vars || {}).forEach(function (k) { document.documentElement.style.setProperty("--" + k, d.vars[k]); });
@@ -778,7 +1380,7 @@
 
   function connect() {
     setState(false, "connecting…");
-    try { sock = new WebSocket("ws://" + location.host + location.pathname + "/ws"); } catch (_) { retry(); return; }
+    try { sock = new WebSocket(location.protocol.replace("http", "ws") + "//" + location.host + location.pathname + "/ws"); } catch (_) { retry(); return; }
     sock.onopen = function () { delay = 500; setState(true, "connected"); };
     sock.onmessage = function (m) {
       var d; try { d = JSON.parse(m.data); } catch (_) { return; }
@@ -787,6 +1389,7 @@
       else if (d.t === "canvas") showJam(d);
       else if (d.t === "lane") showLane(d);
       else if (d.t === "clock") { clk = d; clk.got = performance.now(); acts(); wakeUp(); }
+      else if (d.t === "prefs") prefs(d);
       else if (d.t === "rec") { rec = d.rec || null; showRec(); }
       else if (d.t === "meter") showMeter(rec ? d.v : null);
       else if (d.t === "vs") {
@@ -796,7 +1399,7 @@
         });
       }
     };
-    sock.onclose = function () { sock = null; clk.playing = false; letGo(); sent = "[]"; rec = null; showRec(); showMeter(null); retry(); };
+    sock.onclose = function () { sock = null; clk.playing = false; letGo(); sent = ""; held = "[]"; rec = null; showRec(); showMeter(null); retry(); };
     sock.onerror = function () { try { sock.close(); } catch (_) {} };
   }
 
@@ -806,18 +1409,22 @@
     delay = Math.min(4000, delay * 2);
   }
 
-  setInterval(function () { 
+  setInterval(function () {
     if (!sock || sock.readyState !== 1) return;
     sock.send("{\"t\":\"hi\"}");
     /* What is held is said again now and then, so nothing can hang. */
-    tell("play", JSON.parse(sent));
+    tell("play", JSON.parse(held));
   }, 5000);
   window.addEventListener("resize", function () { fit(); if (tab === "jam") size(); });
   window.addEventListener("blur", letGo);
   window.addEventListener("orientationchange", function () { setTimeout(function () { fit(); if (tab === "jam") size(); }, 200); });
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") { wake = null; wakeUp(); } else letGo(); });
   ["touchmove", "gesturestart", "gesturechange", "dblclick", "contextmenu"].forEach(function (k) {
-    document.addEventListener(k, function (e) { e.preventDefault(); }, { passive: false });
+    document.addEventListener(k, function (e) {
+      /* (The settings and the recording card may be scrolled.) */
+      if (k === "touchmove" && e.target.closest && e.target.closest("#set, #rec") && !e.target.closest(".try")) return;
+      e.preventDefault();
+    }, { passive: false });
   });
   inks();
   open("jam");

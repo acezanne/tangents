@@ -133,8 +133,12 @@ fn the_page_loads_nothing_from_anywhere() {
     for bad in ["http:", "https:", "src=", "href=", "url(", "@import", "<link", "<img", "<iframe", "fetch(", "xmlhttprequest"] {
         assert!(!p.contains(bad), "{bad}");
     }
-    assert_eq!(p.matches("://").count(), 1, "only the socket, to where the page came from");
-    assert!(p.contains("\"ws://\" + location.host + location.pathname + \"/ws\""));
+    assert_eq!(p.matches("://").count(), 0, "no address written in it");
+    assert!(
+        p.contains("location.protocol.replace(\"http\", \"ws\") + \"//\" + location.host + location.pathname + \"/ws\""),
+        "the socket goes where the page came from"
+    );
+    assert_eq!(p.matches("new websocket(").count(), 1);
     assert!(p.contains("touch-action: none") && p.contains("user-scalable=no") && p.contains("wakelock"));
 }
 
@@ -326,7 +330,7 @@ fn a_device_plays_the_canvas_and_leaving_lets_go() {
     let sent: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
     let out = Arc::clone(&sent);
     let jam = Jam::new(Arc::new(move |m: &[u8]| out.lock().unwrap().push(m.to_vec())), Arc::new(|| {}));
-    jam.tune(jam::Tuning { inst: Some((3, 2)), pitches: vec![60, 64], repeat: None });
+    jam.tune(jam::Tuning { inst: Some((3, 2)), pitches: vec![60, 64], repeat: None, filter: false });
     let s = Server::start_with(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), sink, jam, TOKEN.into()).unwrap();
     s.tell(Topic::Canvas, json!({"t": "canvas"}).to_string());
     let mut d = Device::open(&s, &format!("/{TOKEN}/ws"), &origin(&s)).unwrap();
@@ -349,4 +353,70 @@ fn the_page_is_filled_in_with_the_apps_colours() {
     let page = get(&s, &format!("/{TOKEN}"));
     assert!(!page.contains("{{"), "nothing left to fill in");
     assert!(page.contains(r##"name="theme-color" content="#ddd7cc""##) && page.contains("--bg:rgba(221,215,204,1);"));
+}
+
+/// A connection to the secure link of a phone that installed the certificate.
+fn phone_tls(s: &Server, authority: &[u8]) -> rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+    let host = s.secure_url().unwrap().trim_start_matches("https://").split_once('/').unwrap().0.to_string();
+    let to: SocketAddr = host.parse().unwrap();
+    let c = TcpStream::connect(to).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    rustls::StreamOwned::new(rustls::ClientConnection::new(cert::tests::trusting(authority), to.ip().into()).unwrap(), c)
+}
+
+#[test]
+fn the_secure_link_plays_too_for_a_phone_that_installed_the_certificate() {
+    let (mut s, got) = server();
+    let route = format!("/{TOKEN}{CERT_ROUTE}");
+    assert!(get(&s, &route).starts_with("HTTP/1.1 404") && s.secure_url().is_none(), "nothing before it is switched on");
+    let dir = crate::tempdir::TempDir::new("phone-secure");
+    let made = cert::secure(&dir, IpAddr::V4(Ipv4Addr::LOCALHOST)).unwrap();
+    let authority = made.authority.clone();
+    s.secure(made).unwrap();
+    assert!(get(&s, &route).starts_with("HTTP/1.1 200"), "the certificate, from the plain link");
+    assert!(get(&s, CERT_ROUTE).starts_with("HTTP/1.1 404"), "not without the token");
+    let url = s.secure_url().unwrap();
+    let host = url.trim_start_matches("https://").split_once('/').unwrap().0.to_string();
+
+    let mut c = phone_tls(&s, &authority);
+    c.write_all(format!("GET /{TOKEN} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()).unwrap();
+    let mut page = String::new();
+    c.read_to_string(&mut page).unwrap();
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains(&format!("connect-src wss://{host};")));
+
+    let ask = |origin: &str| {
+        let mut c = phone_tls(&s, &authority);
+        let head = format!(
+            "GET /{TOKEN}/ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\n\r\n"
+        );
+        c.write_all(head.as_bytes()).unwrap();
+        let mut b = [0u8; 12];
+        c.read_exact(&mut b).unwrap();
+        (c, String::from_utf8_lossy(&b).to_string())
+    };
+    assert_eq!(ask(&format!("http://{host}")).1, "HTTP/1.1 404", "the plain page may not reach in");
+    let (mut c, head) = ask(&format!("https://{host}"));
+    assert_eq!(head, "HTTP/1.1 101");
+    c.write_all(&ws::client_frame(1, br#"{"t":"vs","v":[[2,0.5,0.5]]}"#, [7, 1, 9, 3])).unwrap();
+    c.flush().unwrap();
+    wait_for("the control over TLS", || !got.lock().unwrap().is_empty());
+}
+
+#[test]
+fn event_rows_are_kept_only_while_the_log_is_on_and_are_numbers() {
+    let (s, got) = server();
+    let mut d = Device::open(&s, &format!("/{TOKEN}/ws"), &origin(&s)).unwrap();
+    let row = r#"{"t":"log","v":[[1,12.5,0,10,"x",30],[77,1],["../up",2]]}"#;
+    d.send(row);
+    d.send(r#"{"t":"vs","v":[[2,0.5,0.5]]}"#);
+    wait_for("what came after them", || !got.lock().unwrap().is_empty());
+    assert!(s.log_events(true).is_empty(), "off");
+    d.send(row);
+    let mut rows = Vec::new();
+    wait_for("the rows", || {
+        rows.extend(s.log_events(true));
+        !rows.is_empty()
+    });
+    assert_eq!(rows.len(), 1, "the kinds there are only: {rows:?}");
+    assert_eq!((rows[0].kind, rows[0].v), ("move", [12.5, 0.0, 10.0, 0.0, 30.0, 0.0, 0.0]));
 }
