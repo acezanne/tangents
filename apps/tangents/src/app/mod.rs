@@ -49,6 +49,7 @@ pub mod corner;
 pub mod credits;
 mod bug;
 mod object;
+mod pop;
 pub(crate) mod piano_room;
 pub(crate) mod scoped;
 mod chop;
@@ -147,6 +148,8 @@ mod inspector_tests;
 mod glow_tests;
 #[cfg(test)]
 mod object_tests;
+#[cfg(test)]
+mod pop_tests;
 #[cfg(test)]
 mod bug_tests;
 pub mod inst_switch;
@@ -496,6 +499,7 @@ pub enum Message {
     Setup(setup_view::SetupMsg),
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
+    Pop(pop::PopMsg),
     /// The bug, out or away (see `bug`).
     Bug,
     /// The piano room (see `piano_room`).
@@ -771,6 +775,7 @@ pub struct Tangents {
     pub(crate) setup: setup_view::SetupState,
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
+    pub(crate) pop: pop::PopState,
     /// The bug is out (see `bug`).
     pub(crate) bug: bool,
     /// The piano room (see `piano_room`).
@@ -1514,6 +1519,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "project-panel" => return app.look_project_panel(),
         // The 3D object experiment (see `object::look_object`).
         "object-section" | "object" => return app.look_object(name),
+        // tg-pop and its floating contraption (see `pop::look_pop`).
+        "pop" | "pop-open" | "pop-wood" => return app.look_pop(name),
         // The piano room (see `piano_room::look_room`).
         _ if name.starts_with("piano-room") => return app.look_room(name),
         // The bug (see `bug::look_bug`).
@@ -2237,6 +2244,7 @@ impl Tangents {
             credits: credits::CreditsState::default(),
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
+            pop: pop::PopState::default(),
             bug: false,
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
@@ -2717,6 +2725,7 @@ impl Tangents {
             Message::Credits(m) => self.credits_msg(m),
             Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
+            Message::Pop(m) => self.pop_msg(m),
             Message::Bug => self.bug = !self.bug,
             Message::Room(m) => return self.room_msg(m),
             Message::PianoHd(i) => self.piano_hd_msg(i),

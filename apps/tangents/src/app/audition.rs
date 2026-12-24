@@ -91,6 +91,11 @@ impl Held {
         self.strikes.lock().unwrap_or_else(PoisonError::into_inner).last().map(|s| s.4)
     }
 
+    /// The newest note struck where `from(port, channel)` says yes: when, and its velocity.
+    pub fn last_strike_on(&self, from: impl Fn(u8, u8) -> bool) -> Option<(Instant, u8)> {
+        self.strikes.lock().unwrap_or_else(PoisonError::into_inner).iter().rev().find(|s| from(s.0, s.1)).map(|s| (s.4, s.3))
+    }
+
     /// A port went away: what it held is let go.
     pub fn forget(&self, keep: impl Fn(u8) -> bool) {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner).retain(|k| keep(k.0));

@@ -234,6 +234,7 @@ impl Tangents {
                 let extras = self.pad_icon(s.ch, crate::app::pad_map::INST_SLOT).into_iter().collect();
                 (words(kind.words().to_string()), extras)
             }
+            RowKind::PopStick => (words(kind.words().to_string()), vec![self.pop_out_button(s.track)]),
             RowKind::DrumPad => {
                 let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
                 let info = soundcraft_dsp::plugin_info(DRUM_SAMPLER);
@@ -301,6 +302,10 @@ impl Tangents {
             },
             RowKind::NoiseDeck | RowKind::NoiseUnder => match info {
                 Some(info) => self.noise_row(info, s, kind),
+                None => space().into(),
+            },
+            RowKind::PopStick | RowKind::PopPlate | RowKind::PopPickup | RowKind::PopPlay => match info {
+                Some(info) => self.pop_row(info, s, kind),
                 None => space().into(),
             },
             RowKind::Plugin => match (s.ch, info) {
