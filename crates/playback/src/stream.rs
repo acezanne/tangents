@@ -88,7 +88,11 @@ where
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            failed.note_callback(started.elapsed(), data.len() / frame, rate);
+            {
+                let took = started.elapsed();
+                failed.note_callback(took, data.len() / frame, rate);
+                state.note_load(took.as_secs_f64(), data.len() / frame);
+            }
         },
         // cpal may call this on the audio thread (on ALSA in a loop while the device stays
         // broken): marked, so the logger hands the record off instead of writing it.

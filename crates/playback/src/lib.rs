@@ -230,6 +230,8 @@ enum Cmd {
     /// tangents fork: where a block's notes are in the dense clips of the session sent next
     /// (see `soundcraft_mix::NoteIndex`), none when it has no such clip.
     NoteIndex(Option<Arc<soundcraft_mix::NoteIndex>>),
+    /// tangents fork: the overload watchdog (see [`Player::set_watchdog`]).
+    Watchdog(Arc<soundcraft_mix::Watchdog>),
 }
 
 struct Shared {
@@ -273,6 +275,12 @@ impl Driver {
     /// allocated here, so a stress run times the callback alone.
     pub fn render_into(&mut self, out: &mut [f32]) {
         self.state.fill(out, 2);
+    }
+
+    /// The buffer of `frames` just rendered took `took` seconds, as the device callback tells
+    /// the overload watchdog (a stress run tells it what a slower machine would have taken).
+    pub fn note_load(&self, took: f64, frames: usize) {
+        self.state.note_load(took, frames);
     }
 
     /// [`Driver::render`] for a buffer whose first frame is heard at `heard_ns` (on
@@ -343,6 +351,7 @@ pub struct Handed {
     pub free_run: Option<Arc<soundcraft_mix::FreeRun>>,
     pub variance: Option<Arc<soundcraft_mix::Variance>>,
     pub stops: Option<Arc<soundcraft_mix::Stops>>,
+    pub watchdog: Option<Arc<soundcraft_mix::Watchdog>>,
     pub grains: Option<Arc<soundcraft_mix::Grains>>,
     pub pitch_maps: Option<Arc<soundcraft_mix::PitchMaps>>,
     pub session_tap: Option<Arc<session_rec::SessionTap>>,
@@ -942,6 +951,15 @@ impl Player {
         let _ = self.tx.send(Cmd::Stops(stops));
     }
 
+    /// tangents fork: the overload watchdog (see `soundcraft_mix::Watchdog`): the callback tells
+    /// it how long each device buffer took and what each track cost, and sheds the notes it
+    /// says to. Shared like [`Player::set_note_mutes`]: the app reads its status and protects
+    /// tracks in place.
+    pub fn set_watchdog(&self, watchdog: Arc<soundcraft_mix::Watchdog>) {
+        self.handed().watchdog = Some(Arc::clone(&watchdog));
+        let _ = self.tx.send(Cmd::Watchdog(watchdog));
+    }
+
     /// tangents fork: audio tracks time-stretched the 90s sampler way (see
     /// `soundcraft_mix::Grains`). Shared like [`Player::set_note_mutes`].
     /// tangents fork: the audio loops that keep their pitch (see `soundcraft_mix::Stretches`),
@@ -1026,7 +1044,11 @@ impl Player {
             modulation,
             modulation_kept: _,
             stops,
+            watchdog,
         } = h.clone();
+        if let Some(x) = watchdog {
+            self.set_watchdog(x);
+        }
         if let Some(x) = modulation {
             self.set_modulation(x);
         }

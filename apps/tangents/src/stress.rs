@@ -13,11 +13,14 @@
 //! - `scan`: a clip with many thousands of notes outside the loop (what scheduling costs);
 //! - `black`: dense clusters, a few hundred notes a beat across sixteen tracks;
 //! - `burst`: 128 notes struck on the same sample, every beat;
-//! - `edit`: instruments and effects added while it plays (the callback that takes them in).
+//! - `edit`: instruments and effects added while it plays (the callback that takes them in);
+//! - `overload`: a machine too slow for the session (every callback's time is scaled up until
+//!   it overruns), without and with the overload watchdog shedding notes.
 
 use crate::studio::{Res, Studio};
 use soundcraft_engine::model::soundcraft_midi::Note;
 use soundcraft_engine::model::{ClipContent, Session, TrackId};
+use soundcraft_mix::Watchdog;
 use soundcraft_playback::Player;
 use soundcraft_time::Range;
 use std::process::ExitCode;
@@ -45,7 +48,7 @@ struct Opts {
     names: Vec<String>,
 }
 
-const ALL: [&str; 6] = ["voices", "tracks", "scan", "black", "burst", "edit"];
+const ALL: [&str; 7] = ["voices", "tracks", "scan", "black", "burst", "edit", "overload"];
 
 fn opts(args: &[String]) -> Res<Opts> {
     let mut o = Opts { frames: 256, seconds: 4.0, json: None, names: Vec::new() };
@@ -83,6 +86,7 @@ pub fn run(args: &[String]) -> ExitCode {
             "scan" => scan(&o),
             "black" => black(&o),
             "burst" => burst(&o),
+            "overload" => overload(&o),
             _ => edit(&o),
         };
         match r {
@@ -125,9 +129,25 @@ fn line(r: &Reading) -> String {
 /// loads. The first pass of the loop is played but not counted (pages are touched, tables
 /// built). `during` runs before each counted callback (its index, the player): a scenario edits
 /// the session there.
-fn measure(session: Arc<Session>, looped: Range, o: &Opts, mut during: impl FnMut(usize, &Player)) -> (Vec<f64>, f64) {
+fn measure(session: Arc<Session>, looped: Range, o: &Opts, during: impl FnMut(usize, &Player)) -> (Vec<f64>, f64) {
+    measure_slowed(session, looped, o, (1.0, None), during)
+}
+
+/// [`measure`] on a machine `slow` times slower (each callback's time is scaled; the loads read
+/// are the scaled ones), with the overload watchdog `watchdog` told of them as a device callback
+/// tells it.
+fn measure_slowed(
+    session: Arc<Session>,
+    looped: Range,
+    o: &Opts,
+    (slow, watchdog): (f64, Option<Arc<Watchdog>>),
+    mut during: impl FnMut(usize, &Player),
+) -> (Vec<f64>, f64) {
     let rate = f64::from(session.sample_rate.hz());
     let (player, mut driver) = Player::driven(session);
+    if let Some(w) = watchdog {
+        player.set_watchdog(w);
+    }
     let mut out = vec![0.0f32; o.frames * 2];
     player.play(looped.start, None, Some(looped));
     let warm = usize::try_from((looped.end - looped.start).max(0)).unwrap_or(0) / o.frames + 1;
@@ -142,7 +162,9 @@ fn measure(session: Arc<Session>, looped: Range, o: &Opts, mut during: impl FnMu
         during(i, &player);
         let t = Instant::now();
         driver.render_into(&mut out);
-        loads.push(t.elapsed().as_secs_f64() / period);
+        let took = t.elapsed().as_secs_f64() * slow;
+        driver.note_load(took, o.frames);
+        loads.push(took / period);
         peak = out.iter().fold(peak, |m, x| m.max(f64::from(x.abs())));
     }
     player.stop();
@@ -336,5 +358,50 @@ fn edit(o: &Opts) -> Res<Vec<Reading>> {
         });
         out.push(reading("edit", format!("{plugin} added to a track while playing (3×)"), loads));
     }
+    Ok(out)
+}
+
+/// A drum track and eight synth tracks of 16-note chords struck every beat, plus one track of
+/// single notes, on a machine slowed until the callbacks overrun: first as it is, then with the
+/// overload watchdog (the drums protected, as the app protects them).
+fn overload(o: &Opts) -> Res<Vec<Reading>> {
+    let mut plugins = vec!["drum_sampler"];
+    plugins.extend(["subtractive_synth"; 9]);
+    let (s, tracks) = studio_with(&plugins, 2, false)?;
+    let beat = s.ticks_per_beat();
+    let beats = 2 * s.ticks_per_bar() / beat;
+    let mut session = (*s.engine.session_arc()).clone();
+    for (ti, t) in tracks.iter().enumerate() {
+        let notes: Vec<Note> = match ti {
+            0 => (0..beats * 2).map(|i| note(36 + u8::try_from(i % 3).unwrap_or(0) * 2, i * beat / 2, beat / 4)).collect(),
+            9 => (0..beats).map(|b| note(72 + u8::try_from(b % 5).unwrap_or(0), b * beat, beat / 2)).collect(),
+            _ => (0..beats).flat_map(|b| chord(16, 30 + u8::try_from(ti).unwrap_or(0)).map(move |p| note(p, b * beat, beat - 30))).collect(),
+        };
+        set_notes(&mut session, *t, notes)?;
+    }
+    let session = Arc::new(session);
+    let (plain, _) = measure(Arc::clone(&session), whole(&s), o, |_, _| {});
+    let mean = plain.iter().sum::<f64>() / plain.len().max(1) as f64;
+    // Slow enough that the session as it is takes 105% of the buffer on average.
+    let slow = 1.05 / mean.max(1e-6);
+    let mut out = vec![reading("overload", "as measured (no slowdown)".into(), plain)];
+    let (loads, _) = measure_slowed(Arc::clone(&session), whole(&s), o, (slow, None), |_, _| {});
+    out.push(reading("overload", format!("{slow:.1}× slower machine, no watchdog"), loads));
+    let w = Arc::new(Watchdog::new());
+    if let Some(drums) = tracks.first() {
+        w.protect(*drums, true);
+    }
+    let (loads, _) = measure_slowed(session, whole(&s), o, (slow, Some(Arc::clone(&w))), |_, _| {});
+    out.push(reading("overload", format!("{slow:.1}× slower machine, watchdog shedding"), loads));
+    let status = w.status();
+    let shed = |i: usize| tracks.get(i).and_then(|t| status.tracks.iter().find(|x| x.track == *t)).map_or(0, |x| x.shed);
+    println!(
+        "overload the watchdog shed {} note-ons: drums {}, the single-note track {}, the chord tracks {:?}; ended {:?}",
+        status.shed,
+        shed(0),
+        shed(9),
+        (1..9).map(shed).collect::<Vec<_>>(),
+        status.pressure
+    );
     Ok(out)
 }

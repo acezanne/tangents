@@ -350,6 +350,8 @@ impl AudioState {
                 Cmd::Swing(s) => self.mix.swing = Some(s),
                 // The index before is still held by the player (`Side::note_index`): not freed here.
                 Cmd::NoteIndex(i) => self.mix.note_index = i,
+                // Held by the player as well (`Handed`): the one before is not freed here.
+                Cmd::Watchdog(w) => self.mix.watchdog = Some(w),
                 Cmd::LiveTargets(t) => self.mix.live_targets = Some(t),
                 Cmd::Click(on) => self.mix.click = on,
                 Cmd::MidiOut(o) => self.mix.midi_out = Some(o),
@@ -410,6 +412,7 @@ impl AudioState {
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
                         self.mix.note_index = old.note_index.take();
+                        self.mix.watchdog = old.watchdog.take();
                         self.mix.live_targets = old.live_targets.take();
                         self.mix.click = old.click;
                         self.mix.midi_out = old.midi_out.take();
@@ -1094,6 +1097,14 @@ impl AudioState {
 
     /// Fill an interleaved device buffer: the mix, then (tangents fork) a capture file being
     /// listened to, over it.
+    /// tangents fork: the device buffer of `frames` just filled took `took` seconds: the
+    /// overload watchdog is told (see `soundcraft_mix::Watchdog`).
+    pub(crate) fn note_load(&self, took: f64, frames: usize) {
+        if let Some(w) = &self.mix.watchdog {
+            w.observe(took, frames, self.device_rate);
+        }
+    }
+
     pub(crate) fn fill(&mut self, out: &mut [f32], channels: usize) {
         self.fill_mix(out, channels);
         if let Some(l) = &self.listen {

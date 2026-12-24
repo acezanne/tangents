@@ -268,6 +268,8 @@ impl Tangents {
                 .map(|r| crate::ui::hero_buttons::Cable { id: r.id, color: self.row_color(&r.source), enabled: r.enabled })
                 .collect(),
             perf: self.perf_button(),
+            dog: self.watchdog_dog(),
+            dog_panel: (self.view.popup == Some(Popup::Watchdog)).then(|| self.watchdog_panel()),
             home: Some(self.home_dot(super::lead::Side::Right)),
             corner_dot: None,
         }

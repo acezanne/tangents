@@ -243,6 +243,38 @@ pub(crate) struct Tap<'a> {
     /// The track's bend range (semitones): a canvas slide goes out as a pitch bend in it
     /// (tangents fork, see `slides`).
     pub(crate) range: f32,
+    /// Note-ons still let through (tangents fork, see `watchdog`): the clip notes of a track
+    /// being shed stop at the tap once it is used up. `u32::MAX`: all pass.
+    pub(crate) budget: u32,
+    /// Note-ons stopped so far.
+    pub(crate) shed: u32,
+}
+
+impl Tap<'_> {
+    /// True when a note-on may pass; one that may not is counted.
+    fn admit(&mut self) -> bool {
+        match self.budget {
+            u32::MAX => true,
+            0 => {
+                self.shed = self.shed.saturating_add(1);
+                false
+            }
+            n => {
+                self.budget = n - 1;
+                true
+            }
+        }
+    }
+
+    /// From here on every note-on passes (the keys played live come after the clips' notes);
+    /// the note-ons stopped until now are counted for `track` in the watchdog.
+    pub(crate) fn lift(&mut self, watchdog: Option<&super::Watchdog>, track: soundcraft_model::TrackId) {
+        self.budget = u32::MAX;
+        let shed = std::mem::take(&mut self.shed);
+        if let Some(w) = watchdog {
+            w.shed(track, shed);
+        }
+    }
 }
 
 impl Plugin for Tap<'_> {
@@ -268,12 +300,18 @@ impl Plugin for Tap<'_> {
         self.inner.set_transport(transport);
     }
     fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
+        if !self.admit() {
+            return;
+        }
         if let Some(o) = &self.out {
             o.push(offset, [0x90, note & 0x7F, velocity.clamp(1, 127)]);
         }
         self.inner.note_on(offset, note, velocity);
     }
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
+        if !self.admit() {
+            return;
+        }
         if let Some(o) = &self.out {
             o.push(offset, [0x90, note & 0x7F, velocity.clamp(1, 127)]);
         }
