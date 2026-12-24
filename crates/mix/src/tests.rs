@@ -702,6 +702,46 @@ fn render_block(eng: &mut MixEngine, s: &Session, pos: i64) -> f32 {
     out[0][500]
 }
 
+/// tangents fork: a realtime host makes the built-in devices too (see `slot_specs`), so none is
+/// made in the callback; one handed over again leaves the live one (and its tail) in place.
+#[test]
+fn a_built_in_device_the_host_made_is_the_one_that_plays() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (mut s, t) = session_with_dc(0.5, 48_000);
+    let mut ins = Insert::new("gain");
+    ins.params.insert("gain".into(), -6.0);
+    s.track_mut(t).unwrap().mixer.inserts[0] = Some(ins);
+    assert_eq!(slot_specs(&s), vec![InstanceSpec { track: t, slot: 0, id: "gain".into(), ch: 1, state: None }]);
+    assert!(instance_specs(&s).is_empty(), "no hosted plugin among them");
+    let made = |sets: &Arc<AtomicUsize>| {
+        let mut gain = soundcraft_dsp::create("gain").unwrap();
+        gain.prepare(48_000.0, 512, 1);
+        PreparedInstance {
+            track: t,
+            slot: 0,
+            id: "gain".into(),
+            ch: 1,
+            plugin: Box::new(Stateful { inner: gain, blob: Vec::new(), sets: Arc::clone(sets) }),
+        }
+    };
+    let (first, second) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let mut eng = MixEngine::new(48_000.0, 512);
+    eng.set_external_instances(true);
+    eng.adopt(vec![made(&first)]);
+    render_block(&mut eng, &s, 0);
+    assert!(first.load(Ordering::Relaxed) > 0, "the session's parameters went to the instance handed over");
+    assert!(eng.take_retired().is_empty());
+    // The same device handed over once more: the live one stays, the spare is retired unused.
+    eng.adopt(vec![made(&second)]);
+    render_block(&mut eng, &s, 512);
+    assert_eq!(second.load(Ordering::Relaxed), 0);
+    assert_eq!(eng.take_retired().len(), 1);
+    // A device nobody handed over is still made (an engine rendering before its host's session).
+    s.track_mut(t).unwrap().mixer.inserts[1] = Some(Insert::new("gain"));
+    render_block(&mut eng, &s, 1024);
+    assert_eq!(eng.drain_plugins().len(), 2);
+}
+
 #[test]
 fn external_instances_are_adopted_and_retired() {
     let (mut s, t) = session_with_dc(0.5, 48_000);

@@ -345,6 +345,8 @@ impl AudioState {
                 Cmd::Input(r) => self.input = Some(r),
                 Cmd::NoteMutes(m) => self.mix.note_mutes = Some(m),
                 Cmd::Swing(s) => self.mix.swing = Some(s),
+                // The index before is still held by the player (`Side::note_index`): not freed here.
+                Cmd::NoteIndex(i) => self.mix.note_index = i,
                 Cmd::LiveTargets(t) => self.mix.live_targets = Some(t),
                 Cmd::Click(on) => self.mix.click = on,
                 Cmd::MidiOut(o) => self.mix.midi_out = Some(o),
@@ -404,6 +406,7 @@ impl AudioState {
                         let _ = self.garbage.send(old.drain_plugins());
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
+                        self.mix.note_index = old.note_index.take();
                         self.mix.live_targets = old.live_targets.take();
                         self.mix.click = old.click;
                         self.mix.midi_out = old.midi_out.take();
@@ -1465,6 +1468,11 @@ pub(crate) struct Side {
     tracks: HashSet<TrackId>,
     /// Insert moves for the session sent next (tangents fork, see `Player::move_inserts`).
     pub(crate) moves: Vec<(TrackId, Vec<usize>)>,
+    /// tangents fork: the note indexes handed to the audio thread, kept until it lets go of
+    /// them, so none (nor the session it holds) is freed there.
+    indexes: Vec<Arc<soundcraft_mix::NoteIndex>>,
+    /// The audio thread was last sent an index (not told there is none).
+    indexed: bool,
 }
 
 impl Side {
@@ -1480,7 +1488,22 @@ impl Side {
             old_sessions: None,
             tracks: HashSet::new(),
             moves: Vec::new(),
+            indexes: Vec::new(),
+            indexed: false,
         }
+    }
+
+    /// tangents fork: what to tell the audio thread before it gets `s`: the index of its dense
+    /// clips, that it has none (once), or nothing (it had none before either).
+    pub(crate) fn note_index(&mut self, s: &Arc<Session>) -> Option<Option<Arc<soundcraft_mix::NoteIndex>>> {
+        self.indexes.retain(|k| Arc::strong_count(k) > 1);
+        let index = soundcraft_mix::NoteIndex::of(s).map(Arc::new);
+        if let Some(i) = &index {
+            self.indexes.push(Arc::clone(i));
+        }
+        let tell = index.is_some() || self.indexed;
+        self.indexed = index.is_some();
+        tell.then_some(index)
     }
 
     /// Track `t`'s slots moved (`to[old]`: new): what is kept per live instance follows it.
@@ -1635,7 +1658,8 @@ impl Side {
             self.forget_all();
             self.rate = sr;
         }
-        let specs = soundcraft_mix::instance_specs(s);
+        // tangents fork: the built-in devices too, so none is made in the callback.
+        let specs = soundcraft_mix::slot_specs(s);
         let stale: Vec<(TrackId, usize)> = self.shadow.keys().filter(|k| !specs.iter().any(|x| (x.track, x.slot) == **k)).copied().collect();
         for k in stale {
             self.forget(k);

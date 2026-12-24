@@ -8,6 +8,9 @@
 //!   saves and reopens it, bounces it offline and fails on any mismatch or a silent bounce;
 //! - `--probe`: plays through the audio device and prints the synth and drum tracks' meter peaks,
 //!   for the built-in instruments, a live audition, and Surge XT as the drum instrument;
+//! - `--stress [--frames N] [--seconds S] [--json <file>] [scenario]...`: plays heavy projects
+//!   through the audio callback's own code (no device) and times every callback against its
+//!   buffer period (see `stress`);
 //! - `--screenshot <file.png> [scene] [--data-dir <dir>] [step]...`: the look-only instance, drawn
 //!   offscreen and isolated (its own data folder, no devices; see `look`), safe beside a running
 //!   tangents; the `typing` scene alone opens the window, saves it once settled, closes;
@@ -57,8 +60,8 @@ mod library;
 mod live_tempo;
 mod llm_demo;
 mod lock;
-mod loop_audio;
 mod look;
+mod loop_audio;
 mod midi_file;
 mod midi_rec;
 mod midi_report;
@@ -80,6 +83,7 @@ mod sfz;
 mod shot;
 mod spaces;
 mod state;
+mod stress;
 mod stretching;
 mod studio;
 mod tempdir;
@@ -96,6 +100,7 @@ fn main() -> ExitCode {
         Some(first) if cli::takes(first) => cli::main(&args),
         Some("--smoke") => probe::smoke(),
         Some("--probe") => probe::probe(),
+        Some("--stress") => stress::run(args.get(1..).unwrap_or(&[])),
         Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),
         Some("--gamepads") => controls::pads::probe(),
         Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
@@ -123,7 +128,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: tangents [--smoke | --probe | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png> | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]]"
+        "usage: tangents [--smoke | --probe | --stress [--frames N] [--seconds S] [--json <file>] [scenario]... | --gamepads [--raw] | --llm-demo [--list] [intent] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png> | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]]"
     );
     ExitCode::from(2)
 }

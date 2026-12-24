@@ -64,12 +64,12 @@ pub(crate) fn schedule_notes(
     live: &mut LiveNotes,
     (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
-    (floor, until): (Samples, Samples),
+    (floor, until, index): (Samples, Samples, Option<&super::NoteIndex>),
     mods: super::Mods<'_>,
 ) {
     let led = pitch.and_then(|(m, c)| Some((m, c?))).filter(|(m, _)| m.held_lead(t.id));
     let Some((maps, clock)) = led else {
-        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, swing, pitch, from), passes, (floor, until), mods);
+        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, swing, pitch, from), passes, (floor, until, index), mods);
     };
     let end = clock.saturating_add(frames as i64);
     let offset = midi_offset(s, t);
@@ -82,7 +82,7 @@ pub(crate) fn schedule_notes(
             let run = usize::try_from(stop - x).unwrap_or(0);
             let mut shifted = Shifted { inner: &mut *inst, shift: done };
             let piece = (chase && done == 0, muted, swing, Some((maps, Some(x))), from.saturating_sub(done));
-            schedule_piece(s, t, pos.saturating_add(done as i64), run, &mut shifted, (&mut *held, &mut *sounding), &mut *live, piece, passes, (floor, until), mods);
+            schedule_piece(s, t, pos.saturating_add(done as i64), run, &mut shifted, (&mut *held, &mut *sounding), &mut *live, piece, passes, (floor, until, index), mods);
             x = stop;
         }
         let Some(m) = mark else { break };
@@ -116,7 +116,7 @@ fn schedule_piece(
     live: &mut LiveNotes,
     (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
-    (floor, until): (Samples, Samples),
+    (floor, until, index): (Samples, Samples, Option<&super::NoteIndex>),
     mods: super::Mods<'_>,
 ) {
     let sr = s.sample_rate;
@@ -182,7 +182,12 @@ fn schedule_piece(
             until,
             nudged,
         };
-        for (idx, n0) in sequence.notes.iter().enumerate() {
+        // Of a dense clip only the notes around the block (tangents fork, see `note_index`).
+        let patterned = passes.is_some_and(|(_, ticks)| ticks > 0);
+        let around = index.map_or(0..sequence.notes.len(), |i| i.around(&sequence.notes, &near, (delay, dur > 1.0, patterned)));
+        let skipped = around.start;
+        for (idx, n0) in sequence.notes.get(around).unwrap_or(&[]).iter().enumerate() {
+            let idx = idx + skipped;
             let mut n = *n0;
             n.velocity = (i64::from(n.velocity) + dv).clamp(1, 127) as u8;
             n.pitch = (i64::from(n.pitch) + dp).clamp(0, 127) as u8;
@@ -607,7 +612,7 @@ pub(crate) fn schedule_part(
     (held, sounding): (&mut Vec<u8>, &mut Sounding),
     live: &mut LiveNotes,
     (chase, muted, swing, pitch, from): (bool, u128, f64, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
-    mods: super::Mods<'_>,
+    (mods, index): (super::Mods<'_>, Option<&super::NoteIndex>),
 ) {
     // Playing through, on the free clock (offline, none: the timeline).
     let clock = if w.free { free_clock.unwrap_or(pos) } else { pos };
@@ -635,7 +640,7 @@ pub(crate) fn schedule_part(
             &mut *live,
             (chase && done == 0, muted, swing, pitch, first),
             None,
-            (start, start.saturating_add(len)),
+            (start, start.saturating_add(len), index),
             mods,
         );
         done += run;

@@ -74,10 +74,13 @@ mod midi;
 // tangents fork: muted pitches per track (drum row mutes).
 mod live_targets;
 mod midi_out;
+mod note_index;
 mod note_mutes;
 // tangents fork: canvas slides (a note's pitch following its curve).
 mod slides;
-pub use slides::{BEND_RANGE_DEFAULT, BEND_RANGE_MAX, BEND_RANGE_MIN, SLIDE_BASE, SLIDE_CHANNEL, SLIDE_MAX_CENTS, bend_message, range_key, slide_cents, slide_event};
+pub use slides::{
+    BEND_RANGE_DEFAULT, BEND_RANGE_MAX, BEND_RANGE_MIN, SLIDE_BASE, SLIDE_CHANNEL, SLIDE_MAX_CENTS, bend_message, range_key, slide_cents, slide_event,
+};
 mod pitch_maps;
 // tangents fork: global swing of clip notes.
 mod swing;
@@ -124,7 +127,9 @@ pub mod variance_engine {
     pub use super::variance::{Bar, Controls, Kit, Out, Role, SrcHit, bar, role, step};
 }
 pub use grains::{GRAIN_RANGE, GRAIN_TRACKS, GrainSet, Grains, STRETCH_RANGE};
-pub use instances::{INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, instance_specs, is_third_party};
+pub use instances::{
+    INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, instance_specs, is_third_party, slot_specs,
+};
 pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
 pub use live_targets::{LIVE_TARGETS, LiveTargets};
@@ -136,13 +141,17 @@ pub use modulation::{
     MAX_CONNECTIONS as MOD_MAX_CONNECTIONS, MAX_TARGETS as MOD_MAX_TARGETS, MOD_STEP, ModConnection, ModDriver, ModLink, ModParam, ModRange,
     ModScope, ModTarget, ModTime, Modulation, PartCell, PartNow, PerfSlot, live_cell, live_value, sample_signal, shape as mod_shape,
 };
+pub use note_index::{DENSE_NOTES, NoteIndex};
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
 pub use offline::{
     MAX_RENDER_SAMPLES, RangeRender, fold_down_stereo, render_bus, render_clips, render_range, render_track_pre_fader, source_channels,
 };
 pub use pan::itu_stereo_fold;
 use pan::{PanSpec, apply_matrix, apply_matrix_span, build_matrix};
-pub use pitch_maps::{Lead as PitchLead, Maps as PitchMap, PITCH_MAP_TRACKS, DIM_FLOOR, DIM_REACH, FULL_DEPTH, FULL_GAIN, NoteSound, NoteSounds, PitchChange, PitchDepth, PitchMaps, PitchesAt, dimming, gained, moved, passing as passing_tone};
+pub use pitch_maps::{
+    DIM_FLOOR, DIM_REACH, FULL_DEPTH, FULL_GAIN, Lead as PitchLead, Maps as PitchMap, NoteSound, NoteSounds, PITCH_MAP_TRACKS, PitchChange,
+    PitchDepth, PitchMaps, PitchesAt, dimming, gained, moved, passing as passing_tone,
+};
 pub use routing::solo_mutes;
 use routing::{any_solo, processing_order, structure_fingerprint};
 pub use stops::{FADE_IN_SECS, FADE_OUT_SECS, Phase, STOP_TRACKS, Stops, bar_line_in};
@@ -256,6 +265,9 @@ pub struct MixEngine {
     pub note_mutes: Option<Arc<NoteMutes>>,
     /// Swing of clip notes (tangents fork, see `swing`).
     pub swing: Option<Arc<Swing>>,
+    /// Where a block's notes are in the session's dense clips (tangents fork, see `note_index`).
+    /// Without it, or with another session's, every note is asked.
+    pub note_index: Option<Arc<NoteIndex>>,
     /// The track each channel of the app's own MIDI port reaches (tangents fork, see
     /// `live_targets`).
     pub live_targets: Option<Arc<LiveTargets>>,
@@ -363,6 +375,7 @@ impl MixEngine {
             click: None,
             note_mutes: None,
             swing: None,
+            note_index: None,
             live_targets: None,
             midi_out: None,
             out_ns: None,
@@ -623,7 +636,7 @@ impl MixEngine {
             strip.plugins.resize_with(t.mixer.inserts.len(), || None);
             for (idx, (slot, ins)) in strip.plugins.iter_mut().zip(t.mixer.inserts.iter()).enumerate() {
                 match ins {
-                    Some(i) if slot.as_ref().is_none_or(|p| p.id != i.plugin || p.ch != ch) || cx.waiting(t.id, idx) => {
+                    Some(i) if slot.as_ref().is_none_or(|p| p.id != i.plugin || p.ch != ch) || cx.waiting(t.id, idx, &i.plugin) => {
                         let old = slot.take();
                         cx.retire(old);
                         *slot = cx.make(t.id, idx, i, ch);
@@ -638,7 +651,7 @@ impl MixEngine {
             let want = t.instrument.as_ref();
             let ich = ch.max(2);
             if strip.instrument.as_ref().map(|p| (p.id.as_str(), p.ch)) != want.map(|i| (i.plugin.as_str(), ich))
-                || (want.is_some() && cx.waiting(t.id, INSTRUMENT_SLOT))
+                || want.is_some_and(|i| cx.waiting(t.id, INSTRUMENT_SLOT, &i.plugin))
             {
                 let old = strip.instrument.take();
                 cx.retire(old);
@@ -822,6 +835,7 @@ impl MixEngine {
             recording: self.recording,
             note_mutes: self.note_mutes.as_deref(),
             swing: self.swing.as_deref(),
+            note_index: self.note_index.as_deref(),
             targets: self.live_targets.as_deref(),
             midi_out: self.midi_out.as_deref(),
             out_ns: self.out_ns,
@@ -1341,6 +1355,9 @@ mod touch_tests;
 
 #[cfg(test)]
 mod send_fx_tests;
+
+#[cfg(test)]
+mod note_index_tests;
 
 /// The matrix as evaluated for the piece being rendered, from the engine's fields (so it can be
 /// read while other fields are borrowed).
