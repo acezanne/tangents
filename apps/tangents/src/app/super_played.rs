@@ -143,22 +143,22 @@ impl Tangents {
     }
 
     /// The chips' widths, and the row's.
-    fn played_layout(&self) -> (Vec<f32>, f32) {
-        let w = self.super_inner() - 2.0 * TRAY;
+    fn played_layout(&self, inner: f32) -> (Vec<f32>, f32) {
+        let w = inner - 2.0 * TRAY;
         let least: Vec<f32> = self.super_played().chords.iter().map(|a| self.super_least(a)).collect();
         (widths(&least, w), w)
     }
 
     /// The row moved by `chips`.
     pub(super) fn super_back(&mut self, chips: f32) {
-        let (widths, w) = self.played_layout();
+        let (widths, w) = self.played_layout(self.super_inner());
         let room = usize::from(self.super_in_room());
         self.super_ui.played[room].step(chips, furthest(&widths, w));
     }
 
-    pub(super) fn super_played_row(&self) -> Element<'_, Message> {
+    pub(super) fn super_played_row(&self, inner: f32) -> Element<'_, Message> {
         let p = self.super_played();
-        let (widths, w) = self.played_layout();
+        let (widths, w) = self.played_layout(inner);
         let most = furthest(&widths, w);
         let view = in_view(&widths, w, p.back);
         let lit = self.super_lit();
