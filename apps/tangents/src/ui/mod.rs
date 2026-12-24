@@ -57,6 +57,7 @@ pub mod menu;
 pub mod nib;
 pub mod bug3d;
 pub mod object3d;
+pub mod pop3d;
 pub mod room3d;
 pub mod note_colour;
 pub mod oklch;
