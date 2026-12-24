@@ -434,12 +434,18 @@ impl Tangents {
         self.mx.window.is_some()
     }
 
-    /// A window's own event: the matrix window's to it, the main window's as they always were.
+    /// Whether `id` is the main window (neither the matrix window nor the chord sheet).
+    pub(super) fn in_main(&self, id: window::Id) -> bool {
+        self.super_ui.window != Some(id) && self.mx.window != Some(id)
+    }
+
+    /// A window's own event: the matrix window's to it, the main window's as they always were
+    /// (but for its size and place, `update` has taken those out of their wrapping already).
     pub(super) fn window_msg(&mut self, id: window::Id, m: Message) -> Task<Message> {
         if self.super_ui.window == Some(id) {
             return self.super_window_msg(m);
         }
-        if self.mx.window != Some(id) {
+        if self.in_main(id) {
             return match m {
                 Message::Resized(s) => {
                     // The main window's width: where the history timeline's track goes.
