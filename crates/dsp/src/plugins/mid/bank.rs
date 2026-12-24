@@ -102,6 +102,15 @@ pub struct GmBank {
     slots: Vec<(u32, u32)>,
 }
 
+#[cfg(test)]
+impl GmBank {
+    /// The bank with every region changed by `f` (a broken bank, for the tests).
+    pub(super) fn bent(mut self, f: impl Fn(&mut Region)) -> GmBank {
+        self.regions.iter_mut().for_each(f);
+        self
+    }
+}
+
 impl std::fmt::Debug for GmBank {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GmBank").field("regions", &self.regions.len()).field("bytes", &self.bytes()).finish()
