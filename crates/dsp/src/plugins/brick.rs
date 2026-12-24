@@ -25,10 +25,20 @@
 //! [`BANDS`] log-spaced band-passes, the overall gain reduction (wideband input envelope over
 //! output envelope, so the clipper's share counts), and BS.1770 momentary, short-term and gated
 //! integrated loudness of the output.
+//!
+//! **Premium** (`premium`, off by default; see [`premium`]): a mastering chain ahead of all of
+//! the above, for a finished mix: an equalizer, a three band compressor, tape and a stereo
+//! stage. It has latency of its own ([`Plugin::latency`] says what the mode in use adds up to),
+//! so switching it lets the output go silent for a moment ([`SWITCH_MS`] out, the lines emptied,
+//! [`SWITCH_MS`] in) instead of jumping in time. Off, nothing of it runs.
+
+pub mod premium;
 
 use crate::biquad::{Biquad, FilterType};
 use crate::meter::LoudnessMeter;
-use crate::params::{Params, lin, param_plumbing};
+use crate::params::{Params, choice, lin, log, toggle};
+use crate::plugins::basics::{BELL, HIGH_SHELF, LOW_SHELF, MAX_GAIN, TYPES};
+use premium::{AMOUNT, CHARACTER, PREMIUM, Premium};
 use crate::util::{DelayLine, Smoother, flush, frames_in, ms_to_samples, sane_channels, sane_sr, time_coef};
 use crate::{Category, MIN_DB, ParamInfo, Plugin, PluginInfo, Unit, db_to_gain, gain_to_db};
 
@@ -63,8 +73,56 @@ const BAND_HI_HZ: f32 = 16_000.0;
 const BAND_Q: f32 = 3.0;
 /// Meter envelopes: instant attack, this release (ms).
 const METER_RELEASE_MS: f32 = 120.0;
+/// Switching premium: the input's fade out and in, ms.
+pub const SWITCH_MS: f32 = 5.0;
+/// The window of premium's correlation reading, ms.
+pub const CORRELATION_MS: f32 = 300.0;
 
-static BRICK_PARAMS: [ParamInfo; 2] = [lin("amount", "Amount", 0.0, 1.0, 0.0, Unit::None), lin("character", "Character", 0.0, 1.0, 0.5, Unit::None)];
+/// The limiter's two, premium's switch, then premium's chain in its order (see [`premium`]; the
+/// equalizer's are tg-basics', id for id). Appended: a project from before premium keeps its two.
+static BRICK_PARAMS: [ParamInfo; premium::COUNT] = [
+    lin("amount", "Amount", 0.0, 1.0, 0.0, Unit::None),
+    lin("character", "Character", 0.0, 1.0, 0.5, Unit::None),
+    toggle("premium", "Premium", false),
+    lin("highpass", "Highpass", 0.0, 1.0, 0.0, Unit::None),
+    lin("lowpass", "Lowpass", 0.0, 1.0, 0.0, Unit::None),
+    toggle("b1_on", "Band 1", true),
+    choice("b1_type", "Band 1 type", TYPES, LOW_SHELF),
+    lin("b1_freq", "Band 1 freq", 0.0, 1.0, 0.233, Unit::None),
+    lin("b1_gain", "Band 1 gain", -MAX_GAIN, MAX_GAIN, 0.0, Unit::Db),
+    log("b1_q", "Band 1 q", 0.3, 8.0, 0.71, Unit::None),
+    toggle("b2_on", "Band 2", true),
+    choice("b2_type", "Band 2 type", TYPES, BELL),
+    lin("b2_freq", "Band 2 freq", 0.0, 1.0, 0.434, Unit::None),
+    lin("b2_gain", "Band 2 gain", -MAX_GAIN, MAX_GAIN, 0.0, Unit::Db),
+    log("b2_q", "Band 2 q", 0.3, 8.0, 1.0, Unit::None),
+    toggle("b3_on", "Band 3", true),
+    choice("b3_type", "Band 3 type", TYPES, BELL),
+    lin("b3_freq", "Band 3 freq", 0.0, 1.0, 0.699, Unit::None),
+    lin("b3_gain", "Band 3 gain", -MAX_GAIN, MAX_GAIN, 0.0, Unit::Db),
+    log("b3_q", "Band 3 q", 0.3, 8.0, 1.0, Unit::None),
+    toggle("b4_on", "Band 4", true),
+    choice("b4_type", "Band 4 type", TYPES, HIGH_SHELF),
+    lin("b4_freq", "Band 4 freq", 0.0, 1.0, 0.867, Unit::None),
+    lin("b4_gain", "Band 4 gain", -MAX_GAIN, MAX_GAIN, 0.0, Unit::Db),
+    log("b4_q", "Band 4 q", 0.3, 8.0, 0.71, Unit::None),
+    toggle("b5_on", "Band 5", false),
+    choice("b5_type", "Band 5 type", TYPES, BELL),
+    lin("b5_freq", "Band 5 freq", 0.0, 1.0, 0.566, Unit::None),
+    lin("b5_gain", "Band 5 gain", -MAX_GAIN, MAX_GAIN, 0.0, Unit::Db),
+    log("b5_q", "Band 5 q", 0.3, 8.0, 1.0, Unit::None),
+    lin("split_lo", "Low split", 0.0, 1.0, 0.301, Unit::None),
+    lin("split_hi", "High split", 0.0, 1.0, 0.699, Unit::None),
+    lin("low_character", "Low character", 0.0, 1.0, 0.5, Unit::None),
+    lin("low_amount", "Low amount", 0.0, 1.0, 0.0, Unit::None),
+    lin("mid_character", "Mid character", 0.0, 1.0, 0.5, Unit::None),
+    lin("mid_amount", "Mid amount", 0.0, 1.0, 0.0, Unit::None),
+    lin("high_character", "High character", 0.0, 1.0, 0.5, Unit::None),
+    lin("high_amount", "High amount", 0.0, 1.0, 0.0, Unit::None),
+    lin("tape", "Tape", 0.0, 1.0, 0.0, Unit::None),
+    lin("width", "Width", 0.0, 1.0, 0.5, Unit::None),
+    lin("mono_below", "Mono below", 0.0, 1.0, 0.0, Unit::None),
+];
 
 pub static BRICK_INFO: PluginInfo = PluginInfo {
     id: "tg-brick",
@@ -111,6 +169,18 @@ pub struct BrickReading {
     pub short_term_lufs: f32,
     pub integrated_lufs: f32,
     pub ceiling_db: f32,
+    /// Premium's own meters (none while it is off).
+    pub premium: Option<PremiumReading>,
+}
+
+/// What premium shows beside the limiter's meters.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PremiumReading {
+    /// The three band compressor's.
+    pub bands: premium::BandsReading,
+    /// How alike the output's left and right are over [`CORRELATION_MS`]: 1 the same (mono), 0
+    /// unrelated, -1 opposite (gone in mono). None for a mono or a silent output.
+    pub correlation: Option<f32>,
 }
 
 impl Default for BrickReading {
@@ -123,6 +193,7 @@ impl Default for BrickReading {
             short_term_lufs: MIN_DB,
             integrated_lufs: MIN_DB,
             ceiling_db: CEILING_DB,
+            premium: None,
         }
     }
 }
@@ -294,6 +365,33 @@ pub struct Brick {
     meter_rel: f32,
     loudness: Option<LoudnessMeter>,
     gr: f32,
+    /// Premium's chain, whether it runs, and the switch between the two modes.
+    premium: Premium,
+    premium_on: bool,
+    /// Nothing has played since it was prepared or reset: the mode changes at once (nothing
+    /// is in the lines to fade), so a session that has premium on starts with it, and with its
+    /// latency, from the first block.
+    fresh: bool,
+    switch: Switch,
+    switch_step: f32,
+    /// The output's left and right over [`CORRELATION_MS`] (premium's reading): their energies
+    /// and their product.
+    corr: [f32; 3],
+    corr_k: f32,
+}
+
+/// Where a change of mode stands. The input is faded out, the lines run empty, the mode
+/// changes between two blocks, the input is faded in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Switch {
+    /// Not switching: the input as it is.
+    Open,
+    /// Fading out, at this gain.
+    Closing(f32),
+    /// Silent for this many more samples (at 0: until the next block starts).
+    Shut(usize),
+    /// Fading in, at this gain.
+    Opening(f32),
 }
 
 impl Default for Brick {
@@ -341,6 +439,13 @@ impl Brick {
             meter_rel: 0.0,
             loudness: None,
             gr: 0.0,
+            premium: Premium::new(),
+            premium_on: false,
+            fresh: true,
+            switch: Switch::Open,
+            switch_step: 1.0,
+            corr: [0.0; 3],
+            corr_k: 1.0,
         };
         b.update();
         b.amount.snap();
@@ -349,8 +454,55 @@ impl Brick {
     }
 
     fn update(&mut self) {
-        self.amount.set(self.p.v(0));
-        self.character.set(self.p.v(1));
+        self.amount.set(self.p.v(AMOUNT));
+        self.character.set(self.p.v(CHARACTER));
+    }
+
+    /// The input's gate while the mode changes (see [`Switch`]): `frames` of `io`'s first `ch`
+    /// channels faded, silenced or faded in. Nothing while it is open.
+    fn gate(&mut self, io: &mut [Vec<f32>], frames: usize, ch: usize) {
+        // Between two blocks: the lines are empty, the mode changes.
+        if self.switch == Switch::Shut(0) {
+            let want = self.p.on(PREMIUM);
+            if want != self.premium_on {
+                self.premium_on = want;
+                self.premium.reset();
+                self.corr = [0.0; 3];
+            }
+            self.switch = Switch::Opening(0.0);
+        }
+        if self.switch == Switch::Open {
+            if self.p.on(PREMIUM) == self.premium_on {
+                return;
+            }
+            self.switch = Switch::Closing(1.0);
+        }
+        let step = self.switch_step;
+        let empty = self.latency + self.premium.latency() + 2;
+        for n in 0..frames {
+            let g = match self.switch {
+                Switch::Open => break,
+                Switch::Closing(g) => {
+                    let g = g - step;
+                    self.switch = if g > 0.0 { Switch::Closing(g) } else { Switch::Shut(empty) };
+                    g.max(0.0)
+                }
+                Switch::Shut(left) => {
+                    self.switch = Switch::Shut(left.saturating_sub(1));
+                    0.0
+                }
+                Switch::Opening(g) => {
+                    let g = g + step;
+                    self.switch = if g < 1.0 { Switch::Opening(g) } else { Switch::Open };
+                    g.min(1.0)
+                }
+            };
+            for buf in io.iter_mut().take(ch) {
+                if let Some(v) = buf.get_mut(n) {
+                    *v *= g;
+                }
+            }
+        }
     }
 
     /// Recomputes what character sets, from its smoothed value (once a block).
@@ -422,6 +574,19 @@ impl Brick {
         peak
     }
 
+    /// Follows the output's left and right for premium's correlation reading.
+    fn correlate(&mut self, io: &[Vec<f32>], frames: usize) {
+        let [left, right, ..] = io else { return };
+        let k = self.corr_k;
+        let [mut ll, mut rr, mut lr] = self.corr;
+        for (l, r) in left.iter().zip(right).take(frames) {
+            ll += (l * l - ll) * k;
+            rr += (r * r - rr) * k;
+            lr += (l * r - lr) * k;
+        }
+        self.corr = [flush(ll), flush(rr), flush(lr)];
+    }
+
     /// The meters' snapshot.
     pub fn reading(&self) -> BrickReading {
         let (m, s, i) = self.loudness.as_ref().map_or((MIN_DB, MIN_DB, MIN_DB), |l| (l.momentary_lufs(), l.short_term_lufs(), l.integrated_lufs()));
@@ -433,12 +598,38 @@ impl Brick {
             short_term_lufs: s,
             integrated_lufs: i,
             ceiling_db: CEILING_DB,
+            premium: self.premium_on.then(|| {
+                let [l, r, lr] = self.corr;
+                PremiumReading { bands: self.premium.reading(), correlation: (self.ch >= 2 && l * r > 1.0e-14).then(|| (lr / (l * r).sqrt()).clamp(-1.0, 1.0)) }
+            }),
         }
     }
 }
 
 impl Plugin for Brick {
-    param_plumbing!(BRICK_INFO);
+    fn info(&self) -> &'static PluginInfo {
+        &BRICK_INFO
+    }
+
+    /// The limiter's two go to the limiter, the rest to premium's chain (kept up to date while
+    /// it is off, so it starts as set).
+    fn set_param(&mut self, id: &str, value: f32) -> bool {
+        match self.p.set(id, value) {
+            Some(i) if i < PREMIUM => self.update(),
+            Some(PREMIUM) => {
+                if self.fresh {
+                    self.premium_on = self.p.on(PREMIUM);
+                }
+            }
+            Some(_) => self.premium.update(&self.p),
+            None => return false,
+        }
+        true
+    }
+
+    fn param(&self, id: &str) -> Option<f32> {
+        self.p.get(id)
+    }
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
         self.sr = sane_sr(sample_rate);
@@ -468,6 +659,10 @@ impl Plugin for Brick {
         self.meter_out = BandMeter::new(self.sr);
         self.meter_rel = time_coef(METER_RELEASE_MS, self.sr);
         self.loudness = Some(LoudnessMeter::new(self.sr, self.ch));
+        self.premium.prepare(self.sr, self.ch);
+        self.premium.update(&self.p);
+        self.switch_step = 1.0 / ms_to_samples(SWITCH_MS, self.sr).max(1.0);
+        self.corr_k = 1.0 - time_coef(CORRELATION_MS, self.sr);
         self.reset();
     }
 
@@ -495,6 +690,11 @@ impl Plugin for Brick {
             l.reset();
         }
         self.gr = 0.0;
+        self.premium.reset();
+        self.premium_on = self.p.on(PREMIUM);
+        self.fresh = true;
+        self.switch = Switch::Open;
+        self.corr = [0.0; 3];
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
@@ -502,6 +702,11 @@ impl Plugin for Brick {
         let frames = frames_in(io, frames, ch);
         if ch == 0 {
             return;
+        }
+        self.fresh &= frames == 0;
+        self.gate(io, frames, ch);
+        if self.premium_on {
+            self.premium.process(io, frames, ch);
         }
         let c = self.character.advance(frames);
         self.derive(c);
@@ -567,6 +772,9 @@ impl Plugin for Brick {
             self.meter_in.feed(self.dry_mid.tap(latency + 1), rel);
             self.meter_out.feed(out_mid * inv_ch, rel);
         }
+        if self.premium_on && ch >= 2 {
+            self.correlate(io, frames);
+        }
         if let Some(l) = &mut self.loudness {
             l.process(io, frames);
         }
@@ -578,7 +786,7 @@ impl Plugin for Brick {
     }
 
     fn latency(&self) -> usize {
-        self.latency
+        self.latency + if self.premium_on { self.premium.latency() } else { 0 }
     }
 
     fn gain_reduction_db(&self) -> f32 {
@@ -596,7 +804,7 @@ mod tests {
     use crate::util::{PinkNoise, Rng};
     use std::f64::consts::PI;
 
-    fn brick(sr: f32, ch: usize, amount: f32, character: f32) -> Brick {
+    pub(super) fn brick(sr: f32, ch: usize, amount: f32, character: f32) -> Brick {
         let mut b = Brick::new();
         b.set_param("amount", amount);
         b.set_param("character", character);
@@ -605,7 +813,7 @@ mod tests {
     }
 
     /// Runs `input` (planar) through `b` in blocks of 512.
-    fn run(b: &mut Brick, input: &[Vec<f32>]) -> Vec<Vec<f32>> {
+    pub(super) fn run(b: &mut Brick, input: &[Vec<f32>]) -> Vec<Vec<f32>> {
         let len = input.first().map_or(0, Vec::len);
         let mut out = input.to_vec();
         let mut at = 0;
@@ -623,7 +831,7 @@ mod tests {
 
     /// True peak, dBTP, measured independently of the plugin's detector: 16× windowed-sinc
     /// interpolation, 128 taps a side (Hann), at every sample over -6 dB of the ceiling.
-    fn true_peak_db(x: &[f32]) -> f32 {
+    pub(super) fn true_peak_db(x: &[f32]) -> f32 {
         const OS: usize = 16;
         const HALF: usize = 128;
         let table: Vec<[f64; 2 * HALF]> = (1..OS)
@@ -660,13 +868,13 @@ mod tests {
         (20.0 * peak.log10()) as f32
     }
 
-    fn integrated(x: &[Vec<f32>], sr: f32) -> f32 {
+    pub(super) fn integrated(x: &[Vec<f32>], sr: f32) -> f32 {
         let mut m = LoudnessMeter::new(sr, x.len());
         m.process(x, x.first().map_or(0, Vec::len));
         m.integrated_lufs()
     }
 
-    fn pink(sr: f32, secs: f32, db: f32, seed: u32) -> Vec<Vec<f32>> {
+    pub(super) fn pink(sr: f32, secs: f32, db: f32, seed: u32) -> Vec<Vec<f32>> {
         let n = (sr * secs) as usize;
         let g = db_to_gain(db);
         (0..2)
@@ -679,7 +887,7 @@ mod tests {
     }
 
     /// A four-on-the-floor loop at 128 bpm: kick, clap on 2 and 4, closed hats on the eighths.
-    fn drum_loop(sr: f32, secs: f32, db: f32) -> Vec<Vec<f32>> {
+    pub(super) fn drum_loop(sr: f32, secs: f32, db: f32) -> Vec<Vec<f32>> {
         let n = (sr * secs) as usize;
         let beat = (60.0 / 128.0 * sr) as usize;
         let mut r = Rng::new(7);
