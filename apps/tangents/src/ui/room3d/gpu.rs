@@ -209,7 +209,7 @@ struct Slot {
     marks: wgpu::Buffer,
     group: wgpu::BindGroup,
     targets: Option<(Targets, wgpu::TextureView)>,
-    used: bool,
+    used: crate::ui::trim3d::Use,
     /// The still's: what it shows (its uniforms but its place on the screen), and whether the
     /// targets hold that already.
     shows: Vec<u8>,
@@ -231,7 +231,7 @@ impl Slot {
                 wgpu::BindGroupEntry { binding: 2, resource: marks.as_entire_binding() },
             ],
         });
-        Slot { uniforms, marks, group, targets: None, used: false, shows: Vec::new(), drawn: AtomicBool::new(false) }
+        Slot { uniforms, marks, group, targets: None, used: crate::ui::trim3d::Use::new(), shows: Vec::new(), drawn: AtomicBool::new(false) }
     }
 }
 
@@ -297,10 +297,10 @@ impl Shared<'_> {
 impl shader::Pipeline for Pipeline {
     fn trim(&mut self) {
         for s in &mut self.slots {
-            if !s.used {
+            // Not at the first trim without a draw (see `ui::trim3d`): another window's frame is one.
+            if s.used.trimmed() {
                 s.targets = None;
             }
-            s.used = false;
         }
     }
 
@@ -423,7 +423,7 @@ impl shader::Primitive for Draw {
         let (x, y, w, h) = physical(bounds, scale, max);
         let slot = &mut pipeline.slots[usize::from(self.still)];
         slot.sized(device, &pipeline.blit_layout, (w, h));
-        slot.used = true;
+        slot.used.drawn();
         let f = &self.frame;
         queue.write_buffer(&slot.uniforms, 0, &f.bytes(pipeline.srgb, (w, h), scale, [x as f32, y as f32]));
         if f.roll != super::RollMod::Off {

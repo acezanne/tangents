@@ -98,6 +98,7 @@ pub mod tile;
 pub mod timeline;
 pub mod timing;
 pub mod toolbar;
+pub mod trim3d;
 pub mod tune;
 pub mod variance;
 pub mod wordmark;
