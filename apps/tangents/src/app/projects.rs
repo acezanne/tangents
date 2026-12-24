@@ -93,6 +93,14 @@ impl Projects {
     /// history starts after that repair.
     pub fn load(store: &Store, id: &str) -> Res<(Studio, ProjectFile)> {
         let meta = store.read(id)?;
+        // A history a newer tangents wrote is not written to by this one (see `history::newer`).
+        if let Some(f) = crate::history::newer(&store.dir(id)) {
+            return Err(format!(
+                "{} (its history is format {f}, this tangents reads up to {}): update tangents to open it",
+                project::NEWER,
+                crate::history::FORMAT
+            ));
+        }
         let studio = Studio::open(&store.session_path(id))?;
         Projects::prepare(store, studio, meta)
     }

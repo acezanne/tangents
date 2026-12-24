@@ -441,6 +441,18 @@ fn project_cmd(p: &ProjectCmd, g: &Global, out: &mut dyn Write) -> Result<(), Fa
                 }
             }
         }
+        ProjectCmd::Recover { id } => {
+            if g.dry_run {
+                return Err(Fail::Usage("recover has no dry run: `project list` says what is damaged".into()));
+            }
+            let m = crate::history::recover_meta(&store, id.trim()).map_err(|e| Fail::Failed(format!("`{}` was not recovered: {e}", id.trim())))?;
+            let v = project_json(&store, &m);
+            if g.json {
+                print_json(out, &v, g.compact);
+            } else {
+                let _ = writeln!(out, "recovered from its history (tags, notes and to-dos are not in it): {}", project_line(&v));
+            }
+        }
     }
     Ok(())
 }

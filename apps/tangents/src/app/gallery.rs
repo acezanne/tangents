@@ -515,7 +515,23 @@ impl Tangents {
 
     fn gallery_open(&mut self, id: &str) -> Task<Message> {
         if let Some(Listed::Damaged { reason, .. }) = self.gallery.listed.iter().find(|l| l.id() == id) {
-            self.report(Err(format!("that project cannot be opened: {reason}")));
+            // A tangents file that is gone or cut short is made again from the project's
+            // history, when that holds its state; anything else stays as it is, and is said.
+            let reason = reason.clone();
+            let recovered = self.projects.store.as_ref().map(|s| crate::history::recover_meta(s, id));
+            if !matches!(recovered, Some(Ok(_))) {
+                self.report(Err(format!("that project cannot be opened: {reason}")));
+                return Task::none();
+            }
+            self.gallery_refresh();
+            let _ = self.edit(Message::OpenProject(id.to_string()));
+            if self.projects.meta.id == id {
+                self.gallery.welcome = None;
+                self.gallery.menu = None;
+                let said = "recovered from its history: tags, notes and to-dos are not in it and start empty";
+                crate::applog::line(&format!("project {id}: {said}"));
+                self.status = Some((said.into(), std::time::Instant::now()));
+            }
             return Task::none();
         }
         self.gallery.menu = None;
