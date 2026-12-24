@@ -319,6 +319,15 @@ impl Places {
         self.exe.as_deref().and_then(|e| portable::beside(self.os, e))
     }
 
+    /// The folder of the app as it is packed off macOS (see [`PACKED`]): the executable in its
+    /// `bin`, the sounds and device data in `Resources` beside that. None on macOS (the bundle
+    /// holds them) and for a bare executable (a build run from its checkout finds them there).
+    pub fn packed(&self) -> Option<PathBuf> {
+        let exe = self.exe.as_ref().filter(|_| self.os != Os::Mac)?;
+        let bin = exe.parent().filter(|b| b.file_name().is_some_and(|n| n == PACKED_BIN))?;
+        bin.parent().filter(|top| top.join(PACKED[0]).is_dir()).map(Path::to_path_buf)
+    }
+
     /// The app as copied: a macOS bundle, else the executable.
     pub fn source(&self) -> Result<PathBuf, String> {
         let exe = self.exe.as_ref().ok_or("this program's own path is not known")?;
@@ -517,6 +526,30 @@ pub struct Plan {
 }
 
 /// The local install's work.
+/// The folder the executable stands in, in the app as it is packed off macOS.
+pub const PACKED_BIN: &str = "bin";
+/// What stands beside that folder and goes with the app wherever it is copied: the sounds and
+/// device data (without them the bundled instruments are silent), the licence, its notice,
+/// upstream's licences and the attributions (which the licence asks to travel with the program).
+pub const PACKED: [&str; 6] = ["Resources", "LICENSE", "NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "ATTRIBUTION.md"];
+
+/// The copy of the app off macOS into folder `dir`: as it is packed when it is (`dir/bin/<exe>`
+/// and all of [`PACKED`] that is there), else the executable alone (`dir/<exe>`). Returns the
+/// steps and where the executable goes.
+fn program_steps(from: PathBuf, dir: &Path, p: &Places) -> (Vec<Step>, PathBuf) {
+    let Some(top) = p.packed() else {
+        let to = dir.join(p.program_name());
+        return (vec![Step::Copy { from, to: to.clone(), how: How::Plain, what: What::Program }], to);
+    };
+    let bin = dir.join(PACKED_BIN);
+    let to = bin.join(p.program_name());
+    let mut steps = vec![Step::Dir { path: bin, what: What::Folder }, Step::Copy { from, to: to.clone(), how: How::Plain, what: What::Program }];
+    for name in PACKED.iter().filter(|n| top.join(n).exists()) {
+        steps.push(Step::Copy { from: top.join(name), to: dir.join(name), how: How::Plain, what: What::Program });
+    }
+    (steps, to)
+}
+
 pub fn plan_local(l: &Local, p: &Places) -> Result<Plan, String> {
     let from = p.source()?;
     let mut steps = Vec::new();
@@ -528,9 +561,9 @@ pub fn plan_local(l: &Local, p: &Places) -> Result<Plan, String> {
         }
         Os::Windows | Os::Other => {
             let dir = l.program.join(APP_DIR);
-            let to = dir.join(p.program_name());
             steps.push(Step::Dir { path: dir.clone(), what: What::Folder });
-            steps.push(Step::Copy { from, to: to.clone(), how: How::Plain, what: What::Program });
+            let (copy, to) = program_steps(from, &dir, p);
+            steps.extend(copy);
             steps.extend(shortcuts(l, p, &dir, &to));
             to
         }
@@ -588,10 +621,19 @@ fn data_steps(data: &Path, p: &Places) -> Vec<Step> {
 pub fn plan_portable(pt: &Portable, p: &Places) -> Result<Plan, String> {
     let from = p.source()?;
     let top = pt.at.join(APP_DIR);
-    let to = top.join(p.program_name());
-    let how = if p.os == Os::Mac { How::Bundle } else { How::Plain };
     let data = top.join(DIR);
-    let mut steps = vec![Step::Dir { path: top.clone(), what: What::Folder }, Step::Copy { from, to: to.clone(), how, what: What::Program }];
+    let mut steps = vec![Step::Dir { path: top.clone(), what: What::Folder }];
+    let to = if p.os == Os::Mac {
+        let to = top.join(p.program_name());
+        steps.push(Step::Copy { from, to: to.clone(), how: How::Bundle, what: What::Program });
+        to
+    } else {
+        // Packed, the executable stands in `bin`: the data folder is found one up from there
+        // (see `portable::decide`).
+        let (copy, to) = program_steps(from, &top, p);
+        steps.extend(copy);
+        to
+    };
     steps.push(match &pt.copy_from {
         Some(src) => Step::Copy { from: src.clone(), to: data, how: How::Data, what: What::Data },
         None => Step::Dir { path: data, what: What::Data },
@@ -968,7 +1010,12 @@ pub fn remove(items: &[Made]) -> Vec<String> {
     let mut left = Vec::new();
     let order = [What::Program, What::Shortcut, What::Pointer, What::Folder];
     for what in order {
-        for m in items.iter().filter(|m| m.what == what) {
+        let mut of: Vec<&Made> = items.iter().filter(|m| m.what == what).collect();
+        // A folder inside another goes first, so the outer one is empty when its turn comes.
+        if what == What::Folder {
+            of.sort_by_key(|m| std::cmp::Reverse(m.path.components().count()));
+        }
+        for m in of {
             if let Err(e) = remove_one(m) {
                 left.push(e);
             }
@@ -984,9 +1031,12 @@ fn remove_one(m: &Made) -> Result<(), String> {
     if std::fs::symlink_metadata(p).is_err() {
         return Ok(());
     }
+    // What goes with the packed app, in a folder named as tangents names it.
+    let in_app = p.parent().and_then(Path::file_name).is_some_and(|d| d == APP_DIR);
+    let packed = in_app && PACKED.iter().any(|n| p.file_name().is_some_and(|f| f == *n));
     match m.what {
         // Only what is named as tangents names it.
-        What::Program if name.starts_with("tangents") => {
+        What::Program if name.starts_with("tangents") || packed => {
             if p.is_dir() {
                 std::fs::remove_dir_all(p).map_err(err)
             } else {
