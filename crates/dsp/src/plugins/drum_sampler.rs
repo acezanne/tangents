@@ -381,25 +381,25 @@ impl DrumSampler {
         1.0 / ms_to_samples(ms, self.sr).max(1.0)
     }
 
-    fn trigger(&mut self, note: u8, vel: u8, var: u8) {
-        let Some(pad) = pad_for_note(note) else { return };
-        if vel == 0 {
-            return;
-        }
+    /// What a hit on `pad` naming variation `var` plays now: its frames, their rate and count.
+    /// None: nothing (a missing kit, an empty pad).
+    fn sound(&mut self, pad: usize, var: u8) -> Option<(Src, f32, usize)> {
         let kit = self.p.choice(KIT);
         let preview = var == PREVIEW_VALUE;
         let (src, rate, len) = if kit == CUSTOM_KIT || preview {
-            let Some(k) = (if preview { self.preview_kit() } else { self.custom_kit() }) else { return };
+            let k = if preview { self.preview_kit() } else { self.custom_kit() }?;
             let var = if preview { 0 } else { usize::from(var) };
-            let Some((rate, len)) = k.hit(pad, var).map(|h| (h.rate, h.data.len())) else { return };
+            let (rate, len) = k.hit(pad, var).map(|h| (h.rate, h.data.len()))?;
             (Src::Custom(k, pad, var), rate, len)
         } else {
-            let Some(hit) = self.kits.hit(kit, pad, self.p.choice(var_param(pad))) else { return };
+            let hit = self.kits.hit(kit, pad, self.p.choice(var_param(pad)))?;
             (Src::Stock(hit.data.as_slice()), hit.rate, hit.data.len())
         };
-        if len == 0 {
-            return;
-        }
+        (len > 0).then_some((src, rate, len))
+    }
+
+    /// A hit on `pad` cuts short its previous one, and a closed hat's the open hat.
+    fn cut(&mut self, pad: usize) {
         let (retrig, choke) = (self.fade_step(RETRIGGER_MS), self.fade_step(CHOKE_MS));
         for v in self.voices.iter_mut().filter(|v| v.active()) {
             if v.pad == pad {
@@ -408,6 +408,15 @@ impl DrumSampler {
                 v.fade_out(choke);
             }
         }
+    }
+
+    fn trigger(&mut self, note: u8, vel: u8, var: u8) {
+        let Some(pad) = pad_for_note(note) else { return };
+        if vel == 0 {
+            return;
+        }
+        let Some((src, rate, len)) = self.sound(pad, var) else { return };
+        self.cut(pad);
         let step = self.step_at(rate, pad);
         let rise_step = shape::attack_step(self.sv(pad, S_ATTACK), self.sr);
         // Decay d (0.01..=1): the hit falls 60 dB over d / (1 - d) of its length; 1 = no envelope.
@@ -450,6 +459,14 @@ impl DrumSampler {
                 self.trigger(n, v, var);
             }
             EventKind::OnVar(n, v, var) => self.trigger(n, v, var),
+            // The other half of a split kit plays it: only what it cuts short happens here (a
+            // plain note uses up the variation named for it, as it does there).
+            EventKind::Elsewhere(n, var) => {
+                let var = var.unwrap_or_else(|| std::mem::take(&mut self.next_var));
+                if let Some(pad) = pad_for_note(n).filter(|p| self.sound(*p, var).is_some()) {
+                    self.cut(pad);
+                }
+            }
             EventKind::AllOff => {
                 let step = self.fade_step(ALL_OFF_MS);
                 self.voices.iter_mut().for_each(|v| v.fade_out(step));
@@ -582,6 +599,10 @@ impl Plugin for DrumSampler {
 
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
         self.events.push(offset, EventKind::OnVar(note, velocity, variant));
+    }
+
+    fn struck_elsewhere(&mut self, offset: usize, note: u8, variant: Option<u8>) {
+        self.events.push(offset, EventKind::Elsewhere(note, variant));
     }
 
     fn note_off(&mut self, _offset: usize, _note: u8) {}

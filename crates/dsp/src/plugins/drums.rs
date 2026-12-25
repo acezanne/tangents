@@ -64,6 +64,19 @@ fn kind_for(note: u8) -> Option<Kind> {
     })
 }
 
+/// tangents fork: the kit's pad (as [`super::drum_sampler::PADS`] counts them) `note` belongs to
+/// when drum device `plugin` plays it. Both devices share the General MIDI map; the synth plays
+/// 37 as a clap, and 31, which it does not play, is where the app keeps its rim hits.
+pub fn pad_of(plugin: &str, note: u8) -> Option<usize> {
+    const RIM: usize = 2;
+    const CLAP: usize = 3;
+    match note {
+        31 if plugin == DRUM_INFO.id => Some(RIM),
+        37 if plugin == DRUM_INFO.id => Some(CLAP),
+        n => super::drum_sampler::pad_for_note(n),
+    }
+}
+
 /// Inharmonic partials (Hz) for the metallic cymbal/hat oscillator bank.
 const METAL: [f32; 6] = [263.0, 400.0, 421.0, 474.0, 587.0, 845.0];
 const VOICES: usize = 24;
@@ -210,19 +223,24 @@ impl DrumSynth {
         self.level.set(db_to_gain(self.p.v(0)));
     }
 
+    /// A hit of `kind` cuts the open hat short if it is a closed one.
+    fn choke(&mut self, kind: Kind) {
+        if kind == Kind::ClosedHat {
+            let choke = decay60(15.0, self.sr);
+            for v in self.voices.iter_mut().filter(|v| v.kind == Some(Kind::OpenHat)) {
+                v.amp_coef = v.amp_coef.min(choke);
+                v.noise_coef = v.noise_coef.min(choke);
+            }
+        }
+    }
+
     fn trigger(&mut self, note: u8, vel: u8) {
         let Some(kind) = kind_for(note) else { return };
         if vel == 0 {
             return;
         }
         let sr = self.sr;
-        if kind == Kind::ClosedHat {
-            let choke = decay60(15.0, sr);
-            for v in self.voices.iter_mut().filter(|v| v.kind == Some(Kind::OpenHat)) {
-                v.amp_coef = v.amp_coef.min(choke);
-                v.noise_coef = v.noise_coef.min(choke);
-            }
-        }
+        self.choke(kind);
         self.counter += 1;
         let idx = self
             .voices
@@ -381,6 +399,10 @@ impl Plugin for DrumSynth {
         self.events.push(offset, EventKind::On(note, velocity));
     }
 
+    fn struck_elsewhere(&mut self, offset: usize, note: u8, variant: Option<u8>) {
+        self.events.push(offset, EventKind::Elsewhere(note, variant));
+    }
+
     fn note_off(&mut self, _offset: usize, _note: u8) {}
 
     fn all_notes_off(&mut self) {
@@ -392,6 +414,11 @@ impl DrumSynth {
     fn apply(&mut self, kind: EventKind) {
         match kind {
             EventKind::On(n, v) | EventKind::OnVar(n, v, _) => self.trigger(n, v),
+            EventKind::Elsewhere(n, _) => {
+                if let Some(kind) = kind_for(n) {
+                    self.choke(kind);
+                }
+            }
             EventKind::Off(_) | EventKind::Sustain(_) | EventKind::Bend(_) | EventKind::Slide(_) | EventKind::ResetControllers => {}
             EventKind::AllOff => {
                 let fast = decay60(30.0, self.sr);

@@ -589,6 +589,7 @@ impl Piano {
                     self.slide_now = semis;
                 }
             }
+            EventKind::Elsewhere(..) => {}
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 1.0;

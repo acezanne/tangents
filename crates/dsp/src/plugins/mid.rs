@@ -385,6 +385,7 @@ impl Mid {
             EventKind::Sustain(on) => self.set_sustain(on),
             EventKind::Bend(r) => self.bend = 12.0 * r.max(1.0e-6).log2(),
             EventKind::Slide(semis) => self.slide = semis,
+            EventKind::Elsewhere(..) => {}
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 0.0;

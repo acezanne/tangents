@@ -299,7 +299,7 @@ impl Sampler {
                     v.env.gate_off();
                 }
             }
-            EventKind::Sustain(_) | EventKind::Bend(_) | EventKind::Slide(_) | EventKind::ResetControllers => {}
+            EventKind::Sustain(_) | EventKind::Bend(_) | EventKind::Slide(_) | EventKind::Elsewhere(..) | EventKind::ResetControllers => {}
         }
     }
 

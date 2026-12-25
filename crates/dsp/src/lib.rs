@@ -286,6 +286,12 @@ pub trait Plugin: Send {
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, _variant: u8) {
         self.note_on(offset, note, velocity);
     }
+    /// tangents fork: a drum hit at sample `offset` of the next block is played by another instance
+    /// of this same kit (a drum track split over two effect chains, see
+    /// `soundcraft_mix::drum_chains`). Nothing is struck here, but what the hit cuts short sounds
+    /// on here no more than on one instance: the pad's last hit, and by a closed hat the open one.
+    /// `variant`: the variation the hit names, if it does. Only the drum devices listen.
+    fn struck_elsewhere(&mut self, _offset: usize, _note: u8, _variant: Option<u8>) {}
     /// A hit of the instrument's *key* track at a sample offset within the next block (some
     /// arrive early, up to tg-duck's lookahead): what tg-noise ducks on. Never one of the
     /// instrument's own notes (those are [`Plugin::note_on`]); every other plugin ignores it.
