@@ -34,7 +34,7 @@ use soundcraft_dsp::plugins::pop::{self, MATERIALS, PICKUP_ON, PICKUP_TYPE};
 use soundcraft_engine::model::TrackId;
 
 /// A stiffness (GPa) in words.
-fn gpa(v: f32) -> String {
+pub(super) fn gpa(v: f32) -> String {
     if v < 1.0 {
         format!("{v:.2} gpa")
     } else if v < 10.0 {
@@ -45,7 +45,7 @@ fn gpa(v: f32) -> String {
 }
 
 /// A loss factor or damping ratio, as a percentage.
-fn loss(v: f32) -> String {
+pub(super) fn loss(v: f32) -> String {
     let p = v * 100.0;
     if p < 1.0 {
         format!("{p:.2}%")
@@ -56,7 +56,7 @@ fn loss(v: f32) -> String {
     }
 }
 
-fn hz(v: f32) -> String {
+pub(super) fn hz(v: f32) -> String {
     if v < 100.0 {
         format!("{v:.1} hz")
     } else if v < 10_000.0 {

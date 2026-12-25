@@ -468,12 +468,16 @@ impl Studio {
     }
 }
 
-/// The built-in effects: everything of the engine's own that is not an instrument,
-/// as far as this build offers it.
+/// The devices that are an instrument and an effect alike: played on a track of their own, or an
+/// insert that shakes with the track's sound.
+pub const BOTH: [&str; 2] = [soundcraft_dsp::plugins::plate::PLATE_ID, soundcraft_dsp::plugins::workshop::WORKSHOP_ID];
+
+/// The built-in effects: everything of the engine's own that is not an instrument (or is one
+/// and an effect too), as far as this build offers it.
 pub fn builtin_effects() -> Vec<crate::studio::Plugin> {
     let mut out: Vec<_> = soundcraft_dsp::plugins()
         .iter()
-        .filter(|p| !p.is_instrument && crate::unfinished::offered(p.id))
+        .filter(|p| (!p.is_instrument || BOTH.contains(&p.id)) && crate::unfinished::offered(p.id))
         .map(|p| crate::studio::Plugin { id: p.id.to_string(), name: p.name.to_lowercase() })
         .collect();
     // The tg- family first (their own group in the chooser), then the rest by name.
@@ -566,7 +570,7 @@ mod tests {
     fn effects_are_added_set_bypassed_and_removed() {
         let mut s = Studio::new().unwrap();
         let fx = builtin_effects();
-        assert!(fx.len() > 3 && fx.iter().all(|p| soundcraft_dsp::plugin_info(&p.id).is_some_and(|i| !i.is_instrument)));
+        assert!(fx.len() > 3 && fx.iter().all(|p| soundcraft_dsp::plugin_info(&p.id).is_some_and(|i| !i.is_instrument || super::BOTH.contains(&i.id))));
         let id = fx[0].id.clone();
         let slot = s.action("fx", |s, k| s.add_effect(k, Channel::Inst(0), &id)).unwrap();
         let slot2 = s.action("fx", |s, k| s.add_effect(k, Channel::Inst(0), &id)).unwrap();

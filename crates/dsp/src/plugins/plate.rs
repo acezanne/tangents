@@ -130,6 +130,11 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     c
 }
 
+/// The contraption the parameters say (`v`: by their ids; a missing one is at its default).
+pub fn of(v: impl Fn(&str) -> Option<f32>) -> Contraption {
+    contraption(|i| PLATE_PARAMS.get(i).map_or(0.0, |p| v(p.id).unwrap_or(p.default)))
+}
+
 pub struct Plate {
     p: Params,
     rig: Rig,
@@ -234,7 +239,7 @@ mod tests {
     use super::*;
 
     fn at_defaults() -> Contraption {
-        contraption(|i| PLATE_PARAMS[i].default)
+        of(|_| None)
     }
 
     #[test]

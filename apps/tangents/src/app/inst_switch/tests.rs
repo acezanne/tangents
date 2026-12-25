@@ -466,11 +466,16 @@ fn the_dormant_instruments_are_saved_and_opened_with_the_project() {
 
 #[test]
 fn the_seven_positions_share_two_lines_four_and_three() {
-    let seven: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
+    // What a build without the unfinished instruments shows (see `unfinished`); one with them
+    // has a line more.
+    let shown = |p: &&(Pos, &str, &str)| p.0.builtin().is_none_or(|id| crate::unfinished::offered_in(false, id));
+    let seven: Vec<&str> = POSITIONS.iter().filter(shown).map(|p| p.1).collect();
     assert_eq!(seven.len(), 7);
+    let all: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
+    assert_eq!(rows_for(&all), vec![3, 3, 3]);
     assert_eq!(rows_for(&seven[..3]), vec![3], "three in one capsule");
     assert_eq!(rows_for(&seven), vec![4, 3], "seven: four and three, the tg instruments but the newest on the first line");
-    assert_eq!(&seven[..5], ["tg-synth", "tg-mid", "tg-piano", "tg-noise", "tg-pop"]);
+    assert_eq!(&seven[..5], ["tg-synth", "tg-mid", "tg-piano", "tg-noise", "tg-plate"]);
     let mut eight = seven.clone();
     eight.push("tg-strings");
     assert_eq!(rows_for(&eight).iter().sum::<usize>(), 8);

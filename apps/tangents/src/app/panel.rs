@@ -1248,6 +1248,7 @@ impl Tangents {
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, slot),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, slot),
+            Some(info) if crate::mixer::BOTH.contains(&info.id) => self.contraption(crate::app::contraption::Seat { ch, slot: Some(slot) }),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch),
             // (On a mixdown's page it is said: the export goes through the chain, too.)
             None if self.page_scoped() && self.fx_absent(ch, slot) => {
@@ -2130,16 +2131,17 @@ impl Tangents {
     /// tracks listed, not offered.
     fn duck_sources(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-        self.source_menu(ch, v("source"), v("note"), move |to| mix(MixMsg::DuckSource(ch, slot, to)))
+        self.source_menu(ch, v("source"), v("note"), "none", move |to| mix(MixMsg::DuckSource(ch, slot, to)))
     }
 
     /// The chooser of a note-triggered duck's source (tg-duck's, tg-noise's pump): `source` and
-    /// `note` as set, each pick's message from `msg`.
+    /// `note` as set, `none` the words for no other track, each pick's message from `msg`.
     pub(super) fn source_menu(
         &self,
         ch: Channel,
         source: f32,
         note: f32,
+        none: &'static str,
         msg: impl Fn(Option<(soundcraft_engine::model::TrackId, Option<u8>)>) -> Message + 'static,
     ) -> Element<'_, Message> {
         let (now, note) = (source.round().max(0.0) as u64, crate::ducking::note_of(note));
@@ -2151,7 +2153,7 @@ impl Tangents {
                 .on_press(msg(to))
         };
         let mut col = Column::new().spacing(1).width(Length::Fill);
-        col = col.push(pick("none".into(), None, now == 0));
+        col = col.push(pick(none.into(), None, now == 0));
         let groups = self.studio.duck_sources(ch);
         if groups.is_empty() {
             col = col.push(container(text("no track plays notes yet").type_size(theme::CAPTION).color(theme::text_faint())).padding([4, 10]));
@@ -2304,6 +2306,7 @@ impl Tangents {
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, 0),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, 0),
             Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, 0),
+            Some(info) if crate::mixer::BOTH.contains(&info.id) => self.contraption(crate::app::contraption::Seat { ch, slot: Some(0) }),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0), ch),
             None => {
                 text("this plugin is shaped in its own window (open it from a track's chain).").type_size(theme::CAPTION).color(theme::text_faint()).into()
@@ -2407,6 +2410,7 @@ pub(super) fn tab_dot<'a>(color: Color, on: bool, quiet: bool) -> Element<'a, Me
         .into()
 }
 
+pub(in crate::app) mod contraption;
 pub(in crate::app) mod mid;
 pub(in crate::app) mod noise;
 pub(in crate::app) mod piano;

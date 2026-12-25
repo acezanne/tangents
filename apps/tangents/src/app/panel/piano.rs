@@ -30,7 +30,7 @@ pub(crate) const AUTOTOUCH: &str = soundcraft_dsp::plugins::piano::AUTOTOUCH;
 /// The labels' column.
 pub(super) const LABEL_W: f32 = 86.0;
 /// The values' column.
-const VALUE_W: f32 = 46.0;
+pub(super) const VALUE_W: f32 = 46.0;
 
 /// A pad's two values, as its cell shows them under it.
 pub(crate) fn pad_values(info: &PluginInfo, which: Which, x: f32, y: f32) -> (String, String) {

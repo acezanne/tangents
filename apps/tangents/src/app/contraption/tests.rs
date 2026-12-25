@@ -1,0 +1,341 @@
+//! tg-plate and tg-workshop in the app, each as a track's instrument and as an insert: every
+//! parameter a lane's, the matrix's and a bound control's; the panels in both themes whatever the
+//! settings; presets, the user's own among them, as undo steps; the contraption floating over the
+//! whole window, knocked, dragged and heard, the app untouched beside it.
+
+use super::*;
+use crate::app::devices;
+use crate::app::hotspots::RowKind;
+use crate::app::inst_switch::{InstMsg, Pos};
+use crate::look::Look;
+use crate::model::project::Store;
+use crate::ui::theme::Palette;
+use iced::{Point, Rectangle, Size};
+use soundcraft_dsp::plugins::plate::PLATE_INFO;
+use soundcraft_dsp::plugins::workshop::WORKSHOP_INFO;
+use soundcraft_playback::Driver;
+use std::time::{Duration, Instant};
+
+const CH: Channel = Channel::Inst(0);
+const PLAYED: Seat = Seat { ch: CH, slot: None };
+
+fn put(a: &mut Tangents, plugin: &str, insert: bool) -> Seat {
+    let _ = a.update(Message::Mix(MixMsg::Tab(CH)));
+    if insert {
+        let _ = a.update(Message::Mix(MixMsg::AddFx(plugin.into())));
+        return Seat { ch: CH, slot: a.studio.effects(CH).last().map(|f| f.slot) };
+    }
+    let t = a.studio.synth;
+    let _ = a.update(Message::Inst(InstMsg::Pick(t.0, if plugin == PLATE_ID { Pos::Plate } else { Pos::Workshop })));
+    PLAYED
+}
+
+fn app(plugin: &str, insert: bool) -> (Tangents, Seat) {
+    let mut a = crate::app::roll::tests_support::app();
+    let seat = put(&mut a, plugin, insert);
+    (a, seat)
+}
+
+fn set_of(a: &Tangents, seat: Seat, id: &str) -> f32 {
+    match seat.slot {
+        Some(slot) => a.studio.fx_param(seat.ch, slot, id),
+        None => a.studio.param_of(a.studio.synth, id),
+    }
+    .unwrap()
+}
+
+/// The app offscreen with a contraption out (none without a GPU: the test is skipped), and its
+/// player's driver.
+fn look(step: &str) -> Option<(Look, Driver)> {
+    let (app, driver) = devices::driven(|| Tangents::boot(None));
+    let mut l = Look::new(app).ok()?;
+    for s in ["scale=1", "size=1280x800", &format!("msg={step}")] {
+        l.step(s).ok()?;
+    }
+    l.settle(&[]);
+    Some((l, driver))
+}
+
+fn peak(l: &Look, d: &mut Driver, secs: f32) -> f32 {
+    let rate = l.app.studio.engine.session().sample_rate.hz() as f32;
+    (0..(secs * rate / 512.0).ceil() as usize).fold(0.0, |peak, _| d.render(512).iter().fold(peak, |m, x| m.max(x.abs())))
+}
+
+/// Where the place `at` of the floating contraption's body is in the window (the view at home).
+fn seen(l: &Look, body: usize, at: [f32; 2]) -> Point {
+    let (_, c) = l.app.con_now(l.app.con_seat().unwrap()).unwrap();
+    contraption3d::seen_from_home(&c, Rectangle::with_size(Size::new(1280.0, 800.0)), body, at)
+}
+
+#[test]
+fn chosen_on_the_switch_or_as_an_effect_it_has_its_panel() {
+    for (plugin, rows) in [(PLATE_ID, PlatePart::PLAYED.map(RowKind::Plate).to_vec()), (WORKSHOP_ID, vec![RowKind::Workshop])] {
+        let (a, _) = app(plugin, false);
+        assert_eq!(a.studio.instrument(a.studio.synth).as_deref(), Some(plugin));
+        assert_eq!(a.sound_rows(CH), rows);
+        let (a, seat) = app(plugin, true);
+        assert_eq!(a.con_info(seat).map(|i| i.id), Some(plugin));
+        assert_eq!(a.con_info(PLAYED).map(|i| i.id), None, "and only there");
+    }
+}
+
+#[test]
+fn every_parameter_is_a_lane_a_matrix_target_and_a_bound_control() {
+    // Everything of a contraption but whose notes strike it, which is chosen like a duck's source.
+    let panel = include_str!("../panel/contraption.rs");
+    for info in [&PLATE_INFO, &WORKSHOP_INFO] {
+        let lane = crate::app::lane::LaneParams::for_instrument(Some(info.id));
+        let controls = || info.params.iter().filter(|p| !["source", "note"].contains(&p.id));
+        assert_eq!(lane.all().iter().map(|p| p.id).collect::<Vec<_>>(), controls().map(|p| p.id).collect::<Vec<_>>());
+        let on = [app(info.id, false), app(info.id, true)];
+        for p in controls() {
+            assert!(crate::app::matrix::find_param(info.id, p.id).is_some(), "{} a matrix target", p.id);
+            for (a, seat) in &on {
+                let axes = a.con_axes(*seat, &[p.id]);
+                assert!(axes.len() == 1 && !axes[0].is_empty(), "{}: its axes", p.id);
+            }
+            // Its control: named whole, by what it is of its part (`_size` of body 2), or as the
+            // second of a place.
+            let part = p.id.trim_start_matches(|c: char| c.is_ascii_lowercase()).trim_start_matches(|c: char| c.is_ascii_digit());
+            let named = |id: &str| panel.contains(&format!("\"{id}\"")) || panel.contains(&format!("{{i}}{id}\""));
+            let second = PLACES.iter().find(|ids| ids[1] == p.id).map(|ids| ids[0]);
+            let whole = second.unwrap_or(p.id);
+            let first = part.replace("_y", "_x");
+            assert!(named(whole) || named(&first), "{} has a control in the panel", p.id);
+        }
+    }
+}
+
+#[test]
+fn the_places_are_the_tables_own() {
+    let all = |id: &str| PLATE_INFO.param(id).or(WORKSHOP_INFO.param(id)).is_some();
+    assert!(PLACES.iter().flatten().all(|id| all(id)));
+    let places = |info: &PluginInfo| info.params.iter().filter(|p| p.id.ends_with("_x")).all(|p| place(p.id).is_some());
+    assert!(places(&PLATE_INFO) && places(&WORKSHOP_INFO), "every place there is has its pad");
+}
+
+#[test]
+fn the_panels_build_in_both_themes_whatever_the_settings() {
+    for (plugin, insert) in [(PLATE_ID, false), (PLATE_ID, true), (WORKSHOP_ID, false), (WORKSHOP_ID, true)] {
+        let (mut a, seat) = app(plugin, insert);
+        let info = a.con_info(seat).unwrap();
+        a.contraption.open = Some((a.studio.synth, seat.slot));
+        for round in 0..3 {
+            if round > 0 {
+                let all: Vec<(&str, f32)> = info.params.iter().map(|p| (p.id, if round == 1 { p.min } else { p.max })).collect();
+                a.con_set(seat, "t", &all);
+            }
+            for bench in Bench::ALL {
+                a.contraption.bench = bench;
+                for p in [Palette::DARK, Palette::LIGHT] {
+                    theme::install(p);
+                    drop(a.view());
+                }
+            }
+        }
+        theme::install(Palette::DARK);
+    }
+}
+
+#[test]
+fn a_preset_is_one_step_and_the_users_own_come_back() {
+    let dir = crate::tempdir::TempDir::new("tangents-contraption-presets");
+    let (mut a, seat) = app(WORKSHOP_ID, true);
+    a.projects.store = Some(Store::new(dir.to_path_buf()));
+    let said = |a: &Tangents| a.con_now(seat).unwrap().1;
+    for (i, p) in PRESETS.iter().enumerate() {
+        let undo = a.studio.engine.undo_history().len();
+        let was = said(&a);
+        let _ = a.update(Message::Contraption(ConMsg::Load(seat, Preset::Own(i))));
+        assert_eq!(said(&a), p.contraption, "{}", p.name);
+        if was != p.contraption {
+            assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{}: one step", p.name);
+        }
+    }
+    // One of the user's: the last preset with a wooden first body, kept, left, and brought back.
+    let _ = a.update(Message::Contraption(ConMsg::Material(seat, 0, 2)));
+    a.con_set(seat, "t", &[("level", -7.0)]);
+    let own = said(&a);
+    let _ = a.update(Message::Contraption(ConMsg::Save(seat)));
+    assert!(a.contraption.mine.is_empty(), "not without a name");
+    let _ = a.update(Message::Contraption(ConMsg::Name("  my  first ".into())));
+    let _ = a.update(Message::Contraption(ConMsg::Save(seat)));
+    assert_eq!(a.contraption.mine.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["my first"]);
+    let _ = a.update(Message::Contraption(ConMsg::Load(seat, Preset::Own(0))));
+    a.con_set(seat, "t", &[("level", 3.0)]);
+    let _ = a.update(Message::Contraption(ConMsg::Load(seat, Preset::Mine("my first".into()))));
+    assert_eq!(said(&a), own);
+    assert_eq!(set_of(&a, seat, "level"), 3.0, "how loud it is here stays as it is");
+    assert_eq!(ContraptionState::new(Some(&*dir)).mine, a.contraption.mine, "and it is there at the next start");
+    let _ = a.update(Message::Contraption(ConMsg::Delete("my first".into())));
+    assert!(a.contraption.mine.is_empty() && ContraptionState::new(Some(&*dir)).mine.is_empty());
+}
+
+#[test]
+fn an_insert_is_struck_by_its_own_track_or_another() {
+    let (mut a, seat) = app(PLATE_ID, true);
+    let drums = a.studio.base_drums;
+    let _ = a.update(Message::Contraption(ConMsg::Source(seat, Some((drums, Some(38))))));
+    assert_eq!((set_of(&a, seat, "source"), set_of(&a, seat, "note")), (drums.0 as f32, 38.0));
+    let own = a.studio.synth;
+    let _ = a.update(Message::Contraption(ConMsg::Source(seat, Some((own, None)))));
+    assert_eq!((set_of(&a, seat, "source"), set_of(&a, seat, "note")), (0.0, -1.0), "its own is the same as none chosen");
+}
+
+#[test]
+fn it_floats_over_the_window_one_at_a_time_and_escape_puts_it_away() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let t = l.app.studio.synth;
+    assert_eq!(l.app.contraption.open, Some((t, None)));
+    l.step("key=escape").unwrap();
+    assert_eq!(l.app.contraption.open, None);
+    let _ = l.app.update(Message::Contraption(ConMsg::PopOut(PLAYED)));
+    assert!(l.app.con_seat().is_some());
+    let _ = l.app.update(Message::Pop(crate::app::pop::PopMsg::PopOut(t.0)));
+    assert_eq!(l.app.contraption.open, None, "one thing floats at a time");
+    let _ = l.app.update(Message::Contraption(ConMsg::PopOut(PLAYED)));
+    let _ = l.app.update(Message::Inst(InstMsg::Pick(t.0, Pos::Synth)));
+    assert!(l.app.con_seat().is_none(), "its device gone, nothing floats");
+}
+
+/// The sheet is drawn in both themes; scaled up it reaches across the window.
+#[test]
+fn the_sheet_is_drawn_and_scales_to_the_window() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let errors = crate::ui::gpu_guard::count();
+    for mode in ["dark", "light"] {
+        l.step(&format!("msg=theme:{mode}")).unwrap();
+        l.settle(&[]);
+        let (w, h, out) = l.pixels();
+        let open = l.app.contraption.open.take();
+        l.settle(&[]);
+        let (_, _, away) = l.pixels();
+        l.app.contraption.open = open;
+        let changed = |x0: u32, x1: u32| {
+            let at = |x: u32, y: u32| ((y * w + x) * 4) as usize;
+            (h / 3..h * 3 / 4)
+                .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+                .filter(|(x, y)| out[at(*x, *y)..at(*x, *y) + 3] != away[at(*x, *y)..at(*x, *y) + 3])
+                .count()
+        };
+        assert!(changed(w / 2 - 50, w / 2 + 50) > 5000, "{mode}: it is in the middle");
+        assert_eq!(changed(0, 40), 0, "{mode}: and not at the edge");
+    }
+    l.step("msg=theme:dark").unwrap();
+    // As near as the wheel brings it (the glide stepped by hand) it goes over the window's edges.
+    let edges = |l: &mut Look| {
+        let (w, h, out) = l.pixels();
+        [w / 40, w - w / 40].map(|x| out[((h / 2 * w + x) * 4) as usize..][..3].to_vec())
+    };
+    let small = edges(&mut l);
+    l.step("wheel=640,420,40").unwrap();
+    let t0 = Instant::now();
+    for k in 1..200 {
+        if l.after_redraw(t0 + Duration::from_millis(16 * k)).0.is_none() {
+            break;
+        }
+    }
+    let large = edges(&mut l);
+    assert!(small[0] != large[0] && small[1] != large[1], "it fills the window: {small:?} {large:?}");
+    assert_eq!(crate::ui::gpu_guard::count(), errors, "no graphics errors");
+}
+
+/// A press on the sheet knocks it and is heard with the transport stopped, whether it is the
+/// track's instrument or an effect on it.
+#[test]
+fn a_press_on_the_sheet_is_heard_as_an_instrument_and_as_an_effect() {
+    for step in ["plate-open", "plate-fx-open"] {
+        let Some((mut l, mut d)) = look(step) else { return };
+        assert!(peak(&l, &mut d, 0.3) < 1e-6, "{step}: silent at first");
+        let undo = l.app.studio.engine.undo_history().len();
+        let p = seen(&l, 0, [0.6, 0.2]);
+        l.step(&format!("click={},{}", p.x, p.y)).unwrap();
+        assert_eq!(l.app.contraption.sent, 1, "{step}: one knock");
+        let loud = peak(&l, &mut d, 0.3);
+        assert!(loud > 0.003, "{step}: heard: {loud}");
+        assert_eq!(l.app.studio.engine.undo_history().len(), undo, "{step}: nothing under it was edited");
+    }
+}
+
+/// So it is on the main output and on an aux return, which have no notes of their own.
+#[test]
+fn a_knock_is_heard_on_main_and_on_an_aux() {
+    let (mut a, mut d) = devices::driven(|| Tangents::boot(None));
+    let mut peak = |secs: f32| (0..(secs * 48_000.0 / 512.0) as usize).fold(0.0f32, |peak, _| d.render(512).iter().fold(peak, |m, x| m.max(x.abs())));
+    for ch in [Channel::Main, Channel::Aux(0)] {
+        let _ = a.update(Message::Mix(MixMsg::Tab(ch)));
+        let _ = a.update(Message::Mix(if ch == Channel::Main { MixMsg::AddFx(PLATE_ID.into()) } else { MixMsg::SetAux(0, PLATE_ID.into()) }));
+        let slot = if ch == Channel::Main { a.studio.effects(ch).last().map(|f| f.slot) } else { Some(0) };
+        let seat = Seat { ch, slot };
+        let _ = a.update(Message::Contraption(ConMsg::PopOut(seat)));
+        assert_eq!(a.con_seat(), Some(seat), "{ch:?}");
+        peak(0.2);
+        let _ = a.update(Message::Contraption(ConMsg::Hand(Hand::Knock { body: 0, at: [0.6, 0.3], strength: 1.0 })));
+        let loud = peak(0.3);
+        assert!(loud > 0.003, "{ch:?}: heard: {loud}");
+        a.con_set(seat, "quiet", &[("level", -36.0)]);
+    }
+}
+
+/// tg-pop's stick, put together on the bench, is pulled and heard too.
+#[test]
+fn a_stick_on_the_bench_is_pulled() {
+    let Some((mut l, mut d)) = look("workshop:0-open") else { return };
+    let p = seen(&l, 1, [0.7, 0.5]);
+    l.step(&format!("hold={},{},{},{}", p.x, p.y, p.x + 80.0, p.y + 8.0)).unwrap();
+    assert!(peak(&l, &mut d, 0.1) < 1e-6, "held it is silent");
+    l.step("release=").unwrap();
+    let loud = peak(&l, &mut d, 0.3);
+    assert!(loud > 0.003, "let go it sounds: {loud}");
+}
+
+/// A mark dragged on the sheet moves its two parameters, one undo step; nothing is knocked.
+#[test]
+fn a_mark_is_dragged_along_the_sheet() {
+    for step in ["plate-open", "plate-fx-open"] {
+        let Some((mut l, _d)) = look(step) else { return };
+        let seat = l.app.con_seat().unwrap();
+        let at = |l: &Look| [set_of(&l.app, seat, "pickup1_x"), set_of(&l.app, seat, "pickup1_y")];
+        let undo = l.app.studio.engine.undo_history().len();
+        let (from, to) = (at(&l), [0.5, 0.75]);
+        let (p, q) = (seen(&l, 0, from), seen(&l, 0, to));
+        l.step(&format!("drag={},{},{},{}", p.x, p.y, q.x, q.y)).unwrap();
+        let now = at(&l);
+        assert!((now[0] - to[0]).abs() < 0.03 && (now[1] - to[1]).abs() < 0.03, "{step}: under the pointer: {now:?}");
+        assert_eq!(l.app.studio.engine.undo_history().len(), undo + 1, "{step}: one step");
+        assert_eq!(l.app.contraption.sent, 0, "{step}: no knock");
+    }
+}
+
+/// Well beside the contraption the window is the app's own.
+#[test]
+fn beside_it_the_app_goes_on_as_ever() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let bar = contraption3d::seen_from_home(&PRESETS[1].contraption, Rectangle::with_size(Size::new(1280.0, 800.0)), 0, [0.0, 0.0]);
+    let kit = l.app.view.canvas_tool;
+    // The first of the tools in the rail at the left.
+    l.step("click=36,89").unwrap();
+    assert!(bar.x > 200.0 && l.app.view.canvas_tool != kit, "the tool was changed");
+    assert!(l.app.contraption.open.is_some());
+}
+
+/// It moves when struck and rests when still: no frames asked for then.
+#[test]
+fn it_comes_to_rest() {
+    let Some((mut l, _d)) = look("workshop:4-open") else { return };
+    let t0 = Instant::now();
+    let (wanted, sent) = l.after_redraw(t0);
+    assert!(wanted.is_none() && sent == 0, "at rest it asks for nothing: {wanted:?}");
+    let ch = l.app.studio.audition_channel(l.app.studio.synth);
+    l.app.audition.key_down(ch, 60, 100);
+    let (mut now, mut frames) = (t0, 0);
+    loop {
+        now += Duration::from_millis(16);
+        frames += 1;
+        if l.after_redraw(now).0.is_none() || frames > 60 * 60 {
+            break;
+        }
+    }
+    l.app.audition.key_up(ch, 60);
+    assert!(frames > 20 && frames < 60 * 60, "a note moved it, and it settled: {frames} frames");
+}

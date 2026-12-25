@@ -393,7 +393,7 @@ mod tests {
         s.action("send", |s, k| s.set_send(k, ch, 0, -9.0)).unwrap();
         s.action("vol", |s, k| s.set_volume(k, ch, -4.0)).unwrap();
         s.action("pan", |s, k| s.set_pan(k, ch, -0.3)).unwrap();
-        let p = soundcraft_dsp::plugin_info(&s.instrument(t).unwrap()).unwrap().params[0].clone();
+        let p = soundcraft_dsp::plugin_info(&s.instrument(t).unwrap()).unwrap().params[0];
         s.action("auto", |s, k| s.write_point_of(k, t, p.id, 0, p.max, None).map(drop)).unwrap();
     }
 
@@ -407,7 +407,7 @@ mod tests {
         a.studio
             .action("hits", |s, k| s.add_drum_hits(k, src, &[(0, 0, 240, 110, 0), (1, 960, 240, 64, 2), (7, 480, 120, 30, 0), (3, 1440, 240, 90, 5)]))
             .unwrap();
-        let pad = soundcraft_dsp::plugin_info(&a.studio.instrument(src).unwrap()).unwrap().params[1].clone();
+        let pad = soundcraft_dsp::plugin_info(&a.studio.instrument(src).unwrap()).unwrap().params[1];
         a.studio.action("pad", |s, k| s.set_drum_param(k, pad.id, pad.min)).unwrap();
         mixed(&mut a, ch, src);
         a.studio.toggle_row_mute_of(src, 3);

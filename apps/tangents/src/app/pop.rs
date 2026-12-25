@@ -97,6 +97,7 @@ impl Tangents {
                 self.pop.open = if self.pop.open == Some(t) { None } else { Some(t) };
                 // One thing floats at a time.
                 self.object.open = false;
+                self.contraption.open = None;
             }
             PopMsg::Close => self.pop.open = None,
             PopMsg::Hand(hand) => {
@@ -182,6 +183,9 @@ impl Tangents {
     /// The window's floating layer: the contraption while one is out, else the object's (see
     /// `object`).
     pub(super) fn float_layer(&self) -> Element<'_, Message> {
+        if let Some(out) = self.con_layer() {
+            return out;
+        }
         let Some(t) = self.pop_track() else { return self.object_layer() };
         let (look, feel, bend) = self.pop_shape(t);
         // A note struck on the track pulls the stick as the instrument does: by its velocity,

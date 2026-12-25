@@ -60,6 +60,7 @@ pub mod chord_panel;
 pub mod reveal;
 pub mod computer_keys;
 pub mod context;
+pub(crate) mod contraption;
 pub mod controllers;
 mod device;
 mod device_view;
@@ -504,6 +505,8 @@ pub enum Message {
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
     Pop(pop::PopMsg),
+    /// tg-plate and tg-workshop (see `contraption`).
+    Contraption(contraption::ConMsg),
     /// The bug, out or away (see `bug`); how much it dances (its slider), and the slider let go.
     Bug,
     BugDance(f32),
@@ -784,6 +787,8 @@ pub struct Tangents {
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
     pub(crate) pop: pop::PopState,
+    /// tg-plate and tg-workshop: what floats, the bench, the user's contraptions.
+    pub(crate) contraption: contraption::ContraptionState,
     /// The bug: out or not, how much it dances, what it reflects (see `bug`).
     pub(crate) bug: bug::BugState,
     /// The piano room (see `piano_room`).
@@ -1529,6 +1534,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "object-section" | "object" => return app.look_object(name),
         // tg-pop and its floating contraption (see `pop::look_pop`).
         "pop" | "pop-open" | "pop-wood" => return app.look_pop(name),
+        // tg-plate and tg-workshop (see `contraption::look_contraption`).
+        _ if name.starts_with("plate") || name.starts_with("workshop") => return app.look_contraption(name),
         // The piano room (see `piano_room::look_room`).
         _ if name.starts_with("piano-room") => return app.look_room(name),
         // The bug (see `bug::look_bug`).
@@ -2265,6 +2272,7 @@ impl Tangents {
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
             pop: pop::PopState::default(),
+            contraption: contraption::ContraptionState::new(projects_data.as_deref()),
             bug: bug::BugState::new(prefs.as_ref()),
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
@@ -2746,6 +2754,7 @@ impl Tangents {
             Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
             Message::Pop(m) => self.pop_msg(m),
+            Message::Contraption(m) => self.con_msg(m),
             Message::Bug => self.bug.out = !self.bug.out,
             Message::BugDance(v) => self.bug.dance = v.clamp(0.0, 1.0),
             Message::BugDanceDone => self.keep_bug_dance(),

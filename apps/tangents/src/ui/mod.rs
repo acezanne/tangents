@@ -75,6 +75,8 @@ pub mod puck;
 pub mod part_editor;
 pub mod perf;
 pub mod piano_roll;
+pub mod contraption3d;
+pub mod place_pad;
 pub mod play_strip;
 pub mod popover;
 pub mod qr;

@@ -29,12 +29,12 @@ use crate::model::shapes::{Pt, Shape};
 use crate::model::transform::Mods;
 use crate::studio::{Res, SYNTH, Studio};
 use iced::Point;
-use soundcraft_dsp::plugins::{mid::MID_ID, noise::NOISE_ID, piano::PIANO_ID, pop::POP_ID};
+use soundcraft_dsp::plugins::{mid::MID_ID, noise::NOISE_ID, piano::PIANO_ID, plate::PLATE_ID, pop::POP_ID, workshop::WORKSHOP_ID};
 use soundcraft_engine::model::TrackId;
 
 /// Whether `plugin` is a built-in instrument that takes slides itself (see `Plugin::slide`).
 pub fn takes_slides(plugin: Option<&str>) -> bool {
-    matches!(plugin, Some(p) if p == SYNTH || p == MID_ID || p == PIANO_ID || p == NOISE_ID || p == POP_ID)
+    plugin.is_some_and(|p| [SYNTH, MID_ID, PIANO_ID, NOISE_ID, PLATE_ID, POP_ID, WORKSHOP_ID].contains(&p))
 }
 
 /// Whether shape `s` has a slide on a note.

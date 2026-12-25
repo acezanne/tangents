@@ -19,13 +19,13 @@ pub const MAX_TILT: f32 = 0.2;
 pub const MAX_LIFT: f32 = 0.16;
 /// Rings along the stick, and sides round it.
 const STICK_RINGS: usize = 22;
-const STICK_SIDES: usize = 12;
+pub const STICK_SIDES: usize = 12;
 /// A spring: turns, points a turn, sides of its wire, the coil's and the wire's radius.
 const TURNS: f32 = 4.0;
 const PER_TURN: usize = 12;
-const WIRE_SIDES: usize = 5;
+pub const WIRE_SIDES: usize = 5;
 const COIL_R: f32 = 0.085;
-const WIRE_R: f32 = 0.017;
+pub const WIRE_R: f32 = 0.017;
 
 /// The parts' materials (a vertex's first `side` value; see `pop.wgsl`).
 pub const PLATE: f32 = 0.0;
@@ -33,19 +33,21 @@ pub const STICK: f32 = 1.0;
 pub const SPRING: f32 = 2.0;
 pub const BASE: f32 = 3.0;
 pub const MARK: f32 = 4.0;
+/// `MATERIALS`' surfaces, from this one on (what `ui::contraption3d` draws its bodies in).
+pub const STUFF: f32 = 5.0;
 
-type V3 = [f32; 3];
+pub type V3 = [f32; 3];
 
-fn add(a: V3, b: V3) -> V3 {
+pub fn add(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
-fn sub(a: V3, b: V3) -> V3 {
+pub fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn scale(a: V3, k: f32) -> V3 {
+pub fn scale(a: V3, k: f32) -> V3 {
     [a[0] * k, a[1] * k, a[2] * k]
 }
-fn unit(a: V3) -> V3 {
+pub fn unit(a: V3) -> V3 {
     let l = len(a);
     if l > 1e-9 { scale(a, 1.0 / l) } else { [0.0, 1.0, 0.0] }
 }
@@ -182,7 +184,7 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    fn push(&mut self, pos: V3, normal: V3, part: f32) -> u32 {
+    pub fn push(&mut self, pos: V3, normal: V3, part: f32) -> u32 {
         self.vertices.push(Vertex { pos, normal, side: [part, 0.0] });
         (self.vertices.len() - 1) as u32
     }
@@ -190,7 +192,7 @@ impl Mesh {
     /// A tube along `line`, `radius` thick with `sides` sides; `aside` is a direction the line
     /// never runs along (the frame is set against it); the ends are closed, the last one domed
     /// when `dome`.
-    fn tube(&mut self, line: &[V3], radius: f32, sides: usize, aside: V3, part: f32, dome: bool) {
+    pub fn tube(&mut self, line: &[V3], radius: f32, sides: usize, aside: V3, part: f32, dome: bool) {
         if line.len() < 2 {
             return;
         }
@@ -226,7 +228,7 @@ impl Mesh {
 
     /// A box about `centre` with the half sizes `half`, each face flat; `place` puts a point of
     /// it where it goes and `turn` a direction.
-    fn slab(&mut self, centre: V3, half: V3, part: f32, place: &dyn Fn(V3) -> V3, turn: &dyn Fn(V3) -> V3) {
+    pub fn slab(&mut self, centre: V3, half: V3, part: f32, place: &dyn Fn(V3) -> V3, turn: &dyn Fn(V3) -> V3) {
         for axis in 0..3 {
             for sign in [-1.0f32, 1.0] {
                 let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
@@ -253,7 +255,7 @@ pub fn spring_tops(look: &Look) -> [V3; 4] {
 }
 
 /// A spring's wire from `foot` up to `top`: a coil, however long it has to be.
-fn coil(foot: V3, top: V3) -> Vec<V3> {
+pub fn coil(foot: V3, top: V3) -> Vec<V3> {
     let axis = sub(top, foot);
     let up = unit(axis);
     let u = unit(cross([0.0, 0.0, 1.0], up));
