@@ -55,12 +55,24 @@ impl Strikes {
 
     /// Hands insert `i` of track `t` what strikes it in the block `blk` (call after its parameters
     /// are set and before it processes). `rank`: which of the strip's contraptions it is (the first
-    /// [`FEEDS`] hear other tracks).
+    /// [`FEEDS`] hear other tracks). `rows`, `on_b`: on a split drum track, the rows on chain b
+    /// and whether the insert is on it: only the notes of its own chain strike it (see
+    /// `drum_chains`).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn feed(&mut self, s: &Session, t: &Track, i: usize, rank: usize, slot: &mut PluginSlot, live: &LiveInput<'_>, blk: Block) {
+    pub(crate) fn feed(
+        &mut self,
+        s: &Session,
+        t: &Track,
+        (i, rank): (usize, usize),
+        (rows, on_b): (u16, bool),
+        slot: &mut PluginSlot,
+        live: &LiveInput<'_>,
+        blk: Block,
+    ) {
         super::duck::feed(s, t, (i, rank, true), slot, &mut self.feeds, live, blk);
         if slot.plugin.param("source").unwrap_or(0.0).round() < 1.0 {
-            for &(offset, note, velocity) in &self.own {
+            let device = t.instrument.as_ref().map_or("", |x| x.plugin.as_str());
+            for &(offset, note, velocity) in self.own.iter().filter(|x| super::drum_chains::plays(device, rows, x.1) == on_b) {
                 slot.plugin.key_on(offset.min(blk.frames.saturating_sub(1)), note, velocity);
             }
         }
