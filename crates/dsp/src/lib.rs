@@ -77,7 +77,7 @@ pub enum Taper {
 }
 
 /// Static description of one plugin parameter.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct ParamInfo {
     pub id: &'static str,
     pub name: &'static str,

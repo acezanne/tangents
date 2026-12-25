@@ -1,0 +1,402 @@
+//! A toolkit for contraptions: physical models put together from parts, by config alone.
+//!
+//! A [`Contraption`] is a plain value that says what there is and where: up to [`BODIES`] things
+//! that ring (a plate, a bar, a standing stick, a string, each of a size and a stuff), the
+//! [`Joint`]s between them, felt [`Damper`]s, the [`Exciter`]s that strike or pull them when a
+//! note comes, a [`Transducer`] that shakes one of them with the incoming sound, and the
+//! [`Pickup`]s that listen. There is no code per contraption: tg-plate and tg-workshop's presets
+//! are values of this type (see `presets`), and [`Machine`] runs any of them.
+//!
+//! **How it sounds.** Every body is a bank of damped modes whose frequencies, shapes and losses
+//! come from its stuff and size (see `bodies`). Everything is linear, so one body carries any
+//! number of strikes at once. Modes come in two kinds:
+//! - *tied* modes (see `tied`): the lowest [`tied::EACH`] of a body that a joint holds or that
+//!   the notes tune. They push and pull each other through the joints, so they are stepped
+//!   together, each sample, with the trapezoid rule and a small solve for the joints' forces.
+//! - *free* modes (see `bank`): all others, up to the contraption's `detail`. They only ring,
+//!   so each is one rotation a sample, and there can be more than a thousand of them: what makes
+//!   a large thin plate a reverb.
+//!
+//! **Places** ([`Spot`]) are a body and two shares 0 … 1: along and across a plate; along a bar
+//! or a string; up a stick, and the way it is pulled or read there (0.5 along the plate it stands
+//! on, 0 and 1 across it).
+//!
+//! **Notes** strike the exciters ([`Notes`] says which). With a body to tune
+//! ([`Contraption::tuned`]) each note has a contraption of its own, that body stiffened to the
+//! note's pitch.
+//!
+//! Nothing here allocates once prepared, and a contraption at rest is exactly silent.
+
+mod bank;
+pub mod bodies;
+mod machine;
+pub mod presets;
+mod rig;
+#[cfg(test)]
+mod tests;
+mod tied;
+
+pub use super::pop::{MATERIALS, Material};
+pub use machine::{DETAIL_MAX, Machine, VOICES};
+pub use rig::{Rig, hand};
+
+pub const BODIES: usize = 3;
+pub const JOINTS: usize = 3;
+pub const DAMPERS: usize = 2;
+pub const EXCITERS: usize = 2;
+pub const PICKUPS: usize = 2;
+
+/// What a body is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    None,
+    /// A thin sheet with free edges, held up by four springs.
+    Plate,
+    /// A bar with free ends, held up by two springs.
+    Bar,
+    /// A round rod standing on its foot (on the ground, or on a plate with [`Hold::Stand`]).
+    Stick,
+    /// A string stretched between two fixed ends.
+    String,
+}
+
+pub static KINDS: [&str; 5] = ["none", "plate", "bar", "stick", "string"];
+
+impl Kind {
+    pub fn of(i: usize) -> Kind {
+        [Kind::None, Kind::Plate, Kind::Bar, Kind::Stick, Kind::String].get(i).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// What a body is made of: Young's modulus (GPa), density (kg/m³), loss factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stuff {
+    pub stiffness: f32,
+    pub density: f32,
+    pub loss: f32,
+}
+
+impl Stuff {
+    /// `MATERIALS[i]`.
+    pub const fn of(i: usize) -> Stuff {
+        let m = MATERIALS_BY_VALUE[i];
+        Stuff { stiffness: m[0], density: m[1], loss: m[2] }
+    }
+}
+
+/// `MATERIALS`' values where a constant can read them (a test holds the two together).
+const MATERIALS_BY_VALUE: [[f32; 3]; 5] =
+    [[0.05, 1100.0, 0.15], [3.0, 1200.0, 0.02], [11.0, 600.0, 0.01], [70.0, 2500.0, 0.0015], [200.0, 7850.0, 0.0008]];
+
+/// The springs under a plate or a bar: each one's stiffness (N/m), how far they are on the way
+/// to stopping its bounce (0 … 1), and how far in from the corners (or ends) they stand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Springs {
+    pub stiffness: f32,
+    pub loss: f32,
+    pub place: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub kind: Kind,
+    pub stuff: Stuff,
+    /// Its length, cm.
+    pub size: f32,
+    /// Its length over its width (plates and bars).
+    pub shape: f32,
+    /// Its thickness (or diameter), mm.
+    pub thickness: f32,
+    pub springs: Springs,
+}
+
+impl Body {
+    pub const NONE: Body = Body {
+        kind: Kind::None,
+        stuff: Stuff::of(4),
+        size: 30.0,
+        shape: 1.0,
+        thickness: 1.0,
+        springs: Springs { stiffness: 2000.0, loss: 0.02, place: 0.2 },
+    };
+}
+
+/// A place on a body (see the module text).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// The body's number; none: nowhere (or, for a joint's far end, the ground).
+    pub body: Option<usize>,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Spot {
+    pub const NONE: Spot = Spot { body: None, x: 0.5, y: 0.5 };
+
+    pub const fn on(body: usize, x: f32, y: f32) -> Spot {
+        Spot { body: Some(body), x, y }
+    }
+}
+
+/// How a joint holds two bodies together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hold {
+    #[default]
+    None,
+    /// A spring with some loss between the two places (or between the first and the ground).
+    Spring,
+    /// The first, a stick, stands on the second at that place: its foot turns with the
+    /// second's slope and its swing turns the second back.
+    Stand,
+}
+
+pub static HOLDS: [&str; 3] = ["none", "spring", "stand"];
+
+impl Hold {
+    pub fn of(i: usize) -> Hold {
+        [Hold::None, Hold::Spring, Hold::Stand].get(i).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Joint {
+    pub hold: Hold,
+    pub from: Spot,
+    pub to: Spot,
+    /// A spring's stiffness, N/m, and its loss (0 … 1, as [`Springs::loss`]).
+    pub stiffness: f32,
+    pub loss: f32,
+}
+
+impl Joint {
+    pub const NONE: Joint = Joint { hold: Hold::None, from: Spot::NONE, to: Spot::NONE, stiffness: 5000.0, loss: 0.02 };
+}
+
+/// A felt pad pressed on a body: how hard (0 … 1) and how wide (0 a point … 1 the whole of it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Damper {
+    pub at: Spot,
+    pub amount: f32,
+    pub width: f32,
+}
+
+impl Damper {
+    pub const NONE: Damper = Damper { at: Spot::NONE, amount: 0.0, width: 0.2 };
+}
+
+/// What an exciter does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Way {
+    #[default]
+    None,
+    /// Hits the place with its tip.
+    Strike,
+    /// Pulls the place away and lets it go.
+    Pluck,
+}
+
+pub static WAYS: [&str; 3] = ["none", "strike", "pluck"];
+
+impl Way {
+    pub fn of(i: usize) -> Way {
+        [Way::None, Way::Strike, Way::Pluck].get(i).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// An exciter's tip: how long it stays on what it hits, and what it does there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tip {
+    pub name: &'static str,
+    /// The contact at full velocity and middle weight, seconds.
+    pub contact: f64,
+    /// How much longer a soft hit stays: `velocity^-give`.
+    pub give: f64,
+    /// How hard it bounces back onto a sheet that moves up to meet it (the second hit's share).
+    pub chatter: f64,
+}
+
+/// The tips on offer, hard to soft in no order but the one asked for.
+pub static TIPS: [Tip; 5] = [
+    Tip { name: "wood", contact: 0.000_7, give: 0.2, chatter: 0.12 },
+    Tip { name: "metal", contact: 0.000_16, give: 0.2, chatter: 0.35 },
+    Tip { name: "glass", contact: 0.000_09, give: 0.2, chatter: 0.22 },
+    Tip { name: "felt", contact: 0.003_2, give: 0.45, chatter: 0.0 },
+    Tip { name: "rubber", contact: 0.005_5, give: 0.12, chatter: 0.0 },
+];
+
+/// The tips' names, as a parameter's choices (the same order; a test holds them together).
+pub static TIP_NAMES: [&str; 5] = ["wood", "metal", "glass", "felt", "rubber"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Exciter {
+    pub way: Way,
+    pub at: Spot,
+    /// `TIPS[tip]`.
+    pub tip: usize,
+    /// How heavy it is (0 … 1): heavier stays on longer and hits harder.
+    pub weight: f32,
+    /// How hard a full velocity is (0 … 1).
+    pub force: f32,
+}
+
+impl Exciter {
+    pub const NONE: Exciter = Exciter { way: Way::None, at: Spot::NONE, tip: 0, weight: 0.5, force: 0.7 };
+}
+
+/// What shakes a body with the incoming sound: its level (dB) and the sound's low and high cut
+/// (Hz) before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transducer {
+    pub at: Spot,
+    pub level: f32,
+    pub low_cut: f32,
+    pub high_cut: f32,
+}
+
+impl Transducer {
+    pub const NONE: Transducer = Transducer { at: Spot::NONE, level: 0.0, low_cut: 20.0, high_cut: 20_000.0 };
+}
+
+/// What a pickup reads: where the body is, how fast it moves, or its acceleration over a patch
+/// (as a microphone near it hears it). Dark to bright, about as loud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sense {
+    Position,
+    #[default]
+    Velocity,
+    Air,
+}
+
+pub static SENSES: [&str; 3] = ["position", "velocity", "air"];
+
+impl Sense {
+    pub fn of(i: usize) -> Sense {
+        [Sense::Position, Sense::Velocity, Sense::Air].get(i).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pickup {
+    pub at: Spot,
+    pub sense: Sense,
+    /// dB.
+    pub level: f32,
+}
+
+impl Pickup {
+    pub const NONE: Pickup = Pickup { at: Spot::NONE, sense: Sense::Velocity, level: 0.0 };
+}
+
+/// Which exciters a note strikes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Notes {
+    /// Every one, at once.
+    #[default]
+    Both,
+    /// The first, then the second, in turn.
+    Turns,
+    /// The first below middle c (note 60), the second from there up.
+    Split,
+    /// The first only (the second is for the hand).
+    First,
+}
+
+pub static NOTES: [&str; 4] = ["both", "in turn", "split at c4", "first"];
+
+impl Notes {
+    pub fn of(i: usize) -> Notes {
+        [Notes::Both, Notes::Turns, Notes::Split, Notes::First].get(i).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// A whole contraption (see the module text).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contraption {
+    pub bodies: [Body; BODIES],
+    pub joints: [Joint; JOINTS],
+    pub dampers: [Damper; DAMPERS],
+    pub exciters: [Exciter; EXCITERS],
+    pub transducer: Transducer,
+    pub pickups: [Pickup; PICKUPS],
+    /// The first pickup left and the second right (1) … both in the middle (0).
+    pub width: f32,
+    pub notes: Notes,
+    /// The body the notes tune (its number), if any.
+    pub tuned: Option<usize>,
+    /// How soon a note let go is stopped, where the notes tune a body (0: it rings on).
+    pub release: f32,
+    /// The loss a second every mode has whatever it is made of: what the air takes, and a
+    /// damper over the whole of it.
+    pub air: f32,
+    /// The most modes it may have.
+    pub detail: usize,
+}
+
+impl Contraption {
+    /// Nothing at all: what a contraption is written over.
+    pub const EMPTY: Contraption = Contraption {
+        bodies: [Body::NONE; BODIES],
+        joints: [Joint::NONE; JOINTS],
+        dampers: [Damper::NONE; DAMPERS],
+        exciters: [Exciter::NONE; EXCITERS],
+        transducer: Transducer::NONE,
+        pickups: [Pickup::NONE; PICKUPS],
+        width: 1.0,
+        notes: Notes::Both,
+        tuned: None,
+        release: 0.25,
+        air: 0.35,
+        detail: 1024,
+    };
+
+    /// Body `i`, when there is one.
+    pub fn body(&self, i: usize) -> Option<&Body> {
+        self.bodies.get(i).filter(|b| b.kind != Kind::None)
+    }
+
+    /// Whether `at` is on a body that is there.
+    pub fn there(&self, at: &Spot) -> bool {
+        at.body.is_some_and(|b| self.body(b).is_some())
+    }
+
+    /// Joint `j` as it holds: none where an end is missing, a stick does not stand (a stand's
+    /// first end) or cannot be stood on (its second).
+    pub fn holds(&self, j: usize) -> Hold {
+        let Some(joint) = self.joints.get(j) else { return Hold::None };
+        let kind = |at: &Spot| at.body.and_then(|b| self.body(b)).map(|b| b.kind);
+        match joint.hold {
+            Hold::Spring if kind(&joint.from).is_some() && (joint.to.body.is_none() || kind(&joint.to).is_some()) => Hold::Spring,
+            Hold::Stand if kind(&joint.from) == Some(Kind::Stick) && matches!(kind(&joint.to), Some(Kind::Plate | Kind::Bar)) => Hold::Stand,
+            _ => Hold::None,
+        }
+    }
+
+    /// Whether body `b`'s low modes are stepped with others' (a joint holds it, or the notes
+    /// tune it).
+    pub fn is_tied(&self, b: usize) -> bool {
+        self.body(b).is_some()
+            && (self.tuned == Some(b)
+                || (0..JOINTS).any(|j| self.holds(j) != Hold::None && (self.joints[j].from.body == Some(b) || self.joints[j].to.body == Some(b))))
+    }
+}

@@ -4,6 +4,7 @@ pub mod auto_pan;
 pub mod basics;
 pub mod brick;
 pub mod chop;
+pub mod contraption;
 pub mod drum_sampler;
 pub mod drums;
 pub mod dub;
@@ -18,6 +19,7 @@ pub mod modulation;
 pub mod noise;
 pub mod piano;
 pub mod pitch;
+pub mod plate;
 pub mod pop;
 pub mod reverb;
 pub mod sampler;
@@ -27,6 +29,7 @@ pub mod sunnnnnnn;
 pub mod synth;
 pub mod tune;
 pub mod utility;
+pub mod workshop;
 
 use crate::{Plugin, PluginInfo};
 
@@ -74,6 +77,8 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &mid::MID_INFO,
     &noise::NOISE_INFO,
     &pop::POP_INFO,
+    &plate::PLATE_INFO,
+    &workshop::WORKSHOP_INFO,
     &drums::DRUM_INFO,
     &sampler::SAMPLER_INFO,
     &drum_sampler::DRUM_SAMPLER_INFO,
@@ -123,6 +128,8 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "tg-piano" => Box::new(piano::Piano::new()),
         "tg-mid" => Box::new(mid::Mid::new()),
         "tg-noise" => Box::new(noise::Noise::new()),
+        "tg-plate" => Box::new(plate::Plate::new()),
+        "tg-workshop" => Box::new(workshop::Workshop::new()),
         "tg-pop" => Box::new(pop::Pop::new()),
         "drum_synth" => Box::new(drums::DrumSynth::new()),
         "sampler" => Box::new(sampler::Sampler::new()),

@@ -1,0 +1,327 @@
+use super::presets::{PLATE, POP, PRESETS};
+use super::*;
+use crate::Plugin;
+
+const SR: f32 = 48_000.0;
+
+fn rig(c: Contraption, sr: f32, mix: f32) -> Rig {
+    let mut r = Rig::new();
+    r.prepare(sr, 2, c, 0.0, mix);
+    r
+}
+
+fn run(r: &mut Rig, seconds: f32, sr: f32, mut input: impl FnMut(usize) -> f32) -> [Vec<f32>; 2] {
+    let n = (seconds * sr) as usize;
+    let mut out = [Vec::with_capacity(n), Vec::with_capacity(n)];
+    let mut at = 0;
+    while at < n {
+        let k = 256.min(n - at);
+        let x: Vec<f32> = (0..k).map(|i| input(at + i)).collect();
+        let mut io = vec![x.clone(), x];
+        r.process(&mut io, k);
+        out[0].extend_from_slice(&io[0]);
+        out[1].extend_from_slice(&io[1]);
+        at += k;
+    }
+    out
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+}
+
+/// Noise with as much in every octave (seven one-poles; no two seeds alike).
+fn pink(seed: u32) -> impl FnMut(usize) -> f32 {
+    let mut s = seed | 1;
+    let mut b = [0.0f32; 7];
+    move |_| {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        let w = (s as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        b[0] = 0.99886 * b[0] + w * 0.0555179;
+        b[1] = 0.99332 * b[1] + w * 0.0750759;
+        b[2] = 0.96900 * b[2] + w * 0.153852;
+        b[3] = 0.86650 * b[3] + w * 0.3104856;
+        b[4] = 0.55000 * b[4] + w * 0.5329522;
+        b[5] = -0.7616 * b[5] - w * 0.0168980;
+        let y = b.iter().sum::<f32>() + w * 0.5362;
+        b[6] = w * 0.115926;
+        y * 0.11
+    }
+}
+
+/// How much of `hz` there is in `x`.
+fn tone(x: &[f32], hz: f64, sr: f32) -> f64 {
+    let w = std::f64::consts::TAU * hz / f64::from(sr);
+    let (mut re, mut im) = (0.0, 0.0);
+    let n = x.len() as f64;
+    for (i, v) in x.iter().enumerate() {
+        let win = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n).cos();
+        re += f64::from(*v) * win * (w * i as f64).cos();
+        im += f64::from(*v) * win * (w * i as f64).sin();
+    }
+    (re * re + im * im).sqrt() * 4.0 / n
+}
+
+fn plate(size: f32, thickness: f32, material: usize) -> Contraption {
+    let mut c = PLATE;
+    c.bodies[0].size = size;
+    c.bodies[0].thickness = thickness;
+    c.bodies[0].stuff = Stuff::of(material);
+    c
+}
+
+#[test]
+fn the_constants_the_configs_read_are_the_tables() {
+    for (i, m) in MATERIALS.iter().enumerate() {
+        assert_eq!(Stuff::of(i), Stuff { stiffness: m.stiffness, density: m.density, loss: m.damping });
+    }
+    assert_eq!(TIPS.map(|t| t.name), TIP_NAMES);
+}
+
+#[test]
+fn tg_pop_put_together_from_parts_sounds_as_the_device() {
+    for (note, velocity) in [(48u8, 60u8), (60, 100), (71, 127)] {
+        let mut a = super::super::pop::Pop::new();
+        a.prepare(SR, 256, 2);
+        a.note_on(0, note, velocity);
+        let mut io = vec![vec![0.0f32; 48_000]; 2];
+        a.process(&mut io, 48_000);
+        let mut b = rig(POP, SR, 1.0);
+        b.note_on(0, note, velocity);
+        let y = run(&mut b, 1.0, SR, |_| 0.0);
+        for (x, y) in io.iter().zip(&y) {
+            let apart: Vec<f32> = x.iter().zip(y).map(|(x, y)| x - y).collect();
+            assert!(rms(x) > 0.005, "it sounds");
+            println!("{note} {:.4} {:.4} {:.4}", rms(&apart) / rms(x), rms(y) / rms(x), rms(&apart[..4800]) / rms(&x[..4800]));
+            assert!(rms(&apart) < 0.25 * rms(x), "note {note}: {:.5} of {:.5}", rms(&apart), rms(x));
+        }
+    }
+}
+
+#[test]
+fn no_contraption_gains_energy_and_each_comes_to_exact_rest() {
+    for p in &PRESETS {
+        let mut c = p.contraption;
+        // (Air enough that the wait is short.)
+        c.air = 12.0;
+        let mut r = rig(c, SR, 1.0);
+        for note in [50, 61, 74] {
+            r.note_on(0, note, 127);
+        }
+        let _ = run(&mut r, 0.1, SR, |_| 0.0);
+        let mut was = r.machine().energy();
+        assert!(was > 1e-6, "{}: struck", p.name);
+        for _ in 0..40 {
+            let _ = run(&mut r, 0.01, SR, |_| 0.0);
+            let now = r.machine().energy();
+            assert!(now <= was * 1.0001, "{}: {now} after {was}", p.name);
+            was = now;
+        }
+        let _ = run(&mut r, 4.0, SR, |_| 0.0);
+        assert!(r.machine().at_rest(), "{}", p.name);
+        let y = run(&mut r, 0.1, SR, |_| 0.0);
+        assert!(y.iter().flatten().all(|v| v.abs() < 1e-6), "{}", p.name);
+    }
+}
+
+#[test]
+fn music_through_a_plate_comes_out_about_as_loud_whatever_the_plate() {
+    let mut heard = Vec::new();
+    for (size, thickness, material) in [(100.0, 0.5, 4), (30.0, 0.5, 4), (250.0, 2.0, 4), (80.0, 3.0, 3), (100.0, 3.0, 2)] {
+        let mut r = rig(plate(size, thickness, material), SR, 1.0);
+        let y = run(&mut r, 3.0, SR, pink(9));
+        heard.push(rms(&y[0][48_000..]).max(rms(&y[1][48_000..])));
+    }
+    let (lo, hi) = heard.iter().fold((f32::MAX, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+    let mut p = pink(9);
+    let dry = rms(&(0..96_000).map(&mut p).collect::<Vec<_>>());
+    assert!(hi < 4.0 * lo, "within 12 db of each other: {heard:?}");
+    assert!(lo > 0.15 * dry && hi < 1.5 * dry, "{heard:?} against {dry}");
+}
+
+#[test]
+fn a_larger_thinner_plate_is_denser_and_more_damping_ends_it_sooner() {
+    let modes = |c: Contraption| rig(c, SR, 1.0).machine().modes().1;
+    assert!(modes(plate(100.0, 0.5, 4)) > 4 * modes(plate(20.0, 2.0, 4)));
+    let tail = |air: f32| {
+        let mut r = rig(Contraption { air, ..PLATE }, SR, 1.0);
+        let _ = run(&mut r, 1.0, SR, pink(3));
+        let y = run(&mut r, 1.0, SR, |_| 0.0);
+        rms(&y[0][24_000..]) / rms(&y[0][..4_800])
+    };
+    assert!(tail(12.0) < 0.2 * tail(0.5));
+}
+
+#[test]
+fn stiffer_springs_lift_the_lowest_modes() {
+    // The share of a soft knock under 60 Hz.
+    let deep = |stiffness: f32| {
+        let mut c = PLATE;
+        c.bodies[0].springs.stiffness = stiffness;
+        c.exciters[0].tip = 4;
+        let mut r = rig(c, SR, 1.0);
+        r.note_on(0, 60, 100);
+        let y = &run(&mut r, 0.6, SR, |_| 0.0)[0];
+        (26..60).map(|hz| tone(y, f64::from(hz), SR)).sum::<f64>() / f64::from(rms(y))
+    };
+    let (soft, stiff) = (deep(20.0), deep(200_000.0));
+    assert!(stiff < 0.6 * soft, "{stiff} after {soft}");
+}
+
+#[test]
+fn a_thinned_plate_keeps_its_highs() {
+    // The high half of the hearing of a plate with three times the modes, thinned or not.
+    let highs = |detail: usize| {
+        let mut r = rig(
+            Contraption { detail, transducer: Transducer { low_cut: 2000.0, high_cut: 20_000.0, ..PLATE.transducer }, ..plate(45.0, 0.8, 4) },
+            SR,
+            1.0,
+        );
+        let y = run(&mut r, 2.0, SR, pink(5));
+        rms(&y[0][24_000..])
+    };
+    let (all, thinned) = (highs(DETAIL_MAX), highs(DETAIL_MAX / 3));
+    assert!(thinned > 0.6 * all && thinned < 1.6 * all, "{thinned} for {all}");
+}
+
+#[test]
+fn a_joint_carries_the_sound_from_one_body_to_another() {
+    let two = PRESETS[4].contraption;
+    let mut cut = two;
+    cut.joints[0].hold = Hold::None;
+    let struck = |c: Contraption| {
+        let mut r = rig(c, SR, 1.0);
+        r.note_on(0, 48, 127);
+        rms(&run(&mut r, 0.5, SR, |_| 0.0)[0])
+    };
+    assert!(struck(two) > 1e-3);
+    assert_eq!(struck(cut), 0.0, "the glass is not heard in the steel without its spring");
+}
+
+#[test]
+fn a_tuned_body_plays_the_notes_pitch() {
+    for (which, note) in [(0usize, 55u8), (0, 64), (3, 57), (3, 69)] {
+        let mut r = rig(PRESETS[which].contraption, SR, 1.0);
+        r.note_on(0, note, 90);
+        let y = run(&mut r, 0.5, SR, |_| 0.0);
+        let hz = 440.0 * 2f64.powf((f64::from(note) - 69.0) / 12.0);
+        let at = |cents: f64| tone(&y[0], hz * 2f64.powf(cents / 1200.0), SR);
+        let best = (-60..=60).map(f64::from).max_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap();
+        assert!(best.abs() <= 6.0, "{} note {note}: {best} cents off", PRESETS[which].name);
+    }
+}
+
+#[test]
+fn the_tips_go_from_dull_to_bright() {
+    // (The share of a hit above 2 kHz.)
+    let bright = |tip: usize| {
+        let mut c = PLATE;
+        c.exciters[0].tip = tip;
+        c.exciters[1] = Exciter::NONE;
+        let mut r = rig(c, SR, 1.0);
+        r.note_on(0, 60, 100);
+        let y = &run(&mut r, 0.3, SR, |_| 0.0)[0];
+        let step: Vec<f32> = y.windows(2).map(|w| w[1] - w[0]).collect();
+        rms(&step) / rms(y)
+    };
+    let by: Vec<f32> = (0..TIPS.len()).map(bright).collect();
+    let [wood, metal, glass, felt, rubber] = by[..] else { panic!() };
+    assert!(rubber < felt && felt < wood && wood < metal && metal < glass, "{by:?}");
+}
+
+#[test]
+fn notes_go_to_the_exciters_they_are_for() {
+    // The first strikes a body that is heard, the second one that is not.
+    let mut c = PLATE;
+    c.bodies[1] = c.bodies[0];
+    c.exciters[1].at = Spot::on(1, 0.5, 0.4);
+    let heard = |notes: Notes, played: &[u8]| {
+        let mut r = rig(Contraption { notes, ..c }, SR, 1.0);
+        let mut out = Vec::new();
+        for n in played {
+            r.reset_sound();
+            r.note_on(0, *n, 100);
+            out.push(rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]) > 0.0);
+        }
+        out
+    };
+    assert_eq!(heard(Notes::Both, &[40, 80]), [true, true]);
+    assert_eq!(heard(Notes::First, &[40, 80]), [true, true]);
+    assert_eq!(heard(Notes::Split, &[59, 60]), [true, false]);
+    assert_eq!(heard(Notes::Turns, &[60, 60, 60]), [true, false, true]);
+}
+
+#[test]
+fn a_moved_pickup_fades_and_a_resized_plate_rings_on() {
+    let step = |r: &mut Rig, c: Contraption| {
+        r.set(c, 0.0, 1.0);
+        let y = run(r, 0.02, SR, |_| 0.0);
+        y[0].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    let mut c = PLATE;
+    c.exciters[0].tip = 4;
+    let mut r = rig(c, SR, 1.0);
+    r.note_on(0, 60, 127);
+    let _ = run(&mut r, 0.3, SR, |_| 0.0);
+    let still = step(&mut r, c);
+    let mut moved = c;
+    moved.pickups[0].at = Spot::on(0, 0.9, 0.9);
+    let jumped = step(&mut r, moved);
+    assert!(jumped < 12.0 * still, "{jumped} against {still}: no click");
+    moved.bodies[0].size = 60.0;
+    let _ = step(&mut r, moved);
+    assert!(rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]) > 1e-3, "it goes on ringing");
+}
+
+#[test]
+fn hits_told_early_wait_for_their_time() {
+    let mut r = rig(PLATE, SR, 1.0);
+    r.note_on(1000, 60, 100);
+    let y = run(&mut r, 0.05, SR, |_| 0.0);
+    let first = y[0].iter().position(|v| *v != 0.0).unwrap();
+    assert!((1000..1004).contains(&first), "{first}");
+}
+
+/// Everything at its ends and beyond, at every rate: bounded, finite, no panic.
+#[test]
+fn nothing_sent_breaks_it() {
+    let info = &super::super::workshop::WORKSHOP_INFO;
+    let mut s = 0x9E37_79B9u32;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        s
+    };
+    for (round, sr) in [44_100.0, 48_000.0, 96_000.0, 192_000.0, 8000.0].into_iter().cycle().take(40).enumerate() {
+        let mut w = crate::create(info.id).unwrap();
+        w.prepare(sr, 64, 2);
+        for step in 0..6 {
+            for p in info.params {
+                let v = match next() % 5 {
+                    0 => p.min,
+                    1 => p.max,
+                    2 => f32::NAN,
+                    3 => p.from_normalized((next() % 1000) as f32 / 999.0),
+                    _ => continue,
+                };
+                w.set_param(p.id, v);
+            }
+            for cc in 20..28 {
+                w.midi((next() % 100) as usize, [0xB0, cc, (next() % 128) as u8]);
+            }
+            w.note_on((next() % 5000) as usize, (next() % 128) as u8, (next() % 128) as u8);
+            w.key_on(3, 60, 100);
+            w.note_off(9, 60);
+            let bad = if step == 3 { f32::NAN } else { 1.0 };
+            w.set_param("mix", 100.0);
+            for _ in 0..4 {
+                let mut io = vec![(0..512).map(|i| if i % 7 == 0 { bad } else { -1.0 }).collect::<Vec<f32>>(); 2];
+                w.process(&mut io, 512);
+                assert!(io.iter().flatten().all(|v| v.is_finite() && v.abs() <= 2.0), "round {round} step {step}");
+            }
+        }
+    }
+}
