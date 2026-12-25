@@ -90,8 +90,16 @@ impl Stuff {
 }
 
 /// `MATERIALS`' values where a constant can read them (a test holds the two together).
-const MATERIALS_BY_VALUE: [[f32; 3]; 5] =
-    [[0.05, 1100.0, 0.15], [3.0, 1200.0, 0.02], [11.0, 600.0, 0.01], [70.0, 2500.0, 0.0015], [200.0, 7850.0, 0.0008]];
+const MATERIALS_BY_VALUE: [[f32; 3]; 8] = [
+    [0.05, 1100.0, 0.15],
+    [3.0, 1200.0, 0.02],
+    [11.0, 600.0, 0.01],
+    [70.0, 2500.0, 0.0015],
+    [200.0, 7850.0, 0.0008],
+    [120.0, 8960.0, 0.002],
+    [69.0, 2700.0, 0.0005],
+    [78.0, 19_300.0, 0.003],
+];
 
 /// The springs under a plate or a bar: each one's stiffness (N/m), how far they are on the way
 /// to stopping its bounce (0 … 1), and how far in from the corners (or ends) they stand.
@@ -316,13 +324,37 @@ pub enum Notes {
     Split,
     /// The first only (the second is for the hand).
     First,
+    /// Each note has a place of its own on the body the first is over, struck with its tip as the
+    /// hand knocks there (see [`note_at`]): how knocks are kept as notes.
+    Place,
 }
 
-pub static NOTES: [&str; 4] = ["both", "in turn", "split at c4", "first"];
+pub static NOTES: [&str; 5] = ["both", "in turn", "split at c4", "first", "by place"];
+
+/// The first note of the second exciter's where they are split ([`Notes::Split`]): middle c.
+pub const SPLIT: u8 = 60;
+
+/// The places notes have ([`Notes::Place`]): the twelve notes of an octave along the body, the
+/// octaves across it.
+pub const PLACES: [u8; 2] = [12, 10];
+/// The note that is exciter 1 itself, where it stands; the next one is the second.
+pub const EXCITER_NOTE: u8 = PLACES[0] * PLACES[1];
+
+/// The note nearest the place `at` (0 … 1 each way).
+pub fn note_at(at: [f32; 2]) -> u8 {
+    let cell = |v: f32, n: u8| ((v.clamp(0.0, 1.0) * f32::from(n)) as u8).min(n - 1);
+    cell(at[0], PLACES[0]) + PLACES[0] * cell(at[1], PLACES[1])
+}
+
+/// The place `note` has; none for the exciters' own notes and those over them.
+pub fn place_of(note: u8) -> Option<[f32; 2]> {
+    let middle = |i: u8, n: u8| (f32::from(i) + 0.5) / f32::from(n);
+    (note < EXCITER_NOTE).then(|| [middle(note % PLACES[0], PLACES[0]), middle(note / PLACES[0], PLACES[1])])
+}
 
 impl Notes {
     pub fn of(i: usize) -> Notes {
-        [Notes::Both, Notes::Turns, Notes::Split, Notes::First].get(i).copied().unwrap_or_default()
+        [Notes::Both, Notes::Turns, Notes::Split, Notes::First, Notes::Place].get(i).copied().unwrap_or_default()
     }
 
     pub fn index(self) -> usize {

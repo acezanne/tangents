@@ -38,7 +38,7 @@ macro_rules! body {
         [
             choice(concat!("body", $n), concat!("Body ", $n), &KINDS, D.bodies[$i].kind as usize),
             log(concat!("body", $n, "_stiffness"), concat!("Body ", $n, " Stiffness"), 0.01, 300.0, D.bodies[$i].stuff.stiffness, Unit::None),
-            log(concat!("body", $n, "_density"), concat!("Body ", $n, " Density"), 100.0, 12_000.0, D.bodies[$i].stuff.density, Unit::None),
+            log(concat!("body", $n, "_density"), concat!("Body ", $n, " Density"), 100.0, 20_000.0, D.bodies[$i].stuff.density, Unit::None),
             log(concat!("body", $n, "_loss"), concat!("Body ", $n, " Loss"), 0.0001, 0.3, D.bodies[$i].stuff.loss, Unit::None),
             log(concat!("body", $n, "_size"), concat!("Body ", $n, " Size"), 3.0, 300.0, D.bodies[$i].size, Unit::None),
             log(concat!("body", $n, "_shape"), concat!("Body ", $n, " Shape"), 1.0, 20.0, D.bodies[$i].shape, Unit::None),

@@ -10,7 +10,8 @@
 //! say where (64 the middle), [`hand::BODY`] on which body, [`hand::HARD`] how hard a knock is or
 //! how high a stick is taken; [`hand::KNOCK`] and [`hand::PLUCK`] do it when their value changes
 //! to anything but 0 (so a host sending its controllers again does nothing), and [`hand::HOLD`]
-//! above 0 is a hand laid on it. They are tg-pop's numbers, and one more.
+//! above 0 is a hand laid on it; after [`hand::WITH`] a knock is an exciter set off. They are
+//! tg-pop's numbers, and a few more.
 
 use super::super::pop::{self, soft};
 use super::bank::CHUNK;
@@ -32,6 +33,8 @@ pub mod hand {
     pub const DEVICE: u8 = 26;
     pub const INSTRUMENT: u8 = 127;
     pub const BODY: u8 = 27;
+    /// What the next knock is: 0 the hand itself, else that exciter (1, 2) where it stands.
+    pub const WITH: u8 = 28;
 }
 
 /// Events waiting at most.
@@ -61,6 +64,7 @@ pub struct Rig {
     aim: [f32; 2],
     hard: f32,
     body: usize,
+    with: usize,
     /// Whether the hand is on this device and not on another of the track's.
     mine: bool,
     last: [u8; 2],
@@ -89,6 +93,7 @@ impl Rig {
             aim: [0.0; 2],
             hard: 1.0,
             body: 0,
+            with: 0,
             mine: true,
             last: [0; 2],
             level: Smoother::new(GAIN),
@@ -216,13 +221,17 @@ impl Rig {
         let share = f32::from(value.min(127)) / 127.0;
         match cc {
             hand::DEVICE => self.mine = value == hand::INSTRUMENT,
-            hand::X..=hand::HOLD | hand::BODY if !self.mine => {}
+            hand::X..=hand::HOLD | hand::BODY | hand::WITH if !self.mine => {}
             hand::X => self.aim[0] = pop::aim_of(value),
             hand::Y => self.aim[1] = pop::aim_of(value),
             hand::HARD => self.hard = share,
             hand::BODY => self.body = usize::from(value),
+            hand::WITH => self.with = usize::from(value),
             hand::KNOCK => {
-                if value != 0 && value != self.last[1] {
+                let struck = value != 0 && value != self.last[1];
+                if let (true, Some(e)) = (struck, self.with.checked_sub(1)) {
+                    self.machine.trigger(e, (self.hard * 127.0).round().clamp(1.0, 127.0) as u8);
+                } else if struck {
                     let at = Spot::on(self.body, 0.5 + 0.5 * self.aim[0], 0.5 + 0.5 * self.aim[1]);
                     self.machine.by_hand(Way::Strike, at, self.tip(), self.hard);
                 }
