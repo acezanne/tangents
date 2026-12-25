@@ -67,6 +67,13 @@ pub enum SessMsg {
     /// A strip of the page pressed or dragged at a fraction of the length, and let go.
     Seek(f32),
     SeekEnd,
+    /// The page's loop area as a drag in its ruler has it (frames; none: cleared), and the
+    /// drag let go (see `session_loop`).
+    Loop(Option<(u64, u64)>),
+    LoopEnd,
+    /// A click in the page's ruler: the playhead put at a fraction of the length (playback
+    /// goes on from there).
+    Place(f32),
     /// How the second strip shows the sound.
     Style(crate::model::sound_view::Style),
     /// A strip's vertical zoom: its slider moved (0 … 1) and let go, or the wheel over it.

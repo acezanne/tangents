@@ -27,6 +27,7 @@
 use crate::ui::theme::Typeset as _;
 use super::arrange_doc::{Edit, Live};
 use super::scoped::{Scope, Scoped};
+use super::session_loop::{Loop, Ruled, Ruler};
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
 use crate::model::note_colour::ColourBy;
@@ -37,7 +38,7 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Task, Theme, keyboard, mouse};
 use soundcraft_engine::model::{AutoParam, ClipContent, Session, TrackKind};
-use soundcraft_playback::session_rec::Listening;
+use soundcraft_playback::session_rec::{Lap, Listening};
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,8 +68,16 @@ pub enum ArrMsg {
     Ab,
     Seek(f64),
     SeekEnd,
-    /// Zoom by a factor (around the playhead), back to all of it, scroll by seconds.
+    /// A click in the ruler: the playhead put at a time (playback goes on from there).
+    Place(f64),
+    /// The loop area as a drag in the ruler has it (frames; none: cleared), and the drag let
+    /// go (see `session_loop`).
+    Loop(Option<(u64, u64)>),
+    LoopEnd,
+    /// Zoom by a factor (around the playhead, or around a time: the wheel's), back to all of
+    /// it, scroll by seconds.
     Zoom(f32),
+    ZoomAt(f32, f64),
     Fit,
     Scroll(f64),
     /// A track's lane opened or closed; its next parameter.
@@ -183,13 +192,23 @@ pub struct ArrView {
     resume: bool,
     /// The arrangement as a document (none: it could only be read; its bounce plays).
     pub live: Option<Live>,
-    /// What a listening of the live arrangement began at: the frame, and the arrangement's
-    /// frames in one of the output's.
-    pub(super) playing: Option<(u64, f64)>,
+    /// What a listening of the live arrangement began at: the frame, the arrangement's
+    /// frames in one of the output's, and the lap it goes round or ends after.
+    pub(super) playing: Option<(u64, f64, Option<Lap>)>,
     /// The block picked, the track picked, the lanes' tool.
     pub selected: Option<u64>,
     pub row: Option<u64>,
     pub pencil: bool,
+    /// Its loop: the toolbar's switch and the area dragged in the ruler (see `session_loop`).
+    pub lap: Loop,
+    /// The recording's length and tempo, and the arrangement's frames in one of the
+    /// recording's (another than 1 once the arrangement has a tempo of its own: `session`
+    /// then has the arrangement's length and tempo, see [`ArrView::retime`]).
+    pub(super) recorded: (u64, f64),
+    pub(super) scale: f64,
+    /// The tracks' colours: their channels' in the project (a track it no longer has: the
+    /// arrangement's own).
+    pub(super) inks: std::collections::HashMap<u64, Color>,
 }
 
 impl ArrView {
@@ -199,18 +218,52 @@ impl ArrView {
 
     /// The arrangement's frame `l` is at.
     pub(super) fn frame_of(&self, l: &Listening) -> u64 {
-        match self.playing {
-            Some((from, k)) => (from + (l.position() as f64 * k).round() as u64).min(self.session.frames),
-            None => l.position(),
+        let at = match self.playing {
+            Some((from, k, lap)) => {
+                let moved = (l.position() as f64 * k).round() as u64;
+                lap.map_or(from.saturating_add(moved), |lap| lap.at(from, moved))
+            }
+            // The recording (or a bounce): where its file is, on the arrangement's timeline.
+            None => (l.position() as f64 * self.scale).round() as u64,
+        };
+        at.min(self.session.frames)
+    }
+
+    /// The arrangement's tempo is `bpm`: its length follows (as many bars as the recording),
+    /// and with it the playhead, the loop area and what is in view.
+    pub(super) fn retime(&mut self, bpm: f64) {
+        let scale = if bpm > 0.0 && self.recorded.1 > 0.0 { self.recorded.1 / bpm } else { 1.0 };
+        if (scale - self.scale).abs() < 1e-12 {
+            return;
         }
+        let k = scale / self.scale;
+        self.scale = scale;
+        self.session.bpm = bpm;
+        self.session.frames = (self.recorded.0 as f64 * scale).round() as u64;
+        self.session.seconds = self.session.frames as f64 / f64::from(self.session.rate.max(1));
+        self.bar_frames = self.session.bar_frames();
+        self.at = ((self.at as f64 * k).round() as u64).min(self.session.frames);
+        (self.left, self.span) = (self.left * k, self.span * k);
+        self.lap = self.lap.scaled(k);
     }
 
     /// The rows read again from the arrangement as it is now (every track shown stays shown).
     pub(super) fn read(&mut self, s: &Session) {
+        self.retime(s.tempo.tempo_at_tick(0));
         let shown: Vec<u64> = self.rows.iter().map(|r| r.id).collect();
         self.rows = rows_of(s, &shown);
+        self.paint();
         if self.selected.is_some_and(|c| !self.rows.iter().any(|r| r.blocks.iter().any(|b| b.id == c))) {
             self.selected = None;
+        }
+    }
+
+    /// The rows in their channels' colours.
+    fn paint(&mut self) {
+        for r in &mut self.rows {
+            if let Some(c) = self.inks.get(&r.id) {
+                r.color = *c;
+            }
         }
     }
 
@@ -447,7 +500,15 @@ impl Tangents {
         let span = session.seconds.max(0.001);
         let rows = rows_of(&s, &[]);
         let row = rows.first().map(|r| r.id);
-        let live = Some(self.arr_doc_open(s, &meta));
+        // Each track in its channel's colour in the project (one the project still has).
+        let colours: Vec<(u64, Color)> = {
+            let project = self.studio.engine.session_arc();
+            s.tracks.iter().filter(|t| project.track(t.id).is_some()).map(|t| (t.id.0, self.track_color(t.id))).collect()
+        };
+        let inks = colours.iter().map(|(t, c)| (*t, theme::track_ink(*c))).collect();
+        let bpm = s.tempo.tempo_at_tick(0);
+        let recorded = (session.frames, session.bpm);
+        let live = Some(self.arr_doc_open(s, &meta, &colours));
         self.sess.arr = Some(ArrView {
             dir: dir.to_path_buf(),
             rows,
@@ -467,7 +528,17 @@ impl Tangents {
             selected: None,
             row: None,
             pencil: false,
+            lap: Loop::default(),
+            recorded,
+            scale: 1.0,
+            inks,
         });
+        if let Some(v) = &mut self.sess.arr {
+            // (One kept with a tempo of its own.)
+            v.retime(bpm);
+            v.paint();
+        }
+        self.tempo_text = super::fmt_bpm(bpm);
         if let Some(t) = row {
             self.arr_row(t);
         }
@@ -526,7 +597,23 @@ impl Tangents {
                     self.arr_listen();
                 }
             }
-            ArrMsg::Zoom(k) => self.arr_zoom(k),
+            ArrMsg::Place(secs) => {
+                let _ = self.arr_msg(ArrMsg::Seek(secs));
+                return self.arr_msg(ArrMsg::SeekEnd);
+            }
+            ArrMsg::Loop(area) => {
+                if let Some(v) = &mut self.sess.arr {
+                    v.lap.set(area);
+                }
+                // (A cleared area has no drag to end.)
+                if area.is_none() {
+                    self.arr_replay();
+                }
+            }
+            // The area let go: what plays goes on round it (or to its end).
+            ArrMsg::LoopEnd => self.arr_replay(),
+            ArrMsg::Zoom(k) => self.arr_zoom(k, None),
+            ArrMsg::ZoomAt(k, secs) => self.arr_zoom(k, Some(secs)),
             ArrMsg::Fit => {
                 if let Some(v) = &mut self.sess.arr {
                     v.span = v.total();
@@ -649,9 +736,44 @@ impl Tangents {
         self.start_job(work);
     }
 
-    fn arr_zoom(&mut self, k: f32) {
+    /// Playback goes on from where it is, as the loop is now.
+    fn arr_replay(&mut self) {
+        if self.arr_stop() {
+            self.arr_listen();
+        }
+    }
+
+    /// The toolbar's loop switch, the view's while it shows.
+    pub(super) fn arr_loop_toggle(&mut self) {
+        let playing = self.arr_stop();
+        if let Some(v) = &mut self.sess.arr {
+            v.lap.on = !v.lap.on;
+        }
+        if playing {
+            self.arr_listen();
+        }
+    }
+
+    /// The toolbar's "to the start": the loop area's, else the arrangement's.
+    pub(super) fn arr_to_start(&mut self) {
+        let playing = self.arr_stop();
+        if let Some(v) = &mut self.sess.arr {
+            v.at = v.lap.start(v.session.frames);
+            // (Into view.)
+            let secs = v.at as f64 / f64::from(v.session.rate.max(1));
+            if secs < v.left || secs > v.left + v.span {
+                v.left = secs.clamp(0.0, (v.total() - v.span).max(0.0));
+            }
+        }
+        if playing {
+            self.arr_listen();
+        }
+    }
+
+    /// Zoomed by `k` around the time `about` (none: the playhead), which stays where it is.
+    fn arr_zoom(&mut self, k: f32, about: Option<f64>) {
         let Some(v) = &mut self.sess.arr else { return };
-        let head = v.head() as f64 / f64::from(v.session.rate.max(1));
+        let head = about.unwrap_or_else(|| v.head() as f64 / f64::from(v.session.rate.max(1)));
         let span = (v.span / f64::from(k)).clamp((v.total() / 256.0).max(0.05).min(v.total()), v.total());
         let rel = ((head - v.left) / v.span).clamp(0.0, 1.0);
         v.left = (head - rel * span).clamp(0.0, (v.total() - span).max(0.0));
@@ -679,27 +801,37 @@ impl Tangents {
         let listen = Arc::clone(&self.sess.listen);
         Scoped::main(&self.player).stop();
         let Some(v) = &mut self.sess.arr else { return };
-        if v.at >= v.session.frames {
-            v.at = 0;
-        }
+        // Round its loop area, or to that area's end (see `session_loop`).
+        let frames = v.session.frames;
+        v.at = v.lap.begin(v.at, frames);
+        let lap = v.lap.lap(frames);
+        // A file's frames: the recording's, whatever the arrangement's tempo.
+        let scale = v.scale.max(1e-9);
+        let of_file = |x: u64| (x as f64 / scale).round() as u64;
+        let file_lap = lap.map(|l| Lap { from: of_file(l.from), to: of_file(l.to), round: l.round });
         let started = match (&v.live, v.arranged, &v.session.mastering) {
             // The arrangement as it is now, rendered as it plays.
             (Some(live), true, _) => {
                 let k = f64::from(v.session.rate.max(1)) / f64::from(live.out_rate);
-                let total = ((v.session.frames - v.at) as f64 / k).ceil() as u64;
+                let frame = |x: u64| i64::try_from(x).unwrap_or(i64::MAX);
+                let (end, round, total) = match lap {
+                    Some(l) if l.round => (None, Some(soundcraft_time::Range::new(frame(l.from), frame(l.to))), u64::MAX),
+                    Some(l) => (Some(frame(l.to)), None, ((l.to - v.at) as f64 / k).ceil() as u64),
+                    None => (None, None, ((frames - v.at) as f64 / k).ceil() as u64),
+                };
                 if let Some(p) = Scoped::alt(&self.player) {
-                    p.play(i64::try_from(v.at).unwrap_or(0), None, None);
+                    p.play(frame(v.at), end, round);
                 }
-                v.playing = Some((v.at, k));
+                v.playing = Some((v.at, k, lap));
                 Listening::start_driven(&listen, Arc::clone(&live.driver), total, live.out_rate)
             }
-            (None, true, _) => Listening::start(&listen, &v.dir.join(un::BOUNCE_FILE), v.at),
+            (None, true, _) => Listening::start_lap(&listen, &v.dir.join(un::BOUNCE_FILE), of_file(v.at), file_lap),
             // The recording as its page plays it: through its mastering.
             (_, false, Some(m)) => {
-                let chain = soundcraft_mix::mastering::Chain::new(v.session.rate, v.session.bpm, &m.chain);
-                Listening::start_through(&listen, &v.dir.join(ss::MASTER), v.at, &m.through(Arc::new(Mutex::new(chain))))
+                let chain = soundcraft_mix::mastering::Chain::new(v.session.rate, v.recorded.1, &m.chain);
+                Listening::start_through_lap(&listen, &v.dir.join(ss::MASTER), of_file(v.at), &m.through(Arc::new(Mutex::new(chain))), file_lap)
             }
-            (_, false, None) => Listening::start(&listen, &v.dir.join(ss::MASTER), v.at),
+            (_, false, None) => Listening::start_lap(&listen, &v.dir.join(ss::MASTER), of_file(v.at), file_lap),
         };
         match started {
             Ok(l) => v.listening = Some(l),
@@ -717,7 +849,7 @@ impl Tangents {
         if self.sess.arr.as_ref().is_some_and(|v| v.listening.as_ref().is_some_and(Listening::finished)) {
             self.arr_stop();
             if let Some(v) = &mut self.sess.arr {
-                v.at = 0;
+                v.at = v.lap.start(v.session.frames);
             }
         }
     }
@@ -787,16 +919,8 @@ impl Tangents {
     pub(super) fn arrange_view<'a>(&'a self, v: &'a ArrView) -> Element<'a, Message> {
         let a = |m: ArrMsg| Message::Sess(SessMsg::Arr(m));
         let back = crate::ui::controls::action(format!("back to {}", crate::ui::tile::short(&v.session.name, 30)), Some(a(ArrMsg::Close)));
-        let playing = v.listening.is_some();
-        let play = button(
-            container(crate::ui::icons::icon(if playing { crate::ui::icons::Icon::Stop } else { crate::ui::icons::Icon::Play }, 14.0, theme::text()))
-                .center(Length::Fill),
-        )
-        .width(28)
-        .height(28)
-        .padding(0)
-        .style(theme::play_button(playing))
-        .on_press(a(ArrMsg::Play));
+        // (The toolbar's play button plays it: what the switch here says, the recording or
+        // the arrangement.)
         let ab = |on: bool, label: &'static str| {
             button(text(label).type_size(CAPTION)).padding([2, 8]).style(move |t, st| crate::ui::controls::action_style(on)(t, st)).on_press(a(ArrMsg::Ab))
         };
@@ -832,7 +956,6 @@ impl Tangents {
             back,
             text(format!("{} · arrangement", crate::ui::tile::short(&v.session.name, 24))).type_size(TEXT_SM).color(theme::text()),
             space().width(Length::Fill),
-            play,
             ab(!v.arranged, "master"),
             ab(v.arranged, "arrangement"),
             time,
@@ -1009,6 +1132,12 @@ impl Tangents {
             "arr-zoom-in" => {
                 let _ = self.arr_msg(ArrMsg::Zoom(4.0));
             }
+            // A loop area over bars 5 to 8.
+            "arr-loop" => {
+                let Some(bar) = self.sess.arr.as_ref().map(|v| v.bar_frames) else { return false };
+                let _ = self.arr_msg(ArrMsg::Loop(Some(((bar * 4.0).round() as u64, (bar * 8.0).round() as u64))));
+                let _ = self.arr_msg(ArrMsg::LoopEnd);
+            }
             _ => return false,
         }
         self.sess.arr.is_some()
@@ -1150,7 +1279,8 @@ enum Drag {
 
 #[derive(Default)]
 struct Press {
-    ruler: bool,
+    /// The ruler held: a loop area being dragged, or a click on its way (see `session_loop`).
+    ruler: Ruler,
     drag: Option<Drag>,
     mods: keyboard::Modifiers,
 }
@@ -1190,6 +1320,35 @@ impl Lanes<'_> {
         }
         let unit = self.v.grid(f64::from((w - HEAD_W).max(1.0)) / self.v.span.max(0.001));
         (f as f64 / unit as f64).round() as i64 * unit
+    }
+
+    /// The loop area and where its ends are drawn.
+    fn area_px(&self, w: f32) -> Option<((u64, u64), (f32, f32))> {
+        self.v.lap.shown(self.v.session.frames).map(|(a, b)| ((a, b), (self.x_of(a as f64, w), self.x_of(b as f64, w))))
+    }
+
+    /// What a press in the ruler came to, as the view's message.
+    fn ruled(&self, r: Ruled, w: f32) -> Option<ArrMsg> {
+        Some(match r {
+            Ruled::Area(a) => ArrMsg::Loop(a),
+            Ruled::Kept => ArrMsg::LoopEnd,
+            Ruled::Click(x) => ArrMsg::Place(self.secs_at(x.max(HEAD_W), w)),
+        })
+    }
+
+    /// The loop area: a bar at the ruler's foot, and its stretch through the rows.
+    fn area(&self, f: &mut Frame, w: f32, h: f32) {
+        let Some((_, (a, b))) = self.area_px(w) else { return };
+        let (x0, x1) = (a.max(HEAD_W), b.min(w));
+        if x1 <= x0 {
+            return;
+        }
+        let colour = if self.v.lap.on { theme::accent() } else { theme::text_faint() };
+        f.fill_rectangle(Point::new(x0, RULER_H - 5.0), Size::new(x1 - x0, 4.0), fade(colour, 0.85));
+        f.fill_rectangle(Point::new(x0, RULER_H), Size::new(x1 - x0, h - RULER_H), fade(colour, 0.06));
+        for x in [a, b].into_iter().filter(|x| (HEAD_W..=w).contains(x)) {
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, h)), Stroke::default().with_width(1.0).with_color(fade(colour, 0.5)));
+        }
     }
 
     /// Each row's top and height (and whether its lane is open).
@@ -1518,10 +1677,10 @@ impl canvas::Program<Message> for Lanes<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = cursor.position_in(bounds)?;
                 match self.under(p, w) {
-                    Under::Ruler => {
-                        state.ruler = true;
-                        take(ArrMsg::Seek(self.secs_at(p.x, w)))
-                    }
+                    Under::Ruler => match state.ruler.press(p.x, self.area_px(w)) {
+                        Some(r) => self.ruled(r, w).map(|m| Action::publish(a(m)).and_capture()),
+                        None => Some(Action::capture()),
+                    },
                     Under::Head(r, true) => take(ArrMsg::Lane(r.id)),
                     Under::Head(r, false) | Under::Row(r) => take(ArrMsg::Row(r.id)),
                     Under::LaneHead(r) => take(ArrMsg::Param(r.id)),
@@ -1549,9 +1708,16 @@ impl canvas::Program<Message> for Lanes<'_> {
                     _ => None,
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.ruler => {
-                let p = cursor.position_in(bounds).unwrap_or(Point::new(cursor.position()?.x - bounds.x, 0.0));
-                take(ArrMsg::Seek(self.secs_at(p.x, w)))
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.ruler.held() => {
+                let x = cursor.position()?.x - bounds.x;
+                let free = state.mods.shift() || state.mods.alt();
+                let rate = f64::from(self.v.session.rate.max(1));
+                let unit = self.v.grid(f64::from((w - HEAD_W).max(1.0)) / self.v.span.max(0.001));
+                let frame = |x: f32| self.secs_at(x.max(HEAD_W), w) * rate;
+                let snap = |f: f64| if free { f.round() as i64 } else { (f / unit as f64).round() as i64 * unit };
+                let least = if free { (unit / 16).max(1) } else { unit };
+                let r = state.ruler.drag(x, self.v.session.frames, least.unsigned_abs(), frame, snap)?;
+                self.ruled(r, w).and_then(take)
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.drag.is_some() => {
                 let at = cursor.position()?;
@@ -1559,9 +1725,9 @@ impl canvas::Program<Message> for Lanes<'_> {
                 let e = self.dragged(state, p, w)?;
                 take(ArrMsg::Edit(e, false))
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.ruler => {
-                state.ruler = false;
-                take(ArrMsg::SeekEnd)
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.ruler.held() => {
+                let r = state.ruler.release()?;
+                self.ruled(r, w).and_then(take)
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.drag.is_some() => {
                 state.drag = None;
@@ -1573,6 +1739,15 @@ impl canvas::Program<Message> for Lanes<'_> {
                     mouse::ScrollDelta::Lines { x, y } => (x * 40.0, y * 40.0),
                     mouse::ScrollDelta::Pixels { x, y } => (*x, *y),
                 };
+                // With cmd or ctrl the wheel zooms, about the pointer (as on the page's strips).
+                if state.mods.command() || state.mods.control() {
+                    let at = cursor.position_in(bounds)?;
+                    let lines = matches!(delta, mouse::ScrollDelta::Lines { .. });
+                    let line = crate::model::zoom_glide::LINE_PX;
+                    let turned = if lines { -dy / 40.0 * line } else { -dy };
+                    let k = (crate::model::zoom_glide::wheel_ln(turned, lines) * if lines { 5.0 } else { 2.0 }).exp();
+                    return take(ArrMsg::ZoomAt(k as f32, self.secs_at(at.x.max(HEAD_W), w)));
+                }
                 let secs_px = self.v.span / f64::from((w - HEAD_W).max(1.0));
                 take(ArrMsg::Scroll(-f64::from(if dx.abs() > dy.abs() { dx } else { dy }) * secs_px))
             }
@@ -1593,6 +1768,7 @@ impl canvas::Program<Message> for Lanes<'_> {
                 self.lane(&mut f, r, top, w);
             }
         }
+        self.area(&mut f, w, h);
         f.stroke(&Path::line(Point::new(HEAD_W, 0.0), Point::new(HEAD_W, h)), Stroke::default().with_width(1.0).with_color(ink(16)));
         let x = self.x_of(self.head as f64, w);
         if (HEAD_W..=w).contains(&x) {
@@ -1610,8 +1786,10 @@ impl canvas::Program<Message> for Lanes<'_> {
             None => {}
         }
         let Some(p) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
+        let at_end = |x: f32| self.area_px(bounds.width).is_some_and(|(_, (a, b))| (a - x).abs().min((b - x).abs()) <= crate::model::region::HANDLE_HIT);
         match self.under(p, bounds.width) {
-            _ if state.ruler => mouse::Interaction::Pointer,
+            _ if state.ruler.held() => mouse::Interaction::ResizingHorizontally,
+            Under::Ruler if at_end(p.x) => mouse::Interaction::ResizingHorizontally,
             Under::Ruler | Under::Head(..) | Under::LaneHead(_) => mouse::Interaction::Pointer,
             Under::Block(_, _, Some(_)) if live => mouse::Interaction::ResizingHorizontally,
             Under::Block(..) if live => mouse::Interaction::Grab,

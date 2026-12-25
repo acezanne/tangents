@@ -154,7 +154,10 @@ impl Tangents {
                 .style(theme::zoom_slider);
             sliders = sliders.push(container(slider).height(s.height()).padding([4, 0]).align_x(Alignment::Center).width(Length::Fill));
         }
-        let head = canvas_of(Head { at: strips::fraction_of(p.head(), p.meta.frames), across: p.across }).width(Length::Fill).height(strips::stack_h());
+        let area = p.lap.shown(p.meta.frames).map(|(a, b)| (strips::fraction_of(a, p.meta.frames), strips::fraction_of(b, p.meta.frames)));
+        let head = canvas_of(Head { at: strips::fraction_of(p.head(), p.meta.frames), across: p.across, area, round: p.lap.on })
+            .width(Length::Fill)
+            .height(strips::stack_h());
         let options = Style::ALL.iter().map(|k| (k.label().to_string(), *k == p.prefs.style, Some(Message::Sess(SessMsg::Style(*k))))).collect();
         let switch = container(crate::ui::controls::group(options)).style(|_: &Theme| container::Style {
             background: Some(fade(crate::ui::note_colour::ground(), 0.86).into()),
@@ -162,7 +165,112 @@ impl Tangents {
             ..container::Style::default()
         });
         let switch = container(switch).align_x(Alignment::End).width(Length::Fill).padding(iced::Padding { top: Strip::Sound.top() + 5.0, right: 6.0, ..iced::Padding::ZERO });
-        row![stack![col, head, switch].width(Length::Fill), sliders].spacing(6).into()
+        // The ruler over them: the bars' numbers, and the loop area a drag in it sets.
+        let ruler = canvas_of(LoopBar { page: p }).width(Length::Fill).height(RULER_H);
+        column![row![ruler, space().width(SLIDER_W)].spacing(6), row![stack![col, head, switch].width(Length::Fill), sliders].spacing(6)].spacing(2).into()
+    }
+}
+
+/// The ruler's height.
+const RULER_H: f32 = 18.0;
+
+/// The page's ruler (see `session_loop`): a drag sets the loop area on the beats (freely with
+/// shift or alt), a click the playhead.
+struct LoopBar<'a> {
+    page: &'a Page,
+}
+
+#[derive(Default)]
+struct BarState {
+    ruler: super::session_loop::Ruler,
+    free: bool,
+}
+
+impl LoopBar<'_> {
+    fn x_of(&self, frame: u64, w: f32) -> f32 {
+        self.page.across.x(strips::fraction_of(frame, self.page.meta.frames), w)
+    }
+
+    fn beat(&self) -> f64 {
+        (self.page.meta.bar_frames() / f64::from(self.page.meta.beats_per_bar.max(1))).max(1.0)
+    }
+}
+
+impl canvas::Program<Message> for LoopBar<'_> {
+    type State = BarState;
+
+    fn update(&self, state: &mut BarState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Message>> {
+        use super::session_loop::Ruled;
+        let (p, w) = (self.page, bounds.width);
+        let total = p.meta.frames;
+        let sent = |m: SessMsg| Some(Action::publish(Message::Sess(m)).and_capture());
+        let told = |r: Ruled| match r {
+            Ruled::Area(a) => sent(SessMsg::Loop(a)),
+            Ruled::Kept => sent(SessMsg::LoopEnd),
+            Ruled::Click(x) => sent(SessMsg::Place(p.across.at(x, w))),
+        };
+        match event {
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
+                state.free = m.shift() || m.alt();
+                None
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let at = cursor.position_in(bounds)?;
+                let area = p.lap.shown(total).map(|(a, b)| ((a, b), (self.x_of(a, w), self.x_of(b, w))));
+                match state.ruler.press(at.x, area) {
+                    Some(r) => told(r),
+                    None => Some(Action::capture()),
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.ruler.held() => {
+                let x = cursor.position()?.x - bounds.x;
+                let (beat, free) = (self.beat(), state.free);
+                let frame = |x: f32| f64::from(p.across.at(x, w)) * total as f64;
+                let snap = |f: f64| if free { f.round() as i64 } else { ((f / beat).round() * beat).round() as i64 };
+                let least = if free { (beat / 16.0).max(1.0) } else { beat };
+                state.ruler.drag(x, total, least.round() as u64, frame, snap).and_then(told)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.ruler.held() => state.ruler.release().and_then(told),
+            _ => None,
+        }
+    }
+
+    fn draw(&self, _: &BarState, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let (p, size) = (self.page, bounds.size());
+        // The bars' numbers, thinned as they crowd.
+        let total = p.meta.frames.max(1) as f64;
+        let bar = p.meta.bar_frames().max(1.0);
+        let bars = (total / bar).ceil() as u64;
+        let mut every = 1u64;
+        while bars > 0 && size.width * p.across.z as f32 / (bars as f32 / every as f32) < 34.0 {
+            every *= 2;
+        }
+        for b in (0..bars).step_by(every as usize) {
+            let x = p.across.x(b as f64 * bar / total, size.width);
+            if (0.0..=size.width - 12.0).contains(&x) {
+                say(&mut f, &format!("{}", b + 1), Point::new(x + 3.0, size.height / 2.0), theme::text_faint(), false);
+            }
+        }
+        if let Some((a, b)) = p.lap.shown(p.meta.frames) {
+            let (x0, x1) = (self.x_of(a, size.width).max(0.0), self.x_of(b, size.width).min(size.width));
+            if x1 > x0 {
+                let colour = if p.lap.on { theme::accent() } else { theme::text_faint() };
+                f.fill_rectangle(Point::new(x0, size.height - 5.0), Size::new(x1 - x0, 4.0), fade(colour, 0.85));
+            }
+        }
+        vec![f.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &BarState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        let Some(at) = cursor.position_in(bounds) else {
+            return if state.ruler.held() { mouse::Interaction::ResizingHorizontally } else { mouse::Interaction::default() };
+        };
+        let near = self.page.lap.shown(self.page.meta.frames).is_some_and(|(a, b)| {
+            let hit = crate::model::region::HANDLE_HIT;
+            (self.x_of(a, bounds.width) - at.x).abs() <= hit || (self.x_of(b, bounds.width) - at.x).abs() <= hit
+        });
+        if near || state.ruler.held() { mouse::Interaction::ResizingHorizontally } else { mouse::Interaction::Pointer }
     }
 }
 
@@ -181,6 +289,11 @@ impl Tangents {
         let m = match name.strip_prefix("session-").unwrap_or_default() {
             "export" => SessMsg::ExportOpen,
             "head" => SessMsg::Seek(0.62),
+            // A loop area over the second third of the recording.
+            "loop" => {
+                let frames = self.sess.page.as_ref().map_or(0, |p| p.meta.frames);
+                SessMsg::Loop(Some((frames / 3, frames * 2 / 3)))
+            }
             "zoom:bands" => SessMsg::VZoomTo(Strip::Bands, VZoom::default().zoomed(3.0, 0.5)),
             "zoom:sound" => SessMsg::VZoomTo(Strip::Sound, VZoom::default().zoomed(3.0, 0.3)),
             "zoom:tangents" => SessMsg::VZoomTo(Strip::Tangents, VZoom::default().zoomed(3.0, 0.75)),
@@ -637,11 +750,14 @@ impl canvas::Program<Message> for View<'_> {
     }
 }
 
-/// The one playhead, through all the strips (it takes no events).
+/// The one playhead and the loop area, through all the strips (it takes no events).
 struct Head {
     /// Where it is, a fraction of the length.
     at: f64,
     across: Across,
+    /// The loop area (fractions of the length), and whether playback goes round it.
+    area: Option<(f64, f64)>,
+    round: bool,
 }
 
 impl canvas::Program<Message> for Head {
@@ -649,11 +765,20 @@ impl canvas::Program<Message> for Head {
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let x = self.across.x(self.at, bounds.width);
-        if !(-0.5..=bounds.width + 0.5).contains(&x) {
-            return Vec::new();
+        if let Some((a, b)) = self.area {
+            let (x0, x1) = (self.across.x(a, bounds.width).max(0.0), self.across.x(b, bounds.width).min(bounds.width));
+            if x1 > x0 {
+                let colour = if self.round { theme::accent() } else { theme::text_faint() };
+                f.fill_rectangle(Point::new(x0, 0.0), Size::new(x1 - x0, bounds.height), fade(colour, 0.08));
+                for x in [x0, x1] {
+                    f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, bounds.height)), Stroke::default().with_width(1.0).with_color(fade(colour, 0.5)));
+                }
+            }
         }
-        f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, bounds.height)), Stroke::default().with_width(1.5).with_color(theme::accent()));
+        let x = self.across.x(self.at, bounds.width);
+        if (-0.5..=bounds.width + 0.5).contains(&x) {
+            f.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, bounds.height)), Stroke::default().with_width(1.5).with_color(theme::accent()));
+        }
         vec![f.into_geometry()]
     }
 }
@@ -879,5 +1004,123 @@ mod tests {
             let _ = a.update(Message::Tick(std::time::Instant::now()));
         }
         assert!(page(&a).export_error.is_some());
+    }
+
+    /// The page of a session twelve bars long, unrolled (see `look_session_unrolled`).
+    fn on_a_long_page() -> (Tangents, crate::tempdir::TempDir) {
+        let (mut a, d) = stored_app();
+        assert!(a.look_session_unrolled() && a.sess.page.is_some());
+        (a, d)
+    }
+
+    /// A mouse event on the page's ruler, 800 wide at (30, 40), with the pointer at `x` in it.
+    fn on_bar(a: &Tangents, state: &mut BarState, e: mouse::Event, x: f32) -> Option<SessMsg> {
+        let b = Rectangle::new(Point::new(30.0, 40.0), Size::new(800.0, RULER_H));
+        let at = mouse::Cursor::Available(Point::new(b.x + x, b.y + RULER_H / 2.0));
+        match (LoopBar { page: page(a) }).update(state, &iced::Event::Mouse(e), b, at)?.into_inner().0? {
+            Message::Sess(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// The toolbar over the page: what it leaves out, whether it shows playing and looping,
+    /// and whether "to the start" is on.
+    fn bar(a: &Tangents) -> (Option<crate::ui::toolbar::Lean>, bool, bool, bool) {
+        let t = a.toolbar_at(1440.0);
+        (t.lean, t.playing, t.looping, t.can_jump)
+    }
+
+    /// The output takes what plays, as a device would, until `done` says so (false: ten
+    /// seconds passed first).
+    fn hear(a: &Tangents, mut done: impl FnMut(&Tangents) -> bool) -> bool {
+        let listen = Arc::clone(&a.sess.listen);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut out = [0.0f32; 1024];
+        while std::time::Instant::now() < until {
+            listen.mix_into(&mut out, 2);
+            if done(a) {
+                return true;
+            }
+            std::thread::yield_now();
+        }
+        false
+    }
+
+    #[test]
+    fn a_drag_in_the_pages_ruler_sets_the_loop_area_and_the_toolbars_buttons_play_round_it() {
+        let (mut a, _d) = on_a_long_page();
+        let total = page(&a).meta.frames;
+        let beat = (page(&a).meta.bar_frames() / f64::from(page(&a).meta.beats_per_bar.max(1))).round() as u64;
+        let at = |x: f32| f64::from(x) / 800.0 * total as f64;
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let up = mouse::Event::ButtonReleased(mouse::Button::Left);
+        let moved = |x: f32| mouse::Event::CursorMoved { position: Point::new(x, 0.0) };
+        let mut st = BarState::default();
+        assert_eq!(bar(&a), (Some(crate::ui::toolbar::Lean::Mixdown), false, false, true));
+
+        // A click in the ruler puts the playhead there when it is let go.
+        assert!(on_bar(&a, &mut st, press, 500.0).is_none());
+        let m = on_bar(&a, &mut st, up, 500.0).unwrap();
+        assert!(matches!(m, SessMsg::Place(_)), "{m:?}");
+        send(&mut a, m);
+        assert!((page(&a).head() as f64 - at(500.0)).abs() < beat as f64 / 8.0 && page(&a).lap.area.is_none() && page(&a).listening.is_none());
+
+        // A drag makes the area, on the beats, and switches the loop on.
+        assert!(on_bar(&a, &mut st, press, 200.0).is_none());
+        let m = on_bar(&a, &mut st, moved(420.0), 420.0).unwrap();
+        let SessMsg::Loop(Some((from, to))) = m else { panic!("{m:?}") };
+        assert!(from < to && from % beat <= 1 && to % beat <= 1, "{from} to {to} on {beat}");
+        assert!((from as f64 - at(200.0)).abs() <= beat as f64 && (to as f64 - at(420.0)).abs() <= beat as f64);
+        send(&mut a, m);
+        let m = on_bar(&a, &mut st, up, 420.0).unwrap();
+        assert!(matches!(m, SessMsg::LoopEnd), "{m:?}");
+        send(&mut a, m);
+        assert_eq!((page(&a).lap.on, page(&a).lap.area), (true, Some((from, to))));
+
+        // The toolbar's play is the page's: begun past the area, it starts at the area's start;
+        // from just before its end it goes round it.
+        let _ = a.update(Message::TogglePlay);
+        assert!(page(&a).listening.is_some() && !a.player.is_playing());
+        assert!(hear(&a, |a| page(a).head() > from) && page(&a).head() < to, "from the area's start: {}", page(&a).head());
+        let near = (to - beat / 4) as f32 / total as f32;
+        send(&mut a, SessMsg::Place(near));
+        assert!(page(&a).listening.is_some() && bar(&a).1 && bar(&a).2);
+        let (mut last, mut most) = (page(&a).head(), 0);
+        let round = hear(&a, |a| {
+            let now = page(a).head();
+            most = most.max(now);
+            let back = now < last;
+            last = now;
+            back
+        });
+        assert!(round && most <= to && (from..to).contains(&last), "round it: {last} after {most} in {from}..{to}");
+
+        // The loop switched off: on to the area's end, and there it stops, the playhead at its start.
+        send(&mut a, SessMsg::Place(near));
+        let _ = a.update(Message::ToggleLoop);
+        assert!(!page(&a).lap.on && page(&a).listening.is_some() && !bar(&a).2, "it plays on");
+        let mut most = 0;
+        assert!(hear(&a, |a| {
+            most = most.max(page(a).head());
+            page(a).listening.as_ref().is_some_and(soundcraft_playback::session_rec::Listening::finished)
+        }));
+        let _ = a.update(Message::Tick(std::time::Instant::now()));
+        assert!(page(&a).listening.is_none() && most <= to && page(&a).head() == from, "ended at {most} of {from}..{to}");
+
+        // "To the start" is the area's start.
+        send(&mut a, SessMsg::Place(0.9));
+        assert!(page(&a).head() > to);
+        let _ = a.update(Message::ToStart);
+        assert_eq!(page(&a).head(), from);
+
+        // A double-click on the area clears it, and the switch with it: play is to the end.
+        let mid = 800.0 * ((from + to) / 2) as f32 / total as f32;
+        assert!(on_bar(&a, &mut st, press, mid).is_none());
+        let m = on_bar(&a, &mut st, up, mid).unwrap();
+        send(&mut a, m);
+        let m = on_bar(&a, &mut st, press, mid).unwrap();
+        assert!(matches!(m, SessMsg::Loop(None)), "{m:?}");
+        send(&mut a, m);
+        assert_eq!(page(&a).lap, crate::app::session_loop::Loop::default());
     }
 }

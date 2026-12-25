@@ -1046,27 +1046,6 @@ pub fn flat_round(theme: &Theme, status: button::Status) -> button::Style {
     button::Style { shadow: Shadow::default(), ..rail_round(theme, status) }
 }
 
-/// The play button: a glass disc that glows with the accent while playing.
-pub fn play_button(playing: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let fill = if playing {
-            accent_wash(0.30)
-        } else if hot(status) {
-            surface_3()
-        } else {
-            surface_2()
-        };
-        let edge = if playing { fade(accent(), 0.7) } else { line_strong() };
-        button::Style {
-            background: Some(Background::Color(fill)),
-            text_color: text(),
-            border: border(edge, 1.0, 999.0),
-            shadow: if playing { Shadow { color: fade(accent(), 0.6 * glow()), offset: Vector::ZERO, blur_radius: 18.0 } } else { Shadow::default() },
-            snap: true,
-        }
-    }
-}
-
 /// A quiet text trigger (dropdowns, tempo, the project name): `.tg-dd`.
 pub fn trigger(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

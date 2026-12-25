@@ -52,6 +52,8 @@ pub struct Page {
     pub at: u64,
     /// A scrub paused playback: it goes on where the scrub ends.
     resume: bool,
+    /// Its loop: the toolbar's switch and the area dragged in the ruler (see `session_loop`).
+    pub lap: super::session_loop::Loop,
     /// Its arrangement's description, when it has one; "unroll again" pressed once.
     pub arrangement: Option<crate::model::unroll::ArrangeMeta>,
     pub unroll_armed: bool,
@@ -157,6 +159,7 @@ impl Tangents {
             listening: None,
             at: 0,
             resume: false,
+            lap: super::session_loop::Loop::default(),
             arrangement,
             unroll_armed: false,
             pictures: None,
@@ -208,9 +211,36 @@ impl Tangents {
                 let _ = self.arr_msg(super::arrange_view::ArrMsg::Delete);
             }
             Message::Nudge(n) if arr => self.arr_nudge(n.steps + n.beats * 4, -i64::from(n.semitones.signum())),
+            // The toolbar's loop switch and "to the start" are the view's (see `session_loop`).
+            Message::ToggleLoop if arr => self.arr_loop_toggle(),
+            Message::ToStart if arr => self.arr_to_start(),
+            // The arrangement's own tempo (see `arrange_doc`).
+            Message::TempoInput(s) if arr => self.arr_tempo_input(s),
+            Message::TempoStep(d) if arr => self.arr_tempo_step(*d),
+            Message::TempoDrag(dy, fine) if arr => self.arr_tempo_drag(*dy, *fine),
+            Message::TempoDone | Message::TempoDragEnd if arr => self.arr_tempo_done(),
             Message::Escape => self.close_session_page(),
             Message::TogglePlay => {
                 let _ = self.page_msg(SessMsg::Listen);
+            }
+            Message::ToggleLoop => {
+                let playing = self.page_pause();
+                if let Some(p) = &mut self.sess.page {
+                    p.lap.on = !p.lap.on;
+                }
+                if playing {
+                    self.listen_toggle();
+                }
+            }
+            Message::ToStart => {
+                let playing = self.page_pause();
+                if let Some(p) = &mut self.sess.page {
+                    p.at = p.lap.start(p.meta.frames);
+                    p.placed = Some(p.at);
+                }
+                if playing {
+                    self.listen_toggle();
+                }
             }
             _ => return false,
         }
@@ -248,6 +278,25 @@ impl Tangents {
                 self.refresh_sessions();
             }
             SessMsg::Listen => self.listen_toggle(),
+            SessMsg::Loop(area) => {
+                if let Some(p) = &mut self.sess.page {
+                    p.lap.set(area);
+                }
+                // (A cleared area has no drag to end.)
+                if area.is_none() && self.page_pause() {
+                    self.listen_toggle();
+                }
+            }
+            SessMsg::Place(x) => {
+                self.page_seek(x);
+                return self.page_msg(SessMsg::SeekEnd);
+            }
+            // The area let go: what plays goes on round it (or to its end).
+            SessMsg::LoopEnd => {
+                if self.page_pause() {
+                    self.listen_toggle();
+                }
+            }
             SessMsg::Seek(x) => self.page_seek(x),
             SessMsg::SeekEnd => {
                 let resume = self.sess.page.as_mut().is_some_and(|p| std::mem::take(&mut p.resume));
@@ -292,22 +341,29 @@ impl Tangents {
         Task::none()
     }
 
+    /// Listening stopped where it is (true: it was on).
+    fn page_pause(&mut self) -> bool {
+        let Some(p) = &mut self.sess.page else { return false };
+        let Some(l) = p.listening.take() else { return false };
+        p.at = l.position();
+        true
+    }
+
     pub(super) fn listen_toggle(&mut self) {
         let through = self.page_through();
         let listen = std::sync::Arc::clone(&self.sess.listen);
-        let Some(p) = &mut self.sess.page else { return };
-        if let Some(l) = p.listening.take() {
-            p.at = l.position();
+        if self.page_pause() {
             return;
         }
-        if p.at >= p.meta.frames {
-            p.at = 0;
-        }
+        let Some(p) = &mut self.sess.page else { return };
+        // Round its loop area, or to that area's end (see `session_loop`).
+        p.at = p.lap.begin(p.at, p.meta.frames);
+        let lap = p.lap.lap(p.meta.frames);
         self.player.stop();
         let file = p.dir.join(ss::MASTER);
         let started = match &through {
-            Some(t) => Listening::start_through(&listen, &file, p.at, t),
-            None => Listening::start(&listen, &file, p.at),
+            Some(t) => Listening::start_through_lap(&listen, &file, p.at, t, lap),
+            None => Listening::start_lap(&listen, &file, p.at, lap),
         };
         match started {
             Ok(l) => p.listening = Some(l),
@@ -361,12 +417,13 @@ impl Tangents {
         }
     }
 
-    /// Upkeep: listening ends at the end of the file (the playhead back to the start).
+    /// Upkeep: listening ends at the end of the file or of its loop area (the playhead back to
+    /// the start, or the area's).
     pub(super) fn page_tick(&mut self) {
         let Some(p) = &mut self.sess.page else { return };
         if p.listening.as_ref().is_some_and(Listening::finished) {
             p.listening = None;
-            p.at = 0;
+            p.at = p.lap.start(p.meta.frames);
         }
     }
 
@@ -549,19 +606,13 @@ impl Tangents {
     }
 }
 
-/// Play or stop, the time and the bar.
+/// The time and the bar (the toolbar's play button plays the master).
 fn page_transport(p: &Page) -> Element<'_, Message> {
-    let (m, head, playing) = (&p.meta, p.head(), p.listening.is_some());
-    let play = button(container(icon(if playing { Icon::Stop } else { Icon::Play }, 21.0, theme::text())).center(Length::Fill))
-        .width(46)
-        .height(46)
-        .padding(0)
-        .style(theme::play_button(playing))
-        .on_press(Message::Sess(SessMsg::Listen));
+    let (m, head) = (&p.meta, p.head());
     let rate = f64::from(m.rate.max(1));
     let time = text(format!("{} / {}", ss::clock(head as f64 / rate), ss::clock(m.seconds))).type_size(theme::TEXT_MD + 7.0).color(theme::text());
     let bar = text(format!("bar {}", ss::bar_beat(head, m))).type_size(BODY).color(theme::text_dim());
-    row![play, time, bar].spacing(16).align_y(Alignment::Center).into()
+    row![time, bar].spacing(16).align_y(Alignment::Center).into()
 }
 
 /// "Add a to-do": a line that shows no field until it is used, and whether it carries a time

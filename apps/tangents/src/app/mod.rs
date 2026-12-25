@@ -184,6 +184,7 @@ mod matching;
 mod session_page;
 mod session_export;
 mod session_strips;
+mod session_loop;
 mod scroll_fade;
 pub(crate) mod project_index;
 pub(crate) mod project_panel;
@@ -1545,8 +1546,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         _ if name.starts_with("object:") => return app.look_object(name),
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
         "session-unrolled" => return app.look_session_unrolled(),
-        "arrangement" | "arr-lane" | "arr-zoom-in" => return app.look_arrangement(name),
-        "session-export" | "session-head" | "session-todo" | "session-todos" => return app.look_session_page(name),
+        "arrangement" | "arr-lane" | "arr-zoom-in" | "arr-loop" => return app.look_arrangement(name),
+        "session-export" | "session-head" | "session-loop" | "session-todo" | "session-todos" => return app.look_session_page(name),
         _ if name.starts_with("session-style:") || name.starts_with("session-zoom:") => return app.look_session_page(name),
         "sessions" => Message::Toggle(Popup::Sessions),
         // Copy and paste, a drag across editors (see `note_clip`, `carry`): the first bar's
