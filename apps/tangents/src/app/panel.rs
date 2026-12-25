@@ -772,6 +772,10 @@ impl Tangents {
     /// [`Self::action_strip`]).
     pub(super) fn midi_out_toggle(&self, t: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
         use super::midi::MidiMsg as M;
+        // (An arrangement sends no midi out: see `unroll`.)
+        if self.arr_scoped() {
+            return space().width(0).into();
+        }
         let on = self.midi_of(t).out;
         crate::ui::audio_header::tip(
             controls::toggle("midi out", on, Some(Message::Midi(M::Out(t.0)))),

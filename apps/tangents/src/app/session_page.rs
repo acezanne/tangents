@@ -3,8 +3,8 @@
 //! time and bars, three pictures of it over one time scale to play, stop and scrub (see
 //! `session_strips`) with the transport and what was captured over them at the right and a line
 //! to add a to-do under them (the project's own, pointing into the recording), "export audio…" (the master to a file, see
-//! `session_export`), delete, and a way back. The editable arrangement
-//! comes in the next stage; the page says so, quietly.
+//! `session_export`), delete, and a way back. The session unrolls into an
+//! arrangement from here, edited in its own view (see `arrange_view`).
 //!
 //! Also here: the toolbar's list of the open project's sessions, and the sessions line of a
 //! project's tile.
@@ -180,6 +180,7 @@ impl Tangents {
     }
 
     pub(super) fn close_session_page(&mut self) {
+        self.arr_close();
         self.master_close(true);
         self.sess.arr = None;
         self.sess.page = None;
@@ -193,10 +194,20 @@ impl Tangents {
         }
         let arr = self.sess.arr.is_some();
         match m {
-            Message::Escape if arr => self.sess.arr = None,
+            // The arrangement view: a block picked is let go first; its own undo, its own keys.
+            Message::Escape if self.sess.arr.as_ref().is_some_and(|v| v.selected.is_some()) => {
+                let _ = self.arr_msg(super::arrange_view::ArrMsg::Select(None));
+            }
+            Message::Escape if arr => self.arr_close(),
             Message::TogglePlay if arr => {
                 let _ = self.arr_msg(super::arrange_view::ArrMsg::Play);
             }
+            Message::Undo if arr => self.arr_undo(true),
+            Message::Redo if arr => self.arr_undo(false),
+            Message::DeleteSelection if arr => {
+                let _ = self.arr_msg(super::arrange_view::ArrMsg::Delete);
+            }
+            Message::Nudge(n) if arr => self.arr_nudge(n.steps + n.beats * 4, -i64::from(n.semitones.signum())),
             Message::Escape => self.close_session_page(),
             Message::TogglePlay => {
                 let _ = self.page_msg(SessMsg::Listen);

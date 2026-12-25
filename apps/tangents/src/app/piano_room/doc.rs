@@ -108,6 +108,8 @@ impl Tangents {
     pub(in crate::app) fn pane_w(&self) -> f32 {
         if self.page_scoped() {
             crate::app::mastering_panel::CONTROLS_W
+        } else if self.arr_scoped() {
+            self.col_w()
         } else if self.room_scoped() {
             self.room_col() + PANE_W - super::place::COL_W
         } else {
@@ -176,7 +178,7 @@ impl Tangents {
     /// The room's document kept and let go (its player closes).
     pub(super) fn room_doc_drop(&mut self) {
         // (A mixdown's chain is not the room's, see `mastering_panel`.)
-        if self.page_doc() {
+        if self.page_doc() || self.arr_live() {
             return;
         }
         self.room_save();
@@ -194,7 +196,7 @@ impl Tangents {
     /// player, while there is one, is kept (its plug-ins' states) and closed; what it was handed
     /// (its MIDI feed, the click) for the one [`Self::room_output_open`] opens.
     pub(in crate::app) fn room_output_close(&mut self) -> Option<soundcraft_playback::Handed> {
-        if self.page_doc() {
+        if self.page_doc() || self.arr_live() {
             return None;
         }
         Scoped::alt(&self.player)?;
@@ -230,7 +232,7 @@ impl Tangents {
     /// The room's document written now, as a project is (see the module notes); nothing without
     /// a data folder or a document.
     pub(in crate::app) fn room_save(&mut self) {
-        if self.page_doc() {
+        if self.page_doc() || self.arr_live() {
             return;
         }
         let Some(store) = Scoped::main(&self.projects).store.clone() else { return };

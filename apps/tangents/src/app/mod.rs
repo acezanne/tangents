@@ -194,6 +194,7 @@ pub mod sections;
 pub mod sessions;
 pub mod unroll;
 pub mod arrangement;
+mod arrange_doc;
 mod arrange_view;
 mod settings;
 pub mod settings_panel;

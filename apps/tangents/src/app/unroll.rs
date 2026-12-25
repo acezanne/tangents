@@ -706,6 +706,8 @@ pub fn unroll(a: &Tangents, meta: &SessionMeta, events: &[Event]) -> (Session, A
         caveats,
         grains: st.stretched_one_shots().into_iter().map(|(t, g)| (t.0, g.stretch, g.grain)).collect(),
         comparison: None,
+        rolls: st.rolls.iter().map(|t| t.0).collect(),
+        edited: None,
     };
     (arr, am)
 }
