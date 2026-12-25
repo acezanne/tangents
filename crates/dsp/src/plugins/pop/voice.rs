@@ -261,8 +261,8 @@ impl Voice {
         let (p, s) = (ctx.plate, ctx.stick);
         let mut b = [0.0; 2];
         let mut g2 = 0.0;
-        for n in 0..self.ns {
-            g2 += s.g[n] * s.g[n];
+        for g in &s.g[..self.ns] {
+            g2 += g * g;
         }
         for (a, b) in b.iter_mut().enumerate() {
             for n in 0..self.ns {

@@ -303,15 +303,15 @@ impl Pop {
         let (length, diameter) = (self.v(STICK + 3) * 0.01, self.v(STICK + 4) * 0.001);
         let mass = model::stick_mass(rho, length, diameter);
         let s = &mut self.stick;
-        for n in 0..STICK_MODES {
-            s.g[n] = mass.sqrt() * length * model::stick_turn(n);
+        for (n, g) in s.g.iter_mut().enumerate().take(STICK_MODES) {
+            *g = mass.sqrt() * length * model::stick_turn(n);
         }
         s.j = mass * length * length / 3.0;
         s.loss = loss;
         s.air = AIR;
         let height = f64::from(self.p.v(PICKUP)).clamp(0.05, 1.0);
-        for n in 0..STICK_MODES {
-            s.out[n] = STICK_HEARD * model::stick_shape(n, height);
+        for (n, out) in s.out.iter_mut().enumerate().take(STICK_MODES) {
+            *out = STICK_HEARD * model::stick_shape(n, height);
         }
         let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
         s.lean = [[c, sn], [c, -sn]];
