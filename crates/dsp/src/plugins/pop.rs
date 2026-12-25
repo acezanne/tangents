@@ -51,9 +51,11 @@ use crate::util::{Smoother, frames_in, sane_channels, sane_sr};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 use model::{PLATE_MODES, PlateSpec, SIDE, STICK_MODES};
 use std::f64::consts::TAU;
-use voice::{Ctx, Plate, Sense, Stick, Voice, ceiling};
+use voice::{Ctx, Plate, Sense, Stick, Voice};
 
 pub use model::{MATERIALS, Material};
+// The contraption toolkit's too (see `super::contraption`).
+pub(super) use voice::{ENERGY, ceiling, pulse_share};
 
 pub const POP_ID: &str = "tg-pop";
 /// Contraptions sounding at once.
@@ -187,7 +189,7 @@ pub fn aim_value(v: f32) -> u8 {
     (64.0 + v.clamp(-1.0, 1.0) * 63.0).round() as u8
 }
 
-fn aim_of(v: u8) -> f32 {
+pub(super) fn aim_of(v: u8) -> f32 {
     ((f32::from(v.min(127)) - 64.0) / 63.0).clamp(-1.0, 1.0)
 }
 
@@ -236,7 +238,7 @@ impl Default for Pop {
 
 /// Transparent to 0.8, then bent to 1.
 #[inline]
-fn soft(x: f32) -> f32 {
+pub(super) fn soft(x: f32) -> f32 {
     let a = x.abs();
     if a <= 0.8 { x } else { (0.8 + 0.2 * ((a - 0.8) * 5.0).tanh()).copysign(x) }
 }

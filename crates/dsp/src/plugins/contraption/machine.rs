@@ -1,0 +1,817 @@
+//! Runs any [`Contraption`]: builds its modes from the config, strikes and pulls them, shakes them
+//! with a signal and says what the pickups hear, a chunk at a time.
+//!
+//! A change of the config is taken at the next chunk, at most every [`SETTLE`] samples (a slider
+//! dragged or a lane moving changes it every block). What sounds goes on in the new modes; what
+//! the pickups hear is faded from the old places to the new. Only another kind of body, or
+//! another way of holding them, starts from rest.
+//!
+//! **Loudness.** A strike puts in the same energy whatever it strikes (times its force), so a
+//! contraption is about as loud in felt as in glass, large as small. The transducer is scaled so
+//! that a sound with music's balance (as much in every octave) comes out about as loud as it went
+//! in, whatever the body's size and damping.
+
+use super::super::pop::{ENERGY, ceiling, model, pulse_share};
+use super::bank::{Bank, CHUNK, Pushes, SOURCES};
+use super::bodies::{Form, Mode, Modes, Reach};
+use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
+use super::{BODIES, Contraption, DAMPERS, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, Sense, Spot, TIPS, Way};
+use crate::biquad::{Biquad, FilterType};
+use std::f64::consts::TAU;
+
+/// Contraptions sounding at once where the notes tune a body.
+pub const VOICES: usize = 6;
+/// The most modes a contraption may have.
+pub const DETAIL_MAX: usize = 1536;
+/// The sources' numbers: the transducer, the exciters from [`FIRST`], the hand.
+const SHAKEN: usize = 0;
+const FIRST: usize = 1;
+const HAND: usize = 3;
+/// Strikes under way at once.
+const PULSES: usize = 24;
+/// The samples between two changes of the config, and over which the pickups' places fade.
+const SETTLE: usize = 96;
+const FADE: f32 = 96.0;
+/// A full strike's energy against a full pull's (as tg-pop's knock against its pluck), and the
+/// pickups' scale on a stick and on everything else.
+const STRIKE: f64 = 0.4;
+const STICK_HEARD: f64 = 1.5;
+const HEARD: f64 = 1.25;
+/// What brings a sound shaken in out as loud as it came (the pickups' scale and the device's
+/// output undone, and what the transducer's filters take).
+const SHAKEN_HEARD: f32 = 1.8;
+/// Under this (Hz) a mode is a slow sway, seen and not heard: it takes no part in the balance.
+const SWAY: f64 = 25.0;
+/// The loss a full felt pad adds, a second; a hand on the body; a note let go at `release` 1.
+const PAD: f64 = 300.0;
+const HAND_ON: f64 = 260.0;
+const LET_GO: f64 = 420.0;
+/// How a quiet sound is told from none.
+const QUIET: f32 = 1.0e-9;
+
+/// The places kept read: the transducer, the exciters, the hand, the pickups, the dampers.
+const PLACES: usize = SOURCES + PICKUPS + DAMPERS;
+
+#[derive(Default)]
+struct Place {
+    reach: Reach,
+    /// What it was read for: the kind, the place, how many shapes, over a patch.
+    read: Option<(Kind, (f32, f32), usize, bool)>,
+    body: Option<usize>,
+}
+
+impl Place {
+    fn at(&self, body: usize, m: &Mode) -> f64 {
+        if self.body == Some(body) { f64::from(self.reach.at(m)) } else { 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pulse {
+    source: usize,
+    voice: usize,
+    /// Samples until it starts, done and in all.
+    wait: u32,
+    done: u32,
+    len: u32,
+    scale: f64,
+}
+
+/// A strike or a pull: what does it, where, and how hard (0 … 1).
+#[derive(Clone, Copy)]
+struct Hit {
+    source: usize,
+    exciter: Exciter,
+    strength: f64,
+    voice: usize,
+}
+
+pub struct Machine {
+    sr: f32,
+    dt: f64,
+    top: f64,
+    c: Contraption,
+    want: Contraption,
+    since: usize,
+    modes: [Modes; BODIES],
+    forms: [Option<Form>; BODIES],
+    /// Where each mode rings (rad/s) and what it loses a second.
+    rings: [Vec<(f64, f64)>; BODIES],
+    /// Where each body's free modes start in the bank.
+    from: [usize; BODIES],
+    places: [Place; PLACES],
+    bank: Bank,
+    frame: Box<Frame>,
+    voices: Box<[Voice; VOICES]>,
+    pulses: [Pulse; PULSES],
+    count: u64,
+    turn: usize,
+    semitones: f64,
+    /// The transducer: what a sample is worth, and its filters.
+    shake: f32,
+    level: crate::util::Smoother,
+    low: Biquad,
+    high: Biquad,
+    /// How far the pickups' places have faded over (1: all the way).
+    fade: f32,
+    /// A hand on what no note tunes.
+    hushed: bool,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The share of a sound with music's balance that falls on `omega` (rad/s), against white noise
+/// of the same loudness: as much in every octave from 60 Hz up.
+fn music(omega: f64, dt: f64) -> f64 {
+    0.5 / dt / (6.2 * (omega / TAU).max(60.0))
+}
+
+impl Machine {
+    pub fn new() -> Machine {
+        let mut m = Machine {
+            sr: 48_000.0,
+            dt: 1.0 / 48_000.0,
+            top: 1.0,
+            c: Contraption::EMPTY,
+            want: Contraption::EMPTY,
+            since: 0,
+            modes: std::array::from_fn(|_| Modes::default()),
+            forms: [None; BODIES],
+            rings: std::array::from_fn(|_| Vec::with_capacity(DETAIL_MAX)),
+            from: [0; BODIES],
+            places: std::array::from_fn(|_| Place::default()),
+            bank: Bank::new(DETAIL_MAX + N),
+            frame: Box::new(Frame::new()),
+            voices: Box::new(std::array::from_fn(|_| Voice::default())),
+            pulses: [Pulse::default(); PULSES],
+            count: 0,
+            turn: 0,
+            semitones: 0.0,
+            shake: 0.0,
+            level: crate::util::Smoother::new(1.0),
+            low: Biquad::design(FilterType::HighPass, 20.0, 0.707, 0.0, 48_000.0),
+            high: Biquad::design(FilterType::LowPass, 20_000.0, 0.707, 0.0, 48_000.0),
+            fade: 1.0,
+            hushed: false,
+        };
+        m.prepare(48_000.0);
+        m
+    }
+
+    /// Readies it for a sample rate, at rest.
+    pub fn prepare(&mut self, sr: f32) {
+        self.sr = sr;
+        self.dt = 1.0 / f64::from(sr);
+        self.top = ceiling(self.dt);
+        self.level.set_time(20.0, sr);
+        self.build(true);
+        self.level.snap();
+        self.reset();
+    }
+
+    pub fn reset(&mut self) {
+        self.still();
+        self.low.reset();
+        self.high.reset();
+        self.semitones = 0.0;
+        self.turn = 0;
+        self.fade = 1.0;
+        self.hushed = false;
+    }
+
+    /// Nothing moves any more.
+    pub(super) fn still(&mut self) {
+        self.bank.clear();
+        self.voices.iter_mut().for_each(|v| {
+            v.clear();
+            v.note = None;
+        });
+        self.pulses = [Pulse::default(); PULSES];
+    }
+
+    /// Has it be `c` from the next chunk on.
+    pub fn set(&mut self, c: Contraption) {
+        self.want = c;
+    }
+
+    /// The contraption as it is wanted.
+    pub fn wanted(&self) -> &Contraption {
+        &self.want
+    }
+
+    /// Whether nothing moves and nothing is about to.
+    pub fn at_rest(&self) -> bool {
+        !self.bank.sounding() && self.voices.iter().all(|v| !v.active) && self.pulses.iter().all(|p| p.done >= p.len)
+    }
+
+    /// How long the slowest mode takes to fall to a thousandth (at most 20 seconds), in samples.
+    pub fn tail_samples(&self) -> usize {
+        let least = self.rings.iter().flatten().filter(|r| r.0 > TAU * SWAY).map(|r| r.1).fold(f64::MAX, f64::min);
+        ((13.8 / least.max(1e-3)).min(20.0) / self.dt) as usize
+    }
+
+    /// Modes in use, tied and free.
+    pub fn modes(&self) -> (usize, usize) {
+        (self.frame.n.iter().sum(), self.bank.len())
+    }
+
+    pub fn voices_sounding(&self) -> usize {
+        self.voices.iter().filter(|v| v.active).count()
+    }
+
+    /// Builds what is wanted; `fresh`: all of it, whatever was there.
+    fn build(&mut self, fresh: bool) {
+        let (was, now) = (self.c, self.want);
+        self.since = 0;
+        let kinds = |c: &Contraption| {
+            let bodies: [(Kind, bool); BODIES] = std::array::from_fn(|b| (c.bodies[b].kind, c.is_tied(b)));
+            (bodies, c.tuned)
+        };
+        if kinds(&was) != kinds(&now) {
+            self.bank.clear();
+            self.voices.iter_mut().for_each(Voice::clear);
+            self.pulses = [Pulse::default(); PULSES];
+        }
+        self.c = now;
+        // (Only who strikes, shakes and hears, and where, may have changed: the modes stay.)
+        let same = was.bodies == now.bodies
+            && was.joints == now.joints
+            && was.dampers == now.dampers
+            && (was.tuned, was.detail, was.air) == (now.tuned, now.detail, now.air);
+        if fresh || !same {
+            self.fill_modes();
+        }
+        self.read_places();
+        if fresh || !same {
+            self.build_modes();
+            self.build_rows();
+            for v in self.voices.iter_mut().filter(|v| v.active) {
+                v.retune(&self.frame, self.semitones);
+            }
+        }
+        self.weigh();
+        let t = &now.transducer;
+        self.level.set(if now.there(&t.at) { 10f32.powf(t.level / 20.0) } else { 0.0 });
+        self.low.set(FilterType::HighPass, t.low_cut, 0.707, 0.0, self.sr);
+        self.high.set(FilterType::LowPass, t.high_cut, 0.707, 0.0, self.sr);
+    }
+
+    fn fill_modes(&mut self) {
+        let c = self.c;
+        let there = (0..BODIES).filter(|b| c.body(*b).is_some()).count().max(1);
+        let share = (c.detail.min(DETAIL_MAX) / there).max(EACH);
+        for (b, body) in c.bodies.iter().enumerate() {
+            self.modes[b].fill(body, self.top, share, c.tuned == Some(b) || share <= EACH);
+            self.forms[b] = c.body(b).map(Form::of);
+        }
+    }
+
+    /// Each place's shapes for its body's modes.
+    fn read_places(&mut self) {
+        let c = self.c;
+        let spots: [(Spot, bool); PLACES] = [
+            (c.transducer.at, false),
+            (c.exciters[0].at, false),
+            (c.exciters[1].at, false),
+            (self.places[HAND].read.map_or(Spot::NONE, |r| Spot { body: self.places[HAND].body, x: r.1.0, y: r.1.1 }), false),
+            (c.pickups[0].at, c.pickups[0].sense == Sense::Air),
+            (c.pickups[1].at, c.pickups[1].sense == Sense::Air),
+            (c.dampers[0].at, false),
+            (c.dampers[1].at, false),
+        ];
+        for (i, (at, patch)) in spots.into_iter().enumerate() {
+            self.read_place(i, &at, patch);
+        }
+    }
+
+    fn read_place(&mut self, i: usize, at: &Spot, patch: bool) {
+        let p = &mut self.places[i];
+        p.body = at.body.filter(|b| self.c.body(*b).is_some());
+        let Some(b) = p.body else { return };
+        // (A few shapes more than now, so a size on the move reads no place again each time.)
+        let n = self.modes[b].along().next_multiple_of(32);
+        let what = (self.c.bodies[b].kind, (at.x, at.y), n, patch);
+        if p.read != Some(what) {
+            p.reach.read(what.0, what.1, n, patch);
+            p.read = Some(what);
+        }
+    }
+
+    /// The loss a second of body `b`'s mode `m` beside its stuff's own.
+    fn drag(&self, b: usize, m: &Mode) -> f64 {
+        let (c, body) = (&self.c, &self.c.bodies[b]);
+        let mass = self.forms[b].map_or(1.0, |f| f.mass);
+        let springs = f64::from(body.springs.loss) * (f64::from(body.springs.stiffness.max(0.0)) * mass).sqrt() * m.held;
+        let mut felt = 0.0;
+        for (d, at) in c.dampers.iter().zip(&self.places[SOURCES + PICKUPS..]) {
+            if at.body == Some(b) {
+                let w = f64::from(d.width.clamp(0.0, 1.0));
+                let a = f64::from(d.amount.clamp(0.0, 1.0));
+                felt += PAD * a * a * ((1.0 - w) * at.at(b, m).powi(2) + w);
+            }
+        }
+        2.0 * f64::from(c.air.max(0.0)) + springs + felt
+    }
+
+    /// The modes shared out: the tied ones into the frame, the others into the bank.
+    fn build_modes(&mut self) {
+        let c = self.c;
+        self.bank.begin();
+        self.frame.dt = self.dt;
+        self.frame.top = self.top;
+        self.frame.tuned = c.tuned.and_then(|b| Some((b, self.forms.get(b).copied().flatten()?.low)));
+        for b in 0..BODIES {
+            let tied = if c.is_tied(b) { self.modes[b].list.len().min(EACH) } else { 0 };
+            let (k, loss) = (f64::from(c.bodies[b].springs.stiffness.max(0.0)), f64::from(c.bodies[b].stuff.loss.max(0.0)));
+            self.frame.n[b] = tied;
+            self.frame.springs[b] = k;
+            self.frame.loss[b] = loss;
+            self.from[b] = self.bank.len();
+            self.rings[b].clear();
+            for i in 0..self.modes[b].list.len() {
+                let m = self.modes[b].list[i];
+                let drag = self.drag(b, &m);
+                let w = m.rings(k, 1.0);
+                self.rings[b].push((w, loss * w + drag));
+                if i < tied {
+                    self.frame.modes[b * EACH + i] = m;
+                    self.frame.drag[b * EACH + i] = drag;
+                } else if c.tuned != Some(b) {
+                    self.bank.add(w * self.dt, 0.5 * (loss * w + drag) * self.dt);
+                }
+            }
+        }
+        self.bank.end();
+    }
+
+    /// The joints as rows over the tied modes.
+    fn build_rows(&mut self) {
+        let c = self.c;
+        self.frame.rows.clear();
+        for j in 0..JOINTS {
+            let joint = &c.joints[j];
+            let Some((from, a)) = joint.from.body.and_then(|b| Some((b, self.forms.get(b).copied().flatten()?))) else { continue };
+            match c.holds(j) {
+                Hold::None => {}
+                Hold::Spring => {
+                    let mut row = [0.0; N];
+                    self.pulled_at(&mut row, from, &a, (joint.from.x, joint.from.y), 1.0);
+                    if let Some((to, b)) = joint.to.body.and_then(|b| Some((b, self.forms.get(b).copied().flatten()?))) {
+                        self.pulled_at(&mut row, to, &b, (joint.to.x, joint.to.y), -1.0);
+                    }
+                    let k = f64::from(joint.stiffness.max(0.0));
+                    self.tie(row, Tie::Spring { k, c: f64::from(joint.loss.max(0.0)) * (k * a.mass).sqrt() });
+                }
+                Hold::Stand => {
+                    let Some((to, b)) = joint.to.body.and_then(|b| Some((b, self.forms.get(b).copied().flatten()?))) else { continue };
+                    self.stand((from, &a), (to, &b), (f64::from(joint.to.x), f64::from(joint.to.y)));
+                }
+            }
+        }
+    }
+
+    fn tie(&mut self, b: [f64; N], hold: Tie) {
+        if self.frame.rows.len() < ROWS {
+            self.frame.rows.push(Row::new(b, hold));
+        }
+    }
+
+    /// Adds how far each tied mode of body `b` moves the place `at`, `sign` times.
+    fn pulled_at(&self, row: &mut [f64; N], b: usize, f: &Form, at: (f32, f32), sign: f64) {
+        let shapes = |m: &Mode| shape_at(f.kind, m, (f64::from(at.0), f64::from(at.1))).0;
+        for i in 0..self.frame.n[b] {
+            row[b * EACH + i] += sign * shapes(&self.frame.modes[b * EACH + i]) / f.mass.sqrt();
+        }
+    }
+
+    /// Body `s` (a stick) standing on body `on` at `at`.
+    fn stand(&mut self, (s, stick): (usize, &Form), (on, under): (usize, &Form), at: (f64, f64)) {
+        let length = stick.spec.a;
+        for way in 0..2usize {
+            if way == 1 && under.kind != Kind::Plate {
+                continue;
+            }
+            let (mut b, mut g) = ([0.0; N], Box::new([0.0; N]));
+            for i in 0..self.frame.n[on] {
+                let (_, slope) = shape_at(under.kind, &self.frame.modes[on * EACH + i], at);
+                let side = if way == 0 { under.spec.a } else { under.spec.b };
+                b[on * EACH + i] = slope[way] / (side * under.mass.sqrt());
+            }
+            for i in 0..self.frame.n[s] {
+                let m = &self.frame.modes[s * EACH + i];
+                if usize::from(m.j) == way {
+                    g[s * EACH + i] = turning(usize::from(m.i), stick.mass, length);
+                }
+            }
+            self.tie(b, Tie::Stand { g, j: stick.mass * length * length / 3.0 });
+        }
+    }
+
+    /// Who pushes and who hears each mode, and how much, and the balance (see the module text).
+    fn weigh(&mut self) {
+        let c = self.c;
+        for source in 0..SOURCES {
+            self.weigh_source(source);
+        }
+        let senses: [Sense; PICKUPS] = std::array::from_fn(|p| c.pickups[p].sense);
+        self.bank.remember(senses);
+        self.frame.was = if senses == self.frame.sense { self.frame.hear } else { [[0.0; N]; PICKUPS] };
+        self.frame.sense = senses;
+        self.fade = 0.0;
+        for (p, pickup) in c.pickups.iter().enumerate() {
+            let on = &self.places[SOURCES + p];
+            self.frame.hear[p] = [0.0; N];
+            let reference = on.body.map_or(1.0, |b| self.reference(b, pickup.sense));
+            self.frame.reference[p] = reference;
+            for b in 0..BODIES {
+                let kind = c.bodies[b].kind;
+                // (A stick's modes all leave a pull with the same acceleration: its "air" is
+                // scaled down to sit with the others, as tg-pop's.)
+                let much = match (kind, pickup.sense) {
+                    (Kind::Stick, Sense::Air) => 0.15 * STICK_HEARD,
+                    (Kind::Stick, _) => STICK_HEARD,
+                    _ => HEARD,
+                } * 10f64.powf(f64::from(pickup.level) / 20.0);
+                let tied = self.frame.n[b];
+                for (i, (m, (w, _))) in self.modes[b].list.iter().zip(&self.rings[b]).enumerate() {
+                    let heard = much * on.at(b, m);
+                    if i < tied {
+                        self.frame.hear[p][b * EACH + i] = heard;
+                    } else if c.tuned != Some(b) {
+                        let scale = match pickup.sense {
+                            Sense::Position => reference / w.max(1.0),
+                            Sense::Velocity => 1.0,
+                            Sense::Air => -*w / reference,
+                        };
+                        self.bank.hear(self.from[b] + i - tied, p, (heard * scale) as f32);
+                    }
+                }
+            }
+        }
+        self.frame.heard();
+        let power = c.transducer.at.body.map_or(0.0, |b| self.balance(b, |_| 1.0));
+        self.shake = if power > 0.0 { SHAKEN_HEARD * (1.0 / power).sqrt() as f32 } else { 0.0 };
+    }
+
+    fn weigh_source(&mut self, source: usize) {
+        self.frame.push[source] = [0.0; N];
+        let at = &self.places[source];
+        for b in 0..BODIES {
+            let tied = self.frame.n[b];
+            for (i, m) in self.modes[b].list.iter().enumerate() {
+                let by = at.at(b, m) * f64::from(m.stands_for).sqrt();
+                if i < tied {
+                    self.frame.push[source][b * EACH + i] = by;
+                } else if self.c.tuned != Some(b) {
+                    self.bank.push(self.from[b] + i - tied, source, by as f32);
+                }
+            }
+        }
+    }
+
+    /// The power body `b`'s modes ring with when music shakes it, each mode's weighed by `by` its
+    /// frequency.
+    fn balance(&self, b: usize, by: impl Fn(f64) -> f64) -> f64 {
+        let mut sum = 0.0;
+        for (m, &(w, c)) in self.modes[b].list.iter().zip(&self.rings[b]) {
+            if w > TAU * SWAY {
+                sum += by(w) * f64::from(m.stands_for) * music(w, self.dt) / (2.0 * c.max(1e-3) * self.dt);
+            }
+        }
+        sum
+    }
+
+    /// The frequency (rad/s) by which places and accelerations are brought to a speed's loudness.
+    fn reference(&self, b: usize, sense: Sense) -> f64 {
+        let r = match sense {
+            Sense::Velocity => 1.0,
+            Sense::Position => (self.balance(b, |_| 1.0) / self.balance(b, |w| 1.0 / (w * w)).max(1e-300)).sqrt(),
+            Sense::Air => (self.balance(b, |w| w * w) / self.balance(b, |_| 1.0).max(1e-300)).sqrt(),
+        };
+        if r.is_finite() { r.max(1.0) } else { 1.0 }
+    }
+
+    // Playing.
+
+    /// The voice a strike takes: the one `same` picks if any, else one at rest, else the one
+    /// struck longest ago.
+    fn take(&mut self, same: impl Fn(&Voice) -> bool) -> usize {
+        let v = &self.voices;
+        let i = (0..VOICES)
+            .find(|i| v[*i].active && same(&v[*i]))
+            .or_else(|| (0..VOICES).find(|i| !v[*i].active))
+            .unwrap_or_else(|| (0..VOICES).min_by_key(|i| v[*i].age).unwrap_or(0));
+        self.count += 1;
+        self.voices[i].age = self.count;
+        i
+    }
+
+    /// The voice for `note` (none: the hand's), its body tuned to it. Where no body is tuned
+    /// there is one contraption for all.
+    fn voice_for(&mut self, note: Option<u8>, pulled: [f64; 2]) -> usize {
+        let tuned = self.frame.tuned.is_some();
+        let i = if tuned { self.take(|v| v.note == note) } else { 0 };
+        let v = &mut self.voices[i];
+        let fresh = !v.active || v.note != note || v.damp > 0.0;
+        v.note = note.filter(|_| tuned);
+        v.held = v.note.is_some();
+        v.damp = 0.0;
+        v.hz = v.note.map(|n| 440.0 * 2f64.powf((f64::from(n) - 69.0) / 12.0));
+        if fresh || v.pulled != pulled {
+            v.pulled = pulled;
+            v.retune(&self.frame, self.semitones);
+        }
+        v.active = !self.frame.is_empty();
+        i
+    }
+
+    /// A note: the exciters it is for, at `velocity` (1 … 127).
+    pub fn note_on(&mut self, note: u8, velocity: u8) {
+        self.build_now();
+        let c = self.c;
+        let on = |e: usize| c.exciters[e].way != Way::None && c.there(&c.exciters[e].at);
+        let one = |e: usize| if on(e) { [e == 0, e == 1] } else { [on(0), on(1)] };
+        let strikes = match c.notes {
+            Notes::Both => [on(0), on(1)],
+            Notes::First => [on(0), false],
+            Notes::Split => one(usize::from(note >= 60)),
+            Notes::Turns => {
+                self.turn = 1 - self.turn.min(1);
+                one(1 - self.turn)
+            }
+        };
+        if strikes == [false; EXCITERS] {
+            return;
+        }
+        // The way the tuned body is pulled (it decides which of a stick's two pitches is meant).
+        let pull = c.exciters.iter().zip(strikes).find(|(e, on)| *on && e.way == Way::Pluck && e.at.body == c.tuned);
+        let lean = pull.map_or(0.0, |(e, _)| (f64::from(e.at.y) - 0.5) * std::f64::consts::PI);
+        let voice = self.voice_for(Some(note), [lean.cos(), lean.sin()]);
+        let velocity = f64::from(velocity.clamp(1, 127)) / 127.0;
+        for (e, _) in strikes.iter().enumerate().filter(|(_, on)| **on) {
+            let exciter = c.exciters[e];
+            let curve = if exciter.way == Way::Pluck { 0.8 } else { 1.1 };
+            self.hit(Hit { source: FIRST + e, exciter, strength: velocity.powf(curve), voice });
+        }
+    }
+
+    /// A note let go: where the notes tune a body, a hand on it.
+    pub fn note_off(&mut self, note: u8) {
+        let let_go = LET_GO * f64::from(self.c.release) * f64::from(self.c.release);
+        for v in self.voices.iter_mut().filter(|v| v.active && v.held && v.note == Some(note)) {
+            v.held = false;
+            if let_go > 0.0 {
+                v.damp = let_go;
+                v.retune(&self.frame, self.semitones);
+            }
+        }
+    }
+
+    pub fn all_off(&mut self) {
+        for i in 0..VOICES {
+            if let Some(note) = self.voices[i].note.filter(|_| self.voices[i].held) {
+                self.note_off(note);
+            }
+        }
+    }
+
+    /// The notes' pitch, moved by the wheel or a slide.
+    pub fn bend(&mut self, semitones: f32) {
+        self.semitones = f64::from(semitones);
+        for v in self.voices.iter_mut().filter(|v| v.active && v.hz.is_some()) {
+            v.retune(&self.frame, self.semitones);
+        }
+    }
+
+    /// The hand strikes (or pulls) `at`, `strength` 0 … 1, with `tip`.
+    pub fn by_hand(&mut self, way: Way, at: Spot, tip: usize, strength: f32) {
+        self.build_now();
+        if !self.c.there(&at) {
+            return;
+        }
+        self.read_place(HAND, &at, false);
+        self.weigh_source(HAND);
+        let lean = (f64::from(at.y) - 0.5) * std::f64::consts::PI;
+        let voice = self.voice_for(None, [lean.cos(), lean.sin()]);
+        let exciter = Exciter { way, at, tip, weight: 0.5, force: 1.0 };
+        self.hit(Hit { source: HAND, exciter, strength: f64::from(strength.clamp(0.0, 1.0)), voice });
+        self.hushed = false;
+    }
+
+    /// A hand laid on the contraption (or taken off).
+    pub fn hush(&mut self, on: bool) {
+        self.hushed = on;
+        for v in self.voices.iter_mut().filter(|v| on && v.active && v.note.is_none()) {
+            v.damp = HAND_ON;
+            v.retune(&self.frame, self.semitones);
+        }
+    }
+
+    fn hit(&mut self, h: Hit) {
+        let strength = h.strength * f64::from(h.exciter.force.clamp(0.0, 1.0));
+        if strength <= 0.0 {
+            return;
+        }
+        match h.exciter.way {
+            Way::None => {}
+            Way::Pluck => self.pluck(&h, strength),
+            Way::Strike => {
+                let tip = TIPS.get(h.exciter.tip).unwrap_or(&TIPS[0]);
+                let weight = f64::from(h.exciter.weight.clamp(0.0, 1.0)) - 0.5;
+                let contact = tip.contact * 8f64.powf(weight) * h.strength.max(0.02).powf(-tip.give);
+                let len = (contact / self.dt).round().clamp(2.0, 16_384.0) as u32;
+                let scale = strength * STRIKE * 2.5f64.powf(weight) * self.even(&h, len);
+                // It bounces off the sheet it has set moving and lands once or twice more.
+                let dt = self.dt;
+                let gap = |n: f64| (contact * 7.0 * n / dt) as u32 + len;
+                self.pulse(Pulse { source: h.source, voice: h.voice, wait: 0, done: 0, len, scale });
+                for (wait, share) in [(gap(1.0), tip.chatter), (gap(1.8), tip.chatter * tip.chatter)] {
+                    if share > 0.01 {
+                        self.pulse(Pulse { source: h.source, voice: h.voice, wait, done: 0, len, scale: scale * share });
+                    }
+                }
+            }
+        }
+    }
+
+    fn pulse(&mut self, p: Pulse) {
+        let left = |p: &Pulse| if p.done >= p.len { 0 } else { p.len - p.done + p.wait };
+        if let Some(slot) = self.pulses.iter_mut().min_by_key(|p| left(p)) {
+            *slot = p;
+        }
+    }
+
+    /// The scale by which a push of `len` samples at `h`'s place gives the body one [`ENERGY`].
+    fn even(&self, h: &Hit, len: u32) -> f64 {
+        let Some(b) = h.exciter.at.body else { return 0.0 };
+        let at = &self.places[h.source];
+        let mut given = 0.0;
+        for (m, (w, _)) in self.modes[b].list.iter().zip(&self.rings[b]) {
+            let u = at.at(b, m);
+            given += u * u * f64::from(m.stands_for) * pulse_share(w * self.dt * f64::from(len) / TAU);
+        }
+        if given > 0.0 { (2.0 * ENERGY / given).sqrt() } else { 0.0 }
+    }
+
+    /// The body pulled aside at `h`'s place and let go: its bent shape at rest under the pull.
+    fn pluck(&mut self, h: &Hit, strength: f64) {
+        let Some(b) = h.exciter.at.body else { return };
+        let (at, tied) = (&self.places[h.source], self.frame.n[b]);
+        let free = self.c.tuned != Some(b);
+        // How far each mode gives (a sway takes no part: it would take all of the pull).
+        let gives = |i: usize, m: &Mode| -> (f64, f64) {
+            let own = self.rings[b][i].0;
+            if own < TAU * SWAY {
+                return (0.0, 0.0);
+            }
+            let stiff = if i < tied { self.voices[h.voice].stiffness(b * EACH + i) } else { own * own };
+            if stiff > 0.0 { (at.at(b, m) * f64::from(m.stands_for).sqrt() / stiff, stiff) } else { (0.0, 0.0) }
+        };
+        let list = &self.modes[b].list;
+        let used = if free { list.len() } else { tied };
+        let stored: f64 = list.iter().enumerate().take(used).map(|(i, m)| gives(i, m)).map(|(x, stiff)| stiff * x * x).sum();
+        if stored <= 0.0 {
+            return;
+        }
+        let scale = strength * (2.0 * ENERGY / stored).sqrt();
+        let mut x = [0.0; EACH];
+        for i in 0..used {
+            let (give, stiff) = gives(i, &list[i]);
+            if i < tied {
+                x[i] = scale * give;
+            } else {
+                self.bank.pull(self.from[b] + i - tied, (scale * give * stiff.sqrt()) as f32);
+            }
+        }
+        if tied > 0 {
+            self.voices[h.voice].let_go(&self.frame, b, &x, free);
+        }
+    }
+
+    // Sounding.
+
+    fn build_now(&mut self) {
+        if self.want != self.c {
+            self.build(false);
+        }
+    }
+
+    /// The next `n` samples (at most [`CHUNK`]): `input` shakes the transducer's body; what each
+    /// pickup hears is written to `out`.
+    pub fn run(&mut self, n: usize, input: Option<&[f32; CHUNK]>, out: &mut [[f32; CHUNK]; PICKUPS]) {
+        let n = n.min(CHUNK);
+        *out = [[0.0; CHUNK]; PICKUPS];
+        if self.want != self.c && self.since >= SETTLE {
+            self.build(false);
+        }
+        self.since = self.since.saturating_add(n);
+        let mut signal = [[0.0f32; CHUNK]; SOURCES];
+        let shaken = self.shaken(n, input, &mut signal[SHAKEN]);
+        if !shaken && self.at_rest() {
+            self.fade = 1.0;
+            return;
+        }
+        // Each voice's strikes, and all of them together for the free modes.
+        let mut struck = [[[0.0f32; CHUNK]; SOURCES]; VOICES];
+        let mut on = [shaken, false, false, false];
+        for p in self.pulses.iter_mut().filter(|p| p.done < p.len) {
+            on[p.source.min(SOURCES - 1)] = true;
+            Self::push(p, n, &mut struck[p.voice.min(VOICES - 1)][p.source.min(SOURCES - 1)]);
+        }
+        for voice in &struck {
+            for (all, one) in signal.iter_mut().zip(voice).skip(FIRST) {
+                all.iter_mut().zip(one).for_each(|(a, v)| *a += v);
+            }
+        }
+        let by = 1.0 / FADE;
+        let fade = (self.fade < 1.0).then_some((self.fade, by));
+        self.bank.run(n, &Pushes { signal: &signal, on }, out, fade);
+        if shaken && !self.frame.is_empty() && self.voices.iter().all(|v| !v.active) {
+            // Nothing sounds yet: the contraption as it is takes the sound.
+            self.voice_for(None, [1.0, 0.0]);
+        }
+        for (v, struck) in self.voices.iter_mut().zip(&struck).filter(|(v, _)| v.active) {
+            for i in 0..n {
+                let push: [f64; SOURCES] = std::array::from_fn(|s| f64::from(if s == SHAKEN { signal[s][i] } else { struck[s][i] }));
+                let now = f64::from((self.fade + by * i as f32).min(1.0));
+                let heard = v.tick(&self.frame, &push, now);
+                out.iter_mut().zip(heard).for_each(|(o, h)| o[i] += h as f32);
+            }
+        }
+        self.fade = (self.fade + by * n as f32).min(1.0);
+        if self.hushed {
+            self.bank.hush((-HAND_ON * self.dt * n as f64).exp() as f32);
+        }
+    }
+
+    /// The transducer's push: the sound through its filters, at its level. Whether there is any.
+    fn shaken(&mut self, n: usize, input: Option<&[f32; CHUNK]>, out: &mut [f32; CHUNK]) -> bool {
+        let Some(input) = input else { return false };
+        let mut loud = 0.0f32;
+        for (o, x) in out.iter_mut().zip(input).take(n) {
+            *o = self.high.process_sample(self.low.process_sample(*x)) * self.level.next() * self.shake;
+            loud = loud.max(o.abs());
+        }
+        loud > QUIET
+    }
+
+    /// A strike's push over the next `n` samples (a raised cosine whose samples add up to one).
+    fn push(p: &mut Pulse, n: usize, out: &mut [f32; CHUNK]) {
+        for o in out.iter_mut().take(n) {
+            if p.wait > 0 {
+                p.wait -= 1;
+                continue;
+            }
+            if p.done >= p.len {
+                break;
+            }
+            let phase = (f64::from(p.done) + 0.5) / f64::from(p.len);
+            *o += (p.scale * (1.0 - (TAU * phase).cos()) / f64::from(p.len)) as f32;
+            p.done += 1;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn energy(&self) -> f64 {
+        self.bank.energy() + self.voices.iter().filter(|v| v.active).map(|v| v.energy(&self.frame)).sum::<f64>()
+    }
+}
+
+/// How much mode `m` of a body of `kind` moves the place `(x, y)`, and its slopes there along the
+/// body's two sides (per share of the side).
+fn shape_at(kind: Kind, m: &Mode, (x, y): (f64, f64)) -> (f64, [f64; 2]) {
+    let (i, j) = (usize::from(m.i), usize::from(m.j));
+    match kind {
+        Kind::Plate if i < model::SIDE && j < model::SIDE => {
+            let ((a, da), (b, db)) = (model::side_shape(i, x), model::side_shape(j, y));
+            (a * b, [da * b, a * db])
+        }
+        Kind::Plate => {
+            let step = 1e-4;
+            let slope = |k: usize, at: f64| (super::bodies::side(k, at + step) - super::bodies::side(k, at - step)) / (2.0 * step);
+            let (a, b) = (super::bodies::side(i, x), super::bodies::side(j, y));
+            (a * b, [slope(i, x) * b, a * slope(j, y)])
+        }
+        Kind::Bar => {
+            if i < model::SIDE {
+                let (a, da) = model::side_shape(i, x);
+                (a, [da, 0.0])
+            } else {
+                let step = 1e-4;
+                let slope = (super::bodies::side(i, x + step) - super::bodies::side(i, x - step)) / (2.0 * step);
+                (super::bodies::side(i, x), [slope, 0.0])
+            }
+        }
+        Kind::Stick => {
+            let lean = (y.clamp(0.0, 1.0) - 0.5) * std::f64::consts::PI;
+            let way = if j == 0 { lean.cos() } else { lean.sin() };
+            (model::stick_shape(i, x) * way, [0.0; 2])
+        }
+        Kind::String => (2f64.sqrt() * ((i + 1) as f64 * std::f64::consts::PI * x.clamp(0.0, 1.0)).sin(), [0.0; 2]),
+        Kind::None => (0.0, [0.0; 2]),
+    }
+}
