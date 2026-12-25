@@ -219,7 +219,9 @@ impl Studio {
             .inserts
             .iter()
             .enumerate()
-            .filter_map(|(slot, i)| i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass, b: soundcraft_mix::drum_chains::on_b(t, i) }))
+            .filter_map(|(slot, i)| {
+                i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass, b: soundcraft_mix::drum_chains::on_b(t, i) })
+            })
             .collect()
     }
 

@@ -109,9 +109,9 @@ pub mod physics;
 // tangents fork: tracks stopped, and started again on the bar.
 /// tangents fork: a MIDI device's parameters moved by the timeline, sent with the notes.
 pub mod device_out;
-mod duck;
 /// tangents fork: a drum track's two effect chains.
 pub mod drum_chains;
+mod duck;
 mod offline;
 mod pan;
 mod routing;
