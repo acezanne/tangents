@@ -49,6 +49,8 @@ pub struct Camera {
     home: [f32; 2],
     /// The farthest a pan goes, across and up.
     pub reach: [f32; 2],
+    /// The nearest and the farthest the eye comes.
+    pub range: [f32; 2],
 }
 
 impl Default for Camera {
@@ -68,12 +70,9 @@ impl Default for Camera {
             homing: false,
             home: [HOME_YAW, HOME_PITCH],
             reach: [3.0, 3.0],
+            range: [MIN_DIST, MAX_DIST],
         }
     }
-}
-
-fn limits() -> (f64, f64) {
-    (f64::from(MIN_DIST).ln(), f64::from(MAX_DIST).ln())
 }
 
 impl Camera {
@@ -136,8 +135,8 @@ impl Camera {
 
     /// Zooms by `ln` (log units; positive: in, closer), gliding there.
     pub fn zoom(&mut self, ln: f64) {
-        let (lo, hi) = limits();
-        self.target_ln = (self.target_ln - ln).clamp(lo, hi);
+        let [near, far] = self.range.map(|d| f64::from(d).ln());
+        self.target_ln = (self.target_ln - ln).clamp(near, far);
     }
 
     /// Back to the first view, gliding.

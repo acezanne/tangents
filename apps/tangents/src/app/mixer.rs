@@ -139,6 +139,9 @@ pub enum MixMsg {
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
     /// nothing. One undo step.
     DuckSource(Channel, usize, Option<(TrackId, Option<u8>)>),
+    /// The place `ids` (along, across) on the contraption in insert `slot` of a channel (see
+    /// `app::contraption`).
+    Place(Channel, usize, &'static [&'static str; 2], XyInput),
     /// tg-noise's pump key: its channel and the source (none: nothing).
     NoiseKey(Channel, Option<(TrackId, Option<u8>)>),
 }
@@ -458,6 +461,11 @@ impl Tangents {
                 self.view.popup = None;
                 let r = self.studio.action("tg-duck", |s, k| s.set_duck_source(k, ch, slot, source));
                 self.report(r);
+            }
+            MixMsg::Place(ch, slot, ids, input) => {
+                let info = self.studio.insert(ch, slot).and_then(|i| soundcraft_dsp::plugin_info(&i.plugin));
+                let home = |id: &str| info.and_then(|i| i.param(id)).map_or(0.5, |p| p.to_normalized(p.default));
+                self.pad_input_on(ch, slot, *ids, (home(ids[0]), home(ids[1])), input);
             }
             MixMsg::NoiseKey(ch, source) => {
                 self.view.popup = None;

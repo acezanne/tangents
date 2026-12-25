@@ -840,6 +840,12 @@ pub(crate) fn aux_switch(a: &Tangents, i: SwitchInput, host: Option<HostAt>) -> 
     switch_msg(axes, host, i, Message::Mix(super::mixer::MixMsg::AuxSolo(i)))
 }
 
+/// A pad-like control's input `input` that is no pad (a mark dragged on a floating contraption) as
+/// a bound pad's message on `axes`, its edit `apply`.
+pub(super) fn mark_msg(axes: Vec<Vec<Target>>, input: XyInput, apply: Message) -> Message {
+    Message::Bound(Box::new(BoundEvent { axes, input: BoundInput::Xy(input), host: None, apply: Some(Box::new(apply)) }))
+}
+
 /// A bound choice's pick mapping (see [`Tangents::bound_segments`]).
 pub(super) type SegOn<'a> = Box<dyn Fn(usize) -> Message + 'a>;
 

@@ -20,6 +20,12 @@ use crate::studio::{Res, Studio};
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
 use soundcraft_engine::model::{TrackId, TrackKind};
 
+/// Whether `plugin` listens to the notes its `source` and `note` name: tg-duck, and the
+/// contraptions other tracks' notes can strike.
+fn listens(plugin: &str) -> bool {
+    plugin == DUCK_INFO.id || crate::mixer::BOTH.contains(&plugin)
+}
+
 /// One group of the "ducked by" chooser: a track, and what of it can be listened to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceGroup {
@@ -153,7 +159,7 @@ impl Studio {
         let mut edits: Vec<(TrackId, usize, f32)> = Vec::new();
         for track in &self.engine.session().tracks {
             for (slot, ins) in track.mixer.inserts.iter().enumerate() {
-                let Some(ins) = ins.as_ref().filter(|i| i.plugin == DUCK_INFO.id) else { continue };
+                let Some(ins) = ins.as_ref().filter(|i| listens(&i.plugin)) else { continue };
                 if ins.params.get("source").copied().unwrap_or(0.0).round() as u64 != t.0 {
                     continue;
                 }
@@ -178,7 +184,7 @@ impl Studio {
         for t in &self.engine.session().tracks {
             let brought = pairs.iter().any(|p| p.1 == t.id);
             for (slot, ins) in t.mixer.inserts.iter().enumerate() {
-                let Some(ins) = ins.as_ref().filter(|i| i.plugin == DUCK_INFO.id) else { continue };
+                let Some(ins) = ins.as_ref().filter(|i| listens(&i.plugin)) else { continue };
                 let id = ins.params.get("source").copied().unwrap_or(0.0).round().max(0.0) as u64;
                 if id == 0 {
                     continue;

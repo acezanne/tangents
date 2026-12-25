@@ -192,7 +192,7 @@ impl Tangents {
         .style(theme::trigger(open))
         .on_press(Message::Toggle(Popup::NoiseKey(ch)));
         let pick = crate::ui::audio_header::tip(pick.into(), "pump key: the hits that duck the noise\n(a muted source still ducks, unheard)");
-        let menu = open.then(|| self.source_menu(ch, src, note, move |to| Message::Mix(MixMsg::NoiseKey(ch, to))));
+        let menu = open.then(|| self.source_menu(ch, src, note, "none", move |to| Message::Mix(MixMsg::NoiseKey(ch, to))));
         let key = row![caption("pump key"), anchored(pick, menu, Align::Start, Message::Dismiss)].spacing(6).align_y(Alignment::Center);
         column![row![lift, hold].spacing(6).align_y(Alignment::Center), row![caption("gate"), gate].spacing(6).align_y(Alignment::Center), width, key]
             .spacing(theme::ITEM_GAP)

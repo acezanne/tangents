@@ -55,7 +55,7 @@ impl Tangents {
             return;
         }
         // The floating 3D object (a popup open over it closes first).
-        if self.view.popup.is_none() && (self.pop_escape() || self.object_escape()) {
+        if self.view.popup.is_none() && (self.con_escape() || self.pop_escape() || self.object_escape()) {
             return;
         }
         if self.view.popup.take().is_none() && !self.lane_escape() {
@@ -317,7 +317,7 @@ impl Tangents {
             | Message::Drums(..) | Message::Lane(..) | Message::Scroll(..) | Message::Ctx(..) | Message::ToggleLoop | Message::ToggleFollow
             | Message::Key(..) | Message::Tick(..) | Message::Backstop(..) | Message::Scrolled | Message::MarginWheel(..) | Message::Project(..)
             | Message::Todo(..) | Message::Lit(..) | Message::Quick(..) | Message::OpenLogFolder | Message::OpenDataFolder | Message::Credits(..) | Message::Setup(..)
-            | Message::Object(..) | Message::Pop(..) | Message::Bug | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
+            | Message::Object(..) | Message::Pop(..) | Message::Contraption(..) | Message::Bug | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
             | Message::CloseRequested | Message::Screenshot(..) | Message::Audio(..) | Message::Rec(..) | Message::RollRec(..) | Message::RecLane(..)
             | Message::RollTake(..) | Message::Part(..) | Message::MarginPress | Message::MarginRelease | Message::Strip(..) | Message::Tip(..)
             | Message::Phys(..) | Message::Midi(..) | Message::Inst(..) | Message::Device(..) | Message::Rig(..) | Message::Chords(..)

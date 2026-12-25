@@ -9,6 +9,7 @@ use crate::ui::theme::Typeset as _;
 use super::{PANE_CHROME, SYNTH_FADER_H, Tangents, hang, param_fader};
 use crate::app::basics::Path;
 use crate::app::bind::{knob_press, pad_press};
+use crate::app::contraption::Seat;
 use crate::app::hotspots::{HotMsg, RowKind, row_key, via};
 use crate::app::mixer::{MixMsg, Target};
 use crate::app::{Message, Part};
@@ -216,6 +217,7 @@ impl Tangents {
                         .on_press(Message::Mix(MixMsg::Tuner(s.ch, slot)));
                     extras.push(tip(b, if open { "close the tuner" } else { "tuner: the note going into the amp" }));
                 }
+                extras.extend(self.con_out_button(Seat { ch: s.ch, slot: Some(slot) }));
                 if let Some(pad) = self.pad_icon(s.ch, slot) {
                     extras.push(pad);
                 }
@@ -227,7 +229,9 @@ impl Tangents {
             }
             RowKind::Aux(n) => {
                 let bin = glyph(icon(Icon::Trash, HEAD_GLYPH, theme::text_faint()), Message::Mix(MixMsg::ClearAux(*n)));
-                (self.aux_lead(*n), vec![bin])
+                let mut extras: Vec<_> = self.con_out_button(Seat { ch: Channel::Aux(*n), slot: Some(0) }).into_iter().collect();
+                extras.push(bin);
+                (self.aux_lead(*n), extras)
             }
             RowKind::NoiseDeck => {
                 // The gamepad icon: the panel holds the pad (see `pad_map`).
@@ -235,6 +239,9 @@ impl Tangents {
                 (words(kind.words().to_string()), extras)
             }
             RowKind::PopStick => (words(kind.words().to_string()), vec![self.pop_out_button(s.track)]),
+            RowKind::Plate(crate::app::contraption::PlatePart::Sheet) | RowKind::Workshop => {
+                (words(kind.words().to_string()), self.con_out_button(Seat { ch: s.ch, slot: None }).into_iter().collect())
+            }
             RowKind::DrumPad => {
                 let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
                 let info = soundcraft_dsp::plugin_info(DRUM_SAMPLER);
@@ -308,6 +315,8 @@ impl Tangents {
                 Some(info) => self.pop_row(info, s, kind),
                 None => space().into(),
             },
+            RowKind::Plate(part) => self.plate_row(Seat { ch: s.ch, slot: None }, *part),
+            RowKind::Workshop => self.workshop(Seat { ch: s.ch, slot: None }),
             RowKind::Plugin => match (s.ch, info) {
                 (Channel::Drums | Channel::DrumTrack(_), Some(info)) => self.generic(info, |p| self.studio.param_of(s.track, p.id), Target::Drums, s.ch),
                 (Channel::Drums | Channel::DrumTrack(_), None) => self.hosted_note_of(s.track, Part::Drums),

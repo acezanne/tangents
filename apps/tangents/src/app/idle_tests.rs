@@ -625,6 +625,17 @@ fn the_bug_rests_when_stopped() {
     });
 }
 
+/// A contraption floating still, and once the sound that shook it is over.
+#[test]
+fn the_floating_contraption_rests() {
+    rests("contraption out", |l| msg(l, "workshop-open"));
+    rests_driven("plate after playback", |l, d| {
+        msg(l, "roll-chords");
+        msg(l, "plate-fx-open");
+        play_then_pause(l, d, 1.0);
+    });
+}
+
 #[test]
 fn both_themes_rest() {
     rests("light", |l| msg(l, "theme:light"));
@@ -639,7 +650,7 @@ fn a_typography_change_rests() {
 
 #[test]
 fn each_effect_after_playback_rests() {
-    for fx in ["tg-space", "tg-dub", "tg-chop", "tg-duck", "tg-brick", "tg-tune", "tg-basics", "tg-sunnnnnnn"] {
+    for fx in ["tg-space", "tg-dub", "tg-chop", "tg-duck", "tg-brick", "tg-tune", "tg-basics", "tg-sunnnnnnn", "tg-plate", "tg-workshop"] {
         rests_driven(fx, |l, d| {
             msg(l, "roll-chords");
             msg(l, &format!("add-fx:main:{fx}"));

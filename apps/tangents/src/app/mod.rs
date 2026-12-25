@@ -60,6 +60,7 @@ pub mod chord_panel;
 pub mod reveal;
 pub mod computer_keys;
 pub mod context;
+pub(crate) mod contraption;
 pub mod controllers;
 mod device;
 mod device_view;
@@ -500,6 +501,8 @@ pub enum Message {
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
     Pop(pop::PopMsg),
+    /// tg-plate and tg-workshop (see `contraption`).
+    Contraption(contraption::ConMsg),
     /// The bug, out or away (see `bug`).
     Bug,
     /// The piano room (see `piano_room`).
@@ -776,6 +779,8 @@ pub struct Tangents {
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
     pub(crate) pop: pop::PopState,
+    /// tg-plate and tg-workshop: what floats, the bench, the user's contraptions.
+    pub(crate) contraption: contraption::ContraptionState,
     /// The bug is out (see `bug`).
     pub(crate) bug: bool,
     /// The piano room (see `piano_room`).
@@ -1521,6 +1526,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "object-section" | "object" => return app.look_object(name),
         // tg-pop and its floating contraption (see `pop::look_pop`).
         "pop" | "pop-open" | "pop-wood" => return app.look_pop(name),
+        // tg-plate and tg-workshop (see `contraption::look_contraption`).
+        _ if name.starts_with("plate") || name.starts_with("workshop") => return app.look_contraption(name),
         // The piano room (see `piano_room::look_room`).
         _ if name.starts_with("piano-room") => return app.look_room(name),
         // The bug (see `bug::look_bug`).
@@ -2249,6 +2256,7 @@ impl Tangents {
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
             pop: pop::PopState::default(),
+            contraption: contraption::ContraptionState::new(projects_data.as_deref()),
             bug: false,
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
@@ -2730,6 +2738,7 @@ impl Tangents {
             Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
             Message::Pop(m) => self.pop_msg(m),
+            Message::Contraption(m) => self.con_msg(m),
             Message::Bug => self.bug = !self.bug,
             Message::Room(m) => return self.room_msg(m),
             Message::PianoHd(i) => self.piano_hd_msg(i),

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 /// The raw control widgets' calls.
 const CALLS: &[&str] = &[
+    "place_pad::view(",
     "vertical_slider(",
     "slider(",
     "fader::view(",

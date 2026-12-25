@@ -50,6 +50,9 @@ pub enum Which {
     /// tg-noise's (the gamepad's two sticks): colour across and focus up; grain across and drop up.
     NoiseColour,
     NoiseGrain,
+    /// A place on a contraption's body (tg-plate's, tg-workshop's): its two parameters, along
+    /// and across. Drawn by `ui::place_pad`, moved as these are.
+    Place(&'static [&'static str; 2]),
 }
 
 impl Which {
@@ -62,6 +65,7 @@ impl Which {
             Which::NoiseGrain => ["grain", "drop"],
             Which::Env => ["filter_env_amount", "filter_attack"],
             Which::PianoDynamics => ["gate", "compress"],
+            Which::Place(ids) => *ids,
         }
     }
 
@@ -73,6 +77,7 @@ impl Which {
             Which::NoiseGrain => "grain · drop",
             Which::Env => "filter env",
             Which::PianoDynamics => "dynamics",
+            Which::Place(_) => "place",
         }
     }
 }
@@ -324,6 +329,7 @@ impl canvas::Program<XyInput> for Pad {
             Which::NoiseGrain => self.rain(&mut f, fl),
             Which::Env => self.envelope(&mut f, fl),
             Which::PianoDynamics => self.transfer(&mut f, fl),
+            Which::Place(_) => {}
         }
         let words = match self.which {
             Which::Filter | Which::PianoFilter | Which::MidFilter => ["ringing", "flat", "dark", "bright"],
@@ -332,6 +338,7 @@ impl canvas::Program<XyInput> for Pad {
             Which::NoiseGrain => ["heavy", "drizzle", "swell", "rain"],
             Which::Env => ["slow", "fast", "closes", "opens"],
             Which::PianoDynamics => ["squeezed", "open", "no gate", "gated"],
+            Which::Place(_) => ["far", "near", "left", "right"],
         };
         draw_axes(&mut f, size, words);
         finish(f, renderer, cursor.position_in(bounds), fl, puck_at(size, (self.x, self.y)), state, self.automated, &self.route, self.ink)

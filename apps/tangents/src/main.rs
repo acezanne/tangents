@@ -45,6 +45,7 @@ mod audio_tracks;
 mod bring;
 mod chop_samples;
 mod cli;
+mod contraptions;
 mod controls;
 mod demo;
 mod device_data;
