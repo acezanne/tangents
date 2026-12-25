@@ -248,6 +248,8 @@ pub(crate) struct Tap<'a> {
     pub(crate) budget: u32,
     /// Note-ons stopped so far.
     pub(crate) shed: u32,
+    /// Where the notes are written down for the strip's contraptions (tangents fork, see `strikes`).
+    pub(crate) strikes: Option<&'a mut super::strikes::Strikes>,
 }
 
 impl Tap<'_> {
@@ -306,6 +308,9 @@ impl Plugin for Tap<'_> {
         if let Some(o) = &self.out {
             o.push(offset, [0x90, note & 0x7F, velocity.clamp(1, 127)]);
         }
+        if let Some(s) = &mut self.strikes {
+            s.hear(offset, note, velocity);
+        }
         self.inner.note_on(offset, note, velocity);
     }
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
@@ -314,6 +319,9 @@ impl Plugin for Tap<'_> {
         }
         if let Some(o) = &self.out {
             o.push(offset, [0x90, note & 0x7F, velocity.clamp(1, 127)]);
+        }
+        if let Some(s) = &mut self.strikes {
+            s.hear(offset, note, velocity);
         }
         self.inner.note_on_variant(offset, note, velocity, variant);
     }
