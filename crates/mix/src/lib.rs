@@ -1120,7 +1120,9 @@ impl MixEngine {
             let ducks = t.mixer.inserts.iter().flatten().any(|i| i.plugin == soundcraft_dsp::plugins::duck::DUCK_INFO.id);
             // So do the contraptions among them, of what strikes them (see `strikes`).
             let struck = self.strips.get(&t.id).is_some_and(|st| st.plugins.iter().flatten().any(|p| p.plugin.wants_key()));
-            if (ducks || struck) && let Some(mut strip) = self.strips.remove(&t.id) {
+            if (ducks || struck)
+                && let Some(mut strip) = self.strips.remove(&t.id)
+            {
                 let live = self.live_input();
                 duck::release(&mut strip.ducks, &strip.plugins);
                 let (mut rank, mut struck_rank) = (0, 0);
