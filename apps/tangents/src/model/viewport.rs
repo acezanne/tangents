@@ -24,8 +24,9 @@ pub const LEAST_PX_PER_BEAT: f32 = 1e-5;
 pub const MAX_PX_PER_BEAT: f32 = 640.0;
 /// The opening zoom: a 4/4 bar is 512 points, comfortably wide without filling the window.
 pub const DEFAULT_PX_PER_BEAT: f32 = 128.0;
-/// A new project's opening zoom: 1.5 times [`DEFAULT_PX_PER_BEAT`] (a 4/4 bar is 768 points).
-pub const NEW_PX_PER_BEAT: f32 = 192.0;
+/// A new project's opening zoom: its one 4/4 bar is 725 points, so the drum track's header shows
+/// whole (less where that does not fit, see [`Viewport::fitting_to`]).
+pub const NEW_PX_PER_BEAT: f32 = 181.25;
 /// The scrollbar thumb's shortest length.
 pub const MIN_THUMB: f32 = 28.0;
 

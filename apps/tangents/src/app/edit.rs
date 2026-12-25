@@ -857,6 +857,10 @@ impl Tangents {
         self.roll_input(crate::ui::piano_roll::RollInput::Resized(size));
         self.view.canvas_centre = true;
         self.centre_canvas();
+        if self.view.new_home && self.view.editor == Editor::Canvas && size.height > 0.0 {
+            // Laid out already, maybe at the size it keeps (then no resize comes): its home now.
+            self.canvas_input(crate::ui::canvas::CanvasInput::Resized(size));
+        }
         // A new project is written at once, so it is in the list.
         let r = self.projects.save(&mut self.studio);
         self.report(r);

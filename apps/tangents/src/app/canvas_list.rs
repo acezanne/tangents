@@ -523,7 +523,7 @@ mod tests {
         let _ = a.update(Message::SetEditor(crate::state::Editor::Canvas));
         let _ = a.update(Message::Scroll(crate::ui::scrollbar::ScrollInput::Resized(iced::Size::new(1400.0, 40.0))));
         let _ = a.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1400.0, 700.0))));
-        assert_eq!(a.view.vp.px_per_beat, crate::model::viewport::NEW_PX_PER_BEAT, "1.5 times the old 128");
+        assert_eq!(a.view.vp.px_per_beat, crate::model::viewport::NEW_PX_PER_BEAT);
         let cv = a.canvas_view();
         let scale = a.scale_map();
         let (lo, hi) = (crate::extract::degree_of(&scale, 24), crate::extract::degree_of(&scale, 36));
@@ -541,6 +541,35 @@ mod tests {
         let _ = b.update(Message::Canvas(CanvasInput::Resized(iced::Size::new(1400.0, 700.0))));
         assert_eq!(b.view.vp.px_per_beat, crate::model::viewport::DEFAULT_PX_PER_BEAT);
         assert_eq!(b.view.canvas_v, 1.0);
+    }
+
+    /// The app started on a new project, and "new project" in it: the same width, whichever of
+    /// the canvas and the scrollbar is laid out first; the least window gets what fits.
+    #[test]
+    fn a_new_projects_bar_opens_725_points_wide_or_as_wide_as_fits() {
+        use crate::model::viewport::{AIR, grid_room};
+        use crate::ui::scrollbar::ScrollInput;
+        for (avail, canvas_first) in [(1060.0, true), (1060.0, false), (580.0, true), (580.0, false)] {
+            let root = crate::tempdir::TempDir::new("new-width");
+            let (studio, projects, _) = Projects::boot(Some(Store::new(root.to_path_buf())));
+            let mut a = Tangents::with(studio, projects);
+            let canvas = Message::Canvas(CanvasInput::Resized(iced::Size::new(avail, 600.0)));
+            let bar = Message::Scroll(ScrollInput::Resized(iced::Size::new(avail, 40.0)));
+            for m in if canvas_first { [canvas, bar] } else { [bar, canvas] } {
+                let _ = a.update(m);
+            }
+            let check = |a: &Tangents| {
+                let want = 725.0_f32.min(grid_room(a.view.avail()) - AIR);
+                let w = a.view.vp.width_of(a.studio.total_ticks());
+                assert!((w - want).abs() < 0.5, "{w} for {want} in {avail}, canvas first: {canvas_first}");
+                assert_eq!(want == 725.0, avail > 1000.0);
+            };
+            check(&a);
+            let home = (a.view.canvas_v, a.view.canvas_scroll_y);
+            let _ = a.update(Message::NewProject);
+            check(&a);
+            assert_eq!((a.view.canvas_v, a.view.canvas_scroll_y), home, "at c1 to c2 too, with no resize to come");
+        }
     }
 
     #[test]

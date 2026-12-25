@@ -313,8 +313,8 @@ pub struct View {
     /// The arrangement's length changed while something was held: "fit" once it is let go (see
     /// `app::bars`).
     pub length_changed: bool,
-    /// A new project's first layout is still to come: its zoom (see `NEW_PX_PER_BEAT`) and the
-    /// canvas scrolled to c1..c2 (see `app::canvas::home_canvas`).
+    /// A new project's first canvas layout is still to come: scrolled to c1..c2 (see
+    /// `app::canvas::home_canvas`).
     pub new_home: bool,
     /// Drawing past the arrangement's end wraps round turned off (the prefs; see
     /// `app::wrap_draw`), and, while a stroke is drawn on past the end, where the temporary
@@ -556,7 +556,7 @@ impl View {
         self
     }
 
-    /// A new project's view: its opening zoom and the canvas' home (see `new_home`).
+    /// A new project's view: the canvas' home (see `new_home`).
     pub fn with_home(mut self, fresh: bool) -> View {
         self.new_home = fresh;
         self.canvas_centre &= !fresh;
