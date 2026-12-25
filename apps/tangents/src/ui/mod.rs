@@ -53,6 +53,7 @@ pub mod loop_wave;
 pub mod lane;
 pub mod lane_header;
 pub mod margin;
+pub mod matching;
 pub mod matrix;
 pub mod menu;
 pub mod nib;

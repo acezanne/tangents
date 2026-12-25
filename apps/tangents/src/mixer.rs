@@ -257,7 +257,8 @@ impl Studio {
     }
 
     /// [`Self::add_effect`]; on main at the end of its mastering preview (`mastering`, or an
-    /// effect that is always there), else at the end of its inserts. The effects after it may move
+    /// effect that is always there; tg-match in front of a tg-brick there), else at the end of its
+    /// inserts. The effects after it may move
     /// to other slots: where each old slot went is returned too.
     pub fn add_effect_in(&mut self, key: &str, ch: Channel, plugin: &str, mastering: bool) -> Res<(usize, Option<Vec<usize>>)> {
         let inserts = self.main_inserts();
@@ -270,7 +271,12 @@ impl Studio {
         let mastering = mastering || soundcraft_mix::mastering::always(plugin);
         let chain = self.effects(ch);
         let from = chain.iter().position(|f| f.slot == slot).unwrap_or(0);
-        let to = if mastering { chain.len().saturating_sub(1) } else { inserts };
+        // tg-match goes in front of the limiter (tg-brick stays last); the rest at the end.
+        let limiter = |f: &Fx| f.plugin == soundcraft_dsp::plugins::brick::BRICK_INFO.id;
+        let before_limiter =
+            chain.iter().filter(|f| f.slot != slot).position(limiter).filter(|_| plugin == soundcraft_dsp::plugins::matching::MATCH_INFO.id);
+        let last = chain.len().saturating_sub(1);
+        let to = if mastering { before_limiter.map_or(last, |at| at.max(inserts)) } else { inserts };
         let moved = self.place_main_effect(key, from, to, inserts + usize::from(!mastering))?;
         Ok((chain.get(to).map_or(slot, |f| f.slot), moved))
     }
@@ -354,6 +360,19 @@ impl Studio {
     pub fn set_fx_param(&mut self, key: &str, ch: Channel, slot: usize, id: &str, value: f32) -> Res<()> {
         let t = self.track_for_edit(key, ch)?;
         self.set_track_fx_param(key, t, slot, id, value)
+    }
+
+    /// Within gesture `key`: several parameters of `ch`'s insert `slot` at once, and (`name`) the
+    /// name the insert carries with them, as one command (tg-match's analysis and its
+    /// reference's name).
+    pub fn set_fx_params(&mut self, key: &str, ch: Channel, slot: usize, values: &[(&str, f32)], name: Option<&str>) -> Res<()> {
+        let t = self.track_for_edit(key, ch)?;
+        let params: serde_json::Map<String, serde_json::Value> = values.iter().map(|(id, v)| ((*id).to_string(), json!(v))).collect();
+        let mut p = json!({"track": t.0, "slot": slot, "params": params});
+        if let Some(name) = name {
+            p["preset"] = json!(name);
+        }
+        self.merged(key, "mix.insert_params", &p).map(drop)
     }
 
     /// [`Self::set_fx_param`] on track `t`'s insert, whatever channel shows it.

@@ -312,7 +312,7 @@ impl Tangents {
             Message::ZoomH(..) | Message::ZoomV(..) | Message::ZoomFit | Message::Edge(..) | Message::ToStart | Message::KeyPanel(..)
             | Message::Mid(..) | Message::OnDrums(..) | Message::Hot(..) | Message::Insp(..) | Message::Nav(..) | Message::Info(..)
             | Message::AddRollTrack | Message::KeysRelease | Message::Focus(..) | Message::MoveHandNotes(..) | Message::OnRoll(..)
-            | Message::NoteLinks(..) | Message::DrumSwitch(..) | Message::Kits(..) | Message::Space(..) | Message::Chop(..) | Message::PadMap(..)
+            | Message::NoteLinks(..) | Message::DrumSwitch(..) | Message::Kits(..) | Message::Space(..) | Message::Chop(..) | Message::Match(..) | Message::PadMap(..)
             | Message::Knob(..) | Message::SynthPad(..) | Message::NoiseLift(..) | Message::Mix(..) | Message::Roll(..) | Message::Canvas(..)
             | Message::Drums(..) | Message::Lane(..) | Message::Scroll(..) | Message::Ctx(..) | Message::ToggleLoop | Message::ToggleFollow
             | Message::Key(..) | Message::Tick(..) | Message::Backstop(..) | Message::Scrolled | Message::MarginWheel(..) | Message::Project(..)

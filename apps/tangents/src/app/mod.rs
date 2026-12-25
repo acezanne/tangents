@@ -179,6 +179,7 @@ pub mod roll_record;
 pub mod roll_take;
 pub mod roll_tracks;
 mod mastering_panel;
+mod matching;
 mod session_page;
 mod session_export;
 mod session_strips;
@@ -390,6 +391,8 @@ pub enum Message {
     Space(space::SpaceMsg),
     /// tg-chop's samples and its slots' buttons (see `chop`).
     Chop(chop::ChopMsg),
+    /// tg-match's reference, analysis and listening (see `matching`).
+    Match(matching::MatchMsg),
     /// A device panel's gamepad icon and gyro switch (see `pad_map`).
     PadMap(pad_map::PadMapMsg),
     ToggleSynthPane,
@@ -673,6 +676,8 @@ pub struct Tangents {
     lift_hold: Option<(String, f32)>,
     /// tg-brick shows its loudness readout (app-wide, in `prefs.json`).
     brick_lufs: bool,
+    /// tg-match's analysis or listening under way (see `matching`).
+    matching: matching::Matching,
     /// The arrangement's context menu and the modulation pick mode.
     ctx: context::CtxState,
     phys: physics::PhysState,
@@ -1647,10 +1652,11 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             Message::Rec(record::RecMsg::Toggle(t))
         }
         // The main channel's effects with tg-space or tg-dub on, and its popover open.
-        "space" | "dub" | "space-pick" | "dub-mode" | "brick" | "brick-premium" | "tune" => {
+        "space" | "dub" | "space-pick" | "dub-mode" | "brick" | "brick-premium" | "tune" | "match" => {
             let id = match name {
                 "brick" | "brick-premium" => "tg-brick",
                 "tune" => "tg-tune",
+                "match" => "tg-match",
                 n if n.starts_with("space") => "tg-space",
                 _ => "tg-dub",
             };
@@ -1662,6 +1668,11 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 "dub-mode" => Message::Toggle(Popup::DubMode(Channel::Main, slot)),
                 "brick-premium" => {
                     app.look_brick_premium(slot);
+                    return true;
+                }
+                // tg-match with a reference and a mix analysed.
+                "match" => {
+                    app.look_match(slot);
                     return true;
                 }
                 _ => return true,
@@ -2188,6 +2199,7 @@ impl Tangents {
             pad_spring: None,
             lift_hold: None,
             brick_lufs,
+            matching: matching::Matching::default(),
             ctx: context::CtxState::default(),
             phys: physics::PhysState::default(),
             meters: scoped::Scoped::new(mixer::Meters::default(), &scope_on),
@@ -2742,6 +2754,7 @@ impl Tangents {
             Message::Kits(m) => return self.kits_msg(m),
             Message::Space(m) => return self.space_msg(m),
             Message::Chop(m) => return self.chop_msg(m),
+            Message::Match(m) => return self.match_msg(m),
             Message::PadMap(m) => self.pad_map_msg(m),
             Message::Variance(m) => self.variance_msg(m),
             Message::Rec(m) => {
@@ -2868,6 +2881,7 @@ impl Tangents {
             ("roll live", self.roll_live_busy()),
             ("history", self.hist.busy()),
             ("session", self.sess.busy()),
+            ("tg-match", self.matching.busy()),
             ("add hover", self.add_hover.busy()),
             ("peek", self.peek_waiting()),
             ("events preview", self.events_preview_live()),
@@ -3263,6 +3277,7 @@ impl Tangents {
         self.crank_tick();
         self.rewind_tick();
         self.wrap_tick();
+        self.match_tick();
         let hover = self.add_hover_tick(now);
         self.sync();
         self.follow_parts();
