@@ -15,6 +15,9 @@ pub(crate) enum EventKind {
     On(u8, u8),
     /// A note-on naming a variation (the Drum Sampler's custom kits; others play it as `On`).
     OnVar(u8, u8, u8),
+    /// A drum hit another half of a split kit plays (tangents fork, see `Plugin::struck_elsewhere`):
+    /// its note, and its variation when it names one. The other instruments ignore it.
+    Elsewhere(u8, Option<u8>),
     Off(u8),
     AllOff,
     Sustain(bool),
@@ -599,6 +602,7 @@ impl SubtractiveSynth {
                     self.slide_now = semis;
                 }
             }
+            EventKind::Elsewhere(..) => {}
             EventKind::ResetControllers => {
                 self.set_sustain(false);
                 self.bend = 1.0;

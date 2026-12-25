@@ -169,6 +169,48 @@ fn closed_hat_chokes_open_hat() {
     assert!(max_jump(&both[0][2400..3400]) <= max_jump(&open[0]) * 1.01, "the choke fades, it does not cut");
 }
 
+/// A kit split over two instances (each struck by its own pads, told of the other's) sounds as
+/// one: the hats cut each other across the halves, a pad that changes halves cuts its last hit.
+#[test]
+fn two_halves_of_a_kit_sound_as_one() {
+    let half = |d: &mut DrumSampler, hits: &[(usize, u8, u8, bool)], mine: bool, len: usize| {
+        let mut buf = vec![vec![0.0f32; BLOCK]; 2];
+        let mut out = Vec::new();
+        while out.len() < len {
+            let from = out.len();
+            for &(at, note, vel, b) in hits.iter().filter(|h| (from..from + BLOCK).contains(&h.0)) {
+                if b == mine {
+                    d.note_on(at - from, note, vel);
+                } else {
+                    d.struck_elsewhere(at - from, note, None);
+                }
+            }
+            d.process(&mut buf, BLOCK);
+            out.extend_from_slice(&buf[0]);
+        }
+        out
+    };
+    // Open hat on one half, closed on the other; the kick crosses over between its two hits.
+    let hits = [(0, 46, 127, true), (0, 36, 127, false), (2400, 42, 90, false), (4800, 36, 127, true), (7200, 46, 100, true)];
+    let (len, whole): (usize, Vec<_>) = (19_200, hits.iter().map(|h| (h.0, h.1, h.2)).collect());
+    let one = run(&mut drums(SR, 1), &whole, len);
+    let (a, b) = (half(&mut drums(SR, 1), &hits, false, len), half(&mut drums(SR, 1), &hits, true, len));
+    for (i, x) in one[0].iter().enumerate() {
+        assert!((a[i] + b[i] - x).abs() < 1.0e-5, "at {i}: {} + {} is not {x}", a[i], b[i]);
+    }
+    assert!(energy(&b[..2400]) > 0.0 && energy(&a[..2400]) > 0.0, "both halves play");
+}
+
+/// The variation named for the next live note is used up by it on both halves.
+#[test]
+fn a_named_variation_is_not_left_over_on_the_other_half() {
+    let mut d = drums(SR, 0);
+    d.midi(0, [0xB0, VARIATION_CC, PREVIEW_VALUE]);
+    d.struck_elsewhere(0, 38, None);
+    let after = run(&mut d, &[(0, 36, 127)], 4800);
+    assert_eq!(after[0], run(&mut drums(SR, 0), &[(0, 36, 127)], 4800)[0], "the kick plays as it does");
+}
+
 #[test]
 fn velocity_scales_level() {
     let loud = run(&mut drums(SR, 1), &[(0, 38, 127)], 4800);
