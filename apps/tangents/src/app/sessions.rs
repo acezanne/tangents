@@ -270,6 +270,8 @@ impl Tangents {
             return Err("sessions are kept in a project: open or make one first".into());
         }
         self.close_session_page();
+        // (The tap is this capture's own: tg-match stops listening.)
+        self.match_listen_end();
         // The project on disk first, so its tile lists the session.
         self.projects.save(&mut self.studio)?;
         let project = self.project_dir().ok_or("no project folder")?;

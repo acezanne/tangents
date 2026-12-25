@@ -116,6 +116,7 @@ impl LaneParams {
             // to automate (a number names a kit or a file).
             // tg-duck's source and note name a track and a pitch; tg-chop's sample numbers name
             // its slots' files; tg-sunnnnnnn's serial names the instance (its wear's seed).
+            // tg-match's parameters past its settings hold an analysis.
             LaneParams::Builtin(info) => info
                 .params
                 .iter()
@@ -125,6 +126,7 @@ impl LaneParams {
                         && !(info.id == "tg-duck" && matches!(p.id, "source" | "note"))
                         && !(info.id == "tg-chop" && matches!(p.id, "left_sample" | "right_sample"))
                         && !(info.id == "tg-sunnnnnnn" && p.id == "serial")
+                        && !(info.id == "tg-match" && soundcraft_dsp::plugins::matching::is_data(p.id))
                 })
                 .collect(),
             LaneParams::Hosted(_, p) => p.clone(),

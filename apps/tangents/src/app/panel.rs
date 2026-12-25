@@ -151,8 +151,8 @@ fn on_wire<'a>(h: f32, mark: Element<'a, Message>) -> Element<'a, Message> {
 }
 
 /// A parameter fader in the inspector.
-const PARAM_W: f32 = 52.0;
-const PARAM_H: f32 = 90.0;
+pub(super) const PARAM_W: f32 = 52.0;
+pub(super) const PARAM_H: f32 = 90.0;
 /// The built-in synth's faders' height (their travel at least 56).
 const SYNTH_FADER_H: f32 = 88.0;
 
@@ -1148,7 +1148,7 @@ impl Tangents {
 
     /// Parameter `id` of `target` (an effect's; the drum sampler's: channel `ch`'s drum track's)
     /// as a bound control's axes.
-    fn mix_axes(&self, target: Target, id: &str, ch: Channel) -> Vec<Vec<crate::model::matrix::Target>> {
+    pub(super) fn mix_axes(&self, target: Target, id: &str, ch: Channel) -> Vec<Vec<crate::model::matrix::Target>> {
         match target {
             Target::Drums => self.inst_axes(ch, &[id]),
             Target::Fx(fx_ch, slot) => self.fx_axes(fx_ch, slot, &[id]),
@@ -1157,12 +1157,12 @@ impl Tangents {
 
     /// The press of parameter `id`'s fader of `target` (see [`Self::mix_axes`]): what its
     /// driven value is read by.
-    fn param_press(&self, target: Target, id: &str, ch: Channel) -> Message {
+    pub(super) fn param_press(&self, target: Target, id: &str, ch: Channel) -> Message {
         crate::app::bind::knob_press(self.mix_axes(target, id, ch))
     }
 
     /// Fader `f` on parameter `id` of `target` (see [`Self::mix_axes`]) as a bound control.
-    fn param_bound(&self, target: Target, id: &'static str, ch: Channel, f: Fader) -> Element<'_, Message> {
+    pub(super) fn param_bound(&self, target: Target, id: &'static str, ch: Channel, f: Fader) -> Element<'_, Message> {
         self.bound_fader(self.mix_axes(target, id, ch), None, f, move |i| mix(MixMsg::Param(target, id, i)))
     }
 
@@ -1240,6 +1240,7 @@ impl Tangents {
         let info = self.studio.insert(ch, slot).and_then(|i| soundcraft_dsp::plugin_info(&i.plugin));
         match info {
             Some(info) if info.id == soundcraft_dsp::plugins::brick::BRICK_INFO.id => self.brick(ch, slot),
+            Some(info) if info.id == soundcraft_dsp::plugins::matching::MATCH_INFO.id => self.tg_match(ch, slot),
             Some(info) if info.id == soundcraft_dsp::plugins::tune::TUNE_INFO.id => self.tune(ch, slot),
             Some(info) if info.id == SPACE_INFO.id => self.space(ch, slot),
             Some(info) if info.id == DUB_INFO.id => self.dub(ch, slot),
