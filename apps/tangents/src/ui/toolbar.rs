@@ -97,6 +97,17 @@ pub struct Toolbar<'a> {
     pub home: Option<Element<'a, Message>>,
     /// The piano room's dot after the corner's buttons (see `window_corner`).
     pub corner_dot: Option<Element<'a, Message>>,
+    /// A mixdown's page or its arrangement view is open (see [`Lean`]).
+    pub lean: Option<Lean>,
+}
+
+/// The toolbar over a mixdown's page or its arrangement view: without what makes the project
+/// or times its loop (add, the matrix, the chord sheet, the session record, key and scale, the
+/// grid, snap and the shuffle). The page has no tempo either; the arrangement keeps its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lean {
+    Mixdown,
+    Arrangement,
 }
 
 /// The overload watchdog as the toolbar shows it.
@@ -420,7 +431,7 @@ impl<'a> Toolbar<'a> {
         // above it).
         let left = container(self.left(&f)).id(LEFT_ID);
         let make = self.making(c);
-        let rec = self.record(c);
+        let rec = if self.lean.is_some() { space().width(0).into() } else { self.record(c) };
         let right = self.right(&f, key);
         let to_start = to_start_button(self.can_jump, c.round);
         let play = container(hero_buttons::play(self.playing, c.play, Message::TogglePlay)).id(PLAY_ID);
@@ -447,7 +458,12 @@ impl<'a> Toolbar<'a> {
             .on_exit(hover(AddHoverMsg::Button(false)));
         let add = anchored(add, self.add.take(), Align::Start, Message::Dismiss);
         let matrix = matrix_button(self.matrix_open, std::mem::take(&mut self.matrix), c.round);
-        let mut make = row![add, matrix, sheet_button(self.sheet_open, c.round)].spacing(c.gap).align_y(Alignment::Center);
+        let mut make = match self.lean {
+            Some(_) => row![],
+            None => row![add, matrix, sheet_button(self.sheet_open, c.round)],
+        }
+        .spacing(c.gap)
+        .align_y(Alignment::Center);
         if let Some(open) = self.perf {
             make = make.push(perf_button(open, c.round));
         }
@@ -614,7 +630,12 @@ impl<'a> Toolbar<'a> {
         let tempo = mouse_area(tempo_drag)
             .on_scroll(|d| Message::TempoStep(if scroll_y(d) > 0.0 { 1.0 } else { -1.0 }))
             .interaction(mouse::Interaction::ResizingVertically);
-        let tempo = row![tempo, container(tempo_lock(self.tempo_lock)).width(lock_w(f)).align_x(Alignment::End)].align_y(Alignment::Center);
+        // (An arrangement's tempo is its own: the project's lock is not about it.)
+        let tempo = match self.lean {
+            Some(_) => row![tempo],
+            None => row![tempo, container(tempo_lock(self.tempo_lock)).width(lock_w(f)).align_x(Alignment::End)],
+        }
+        .align_y(Alignment::Center);
         let grid = anchored(
             menu::trigger_with(cap("grid"), self.grid.label(), self.open(Popup::Grid), Message::Toggle(Popup::Grid), grid_caret(f)),
             self.open(Popup::Grid).then(|| menu::grid_menu(self.grid, self.grid_text, Message::SetGrid)),
@@ -647,10 +668,16 @@ impl<'a> Toolbar<'a> {
         // Groups (key, time: tempo, grid, snap and shuffle, the corner) set apart by a hairline with room
         // around it.
         let group = |items: Vec<Element<'a, Message>>| Row::from_vec(items).spacing(theme::ITEM_GAP / 2.0).align_y(Alignment::Center);
-        row![group(vec![root, mode.into()]), sep(), group(vec![tempo.into(), container(grid).id(GRID_ID).into(), snap, container(shuffle).id(SHUFFLE_ID).into()]), sep(), group(window)]
-            .spacing(f.centre().sep)
-            .align_y(Alignment::Center)
-            .into()
+        match self.lean {
+            Some(Lean::Mixdown) => row![group(window)],
+            Some(Lean::Arrangement) => row![group(vec![tempo.into()]), sep(), group(window)],
+            None => {
+                row![group(vec![root, mode.into()]), sep(), group(vec![tempo.into(), container(grid).id(GRID_ID).into(), snap, container(shuffle).id(SHUFFLE_ID).into()]), sep(), group(window)]
+            }
+        }
+        .spacing(f.centre().sep)
+        .align_y(Alignment::Center)
+        .into()
     }
 }
 

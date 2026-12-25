@@ -33,7 +33,7 @@ use crate::studio::Studio;
 use iced::Task;
 use serde_json::json;
 use soundcraft_engine::Engine;
-use soundcraft_engine::model::{AutoParam, ClipId, EditMode, Session, TrackId, TrackKind};
+use soundcraft_engine::model::{AutoParam, ClipContent, ClipId, EditMode, Session, TrackId, TrackKind};
 use soundcraft_playback::{Driver, Player};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -107,6 +107,10 @@ pub enum Edit {
         from: Option<i64>,
         at: i64,
         value: f32,
+    },
+    /// The arrangement's tempo: its blocks and its lanes' points stay on their bars and beats.
+    Tempo {
+        bpm: f64,
     },
 }
 
@@ -207,6 +211,74 @@ pub(super) fn apply(studio: &mut Studio, key: &str, e: &Edit, frames: i64) -> Re
             studio.merged(key, "automation.set_point", &json!({"track": track, "param": id, "at": at, "value": value}))?;
             read_lanes(studio, key, *track)?;
         }
+        Edit::Tempo { bpm } => retime(studio, key, &s, *bpm)?,
+    }
+    Ok(())
+}
+
+/// The arrangement `s` of `studio` at `bpm`: every block and every lane's point where its bar
+/// and beat now are. Notes are kept in beats and follow by themselves; audio is not stretched,
+/// so an arrangement with audio blocks keeps its tempo.
+fn retime(studio: &mut Studio, key: &str, s: &Session, bpm: f64) -> Result<(), String> {
+    let was = s.tempo.tempo_at_tick(0);
+    if !(bpm.is_finite() && bpm > 0.0) || (was - bpm).abs() < 1e-9 {
+        return Ok(());
+    }
+    if s.tracks.iter().any(|t| t.clips().iter().any(|c| !matches!(c.content, ClipContent::Midi { .. }))) {
+        return Err("the tempo stays: audio blocks cannot follow another tempo yet".into());
+    }
+    let k = was / bpm;
+    let at = |x: i64| (x as f64 * k).round() as i64;
+    // Each track's blocks in order, and each lane's points.
+    let mut tracks: Vec<Vec<(u64, i64, i64)>> = s
+        .tracks
+        .iter()
+        .map(|t| {
+            let mut clips: Vec<(u64, i64, i64)> = t.clips().iter().map(|c| (c.id.0, c.start, c.end())).collect();
+            clips.sort_by_key(|c| c.1);
+            clips
+        })
+        .collect();
+    let lanes: Vec<(u64, String, Vec<(i64, f32)>)> = s
+        .tracks
+        .iter()
+        .flat_map(|t| {
+            t.automation
+                .iter()
+                .filter(|l| !l.points.is_empty())
+                .map(move |l| (t.id.0, param_id(&l.param), l.points.iter().map(|p| (p.at, p.value)).collect()))
+        })
+        .collect();
+    studio.merged(key, "event.tempo", &json!({"bpm": bpm, "at": 0}))?;
+    // In an order in which no block is ever moved or lengthened over its neighbour: slower,
+    // the last first, each moved and then lengthened; faster, the first first, each shortened
+    // and then moved.
+    for clips in &mut tracks {
+        if k > 1.0 {
+            clips.reverse();
+        }
+        for (id, start, end) in clips.iter().copied() {
+            let (to, len) = (at(start), (at(end) - at(start)).max(1));
+            let moved = |studio: &mut Studio| -> Result<(), String> {
+                if to != start {
+                    studio.merged(key, "edit.move_clips", &json!({"clips": [id], "by": to - start}))?;
+                }
+                Ok(())
+            };
+            if k > 1.0 {
+                moved(studio)?;
+                studio.merged(key, "edit.trim_clip", &json!({"clip": id, "end": to + len}))?;
+            } else {
+                studio.merged(key, "edit.trim_clip", &json!({"clip": id, "end": start + len}))?;
+                moved(studio)?;
+            }
+        }
+    }
+    for (track, param, pts) in lanes {
+        studio.merged(key, "automation.clear", &json!({"track": track, "param": param, "start": 0, "end": i64::MAX / 4}))?;
+        for (x, value) in pts {
+            studio.merged(key, "automation.set_point", &json!({"track": track, "param": param, "at": at(x), "value": value}))?;
+        }
     }
     Ok(())
 }
@@ -285,7 +357,7 @@ impl Tangents {
     }
 
     /// The arrangement `s` made live: its studio and player beside the project's.
-    pub(super) fn arr_doc_open(&mut self, mut s: Session, meta: &ArrangeMeta) -> Live {
+    pub(super) fn arr_doc_open(&mut self, mut s: Session, meta: &ArrangeMeta, colours: &[(u64, iced::Color)]) -> Live {
         // A mixdown's chain has the place while its page shows; the piano room while it slides away.
         self.master_close(true);
         if Scoped::alt(&self.studio).is_some() {
@@ -310,6 +382,10 @@ impl Tangents {
         let mut projects = super::Projects::new(None, file, rev);
         projects.store = Scoped::main(&self.projects).store.clone();
         projects.placeholder = true;
+        // Its channels in the colours they have in the project.
+        for (t, c) in colours {
+            projects.set_color(*t, Some(crate::ui::palette::hex(*c)));
+        }
         let tab = studio.instruments().first().map_or(Channel::Main, |_| Channel::Inst(0));
         Scoped::set_alt(&mut self.studio, Some(studio));
         Scoped::set_alt(&mut self.player, Some(player));
@@ -346,6 +422,9 @@ impl Tangents {
         Scoped::set_alt(&mut self.fx_seen, None);
         self.view.fx_open = None;
         self.view.tuners.clear();
+        // The toolbar's tempo is the project's again.
+        self.tempo_drag = None;
+        self.tempo_text = super::fmt_bpm(Scoped::main(&self.studio).bpm());
         // (Whatever read the arrangement as the project's: the project is read again.)
         self.last_rev = Scoped::main(&self.studio).engine.revision.wrapping_add(1);
         if self.sess.page.is_some() {
@@ -379,7 +458,8 @@ impl Tangents {
             slots.extend(t.mixer.inserts.iter().enumerate().filter(|(_, i)| i.as_ref().is_some_and(|i| hosted(&i.plugin))).map(|(k, _)| (t.id, k)));
         }
         let states = if slots.is_empty() { Vec::new() } else { player.capture_states_of(&slots) };
-        let meta = described(&session, &v.meta);
+        // (Its length and tempo as they are now: what an export reads.)
+        let meta = ArrangeMeta { frames: v.session.frames, bpm: v.session.bpm, ..described(&session, &v.meta) };
         let r = (|| {
             let s = Scoped::alt_mut(&mut self.studio).ok_or("no arrangement")?;
             s.store_plugin_states(states)?;
@@ -443,7 +523,7 @@ impl Tangents {
 
     /// One edit of the arrangement (see [`Edit`]); `last`: the drag it belongs to ends with it.
     pub(super) fn arr_edit(&mut self, e: &Edit, last: bool) {
-        let Some(frames) = self.sess.arr.as_ref().filter(|v| v.live.is_some()).map(|v| i64::try_from(v.meta.frames).unwrap_or(i64::MAX)) else {
+        let Some(frames) = self.sess.arr.as_ref().filter(|v| v.live.is_some()).map(|v| i64::try_from(v.session.frames).unwrap_or(i64::MAX)) else {
             return;
         };
         let Some(s) = Scoped::alt_mut(&mut self.studio) else { return };
@@ -489,6 +569,75 @@ impl Tangents {
             v.selected = None;
         }
         self.arr_heard();
+        self.arr_tempo_shown();
+    }
+
+    // ---- the tempo ---------------------------------------------------------------------------
+
+    /// The arrangement's tempo.
+    pub(super) fn arr_bpm(&self) -> f64 {
+        Scoped::alt(&self.studio).map_or_else(|| self.sess.arr.as_ref().map_or(120.0, |v| v.session.bpm), Studio::bpm)
+    }
+
+    /// The toolbar's tempo field says the arrangement's tempo.
+    fn arr_tempo_shown(&mut self) {
+        if self.arr_live() {
+            self.tempo_text = super::fmt_bpm(self.arr_bpm());
+        }
+    }
+
+    /// The arrangement at `bpm` (`last`: a step of its own, not part of a drag). What plays
+    /// goes on where it was, on the same beat.
+    fn arr_tempo(&mut self, bpm: f64, last: bool) {
+        if !self.arr_live() || (bpm - self.arr_bpm()).abs() < 1e-6 {
+            return;
+        }
+        let playing = self.arr_stop();
+        self.arr_edit(&Edit::Tempo { bpm }, last);
+        if playing {
+            let _ = self.arr_msg(super::arrange_view::ArrMsg::Play);
+        }
+    }
+
+    /// Typing in the toolbar's tempo field: every valid value at once, as in the project (each
+    /// a step of its own: nothing says when a typing is over).
+    pub(super) fn arr_tempo_input(&mut self, s: &str) {
+        let clean: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').take(6).collect();
+        self.tempo_text.clone_from(&clean);
+        if let Ok(bpm) = clean.parse::<f64>()
+            && (super::edit::BPM_MIN..=super::edit::BPM_MAX).contains(&bpm)
+        {
+            self.arr_tempo(bpm, true);
+        }
+    }
+
+    /// The wheel or a chevron: a step of the tempo, an undo step of its own.
+    pub(super) fn arr_tempo_step(&mut self, d: f64) {
+        self.arr_tempo((self.arr_bpm().round() + d).clamp(super::edit::BPM_MIN, super::edit::BPM_MAX), true);
+        self.arr_tempo_shown();
+    }
+
+    /// A drag on the tempo (`dy` from where it began; `fine`: in tenths).
+    pub(super) fn arr_tempo_drag(&mut self, dy: f32, fine: bool) {
+        let start = match self.tempo_drag {
+            Some(v) => v,
+            None => {
+                self.arr_edit_end();
+                self.arr_bpm()
+            }
+        };
+        let v = (start - f64::from(dy) * if fine { 0.05 } else { 0.25 }).clamp(super::edit::BPM_MIN, super::edit::BPM_MAX);
+        self.tempo_drag = Some(v);
+        let bpm = if fine { (v * 10.0).round() / 10.0 } else { v.round() };
+        self.arr_tempo(bpm, false);
+        self.tempo_text = super::fmt_bpm(bpm);
+    }
+
+    /// The typing or the drag is done: its undo step closed, the field says the tempo.
+    pub(super) fn arr_tempo_done(&mut self) {
+        self.tempo_drag = None;
+        self.arr_edit_end();
+        self.arr_tempo_shown();
     }
 
     /// Whether the arrangement has a step to undo (`back`) or to do again.

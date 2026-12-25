@@ -227,17 +227,30 @@ impl Tangents {
     pub(super) fn toolbar_at(&self, width: f32) -> Toolbar<'_> {
         let (root, mode) = self.studio.key();
         let mode: &str = scales::mode_names().into_iter().find(|m| *m == mode).unwrap_or("minor");
+        // A mixdown's page and its arrangement view: their own play, loop and "to the start"
+        // (see `session_loop`), and less of a toolbar (see `Lean`).
+        let lean = match (&self.sess.arr, &self.sess.page) {
+            (Some(_), _) => Some(crate::ui::toolbar::Lean::Arrangement),
+            (None, Some(_)) => Some(crate::ui::toolbar::Lean::Mixdown),
+            (None, None) => None,
+        };
+        let listening = match (&self.sess.arr, &self.sess.page) {
+            (Some(v), _) => Some((v.listening.is_some(), v.lap.on)),
+            (None, Some(p)) => Some((p.listening.is_some(), p.lap.on)),
+            (None, None) => None,
+        };
         Toolbar {
             width,
+            lean,
             popup: self.view.popup,
-            playing: self.player.is_playing(),
+            playing: listening.map_or_else(|| self.player.is_playing(), |l| l.0),
             // (An open arrangement's own steps: see `arrange_doc`.)
             can_undo: if self.sess.arr.is_some() { self.arr_can_undo(true) } else { self.can_step(false) },
             can_redo: if self.sess.arr.is_some() { self.arr_can_undo(false) } else { self.can_step(true) },
             can_rewind: self.projects.history.is_some() && self.sess.arr.is_none() && self.sess.page.is_none(),
             rewind: self.hist.rewind.is_some(),
-            can_jump: self.can_jump(),
-            looping: self.studio.looping,
+            can_jump: lean.is_some() || self.can_jump(),
+            looping: listening.map_or(self.studio.looping, |l| l.1),
             follow: !self.view.follow_off,
             name: &self.projects.meta.name,
             root,
