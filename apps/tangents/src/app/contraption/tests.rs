@@ -325,6 +325,7 @@ fn a_press_on_a_spring_sets_its_exciter_off() {
         l.step(&format!("click={},{}", p.x, p.y)).unwrap();
         let loud = peak(&l, &mut d, 0.3);
         assert!(loud > 0.003, "{step}: heard: {loud}");
+        assert_eq!(l.app.events.mem.notes.ring.iter().map(|s| s.v.pitch).collect::<Vec<_>>(), [EXCITER_NOTE], "{step}");
         assert_eq!(l.app.studio.engine.undo_history().len(), undo, "{step}: nothing moved");
     }
 }

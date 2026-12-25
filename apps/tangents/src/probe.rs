@@ -2189,7 +2189,7 @@ fn smoke_events() -> Res<String> {
     let mut m = EventMemory::default();
     let n = NOTES_CAP + 4000;
     for i in 0..n {
-        let note = Note { pitch: 48 + (i % 24) as u8, vel: 100, ch: 0, port: 1, len: Some(0.2), song: None };
+        let note = Note { pitch: 48 + (i % 24) as u8, vel: 100, ch: 0, port: 1, len: Some(0.2), song: None, knock: None };
         m.notes.on(i as f64 * 0.25, i as f64 * 0.03, note);
         m.controls.push(&Vec::new(), i as f64 * 0.25, i as f64 * 0.03, CurvePoint { v: (i % 7) as f32 / 7.0, song: None });
     }

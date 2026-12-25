@@ -116,7 +116,7 @@ fn switching_a_category_off_forgets_it_and_the_memory_expires() {
 
 #[test]
 fn notes_close_on_their_key_hold_their_cap_and_a_loop_takes_those_struck_in_it() {
-    let n = |pitch: u8, port: u8| Note { pitch, vel: 100, ch: 0, port, len: None, song: Some(8.0) };
+    let n = |pitch: u8, port: u8| Note { pitch, vel: 100, ch: 0, port, len: None, song: Some(8.0), knock: None };
     let mut m = Notes::default();
     m.on(0.0, 0.0, n(60, 1));
     m.on(1.0, 0.0, n(60, 2));
@@ -128,7 +128,7 @@ fn notes_close_on_their_key_hold_their_cap_and_a_loop_takes_those_struck_in_it()
     m.on(3.0, 0.0, n(60, 2));
     assert_eq!(m.ring.iter().nth(1).and_then(|s| s.v.len), Some(2.0));
     let r = Region { from: 1.0, to: 3.0, unit: 1.0 };
-    let got = m.in_loop(r, 0.25, 5.0);
+    let got = m.in_loop(r, 0.25, 5.0, |_| true);
     assert_eq!(got, vec![(0.0, 2.0, 60, 100)], "struck at 1 (the one at 0 is before, at 3 after)");
     assert_eq!(m.song_at(r, 0.25), Some(8.0));
     for i in 0..NOTES_CAP + 5 {

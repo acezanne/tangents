@@ -120,6 +120,10 @@ pub enum EventsMsg {
     ApplyChords,
     NotesNew,
     NotesReplace(u64),
+    /// Its knocks: a new piano roll instrument playing the contraption knocked, or in place of a
+    /// contraption's notes there is.
+    KnocksNew,
+    KnocksReplace(u64),
     /// The loop's curves of a category (by index: controls, controllers) to automation.
     Curves(usize),
     /// The loop's audio on a new audio track (two: "1+2 separate"), or in place of audio track
@@ -525,8 +529,10 @@ impl Tangents {
             EventsMsg::Menu(open) => self.events.menu = open && self.events.region.is_some(),
             EventsMsg::ApplyChords => self.events_apply_chords(),
             EventsMsg::Scoped(to) => self.events_scoped_apply(to),
-            EventsMsg::NotesNew => self.events_notes_apply(None),
-            EventsMsg::NotesReplace(t) => self.events_notes_apply(Some(soundcraft_engine::model::TrackId(t))),
+            EventsMsg::NotesNew => self.events_notes_apply(None, false),
+            EventsMsg::NotesReplace(t) => self.events_notes_apply(Some(soundcraft_engine::model::TrackId(t)), false),
+            EventsMsg::KnocksNew => self.events_notes_apply(None, true),
+            EventsMsg::KnocksReplace(t) => self.events_notes_apply(Some(soundcraft_engine::model::TrackId(t)), true),
             EventsMsg::Curves(i) => {
                 if let Some(&c) = Cat::ALL.get(i) {
                     self.events_curves_apply(c);
@@ -730,7 +736,7 @@ impl Tangents {
             let (takes, unmapped) = self.events_loop_takes(r, *c);
             !takes.is_empty() || unmapped > 0
         });
-        curves || !self.events_loop_notes(r).is_empty() || self.events_loop_has_audio(r)
+        curves || [false, true].iter().any(|knocks| !self.events_loop_notes(r, *knocks).is_empty()) || self.events_loop_has_audio(r)
     }
 
     /// The loop's chords become the next part (one undo step).

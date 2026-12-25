@@ -333,6 +333,10 @@ pub struct Note {
     pub port: u8,
     pub len: Option<f64>,
     pub song: Option<f64>,
+    /// A knock by the mouse on a floating contraption, kept as the note its place has (see
+    /// `soundcraft_dsp::plugins::contraption::note_at`): the track and the slot it stands in
+    /// (none: the track's instrument).
+    pub knock: Option<(u64, Option<usize>)>,
 }
 
 /// The notes category: each note-on opens a note, its note-off closes the last one open on the
@@ -377,9 +381,11 @@ impl Notes {
 
     /// The notes struck in loop `r` (capture beats; `early` beats before its start and its
     /// end count as in, as a take's pick does), from its start; one still held lasts to `now`.
-    pub fn in_loop(&self, r: Region, early: f64, now: f64) -> Vec<LoopNote> {
+    /// `which`: the notes meant.
+    pub fn in_loop(&self, r: Region, early: f64, now: f64, which: impl Fn(&Note) -> bool) -> Vec<LoopNote> {
         self.ring
             .range(r.from - early, r.to - early)
+            .filter(|s| which(&s.v))
             .map(|s| (s.at - r.from, s.v.len.unwrap_or((now - s.at).max(1e-3)), s.v.pitch, s.v.vel))
             .collect()
     }
