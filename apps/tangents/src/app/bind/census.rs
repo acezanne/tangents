@@ -94,6 +94,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("parts.rs", "controls::stepper(", 1, "owner decision: a part's start"),
     ("piano_room/panel.rs", "controls::group(", 3, "ui only: a dropped midi file's tempo (as written or fixed), the piano room's holographic notes' colouring, their direction and the pane's extension (kept in the prefs)"),
     ("piano_room/panel.rs", "range::view(", 5, "ui only: a dropped midi file's speed, the roll's scrub velocity damper, the metronome's click level, how the piano room's piano and its holographic pane are drawn (lines, textures, gloss; the pane's sliders; kept in the prefs). The room's sound is the inspector's own bound controls on the room's document (see `piano_room::doc`)"),
+    ("panel/contraption.rs", "slider(", 1, "ui only: how far the arrangement round a floating contraption is dimmed (kept in the prefs)"),
     ("piano_room/scrub.rs", "slider(", 1, "ui only: the piano room's roll zoom (kept in the prefs)"),
     ("super_view.rs", "controls::toggle(", 3, "ui only: the chord sheet's grid lit by the notes held, its bright fills and dimming of off-scale chords"),
     ("super_view.rs", "group_padded(", 1, "ui only: the chord sheet's columns' order"),

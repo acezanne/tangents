@@ -85,6 +85,12 @@ impl Camera {
         self.dist_ln.exp() as f32
     }
 
+    /// The same view from `d` away, no glide under way.
+    pub fn at_distance(self, d: f32) -> Camera {
+        let ln = f64::from(d).ln();
+        Camera { dist_ln: ln, aim_ln: ln, target_ln: ln, ..self }
+    }
+
     #[cfg(test)]
     pub fn target_distance(&self) -> f32 {
         self.target_ln.exp() as f32

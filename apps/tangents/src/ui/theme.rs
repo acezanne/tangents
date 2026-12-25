@@ -1082,6 +1082,15 @@ pub fn trigger(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
+/// A button that is a picture, on the secondary background inside a hairline; `on`: what it shows is
+/// out.
+pub fn picture_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let edge = if hot(status) { line_strong() } else { line() };
+        plain(Some(if on || hot(status) { surface() } else { secondary_bg() }), text(), Some(edge), RADIUS_SM + 2.0)
+    }
+}
+
 /// A row in a popover list (`.tg-menu-item`); `selected` in the accent.
 pub fn menu_item(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

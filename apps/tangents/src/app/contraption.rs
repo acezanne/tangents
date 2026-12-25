@@ -2,11 +2,14 @@
 //! `soundcraft_dsp::plugins::contraption`), each a track's instrument or a channel's insert
 //! ([`Seat`]); their panels are in `panel::contraption`, their 3D view in `ui::contraption3d`.
 //!
-//! **The view** floats over the whole window (a header button; escape, its ×, or the button again
-//! puts it away): the wheel makes the contraption as large as the window. Presses on it are the
-//! hand's: a knock on a plate or a bar, a pull on a stick or a string, a drag on a mark (the
-//! transducer, a pickup, an exciter…) which moves the same two parameters its pad does, through
-//! the same bound control. Everything well beside it is the app's, as if the view were not there.
+//! **The view** floats over the whole window from when the device is chosen, added or switched on
+//! (the panel's first row, escape or its × put it away, the row brings it back): the wheel makes
+//! the contraption as large as the window. Presses on it are the hand's: a knock on a plate or a bar,
+//! a pull on a stick or a string, an exciter's spring, a drag on a mark (the transducer, a pickup,
+//! an exciter…) which moves the same two parameters its pad does, through the same bound control.
+//! Everything well beside it is the app's, as if the view were not there. Under it are a few of the
+//! device's controls and the aura: how far the arrangement round it is dimmed (never the toolbar,
+//! the rail or the panel; kept in the prefs).
 //!
 //! **The hand** goes to the device as control changes on its track's channel, as tg-pop's does,
 //! preceded by which of the track's devices it is on (see `contraption::hand`).
@@ -14,22 +17,22 @@
 //! **Presets** (tg-workshop's): the toolkit's own and the user's (see `crate::contraptions`);
 //! choosing one sets every parameter of the contraption in one undo step.
 //!
-//! What floats, the bench's part shown and the name being typed are UI state only (not saved).
+//! What floats, the tab and the bench's part shown and the name being typed are UI state only (not saved).
 
 use super::mixer::{MixMsg, Target};
 use super::{Message, Tangents};
 use crate::contraptions::{self, Saved};
 use crate::model::matrix::Target as Axis;
 use crate::model::mix::Channel;
+use crate::model::project::Prefs;
 use crate::model::theme::CurveColour;
-use crate::ui::contraption3d::{self, Hand, Handle};
+use crate::ui::contraption3d::{self, Hand, Handle, Kick, float, scene};
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::place_pad::Mark;
 use crate::ui::synth_pads::Which;
-use crate::ui::theme::{self, Typeset as _};
+use crate::ui::theme;
 use crate::ui::xy::XyInput;
-use iced::widget::{button, column, container, row, space, stack, text};
-use iced::{Alignment, Element, Length, Padding};
+use iced::Element;
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::{Contraption, MATERIALS, Spot, Way, hand};
@@ -72,29 +75,25 @@ impl Seat {
     }
 }
 
-/// tg-plate's panel, part by part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlatePart {
+/// tg-plate's panel, tab by tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlateTab {
+    #[default]
     Sheet,
-    Transducer,
-    Pickups,
     Exciters,
-    Output,
+    Pickups,
 }
 
-impl PlatePart {
-    /// An effect's, in order.
-    pub const ALL: [PlatePart; 5] = [PlatePart::Sheet, PlatePart::Transducer, PlatePart::Pickups, PlatePart::Exciters, PlatePart::Output];
-    /// An instrument's: no sound comes in, so nothing shakes it but the exciters.
-    pub const PLAYED: [PlatePart; 4] = [PlatePart::Sheet, PlatePart::Pickups, PlatePart::Exciters, PlatePart::Output];
+impl PlateTab {
+    pub const ALL: [PlateTab; 3] = [PlateTab::Sheet, PlateTab::Exciters, PlateTab::Pickups];
 
-    pub fn name(self) -> &'static str {
+    /// Its name; `insert`: whether sound comes in, for the transducer to shake the plate with.
+    pub fn name(self, insert: bool) -> &'static str {
         match self {
-            PlatePart::Sheet => "plate",
-            PlatePart::Transducer => "transducer",
-            PlatePart::Pickups => "pickups",
-            PlatePart::Exciters => "exciters",
-            PlatePart::Output => "output",
+            PlateTab::Sheet if insert => "plate & transducer",
+            PlateTab::Sheet => "plate",
+            PlateTab::Exciters => "exciters",
+            PlateTab::Pickups => "pickups & output",
         }
     }
 }
@@ -137,7 +136,7 @@ pub enum Preset {
 
 #[derive(Debug, Clone)]
 pub enum ConMsg {
-    /// A device's pop-out button: float its contraption, or put it away.
+    /// The panel's first row: float the device's contraption, or put it away.
     PopOut(Seat),
     Close,
     /// The hand on the floating contraption.
@@ -150,8 +149,12 @@ pub enum ConMsg {
     Material(Seat, usize, usize),
     /// Whose notes strike an insert: another track (and which of its notes), or none, its own.
     Source(Seat, Option<(TrackId, Option<u8>)>),
-    /// The bench's part shown.
+    /// The tab shown (tg-plate's), the bench's part shown.
+    Tab(PlateTab),
     Bench(Bench),
+    /// How far the app round it is dimmed; let go: kept.
+    Aura(f32),
+    AuraDone,
     Load(Seat, Preset),
     /// The name to save under, as it is typed.
     Name(String),
@@ -159,11 +162,17 @@ pub enum ConMsg {
     Delete(String),
 }
 
+/// The aura until it is set.
+const AURA: f32 = 0.5;
+
 #[derive(Debug, Default)]
 pub struct ContraptionState {
     /// The track and slot whose contraption floats in the window.
     pub open: Option<(TrackId, Option<usize>)>,
+    pub tab: PlateTab,
     pub bench: Bench,
+    /// How far the app round it is dimmed, 0 … 1.
+    pub aura: f32,
     pub name: String,
     /// The user's contraptions, as last read.
     pub mine: Vec<Saved>,
@@ -173,8 +182,10 @@ pub struct ContraptionState {
 }
 
 impl ContraptionState {
-    pub fn new(data: Option<&Path>) -> ContraptionState {
-        ContraptionState { mine: data.map(contraptions::list).unwrap_or_default(), ..ContraptionState::default() }
+    /// `aura`: as the prefs have it.
+    pub fn new(data: Option<&Path>, aura: Option<f32>) -> ContraptionState {
+        let aura = aura.filter(|a| a.is_finite()).unwrap_or(AURA).clamp(0.0, 1.0);
+        ContraptionState { mine: data.map(contraptions::list).unwrap_or_default(), aura, ..ContraptionState::default() }
     }
 }
 
@@ -273,6 +284,21 @@ impl Tangents {
         Some((info, if info.id == PLATE_ID { plate::of(v) } else { workshop::of(v) }))
     }
 
+    /// Whether the contraption of the device at `seat` floats.
+    pub(super) fn con_is_out(&self, seat: Seat) -> bool {
+        self.contraption.open.is_some() && self.contraption.open == self.studio.channel_track(seat.ch).map(|t| (t, seat.slot))
+    }
+
+    /// The contraption of the device at `seat` floats (any other device: nothing changes).
+    pub(super) fn con_show(&mut self, seat: Seat) {
+        if let (Some(_), Some(t)) = (self.con_info(seat), self.studio.channel_track(seat.ch)) {
+            self.contraption.open = Some((t, seat.slot));
+            // One thing floats at a time.
+            self.object.open = false;
+            self.pop.open = None;
+        }
+    }
+
     /// Where the floating contraption stands, while it is there.
     pub(super) fn con_seat(&self) -> Option<Seat> {
         let (t, slot) = self.contraption.open?;
@@ -283,11 +309,11 @@ impl Tangents {
     pub(super) fn con_msg(&mut self, m: ConMsg) {
         match m {
             ConMsg::PopOut(seat) => {
-                let now = self.studio.channel_track(seat.ch).map(|t| (t, seat.slot));
-                self.contraption.open = if self.contraption.open == now { None } else { now };
-                // One thing floats at a time.
-                self.object.open = false;
-                self.pop.open = None;
+                if self.con_is_out(seat) {
+                    self.contraption.open = None
+                } else {
+                    self.con_show(seat)
+                }
             }
             ConMsg::Close => self.contraption.open = None,
             ConMsg::Hand(h) => {
@@ -318,7 +344,16 @@ impl Tangents {
                 let (track, note) = from.filter(|(t, _)| Some(*t) != own).map_or((0.0, -1.0), |(t, n)| (t.0 as f32, n.map_or(-1.0, f32::from)));
                 self.con_set(seat, "struck by", &[("source", track), ("note", note)]);
             }
+            ConMsg::Tab(t) => self.contraption.tab = t,
             ConMsg::Bench(b) => self.contraption.bench = b,
+            ConMsg::Aura(a) => self.contraption.aura = a.clamp(0.0, 1.0),
+            ConMsg::AuraDone => {
+                if let Some(store) = &self.projects.store {
+                    let prefs = Prefs { contraption_aura: Some(self.contraption.aura), ..store.prefs() };
+                    let r = store.write_prefs(&prefs);
+                    self.report(r);
+                }
+            }
             ConMsg::Load(seat, preset) => {
                 let values = match &preset {
                     Preset::Own(i) => PRESETS.get(*i).map(|p| workshop::write(&p.contraption)),
@@ -394,37 +429,34 @@ impl Tangents {
         let n = self.contraption.sent;
         let body = |b: usize| u8::try_from(b).unwrap_or(0);
         let aim = |a: f32| aim_value(2.0 * a - 1.0);
-        let done: [Option<(u8, u8)>; 6] = match h {
-            Hand::Grab => [Some((hand::HOLD, 127)), None, None, None, None, None],
-            Hand::Drop => [Some((hand::HOLD, 0)), None, None, None, None, None],
-            Hand::Knock { body: b, at, strength } => [
-                Some((hand::BODY, body(b))),
-                Some((hand::X, aim(at[0]))),
-                Some((hand::Y, aim(at[1]))),
-                Some((hand::HARD, cc(strength))),
-                Some((hand::KNOCK, n)),
-                None,
+        let exciter = |e: usize| u8::try_from(e + 1).unwrap_or(0);
+        let done: &[(u8, u8)] = &match h {
+            Hand::Grab => vec![(hand::HOLD, 127)],
+            Hand::Drop => vec![(hand::HOLD, 0)],
+            Hand::Knock { body: b, at, strength } => vec![
+                (hand::WITH, 0),
+                (hand::BODY, body(b)),
+                (hand::X, aim(at[0])),
+                (hand::Y, aim(at[1])),
+                (hand::HARD, cc(strength)),
+                (hand::KNOCK, n),
             ],
-            Hand::Twang { body: b, at, strength } => [
-                Some((hand::BODY, body(b))),
-                Some((hand::X, aim(at[0]))),
-                Some((hand::Y, aim(at[1]))),
-                Some((hand::HARD, cc(strength))),
-                Some((hand::PLUCK, n)),
-                None,
-            ],
-            Hand::Pull { body: b, pull, height } => [
-                Some((hand::HOLD, 0)),
-                Some((hand::BODY, body(b))),
-                Some((hand::X, aim_value(pull[0]))),
-                Some((hand::Y, aim_value(pull[1]))),
-                Some((hand::HARD, cc(height))),
-                Some((hand::PLUCK, n)),
+            Hand::Trigger { exciter: e, strength } => vec![(hand::WITH, exciter(e)), (hand::HARD, cc(strength)), (hand::KNOCK, n)],
+            Hand::Twang { body: b, at, strength } => {
+                vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, cc(strength)), (hand::PLUCK, n)]
+            }
+            Hand::Pull { body: b, pull, height } => vec![
+                (hand::HOLD, 0),
+                (hand::BODY, body(b)),
+                (hand::X, aim_value(pull[0])),
+                (hand::Y, aim_value(pull[1])),
+                (hand::HARD, cc(height)),
+                (hand::PLUCK, n),
             ],
         };
         self.audition.control(ch, hand::DEVICE, device);
-        for (c, v) in done.into_iter().flatten() {
-            self.audition.control(ch, c, v);
+        for (c, v) in done {
+            self.audition.control(ch, *c, *v);
         }
     }
 
@@ -433,62 +465,65 @@ impl Tangents {
         self.contraption.open.take().is_some()
     }
 
+    /// What is placed on `c` as its view draws it.
+    pub(super) fn con_handles(c: &Contraption, plate: bool, insert: bool) -> Vec<Handle> {
+        marks(c, plate, insert).iter().map(|(mark, at, _)| Handle { mark: *mark, body: at.body.unwrap_or(0), at: [at.x, at.y] }).collect()
+    }
+
+    /// How far in from the window's edges the arrangement lies (left, top, right, bottom): past the
+    /// rail, the toolbar, the panel and what is open beside it.
+    fn con_room(&self) -> [f32; 4] {
+        let side = if self.hist.rewind.is_some() { self.rewind_width() } else { theme::RAIL_W };
+        let settings = (self.view.settings_side.shown * super::settings_side::ROOM_W).round();
+        let pane = self.view.pane_w + theme::OUTER + theme::GAP;
+        let pane = if self.view.synth_open {
+            pane
+        } else if self.view.peek.shown {
+            self.peek_in() * pane
+        } else {
+            theme::OUTER
+        };
+        [theme::OUTER + side + theme::GAP, super::tool_row::TOP, settings + pane, theme::BOTTOM_SPACE]
+    }
+
     /// The window's floating layer, while a contraption is out.
     pub(super) fn con_layer(&self) -> Option<Element<'_, Message>> {
         let seat = self.con_seat()?;
         let (info, c) = self.con_now(seat)?;
         let track = self.studio.channel_track(seat.ch)?;
-        let plate = info.id == PLATE_ID;
-        let marks = marks(&c, plate, seat.slot.is_some());
-        let handles = marks.iter().map(|(mark, at, _)| Handle { mark: *mark, body: at.body.unwrap_or(0), at: [at.x, at.y] }).collect();
-        let axes: Vec<_> = marks.iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
+        let (plate, insert) = (info.id == PLATE_ID, seat.slot.is_some());
+        let axes: Vec<_> = marks(&c, plate, insert).iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
         // What was struck last, on the track's own channel or a live key.
         let channel = self.studio.audition_channel(track).saturating_sub(1);
-        let kick = self.audition.held().last_strike_on(|_, c| c == channel).map(|(when, velocity)| (when, f32::from(velocity.min(127)) / 127.0));
+        let kick = self.audition.held().last_note_on(|_, c| c == channel);
+        let kick = kick.map(|(at, note, velocity)| Kick { at, note, velocity: f32::from(velocity.min(127)) / 127.0 });
         // An insert's sheet shivers with what its channel plays.
-        let shake = if seat.slot.is_some() && self.player.is_playing() { self.meters.tracks.get(&track).map_or(0.0, |m| m.level) } else { 0.0 };
+        let shake = if insert && self.player.is_playing() { self.meters.tracks.get(&track).map_or(0.0, |m| m.level) } else { 0.0 };
+        let room = self.con_room();
+        // (A session's page has no arrangement to dim.)
+        let arranging = self.sess.arr.is_none() && self.sess.page.is_none();
         let view = contraption3d::View {
             contraption: c,
             springs: !plate,
             body: self.channel_color(seat.ch),
             inlay: theme::curve_ink(CurveColour::Pink),
             dark: theme::is_dark(),
-            handles,
+            handles: Self::con_handles(&c, plate, insert),
             kick,
             shake,
+            aura: if arranging { self.contraption.aura } else { 0.0 },
+            room,
+            back: theme::background(),
             on_hand: |h| Message::Contraption(ConMsg::Hand(h)),
             on_mark: Box::new(move |i, input| match axes.get(i) {
                 Some((ids, axes)) => super::bind::mark_msg(axes.clone(), input, Message::Contraption(ConMsg::Mark(ids, input))),
                 None => Message::Contraption(ConMsg::Hand(Hand::Drop)),
             }),
         };
-        let bar = container(Self::con_bar(info, seat, plate))
-            .center_x(Length::Fill)
-            .padding(Padding { top: theme::TOOLBAR_TOP + theme::TOOLBAR_H + 8.0, ..Padding::ZERO });
-        Some(stack![contraption3d::view(view), column![bar]].width(Length::Fill).height(Length::Fill).into())
-    }
-
-    /// The quiet line over the contraption: its name, what the hand can do, close.
-    fn con_bar<'a>(info: &'static PluginInfo, seat: Seat, plate: bool) -> Element<'a, Message> {
-        let faint = |s: &'static str| text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
-        let words =
-            if plate { "knock it · drag the marks · scroll to scale it" } else { "knock or pull it · drag the marks · scroll to scale it" };
-        let what = if seat.slot.is_some() { "effect" } else { "instrument" };
-        let close = button(text("×").type_size(theme::TEXT_SM).color(theme::text_dim()))
-            .padding([1, 7])
-            .style(theme::menu_item(false))
-            .on_press(Message::Contraption(ConMsg::Close));
-        let r = row![
-            text(info.name).type_size(theme::CAPTION).color(theme::text_dim()),
-            faint(what),
-            space().width(6),
-            faint(words),
-            space().width(4),
-            close
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-        container(r).padding([2, 8]).align_y(Alignment::Center).style(theme::popover).into()
+        // Its messages are its channel's, whichever is inspected (as a mark's are).
+        let bar = self.con_bar(seat, room).map(move |m| super::hotspots::via(seat.ch, m));
+        let edges = room.map(|v| v + 6.0);
+        Some(float::float(contraption3d::view(view), iced::widget::opaque(bar), scene::Layout::of(&c), edges).into())
     }
 
     /// The look-only instance's steps: `plate` (the first instrument plays tg-plate, its
@@ -526,7 +561,9 @@ impl Tangents {
             }
         }
         if open {
-            self.contraption.open = Some((t, seat.slot));
+            self.con_show(seat);
+        } else {
+            self.contraption.open = None;
         }
         true
     }

@@ -69,7 +69,7 @@ fn seen(l: &Look, body: usize, at: [f32; 2]) -> Point {
 
 #[test]
 fn chosen_on_the_switch_or_as_an_effect_it_has_its_panel() {
-    for (plugin, rows) in [(PLATE_ID, PlatePart::PLAYED.map(RowKind::Plate).to_vec()), (WORKSHOP_ID, vec![RowKind::Workshop])] {
+    for (plugin, rows) in [(PLATE_ID, vec![RowKind::Plate]), (WORKSHOP_ID, vec![RowKind::Workshop])] {
         let (a, _) = app(plugin, false);
         assert_eq!(a.studio.instrument(a.studio.synth).as_deref(), Some(plugin));
         assert_eq!(a.sound_rows(CH), rows);
@@ -125,8 +125,8 @@ fn the_panels_build_in_both_themes_whatever_the_settings() {
                 let all: Vec<(&str, f32)> = info.params.iter().map(|p| (p.id, if round == 1 { p.min } else { p.max })).collect();
                 a.con_set(seat, "t", &all);
             }
-            for bench in Bench::ALL {
-                a.contraption.bench = bench;
+            for (bench, tab) in Bench::ALL.into_iter().zip(PlateTab::ALL.into_iter().cycle()) {
+                (a.contraption.bench, a.contraption.tab) = (bench, tab);
                 for p in [Palette::DARK, Palette::LIGHT] {
                     theme::install(p);
                     drop(a.view());
@@ -166,9 +166,9 @@ fn a_preset_is_one_step_and_the_users_own_come_back() {
     let _ = a.update(Message::Contraption(ConMsg::Load(seat, Preset::Mine("my first".into()))));
     assert_eq!(said(&a), own);
     assert_eq!(set_of(&a, seat, "level"), 3.0, "how loud it is here stays as it is");
-    assert_eq!(ContraptionState::new(Some(&*dir)).mine, a.contraption.mine, "and it is there at the next start");
+    assert_eq!(ContraptionState::new(Some(&*dir), None).mine, a.contraption.mine, "and it is there at the next start");
     let _ = a.update(Message::Contraption(ConMsg::Delete("my first".into())));
-    assert!(a.contraption.mine.is_empty() && ContraptionState::new(Some(&*dir)).mine.is_empty());
+    assert!(a.contraption.mine.is_empty() && ContraptionState::new(Some(&*dir), None).mine.is_empty());
 }
 
 #[test]
@@ -202,6 +202,7 @@ fn it_floats_over_the_window_one_at_a_time_and_escape_puts_it_away() {
 #[test]
 fn the_sheet_is_drawn_and_scales_to_the_window() {
     let Some((mut l, _d)) = look("plate-open") else { return };
+    l.app.contraption.aura = 0.0;
     let errors = crate::ui::gpu_guard::count();
     for mode in ["dark", "light"] {
         l.step(&format!("msg=theme:{mode}")).unwrap();
@@ -240,6 +241,94 @@ fn the_sheet_is_drawn_and_scales_to_the_window() {
     assert_eq!(crate::ui::gpu_guard::count(), errors, "no graphics errors");
 }
 
+/// The aura dims the arrangement round the sheet, the more of it the higher it is set, and nothing
+/// at the window's edges.
+#[test]
+fn the_aura_dims_the_arrangement_and_leaves_the_edges_alone() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let mut shot = |aura: f32| {
+        l.app.contraption.aura = aura;
+        l.settle(&[]);
+        l.pixels()
+    };
+    let (w, _, off) = shot(0.0);
+    let (half, full) = (shot(0.5).2, shot(1.0).2);
+    let room = l.app.con_room();
+    let inside = |i: usize| {
+        let (x, y) = ((i % w as usize) as f32, (i / w as usize) as f32);
+        x >= room[0] && x < 1280.0 - room[2] && y >= room[1] && y < 800.0 - room[3]
+    };
+    // (The bar has the slider itself: it is no part of what is dimmed, but it lies inside.)
+    let changed = |to: &[u8], within: bool| {
+        let pixels = off.chunks(4).zip(to.chunks(4)).enumerate();
+        pixels.filter(|(i, (a, b))| inside(*i) == within && (0..3).any(|k| a[k].abs_diff(b[k]) > 3)).count()
+    };
+    assert_eq!((changed(&half, false), changed(&full, false)), (0, 0), "the toolbar, the rail and the panel stay");
+    let (some, more) = (changed(&half, true), changed(&full, true));
+    assert!(some > 10_000 && more > some + some / 4, "it reaches further: {some}, {more}");
+}
+
+/// How far it dims is kept for the next start.
+#[test]
+fn the_aura_is_kept_in_the_prefs() {
+    let dir = crate::tempdir::TempDir::new("tangents-contraption-aura");
+    let (mut a, _) = app(PLATE_ID, true);
+    assert_eq!(a.contraption.aura, AURA);
+    a.projects.store = Some(Store::new(dir.to_path_buf()));
+    let _ = a.update(Message::Contraption(ConMsg::Aura(0.8)));
+    let _ = a.update(Message::Contraption(ConMsg::AuraDone));
+    assert_eq!(Store::new(dir.to_path_buf()).prefs().contraption_aura, Some(0.8));
+}
+
+/// The controls lie under the sheet, wherever it is moved to, and never past the arrangement.
+#[test]
+fn the_bar_lies_under_the_sheet() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let undo = l.app.studio.engine.undo_history().len();
+    // The lowest corner of the sheet, seen from home, and a point on the bar well under it.
+    let low = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|at| seen(&l, 0, at).y).into_iter().fold(0.0, f32::max);
+    // The bar takes what is pressed on it: no knock.
+    l.step(&format!("click=640,{}", low + 60.0)).unwrap();
+    assert_eq!(l.app.contraption.sent, 0, "the bar's, not the sheet's");
+    assert_eq!(l.app.studio.engine.undo_history().len(), undo, "nor the arrangement's");
+    assert!(l.app.con_seat().is_some());
+}
+
+/// The device brings its contraption up when it is chosen, added or switched on; the panel's row and
+/// switching it off put it away.
+#[test]
+fn it_is_shown_with_its_device() {
+    for plugin in [PLATE_ID, WORKSHOP_ID] {
+        assert_eq!(app(plugin, false).0.con_seat(), Some(PLAYED), "{plugin} chosen");
+        let (mut a, seat) = app(plugin, true);
+        assert_eq!(a.con_seat(), Some(seat), "{plugin} added");
+        let _ = a.update(Message::Contraption(ConMsg::PopOut(seat)));
+        assert_eq!(a.con_seat(), None, "the row hides it");
+        let _ = a.update(Message::Contraption(ConMsg::PopOut(seat)));
+        assert_eq!(a.con_seat(), Some(seat), "and shows it");
+        let _ = a.update(Message::Mix(MixMsg::Bypass(seat.slot.unwrap())));
+        assert_eq!(a.con_seat(), None, "off");
+        let _ = a.update(Message::Mix(MixMsg::Bypass(seat.slot.unwrap())));
+        assert_eq!(a.con_seat(), Some(seat), "on");
+    }
+}
+
+/// A press on an exciter's spring sets that exciter off; nothing is moved.
+#[test]
+fn a_press_on_a_spring_sets_its_exciter_off() {
+    for step in ["plate-open", "plate-fx-open"] {
+        let Some((mut l, mut d)) = look(step) else { return };
+        assert!(peak(&l, &mut d, 0.3) < 1e-6, "{step}: silent at first");
+        let undo = l.app.studio.engine.undo_history().len();
+        let (_, c) = l.app.con_now(l.app.con_seat().unwrap()).unwrap();
+        let p = contraption3d::spring_from_home(&c, Rectangle::with_size(Size::new(1280.0, 800.0)), 0);
+        l.step(&format!("click={},{}", p.x, p.y)).unwrap();
+        let loud = peak(&l, &mut d, 0.3);
+        assert!(loud > 0.003, "{step}: heard: {loud}");
+        assert_eq!(l.app.studio.engine.undo_history().len(), undo, "{step}: nothing moved");
+    }
+}
+
 /// A press on the sheet knocks it and is heard with the transport stopped, whether it is the
 /// track's instrument or an effect on it.
 #[test]
@@ -267,8 +356,7 @@ fn a_knock_is_heard_on_main_and_on_an_aux() {
         let _ = a.update(Message::Mix(if ch == Channel::Main { MixMsg::AddFx(PLATE_ID.into()) } else { MixMsg::SetAux(0, PLATE_ID.into()) }));
         let slot = if ch == Channel::Main { a.studio.effects(ch).last().map(|f| f.slot) } else { Some(0) };
         let seat = Seat { ch, slot };
-        let _ = a.update(Message::Contraption(ConMsg::PopOut(seat)));
-        assert_eq!(a.con_seat(), Some(seat), "{ch:?}");
+        assert_eq!(a.con_seat(), Some(seat), "{ch:?}: shown as it is added");
         peak(0.2);
         let _ = a.update(Message::Contraption(ConMsg::Hand(Hand::Knock { body: 0, at: [0.6, 0.3], strength: 1.0 })));
         let loud = peak(0.3);

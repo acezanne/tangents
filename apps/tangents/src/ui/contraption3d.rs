@@ -9,14 +9,23 @@
 //! - A stick is taken, pulled and let go.
 //! - What is placed on a body (the transducer, a pickup, an exciter, a damper, a joint's end) is
 //!   dragged along it: the same two parameters its pad moves. A right click on it is its pad's.
+//! - A press on an exciter's spring sets it off, as a note does, harder the faster the pointer came.
 //! - Beside the bodies a drag turns the view, a right or shift drag pans it, a double click goes
 //!   home.
 //!
+//! The app round it is dimmed as far as [`View::aura`] says, inside [`View::room`]. Its controls lie
+//! under it wherever it is turned or scaled to (see [`float`]). [`still`] is a small picture of it, and
+//! [`wire`] one in lines.
+//!
 //! - [`scene`]: the shape as it stands, and what the pointer is on;
-//! - [`sim`]: what it is seen to do. Drawn by `ui::pop3d::gpu`.
+//! - [`sim`]: what it is seen to do;
+//! - [`mesh`] and [`gpu`]: how it is drawn, and `contraption.wgsl`, its surfaces and their light.
 //!
 //! Frames are asked for only while something moves.
 
+pub mod float;
+pub mod gpu;
+pub mod mesh;
 pub mod scene;
 pub mod sim;
 #[cfg(test)]
@@ -26,14 +35,16 @@ use crate::ui::knob::Spot;
 use crate::ui::object3d::camera::{self, Camera, FOV_Y};
 use crate::ui::object3d::gpu::Frame;
 use crate::ui::object3d::{self, rgb};
-use crate::ui::pop3d::gpu::Draw;
+use crate::ui::place_pad::Mark;
 use crate::ui::pop3d::knock_strength;
 use crate::ui::pop3d::scene::Sight;
 use crate::ui::xy::XyInput;
+use gpu::{Aura, Draw, Scene};
+use iced::widget::canvas;
 use iced::widget::shader::{self, Action};
-use iced::{Color, Element, Length, Point, Rectangle, Size, keyboard, mouse, window};
+use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse, window};
 pub use scene::Handle;
-use scene::Layout;
+use scene::{Beater, Layout};
 use sim::{Feel, Sim};
 use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, Kind};
 use std::time::Instant;
@@ -52,6 +63,16 @@ pub enum Hand {
     /// Let go of a stick pulled `pull` along and across what it stands on (length 1 at most),
     /// held at `height` (0 … 1).
     Pull { body: usize, pull: [f32; 2], height: f32 },
+    /// Set exciter `exciter` off by its spring.
+    Trigger { exciter: usize, strength: f32 },
+}
+
+/// A note as it was struck: when, which, and its velocity (0 … 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kick {
+    pub at: Instant,
+    pub note: u8,
+    pub velocity: f32,
 }
 
 /// The widget: the contraption, what is placed on it, and what to say when the hand does something.
@@ -63,10 +84,15 @@ pub struct View<'a, M> {
     pub inlay: Color,
     pub dark: bool,
     pub handles: Vec<Handle>,
-    /// The newest note: when, and its velocity (0 … 1).
-    pub kick: Option<(Instant, f32)>,
+    /// The newest note.
+    pub kick: Option<Kick>,
     /// How loud the sound shaking it is (0 … 1).
     pub shake: f32,
+    /// How far the app round it is dimmed (0 … 1), how far in from the window's edges that is kept
+    /// (left, top, right, bottom), and what it fades to.
+    pub aura: f32,
+    pub room: [f32; 4],
+    pub back: Color,
     pub on_hand: fn(Hand) -> M,
     /// A drag on `handles[i]`, as its pad says one.
     pub on_mark: Box<dyn Fn(usize, XyInput) -> M + 'a>,
@@ -87,6 +113,8 @@ const ROUND: f32 = 1.2;
 const ROUND_PX: f32 = 28.0;
 /// Quieter than this the sound does not shake it.
 const LEAST_SHAKE: f32 = 0.02;
+/// The floating view's key among the drawn ones (the small pictures have others).
+const FLOATING: u64 = 0;
 
 /// What the hand has hold of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,6 +168,16 @@ pub fn seen_from_home(c: &Contraption, bounds: Rectangle, body: usize, at: [f32;
     seen(&first(), bounds, Layout::of(c).rest(body, at).unwrap_or_default())
 }
 
+/// Where the middle of exciter `e`'s spring is seen from the view's home.
+#[cfg(test)]
+pub fn spring_from_home(c: &Contraption, bounds: Rectangle, e: usize) -> Point {
+    let (l, x) = (Layout::of(c), c.exciters[e].at);
+    let h = Handle { mark: Mark::Exciter, body: x.body.unwrap_or(0), at: [x.x, x.y] };
+    let beater = Beater::all(c, [0.0; 2]).find(|b| b.exciter == e);
+    let [_, low, top] = beater.and_then(|b| scene::beater_axis(&l, &h, &b)).unwrap_or_default();
+    seen(&first(), bounds, [low[0], 0.5 * (low[1] + top[1]), low[2]])
+}
+
 /// The line of sight through `p`, in the contraption's own space.
 fn sight(cam: &Camera, bounds: Rectangle, p: Point) -> Sight {
     let (w, h) = (bounds.width.max(1.0), bounds.height.max(1.0));
@@ -162,28 +200,36 @@ fn corners(l: &Layout) -> impl Iterator<Item = [f32; 3]> + '_ {
     })
 }
 
-/// Whether `p` is on the contraption or close round it: what is the view's own.
-fn is_near(l: &Layout, cam: &Camera, bounds: Rectangle, p: Point) -> bool {
+/// The box round the contraption as it is seen in `bounds`.
+fn seen_box(l: &Layout, cam: &Camera, bounds: Rectangle) -> Rectangle {
     let (mut lo, mut hi) = (Point::new(f32::MAX, f32::MAX), Point::new(f32::MIN, f32::MIN));
     for q in corners(l).map(|c| seen(cam, bounds, c)) {
         lo = Point::new(lo.x.min(q.x), lo.y.min(q.y));
         hi = Point::new(hi.x.max(q.x), hi.y.max(q.y));
     }
-    let half = |a: f32, b: f32| 0.5 * (b - a) * ROUND + ROUND_PX;
-    let (dx, dy) = ((p.x - 0.5 * (lo.x + hi.x)) / half(lo.x, hi.x), (p.y - 0.5 * (lo.y + hi.y)) / half(lo.y, hi.y));
+    Rectangle { x: lo.x, y: lo.y, width: hi.x - lo.x, height: hi.y - lo.y }
+}
+
+/// Whether `p` is on the contraption or close round it: what is the view's own.
+fn is_near(l: &Layout, cam: &Camera, bounds: Rectangle, p: Point) -> bool {
+    let b = seen_box(l, cam, bounds);
+    let half = |side: f32| 0.5 * side * ROUND + ROUND_PX;
+    let (dx, dy) = ((p.x - b.center_x()) / half(b.width), (p.y - b.center_y()) / half(b.height));
     dx * dx + dy * dy <= 1.0
 }
 
-/// The contact shadow under it as `object3d::shadow` says one: fainter, for it floats.
-fn shadow(l: &Layout, model: &[f32; 16]) -> [f32; 6] {
-    let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
-    for q in corners(l).map(|c| camera::apply(model, c)) {
-        for a in 0..3 {
-            min[a] = min[a].min(q[a]);
-            max[a] = max[a].max(q[a]);
-        }
+/// What the studio needs to know of a view `size` large.
+fn frame(cam: &Camera, size: Size, inks: [Color; 2], dark: bool) -> Frame {
+    Frame {
+        view_proj: cam.view_proj(size.width / size.height.max(1.0)),
+        model: cam.model(),
+        eye: cam.eye(),
+        body: rgb(inks[0]),
+        inlay: rgb(inks[1]),
+        material: 0.0,
+        dark,
+        shadow: [0.0; 6],
     }
-    [0.5 * (min[0] + max[0]), 0.5 * (min[2] + max[2]), min[1] - 0.45, 0.34, 0.5 * (max[0] - min[0]) * 0.75, 0.5 * (max[2] - min[2]) * 0.75]
 }
 
 impl State {
@@ -202,40 +248,46 @@ impl State {
 }
 
 impl<M> View<'_, M> {
-    fn frame(&self, l: &Layout, cam: &Camera, size: Size) -> Frame {
-        let model = cam.model();
-        Frame {
-            view_proj: cam.view_proj(size.width / size.height.max(1.0)),
-            model,
-            eye: cam.eye(),
-            body: rgb(self.body),
-            inlay: rgb(self.inlay),
-            material: 0.0,
-            dark: self.dark,
-            shadow: shadow(l, &model),
-        }
-    }
-
-    /// The handle at `p`: the nearest one's number.
+    /// The handle at `p`: the nearest one's number. An exciter is taken by its head too, over the
+    /// place it hits.
     fn handle_at(&self, l: &Layout, cam: &Camera, bounds: Rectangle, p: Point) -> Option<usize> {
-        let far = |h: &Handle| l.rest(h.body, h.at).map(|q| seen(cam, bounds, q).distance(p));
-        let near = self.handles.iter().enumerate().filter_map(|(i, h)| Some((i, far(h)?))).filter(|(_, d)| *d <= MARK_NEAR);
+        let mut beaters = Beater::all(&self.contraption, [0.0; 2]);
+        let far = |h: &Handle| {
+            let foot = seen(cam, bounds, l.rest(h.body, h.at)?);
+            let beater = if h.mark == Mark::Exciter { beaters.next() } else { None };
+            let head = beater.and_then(|b| scene::beater_axis(l, h, &b)).map(|[head, _, _]| seen(cam, bounds, head));
+            Some(head.map_or(f32::MAX, |q| q.distance(p)).min(foot.distance(p)))
+        };
+        let all: Vec<Option<f32>> = self.handles.iter().map(far).collect();
+        let near = all.into_iter().enumerate().filter_map(|(i, d)| Some((i, d?))).filter(|(_, d)| *d <= MARK_NEAR);
         // (The last drawn of two on one spot is on top.)
         near.reduce(|a, b| if b.1 <= a.1 { b } else { a }).map(|(i, _)| i)
+    }
+
+    /// The exciter whose spring is at `p`.
+    fn spring_at(&self, l: &Layout, cam: &Camera, bounds: Rectangle, p: Point) -> Option<usize> {
+        let exciters = self.handles.iter().copied().filter(|h| h.mark == Mark::Exciter);
+        // (A few points wide at least, however far away it is.)
+        let near = 6.0 * 2.0 * cam.distance() * (FOV_Y * 0.5).tan() / bounds.height.max(1.0);
+        scene::spring_under(l, &sight(cam, bounds, p), exciters.zip(Beater::all(&self.contraption, [0.0; 2])), near)
     }
 
     fn press(&self, state: &mut State, bounds: Rectangle, p: Point, now: Instant) -> Option<Action<M>> {
         let l = Layout::of(&self.contraption);
         let cam = state.view.camera;
         let sight = sight(&cam, bounds, p);
+        let strength = knock_strength(state.pace_at(now), state.alt);
+        let feel = Feel::of(&self.contraption);
+        if let Some(exciter) = self.spring_at(&l, &cam, bounds, p) {
+            state.sim.trigger(&self.contraption, &feel, exciter, strength);
+            return Some(Action::publish((self.on_hand)(Hand::Trigger { exciter, strength })).and_capture());
+        }
         if let Some(i) = self.handle_at(&l, &cam, bounds, p) {
             let body = self.handles[i].body;
             state.hold = Some(Hold::Mark { i, body, last: scene::lands(&l, body, &sight).map(|h| h.at) });
             return Some(Action::publish((self.on_mark)(i, XyInput::Begin(None))).and_capture());
         }
         let (body, at) = scene::under(&l, &sight, NEAR)?;
-        let strength = knock_strength(state.pace_at(now), state.alt);
-        let feel = Feel::of(&self.contraption);
         let hand = match self.contraption.bodies[body].kind {
             Kind::Stick => {
                 let height = at[0].max(0.2);
@@ -293,10 +345,10 @@ impl<M> View<'_, M> {
     /// A frame: a note is taken up, the sound shakes it, and whatever moves goes on.
     fn redraw(&self, state: &mut State, now: Instant) -> Option<Action<M>> {
         let feel = Feel::of(&self.contraption);
-        let when = self.kick.map(|k| k.0);
+        let when = self.kick.map(|k| k.at);
         if state.seen != Some(when) {
-            if let (Some(_), Some((_, velocity))) = (state.seen, self.kick) {
-                state.sim.note(&self.contraption, &feel, velocity);
+            if let (Some(_), Some(k)) = (state.seen, self.kick) {
+                state.sim.note(&self.contraption, &feel, k.note, k.velocity);
             }
             state.seen = Some(when);
         }
@@ -370,9 +422,14 @@ impl<M> shader::Program<M> for View<'_, M> {
 
     fn draw(&self, state: &State, _cursor: mouse::Cursor, bounds: Rectangle) -> Draw {
         let l = Layout::of(&self.contraption);
-        let poses: &[sim::Motion; BODIES] = &state.sim.bodies;
-        let mesh = scene::build(&self.contraption, &l, poses, &self.handles, state.sim.dips.map(|d| d.at), self.springs);
-        Draw::new(self.frame(&l, &state.view.camera, bounds.size()), &mesh)
+        let cam = &state.view.camera;
+        let inside = Rectangle::with_size(bounds.size());
+        let [left, top, right, bottom] = self.room;
+        let room = Rectangle { x: left, y: top, width: (bounds.width - left - right).max(0.0), height: (bounds.height - top - bottom).max(0.0) };
+        let aura = Aura { amount: self.aura, about: seen_box(&l, cam, inside), room, back: [self.back.r, self.back.g, self.back.b] };
+        let dips = state.sim.dips.map(|d| d.at);
+        let shape = Shape { c: &self.contraption, l: &l, poses: &state.sim.bodies, handles: &self.handles, dips, springs: self.springs };
+        shape.draw(FLOATING, frame(cam, bounds.size(), [self.body, self.inlay], self.dark), aura)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
@@ -382,6 +439,9 @@ impl<M> shader::Program<M> for View<'_, M> {
         let cam = &state.view.camera;
         let l = Layout::of(&self.contraption);
         let Some(p) = cursor.position_over(bounds).filter(|p| is_near(&l, cam, bounds, *p)) else { return state.view.interaction(|| false) };
+        if self.spring_at(&l, cam, bounds, p).is_some() {
+            return mouse::Interaction::Pointer;
+        }
         if self.handle_at(&l, cam, bounds, p).is_some() {
             return mouse::Interaction::Grab;
         }
@@ -390,5 +450,102 @@ impl<M> shader::Program<M> for View<'_, M> {
             Some(_) => mouse::Interaction::Pointer,
             None => state.view.interaction(|| true),
         }
+    }
+}
+
+/// A contraption as it stands, ready to be drawn.
+struct Shape<'a> {
+    c: &'a Contraption,
+    l: &'a Layout,
+    poses: &'a [sim::Motion; BODIES],
+    handles: &'a [Handle],
+    dips: [f32; 2],
+    springs: bool,
+}
+
+impl Shape<'_> {
+    fn draw(&self, key: u64, frame: Frame, aura: Aura) -> Draw {
+        let mesh = scene::build(self.c, self.l, self.poses, self.handles, self.dips, self.springs);
+        let scene = Scene { aura, ..scene::lights(self.c, self.l, self.poses, self.handles, self.dips, self.springs) };
+        Draw::new(key, frame, scene, &mesh)
+    }
+}
+
+/// The contraption small, as it stands at rest: a picture, no more.
+pub struct Still {
+    pub contraption: Contraption,
+    pub springs: bool,
+    pub body: Color,
+    pub inlay: Color,
+    pub dark: bool,
+    pub handles: Vec<Handle>,
+    /// This picture's own among those seen at once (not 0).
+    pub key: u64,
+}
+
+/// The camera a picture `size` large of `l` is taken with: home, as near as lets it all in.
+fn portrait(l: &Layout, size: Size) -> Camera {
+    let mut cam = first();
+    let bounds = Rectangle::with_size(size);
+    // (More than once: how large it is seen is not quite as one over the distance.)
+    for _ in 0..4 {
+        let b = seen_box(l, &cam, bounds);
+        // The beaters stand over the box: room for them.
+        let k = (b.width / (0.90 * size.width.max(1.0))).max((b.height + 0.24 * b.width) / (0.90 * size.height.max(1.0)));
+        cam = cam.at_distance((cam.distance() * k).clamp(0.5, 60.0));
+        // It stands at the bottom, in the middle.
+        let b = seen_box(l, &cam, bounds);
+        let point = 2.0 * cam.distance() * (FOV_Y * 0.5).tan() / size.height.max(1.0);
+        cam.pan[0] += (0.5 * size.width - b.center_x()) * point;
+        cam.pan[1] += (b.y + b.height - 0.95 * size.height) * point;
+    }
+    cam
+}
+
+/// A small picture of the contraption, filling what it is given.
+pub fn still<'a, M: 'a>(s: Still) -> Element<'a, M> {
+    shader::Shader::new(s).width(Length::Fill).height(Length::Fill).into()
+}
+
+impl<M> shader::Program<M> for Still {
+    type State = ();
+    type Primitive = Draw;
+
+    fn draw(&self, _state: &(), _cursor: mouse::Cursor, bounds: Rectangle) -> Draw {
+        let l = Layout::of(&self.contraption);
+        let still = [sim::Motion::default(); BODIES];
+        let shape = Shape { c: &self.contraption, l: &l, poses: &still, handles: &self.handles, dips: [0.0; 2], springs: self.springs };
+        shape.draw(self.key, frame(&portrait(&l, bounds.size()), bounds.size(), [self.body, self.inlay], self.dark), Aura::default())
+    }
+}
+
+/// The same in lines of colour `ink`.
+pub fn wire<'a, M: 'a>(contraption: Contraption, handles: Vec<Handle>, ink: Color) -> Element<'a, M> {
+    canvas::Canvas::new(Wire { contraption, handles, ink }).width(Length::Fill).height(Length::Fill).into()
+}
+
+struct Wire {
+    contraption: Contraption,
+    handles: Vec<Handle>,
+    ink: Color,
+}
+
+impl<M> canvas::Program<M> for Wire {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let l = Layout::of(&self.contraption);
+        let own = Rectangle::with_size(bounds.size());
+        let cam = portrait(&l, bounds.size());
+        let mut f = canvas::Frame::new(renderer, bounds.size());
+        let lines = canvas::Path::new(|p| {
+            for line in scene::wires(&self.contraption, &l, &self.handles) {
+                for (i, q) in line.iter().map(|q| seen(&cam, own, *q)).enumerate() {
+                    if i == 0 { p.move_to(q) } else { p.line_to(q) }
+                }
+            }
+        });
+        f.stroke(&lines, canvas::Stroke::default().with_width(0.75).with_color(self.ink));
+        vec![f.into_geometry()]
     }
 }

@@ -19,7 +19,7 @@ pub const MAX_TILT: f32 = 0.2;
 pub const MAX_LIFT: f32 = 0.16;
 /// Rings along the stick, and sides round it.
 const STICK_RINGS: usize = 22;
-pub const STICK_SIDES: usize = 12;
+const STICK_SIDES: usize = 12;
 /// A spring: turns, points a turn, sides of its wire, the coil's and the wire's radius.
 const TURNS: f32 = 4.0;
 const PER_TURN: usize = 12;
@@ -33,8 +33,6 @@ pub const STICK: f32 = 1.0;
 pub const SPRING: f32 = 2.0;
 pub const BASE: f32 = 3.0;
 pub const MARK: f32 = 4.0;
-/// `MATERIALS`' surfaces, from this one on (what `ui::contraption3d` draws its bodies in).
-pub const STUFF: f32 = 5.0;
 
 pub type V3 = [f32; 3];
 
@@ -184,7 +182,7 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    pub fn push(&mut self, pos: V3, normal: V3, part: f32) -> u32 {
+    fn push(&mut self, pos: V3, normal: V3, part: f32) -> u32 {
         self.vertices.push(Vertex { pos, normal, side: [part, 0.0] });
         (self.vertices.len() - 1) as u32
     }
@@ -192,7 +190,7 @@ impl Mesh {
     /// A tube along `line`, `radius` thick with `sides` sides; `aside` is a direction the line
     /// never runs along (the frame is set against it); the ends are closed, the last one domed
     /// when `dome`.
-    pub fn tube(&mut self, line: &[V3], radius: f32, sides: usize, aside: V3, part: f32, dome: bool) {
+    fn tube(&mut self, line: &[V3], radius: f32, sides: usize, aside: V3, part: f32, dome: bool) {
         if line.len() < 2 {
             return;
         }
@@ -228,7 +226,7 @@ impl Mesh {
 
     /// A box about `centre` with the half sizes `half`, each face flat; `place` puts a point of
     /// it where it goes and `turn` a direction.
-    pub fn slab(&mut self, centre: V3, half: V3, part: f32, place: &dyn Fn(V3) -> V3, turn: &dyn Fn(V3) -> V3) {
+    fn slab(&mut self, centre: V3, half: V3, part: f32, place: &dyn Fn(V3) -> V3, turn: &dyn Fn(V3) -> V3) {
         for axis in 0..3 {
             for sign in [-1.0f32, 1.0] {
                 let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);

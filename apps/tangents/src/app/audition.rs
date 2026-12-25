@@ -93,7 +93,12 @@ impl Held {
 
     /// The newest note struck where `from(port, channel)` says yes: when, and its velocity.
     pub fn last_strike_on(&self, from: impl Fn(u8, u8) -> bool) -> Option<(Instant, u8)> {
-        self.strikes.lock().unwrap_or_else(PoisonError::into_inner).iter().rev().find(|s| from(s.0, s.1)).map(|s| (s.4, s.3))
+        self.last_note_on(from).map(|(when, _, velocity)| (when, velocity))
+    }
+
+    /// The same, with which note it was: when, the note, its velocity.
+    pub fn last_note_on(&self, from: impl Fn(u8, u8) -> bool) -> Option<(Instant, u8, u8)> {
+        self.strikes.lock().unwrap_or_else(PoisonError::into_inner).iter().rev().find(|s| from(s.0, s.1)).map(|s| (s.4, s.2, s.3))
     }
 
     /// A port went away: what it held is let go.

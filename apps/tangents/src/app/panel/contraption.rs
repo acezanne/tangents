@@ -1,40 +1,47 @@
 //! tg-plate's and tg-workshop's panels (see `app::contraption`), the same for a track's instrument
 //! and a channel's insert ([`Seat`]).
 //!
-//! **tg-plate**, part by part ([`PlatePart`]; an instrument's rows, an insert's one column):
-//! - *plate*: its material, size, thickness, shape and damping, and how stiff the springs are
-//!   that it floats on (they are not drawn); in words how long it rings and how fast it sways.
-//! - *transducer* (an insert's): where it shakes the plate, its level and the sound's highpass
-//!   and lowpass before it.
-//! - *pickups*: one or two, what they read, how wide the two are set, and where each is.
+//! Both begin with the model's row ([`Tangents::con_model`]): a press shows the contraption in 3D over
+//! the window, or hides it.
+//!
+//! **tg-plate**, tab by tab ([`PlateTab`]):
+//! - *plate & transducer*: its material, size, thickness, shape and damping, and how stiff the
+//!   springs are that it floats on (they are not drawn); in words how long it rings and how fast it
+//!   sways. An insert's transducer: where it shakes the plate, its level and the sound's highpass and
+//!   lowpass before it.
 //! - *exciters*: one or two, whose notes strike with them and which, where each strikes, and
 //!   each one's material, weight and force.
-//! - *output*: level and mix.
+//! - *pickups & output*: one or two, what they read, how wide the two are set, and where each is;
+//!   level and mix.
 //!
 //! **tg-workshop** is a bench: one part of the contraption at a time ([`Bench`]), every number of it
 //! a control; its presets, the toolkit's own and the user's, are the first part.
 //!
 //! Every control of a parameter is a bound control. A body's material buttons are shortcuts that
-//! set three parameters in one step.
+//! set three parameters in one step. A few of the controls are under the floating model too
+//! ([`Tangents::con_bar`]).
 
-use super::pop::{gpa, hz, loss, material_of};
+use super::pop::{gpa, hz, loss, material_of, material_row};
 use super::{Tangents, param_fader};
 use crate::app::Message;
 use crate::app::bind::pad_press;
-use crate::app::contraption::{Bench, ConMsg, PlatePart, Preset, Seat, marks, place};
+use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, marks, place};
+use crate::model::theme::CurveColour;
 use crate::state::Popup;
+use crate::ui::contraption3d;
 use crate::ui::controls;
-use crate::ui::icons::{Icon, icon};
+use crate::ui::icons::Icon;
 use crate::ui::menu::caption;
 use crate::ui::pads;
+use crate::ui::part_tabs;
 use crate::ui::place_pad::{self, Mark};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::range::Range;
 use crate::ui::theme::{self, Ruled as _, Typeset as _};
-use iced::widget::{Column, Row, button, column, container, row, space, text, text_input};
+use iced::widget::{Column, Row, button, column, container, row, space, stack, text, text_input};
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MATERIALS, Way};
+use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, Way};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::{pop, workshop};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
@@ -43,6 +50,14 @@ use soundcraft_dsp::{ParamInfo, PluginInfo};
 const PART_GAP: f32 = 12.0;
 /// A part's few sliders beside its pad, each as wide.
 const FADER_W: f32 = 48.0;
+
+/// The model's row.
+const MODEL_H: f32 = 92.0;
+/// The controls under the floating model: their most width, a label's, between two groups.
+const BAR_W: f32 = 560.0;
+const BAR_LABEL_W: f32 = 52.0;
+const BAR_GAP: f32 = 18.0;
+const AURA_W: f32 = 110.0;
 
 /// A device and where it stands, with the contraption it says just now: what the panel is built from.
 struct Desk {
@@ -107,6 +122,15 @@ fn faint<'a>(words: String) -> Element<'a, Message> {
     text(words).type_size(theme::CAPTION).color(theme::text_faint()).into()
 }
 
+fn quiet<'a>(words: &str) -> iced::widget::Text<'a> {
+    text(words.to_string()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)
+}
+
+/// A control under the floating model, behind its label.
+fn bar_line<'a>(label: &str, e: Element<'a, Message>) -> Element<'a, Message> {
+    row![container(quiet(label)).width(BAR_LABEL_W), e].align_y(Alignment::Center).into()
+}
+
 impl Tangents {
     fn desk(&self, seat: Seat) -> Option<Desk> {
         self.con_now(seat).map(|(info, c)| Desk { seat, info, c })
@@ -132,11 +156,15 @@ impl Tangents {
 
     /// A choice parameter's switch behind `label`: on as many lines as its options need.
     fn con_choice(&self, d: &Desk, label: &str, id: &str) -> Element<'_, Message> {
+        self.con_line(label, self.con_switch(d, id, pads::inner(self.pane_w()) - super::piano::LABEL_W - 6.0))
+    }
+
+    /// A choice parameter's switch in `room`.
+    fn con_switch(&self, d: &Desk, id: &str, room: f32) -> Element<'_, Message> {
         let Some(p) = d.param(id) else { return space().into() };
         let (names, own) = (p.choices, self.con_value(d.seat, d.info, p.id).round().max(0.0) as usize);
-        let room = pads::inner(self.pane_w()) - super::piano::LABEL_W - 6.0;
         let (seat, id) = (d.seat, p.id);
-        let switch = self.bound_segments(
+        self.bound_segments(
             self.con_axes(seat, &[id]),
             None,
             move |driven, pick| {
@@ -158,8 +186,7 @@ impl Tangents {
                 col.into()
             },
             move |i| seat.pick(id, i),
-        );
-        self.con_line(label, switch)
+        )
     }
 
     /// The pad of the place whose first parameter is `x`, named `name`; `there`: whether what it
@@ -230,92 +257,183 @@ impl Tangents {
         self.con_line("struck by", anchored(pick, menu, Align::Start, Message::Dismiss))
     }
 
-    // ---- tg-plate -------------------------------------------------------------------------
-
-    /// One of tg-plate's rows as an instrument.
-    pub(in crate::app) fn plate_row(&self, seat: Seat, part: PlatePart) -> Element<'_, Message> {
-        self.desk(seat).map_or_else(|| space().into(), |d| self.plate_part(&d, part))
+    /// The model's row: over a wire drawing of it while it floats (a press hides it), over a small
+    /// picture of it while it does not (a press shows it).
+    fn con_model(&self, d: &Desk) -> Element<'_, Message> {
+        let (seat, plate) = (d.seat, d.info.id == PLATE_ID);
+        let out = self.con_is_out(seat);
+        let handles = Self::con_handles(&d.c, plate, seat.slot.is_some());
+        let picture = if out {
+            contraption3d::wire(d.c, handles, theme::fade(theme::text(), 0.30))
+        } else {
+            let track = self.studio.channel_track(seat.ch).map_or(0, |t| t.0);
+            contraption3d::still(contraption3d::Still {
+                contraption: d.c,
+                springs: !plate,
+                body: self.channel_color(seat.ch),
+                inlay: theme::curve_ink(CurveColour::Pink),
+                dark: theme::is_dark(),
+                handles,
+                // (Unlike any other's, and never 0: the floating one's.)
+                key: (track << 9) | (seat.slot.map_or(0, |s| s as u64 + 1) << 1) | 1,
+            })
+        };
+        let words = if out { "hide model" } else { "show model" };
+        let words = text(words).type_size(theme::TEXT_SM).color(if out { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None);
+        let words = container(words).padding([6, 10]).align_bottom(Length::Fill);
+        let inside = stack![container(picture).padding(1), words].width(Length::Fill).height(Length::Fill);
+        button(inside)
+            .padding(0)
+            .width(Length::Fill)
+            .height(MODEL_H)
+            .style(theme::picture_button(out))
+            .on_press(Message::Contraption(ConMsg::PopOut(seat)))
+            .into()
     }
 
-    /// The panel of the device in an insert: tg-plate's parts in a column, or the bench.
+    /// The controls under the floating model: what it is made of, how many pickups and exciters
+    /// it has, what the exciters' heads are, and the aura.
+    pub(in crate::app) fn con_bar(&self, seat: Seat, room: [f32; 4]) -> Element<'_, Message> {
+        let Some(d) = self.desk(seat) else { return space().into() };
+        let plate = d.info.id == PLATE_ID;
+        let inner = (self.window_width() - room[0] - room[2] - 40.0).clamp(260.0, BAR_W);
+        let switch = |id: &str| self.con_switch(&d, id, inner - BAR_LABEL_W);
+        let close = button(text("×").type_size(theme::TEXT_SM).color(theme::text_dim()))
+            .padding([0, 7])
+            .style(theme::menu_item(false))
+            .on_press(Message::Contraption(ConMsg::Close));
+        let hint = if plate {
+            "knock it · click a spring · drag the marks · scroll to scale it"
+        } else {
+            "knock or pull it · drag the marks · scroll to scale it"
+        };
+        let head = row![text(d.info.name).type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint), space().width(Length::Fill), close]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        let mut col = Column::new().spacing(5).push(head);
+        if plate {
+            col = col.push(bar_line("plate", switch("material")));
+        } else {
+            for (i, _) in d.c.bodies.iter().enumerate().filter(|(_, b)| b.kind != Kind::None) {
+                col = col.push(bar_line(&format!("body {}", i + 1), self.bench_materials(&d, i, inner - BAR_LABEL_W)));
+            }
+        }
+        // The heads' materials: side by side where there is the room.
+        let tips: Vec<Element<'_, Message>> = [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")]
+            .into_iter()
+            .zip(&d.c.exciters)
+            .filter(|(_, e)| e.way != Way::None)
+            .map(|((name, id), _)| bar_line(name, switch(id)))
+            .collect();
+        let mut r = Row::new().spacing(BAR_GAP);
+        for tip in tips {
+            r = r.push(tip);
+        }
+        col = col.push(r.wrap().vertical_spacing(5));
+        let aura = iced::widget::slider(0.0..=1.0, self.contraption.aura, |v| Message::Contraption(ConMsg::Aura(v)))
+            .step(0.01_f32)
+            .width(AURA_W)
+            .on_release(Message::Contraption(ConMsg::AuraDone))
+            .style(theme::thin_slider);
+        let aura = crate::ui::audio_header::tip(aura.into(), "how far the arrangement round it is dimmed");
+        let mut last = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
+        if plate {
+            last = last.push(bar_line("pickups", switch("pickups"))).push(bar_line("exciters", switch("exciters")));
+        }
+        let last = last.push(bar_line("aura", aura));
+        container(col.push(last)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
+    }
+
+    /// The panel of the device at `seat`.
     pub(in crate::app) fn contraption(&self, seat: Seat) -> Element<'_, Message> {
         let Some(d) = self.desk(seat) else { return space().into() };
-        if d.info.id != PLATE_ID {
-            return self.workshop(seat);
-        }
-        let mut col = Column::new().spacing(PART_GAP);
-        for part in PlatePart::ALL {
-            col = col.push(column![caption(part.name()), self.plate_part(&d, part)].spacing(6));
-        }
-        col.into()
+        let body = if d.info.id == PLATE_ID { self.plate(&d) } else { self.workshop(&d) };
+        column![self.con_model(&d), body].spacing(PART_GAP).into()
     }
 
-    fn plate_part(&self, d: &Desk, part: PlatePart) -> Element<'_, Message> {
-        let col = Column::new().spacing(theme::ITEM_GAP);
-        match part {
-            PlatePart::Sheet => {
-                let col = col.push(self.con_choice(d, "material", "material"));
-                let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
-                let col = lines.into_iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
-                let v = |id: &str| self.con_value(d.seat, d.info, id);
-                let rings = plate::rings_for(v("material").round().max(0.0) as usize, v("damping"), 500.0);
-                let b = &d.c.bodies[0];
-                let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
-                col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways)))).into()
-            }
-            PlatePart::Transducer => {
-                let pad = self.con_pad(d, "place", Mark::Transducer, "shake_x", true);
-                self.con_beside(d, pad, &[("level", "drive"), ("highpass", "low_cut"), ("lowpass", "high_cut")])
-            }
-            PlatePart::Pickups => {
-                let two = d.c.there(&d.c.pickups[1].at);
-                let first = self.con_pad(d, if two { "left" } else { "place" }, Mark::Pickup, "pickup1_x", true);
-                col.push(self.con_choice(d, "how many", "pickups"))
-                    .push(self.con_choice(d, "they read", "pickup_type"))
-                    .push(self.con_slider(d, "width", "width"))
-                    .push(pads::pair(first, self.con_pad(d, "right", Mark::Pickup, "pickup2_x", two)))
-                    .into()
-            }
-            PlatePart::Exciters => {
-                let two = d.c.exciters[1].way != Way::None;
-                let mut col = col.push(self.con_choice(d, "how many", "exciters"));
-                if d.seat.slot.is_some() {
-                    col = col.push(self.con_source(d));
-                }
-                if two {
-                    col = col.push(self.con_choice(d, "notes strike", "notes"));
-                }
-                let first = self.con_pad(d, "exciter 1", Mark::Exciter, "exciter1_x", true);
-                col = col.push(pads::pair(first, self.con_pad(d, "exciter 2", Mark::Exciter, "exciter2_x", two)));
-                for (name, ids) in [
-                    ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force"]),
-                    ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force"]),
-                ] {
-                    if name.ends_with('2') && !two {
-                        break;
-                    }
-                    if two {
-                        col = col.push(caption(name));
-                    }
-                    col = col
-                        .push(self.con_choice(d, "material", ids[0]))
-                        .push(self.con_slider(d, "weight", ids[1]))
-                        .push(self.con_slider(d, "force", ids[2]));
+    // ---- tg-plate -------------------------------------------------------------------------
+
+    fn plate(&self, d: &Desk) -> Element<'_, Message> {
+        let insert = d.seat.slot.is_some();
+        let now = self.contraption.tab;
+        let names = PlateTab::ALL.map(|t| t.name(insert));
+        let at = PlateTab::ALL.iter().position(|t| *t == now).unwrap_or(0);
+        let tabs = part_tabs::view(&names, at, |i| Message::Contraption(ConMsg::Tab(PlateTab::ALL.get(i).copied().unwrap_or_default())));
+        let body = match now {
+            PlateTab::Sheet => {
+                let mut col = Column::new().spacing(PART_GAP).push(self.plate_sheet(d));
+                if insert {
+                    col = col.push(column![caption("transducer"), self.plate_transducer(d)].spacing(6));
                 }
                 col.into()
             }
-            PlatePart::Output => {
-                let col = col.push(self.con_slider(d, "level", "level"));
-                if d.seat.slot.is_some() { col.push(self.con_slider(d, "mix", "mix")).into() } else { col.into() }
+            PlateTab::Exciters => self.plate_exciters(d),
+            PlateTab::Pickups => {
+                let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_slider(d, "level", "level"));
+                let out = if insert { col.push(self.con_slider(d, "mix", "mix")) } else { col };
+                column![self.plate_pickups(d), column![caption("output"), out].spacing(6)].spacing(PART_GAP).into()
             }
+        };
+        column![tabs, body].spacing(PART_GAP).into()
+    }
+
+    fn plate_sheet(&self, d: &Desk) -> Element<'_, Message> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "material", "material"));
+        let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
+        let col = lines.into_iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
+        let v = |id: &str| self.con_value(d.seat, d.info, id);
+        let rings = plate::rings_for(v("material").round().max(0.0) as usize, v("damping"), 500.0);
+        let b = &d.c.bodies[0];
+        let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
+        col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways)))).into()
+    }
+
+    fn plate_transducer(&self, d: &Desk) -> Element<'_, Message> {
+        let pad = self.con_pad(d, "place", Mark::Transducer, "shake_x", true);
+        self.con_beside(d, pad, &[("level", "drive"), ("highpass", "low_cut"), ("lowpass", "high_cut")])
+    }
+
+    fn plate_pickups(&self, d: &Desk) -> Element<'_, Message> {
+        let two = d.c.there(&d.c.pickups[1].at);
+        let first = self.con_pad(d, if two { "left" } else { "place" }, Mark::Pickup, "pickup1_x", true);
+        Column::new()
+            .spacing(theme::ITEM_GAP)
+            .push(self.con_choice(d, "how many", "pickups"))
+            .push(self.con_choice(d, "they read", "pickup_type"))
+            .push(self.con_slider(d, "width", "width"))
+            .push(pads::pair(first, self.con_pad(d, "right", Mark::Pickup, "pickup2_x", two)))
+            .into()
+    }
+
+    fn plate_exciters(&self, d: &Desk) -> Element<'_, Message> {
+        let two = d.c.exciters[1].way != Way::None;
+        let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "how many", "exciters"));
+        if d.seat.slot.is_some() {
+            col = col.push(self.con_source(d));
         }
+        col = col.push(self.con_choice(d, "notes strike", "notes"));
+        let first = self.con_pad(d, "exciter 1", Mark::Exciter, "exciter1_x", true);
+        col = col.push(pads::pair(first, self.con_pad(d, "exciter 2", Mark::Exciter, "exciter2_x", two)));
+        for (name, ids) in [
+            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force"]),
+            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force"]),
+        ] {
+            if name.ends_with('2') && !two {
+                break;
+            }
+            if two {
+                col = col.push(caption(name));
+            }
+            col =
+                col.push(self.con_choice(d, "material", ids[0])).push(self.con_slider(d, "weight", ids[1])).push(self.con_slider(d, "force", ids[2]));
+        }
+        col.into()
     }
 
     // ---- tg-workshop ----------------------------------------------------------------------
 
     /// tg-workshop's bench.
-    pub(in crate::app) fn workshop(&self, seat: Seat) -> Element<'_, Message> {
-        let Some(d) = self.desk(seat) else { return space().into() };
+    fn workshop(&self, d: &Desk) -> Element<'_, Message> {
         let now = self.contraption.bench;
         let names = Bench::ALL.map(Bench::name);
         let mut parts = Column::new().spacing(3);
@@ -329,12 +447,12 @@ impl Tangents {
             at += n;
         }
         let body = match now {
-            Bench::Presets => self.bench_presets(&d),
-            Bench::Bodies => self.bench_bodies(&d),
-            Bench::Joints => self.bench_joints(&d),
-            Bench::Dampers => self.bench_dampers(&d),
-            Bench::Exciters => self.bench_exciters(&d),
-            Bench::Sound => self.bench_sound(&d),
+            Bench::Presets => self.bench_presets(d),
+            Bench::Bodies => self.bench_bodies(d),
+            Bench::Joints => self.bench_joints(d),
+            Bench::Dampers => self.bench_dampers(d),
+            Bench::Exciters => self.bench_exciters(d),
+            Bench::Sound => self.bench_sound(d),
         };
         column![parts, body].spacing(PART_GAP).into()
     }
@@ -386,18 +504,10 @@ impl Tangents {
             .into()
     }
 
-    /// The materials of body `i`: one press sets its stiffness, density and loss.
-    fn bench_materials(&self, d: &Desk, i: usize) -> Element<'_, Message> {
+    /// The materials of body `i`, in `room`: one press sets its stiffness, density and loss.
+    fn bench_materials(&self, d: &Desk, i: usize, room: f32) -> Element<'_, Message> {
         let s = d.c.bodies[i].stuff;
-        let now = material_of(s.stiffness, s.density, s.loss);
-        let mut r = Row::new().spacing(2).align_y(Alignment::Center);
-        for (k, m) in MATERIALS.iter().enumerate() {
-            let on = now == Some(k);
-            let words =
-                text(m.name).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None);
-            r = r.push(button(words).padding([2, 6]).style(theme::menu_item(on)).on_press(Message::Contraption(ConMsg::Material(d.seat, i, k))));
-        }
-        r.into()
+        material_row(material_of(s.stiffness, s.density, s.loss), room, |k| Message::Contraption(ConMsg::Material(d.seat, i, k)))
     }
 
     fn bench_bodies(&self, d: &Desk) -> Element<'_, Message> {
@@ -407,7 +517,7 @@ impl Tangents {
             let mut part = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, &format!("body {}", i + 1), &id("")));
             if b.kind != Kind::None {
                 let sheet = matches!(b.kind, Kind::Plate | Kind::Bar);
-                part = part.push(self.bench_materials(d, i));
+                part = part.push(self.bench_materials(d, i, pads::inner(self.pane_w())));
                 let own =
                     [("stiffness", "_stiffness"), ("density g/cm³", "_density"), ("loss", "_loss"), ("size", "_size"), ("thickness", "_thickness")];
                 let held = [("shape", "_shape"), ("springs", "_springs"), ("spring loss", "_springs_loss"), ("springs inset", "_springs_place")];
@@ -511,21 +621,6 @@ impl Tangents {
             last = last.push(self.con_slider(d, "mix", "mix"));
         }
         col.push(last).into()
-    }
-
-    /// The header button of a contraption's device: float it over the window, or put it away. None
-    /// for any other device.
-    pub(in crate::app) fn con_out_button(&self, seat: Seat) -> Option<Element<'_, Message>> {
-        self.con_info(seat)?;
-        let open = self.contraption.open.is_some() && self.contraption.open == self.studio.channel_track(seat.ch).map(|t| (t, seat.slot));
-        let b = button(container(icon(Icon::Expand, 11.0, if open { theme::text() } else { theme::text_faint() })).center(11.0))
-            .padding(2.0)
-            .style(theme::icon_button(open))
-            .on_press(Message::Contraption(ConMsg::PopOut(seat)));
-        Some(crate::ui::audio_header::tip(
-            b.into(),
-            if open { "put the contraption away" } else { "the contraption in 3d: knock it, drag what is on it" },
-        ))
     }
 }
 
