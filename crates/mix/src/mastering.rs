@@ -3,8 +3,8 @@
 //! A master track's insert chain is split in two: **inserts**, heard and captured (see
 //! `MixEngine::captured`), and after them the **mastering preview**, heard only. Where the second
 //! starts is read from the chain itself ([`starts_at`]): at the first insert that is marked
-//! ([`mark`]) or is tg-brick, which is always mastering. Everything from there on is mastering,
-//! so a project saved before the split keeps its effects in their order.
+//! ([`mark`]) or is tg-brick or tg-match, which are always mastering. Everything from there on is
+//! mastering, so a project saved before the split keeps its effects in their order.
 //!
 //! The mark is a reserved entry of the insert's own parameters ([`MARK`]): it moves, is undone and
 //! is saved with the insert, needs no change of the session format, and a build that does not know
@@ -23,7 +23,8 @@ pub const MARK: &str = "@mastering";
 
 /// Whether effect `plugin` is mastering wherever it is.
 pub fn always(plugin: &str) -> bool {
-    plugin == soundcraft_dsp::plugins::brick::BRICK_INFO.id
+    use soundcraft_dsp::plugins::{brick::BRICK_INFO, matching::MATCH_INFO};
+    plugin == BRICK_INFO.id || plugin == MATCH_INFO.id
 }
 
 /// The slot the mastering section of a master track's `inserts` starts at (their count: it has
@@ -261,6 +262,55 @@ mod tests {
         assert!(chain.latency() > 0);
         chain.process(&mut kept);
         assert!(far(&heard, &kept) < 1e-4, "{}", far(&heard, &kept));
+    }
+
+    /// tg-match, a reference analysed into it, is mastering where it sits; and the export (the
+    /// capture through the chain, in the chain's own blocks) is the live playback sample for
+    /// sample, each as late as the chain reports: the correction's filter and the brick's
+    /// lookahead. So is the correction itself: the capture, as late as tg-match alone reports,
+    /// against what it made of it.
+    #[test]
+    fn a_match_exports_as_it_plays_at_the_delay_it_reports() {
+        use soundcraft_dsp::plugins::matching::{self, Side, profile::Profile};
+        // A reference brighter and louder than the mix, from 60 Hz up.
+        let shape = |tilt: f32| std::array::from_fn(|i| if i >= 12 { -40.0 + tilt * i as f32 } else { matching::profile::NO_DATA });
+        let reference = Profile { bands: shape(0.1), lufs: -12.0, side_db: -9.0, secs: 30.0 };
+        let mix = Profile { bands: shape(0.0), lufs: -15.0, side_db: -12.0, secs: 30.0 };
+        let mut stored = matching::stored(Side::Reference, &reference);
+        stored.extend(matching::stored(Side::Mix, &mix));
+        let matched = insert("tg-match", &stored);
+        let brick = insert("tg-brick", &[("amount", 0.6)]);
+        let chain = [Some(insert("trim", &[("gain", -3.0)])), Some(matched.clone()), Some(brick.clone())];
+        assert_eq!(starts_at(&chain), 1, "mastering from tg-match on");
+        let live = song(&chain, 0.0);
+        let (heard, kept) = play(&live, 333);
+        let mut export = Chain::new(48_000, 120.0, &[matched.clone(), brick]);
+        let late = export.latency();
+        let mut e = MixEngine::new(48_000.0, 1024);
+        e.render(&live, 0, 64, &mut vec![vec![0.0; 1024]; 2]);
+        assert_eq!(e.main_latency(&live), late, "what playback is told is what the export is");
+        let mut out = kept.clone();
+        export.process(&mut out);
+        assert!(far(&heard, &out) < 1e-4, "{}", far(&heard, &out));
+        assert!(far(&heard, &kept) > 0.01, "and the match works");
+        // The correction alone: the capture's own shape at its delay (a steady tone keeps its
+        // form through a linear-phase filter, and is nowhere else in time).
+        let mut alone = Chain::new(48_000, 120.0, std::slice::from_ref(&matched));
+        let delay = alone.latency();
+        assert!(delay > 0 && delay < late);
+        let mut out = kept.clone();
+        alone.process(&mut out);
+        // (The tone's level rises slowly: the gain is read where it has settled, as a ratio of
+        // sums over whole cycles, and must be the same at two places.)
+        let gain = |at: usize| {
+            let power = |x: &[f32]| x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>();
+            (power(&out[(at + delay) * 2..(at + delay + 4000) * 2]) / power(&kept[at * 2..(at + 4000) * 2])).sqrt()
+        };
+        let (a, b) = (gain(30_000), gain(70_000));
+        assert!((a / b - 1.0).abs() < 1e-3 && (a - 1.0).abs() > 0.05, "{a} {b}");
+        let pairs = kept.iter().zip(&out[delay * 2..]).skip(60_000).take(40_000);
+        let shifted = pairs.map(|(x, y)| (f64::from(*x) * a - f64::from(*y)).abs()).fold(0.0, f64::max);
+        assert!(shifted < 2e-3, "the capture, scaled, at the reported delay: {shifted}");
     }
 
     /// The same section on main of a session fed the capture is what was heard, too.
