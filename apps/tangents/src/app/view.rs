@@ -907,6 +907,7 @@ impl Tangents {
             timing: if folded { Vec::new() } else { self.hit_marks(t) },
             marks: self.look.prefs.timing.marks,
             keys: self.drum_armed() == Some(t),
+            chains: self.chain_marks(t),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = drum_ui::height(folded, n, self.drum_row_h_of(t));

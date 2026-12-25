@@ -103,7 +103,7 @@ mod tests {
             now += std::time::Duration::from_millis(11);
             meters.tick(&player, now);
         }
-        meters.tunes.get(&s.main_track().unwrap()).copied().expect("a trace for main")
+        meters.fx.tunes.get(&s.main_track().unwrap()).copied().expect("a trace for main")
     }
 
     #[test]

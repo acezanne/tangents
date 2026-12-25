@@ -177,9 +177,9 @@ mod tests {
         let t = a.studio.channel_track(ch).unwrap();
         let reading = |count| soundcraft_dsp::AmpReading { hz: 110.0 * 2f32.powf(4.0 / 1200.0), clarity: 0.95, count };
         for k in 1..4 {
-            a.meters.amps.entry(t).or_default().feed(slot, reading(k));
+            a.meters.fx.amps.entry(t).or_default().feed(slot, reading(k));
         }
-        assert_eq!(a.meters.amps[&t].shown.map(|(n, c)| (n, c.round())), Some((45, 4.0)));
+        assert_eq!(a.meters.fx.amps[&t].shown.map(|(n, c)| (n, c.round())), Some((45, 4.0)));
         // The room feedback: off where never set (an old project), on as one undo step.
         assert_eq!(a.studio.fx_param(ch, slot, "feedback"), Some(0.0));
         assert_eq!(a.studio.fx_param(ch, slot, "feedback_amount"), Some(5.0));

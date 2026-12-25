@@ -60,6 +60,10 @@ pub enum MixMsg {
     /// `<pad>_var`): one undo step.
     DrumChoice(u64, &'static str, f32),
     AddFx(String),
+    /// Show chain b (true) or a of a drum channel in the panel (see `drum_fx`): the view's.
+    ShowChain(Channel, bool),
+    /// Row `.1` of drum track `.0` through chain b (true) or a: one undo step.
+    PadChain(u64, usize, bool),
     /// As [`MixMsg::AddFx`], to main's mastering preview.
     AddMastering(String),
     RemoveFx(usize),
@@ -162,6 +166,80 @@ pub enum TuneKey {
     Mode(String),
 }
 
+/// What the displays of a chain's effects show, by track: the first of each kind in the chain.
+#[derive(Default)]
+pub struct Displays {
+    /// The tg-brick displays.
+    pub bricks: HashMap<TrackId, crate::ui::brick::Display>,
+    /// The tg-tune pitch traces.
+    pub tunes: HashMap<TrackId, crate::ui::tune::Trace>,
+    /// The tg-dub tapes.
+    pub dubs: HashMap<TrackId, crate::ui::dub::Display>,
+    /// The tg-duck traces.
+    pub ducks: HashMap<TrackId, crate::ui::duck::Trace>,
+    /// The tg-chop states: slot and reading.
+    pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
+    /// The tg-basics compressors: slot and reading.
+    pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
+    /// The tg-sunnnnnnn tuners (the first tracking one).
+    pub amps: HashMap<TrackId, crate::ui::sunnnnnnn::Tuner>,
+}
+
+/// `map`'s entry for `id` is `v`, or gone with it.
+fn keep<T>(map: &mut HashMap<TrackId, T>, id: TrackId, v: Option<T>) {
+    match v {
+        Some(v) => {
+            map.insert(id, v);
+        }
+        None => {
+            map.remove(&id);
+        }
+    }
+}
+
+impl Displays {
+    /// Takes track `id`'s fresh readings.
+    fn feed(&mut self, id: TrackId, r: &soundcraft_mix::Readings) {
+        if let Some((slot, r)) = r.brick {
+            self.bricks.entry(id).or_default().feed(slot, r);
+        }
+        if let Some((slot, r)) = r.tune {
+            self.tunes.entry(id).or_default().feed(slot, r);
+        }
+        if let Some((slot, r)) = r.dub {
+            self.dubs.entry(id).or_default().feed(slot, r);
+        }
+        if let Some((slot, r)) = r.duck {
+            self.ducks.entry(id).or_default().feed(slot, r);
+        }
+        match r.amp {
+            Some((slot, r)) => self.amps.entry(id).or_default().feed(slot, r),
+            None => {
+                self.amps.remove(&id);
+            }
+        }
+        keep(&mut self.basics, id, r.basics);
+        keep(&mut self.chops, id, r.chop);
+    }
+
+    fn step(&mut self, dt: f32) {
+        self.dubs.values_mut().for_each(|d| d.step(dt));
+        self.ducks.values_mut().for_each(|d| d.step(dt));
+        self.bricks.values_mut().for_each(|d| d.step(dt));
+        self.tunes.values_mut().for_each(|d| d.step(dt));
+    }
+
+    /// Anything still moving.
+    fn live(&self) -> bool {
+        self.bricks.values().any(crate::ui::brick::Display::live)
+            || self.tunes.values().any(crate::ui::tune::Trace::live)
+            || self.dubs.values().any(crate::ui::dub::Display::live)
+            || self.ducks.values().any(crate::ui::duck::Trace::live)
+            || self.chops.values().any(|(_, r)| r.repeat.is_some() || r.sounding.iter().any(|s| *s))
+            || self.basics.values().any(|(_, r)| r.gr_db > 0.05)
+    }
+}
+
 /// The meters as drawn: one per track, one for the main output.
 #[derive(Default)]
 pub struct Meters {
@@ -169,22 +247,12 @@ pub struct Meters {
     pub main: Meter,
     /// The main output's left and right, for its stereo meter.
     pub main_lr: [Meter; 2],
-    /// The tg-brick displays, by track (the first tg-brick of each).
-    pub bricks: HashMap<TrackId, crate::ui::brick::Display>,
-    /// The tg-tune pitch traces, by track (the first tg-tune of each).
-    pub tunes: HashMap<TrackId, crate::ui::tune::Trace>,
-    /// The tg-dub tapes, by track (the first tg-dub of each).
-    pub dubs: HashMap<TrackId, crate::ui::dub::Display>,
-    /// The tg-duck traces, by track (the first tg-duck of each).
-    pub ducks: HashMap<TrackId, crate::ui::duck::Trace>,
-    /// The tg-chop states, by track (the first tg-chop of each): its slot and reading.
-    pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
-    /// The tg-basics compressors, by track (the first tg-basics of each): its slot and reading.
-    pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
-    /// Their send instances' compressors, by track, while they run (see `basics::Path`).
+    /// What the effects' own displays show, and a drum track's chain b's (see `drum_fx`).
+    pub fx: Displays,
+    pub fx_b: Displays,
+    /// The compressors of the first tg-basics' send instances, by track, while they run (see
+    /// `basics::Path`).
     pub basics_send: HashMap<TrackId, soundcraft_dsp::BasicsReading>,
-    /// The tg-sunnnnnnn tuners, by track (the first tracking tg-sunnnnnnn of each).
-    pub amps: HashMap<TrackId, crate::ui::sunnnnnnn::Tuner>,
     snap: MeterSnapshot,
     last: Option<Instant>,
     /// Fixed readings (screenshots): the player is not read.
@@ -210,63 +278,14 @@ impl Meters {
         for (id, m) in &self.snap.tracks {
             let p = fresh.then(|| gain_db(peak(m)));
             self.tracks.entry(*id).or_default().step(p, dt);
-            if fresh && let Some((slot, r)) = m.brick {
-                self.bricks.entry(*id).or_default().feed(slot, r);
-            }
-            if fresh && let Some((slot, r)) = m.tune {
-                self.tunes.entry(*id).or_default().feed(slot, r);
-            }
-            if fresh && let Some((slot, r)) = m.dub {
-                self.dubs.entry(*id).or_default().feed(slot, r);
-            }
-            if fresh && let Some((slot, r)) = m.duck {
-                self.ducks.entry(*id).or_default().feed(slot, r);
-            }
             if fresh {
-                match m.amp {
-                    Some((slot, r)) => self.amps.entry(*id).or_default().feed(slot, r),
-                    None => {
-                        self.amps.remove(id);
-                    }
-                }
-                match m.basics {
-                    Some(b) => {
-                        self.basics.insert(*id, b);
-                    }
-                    None => {
-                        self.basics.remove(id);
-                    }
-                }
-                match m.basics_send {
-                    Some(b) => {
-                        self.basics_send.insert(*id, b);
-                    }
-                    None => {
-                        self.basics_send.remove(id);
-                    }
-                }
-                match m.chop {
-                    Some(c) => {
-                        self.chops.insert(*id, c);
-                    }
-                    None => {
-                        self.chops.remove(id);
-                    }
-                }
+                self.fx.feed(*id, &m.readings());
+                self.fx_b.feed(*id, &m.chain_b);
+                keep(&mut self.basics_send, *id, m.basics_send);
             }
         }
-        for d in self.dubs.values_mut() {
-            d.step(dt);
-        }
-        for d in self.ducks.values_mut() {
-            d.step(dt);
-        }
-        for b in self.bricks.values_mut() {
-            b.step(dt);
-        }
-        for t in self.tunes.values_mut() {
-            t.step(dt);
-        }
+        self.fx.step(dt);
+        self.fx_b.step(dt);
     }
 
     /// Fixed readings (screenshots): `t`'s meter (the main one for none) at `level` dB, its peak
@@ -295,12 +314,8 @@ impl Meters {
             && (self.main.live()
                 || self.main_lr.iter().any(Meter::live)
                 || self.tracks.values().any(Meter::live)
-                || self.bricks.values().any(crate::ui::brick::Display::live)
-                || self.tunes.values().any(crate::ui::tune::Trace::live)
-                || self.dubs.values().any(crate::ui::dub::Display::live)
-                || self.ducks.values().any(crate::ui::duck::Trace::live)
-                || self.chops.values().any(|(_, r)| r.repeat.is_some() || r.sounding.iter().any(|s| *s))
-                || self.basics.values().any(|(_, r)| r.gr_db > 0.05)
+                || self.fx.live()
+                || self.fx_b.live()
                 || self.basics_send.values().any(|r| r.gr_db > 0.05))
     }
 }
@@ -361,7 +376,9 @@ impl Tangents {
                 self.studio.toggle_row_mute(row);
                 self.projects.note_row_mutes(&self.studio);
             }
-            MixMsg::AddFx(plugin) => self.add_fx_msg(&plugin, false),
+            MixMsg::AddFx(plugin) => self.add_fx_msg(&plugin, self.shows_chain_b(self.tab())),
+            MixMsg::ShowChain(ch, b) => self.show_chain(ch, b),
+            MixMsg::PadChain(t, row, b) => self.set_row_chain(TrackId(t), row, b),
             MixMsg::AddMastering(plugin) => self.add_fx_msg(&plugin, true),
             MixMsg::MoveFx(ch, from, to) => self.move_fx(ch, from, to),
             MixMsg::PlaceFx(from, to, mastering) => self.place_fx(from, to, mastering),
@@ -547,8 +564,9 @@ impl Tangents {
         }
     }
 
-    /// Adds `plugin` to the channel inspected (on main: to its mastering preview when `mastering`).
-    fn add_fx_msg(&mut self, plugin: &str, mastering: bool) {
+    /// Adds `plugin` to the channel inspected (`second`: to main's mastering preview, a drum
+    /// track's chain b).
+    fn add_fx_msg(&mut self, plugin: &str, second: bool) {
         let ch = self.tab();
         self.view.popup = None;
         // The new effect where it shows: the fx tab (see `inspector_tabs`).
@@ -557,7 +575,7 @@ impl Tangents {
         let chop = plugin == soundcraft_dsp::plugins::chop::CHOP_INFO.id;
         let track = self.studio.channel_track(ch).map(|t| t.0);
         let missing: Vec<usize> = track.filter(|_| chop).map_or_else(Vec::new, |t| (0..2).filter(|n| !self.has_send(t, *n)).collect());
-        let added = self.add_fx(ch, plugin, mastering, |s, k, slot| {
+        let added = self.add_fx(ch, plugin, second, |s, k, slot| {
             s.store_defaults(k, ch, slot)?;
             // tg-sunnnnnnn's serial number: its wear's own (see `app::sunnnnnnn`).
             if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {

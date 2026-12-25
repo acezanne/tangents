@@ -99,7 +99,7 @@ mod tests {
             now += std::time::Duration::from_millis(11);
             meters.tick(&player, now);
         }
-        let d = meters.dubs.get(&t).copied().expect("a display for main");
+        let d = meters.fx.dubs.get(&t).copied().expect("a display for main");
         assert_eq!(d.slot, slot);
         assert!(d.reading.tape.iter().any(|v| *v > 0.01), "something on the tape");
         assert_eq!(d.reading.heads, [true, true, true]);

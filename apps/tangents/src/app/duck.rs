@@ -158,7 +158,7 @@ mod tests {
             now += std::time::Duration::from_millis(11);
             meters.tick(&player, now);
         }
-        let d = meters.ducks.get(&t).copied().expect("a display for the synth");
+        let d = meters.fx.ducks.get(&t).copied().expect("a display for the synth");
         assert_eq!(d.slot, slot);
         assert!(d.cols.iter().any(|(db, _)| *db > 3.0), "it ducked");
         assert!(d.cols.iter().any(|(_, hit)| *hit), "the hits are marked");
@@ -204,7 +204,7 @@ mod tests {
             now += std::time::Duration::from_millis(11);
             meters.tick(&player, now);
         }
-        let d = meters.ducks.get(&t).copied().expect("a display for the synth");
+        let d = meters.fx.ducks.get(&t).copied().expect("a display for the synth");
         let deepest = d.cols.iter().map(|c| c.0).fold(0.0f32, f32::max);
         assert!(deepest > 11.0, "audibly, at once: {deepest} db");
     }

@@ -134,11 +134,16 @@ impl Tangents {
         let rows = self.drum_rows(self.studio.drums);
         let Some(row) = row_at_in(&rows, at.y, self.drum_row_h_of(self.studio.drums)) else { return };
         let note = self.studio.drum_map().note(row);
-        match gutter_zone(at.x) {
+        let chain = self.chain_marks(self.studio.drums).is_some() && self.studio.drum_map().sounds(row);
+        match gutter_zone(at.x, chain) {
             Some(GutterZone::Audition) => {
                 // Live MIDI: the row mutes filter only the clip's notes, so this always sounds.
                 self.held_row = Some(row);
                 self.audition(Part::Drums, note);
+                return;
+            }
+            Some(GutterZone::Chain) => {
+                self.toggle_row_chain(self.studio.drums, row);
                 return;
             }
             Some(GutterZone::Name) => {

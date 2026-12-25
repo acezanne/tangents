@@ -17,7 +17,8 @@
 //! its undo history): a muted row's notes are not struck, whatever the instrument
 //! ([`muted_pitches`], handed to the engine's per-track pitch filter). Keys 1…9 and 0 toggle
 //! the first ten rows ([`row_for_digit`]). The row's name in the gutter toggles it too; the
-//! speaker at the gutter's right edge plays the row ([`gutter_zone`]).
+//! speaker at the gutter's right edge plays the row, the a/b mark at its left edge moves the row to
+//! the other effect chain ([`gutter_zone`]).
 
 /// Whether each row is muted, bottom to top.
 pub type RowMutes = [bool; ROWS.len()];
@@ -121,18 +122,26 @@ pub enum GutterZone {
     Name,
     /// The speaker at the right edge: plays the row.
     Audition,
+    /// The a/b mark at the left edge: the row's effect chain (see `drum_fx`).
+    Chain,
 }
 
 /// Width of the speaker's part of the gutter, at its right edge.
 pub const AUDITION_W: f32 = 20.0;
 
-/// Which part of the gutter `x` (grid coordinates) is in; none right of the gutter.
-pub fn gutter_zone(x: f32) -> Option<GutterZone> {
+/// Width of the a/b mark's part, at the gutter's left edge.
+pub const CHAIN_W: f32 = 14.0;
+
+/// Which part of the gutter `x` (grid coordinates) is in; none right of the gutter. `chain`: the
+/// row has an a/b mark (else its place is the name's).
+pub fn gutter_zone(x: f32, chain: bool) -> Option<GutterZone> {
     use crate::model::viewport::GUTTER;
     if !(0.0..GUTTER).contains(&x) {
         None
     } else if x >= GUTTER - AUDITION_W {
         Some(GutterZone::Audition)
+    } else if chain && x < CHAIN_W {
+        Some(GutterZone::Chain)
     } else {
         Some(GutterZone::Name)
     }
@@ -251,11 +260,13 @@ mod tests {
     fn the_speaker_sits_at_the_gutters_right_edge() {
         use super::{GutterZone, gutter_zone};
         use crate::model::viewport::GUTTER;
-        assert_eq!(gutter_zone(14.0), Some(GutterZone::Name), "on the name");
-        assert_eq!(gutter_zone(GUTTER - 4.0), Some(GutterZone::Audition));
-        assert_eq!(gutter_zone(GUTTER + 1.0), None, "the grid");
+        assert_eq!(gutter_zone(14.0, true), Some(GutterZone::Name), "on the name");
+        assert_eq!(gutter_zone(6.0, true), Some(GutterZone::Chain));
+        assert_eq!(gutter_zone(6.0, false), Some(GutterZone::Name), "no mark there: the name's");
+        assert_eq!(gutter_zone(GUTTER - 4.0, true), Some(GutterZone::Audition));
+        assert_eq!(gutter_zone(GUTTER + 1.0, true), None, "the grid");
         // The name (drawn from x 12, three letters at most) stays clear of the speaker.
-        assert_eq!(gutter_zone(36.0), Some(GutterZone::Name));
+        assert_eq!(gutter_zone(36.0, true), Some(GutterZone::Name));
     }
 
     #[test]
