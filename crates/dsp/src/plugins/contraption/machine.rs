@@ -15,7 +15,9 @@ use super::super::pop::{ENERGY, ceiling, model, pulse_share};
 use super::bank::{Bank, CHUNK, Pushes, SOURCES};
 use super::bodies::{Form, Mode, Modes, Reach};
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
-use super::{BODIES, Contraption, DAMPERS, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, Sense, Spot, TIPS, Way};
+use super::{
+    BODIES, Contraption, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SPLIT, Sense, Spot, TIPS, Way, place_of,
+};
 use crate::biquad::{Biquad, FilterType};
 use std::f64::consts::TAU;
 
@@ -533,24 +535,45 @@ impl Machine {
     pub fn note_on(&mut self, note: u8, velocity: u8) {
         self.build_now();
         let c = self.c;
+        if let (Notes::Place, Some([x, y])) = (c.notes, place_of(note)) {
+            let body = c.exciters[0].at.body.or_else(|| c.bodies.iter().position(|b| b.kind != Kind::None));
+            self.by_hand(Way::Strike, Spot { body, x, y }, c.exciters[0].tip, f32::from(velocity.min(127)) / 127.0);
+            return;
+        }
         let on = |e: usize| c.exciters[e].way != Way::None && c.there(&c.exciters[e].at);
         let one = |e: usize| if on(e) { [e == 0, e == 1] } else { [on(0), on(1)] };
         let strikes = match c.notes {
             Notes::Both => [on(0), on(1)],
             Notes::First => [on(0), false],
-            Notes::Split => one(usize::from(note >= 60)),
+            Notes::Split => one(usize::from(note >= SPLIT)),
             Notes::Turns => {
                 self.turn = 1 - self.turn.min(1);
                 one(1 - self.turn)
             }
+            Notes::Place => [0, 1].map(|e| on(usize::from(e)) && note == EXCITER_NOTE + e),
         };
+        self.exciters(strikes, Some(note), velocity);
+    }
+
+    /// Exciter `e` set off by hand, as a note of `velocity` (1 … 127) would.
+    pub fn trigger(&mut self, e: usize, velocity: u8) {
+        self.build_now();
+        if self.c.exciters.get(e).is_some_and(|x| x.way != Way::None && self.c.there(&x.at)) {
+            self.exciters([e == 0, e == 1], None, velocity);
+            self.hushed = false;
+        }
+    }
+
+    /// The exciters `strikes` says, by `note` (none: the hand's).
+    fn exciters(&mut self, strikes: [bool; EXCITERS], note: Option<u8>, velocity: u8) {
+        let c = self.c;
         if strikes == [false; EXCITERS] {
             return;
         }
         // The way the tuned body is pulled (it decides which of a stick's two pitches is meant).
         let pull = c.exciters.iter().zip(strikes).find(|(e, on)| *on && e.way == Way::Pluck && e.at.body == c.tuned);
         let lean = pull.map_or(0.0, |(e, _)| (f64::from(e.at.y) - 0.5) * std::f64::consts::PI);
-        let voice = self.voice_for(Some(note), [lean.cos(), lean.sin()]);
+        let voice = self.voice_for(note, [lean.cos(), lean.sin()]);
         let velocity = f64::from(velocity.clamp(1, 127)) / 127.0;
         for (e, _) in strikes.iter().enumerate().filter(|(_, on)| **on) {
             let exciter = c.exciters[e];

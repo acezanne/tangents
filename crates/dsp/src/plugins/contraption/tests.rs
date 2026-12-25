@@ -251,6 +251,31 @@ fn notes_go_to_the_exciters_they_are_for() {
     assert_eq!(heard(Notes::First, &[40, 80]), [true, true]);
     assert_eq!(heard(Notes::Split, &[59, 60]), [true, false]);
     assert_eq!(heard(Notes::Turns, &[60, 60, 60]), [true, false, true]);
+    assert_eq!(heard(Notes::Place, &[60, EXCITER_NOTE, EXCITER_NOTE + 1, 127]), [true, true, false, false]);
+}
+
+#[test]
+fn a_knock_kept_as_a_note_sounds_as_it_did() {
+    let c = Contraption { notes: Notes::Place, ..PLATE };
+    assert!((0..EXCITER_NOTE).all(|n| place_of(n).is_some_and(|at| note_at(at) == n)));
+    // What `by` does, against the note.
+    let alike = |note: u8, velocity: u8, by: &[(u8, u8)]| {
+        let (mut hand, mut kept) = (rig(c, SR, 1.0), rig(c, SR, 1.0));
+        by.iter().for_each(|&(cc, v)| hand.midi(0, [0xB0, cc, v]));
+        kept.note_on(0, note, velocity);
+        let [a, b] = [&mut hand, &mut kept].map(|r| run(r, 0.3, SR, |_| 0.0)[0].clone());
+        let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| f64::from(a * b)).sum::<f64>();
+        dot(&a, &b) / dot(&a, &a).max(dot(&b, &b)).max(1e-12)
+    };
+    for (at, velocity) in [([0.2, 0.7], 100), ([0.8, 0.3], 30)] {
+        let note = note_at(at);
+        let aim = place_of(note).unwrap().map(|v| super::super::pop::aim_value(2.0 * v - 1.0));
+        let knock = |x: u8| [(hand::X, x), (hand::Y, aim[1]), (hand::HARD, velocity), (hand::KNOCK, 1)];
+        // (The hand's place is a little coarse too.)
+        assert!(alike(note, velocity, &knock(aim[0])) > 0.9, "{at:?}");
+        assert!(alike(note, velocity, &knock(aim[0] / 2 + 32)) < 0.8, "and elsewhere otherwise");
+    }
+    assert!(alike(EXCITER_NOTE, 90, &[(hand::WITH, 1), (hand::HARD, 90), (hand::KNOCK, 1)]) > 0.999, "an exciter set off");
 }
 
 #[test]

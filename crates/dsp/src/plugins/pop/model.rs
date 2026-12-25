@@ -145,12 +145,15 @@ pub struct Material {
     pub damping: f32,
 }
 
-/// The materials on offer, soft to stiff (rounded handbook values; the loss factors include what
-/// a mounting typically adds).
-pub static MATERIALS: [Material; 5] = [
+/// The materials on offer (rounded handbook values; the loss factors include what a mounting
+/// typically adds). A project may hold one by its number: new ones go at the end.
+pub static MATERIALS: [Material; 8] = [
     Material { name: "rubber", stiffness: 0.05, density: 1100.0, damping: 0.15 },
     Material { name: "plastic", stiffness: 3.0, density: 1200.0, damping: 0.02 },
     Material { name: "wood", stiffness: 11.0, density: 600.0, damping: 0.01 },
     Material { name: "glass", stiffness: 70.0, density: 2500.0, damping: 0.0015 },
     Material { name: "steel", stiffness: 200.0, density: 7850.0, damping: 0.0008 },
+    Material { name: "copper", stiffness: 120.0, density: 8960.0, damping: 0.002 },
+    Material { name: "aluminum", stiffness: 69.0, density: 2700.0, damping: 0.0005 },
+    Material { name: "gold", stiffness: 78.0, density: 19_300.0, damping: 0.003 },
 ];
