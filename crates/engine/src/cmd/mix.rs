@@ -13,6 +13,16 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("mix.volume", "Set Volume", [], None, "{tracks?, db: -144..12 | delta_db}", has_selection, volume),
         // tangents fork: a track's gain (see `soundcraft_mix::gain_set`).
         cmd!("mix.track_gain", "Track Gain", [], None, "{track, gain|null} — 0 silence, 1 (null) as it is, 2 twice as loud", always, track_gain),
+        // tangents fork: a drum track's two effect chains (see `soundcraft_mix::drum_chains`).
+        cmd!(
+            "mix.chain_b_rows",
+            "Rows on Chain B",
+            [],
+            None,
+            "{track, rows: [0..13]} — the rows of a drum track's kit (0 bd … 13 cb) that go through its effect chain b, the others through a",
+            always,
+            chain_b_rows
+        ),
         cmd!("mix.pan", "Set Pan", [], None, "{tracks?, pan: -1..1, index?: 0|1 (stereo: required, 0 = left, 1 = right)}", has_selection, pan),
         cmd!("mix.mute", "Mute", [], Some("Shift+M"), "{tracks?, value?: bool}", has_selection, |e, p| toggle(
             e,
@@ -97,7 +107,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             automation_mode
         ),
-        cmd!("mix.insert", "Insert Plugin", [], None, "{track?, slot?: 0..9 | a..j, plugin: id, params?: {id: value}}", has_selection, insert),
+        cmd!("mix.insert", "Insert Plugin", [], None, "{track?, slot?: 0..9 | a..j, plugin: id, params?: {id: value}, chain_b?: bool (on a drum track's chain b)}", has_selection, insert),
         cmd!("mix.insert_remove", "Remove Insert", [], None, "{track?, slot}", has_selection, insert_remove),
         cmd!("mix.insert_bypass", "Bypass Insert", [], None, "{track?, slot, value?: bool}", has_selection, insert_bypass),
         cmd!("mix.insert_param", "Set Plugin Parameter", [], None, "{track?, slot, param, value}", has_selection, insert_param),
@@ -258,6 +268,33 @@ fn track_gain(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"changed": 1}))
 }
 
+/// tangents fork: the rows of drum track `track` on its effect chain b, in the edit values (none:
+/// no entry, as a session without any).
+fn chain_b_rows(e: &mut Engine, p: &Value) -> Result<Value> {
+    use soundcraft_mix::drum_chains::{ROWS, rows_key, rows_set};
+    const CMD: &str = "mix.chain_b_rows";
+    let t = p.get("track").and_then(Value::as_u64).map(TrackId).ok_or_else(|| bad(CMD, "`track` required"))?;
+    if e.session().track(t).is_none() {
+        return Err(bad(CMD, "no such track"));
+    }
+    let rows = p.get("rows").and_then(Value::as_array).ok_or_else(|| bad(CMD, "`rows` must be an array of row numbers"))?;
+    let mut set = 0u16;
+    for r in rows {
+        let r = r.as_u64().filter(|r| *r < ROWS as u64).ok_or_else(|| bad(CMD, "a kit's rows are 0 to 13"))?;
+        set |= 1 << r;
+    }
+    if rows_set(e.session(), t) == set {
+        return Ok(json!({"changed": 0}));
+    }
+    let s = e.session_mut();
+    if set == 0 {
+        s.edit.values.remove(&rows_key(t));
+    } else {
+        s.edit.values.insert(rows_key(t), f64::from(set));
+    }
+    Ok(json!({"changed": 1}))
+}
+
 fn volume(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "mix.volume", p)?;
     let abs = p.get("db").and_then(Value::as_f64);
@@ -408,6 +445,10 @@ fn insert(e: &mut Engine, p: &Value) -> Result<Value> {
             let val = v.as_f64().map_or(pi.default, |f| (f as f32).clamp(pi.min, pi.max));
             ins.params.insert(k.clone(), val);
         }
+    }
+    // (After its parameters: the mark is one of them.)
+    if bool_or(p, "chain_b", false) {
+        soundcraft_mix::drum_chains::mark(&mut ins, true);
     }
     if let Some(sl) = tr.mixer.inserts.get_mut(slot) {
         *sl = Some(ins);
