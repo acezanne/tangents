@@ -22,20 +22,22 @@
 //! **Listening** ([`Listen`], [`Listening`]): a file of this kind played back through the
 //! output, added after the main mix (so never captured), streamed from disk by a reader thread
 //! through a lock-free ring; a seek starts a new reader (a generation count tells the audio
-//! thread to drop what the old one queued).
+//! thread to drop what the old one queued). The reader finds the samples by the file's chunks
+//! ([`Form`]), so a file an export wrote (a bounce: a longer header) plays as well as a capture.
 //!
 //! **Kept with a pad** ([`SessionCapture::start_cued`] with a gain): the file is 24-bit, written
 //! `gain` times what was tapped (a pad leaves headroom over full scale), and an emergency limiter
 //! in the writer thread ([`Limiter`]) holds what would still not fit; [`Captured::limited`] says
 //! whether it ever had to. Such a file is played through its mastering (see `crate::mastered`).
 
+use crate::Driver;
 use crate::mastered::{Mastered, Through};
 use crate::record::CaptureRing;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// Seconds the ring holds.
@@ -489,14 +491,17 @@ pub struct Listening {
 }
 
 impl Listening {
-    /// Plays the capture file at `path` through `listen` from frame `from`.
+    /// Plays the WAV file at `path` through `listen` from frame `from`: a capture, or a file
+    /// written elsewhere (a bounce: its samples are found by its chunks, see [`Form`]). A file
+    /// this cannot play is refused, never played as noise.
     pub fn start(listen: &Arc<Listen>, path: &Path, from: u64) -> Result<Listening, String> {
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         let mut file = File::open(path).map_err(err)?;
-        let total = frames_in(path);
+        let form = Form::of(&mut file).map_err(|e| format!("{}: {e}", path.display()))?;
+        let total = form.frames;
         let from = from.min(total);
-        file.seek(SeekFrom::Start(HEADER + from * 8)).map_err(err)?;
-        Listening::read(listen, from, total, move |l, s, generation| read_into(l, s, file, generation, total - from))
+        file.seek(SeekFrom::Start(form.data + from * form.frame_bytes())).map_err(err)?;
+        Listening::read(listen, from, total, move |l, s, generation| read_into(l, s, file, generation, total - from, form))
     }
 
     /// As [`Listening::start`], a 24-bit capture through its mastering (see [`Through`]): little is
@@ -505,6 +510,14 @@ impl Listening {
         let mastered = Mastered::open(path, from, through)?;
         let (from, total) = (mastered.from(), mastered.total());
         Listening::read(listen, from, total, move |l, s, generation| read_mastered(l, s, mastered, generation))
+    }
+
+    /// Plays what `driver` renders through `listen`, `total` frames of it at the output's rate
+    /// (the driver's player is the caller's: its transport started where this is to begin, its
+    /// device rate the output's). Little is queued ahead, so an edit of what it plays is heard
+    /// at once. [`Listening::position`] counts from 0.
+    pub fn start_driven(listen: &Arc<Listen>, driver: Arc<Mutex<Driver>>, total: u64, rate: u32) -> Result<Listening, String> {
+        Listening::read(listen, 0, total, move |l, s, generation| read_driven(l, s, &driver, generation, total, rate))
     }
 
     fn read(
@@ -554,9 +567,91 @@ impl Drop for Listening {
     }
 }
 
-/// The reader: `left` frames from `file` into the ring, once the audio thread serves its
-/// generation, as room frees up.
-fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64, mut left: u64) {
+/// How a WAV file keeps its samples, and where (read from its chunks: a file an export wrote has
+/// more of a header than a capture's [`HEADER`] bytes, and a float one a `fact` chunk before its
+/// samples).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Form {
+    /// The byte its samples start at, and the frames it holds.
+    data: u64,
+    frames: u64,
+    /// 1 or 2.
+    channels: usize,
+    /// Bytes of one sample (2, 3 or 4), and whether they are floats.
+    width: usize,
+    float: bool,
+}
+
+impl Form {
+    fn frame_bytes(&self) -> u64 {
+        (self.channels * self.width) as u64
+    }
+
+    /// Reads `file`'s chunks up to its samples (the file is left there).
+    fn of(file: &mut File) -> Result<Form, String> {
+        let io = |e: std::io::Error| e.to_string();
+        let len = file.metadata().map_err(io)?.len();
+        let mut head = [0u8; 12];
+        file.seek(SeekFrom::Start(0)).map_err(io)?;
+        file.read_exact(&mut head).map_err(|_| "not a WAV file".to_string())?;
+        if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+            return Err("not a WAV file".into());
+        }
+        let u16_at = |b: &[u8], at: usize| b.get(at..at + 2).map_or(0, |v| u16::from_le_bytes([v[0], v[1]]));
+        let mut at = 12u64;
+        let mut fmt: Option<(u16, usize, usize)> = None;
+        loop {
+            let mut chunk = [0u8; 8];
+            file.seek(SeekFrom::Start(at)).map_err(io)?;
+            file.read_exact(&mut chunk).map_err(|_| "a WAV file without samples".to_string())?;
+            let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+            let body = at + 8;
+            match &chunk[0..4] {
+                b"fmt " => {
+                    let mut f = [0u8; 40];
+                    let n = usize::try_from(size).unwrap_or(usize::MAX).min(f.len());
+                    file.read_exact(&mut f[..n]).map_err(io)?;
+                    // (An extensible format names its samples in its sub-format.)
+                    let tag = if u16_at(&f, 0) == 0xFFFE && n >= 26 { u16_at(&f, 24) } else { u16_at(&f, 0) };
+                    fmt = Some((tag, usize::from(u16_at(&f, 2)), usize::from(u16_at(&f, 14))));
+                }
+                b"data" => {
+                    let (tag, channels, bits) = fmt.ok_or("a WAV file without a format")?;
+                    let (float, width) = match (tag, bits) {
+                        (3, 32) => (true, 4),
+                        (1, 16 | 24 | 32) => (false, bits / 8),
+                        _ => return Err(format!("its samples cannot be played here (format {tag}, {bits} bits)")),
+                    };
+                    if !(1..=2).contains(&channels) {
+                        return Err(format!("{channels} channels cannot be played here"));
+                    }
+                    // A capture a crash left has a header a second behind: its size is the file's.
+                    let rest = len.saturating_sub(body);
+                    let held = if body == HEADER || size > rest { rest } else { size };
+                    return Ok(Form { data: body, frames: held / (channels * width) as u64, channels, width, float });
+                }
+                _ => {}
+            }
+            at = body + size + (size & 1);
+        }
+    }
+
+    /// The sample kept in `b` (its `width` bytes).
+    fn sample(&self, b: &[u8]) -> f32 {
+        match (self.float, b) {
+            (true, [a, b, c, d]) => f32::from_le_bytes([*a, *b, *c, *d]),
+            (false, [a, b]) => f32::from(i16::from_le_bytes([*a, *b])) / 32_768.0,
+            (false, [a, b, c]) => (i32::from_le_bytes([0, *a, *b, *c]) >> 8) as f32 / 8_388_608.0,
+            (false, [a, b, c, d]) => i32::from_le_bytes([*a, *b, *c, *d]) as f32 / 2_147_483_648.0,
+            _ => 0.0,
+        }
+    }
+}
+
+/// The reader: `left` frames from `file` (kept as `form` says) into the ring, once the audio
+/// thread serves its generation, as room frees up. A mono file goes to both sides.
+fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64, mut left: u64, form: Form) {
+    let (width, channels) = (form.width, form.channels);
     let mut bytes = vec![0u8; LISTEN_CHUNK * 4];
     while left > 0 && !stop.load(Ordering::Acquire) {
         if listen.have.load(Ordering::Acquire) != generation {
@@ -568,13 +663,15 @@ fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64
             std::thread::sleep(Duration::from_millis(5));
             continue;
         }
-        let want = room.min(LISTEN_CHUNK).min(usize::try_from(left * 2).unwrap_or(usize::MAX));
-        let Some(chunk) = bytes.get_mut(..want * 4) else { return };
+        let frames = (room.min(LISTEN_CHUNK) / 2).min(usize::try_from(left).unwrap_or(usize::MAX));
+        let Some(chunk) = bytes.get_mut(..frames * channels * width) else { return };
         if file.read_exact(chunk).is_err() {
             return;
         }
-        let samples = chunk.as_chunks::<4>().0;
-        let pushed = listen.ring.push(samples.len(), |i| samples.get(i).map_or(0.0, |c| f32::from_le_bytes(*c)));
+        let pushed = listen.ring.push(frames * 2, |i| {
+            let at = if channels == 1 { i / 2 } else { i } * width;
+            chunk.get(at..at + width).map_or(0.0, |b| form.sample(b))
+        });
         left = left.saturating_sub((pushed / 2) as u64);
     }
 }
@@ -599,6 +696,31 @@ fn read_mastered(listen: &Listen, stop: &AtomicBool, mut m: Mastered, generation
             return;
         }
         listen.ring.push(out.len(), |i| out.get(i).copied().unwrap_or(0.0));
+    }
+}
+
+/// Frames a driven player renders at once.
+const DRIVEN_BLOCK: usize = 256;
+
+/// As [`read_mastered`], what `driver` renders: `left` frames, in blocks as a device asks for.
+fn read_driven(listen: &Listen, stop: &AtomicBool, driver: &Mutex<Driver>, generation: u64, mut left: u64, rate: u32) {
+    let ahead = (f64::from(rate) * AHEAD_SECONDS) as usize * 2;
+    let mut out = vec![0.0f32; DRIVEN_BLOCK * 2];
+    while left > 0 && !stop.load(Ordering::Acquire) {
+        if listen.have.load(Ordering::Acquire) != generation {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        if listen.ring.queued() >= ahead {
+            std::thread::sleep(Duration::from_millis(3));
+            continue;
+        }
+        let frames = DRIVEN_BLOCK.min(usize::try_from(left).unwrap_or(usize::MAX));
+        let Some(block) = out.get_mut(..frames * 2) else { return };
+        block.fill(0.0);
+        driver.lock().unwrap_or_else(PoisonError::into_inner).render_into(block);
+        listen.ring.push(block.len(), |i| block.get(i).copied().unwrap_or(0.0));
+        left -= frames as u64;
     }
 }
 
@@ -763,6 +885,124 @@ mod tests {
         assert!((peak_of(peaks[0]) - 0.5).abs() < 0.01, "the louder channel: {}", peak_of(peaks[0]));
         drop(cap);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// What `listen` plays of the file at `path` from frame `from`: the first `frames` frames.
+    fn heard(path: &Path, from: u64, frames: usize) -> Vec<f32> {
+        let listen = Arc::new(Listen::new(48_000));
+        let empty = listen.ring.room();
+        let _l = Listening::start(&listen, path, from).unwrap();
+        listen.mix_into(&mut [0.0; 2], 2);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while empty - listen.ring.room() < frames * 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut out = vec![0.0f32; frames * 2];
+        listen.mix_into(&mut out, 2);
+        out
+    }
+
+    /// A WAV file as an export writes it: `fmt` as given, then (`fact`) a fact chunk, an odd-sized
+    /// chunk of something else, and the samples.
+    fn wav(path: &Path, tag: u16, channels: u16, bits: u16, fact: bool, data: &[u8]) {
+        let mut body = Vec::new();
+        let mut chunk = |id: &[u8; 4], b: &[u8]| {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            body.extend_from_slice(b);
+            body.extend(std::iter::repeat_n(0, b.len() % 2));
+        };
+        let align = channels * bits / 8;
+        let mut fmt = Vec::new();
+        for v in [tag, channels] {
+            fmt.extend(v.to_le_bytes());
+        }
+        fmt.extend(48_000u32.to_le_bytes());
+        fmt.extend((48_000 * u32::from(align)).to_le_bytes());
+        for v in [align, bits] {
+            fmt.extend(v.to_le_bytes());
+        }
+        if fact {
+            fmt.extend(0u16.to_le_bytes());
+        }
+        chunk(b"fmt ", &fmt);
+        if fact {
+            chunk(b"fact", &(data.len() as u32 / u32::from(align)).to_le_bytes());
+            chunk(b"note", b"odd");
+        }
+        chunk(b"data", data);
+        let mut file = b"RIFF".to_vec();
+        file.extend((body.len() as u32 + 4).to_le_bytes());
+        file.extend(b"WAVE");
+        file.extend(body);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, file).unwrap();
+    }
+
+    #[test]
+    fn listening_finds_the_samples_of_a_file_written_elsewhere() {
+        let d = dir("listen-forms");
+        let frames = 2000usize;
+        let x: Vec<f32> = (0..frames * 2).map(|i| ((i / 2) as f32 * 0.02).sin() * if i % 2 == 0 { 0.5 } else { -0.25 }).collect();
+        let near = |a: &[f32], b: &[f32], tol: f32| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() <= tol);
+        // A float file with more of a header than a capture's (a bounce): its samples, not its header's tail.
+        let floats: Vec<u8> = x.iter().flat_map(|v| v.to_le_bytes()).collect();
+        wav(&d.join("f.wav"), 3, 2, 32, true, &floats);
+        assert_eq!(heard(&d.join("f.wav"), 100, 512), x[200..200 + 1024]);
+        let all = Listening::start(&Arc::new(Listen::new(48_000)), &d.join("f.wav"), 0).unwrap();
+        assert_eq!(all.total(), frames as u64);
+        // Whole-number files, and a mono one on both sides.
+        let i16s: Vec<u8> = x.iter().flat_map(|v| ((v * 32_767.0) as i16).to_le_bytes()).collect();
+        wav(&d.join("16.wav"), 1, 2, 16, false, &i16s);
+        assert!(near(&heard(&d.join("16.wav"), 100, 512), &x[200..200 + 1024], 1e-4));
+        let i24s: Vec<u8> = x.iter().flat_map(|v| ((v * 8_388_607.0) as i32).to_le_bytes().into_iter().take(3)).collect();
+        wav(&d.join("24.wav"), 1, 2, 24, true, &i24s);
+        assert!(near(&heard(&d.join("24.wav"), 100, 512), &x[200..200 + 1024], 1e-6));
+        let mono: Vec<u8> = x.iter().step_by(2).flat_map(|v| v.to_le_bytes()).collect();
+        wav(&d.join("m.wav"), 3, 1, 32, true, &mono);
+        let both: Vec<f32> = x[200..200 + 1024].iter().step_by(2).flat_map(|v| [*v, *v]).collect();
+        assert_eq!(heard(&d.join("m.wav"), 100, 512), both);
+        // What cannot be played is refused, not played as noise.
+        wav(&d.join("8.wav"), 1, 2, 8, false, &[0; 64]);
+        wav(&d.join("6ch.wav"), 3, 6, 32, true, &[0; 96]);
+        std::fs::write(d.join("no.wav"), b"not a wave file at all").unwrap();
+        for f in ["8.wav", "6ch.wav", "no.wav"] {
+            assert!(Listening::start(&Arc::new(Listen::new(48_000)), &d.join(f), 0).is_err(), "{f}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn listening_plays_what_a_driven_player_renders_and_ends_with_it() {
+        use soundcraft_model::{ChannelFormat, Clip, Session, SourceAudio, SourceId, TrackKind};
+        // A click at frame 1500 of a session, played from frame 1000 for 2000 frames.
+        let mut s = Session::default();
+        s.edit.click = false;
+        let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, None);
+        let mut x = vec![0.0f32; 48_000];
+        x[1500] = 1.0;
+        s.pool.insert(SourceId(5), Arc::new(SourceAudio::new(craft_audio::AudioBuffer { sample_rate: 48_000, channels: vec![x] })));
+        let id = s.new_clip_id();
+        s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(id, "click", SourceId(5), 0, 0, 48_000));
+        let (player, driver) = crate::Player::driven(Arc::new(s));
+        player.play(1000, None, None);
+        let listen = Arc::new(Listen::new(48_000));
+        let l = Listening::start_driven(&listen, Arc::new(Mutex::new(driver)), 2000, 48_000).unwrap();
+        let mut heard = Vec::new();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !l.finished() && std::time::Instant::now() < until {
+            let mut out = vec![0.0f32; 2 * 64];
+            let before = l.position();
+            listen.mix_into(&mut out, 2);
+            let got = (l.position() - before) as usize;
+            heard.extend_from_slice(&out[..got * 2]);
+            if got == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert!(l.finished() && heard.len() == 4000, "{} samples", heard.len());
+        let loud: Vec<usize> = heard.chunks(2).enumerate().filter(|(_, f)| f[0].abs() > 0.25).map(|(i, _)| i).collect();
+        assert_eq!(loud, [500], "the click, where the transport has it");
     }
 
     #[test]

@@ -32,8 +32,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// The notice beside the held-back unroll buttons.
-const SOON: &str = "coming in v0.9";
 const HEAD_W: f32 = 150.0;
 const RULER_H: f32 = 22.0;
 const ROW_H: f32 = 40.0;
@@ -41,8 +39,7 @@ const LANE_H: f32 = 76.0;
 
 #[derive(Debug, Clone)]
 pub enum ArrMsg {
-    /// Unroll (again: the first press asks). Held back until v0.9: no button sends it yet.
-    #[allow(dead_code)]
+    /// Unroll (again: the first press asks).
     Unroll,
     Cancel,
     /// The arrangement of the open page's session, or of session `.0`.
@@ -550,13 +547,11 @@ impl Tangents {
         let mut actions = row![].spacing(14).align_y(Alignment::Center);
         if p.arrangement.is_some() {
             actions = actions.push(crate::ui::controls::action_lg("open arrangement", a(ArrMsg::Open), false));
-            // Unrolling is held back until v0.9: the button shows, disabled, with a notice.
-            actions = actions.push(crate::ui::controls::action_lg("unroll again", None, false));
-            actions = actions.push(text(SOON).type_size(super::session_page::SMALL).color(theme::text_faint()));
+            let again = if p.unroll_armed { "unroll again: replaces it — sure?" } else { "unroll again" };
+            actions = actions.push(crate::ui::controls::action_lg(again, a(ArrMsg::Unroll), false));
             actions = actions.push(crate::ui::controls::action_lg("export zip…", a(ArrMsg::Export(true)), false));
         } else {
-            actions = actions.push(crate::ui::controls::action_lg("unroll into an arrangement", None, false));
-            actions = actions.push(text(SOON).type_size(super::session_page::SMALL).color(theme::text_faint()));
+            actions = actions.push(crate::ui::controls::action_lg("unroll into an arrangement", a(ArrMsg::Unroll), false));
             if p.meta.edited {
                 actions = actions
                     .push(text("it was edited while recording: the arrangement follows the project as it began").type_size(super::session_page::SMALL).color(theme::error()));
