@@ -234,6 +234,28 @@ pub fn eq<'a, M: 'a>(eq: Eq, on: impl Fn(EqInput) -> M + 'a) -> Element<'a, M> {
     e.map(on)
 }
 
+/// The graph's faint grid in field `fl` of a canvas of `size`: octaves, ±6 and ±12 dB, 0 dB a
+/// little stronger, and the frequencies' words under it (tg-match's graph draws it too).
+pub fn eq_grid(f: &mut Frame, size: Size, fl: Rectangle) {
+    let grid = Stroke::default().with_width(1.0).with_color(ink(14));
+    let mut hz = 31.25f32;
+    while hz < 20_000.0 {
+        let x = (fl.x + fl.width * band_travel(hz)).round() + 0.5;
+        f.stroke(&Path::line(Point::new(x, fl.y), Point::new(x, fl.y + fl.height)), grid);
+        hz *= 2.0;
+    }
+    for db in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
+        let y = (fl.y + fl.height * (1.0 - gain_travel(db))).round() + 0.5;
+        let color = if db == 0.0 { ink(34) } else { ink(14) };
+        f.stroke(&Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)), Stroke::default().with_width(1.0).with_color(color));
+    }
+    let small = theme::CAPTION - 2.0;
+    for (hz, word) in [(100.0f32, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
+        let x = fl.x + fl.width * band_travel(hz);
+        label(f, word, Point::new(x, size.height - INSET_BOTTOM / 2.0), small, theme::text_faint(), Alignment::Center);
+    }
+}
+
 /// The graph's field for a canvas of `size`.
 pub fn eq_field(size: Size) -> Rectangle {
     Rectangle::new(
@@ -411,24 +433,8 @@ impl canvas::Program<EqInput> for Eq {
         let mut f = Frame::new(renderer, size);
         let fl = eq_field(size);
         draw_plate(&mut f, size, s.over || s.held.is_some());
-        // The faint grid: octaves, ±6 and ±12 dB, 0 dB a little stronger.
-        let grid = Stroke::default().with_width(1.0).with_color(ink(14));
-        let mut hz = 31.25f32;
-        while hz < 20_000.0 {
-            let x = (fl.x + fl.width * band_travel(hz)).round() + 0.5;
-            f.stroke(&Path::line(Point::new(x, fl.y), Point::new(x, fl.y + fl.height)), grid);
-            hz *= 2.0;
-        }
-        for db in [-12.0f32, -6.0, 0.0, 6.0, 12.0] {
-            let y = (fl.y + fl.height * (1.0 - gain_travel(db))).round() + 0.5;
-            let color = if db == 0.0 { ink(34) } else { ink(14) };
-            f.stroke(&Path::line(Point::new(fl.x, y), Point::new(fl.x + fl.width, y)), Stroke::default().with_width(1.0).with_color(color));
-        }
+        eq_grid(&mut f, size, fl);
         let small = theme::CAPTION - 2.0;
-        for (hz, word) in [(100.0f32, "100"), (1000.0, "1k"), (10_000.0, "10k")] {
-            let x = fl.x + fl.width * band_travel(hz);
-            label(&mut f, word, Point::new(x, size.height - INSET_BOTTOM / 2.0), small, theme::text_faint(), Alignment::Center);
-        }
         // The response.
         let n = (fl.width / 2.0).max(8.0) as usize;
         let freqs: Vec<f32> = (0..=n).map(|i| band_hz(i as f32 / n as f32)).collect();
