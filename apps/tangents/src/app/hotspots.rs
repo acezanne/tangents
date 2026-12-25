@@ -51,7 +51,7 @@ pub enum RowKind {
     PopPickup,
     PopPlay,
     /// tg-plate: a part of its panel (as an effect they are one row).
-    Plate(super::contraption::PlatePart),
+    Plate,
     /// tg-workshop's bench.
     Workshop,
     /// Any other instrument: its sound (a plugin's window, or a built-in's faders).
@@ -85,7 +85,7 @@ impl RowKind {
             RowKind::PopPlate => "pop.plate".into(),
             RowKind::PopPickup => "pop.pickup".into(),
             RowKind::PopPlay => "pop.play".into(),
-            RowKind::Plate(part) => format!("plate.{}", part.name()),
+            RowKind::Plate => "plate".into(),
             RowKind::Workshop => "workshop".into(),
             RowKind::Plugin => "plugin".into(),
             RowKind::DrumLevels => "drums.levels".into(),
@@ -114,7 +114,7 @@ impl RowKind {
             RowKind::PopPlate => "plate · springs",
             RowKind::PopPickup => "mount · pickup",
             RowKind::PopPlay => "play · bend",
-            RowKind::Plate(part) => part.name(),
+            RowKind::Plate => "plate",
             RowKind::Workshop => "contraption",
             RowKind::Plugin => "sound",
             RowKind::DrumLevels => "pads · level, on above",
@@ -203,7 +203,7 @@ impl Tangents {
                 Some(soundcraft_dsp::plugins::mid::MID_ID) => vec![RowKind::MidSound, RowKind::MidPads, RowKind::MidShape],
                 Some(soundcraft_dsp::plugins::noise::NOISE_ID) => vec![RowKind::NoiseDeck, RowKind::NoiseUnder],
                 Some(soundcraft_dsp::plugins::pop::POP_ID) => vec![RowKind::PopStick, RowKind::PopPlate, RowKind::PopPickup, RowKind::PopPlay],
-                Some(soundcraft_dsp::plugins::plate::PLATE_ID) => super::contraption::PlatePart::PLAYED.map(RowKind::Plate).to_vec(),
+                Some(soundcraft_dsp::plugins::plate::PLATE_ID) => vec![RowKind::Plate],
                 Some(soundcraft_dsp::plugins::workshop::WORKSHOP_ID) => vec![RowKind::Workshop],
                 _ => vec![RowKind::Plugin],
             },

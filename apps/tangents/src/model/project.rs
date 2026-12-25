@@ -81,6 +81,9 @@ pub struct Prefs {
     /// tg-brick shows its loudness readout (every instance).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brick_lufs: bool,
+    /// How far the app round a floating contraption is dimmed, 0 … 1 (None: the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contraption_aura: Option<f32>,
     /// The piano room's candles pad and floating roll (None: their defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_room: Option<PianoRoomPrefs>,
@@ -464,6 +467,7 @@ impl Default for Prefs {
             device_rate_as_is: false,
             custom_colors: Vec::new(),
             brick_lufs: false,
+            contraption_aura: None,
             piano_room: None,
             matrix_window: None,
             super_window: None,

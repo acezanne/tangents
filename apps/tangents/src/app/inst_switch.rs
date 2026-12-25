@@ -194,6 +194,9 @@ impl Tangents {
             (_, Some(id)) => {
                 let r = self.inst_switch_to(t, id);
                 self.report(r);
+                if let Some(ch) = self.channel_of_track(t) {
+                    self.con_show(super::contraption::Seat { ch, slot: None });
+                }
             }
             // The plug-in it had, put back; none (or one no longer there): the chooser.
             _ => {

@@ -9,7 +9,7 @@
 use super::scene::{about, along, bump, pose_of};
 use crate::ui::pop3d::scene::Pose;
 use crate::ui::pop3d::sim::Swing;
-use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, EXCITERS, Kind, Notes, Way};
+use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, EXCITER_NOTE, EXCITERS, Kind, Notes, SPLIT, Way, place_of};
 use std::f32::consts::TAU;
 use std::time::Instant;
 
@@ -151,18 +151,41 @@ impl Sim {
         self.settle();
     }
 
-    /// A note of `velocity` 0 … 1: the exciters it is for come down.
-    pub fn note(&mut self, c: &Contraption, feel: &[Feel; BODIES], velocity: f32) {
+    /// The note `note` of `velocity` 0 … 1: the exciters it is for come down, or the place it
+    /// has is struck.
+    pub fn note(&mut self, c: &Contraption, feel: &[Feel; BODIES], note: u8, velocity: f32) {
+        if let (Notes::Place, Some(at)) = (c.notes, place_of(note)) {
+            if let Some(b) = c.exciters[0].at.body {
+                self.knock(feel, b, at, velocity);
+            }
+            return;
+        }
+        let two = c.exciters[1].way != Way::None && c.there(&c.exciters[1].at);
         let turn = self.next;
         self.next = (turn + 1) % EXCITERS;
-        for (i, e) in c.exciters.iter().enumerate().filter(|(_, e)| e.way != Way::None && c.there(&e.at)) {
-            // (Which side of a split it is on is not known here: both come down.)
-            if (c.notes == Notes::First && i > 0) || (c.notes == Notes::Turns && c.there(&c.exciters[1].at) && i != turn) {
-                continue;
+        for e in 0..EXCITERS {
+            let its = match c.notes {
+                Notes::Both => true,
+                Notes::First => e == 0,
+                Notes::Turns => !two || e == turn,
+                Notes::Split => e == usize::from(two && note >= SPLIT),
+                Notes::Place => note == EXCITER_NOTE + u8::try_from(e).unwrap_or(0),
+            };
+            if its {
+                self.trigger(c, feel, e, velocity);
             }
-            let (Some(b), at) = (e.at.body, [e.at.x, e.at.y]) else { continue };
-            self.dips[i] = Swing { at: 1.0, speed: 0.0 };
-            if e.way == Way::Strike { self.knock(feel, b, at, velocity * (0.4 + 0.6 * e.force)) } else { self.twang(feel, b, at, velocity * e.force) }
+        }
+    }
+
+    /// Exciter `e` comes down as hard as `velocity` has it.
+    pub fn trigger(&mut self, c: &Contraption, feel: &[Feel; BODIES], e: usize, velocity: f32) {
+        let Some(x) = c.exciters.get(e).filter(|x| x.way != Way::None && c.there(&x.at)) else { return };
+        let (Some(b), at) = (x.at.body, [x.at.x, x.at.y]) else { return };
+        self.dips[e] = Swing { at: 1.0, speed: 0.0 };
+        if x.way == Way::Strike {
+            self.knock(feel, b, at, velocity * (0.4 + 0.6 * x.force))
+        } else {
+            self.twang(feel, b, at, velocity * x.force)
         }
         self.settle();
     }

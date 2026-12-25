@@ -1,6 +1,8 @@
 //! A contraption's shape, built from its config for each frame: every body in its own stuff, the
-//! springs between them, and what is placed on them (the transducer a drum, the pickups studs, the
-//! exciters beaters over the place they hit, the dampers felt pads).
+//! springs between them, and what is placed on them: the transducer a drum, the pickups steel pucks,
+//! the exciters round heads on a steel rod with a spring round it, over the place they hit, the
+//! dampers felt pads. Beside the mesh, a short list of the same for the light ([`lights`]), and the
+//! same in lines ([`wires`]).
 //!
 //! **Where the bodies are** ([`Layout::of`]): the config says what is joined to what, not where in
 //! the room it is. A stick stands where it stands; of two bodies a spring joins, the first hangs
@@ -11,18 +13,17 @@
 //! second share grows away from the eye (z = −), as its pad's does up. Sizes are drawn on a log
 //! scale, so a string is still a string beside a plate three metres long.
 
+use super::gpu::Scene;
+use super::mesh::{BRUSHED, CASE, CONE, FELT, Mesh, POLISHED, SHEET, TINTED, Vertex};
 use super::sim::{BUMPS, Motion};
-use crate::ui::object3d::mesh::{Vertex, cross, dot, len};
+use crate::ui::object3d::mesh::{cross, dot, len};
 use crate::ui::place_pad::Mark;
-use crate::ui::pop3d::scene::{
-    BASE, MARK, MAX_LIFT, MAX_TILT, Mesh, Pose, SPRING, STICK_SIDES, STUFF, Sight, V3, WIRE_R, WIRE_SIDES, add, bend, coil, scale, sub, unit,
-};
+use crate::ui::pop3d::scene::{MAX_LIFT, MAX_TILT, Pose, Sight, V3, WIRE_R, WIRE_SIDES, add, bend, coil, scale, sub, unit};
 use soundcraft_dsp::plugins::contraption::{BODIES, Body, Contraption, Hold, Kind, MATERIALS, Stuff, Way};
+use std::f32::consts::TAU;
 
 /// How far a spring to the ground reaches down, and the farthest a spring holds two bodies apart.
 const DROP: f32 = 0.5;
-/// Felt, after the bodies' own surfaces.
-const FELT: f32 = STUFF + 5.0;
 /// Between two bodies nothing joins.
 const APART: f32 = 0.3;
 /// The largest a contraption is drawn (half its widest).
@@ -34,16 +35,30 @@ const STICK_REACH: f32 = 0.62;
 const STRING_REACH: f32 = 0.12;
 /// How far over the place it hits a beater waits.
 pub const POISE: f32 = 0.16;
+/// A beater: its rod's thickness, its spring's, how long that is at rest, and how far the rod goes on
+/// over the collar the spring is held by (which stays where it is while the rest comes down).
+const ROD_R: f32 = 0.0105;
+const COIL_R: f32 = 0.030;
+const COIL_LONG: f32 = 0.24;
+const ROD_OVER: f32 = 0.10;
+const COLLAR_H: f32 = 0.036;
+/// Sides round what is turned.
+const ROUND: usize = 40;
+const STICK_SIDES: usize = 20;
 
 /// `v` between `lo` and `hi` on a log scale, 0 … 1.
 pub fn along(v: f32, lo: f32, hi: f32) -> f32 {
     ((v.max(1e-9) / lo).ln() / (hi / lo).ln()).clamp(0.0, 1.0)
 }
 
-/// Which of `MATERIALS` a stuff looks like: the nearest by its stiffness and density.
+/// Which of `MATERIALS` a stuff looks like: the nearest by its stiffness and density (and, for
+/// glass and aluminum are twins in both, a little by its loss).
 pub fn looks_like(s: &Stuff) -> usize {
     let far = |a: f32, b: f32| (a.max(1e-6) / b.max(1e-6)).ln().abs();
-    let off = |i: usize| far(s.stiffness, MATERIALS[i].stiffness) + 1.5 * far(s.density, MATERIALS[i].density);
+    let off = |i: usize| {
+        let m = &MATERIALS[i];
+        far(s.stiffness, m.stiffness) + 1.5 * far(s.density, m.density) + 0.05 * far(s.loss, m.damping)
+    };
     (0..MATERIALS.len()).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0)
 }
 
@@ -310,57 +325,73 @@ pub struct Handle {
     pub at: [f32; 2],
 }
 
-/// A sheet or a bar as it stands: a grid over its top, one under it, and the sides.
+/// A sheet or a bar as it stands: a grid over its top, one under it, and its edges, broken a little
+/// so that they catch the light.
 fn sheet(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shape) {
     let (nx, nz) = if s.kind == Kind::Plate { (20usize, 14usize) } else { (28, 2) };
-    let part = STUFF + s.stuff as f32;
-    let at = |i: usize, k: usize, y: f32| {
-        let (x, z) = (i as f32 / nx as f32, k as f32 / nz as f32);
-        [s.half[0] * (2.0 * x - 1.0), y, s.half[1] * (2.0 * z - 1.0)]
+    let part = SHEET + s.stuff as f32;
+    let [hx, hz] = s.half;
+    let bevel = (0.22 * s.thick).min(0.008);
+    let along = poses[b].pose().turned([1.0, 0.0, 0.0]);
+    let put = |p: V3| l.placed(poses, b, p);
+    // The grid's place (`i`, `k`), `out` beyond the flat part of the top.
+    let at = |i: usize, k: usize, out: f32, y: f32| {
+        let (x, z) = (2.0 * i as f32 / nx as f32 - 1.0, 2.0 * k as f32 / nz as f32 - 1.0);
+        [x * (hx - bevel + out), y, z * (hz - bevel + out)]
     };
-    let put = |i: usize, k: usize, y: f32| l.placed(poses, b, at(i, k, y));
-    let side = |i: usize, k: usize| [part, at(i, k, 0.0)[2]];
-    for (y, out) in [(0.0, 1.0), (-s.thick, -1.0)] {
+    for (y, up) in [(0.0, 1.0), (-s.thick, -1.0)] {
         let first = m.vertices.len() as u32;
         for k in 0..=nz {
             for i in 0..=nx {
-                let dx = sub(put((i + 1).min(nx), k, y), put(i.saturating_sub(1), k, y));
-                let dz = sub(put(i, (k + 1).min(nz), y), put(i, k.saturating_sub(1), y));
-                m.vertices.push(Vertex { pos: put(i, k, y), normal: scale(unit(cross(dz, dx)), out), side: side(i, k) });
+                let p = |i: usize, k: usize| put(at(i, k, 0.0, y));
+                let dx = sub(p((i + 1).min(nx), k), p(i.saturating_sub(1), k));
+                let dz = sub(p(i, (k + 1).min(nz)), p(i, k.saturating_sub(1)));
+                let q = at(i, k, 0.0, y);
+                m.vertices.push(Vertex { pos: put(q), normal: scale(unit(cross(dz, dx)), up), along: unit(dx), uv: [q[0], q[2]], part });
             }
         }
         let w = nx as u32 + 1;
         for k in 0..nz as u32 {
-            for i in 0..nx as u32 {
-                let a = first + k * w + i;
-                m.indices.extend([a, a + 1, a + w, a + 1, a + w + 1, a + w]);
-            }
+            m.strip(first + k * w, first + (k + 1) * w, w);
         }
     }
-    let rim: [(Vec<(usize, usize)>, V3); 4] = [
+    let sides: [(Vec<(usize, usize)>, V3); 4] = [
         ((0..=nx).map(|i| (i, 0)).collect(), [0.0, 0.0, -1.0]),
         ((0..=nx).map(|i| (i, nz)).collect(), [0.0, 0.0, 1.0]),
         ((0..=nz).map(|k| (0, k)).collect(), [-1.0, 0.0, 0.0]),
         ((0..=nz).map(|k| (nx, k)).collect(), [1.0, 0.0, 0.0]),
     ];
-    for (line, normal) in rim {
+    // Over the edge: how far out, how high, and how far the normal has turned from up to out.
+    let round = [
+        (0.0, 0.0, 0.0),
+        (0.7 * bevel, -0.3 * bevel, 0.5),
+        (bevel, -bevel, 1.0),
+        (bevel, bevel - s.thick, 1.0),
+        (0.7 * bevel, 0.3 * bevel - s.thick, 1.5),
+        (0.0, -s.thick, 2.0),
+    ];
+    for (line, out) in sides {
+        let n = line.len() as u32;
         let first = m.vertices.len() as u32;
-        let normal = poses[b].pose().turned(normal);
-        for (i, k) in &line {
-            for y in [0.0, -s.thick] {
-                m.vertices.push(Vertex { pos: put(*i, *k, y), normal, side: side(*i, *k) });
+        let along = if out[0] == 0.0 { along } else { poses[b].pose().turned([0.0, 0.0, 1.0]) };
+        for (far, y, turn) in round {
+            let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+            let normal = poses[b].pose().turned(add(scale(out, sin), [0.0, cos, 0.0]));
+            for (i, k) in &line {
+                let q = at(*i, *k, far, y);
+                let long = if out[0] == 0.0 { q[0] } else { q[2] };
+                m.vertices.push(Vertex { pos: put(q), normal, along, uv: [long, y - far], part });
             }
         }
-        for q in 0..line.len() as u32 - 1 {
-            let a = first + 2 * q;
-            m.indices.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+        for r in 0..round.len() as u32 - 1 {
+            m.strip(first + r * n, first + (r + 1) * n, n);
         }
     }
 }
 
 /// A coil of wire from `foot` to `top`.
 fn spring(m: &mut Mesh, foot: V3, top: V3) {
-    m.tube(&coil(foot, top), WIRE_R * 0.8, WIRE_SIDES, unit(sub(top, foot)), SPRING, false);
+    m.tube(&coil(foot, top), WIRE_R * 0.8, WIRE_SIDES + 3, unit(sub(top, foot)), POLISHED, true);
 }
 
 /// The springs a body rides on, each to a foot of its own on the ground.
@@ -379,69 +410,169 @@ fn ground_springs(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, 
 fn foot(m: &mut Mesh, rest: V3, top: V3) {
     let ground = [rest[0], rest[1] - DROP, rest[2]];
     spring(m, ground, top);
-    m.tube(&[add(ground, [0.0, -0.03, 0.0]), ground], 0.11, STICK_SIDES, [0.0, 0.0, 1.0], BASE, false);
+    m.turned(add(ground, [0.0, -0.03, 0.0]), [0.0, 1.0, 0.0], &[[0.11, 0.0], [0.11, 0.024], [0.104, 0.03], [0.0, 0.03]], ROUND, CASE, false);
 }
 
-/// What is placed at `h`: `dip` is how far down an exciter is just now (0 poised … 1 on the body)
-/// and `tip` the surface of its head.
-fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, dip: f32, tip: f32) {
+/// An exciter as it is just now: its head's surface and size, and how far down it is (0 poised …
+/// 1 on the body).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beater {
+    /// Which of the contraption's exciters.
+    pub exciter: usize,
+    pub tip: f32,
+    pub head: f32,
+    pub dip: f32,
+}
+
+impl Beater {
+    /// The exciters of `c` that are there, in order (as the handles have them).
+    pub fn all(c: &Contraption, dips: [f32; 2]) -> impl Iterator<Item = Beater> {
+        let there = c.exciters.into_iter().zip(dips).enumerate().filter(|(_, (e, _))| e.way != Way::None && c.there(&e.at));
+        // Wood, metal, glass, felt, rubber: `TIPS`' names among the surfaces.
+        let tip = |t: usize| [2.0, POLISHED, 3.0, FELT, 0.0].get(t).copied().unwrap_or(CASE);
+        there.map(move |(exciter, (e, dip))| Beater {
+            exciter,
+            tip: tip(e.tip),
+            head: 0.036 + 0.022 * e.weight.clamp(0.0, 1.0),
+            dip: dip.clamp(-0.6, 1.0),
+        })
+    }
+
+    /// Over the place it hits: its head's middle, its spring's two ends, the end of its rod.
+    fn heights(&self) -> [f32; 4] {
+        let up = POISE * (1.0 - self.dip);
+        let top = POISE + 2.0 * self.head + COIL_LONG;
+        [up + self.head, up + 1.92 * self.head, top, top + COLLAR_H + ROD_OVER - (POISE - up)]
+    }
+}
+
+/// How large what is placed is: how far out and how high.
+fn size(mark: Mark) -> [f32; 2] {
+    match mark {
+        Mark::Transducer => [0.092, 0.062],
+        Mark::Pickup => [0.050, 0.044],
+        Mark::Damper => [0.09, 0.028],
+        _ => [0.0; 2],
+    }
+}
+
+/// What is placed at `h` (an exciter: `beater`).
+fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater: Option<Beater>) {
     let Some(s) = l.shapes.get(h.body).copied().flatten() else { return };
     let aside = [0.0, 0.0, 1.0];
-    let mut post = |from: f32, to: f32, r: f32, part: f32, dome: bool| {
-        if let (Some(a), Some(b)) = (l.over(poses, h.body, h.at, from), l.over(poses, h.body, h.at, to)) {
-            m.tube(&[a, b], r, STICK_SIDES, aside, part, dome);
-        }
-    };
     if s.kind == Kind::Stick {
         // A ring round it.
         let part = match h.mark {
-            Mark::Pickup => MARK,
-            Mark::Exciter => SPRING,
-            _ => BASE,
+            Mark::Pickup => BRUSHED,
+            Mark::Exciter => POLISHED,
+            _ => CASE,
         };
         if let Some((p, run)) = l.stick_at(poses, h.body, h.at[0].clamp(0.03, 1.0)) {
             m.tube(&[sub(p, scale(run, 0.03)), add(p, scale(run, 0.03))], s.thick * 1.4 + 0.014, STICK_SIDES, aside, part, false);
         }
         return;
     }
+    let (Some(foot), Some(over)) = (l.over(poses, h.body, h.at, 0.0), l.over(poses, h.body, h.at, 1.0)) else { return };
+    let axis = unit(sub(over, foot));
+    let up = |v: f32| add(foot, scale(axis, v));
+    let mut turned = |profile: &[[f32; 2]], part: f32| m.turned(foot, axis, profile, ROUND, part, false);
+    let [r, high] = size(h.mark);
     match h.mark {
         Mark::Transducer => {
-            post(0.0, 0.055, 0.085, BASE, false);
-            post(0.055, 0.075, 0.045, SPRING, false);
+            // A steel flange, the case, a steel ring over it, and the cone with its cap.
+            turned(&[[r + 0.012, 0.0], [r + 0.012, 0.007], [r + 0.008, 0.011], [r - 0.004, 0.011]], BRUSHED);
+            turned(&[[r - 0.004, 0.011], [r - 0.004, high - 0.012]], CASE);
+            turned(&[[r, high - 0.012], [r, high - 0.003], [r - 0.004, high], [r - 0.018, high], [r - 0.021, high - 0.003]], BRUSHED);
+            turned(&[[r - 0.021, high - 0.003], [0.5 * r, high - 0.014], [0.3 * r, high - 0.020]], CONE);
+            m.turned(
+                foot,
+                axis,
+                &[[0.34 * r, high - 0.021], [0.30 * r, high - 0.011], [0.2 * r, high - 0.004], [0.0, high - 0.001]],
+                ROUND,
+                TINTED,
+                true,
+            );
         }
-        Mark::Pickup => post(0.0, 0.05, 0.042, MARK, false),
-        Mark::Damper => post(0.0, 0.025, 0.09, FELT, false),
+        Mark::Pickup => {
+            // A puck, its edges broken, a groove round its top.
+            let c = 0.005;
+            turned(
+                &[
+                    [r - 0.004, 0.0],
+                    [r - 0.004, 0.005],
+                    [r, 0.005],
+                    [r, high - c],
+                    [r - c, high],
+                    [0.62 * r, high],
+                    [0.60 * r, high - 0.003],
+                    [0.54 * r, high - 0.003],
+                    [0.52 * r, high],
+                    [0.0, high],
+                ],
+                BRUSHED,
+            );
+        }
+        Mark::Damper => turned(&[[r, 0.0], [r, high - 0.007], [r - 0.007, high], [0.0, high]], FELT),
         Mark::Exciter => {
-            let up = POISE * (1.0 - dip.clamp(-0.6, 1.0));
-            post(up, up + 0.075, 0.034, tip, false);
-            // (Its shaft in the channel's colour: to be found at a glance.)
-            post(up + 0.075, up + 0.46, 0.011, STUFF + 1.0, true);
+            let Some(b) = beater else { return };
+            let [head, low, top, end] = b.heights();
+            m.ball(up(head), axis, b.head, b.tip);
+            m.tube(&[up(head + 0.9 * b.head), up(end)], ROD_R, STICK_SIDES, aside, POLISHED, true);
+            // The seat the spring stands on, the spring, and the collar it is held by.
+            m.turned(up(low), axis, &[[0.0, -0.004], [COIL_R + 0.004, -0.004], [COIL_R + 0.004, 0.004], [0.0, 0.004]], ROUND, POLISHED, false);
+            m.tube(&wound(up(low + 0.006), up(top), COIL_R), 0.0052, 8, axis, POLISHED, true);
+            let c = COIL_R + 0.007;
+            m.turned(
+                up(top),
+                axis,
+                &[[0.0, 0.0], [c - 0.004, 0.0], [c, 0.004], [c, COLLAR_H - 0.004], [c - 0.004, COLLAR_H], [0.0, COLLAR_H]],
+                ROUND,
+                TINTED,
+                false,
+            );
         }
         Mark::Joint => {}
     }
 }
 
-/// A tip's surface: `TIPS`' names among the parts (wood, metal, glass, felt, rubber).
-fn tip_part(tip: usize) -> f32 {
-    [STUFF + 2.0, STUFF + 4.0, STUFF + 3.0, FELT, STUFF].get(tip).copied().unwrap_or(BASE)
+/// The wire of a beater's spring.
+fn wound(foot: V3, top: V3, r: f32) -> Vec<V3> {
+    const TURNS: usize = 8;
+    const EACH: usize = 18;
+    let axis = sub(top, foot);
+    let u = unit(cross([0.0, 0.0, 1.0], unit(axis)));
+    let w = cross(unit(axis), u);
+    (0..=TURNS * EACH)
+        .map(|k| {
+            let t = k as f32 / (TURNS * EACH) as f32;
+            let (s, c) = (TAU * k as f32 / EACH as f32).sin_cos();
+            add(add(foot, scale(axis, t)), add(scale(u, r * c), scale(w, r * s)))
+        })
+        .collect()
+}
+
+/// `handles` with, each exciter's, the exciter.
+fn with_beaters<'a>(c: &Contraption, handles: &'a [Handle], dips: [f32; 2]) -> impl Iterator<Item = (&'a Handle, Option<Beater>)> {
+    let mut beaters = Beater::all(c, dips);
+    handles.iter().map(move |h| (h, if h.mark == Mark::Exciter { beaters.next() } else { None }))
 }
 
 /// The contraption as `poses` have it, with what is placed on it. `dips`: the exciters', each how
 /// far down it is; `springs`: whether what holds its bodies up is drawn.
 pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[Handle], dips: [f32; 2], springs: bool) -> Mesh {
-    let mut m = Mesh { vertices: Vec::with_capacity(4096), indices: Vec::with_capacity(20_000) };
+    let mut m = Mesh { vertices: Vec::with_capacity(12_000), indices: Vec::with_capacity(60_000) };
     for (b, s) in l.shapes.iter().enumerate() {
         let Some(s) = s else { continue };
-        let part = STUFF + s.stuff as f32;
+        let part = s.stuff as f32;
         match s.kind {
             Kind::Plate | Kind::Bar => sheet(&mut m, l, poses, b, s),
             Kind::Stick => m.tube(&l.line(poses, b), s.thick, STICK_SIDES, [0.0, 0.0, 1.0], part, true),
             Kind::String => {
                 let line: Vec<V3> = (0..=32).map(|k| l.placed(poses, b, s.local(k as f32 / 32.0, 0.5))).collect();
-                m.tube(&line, s.thick, 6, [0.0, 0.0, 1.0], part, false);
+                m.tube(&line, s.thick, 10, [0.0, 0.0, 1.0], part, false);
                 for x in [0.0, 1.0] {
                     let p = add(s.at, s.local(x, 0.5));
-                    m.tube(&[add(p, [0.0, -0.05, 0.0]), add(p, [0.0, 0.05, 0.0])], 0.03, STICK_SIDES, [0.0, 0.0, 1.0], BASE, false);
+                    m.tube(&[add(p, [0.0, -0.05, 0.0]), add(p, [0.0, 0.05, 0.0])], 0.03, STICK_SIDES, [0.0, 0.0, 1.0], BRUSHED, false);
                 }
             }
             Kind::None => {}
@@ -463,15 +594,104 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
             None => foot(&mut m, add(s.at, add(s.local(at[0], at[1]), [0.0, under, 0.0])), top),
         }
     }
-    let mut exciters = c.exciters.iter().zip(dips).filter(|(e, _)| e.way != Way::None && c.there(&e.at));
-    for h in handles {
-        let (tip, dip) = if h.mark == Mark::Exciter { exciters.next().map_or((BASE, 0.0), |(e, d)| (tip_part(e.tip), d)) } else { (BASE, 0.0) };
-        placed(&mut m, l, poses, h, dip, tip);
+    for (h, beater) in with_beaters(c, handles, dips) {
+        placed(&mut m, l, poses, h, beater);
     }
     for v in &mut m.vertices {
         v.pos = scale(v.pos, l.scale);
     }
     m
+}
+
+/// What the light needs to know of it (see `gpu::Scene`): its sheets, and what stands on them.
+pub fn lights(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[Handle], dips: [f32; 2], springs: bool) -> Scene {
+    let k = l.scale;
+    let mut out = Scene { ground: [l.min[1] - if springs { k * (DROP + 0.05) } else { 0.62 }, 0.42], ..Scene::default() };
+    for (b, s) in l.shapes.iter().enumerate() {
+        let Some(s) = s else { continue };
+        match s.kind {
+            Kind::Plate | Kind::Bar => {
+                let at = scale(l.placed(poses, b, [0.0; 3]), k);
+                out.sheets.push((at, [s.half[0] * k, s.half[1] * k, s.thick * k], s.stuff as f32));
+            }
+            Kind::Stick => {
+                let line = l.line(poses, b);
+                let half = line.len() / 2;
+                for w in [(0, half), (half, line.len() - 1)] {
+                    out.solids.push((scale(line[w.0], k), scale(line[w.1], k), s.thick * k, s.stuff as f32));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (h, beater) in with_beaters(c, handles, dips) {
+        let up = |v: f32| l.over(poses, h.body, h.at, v).map(|p| scale(p, k));
+        if l.shapes.get(h.body).copied().flatten().is_none_or(|s| s.kind == Kind::Stick) {
+            continue;
+        }
+        if let Some(b) = beater {
+            let [head, low, top, end] = b.heights();
+            if let (Some(a), Some(b0), Some(c), Some(d)) = (up(head), up(low), up(top), up(end)) {
+                out.solids.push((a, add(a, [0.0, 1e-3, 0.0]), b.head * k, b.tip));
+                out.solids.push((b0, c, 0.75 * COIL_R * k, POLISHED));
+                out.solids.push((c, d, ROD_R * k, POLISHED));
+            }
+        } else {
+            let [r, high] = size(h.mark);
+            let part = match h.mark {
+                Mark::Pickup => BRUSHED,
+                Mark::Damper => FELT,
+                _ => CASE,
+            };
+            // A ball sunk into the sheet as far as leaves the piece's height over it.
+            if let (true, Some(p)) = (r > 0.0, up(high - r)) {
+                out.solids.push((p, add(p, [0.0, 1e-3, 0.0]), r * k, part));
+            }
+        }
+    }
+    out
+}
+
+/// It in lines, at rest: its bodies' outlines with a grid over the sheets, and what is placed on
+/// them.
+pub fn wires(c: &Contraption, l: &Layout, handles: &[Handle]) -> Vec<Vec<V3>> {
+    let still = [Motion::default(); BODIES];
+    let mut out: Vec<Vec<V3>> = Vec::new();
+    for s in l.shapes.iter().flatten() {
+        let at = |x: f32, y: f32, down: f32| add(s.at, add(s.local(x, y), [0.0, -down, 0.0]));
+        match s.kind {
+            Kind::Plate | Kind::Bar => {
+                let (nx, ny) = if s.kind == Kind::Plate { (12, 8) } else { (16, 2) };
+                out.extend((0..=nx).map(|i| i as f32 / nx as f32).map(|x| vec![at(x, 0.0, 0.0), at(x, 1.0, 0.0)]));
+                out.extend((0..=ny).map(|i| i as f32 / ny as f32).map(|y| vec![at(0.0, y, 0.0), at(1.0, y, 0.0)]));
+                let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
+                out.push(corners.iter().map(|c| at(c[0], c[1], s.thick)).collect());
+                out.extend(corners[..4].iter().map(|c| vec![at(c[0], c[1], 0.0), at(c[0], c[1], s.thick)]));
+            }
+            _ => out.push(vec![at(0.0, 0.5, 0.0), at(1.0, 0.5, 0.0)]),
+        }
+    }
+    for (h, beater) in with_beaters(c, handles, [0.0; 2]) {
+        let Some(foot) = l.over(&still, h.body, h.at, 0.0) else { continue };
+        let ring = |r: f32, up: f32| -> Vec<V3> {
+            let turn = |k: usize| (TAU * k as f32 / 20.0).sin_cos();
+            (0..=20).map(turn).map(|(s, c)| add(foot, [r * c, up, r * s])).collect()
+        };
+        if let Some(b) = beater {
+            let [head, low, top, end] = b.heights();
+            out.push(ring(b.head, head));
+            let facing = |k: usize| (TAU * k as f32 / 20.0).sin_cos();
+            out.push((0..=20).map(facing).map(|(s, c)| add(foot, [b.head * c, head + b.head * s, 0.0])).collect());
+            out.push(vec![add(foot, [0.0, head + b.head, 0.0]), add(foot, [0.0, end, 0.0])]);
+            out.push(wound(add(foot, [0.0, low, 0.0]), add(foot, [0.0, top, 0.0]), COIL_R).into_iter().step_by(3).collect());
+        } else {
+            let [r, high] = size(h.mark);
+            if r > 0.0 {
+                out.extend([ring(r, 0.0), ring(r, high)]);
+            }
+        }
+    }
+    out.iter().map(|line| line.iter().map(|p| scale(*p, l.scale)).collect()).collect()
 }
 
 // ---- the hand: what the pointer is on -------------------------------------------------------------
@@ -500,24 +720,11 @@ pub fn lands(l: &Layout, b: usize, sight: &Sight) -> Option<Landed> {
             (t > 0.0).then_some(Landed { at, far: t, off: 0.0 })
         }
         Kind::Stick | Kind::String => {
-            // The nearest points of two lines: the sight, and the body's own.
-            let (from, axis) =
-                if s.kind == Kind::Stick { (origin, [0.0, 1.0, 0.0]) } else { (add(origin, [-s.half[0] * l.scale, 0.0, 0.0]), [1.0, 0.0, 0.0]) };
-            let w = sub(sight.from, from);
-            let b = dot(sight.dir, axis);
-            let (d, e) = (dot(sight.dir, w), dot(axis, w));
-            let den = 1.0 - b * b;
-            if den < 1e-6 {
-                return None;
-            }
-            let t = (b * e - d) / den;
             let long = s.length() * l.scale;
-            let x = (e + b * t) / long;
-            let near = add(from, scale(axis, x.clamp(0.0, 1.0) * long));
-            let q = sub(near, sight.from);
-            let far = dot(q, sight.dir);
-            let off = len(sub(q, scale(sight.dir, far)));
-            (t > 0.0).then_some(Landed { at: [x, 0.5], far: t, off })
+            let (from, axis) =
+                if s.kind == Kind::Stick { (origin, [0.0, long, 0.0]) } else { (add(origin, [-0.5 * long, 0.0, 0.0]), [long, 0.0, 0.0]) };
+            let (off, far, x) = beside(sight, from, add(from, axis))?;
+            Some(Landed { at: [x, 0.5], far, off })
         }
     }
 }
@@ -537,6 +744,45 @@ pub fn under(l: &Layout, sight: &Sight, near: f32) -> Option<(usize, [f32; 2])> 
         inside.then_some((far, b, hit.at.map(|v| v.clamp(0.0, 1.0))))
     };
     (0..BODIES).filter_map(on).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, b, at)| (b, at))
+}
+
+/// An exciter's axis at rest, over the place `h`: its head's middle, its spring's lower end and
+/// upper end. None where it is drawn as a ring (on a stick).
+pub fn beater_axis(l: &Layout, h: &Handle, b: &Beater) -> Option<[V3; 3]> {
+    let s = l.shapes.get(h.body)?.filter(|s| s.kind != Kind::Stick)?;
+    let foot = add(s.at, s.local(h.at[0], h.at[1]));
+    let [head, low, top, _] = b.heights();
+    Some([head, low, top + COLLAR_H].map(|v| scale(add(foot, [0.0, v, 0.0]), l.scale)))
+}
+
+/// Which exciter's spring is under the sight (`beaters`: each one's handle and itself), taken
+/// within `near` of it: the nearest to the eye.
+pub fn spring_under(l: &Layout, sight: &Sight, beaters: impl Iterator<Item = (Handle, Beater)>, near: f32) -> Option<usize> {
+    let hit = |(h, b): (Handle, Beater)| {
+        let [_, low, top] = beater_axis(l, &h, &b)?;
+        let (off, far, x) = beside(sight, low, top)?;
+        (off <= near.max(1.3 * COIL_R * l.scale) && (0.0..=1.0).contains(&x)).then_some((far, b.exciter))
+    };
+    beaters.filter_map(hit).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
+}
+
+/// How near the sight passes the line from `a` to `b`, how far from the eye that is, and where
+/// along the line (0 … 1, not held to it); none when it runs along it.
+fn beside(sight: &Sight, a: V3, b: V3) -> Option<(f32, f32, f32)> {
+    let long = len(sub(b, a)).max(1e-6);
+    let axis = scale(sub(b, a), 1.0 / long);
+    let w = sub(sight.from, a);
+    let c = dot(sight.dir, axis);
+    let (d, e) = (dot(sight.dir, w), dot(axis, w));
+    let den = 1.0 - c * c;
+    if den < 1e-6 {
+        return None;
+    }
+    let t = (c * e - d) / den;
+    let x = (e + c * t) / long;
+    let q = sub(add(a, scale(axis, x.clamp(0.0, 1.0) * long)), sight.from);
+    let far = dot(q, sight.dir);
+    (t > 0.0).then_some((len(sub(q, scale(sight.dir, far))), t, x))
 }
 
 /// The pull (along and across, length 1 at most) of a hand holding stick `b` at `height` whose

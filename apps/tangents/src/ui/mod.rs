@@ -75,6 +75,7 @@ pub mod pane_snap;
 pub mod puck;
 pub mod part_editor;
 pub mod perf;
+pub mod part_tabs;
 pub mod piano_roll;
 pub mod place_pad;
 pub mod play_strip;

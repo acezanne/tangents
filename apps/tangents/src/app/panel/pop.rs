@@ -25,6 +25,7 @@ use crate::app::pop::{Part, PopMsg};
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::caption;
+use crate::ui::pads;
 use crate::ui::range::Range;
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::{Column, Row, button, container, row, space, text};
@@ -90,6 +91,25 @@ pub(in crate::app) fn material_of(stiffness: f32, density: f32, damping: f32) ->
     MATERIALS.iter().position(|m| near(stiffness, m.stiffness) && near(density, m.density) && near(damping, m.damping))
 }
 
+/// The materials to choose from, on as many lines as `room` needs, the one it is (`now`) lit.
+pub(super) fn material_row<'a>(now: Option<usize>, room: f32, on: impl Fn(usize) -> Message) -> Element<'a, Message> {
+    let names = MATERIALS.map(|m| m.name);
+    let mut lines = Column::new().spacing(1);
+    let mut at = 0;
+    for n in controls::group_rows(&names, 6.0, room) {
+        let mut line = Row::new().align_y(Alignment::Center);
+        for (i, name) in names.iter().enumerate().skip(at).take(n) {
+            let lit = now == Some(i);
+            let ink = if lit { theme::text() } else { theme::text_dim() };
+            let word = text(*name).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+            line = line.push(button(word).padding([2, 6]).style(theme::menu_item(lit)).on_press(on(i)));
+        }
+        lines = lines.push(line);
+        at += n;
+    }
+    lines.into()
+}
+
 impl Tangents {
     /// A parameter's value as shown: what sounds at the playhead where a lane drives it, what the
     /// matrix moves it to while playing, else the stored one.
@@ -143,19 +163,8 @@ impl Tangents {
     /// The materials of `part`: one press sets its stiffness, density and damping.
     fn pop_materials(&self, info: &'static PluginInfo, s: &Scope, part: Part) -> Element<'_, Message> {
         let [stiffness, density, damping] = part.ids().map(|id| self.pop_value(info, s, id));
-        let now = material_of(stiffness, density, damping);
-        let mut r = Row::new().spacing(2).align_y(Alignment::Center);
-        for (i, m) in MATERIALS.iter().enumerate() {
-            let on = now == Some(i);
-            let b = button(
-                text(m.name).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() }).wrapping(text::Wrapping::None),
-            )
-            .padding([2, 6])
-            .style(theme::menu_item(on))
-            .on_press(Message::Pop(PopMsg::Material(s.track.0, part, i)));
-            r = r.push(b);
-        }
-        r.into()
+        let track = s.track.0;
+        material_row(material_of(stiffness, density, damping), pads::inner(self.pane_w()), |i| Message::Pop(PopMsg::Material(track, part, i)))
     }
 
     /// A quiet line of words under a row's sliders.

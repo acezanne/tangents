@@ -1,10 +1,10 @@
 //! Where things are, what the pointer is on, and that what moves comes to rest.
 
+use super::gpu::{MAX_INDICES, MAX_VERTICES};
 use super::scene::{Layout, build, lands, under};
 use super::sim::{Feel, Motion, Sim};
 use super::*;
 use crate::ui::object3d::mesh::len;
-use crate::ui::pop3d::gpu::{MAX_INDICES, MAX_VERTICES};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::{Body, Hold as Held, Joint, Spot as Place};
 
@@ -77,7 +77,8 @@ fn what_is_struck_moves_and_comes_to_rest() {
         let c = &p.contraption;
         let feel = Feel::of(c);
         let mut s = Sim::default();
-        s.note(c, &feel, 1.0);
+        s.note(c, &feel, 60, 1.0);
+        s.trigger(c, &feel, 1, 1.0);
         for b in 0..BODIES {
             s.knock(&feel, b, [0.2, 0.3], 1.0);
             s.shake(&feel, b, [0.4, 0.6], 1.0);

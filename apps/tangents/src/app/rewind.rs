@@ -91,7 +91,7 @@ impl Tangents {
     }
 
     /// The main window's width (as told, else from the layout).
-    fn window_width(&self) -> f32 {
+    pub(super) fn window_width(&self) -> f32 {
         if self.view.window_w > 0.0 {
             return self.view.window_w;
         }

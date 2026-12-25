@@ -1,7 +1,6 @@
 //! The contraption on the GPU, as `ui::object3d` draws its object and with its parts (targets,
 //! studio, composite, shadow). The shape moves, so its vertices are written anew for each frame
-//! drawn (a hundred kilobytes or a few; frames are drawn only while something moves). The other
-//! contraptions' views (`ui::contraption3d`) are drawn with it too: one floats at a time.
+//! drawn (a hundred kilobytes; frames are drawn only while something moves).
 
 use super::scene::Mesh;
 use crate::ui::object3d::gpu::{Frame, Shared, Targets, UNIFORM_BYTES, composite, uniform_entry};
@@ -11,8 +10,8 @@ use iced::wgpu;
 use iced::widget::shader::{self, Viewport};
 
 /// The most vertices and indices a frame may have (more are left off).
-pub const MAX_VERTICES: usize = 16_384;
-pub const MAX_INDICES: usize = 81_920;
+pub const MAX_VERTICES: usize = 4096;
+pub const MAX_INDICES: usize = 24_576;
 
 /// What one frame draws: the uniforms and the shape as it stands.
 #[derive(Debug, Clone)]

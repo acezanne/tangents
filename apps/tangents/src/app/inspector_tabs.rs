@@ -397,7 +397,7 @@ impl Tangents {
     }
 
     /// How far the peek is in (0: out, 1: in).
-    fn peek_in(&self) -> f32 {
+    pub(super) fn peek_in(&self) -> f32 {
         let p = &self.view.peek;
         match p.slide {
             Some((into, at)) => {

@@ -379,6 +379,13 @@ impl Tangents {
                 let on = !self.studio.insert(ch, slot).is_some_and(|i| i.bypass);
                 let r = self.studio.action("fx-bypass", |s, k| s.set_bypass(k, ch, slot, on));
                 self.report(r);
+                // A contraption is shown while it plays: switched on it comes up, off it goes.
+                let seat = super::contraption::Seat { ch, slot: Some(slot) };
+                if !on {
+                    self.con_show(seat);
+                } else if self.con_is_out(seat) {
+                    self.contraption.open = None;
+                }
             }
             MixMsg::Expand(slot) => match self.default_open(self.tab(), slot) {
                 Some(open) => self.set_folded(self.tab(), slot, open),
@@ -393,6 +400,7 @@ impl Tangents {
             MixMsg::SetAux(n, plugin) => {
                 self.view.popup = None;
                 self.replace_aux(n, |s, k| s.set_aux_effect(k, n, &plugin));
+                self.con_show(super::contraption::Seat { ch: Channel::Aux(n), slot: Some(0) });
             }
             MixMsg::ClearAux(n) => {
                 self.replace_aux(n, |s, k| s.clear_aux(k, n));
@@ -561,6 +569,7 @@ impl Tangents {
         match added {
             Ok(slot) => {
                 self.view.fx_open = Some(slot);
+                self.con_show(super::contraption::Seat { ch, slot: Some(slot) });
                 // A plugin with a window of its own shows it at once.
                 if let Some(t) = self.studio.channel_track(ch) {
                     self.player.update_session(self.studio.engine.session_arc());
