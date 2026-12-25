@@ -93,6 +93,7 @@ mod studio;
 mod tempdir;
 mod track_stops;
 mod ui;
+mod unfinished;
 mod version;
 
 use std::process::ExitCode;

@@ -468,11 +468,12 @@ impl Studio {
     }
 }
 
-/// The built-in effects: everything of the engine's own that is not an instrument.
+/// The built-in effects: everything of the engine's own that is not an instrument,
+/// as far as this build offers it.
 pub fn builtin_effects() -> Vec<crate::studio::Plugin> {
     let mut out: Vec<_> = soundcraft_dsp::plugins()
         .iter()
-        .filter(|p| !p.is_instrument)
+        .filter(|p| !p.is_instrument && crate::unfinished::offered(p.id))
         .map(|p| crate::studio::Plugin { id: p.id.to_string(), name: p.name.to_lowercase() })
         .collect();
     // The tg- family first (their own group in the chooser), then the rest by name.
