@@ -58,6 +58,9 @@ impl Tangents {
         if self.view.popup.is_none() && (self.con_escape() || self.pop_escape() || self.object_escape()) {
             return;
         }
+        if self.head_name_escape() {
+            return;
+        }
         if self.view.popup.take().is_none() && !self.lane_escape() {
             match self.view.focus {
                 Focus::Lane => self.view.lane_selection.clear(),
@@ -327,7 +330,7 @@ impl Tangents {
             | Message::GroupsOpen(..) | Message::CanvasListLeave(..) | Message::TrackHeight(..) | Message::Perf(..) | Message::Loop(..)
             | Message::AddHover(..) | Message::Gallery(..) | Message::Move(..) | Message::InRow(..) | Message::Bound(..) | Message::Auto(..)
             | Message::MidiFile(..) | Message::Bring(..) | Message::Phone(..) | Message::Look(..) | Message::History(..) | Message::Rewind(..)
-            | Message::Sess(..) | Message::Autos(..) => {}
+            | Message::Sess(..) | Message::Autos(..) | Message::HeadName(..) => {}
         }
         Task::none()
     }

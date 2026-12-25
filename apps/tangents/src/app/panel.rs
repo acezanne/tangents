@@ -229,6 +229,9 @@ fn pad_foot<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
 const HEAD_NAME_H: f32 = 20.0;
 const HEAD_STRIP_H: f32 = 27.0;
 const HEAD_LINE_GAP: f32 = 4.0;
+/// The matrix' mark beside the colour (its ring about two thirds of it), and its id for the tests.
+const MATRIX_MARK: f32 = 24.0;
+pub(super) const MATRIX_MARK_ID: &str = "head.matrix";
 const HEAD_ACTION_GAP: f32 = 2.0;
 pub(super) const HEAD_H: f32 = xy::HEIGHT;
 /// The room under the "midi out" row (channel, port) while it shows.
@@ -515,7 +518,9 @@ impl Tangents {
                 .channel_track(ch)
                 .and_then(|t| self.studio.engine.session().track(t))
                 .map_or_else(|| format!("synth {}", i + 1), |t| t.name.clone()),
-            Channel::Drums => "drums".into(),
+            Channel::Drums => {
+                self.studio.engine.session().track(self.studio.base_drums).map_or_else(|| "drums".into(), |t| t.name.clone())
+            }
             Channel::DrumTrack(t) => {
                 self.studio.engine.session().track(soundcraft_engine::model::TrackId(t)).map_or_else(|| "drums".into(), |t| t.name.clone())
             }
@@ -881,19 +886,8 @@ impl Tangents {
         let toggles = if split { None } else { self.mute_solo(ch) };
         let words_w = pads::inner(self.pane_w()) - xy::WIDTH - 12.0;
         let room = words_w - if toggles.is_some() { MUTE_SOLO_W + 8.0 } else { 0.0 };
-        let shown = crate::ui::toolbar::cut_in(&self.channel_name(ch), room, |s| theme::text_w_in(s, 15.0, theme::name()));
-        let mut name = row![text(shown).type_size(15).font(theme::name()).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
-        // Parameters of this track the matrix drives: a small mark, what they are under it.
-        let driven = self.studio.channel_track(ch).map(|t| self.matrix_driven(t.0)).unwrap_or_default();
-        if !driven.is_empty() {
-            let says = format!("the matrix drives {}: they follow it, not their own setting or lane", driven.join(", "));
-            name = name.push(iced::widget::tooltip(
-                text("matrix").type_size(theme::CAPTION).color(theme::accent()),
-                container(text(says).type_size(theme::CAPTION)).padding([4, 8]).max_width(320).style(theme::popover),
-                iced::widget::tooltip::Position::Bottom,
-            ));
-        }
-        let name = container(name).width(Length::Fill).height(HEAD_NAME_H).align_y(Alignment::Center).clip(true);
+        // (A click on it edits it, see `head_name`.)
+        let name = container(self.head_name(ch, room)).width(Length::Fill).height(HEAD_NAME_H).align_y(Alignment::Center).clip(true);
         let name: Element<'_, Message> = match toggles {
             Some(t) => row![name, t].spacing(8).height(HEAD_NAME_H).align_y(Alignment::Center).into(),
             None => name.into(),
@@ -944,8 +938,11 @@ impl Tangents {
         };
         let mut r = row![].spacing(HEAD_ACTION_GAP).align_y(Alignment::Center);
         if let Some(t) = self.studio.channel_track(ch).filter(|_| !matches!(ch, Channel::Aux(_))) {
-            // Its own tip ("colour"), in a cell as wide as an icon button's.
-            r = r.push(container(self.colour_trigger(t, color)).width(HEAD_STRIP_H).height(HEAD_STRIP_H).center(HEAD_STRIP_H));
+            // Its own tip ("colour"), in a cell as wide as an icon button's; the matrix' mark beside it.
+            let swatch = container(self.colour_trigger(t, color)).width(HEAD_STRIP_H).height(HEAD_STRIP_H).center(HEAD_STRIP_H);
+            r = r.push(row![swatch, self.matrix_mark(t)].align_y(Alignment::Center));
+        } else if let Some(t) = self.studio.channel_track(ch) {
+            r = r.push(self.matrix_mark(t));
         }
         if !matches!(ch, Channel::Main | Channel::Aux(_)) {
             r = r.push(tip(menu::icon_button(Icon::Duplicate, 13.0, Some(mix(MixMsg::DuplicateTrack(ch))), false), "duplicate track"));
@@ -964,6 +961,31 @@ impl Tangents {
         let Some(t) = self.inspected_track().filter(|_| midi) else { return hang(r, (HEAD_STRIP_H - 13.0) / 2.0, 0.0) };
         let r = r.push(space().width(Length::Fill)).push(self.midi_out_toggle(t)).width(Length::Fill);
         hang(r, (HEAD_STRIP_H - 13.0) / 2.0, TOGGLE_INSET)
+    }
+
+    /// What the matrix does to track `t` (its parameters driven, notes sent to it): the matrix
+    /// window's own button small, a cord for each row that reaches the track, what they do under
+    /// it; a press opens the window. An empty slot while nothing does.
+    fn matrix_mark(&self, t: soundcraft_engine::model::TrackId) -> Element<'_, Message> {
+        let mut driven = self.matrix_driven(t.0);
+        if driven.is_empty() {
+            return container(space()).width(0).into();
+        }
+        let all = driven.len();
+        driven.retain(|d| d != "notes");
+        let sent = driven.len() < all;
+        let mut says = Vec::new();
+        if !driven.is_empty() {
+            says.push(format!("the matrix drives {}: they follow it, not their own setting or lane", driven.join(", ")));
+        }
+        if sent {
+            says.push("the matrix sends a shape's notes here".to_string());
+        }
+        let open = Message::Matrix(super::matrix_window::MatrixMsg::Open);
+        let mark = crate::ui::hero_buttons::matrix(false, self.matrix_cables(t.0), MATRIX_MARK, open);
+        let tip = container(text(says.join("\n")).type_size(theme::CAPTION)).padding([4, 8]).max_width(320).style(theme::popover);
+        let mark = iced::widget::tooltip(mark, tip, iced::widget::tooltip::Position::Bottom).gap(4);
+        container(mark).id(iced::advanced::widget::Id::new(MATRIX_MARK_ID)).into()
     }
 
     /// Audio track `t`'s gain, from beside its icons to the sends pad: silence at the left, as it

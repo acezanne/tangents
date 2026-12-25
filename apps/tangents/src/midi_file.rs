@@ -56,7 +56,7 @@ pub const MAX_BARS: i64 = 999;
 /// The largest file read.
 pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// The longest name kept for a track.
-const NAME_LEN: usize = 24;
+pub const NAME_LEN: usize = 24;
 
 /// A note of the file, in session ticks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -216,7 +216,7 @@ fn clean(s: &str) -> Option<String> {
 }
 
 /// Trimmed, single-spaced, lowercase, not too long; none if empty.
-fn tidy(s: &str) -> Option<String> {
+pub fn tidy(s: &str) -> Option<String> {
     let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let s: String = s.chars().filter(|c| !c.is_control()).take(NAME_LEN).collect();
     let s = s.trim().to_string();

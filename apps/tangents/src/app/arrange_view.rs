@@ -356,7 +356,7 @@ fn rows_of(s: &Session, shown: &[u64]) -> Vec<Row> {
                 id: t.id.0,
                 name: t.name.clone(),
                 color: theme::track_ink(Color::from_rgb8(t.color[0], t.color[1], t.color[2])),
-                pitched: t.name != crate::studio::DRUM_TRACK && !crate::drum_tracks::is_extra_name(&t.name),
+                pitched: t.name != crate::studio::DRUM_TRACK && t.comments != crate::drum_tracks::MAIN_MARK && !crate::drum_tracks::is_extra(t),
                 blocks,
                 pitches: (lo.min(hi), hi),
                 lanes,

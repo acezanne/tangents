@@ -320,6 +320,82 @@ fn the_aura_dims_the_arrangement_and_leaves_the_edges_alone() {
     assert!(some > 10_000 && more > some + some / 4, "it reaches further: {some}, {more}");
 }
 
+/// The aura goes round the controls as round the model, in both themes, and along when they move;
+/// the controls themselves look the same with it and without.
+#[test]
+fn the_aura_goes_round_the_controls_too() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let mut bars = Vec::new();
+    for turn in [None, Some("wheel=640,420,4")] {
+        if let Some(turn) = turn {
+            l.step(turn).unwrap();
+            let t0 = Instant::now();
+            for k in 1..200 {
+                if l.after_redraw(t0 + Duration::from_millis(16 * k)).0.is_none() {
+                    break;
+                }
+            }
+        }
+        let bar = bar_of(&mut l);
+        bars.push(bar);
+        for mode in ["dark", "light"] {
+            l.step(&format!("msg=theme:{mode}")).unwrap();
+            // The arrangement as it is and with every drum hit there can be: how much of the
+            // difference shows close round the controls (what else is there is in both).
+            let shot = |l: &mut Look, aura: f32| {
+                l.app.contraption.aura = aura;
+                l.settle(&[]);
+                l.pixels()
+            };
+            let (w, _, off) = shot(&mut l, 0.0);
+            let on = shot(&mut l, 0.6).2;
+            let step = l.app.studio.ticks_per_beat() / 4;
+            let all = |s: &mut crate::studio::Studio, k: &str| {
+                (0..14).flat_map(|r| (0..16).map(move |i| (r, i))).try_for_each(|(r, i)| s.set_drum_hit(k, r, i * step, step, true).map(drop))
+            };
+            l.app.studio.action("hits", all).unwrap();
+            let on_full = shot(&mut l, 0.6).2;
+            let off_full = shot(&mut l, 0.0).2;
+            let _ = l.app.update(Message::Undo);
+            let round = |a: &[u8], b: &[u8]| -> u32 {
+                let line = |y: f32| (bar.x as u32..(bar.x + bar.width) as u32).map(move |x| (x, y as u32));
+                let side = |x: f32| ((bar.y + 4.0) as u32..(bar.y + bar.height - 4.0) as u32).map(move |y| (x as u32, y));
+                let near = line(bar.y - 5.0).chain(line(bar.y + bar.height + 5.0)).chain(side(bar.x - 5.0)).chain(side(bar.x + bar.width + 5.0));
+                near.map(|(x, y)| ((y * w + x) * 4) as usize).map(|i| (0..3).map(|k| u32::from(a[i + k].abs_diff(b[i + k]))).sum::<u32>()).sum()
+            };
+            let (bare, dimmed) = (round(&off, &off_full), round(&on, &on_full));
+            assert!(bare > 10_000 && dimmed * 5 < bare, "{mode}: round the controls {bar:?}: {bare} → {dimmed}");
+            // (The head's line, clear of the slider.)
+            let head = |img: &[u8]| -> Vec<u8> {
+                let row = |y: u32| ((y * w + bar.x as u32 + 12) * 4) as usize..((y * w + (bar.x + bar.width) as u32 - 12) * 4) as usize;
+                (bar.y as u32 + 10..bar.y as u32 + 22).flat_map(|y| img[row(y)].to_vec()).collect()
+            };
+            let changed = head(&off).iter().zip(head(&on)).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+            assert!(changed <= 12, "{mode}: the controls are not dimmed: {changed}");
+        }
+    }
+    l.step("msg=theme:dark").unwrap();
+    assert!(bars[0] != bars[1], "it moved: {bars:?}");
+}
+
+/// Where the floating controls lie.
+fn bar_of(l: &mut Look) -> Rectangle {
+    struct Bar(Option<Rectangle>);
+    impl iced::advanced::widget::Operation for Bar {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&iced::advanced::widget::Id>, bounds: Rectangle) {
+            if id == Some(&iced::advanced::widget::Id::new(crate::app::panel::contraption::BAR_ID)) {
+                self.0 = Some(bounds);
+            }
+        }
+    }
+    let mut b = Bar(None);
+    l.operate(&mut b);
+    b.0.expect("the controls")
+}
+
 /// How far it dims is kept for the next start.
 #[test]
 fn the_aura_is_kept_in_the_prefs() {

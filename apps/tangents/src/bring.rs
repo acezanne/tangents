@@ -56,7 +56,7 @@ pub enum Kind {
 pub fn kinds(s: &Session, meta: &ProjectFile) -> (Vec<(u64, Kind)>, Option<u64>) {
     let rolls = crate::app::roll_tracks::rolls_in(&meta.tracks);
     let instruments: Vec<&Track> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
-    let base = instruments.iter().find(|t| t.name == crate::studio::DRUM_TRACK).or_else(|| instruments.get(1)).map(|t| t.id.0);
+    let base = crate::drum_tracks::main_among(instruments.iter().copied()).or_else(|| instruments.get(1).copied()).map(|t| t.id.0);
     let out = s
         .tracks
         .iter()
@@ -69,7 +69,7 @@ pub fn kinds(s: &Session, meta: &ProjectFile) -> (Vec<(u64, Kind)>, Option<u64>)
                 Kind::Audio
             } else if t.instrument.is_none() || t.kind == TrackKind::Master {
                 return None;
-            } else if Some(t.id.0) == base || crate::drum_tracks::is_extra_name(&t.name) {
+            } else if Some(t.id.0) == base || crate::drum_tracks::is_extra(t) {
                 Kind::Drums
             } else if rolls.iter().any(|r| r.0 == t.id.0) {
                 Kind::Roll
@@ -446,11 +446,14 @@ impl Studio {
     /// drum track's place is its name's too.
     pub fn take_place(&mut self, key: &str, new: TrackId, old: TrackId) -> Res<()> {
         let pos = self.engine.session().track_index(old).ok_or("no such track")?;
-        let name = self.engine.session().track(old).map(|t| t.name.clone()).unwrap_or_default();
+        let (name, comments) = self.engine.session().track(old).map(|t| (t.name.clone(), t.comments.clone())).unwrap_or_default();
         self.merged(key, "track.move", &json!({"track": new.0, "to": pos}))?;
         self.merged(key, "track.delete", &json!({"tracks": [old.0]}))?;
         // Its name too ("drums 2" stays "drums 2", the main drum track "drums").
         self.merged(key, "track.rename", &json!({"track": new.0, "name": name}))?;
+        if [crate::drum_tracks::MAIN_MARK, crate::drum_tracks::EXTRA_MARK].contains(&comments.as_str()) {
+            self.merged(key, "track.comments", &json!({"track": new.0, "comments": comments}))?;
+        }
         if old == self.base_drums {
             self.base_drums = new;
         }

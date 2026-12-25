@@ -55,6 +55,8 @@ const FADER_W: f32 = 48.0;
 const MODEL_H: f32 = 92.0;
 /// The controls under the floating model: their most width, a label's, between two groups.
 const BAR_W: f32 = 560.0;
+/// The floating controls' box (for the tests that measure it).
+pub(in crate::app) const BAR_ID: &str = "contraption.bar";
 const BAR_LABEL_W: f32 = 52.0;
 const BAR_GAP: f32 = 18.0;
 const AURA_W: f32 = 110.0;
@@ -375,7 +377,7 @@ impl Tangents {
             last = last.push(bar_line("pickups", switch("pickups"))).push(bar_line("exciters", switch("exciters")));
         }
         let last = last.push(bar_line("aura", aura));
-        container(col.push(last)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
+        container(col.push(last)).id(iced::advanced::widget::Id::new(BAR_ID)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
     }
 
     /// The panel of the device at `seat`.

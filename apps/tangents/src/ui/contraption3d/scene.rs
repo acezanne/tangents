@@ -33,8 +33,6 @@ const RIPPLE: f32 = 0.055;
 /// How far the tip of a stick is drawn pulled, and the middle of a string (shares of the length).
 const STICK_REACH: f32 = 0.62;
 const STRING_REACH: f32 = 0.12;
-/// How far over the place it hits a beater waits.
-pub const POISE: f32 = 0.16;
 /// A beater: its rod's thickness, its spring's, how long that is at rest, and how far the rod goes on
 /// over the collar the spring is held by (which stays where it is while the rest comes down).
 const ROD_R: f32 = 0.0105;
@@ -438,11 +436,17 @@ impl Beater {
         })
     }
 
+    /// How far over the place it hits it waits: its head's own diameter.
+    pub fn poise(&self) -> f32 {
+        2.0 * self.head
+    }
+
     /// Over the place it hits: its head's middle, its spring's two ends, the end of its rod.
-    fn heights(&self) -> [f32; 4] {
-        let up = POISE * (1.0 - self.dip);
-        let top = POISE + 2.0 * self.head + COIL_LONG;
-        [up + self.head, up + 1.92 * self.head, top, top + COLLAR_H + ROD_OVER - (POISE - up)]
+    pub(super) fn heights(&self) -> [f32; 4] {
+        let poise = self.poise();
+        let up = poise * (1.0 - self.dip);
+        let top = poise + 2.0 * self.head + COIL_LONG;
+        [up + self.head, up + 1.92 * self.head, top, top + COLLAR_H + ROD_OVER - (poise - up)]
     }
 }
 

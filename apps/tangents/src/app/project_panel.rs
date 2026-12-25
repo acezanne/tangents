@@ -288,7 +288,10 @@ impl Tangents {
                     self.report(r);
                 }
             }
-            PanelMsg::Escape => self.pp.editing = None,
+            PanelMsg::Escape => {
+                self.pp.editing = None;
+                self.head_name_escape();
+            }
         }
         iced::Task::none()
     }

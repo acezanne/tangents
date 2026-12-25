@@ -177,6 +177,16 @@ fn track_name(s: &Studio, name: &str, but: Option<TrackId>) -> String {
     midi_file::unique(name, &taken)
 }
 
+/// `name` (tidied) as track `t`'s, a number after it if another track has it; a melodic track's is
+/// never a drum track's (see [`track_name`]).
+pub(super) fn name_for(s: &Studio, name: &str, t: TrackId) -> String {
+    if !s.is_drum_track(t) && s.engine.session().track(t).is_some_and(|x| x.instrument.is_some()) {
+        return track_name(s, name, Some(t));
+    }
+    let taken: Vec<String> = s.engine.session().tracks.iter().filter(|x| x.id != t).map(|x| x.name.clone()).collect();
+    midi_file::unique(name.to_string(), &taken)
+}
+
 /// What an import leaves besides the engine's changes: the canvas' shapes and the tracks'
 /// settings as they are to be, details included (the shapes still to be rendered, see
 /// [`render_into`] and `Tangents::commit`).

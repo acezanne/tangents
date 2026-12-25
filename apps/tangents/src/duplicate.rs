@@ -9,7 +9,7 @@
 //! The copy's name keeps it the same kind: a drum track's is the next free "drums N" (the name
 //! is what makes an added drum track one), anything else's is "<name> copy".
 
-use crate::drum_tracks::is_extra_name;
+use crate::drum_tracks::{is_extra, is_extra_name};
 use crate::studio::{DRUM_TRACK, Res, Studio};
 use serde_json::json;
 use soundcraft_engine::model::TrackId;
@@ -32,7 +32,7 @@ impl Studio {
         self.room_for_a_track()?;
         let s = self.engine.session();
         let src = s.track(t).ok_or("no such track")?;
-        let drums = t == self.base_drums || (src.instrument.is_some() && is_extra_name(&src.name));
+        let drums = t == self.base_drums || (src.instrument.is_some() && is_extra(src));
         let taken: Vec<String> = s.tracks.iter().map(|x| x.name.clone()).collect();
         let name = copy_name(&src.name, drums, &taken);
         let marked = !src.comments.is_empty();

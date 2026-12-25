@@ -24,8 +24,10 @@ struct Solid {
 struct Scene {
     // x: sheets, y: solids, z: the aura (0 … 1), w: pixels to a point
     count: vec4<f32>,
-    // The aura's middle and half sizes; where it and the shadow may be (left, top, right, bottom), pixels.
+    // The aura's middle and half sizes, those of the controls it goes round too (no size: none);
+    // where it and the shadow may be (left, top, right, bottom), pixels.
     aura: vec4<f32>,
+    bar: vec4<f32>,
     room: vec4<f32>,
     // What the aura fades to (sRGB values).
     back: vec4<f32>,
@@ -549,9 +551,19 @@ fn fs_aura(i: AOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     let q = (i.clip.xy - s.aura.xy) / max(s.aura.zw, vec2<f32>(1.0));
-    let far = length(q);
+    var far = length(q);
     let reach = mix(1.0, 4.6, on * on * 0.6 + on * 0.4);
-    let fade = 1.0 - smoothstep(0.35 * reach, reach, far);
+    let near = 0.35 * reach;
+    if (s.bar.z > 0.0) {
+        // Round the controls as round the contraption: as dark to a little past their edge, then
+        // out as far; the two joined softly (a smooth minimum).
+        let out = length(max(abs(i.clip.xy - s.bar.xy) - s.bar.zw, vec2<f32>(0.0)));
+        let unit = clamp(min(s.aura.z, s.aura.w), 60.0 * s.count.w, 170.0 * s.count.w);
+        let bar = near + max(out - 10.0 * s.count.w, 0.0) / unit;
+        let h = max(near - abs(far - bar), 0.0) / near;
+        far = min(far, bar) - 0.25 * h * h * near;
+    }
+    let fade = 1.0 - smoothstep(near, reach, far);
     let m = roomy(i.clip.xy);
     // (A grain of noise: no bands.)
     let grain = (hash(i.clip.xy) - 0.5) / 160.0;

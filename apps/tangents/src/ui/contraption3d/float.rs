@@ -67,6 +67,12 @@ impl<Message, Theme, Renderer: iced::advanced::Renderer> Widget<Message, Theme, 
         let room = Size::new((all.width - left - right).max(0.0), (all.height - top - bottom).max(0.0));
         let bar = self.parts[1].as_widget_mut().layout(&mut tree.children[1], renderer, &layout::Limits::new(Size::ZERO, room));
         let at = self.place(tree, all, bar.size());
+        // The aura goes round it too.
+        if let widget::tree::State::Some(s) = &mut tree.children[0].state
+            && let Some(s) = s.downcast_mut::<State>()
+        {
+            s.bar = Rectangle::new(at, bar.size());
+        }
         layout::Node::with_children(all, vec![view, bar.move_to(at)])
     }
 

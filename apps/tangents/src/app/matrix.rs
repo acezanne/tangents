@@ -637,13 +637,36 @@ impl Tangents {
         matrix::speed_ratio(row.standard().speed) * row.cycle.map_or(1.0, |c| c.ratio(self.arrangement_beats()))
     }
 
+    /// The rows that reach track `track` now, each with its links that do: enabled ones with their
+    /// source there, on a parameter of the track's or on its notes (a shape's sent there, see
+    /// `sends`; a row that sends nothing is none).
+    fn matrix_reach(&self, track: u64) -> impl Iterator<Item = (&Row, Vec<&Target>)> {
+        let rows = self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && self.source_status(&r.source).is_none());
+        rows.filter_map(move |r| {
+            let on = |t: &&Target| match t.what {
+                _ if t.track != track => false,
+                What::Notes => self.send_status(&r.source, track).is_none(),
+                _ => self.target_status(t).is_none(),
+            };
+            let links: Vec<&Target> = r.targets.iter().map(|l| &l.target).filter(on).collect();
+            (!links.is_empty()).then_some((r, links))
+        })
+    }
+
+    /// The rows that reach track `track` now (see [`Self::matrix_driven`]), as the matrix' button
+    /// draws them.
+    pub(super) fn matrix_cables(&self, track: u64) -> Vec<crate::ui::hero_buttons::Cable> {
+        let cable = |r: &Row| crate::ui::hero_buttons::Cable { id: r.id, color: self.row_color(&r.source), enabled: true };
+        self.matrix_reach(track).map(|(r, _)| cable(r)).collect()
+    }
+
     /// The parameters of track `track` the matrix drives now (enabled rows with their source
-    /// there), by name, each once.
+    /// there), by name, each once; "notes": a shape's are sent to it.
     pub fn matrix_driven(&self, track: u64) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for r in self.projects.meta.matrix.rows.iter().filter(|r| r.enabled && self.source_status(&r.source).is_none()) {
-            for l in r.targets.iter().filter(|l| l.target.track == track && self.target_status(&l.target).is_none()) {
-                let name = self.param_name(&l.target);
+        for (_, links) in self.matrix_reach(track) {
+            for target in links {
+                let name = self.param_name(target);
                 if !out.contains(&name) {
                     out.push(name);
                 }

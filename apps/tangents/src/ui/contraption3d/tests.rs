@@ -1,7 +1,7 @@
 //! Where things are, what the pointer is on, and that what moves comes to rest.
 
 use super::gpu::{MAX_INDICES, MAX_VERTICES};
-use super::scene::{Layout, build, lands, under};
+use super::scene::{Beater, Layout, build, lands, under};
 use super::sim::{Feel, Motion, Sim};
 use super::*;
 use crate::ui::object3d::mesh::len;
@@ -93,4 +93,33 @@ fn what_is_struck_moves_and_comes_to_rest() {
         }
         assert!(frames > 20 && frames < 60 * 60, "{}: still after {frames} frames", p.name);
     }
+}
+
+/// An exciter waits over the plate as far as its head is wide, whatever its weight, and comes down
+/// onto it, not through it.
+#[test]
+fn an_exciter_waits_its_heads_diameter_over_the_plate_and_comes_down_to_it() {
+    let mut c = PRESETS[0].contraption;
+    for x in &mut c.exciters {
+        *x = soundcraft_dsp::plugins::contraption::Exciter { way: soundcraft_dsp::plugins::contraption::Way::Strike, at: Place::on(0, 0.4, 0.5), ..*x };
+    }
+    let mut heads = Vec::new();
+    for weight in [0.0, 0.5, 1.0] {
+        c.exciters.iter_mut().for_each(|x| x.weight = weight);
+        let under = |dip: f32| -> Vec<(f32, f32)> { Beater::all(&c, [dip; 2]).map(|b| (b.heights()[0] - b.head, b.head)).collect() };
+        assert_eq!(under(0.0).len(), 2);
+        for (gap, head) in under(0.0) {
+            assert!((gap - 2.0 * head).abs() < 1e-6, "{weight}: {gap} over the plate, its head {head} round");
+            heads.push(head);
+        }
+        assert!(under(1.0).iter().all(|(gap, _)| gap.abs() < 1e-6), "{weight}: down it touches the plate");
+        // Its spring is never squeezed to nothing and its rod always comes out over the collar.
+        for dip in [-0.6, 0.0, 1.0] {
+            for b in Beater::all(&c, [dip; 2]) {
+                let [head, low, top, end] = b.heights();
+                assert!(head < low && low + 0.1 < top && top < end, "{weight} {dip}: {:?}", b.heights());
+            }
+        }
+    }
+    assert!(heads.iter().any(|h| *h != heads[0]), "heavier ones are larger");
 }

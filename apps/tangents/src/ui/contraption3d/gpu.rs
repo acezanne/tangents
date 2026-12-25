@@ -23,21 +23,24 @@ pub const MAX_INDICES: usize = 393_216;
 /// As the shader has them.
 pub const SHEETS: usize = 3;
 pub const SOLIDS: usize = 16;
-const SCENE_FLOATS: usize = 4 * (5 + 2 * SHEETS + 2 * SOLIDS);
+const SCENE_FLOATS: usize = 4 * (6 + 2 * SHEETS + 2 * SOLIDS);
 
-/// The app round the contraption dimmed: how much (0 … 1), round what, and where it may be
+/// The app round the contraption dimmed: how much (0 … 1), round what (the contraption, and its
+/// controls: `bar`, empty while there are none; the two in one shape), and where it may be
 /// (points, within the view), and the colour it fades to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Aura {
     pub amount: f32,
     pub about: Rectangle,
+    pub bar: Rectangle,
     pub room: Rectangle,
     pub back: [f32; 3],
 }
 
 impl Default for Aura {
     fn default() -> Self {
-        Aura { amount: 0.0, about: Rectangle::with_size(Size::ZERO), room: Rectangle::with_size(Size::ZERO), back: [0.0; 3] }
+        let none = Rectangle::with_size(Size::ZERO);
+        Aura { amount: 0.0, about: none, bar: none, room: none, back: [0.0; 3] }
     }
 }
 
@@ -59,13 +62,15 @@ impl Scene {
         let (sheets, solids) = (self.sheets.len().min(SHEETS), self.solids.len().min(SOLIDS));
         let a = &self.aura;
         f.extend([sheets as f32, solids as f32, a.amount, scale]);
-        f.extend([a.about.center_x(), a.about.center_y(), 0.5 * a.about.width, 0.5 * a.about.height].map(|v| v * scale));
+        for r in [a.about, a.bar] {
+            f.extend([r.center_x(), r.center_y(), 0.5 * r.width, 0.5 * r.height].map(|v| v * scale));
+        }
         f.extend([a.room.x, a.room.y, a.room.x + a.room.width, a.room.y + a.room.height].map(|v| v * scale));
         f.extend([a.back[0], a.back[1], a.back[2], 0.0, self.ground[0], self.ground[1], 0.0, 0.0]);
         for (at, half, part) in &self.sheets[..sheets] {
             f.extend([at[0], at[1], at[2], *part, half[0], half[1], half[2], 0.0]);
         }
-        f.resize(4 * (5 + 2 * SHEETS), 0.0);
+        f.resize(4 * (6 + 2 * SHEETS), 0.0);
         for (a, b, r, part) in &self.solids[..solids] {
             f.extend([a[0], a[1], a[2], *r, b[0], b[1], b[2], *part]);
         }

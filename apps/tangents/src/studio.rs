@@ -374,7 +374,8 @@ impl Studio {
         let mut st = Studio::empty();
         st.engine = engine;
         st.rolls = rolls;
-        let drums = st.engine.session().tracks.iter().find(|t| t.instrument.is_some() && t.name == DRUM_TRACK).map(|t| (t.id, t.clips().first().map(|c| c.id)));
+        let instruments = st.engine.session().tracks.iter().filter(|t| t.instrument.is_some());
+        let drums = crate::drum_tracks::main_among(instruments).map(|t| (t.id, t.clips().first().map(|c| c.id)));
         if let Some((track, clip)) = drums {
             (st.drums, st.base_drums, st.drum_clip) = (track, track, clip.unwrap_or(ClipId(0)));
         }
@@ -389,7 +390,7 @@ impl Studio {
     pub(crate) fn from_engine(engine: Engine) -> Res<Studio> {
         let s = engine.session();
         let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
-        let drum_track = instruments.iter().find(|t| t.name == DRUM_TRACK).or_else(|| instruments.get(1)).ok_or("the session has no drum track")?;
+        let drum_track = crate::drum_tracks::main_among(instruments.iter().copied()).or_else(|| instruments.get(1).copied()).ok_or("the session has no drum track")?;
         let (drums, drum_clip) = (drum_track.id, drum_track.clips().first().map(|c| c.id).ok_or("the drum track has no clip")?);
         let mut studio = Studio {
             engine,
@@ -454,7 +455,7 @@ impl Studio {
         let s = self.engine.session();
         s.tracks
             .iter()
-            .filter(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra_name(&t.name))
+            .filter(|t| t.instrument.is_some() && t.id != self.base_drums && !crate::drum_tracks::is_extra(t))
             .filter(|t| !self.rolls.contains(&t.id))
             .filter_map(|t| t.clips().first().map(|c| (t.id, c.id)))
             .map(|(track, clip)| Inst { track, clip })
@@ -516,7 +517,7 @@ impl Studio {
         // The main drum track by name, should it have been replaced (a track brought over in its
         // place, or that undone).
         if self.engine.session().track(self.base_drums).is_none()
-            && let Some(t) = self.engine.session().track_by_name(DRUM_TRACK).filter(|t| t.instrument.is_some())
+            && let Some(t) = crate::drum_tracks::main_among(self.engine.session().tracks.iter().filter(|t| t.instrument.is_some()))
         {
             self.base_drums = t.id;
         }
@@ -861,7 +862,7 @@ impl Studio {
         let first = s.tracks.iter().find(|t| {
             t.instrument.is_some()
                 && t.id != self.base_drums
-                && !crate::drum_tracks::is_extra_name(&t.name)
+                && !crate::drum_tracks::is_extra(t)
                 && !self.rolls.contains(&t.id)
                 && !t.clips().is_empty()
         });
@@ -1326,12 +1327,23 @@ impl Studio {
         self.merged(key, "midi.bend_range", &json!({"track": t.0, "semitones": v})).map(drop)
     }
 
-    /// Renames track `t`.
+    /// Renames track `t`. A drum track given a name that does not tell it is one stays one by a
+    /// mark (see `drum_tracks`).
     pub fn rename_track(&mut self, key: &str, t: TrackId, name: &str) -> Res<()> {
         if self.engine.session().track(t).is_some_and(|x| x.name == name) {
             return Ok(());
         }
-        self.merged(key, "track.rename", &json!({"track": t.0, "name": name})).map(drop)
+        use crate::drum_tracks::{EXTRA_MARK, MAIN_MARK, is_extra_name};
+        let mark = if t == self.base_drums {
+            (name != DRUM_TRACK).then_some(MAIN_MARK)
+        } else {
+            (self.is_drum_track(t) && !is_extra_name(name)).then_some(EXTRA_MARK)
+        };
+        self.merged(key, "track.rename", &json!({"track": t.0, "name": name}))?;
+        match mark {
+            Some(mark) => self.merged(key, "track.comments", &json!({"track": t.0, "comments": mark})).map(drop),
+            None => Ok(()),
+        }
     }
 
     // ---- drums ---------------------------------------------------------------------------------

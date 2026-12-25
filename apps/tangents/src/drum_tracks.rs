@@ -3,7 +3,8 @@
 //! clip, its own drum instrument (and kit), its own hits and row mutes, and its own mixer strip.
 //!
 //! A drum track is known by its name: the default by [`Studio::base_drums`] (found as "drums"
-//! when a project opens), the others as "drums N". An audition reaches only its own track (see
+//! when a project opens), the others as "drums N". One given another name by hand is known by a
+//! mark in its comments instead ([`MAIN_MARK`], [`EXTRA_MARK`]; see [`Studio::rename_track`]). An audition reaches only its own track (see
 //! [`Studio::audition_channel`]). Shown top to bottom, the newest added
 //! is on top and the default is last; the mixer and the drum area use that order.
 //!
@@ -12,9 +13,14 @@
 //! they come back too.
 
 use crate::model::drums::{self, ROWS, RowMutes};
-use crate::studio::{Res, Studio};
+use crate::studio::{DRUM_TRACK, Res, Studio};
 use serde_json::json;
-use soundcraft_engine::model::{ClipId, TrackId};
+use soundcraft_engine::model::{ClipId, Track, TrackId};
+
+/// The comments of a drum track that no longer has a drum track's name: the default one's, an
+/// added one's.
+pub const MAIN_MARK: &str = "tangents main drums";
+pub const EXTRA_MARK: &str = "tangents drums";
 
 /// A drum track and its clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +32,17 @@ pub struct DrumTrack {
 /// Whether `name` is an added drum track's ("drums 2"...).
 pub fn is_extra_name(name: &str) -> bool {
     name.strip_prefix("drums ").is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n >= 2))
+}
+
+/// Whether `t` is an added drum track, by its mark or its name.
+pub fn is_extra(t: &Track) -> bool {
+    t.comments == EXTRA_MARK || (is_extra_name(&t.name) && t.comments != MAIN_MARK)
+}
+
+/// The default drum track among a session's `instruments`, by its mark, else its name.
+pub fn main_among<'a>(instruments: impl IntoIterator<Item = &'a Track> + Clone) -> Option<&'a Track> {
+    let named = |t: &&Track| t.name == DRUM_TRACK && t.comments != EXTRA_MARK;
+    instruments.clone().into_iter().find(|t| t.comments == MAIN_MARK).or_else(|| instruments.into_iter().find(named))
 }
 
 /// The rows a drum track shows with "hide unused" on: those with hits, and the muted ones (a
@@ -45,7 +62,7 @@ impl Studio {
     pub fn drum_tracks(&self) -> Vec<DrumTrack> {
         let s = self.engine.session();
         let with_clip = |t: &soundcraft_engine::model::Track| t.clips().first().map(|c| DrumTrack { track: t.id, clip: c.id });
-        let mut out: Vec<DrumTrack> = s.tracks.iter().filter(|t| t.instrument.is_some() && is_extra_name(&t.name)).filter_map(with_clip).collect();
+        let mut out: Vec<DrumTrack> = s.tracks.iter().filter(|t| t.instrument.is_some() && t.id != self.base_drums && is_extra(t)).filter_map(with_clip).collect();
         out.reverse();
         out.extend(s.track(self.base_drums).and_then(with_clip));
         out

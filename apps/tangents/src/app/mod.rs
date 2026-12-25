@@ -34,6 +34,7 @@ mod bend;
 mod block_chords;
 mod block_voices;
 mod groups;
+mod head_name;
 mod head_switch;
 mod brick;
 mod brush;
@@ -312,6 +313,8 @@ pub enum Message {
     SetMode(String),
     /// The key panel (see `key_panel`).
     KeyPanel(key_panel::KeyMsg),
+    /// The inspected track's name edited in the inspector's head (see `head_name`).
+    HeadName(head_name::NameMsg),
     /// tg-mid's sound row and picker (see `panel::mid`).
     Mid(panel::mid::MidMsg),
     ModeFilter(String),
@@ -705,6 +708,8 @@ pub struct Tangents {
     /// The unrounded tempo of a drag on the tempo field (its undo key is `tempo_key`).
     tempo_drag: Option<f64>,
     name_text: String,
+    /// The inspected track's name while it is typed (see `head_name`).
+    head_name: Option<head_name::Typing>,
     /// A project whose delete button was pressed once.
     delete_armed: Option<String>,
     hosted: Vec<Plugin>,
@@ -2191,6 +2196,7 @@ impl Tangents {
             hits: studio.drum_hits(),
             tempo_text: fmt_bpm(studio.bpm()),
             name_text: projects.meta.name.clone(),
+            head_name: None,
             studio: scoped::Scoped::new(studio, &scope_on),
             player: scoped::Scoped::new(player, &scope_on),
             scope_on: std::sync::Arc::clone(&scope_on),
@@ -2408,6 +2414,7 @@ impl Tangents {
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
         self.settings_side_follow();
+        self.head_name_follow();
         self.nav_after(screen_before);
         if let Some(m) = &control {
             self.movement_after(m);
@@ -2504,6 +2511,7 @@ impl Tangents {
         match message {
             Message::Ctx(m) => return self.ctx_msg(m),
             Message::KeyPanel(m) => return self.key_msg(m),
+            Message::HeadName(m) => return self.head_name_msg(m),
             Message::Mid(m) => return self.mid_msg(m),
             Message::Hot(m) => return self.hot_msg(m),
             Message::Insp(m) => return self.insp_msg(m),

@@ -174,7 +174,7 @@ fn made(s: &Session, meta: &ProjectFile, detail: Detail) -> Whole {
 
     let rolls = crate::app::roll_tracks::rolls_in(&meta.tracks);
     let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
-    let base_drums = instruments.iter().find(|t| t.name == crate::studio::DRUM_TRACK).or_else(|| instruments.get(1)).map(|t| t.id);
+    let base_drums = crate::drum_tracks::main_among(instruments.iter().copied()).or_else(|| instruments.get(1).copied()).map(|t| t.id);
     let kind = |t: &soundcraft_engine::model::Track| -> Option<Kind> {
         // A multitrack group is one audio track, its channels none (see `crate::multitrack`).
         if crate::multitrack::is_member(t) {
@@ -183,7 +183,7 @@ fn made(s: &Session, meta: &ProjectFile, detail: Detail) -> Whole {
             Some(Kind::Audio)
         } else if t.instrument.is_none() {
             None
-        } else if Some(t.id) == base_drums || crate::drum_tracks::is_extra_name(&t.name) {
+        } else if Some(t.id) == base_drums || crate::drum_tracks::is_extra(t) {
             Some(Kind::Drums)
         } else if rolls.contains(&t.id) {
             Some(Kind::Roll)

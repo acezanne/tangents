@@ -13,8 +13,8 @@
 //! - Beside the bodies a drag turns the view, a right or shift drag pans it, a double click goes
 //!   home.
 //!
-//! The app round it is dimmed as far as [`View::aura`] says, inside [`View::room`]. Its controls lie
-//! under it wherever it is turned or scaled to (see [`float`]). [`still`] is a small picture of it, and
+//! The app round it and round its controls is dimmed as far as [`View::aura`] says, inside
+//! [`View::room`]. Its controls lie under it wherever it is turned or scaled to (see [`float`]). [`still`] is a small picture of it, and
 //! [`wire`] one in lines.
 //!
 //! - [`scene`]: the shape as it stands, and what the pointer is on;
@@ -135,6 +135,8 @@ pub struct State {
     last: Option<(Instant, Point)>,
     pace: f32,
     alt: bool,
+    /// Where its controls lie within the view (set as they are laid out, see [`float`]).
+    bar: Rectangle,
 }
 
 /// The view's first camera.
@@ -146,7 +148,7 @@ fn first() -> Camera {
 
 impl Default for State {
     fn default() -> Self {
-        State { view: object3d::State::new(first()), sim: Sim::default(), hold: None, seen: None, last: None, pace: 0.0, alt: false }
+        State { view: object3d::State::new(first()), sim: Sim::default(), hold: None, seen: None, last: None, pace: 0.0, alt: false, bar: Rectangle::with_size(Size::ZERO) }
     }
 }
 
@@ -426,7 +428,8 @@ impl<M> shader::Program<M> for View<'_, M> {
         let inside = Rectangle::with_size(bounds.size());
         let [left, top, right, bottom] = self.room;
         let room = Rectangle { x: left, y: top, width: (bounds.width - left - right).max(0.0), height: (bounds.height - top - bottom).max(0.0) };
-        let aura = Aura { amount: self.aura, about: seen_box(&l, cam, inside), room, back: [self.back.r, self.back.g, self.back.b] };
+        let back = [self.back.r, self.back.g, self.back.b];
+        let aura = Aura { amount: self.aura, about: seen_box(&l, cam, inside), bar: state.bar, room, back };
         let dips = state.sim.dips.map(|d| d.at);
         let shape = Shape { c: &self.contraption, l: &l, poses: &state.sim.bodies, handles: &self.handles, dips, springs: self.springs };
         shape.draw(FLOATING, frame(cam, bounds.size(), [self.body, self.inlay], self.dark), aura)

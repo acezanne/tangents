@@ -200,7 +200,12 @@ impl Tangents {
                     self.peek_over(on);
                 }
             }
-            InspMsg::Button(down) => self.peek_button(down),
+            InspMsg::Button(down) => {
+                self.peek_button(down);
+                if down {
+                    return self.head_name_press();
+                }
+            }
         }
         Task::none()
     }
