@@ -402,6 +402,8 @@ pub struct View {
     pub tuners: Vec<(crate::model::mix::Channel, usize)>,
     /// The tg-basics shown on their send side (see `app::basics::Path`), by channel and slot.
     pub basics_send: Vec<(crate::model::mix::Channel, usize)>,
+    /// The drum tracks whose chain b the panel shows (see `app::drum_fx`): the view's, not saved.
+    pub chain_b: Vec<u64>,
     pub fx_filter: String,
     /// The aux return whose effect's parameters show (main tab).
     pub aux_open: Option<usize>,
@@ -506,6 +508,7 @@ impl Default for View {
             fx_open: None,
             tuners: Vec::new(),
             basics_send: Vec::new(),
+            chain_b: Vec::new(),
             fx_filter: String::new(),
             aux_open: None,
             head_open: None,

@@ -194,6 +194,8 @@ impl Tangents {
                     self.studio.insert(s.ch, slot).is_some_and(|i| i.bypass)
                 };
                 let name = if send { format!("{} · send", self.fx_name(plugin)) } else { self.fx_name(plugin) };
+                // Among the hotspots, which show no switch, one on a drum track's chain b says so.
+                let name = if s.hot && self.studio.on_chain_b(s.ch, slot) { format!("{name} · b") } else { name };
                 let press = if send { Message::Mix(MixMsg::BasicsSet(s.ch, slot, "send.bypass", if bypass { 0.0 } else { 1.0 })) } else { Message::Mix(MixMsg::Bypass(slot)) };
                 let lit = if send { self.channel_color(Channel::Aux(0)) } else { theme::accent() };
                 // The effect's name is its on/off switch (lit: it plays; hollow: bypassed).
@@ -240,7 +242,7 @@ impl Tangents {
                 let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");
                 let info = soundcraft_dsp::plugin_info(DRUM_SAMPLER);
                 let full = info.and_then(|i| i.param(&format!("{pad}_level"))).map_or(pad, |p| p.name.trim_end_matches(" Level"));
-                (words(format!("{pad} · {}", full.to_lowercase())), Vec::new())
+                (words(format!("{pad} · {}", full.to_lowercase())), self.pad_chain(s.track).into_iter().collect())
             }
             RowKind::Plugin => {
                 let id = self.studio.instrument(s.track);

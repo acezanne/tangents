@@ -194,7 +194,12 @@ impl Tangents {
         let s = self.studio.engine.session();
         let track = s.track(t);
         let set = settings::of(&self.projects.meta.tracks, t.0);
-        let effects: Vec<&str> = track.map(|tr| tr.mixer.inserts.iter().flatten().map(|i| i.plugin.as_str()).collect()).unwrap_or_default();
+        // A drum track's two chains apart (see `drum_fx`).
+        let chain = |b: bool| -> Vec<&str> {
+            let on = |tr: &soundcraft_engine::model::Track, i: &soundcraft_engine::model::Insert| soundcraft_mix::drum_chains::on_b(tr, i) == b;
+            track.map(|tr| tr.mixer.inserts.iter().flatten().filter(|i| on(tr, i)).map(|i| i.plugin.as_str()).collect()).unwrap_or_default()
+        };
+        let (effects, effects_b) = (chain(false), chain(true));
         let kind = self.kind_of(t);
         let mut v = json!({
             "id": t.0,
@@ -205,6 +210,10 @@ impl Tangents {
             "effects": effects,
         });
         let Some(o) = v.as_object_mut() else { return v };
+        let rows_b = self.studio.rows_b(t);
+        if rows_b != 0 || !effects_b.is_empty() {
+            o.insert("chain_b".into(), json!({"rows": crate::drum_fx::names(rows_b), "effects": effects_b}));
+        }
         if let Some(k) = &set.kit {
             o.insert("kit".into(), json!(k.id));
         }
@@ -869,6 +878,10 @@ fn track_line(t: &Value) -> String {
     let fx: Vec<&str> = t["effects"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     if !fx.is_empty() {
         parts.push(format!("fx {}", fx.join(", ")));
+    }
+    let b = |k: &str| t["chain_b"][k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    if t["chain_b"].is_object() {
+        parts.push(format!("chain b ({}) {}", b("rows"), b("effects")).trim_end().to_string());
     }
     parts.join(" · ")
 }

@@ -116,7 +116,7 @@ impl Tangents {
             }),
             ..soundcraft_dsp::BrickReading::default()
         };
-        let d = self.meters.bricks.entry(t).or_default();
+        let d = self.meters.fx.bricks.entry(t).or_default();
         d.feed(slot, reading);
         d.step(1.0);
         self.meters.frozen = true;
@@ -278,7 +278,7 @@ mod tests {
             now += std::time::Duration::from_millis(11);
             meters.tick(&player, now);
         }
-        let d = meters.bricks.get(&t).copied().expect("a display for main");
+        let d = meters.fx.bricks.get(&t).copied().expect("a display for main");
         assert_eq!(d.slot, slot);
         assert!(d.reading.gain_reduction_db > 3.0, "{}", d.reading.gain_reduction_db);
         assert!(d.reading.momentary_lufs > -30.0, "{}", d.reading.momentary_lufs);

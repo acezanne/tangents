@@ -18,7 +18,7 @@
 //! Like the piano roll it only draws and reports the pointer ([`DrumInput`]); the app decides.
 
 use crate::model::drum_select::Layout;
-use crate::model::drums::{AUDITION_W, DrumMap, GutterZone, OVERVIEW_H, ROWS, RowMutes, gutter_zone, row_at_in, row_top_in};
+use crate::model::drums::{AUDITION_W, CHAIN_W, DrumMap, GutterZone, OVERVIEW_H, ROWS, RowMutes, gutter_zone, row_at_in, row_top_in};
 use crate::model::viewport::GUTTER;
 
 /// Where a row name's LED sits (its centre), before the name: under the track header's fold
@@ -175,6 +175,9 @@ pub struct DrumGrid<'a> {
     /// The computer keyboard plays the pads (the track's recording helper is open): each row's
     /// key letter shows faintly by its name (see `model::drum_take`).
     pub keys: bool,
+    /// The rows on effect chain b (bit n: row n), each row with its a/b mark (see `app::drum_fx`);
+    /// None: the track's device cannot be split, no marks.
+    pub chains: Option<u16>,
 }
 
 /// The hits' grid in a canvas `size` big: right of the row names, to the end of the arrangement.
@@ -214,6 +217,16 @@ impl DrumGrid<'_> {
     /// The grid's geometry, to find hits by points.
     pub fn layout(&self) -> Layout<'_> {
         Layout { rows: &self.rows, row_h: self.row_h, vp: self.time.vp, steps: self.time.steps }
+    }
+
+    /// The part of row `row`'s gutter cell at `x`.
+    fn zone(&self, x: f32, row: usize) -> Option<GutterZone> {
+        gutter_zone(x, self.chain_mark(row).is_some())
+    }
+
+    /// Whether row `row` is on chain b (None: it has no mark; a row with no sound has none).
+    fn chain_mark(&self, row: usize) -> Option<bool> {
+        self.chains.filter(|_| self.map.sounds(row)).map(|b| crate::drum_fx::has(b, row))
     }
 
     fn body_h(&self) -> f32 {
@@ -340,6 +353,36 @@ impl DrumGrid<'_> {
                 // "no sound yet": a short dash before the LED.
                 f.fill_rectangle(Point::new(DASH_X, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), ink(80));
             }
+            if let Some(b) = self.chain_mark(row) {
+                self.draw_chain_mark(f, y, b, false);
+            }
+        }
+    }
+
+    /// A row's a/b mark, its top at `y`: b in ink in a thin frame, a a faint letter; brighter with
+    /// the pointer over it. A row too low for a letter keeps b's frame alone, small.
+    fn draw_chain_mark(&self, f: &mut Frame, y: f32, b: bool, hover: bool) {
+        let at = Point::new(CHAIN_W / 2.0, y + self.row_h / 2.0);
+        let letters = self.row_h >= 11.0;
+        let side = if letters { 11.0 } else { 4.0 };
+        let cell = Rectangle { x: (at.x - side / 2.0).round() + 0.5, y: (at.y - side / 2.0).round() + 0.5, width: side - 1.0, height: side - 1.0 };
+        if hover {
+            f.fill_rectangle(cell.position(), cell.size(), ink(28));
+        }
+        if b {
+            f.stroke(&Path::rounded_rectangle(cell.position(), cell.size(), 2.0.into()), Stroke::default().with_width(1.0).with_color(theme::text_dim()));
+        }
+        if letters {
+            let color = if b || hover { theme::text() } else { theme::text_faint() };
+            label(f, if b { "b" } else { "a" }, Point::new(cell.center_x(), at.y + 0.5), 9.0, color, Alignment::Center);
+        }
+    }
+
+    /// The mark of the row the pointer is over it.
+    fn draw_chain_hover(&self, f: &mut Frame, hover: Option<Hover>) {
+        let Some((row, Some(GutterZone::Chain))) = hover else { return };
+        if let (Some(y), Some(b)) = (self.top(row), self.chain_mark(row)) {
+            self.draw_chain_mark(f, y, b, true);
         }
     }
 
@@ -598,7 +641,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                     None
                 } else {
                     at.filter(|p| p.x <= timeline::right(size.width))
-                        .and_then(|p| row_at_in(&self.rows, p.y, self.row_h).map(|r| (r, gutter_zone(p.x))))
+                        .and_then(|p| row_at_in(&self.rows, p.y, self.row_h).map(|r| (r, self.zone(p.x, r))))
                 };
                 let on_grid = at.filter(|_| matches!(hover, Some((_, None))));
                 let hit = on_grid.and_then(|p| self.layout().hit_at(self.hits, p.x, p.y));
@@ -661,6 +704,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             let hits_key = key(&|h| {
                 (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom)
                     .hash(h);
+                self.chains.hash(h);
                 self.repeats.hash(h);
                 for m in &self.timing {
                     (m.0, m.1, m.2.to_bits(), m.3).hash(h);
@@ -674,6 +718,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             self.draw_lit(&mut live, size);
             self.draw_keys(&mut live, hover);
             self.draw_audition(&mut live, hover);
+            self.draw_chain_hover(&mut live, hover);
             if let Some(m) = self.marquee {
                 self.draw_marquee(&mut live, m);
             }

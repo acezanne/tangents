@@ -353,7 +353,9 @@ impl Tangents {
         for (slot, ins) in t.mixer.inserts.iter().enumerate() {
             let (Some(ins), Ok(slot)) = (ins, u8::try_from(slot)) else { continue };
             let kind = if soundcraft_mix::is_third_party(&ins.plugin) { Kind::Plugin } else { Kind::Effect };
-            let thing = plugin_name(&ins.plugin);
+            // (On a drum track's chain b it says so, see `drum_fx`.)
+            let on_b = soundcraft_mix::drum_chains::on_b(t, ins);
+            let thing = if on_b { format!("{} b", plugin_name(&ins.plugin)) } else { plugin_name(&ins.plugin) };
             for p in plugin_params(&ins.plugin) {
                 let what = What::Param { slot: Slot::Insert { slot, plugin: ins.plugin.clone() }, param: p.id.to_string() };
                 push(&thing, &p.name.to_lowercase(), kind, what);

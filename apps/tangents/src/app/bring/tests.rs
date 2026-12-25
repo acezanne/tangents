@@ -83,6 +83,8 @@ fn donor(a: &mut App) -> String {
     let ch = a.studio.drum_channel(d2);
     let slot = a.studio.action("fx", |s, k| s.add_effect(k, ch, "saturator")).unwrap();
     a.studio.action("drive", |s, k| s.set_fx_param(k, ch, slot, "drive", 12.0)).unwrap();
+    // Its snare past the saturator, on chain b.
+    a.studio.action("row", |s, k| s.set_rows_b(k, d2, 0b10)).unwrap();
     a.studio.action("send", |s, k| s.set_send(k, ch, 0, -9.0)).unwrap();
     a.studio.action("vol", |s, k| s.set_volume(k, ch, -4.0)).unwrap();
     let mut all = a.projects.meta.tracks.clone();
@@ -163,6 +165,7 @@ fn tracks_come_over_whole_sound_the_same_and_undo_in_one_step() {
     assert_eq!(st.lineage, Some(format!("{from}:{}", d2.0)), "the same track across projects");
     assert_eq!(a.projects.meta.colors.get(&n2.0.to_string()).map(String::as_str), Some("#336699"));
     assert!(a.studio.row_mutes_of(n2)[3]);
+    assert_eq!(a.studio.rows_b(n2), 0b10);
     assert_eq!(a.studio.effects(a.studio.drum_channel(n2)).len(), 2, "its tg-basics and saturator");
     assert!(a.studio.aux_track(0).is_some(), "the aux it sends to is here");
     // The instrument: its shapes after mine, its rows on it.

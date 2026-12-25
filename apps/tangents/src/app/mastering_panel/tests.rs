@@ -180,8 +180,8 @@ fn a_recording_keeps_its_own_mastering_and_never_touches_the_projects() {
     // Listened to: from the file, through the chain, with its meters.
     let _ = a.update(Message::TogglePlay);
     tick_for(&mut a, 150);
-    assert!(Scoped::alt(&a.meters).is_some_and(|m| !m.bricks.is_empty()));
-    assert!(a.meters.bricks.is_empty() || !a.player.is_playing(), "not the project's");
+    assert!(Scoped::alt(&a.meters).is_some_and(|m| !m.fx.bricks.is_empty()));
+    assert!(a.meters.fx.bricks.is_empty() || !a.player.is_playing(), "not the project's");
     in_panel(&mut a, MixMsg::Bypass(0));
     let second = export(&mut a, "two.wav");
     assert_eq!(first.len(), second.len());

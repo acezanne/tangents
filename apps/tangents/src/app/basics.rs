@@ -127,7 +127,7 @@ impl Tangents {
     /// Whether `ch`'s tg-basics in `slot` has a send side: the channel's first tg-basics (the one
     /// the mixer runs on the send path).
     pub(super) fn basics_sends(&self, ch: Channel, slot: usize) -> bool {
-        self.studio.effects(ch).iter().find(|f| f.plugin == BASICS_INFO.id).is_some_and(|f| f.slot == slot)
+        self.studio.chain(ch, false).iter().find(|f| f.plugin == BASICS_INFO.id).is_some_and(|f| f.slot == slot)
     }
 
     /// Whether side `path` of `ch`'s tg-basics in `slot` does anything (for the dot on the side

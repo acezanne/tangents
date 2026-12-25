@@ -66,6 +66,7 @@ pub mod controllers;
 mod device;
 mod device_view;
 pub mod devices;
+mod drum_fx;
 mod drum_variations;
 mod drums;
 pub mod drum_record;
@@ -1165,6 +1166,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         app.sync();
         return ok;
     }
+    if let Some(done) = app.look_drum_chains(name) {
+        return done;
+    }
     if let Some(what) = name.strip_prefix("auto:") {
         return app.look_auto(what);
     }
@@ -1800,7 +1804,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 app.report(r);
                 if let Some(t) = app.studio.channel_track(ch) {
                     let reading = soundcraft_dsp::ChopReading { repeat: Some("1/16"), phase: 0.4, shift: -2, sounding: [true, false] };
-                    app.meters.chops.insert(t, (slot, reading));
+                    app.meters.fx.chops.insert(t, (slot, reading));
                     app.meters.frozen = true;
                 }
                 let _ = app.update(Message::Chop(chop::ChopMsg::Hold(ch, slot, 0, true)));
@@ -1835,7 +1839,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 let shown = if name == "sunnnnnnn-tuner" { (40, 4.0) } else { (45, -1.0) };
                 let mut tuner = crate::ui::sunnnnnnn::Tuner::default();
                 (tuner.slot, tuner.shown) = (slot, Some(shown));
-                app.meters.amps.insert(t, tuner);
+                app.meters.fx.amps.insert(t, tuner);
                 app.meters.frozen = true;
             }
             return true;
@@ -1920,7 +1924,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 app.report(r);
                 if let Some(t) = app.studio.channel_track(ch) {
                     let reading = soundcraft_dsp::BasicsReading { gr_db: 6.5, makeup_db: 4.0 };
-                    app.meters.basics.insert(t, (slot, reading));
+                    app.meters.fx.basics.insert(t, (slot, reading));
                     app.meters.frozen = true;
                 }
             }
@@ -1969,7 +1973,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-duck").map(|f| f.slot) else { return false };
             if let Some(t) = app.studio.channel_track(ch) {
                 let trace = duck::look_trace(&app.studio, ch, slot);
-                app.meters.ducks.insert(t, trace);
+                app.meters.fx.ducks.insert(t, trace);
                 app.meters.frozen = true;
             }
             match name {

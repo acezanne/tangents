@@ -231,7 +231,8 @@ impl Tangents {
         if ch == Channel::Main {
             rows.extend((0..crate::mixer::AUX.len()).filter(|n| self.studio.aux_effect(*n).is_some()).map(RowKind::Aux));
         }
-        rows.extend(self.studio.effects(ch).into_iter().map(|f| RowKind::Fx(f.slot, f.plugin)));
+        // (A drum track's chain a, then its b, see `drum_fx`.)
+        rows.extend([false, true].into_iter().flat_map(|b| self.studio.chain(ch, b)).map(|f| RowKind::Fx(f.slot, f.plugin)));
         rows
     }
 

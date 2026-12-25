@@ -1228,7 +1228,7 @@ impl Tangents {
         // Each effect a row (see `rows`): its header (its switch, gamepad, bin, flame and
         // chevron) over its controls while open.
         let s = self.scope(ch, false);
-        let chain = self.studio.effects(ch);
+        let chain = self.chain_shown(ch);
         let slots: Vec<usize> = chain.iter().map(|fx| fx.slot).collect();
         let kinds: Vec<RowKind> = chain.into_iter().map(|fx| RowKind::Fx(fx.slot, fx.plugin)).collect();
         let on_menu = move |k: usize, at| Message::Ctx(super::context::CtxMsg::FxMenu(ch, slots.get(k).copied().unwrap_or(usize::MAX), at));
@@ -1236,7 +1236,9 @@ impl Tangents {
         // Their headers drag them into another order (see `fx_order`).
         if ch != Channel::Main {
             let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &kinds), None, move |from, to, _| mix(MixMsg::MoveFx(ch, from, to)), on_menu);
-            return column![caption("fx"), container(rows).padding(space), self.add_fx_row(false)].spacing(6).into();
+            // A drum track has two chains, one shown (see `drum_fx`).
+            let head = if matches!(ch, Channel::Drums | Channel::DrumTrack(_)) { self.chain_head(ch) } else { caption("fx") };
+            return column![head, container(rows).padding(space), self.add_fx_row(false)].spacing(6).into();
         }
         let place = |from, to, mastering| mix(MixMsg::PlaceFx(from, to, mastering));
         // A mixdown's own chain is mastering only (see `mastering_panel`).
@@ -1303,7 +1305,7 @@ impl Tangents {
     /// tg-brick: its pad over the brick display, and the loudness switch and readout.
     fn brick(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         let (character, amount) = self.brick_at(ch, slot);
-        let shown = self.studio.channel_track(ch).and_then(|t| self.meters.bricks.get(&t)).filter(|d| d.slot == slot).copied();
+        let shown = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).bricks.get(&t)).filter(|d| d.slot == slot).copied();
         let d = shown.unwrap_or_default();
         let automated = ["amount", "character"].iter().any(|id| self.studio.fx_automated(ch, slot, id));
         let route = self.pad_glide(&pad_press(self.fx_axes(ch, slot, &["character", "amount"])), (character, amount));
@@ -1591,7 +1593,7 @@ impl Tangents {
         let head =
             row![pick, space().width(Length::Fill), switch("sync", "sync", sync), switch("hold", "hold", hold)].spacing(6).align_y(Alignment::Center);
         let (rate, intensity) = self.pad_at(ch, slot, DUB_PAD, DUB_RESET);
-        let display = self.studio.channel_track(ch).and_then(|t| self.meters.dubs.get(&t)).filter(|d| d.slot == slot).copied();
+        let display = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).dubs.get(&t)).filter(|d| d.slot == slot).copied();
         let pad = crate::ui::dub::Pad {
             rate,
             intensity,
@@ -1643,7 +1645,7 @@ impl Tangents {
             move |i| mix(MixMsg::DuckSet(ch, slot, "sync", i as f32)),
         );
         let head = row![caption("ducked by"), pick, space().width(Length::Fill), switch].spacing(6).align_y(Alignment::Center);
-        let trace = self.studio.channel_track(ch).and_then(|t| self.meters.ducks.get(&t)).filter(|d| d.slot == slot).copied();
+        let trace = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).ducks.get(&t)).filter(|d| d.slot == slot).copied();
         let pad = |which: Which| {
             let (x, y) = self.pad_at(ch, slot, which.ids(), which.reset());
             let p = duck_ui::Pad {
@@ -1690,7 +1692,7 @@ impl Tangents {
         let side = self.pad_side(true);
         use crate::ui::chop::{self as chop_ui, Which};
         let target = Target::Fx(ch, slot);
-        let reading = self.studio.channel_track(ch).and_then(|t| self.meters.chops.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
+        let reading = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).chops.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r);
         // The filters as the triggers play them: up closes (at rest open).
         let filter = |id: &'static str, short: &str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
@@ -1786,7 +1788,7 @@ impl Tangents {
         // The graph as tall as a pad and as wide as two, the filters' sliders beside it.
         let top = pads::flanked_one(inner, side, filter("lowpass", "lp"), pads::wide(Some("eq"), graph, (String::new(), String::new()), side), filter("highpass", "hp"));
         let reading = match path {
-            Path::Channel => self.studio.channel_track(ch).and_then(|t| self.meters.basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r),
+            Path::Channel => self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).basics.get(&t)).filter(|(s, _)| *s == slot).map(|(_, r)| *r),
             Path::Send => self.studio.channel_track(ch).and_then(|t| self.meters.basics_send.get(&t)).copied(),
         };
         let v = |own: &'static str| self.studio.fx_param(ch, slot, id(own)).unwrap_or_else(|| BASICS_INFO.param(own).map_or(0.0, |p| p.default));
@@ -2029,7 +2031,7 @@ impl Tangents {
     fn sunnnnnnn_tuner(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         use crate::ui::sunnnnnnn::{self as amp_ui, IN_TUNE};
         let open = self.view.tuners.contains(&(ch, slot));
-        let shown = self.studio.channel_track(ch).and_then(|t| self.meters.amps.get(&t)).filter(|t| t.slot == slot).and_then(|t| t.shown);
+        let shown = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).amps.get(&t)).filter(|t| t.slot == slot).and_then(|t| t.shown);
         let (note, cents) = amp_ui::tuner_words(shown);
         let colour = match shown {
             Some((n, _)) => crate::ui::note_colour::of(n),
@@ -2229,7 +2231,7 @@ impl Tangents {
     /// and the key it tunes to (the project's, or its own with the override on).
     fn tune(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         use crate::ui::tune::{self as tune_ui, Which};
-        let trace = self.studio.channel_track(ch).and_then(|t| self.meters.tunes.get(&t)).filter(|d| d.slot == slot).copied();
+        let trace = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).tunes.get(&t)).filter(|d| d.slot == slot).copied();
         let own = self.studio.fx_param(ch, slot, "override").unwrap_or(0.0) >= 0.5;
         let (p_root, p_mode) = self.studio.key();
         let (root, mode) = if own {

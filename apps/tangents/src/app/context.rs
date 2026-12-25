@@ -596,7 +596,7 @@ impl Tangents {
     /// mastering preview" / "move to inserts" (not for an effect that is always mastering),
     /// "create to-do".
     fn fx_menu(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
-        let chain = self.studio.effects(ch);
+        let chain = self.studio.chain(ch, self.studio.on_chain_b(ch, slot));
         let at = chain.iter().position(|f| f.slot == slot);
         let main = ch == Channel::Main;
         let (inserts, stays) = (self.studio.main_inserts(), at.and_then(|a| chain.get(a)).is_some_and(|f| soundcraft_mix::mastering::always(&f.plugin)));
