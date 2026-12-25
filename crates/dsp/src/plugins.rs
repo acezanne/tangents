@@ -12,6 +12,7 @@ pub mod dynamics;
 pub mod eq;
 pub mod freq_shifter;
 pub mod harmonic;
+pub mod matching;
 pub mod mid;
 pub mod modulation;
 pub mod noise;
@@ -33,6 +34,7 @@ use crate::{Plugin, PluginInfo};
 pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &basics::BASICS_INFO,
     &brick::BRICK_INFO,
+    &matching::MATCH_INFO,
     &tune::TUNE_INFO,
     &space::SPACE_INFO,
     &dub::DUB_INFO,
@@ -82,6 +84,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
     Some(match id {
         "tg-basics" => Box::new(basics::Basics::new()),
         "tg-brick" => Box::new(brick::Brick::new()),
+        "tg-match" => Box::new(matching::Match::new()),
         "tg-tune" => Box::new(tune::Tune::new()),
         "tg-space" => Box::new(space::Space::new()),
         "tg-dub" => Box::new(dub::Dub::new()),
