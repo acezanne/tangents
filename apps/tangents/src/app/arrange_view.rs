@@ -214,6 +214,10 @@ impl ArrView {
         }
     }
 
+    pub(super) fn has_row(&self, track: u64) -> bool {
+        self.rows.iter().any(|r| r.id == track)
+    }
+
     /// The row and the block of clip `clip`.
     fn block(&self, clip: u64) -> Option<(&Row, &Block)> {
         self.rows.iter().find_map(|r| r.blocks.iter().find(|b| b.id == clip).map(|b| (r, b)))
@@ -1037,7 +1041,7 @@ fn wav_header(rate: u32, frames: usize) -> Vec<u8> {
 fn notes_of(m: &ArrangeMeta, size: f32) -> Element<'_, Message> {
     let mut col = Column::new().spacing(3);
     if let Some(c) = m.comparison_text() {
-        let ok = m.comparison.as_ref().is_some_and(|c| c.matches);
+        let ok = m.edited.is_some() || m.comparison.as_ref().is_some_and(|c| c.matches);
         col = col.push(text(c).type_size(size).color(if ok { theme::text_dim() } else { theme::error() }));
     }
     if !m.not_carried.is_empty() {
@@ -1260,7 +1264,7 @@ impl Lanes<'_> {
 
     /// A press in a lane: a point taken (or removed with `gone`), a new one made, or the
     /// pencil put down.
-    fn lane_press(&self, state: &mut Press, r: &Row, l: &Lane, y0: f32, p: Point, w: f32, gone: bool) -> Option<Message> {
+    fn lane_press(&self, state: &mut Press, (r, l, y0): (&Row, &Lane, f32), p: Point, w: f32, gone: bool) -> Option<Message> {
         let a = |m: ArrMsg| Message::Sess(SessMsg::Arr(m));
         self.v.live.as_ref()?;
         let near = l.pts.iter().position(|(at, v)| (self.x_of(*at as f64, w) - p.x).abs() <= NEAR && (Self::lane_y(l, y0, *v) - p.y).abs() <= NEAR);
@@ -1534,14 +1538,14 @@ impl canvas::Program<Message> for Lanes<'_> {
                         }
                         take(ArrMsg::Select(Some(b.id)))
                     }
-                    Under::Lane(r, l, y0) => self.lane_press(state, r, l, y0, p, w, state.mods.alt()).map(|m| Action::publish(m).and_capture()),
+                    Under::Lane(r, l, y0) => self.lane_press(state, (r, l, y0), p, w, state.mods.alt()).map(|m| Action::publish(m).and_capture()),
                     Under::Nothing => None,
                 }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let p = cursor.position_in(bounds)?;
                 match self.under(p, w) {
-                    Under::Lane(r, l, y0) => self.lane_press(state, r, l, y0, p, w, true).map(|m| Action::publish(m).and_capture()),
+                    Under::Lane(r, l, y0) => self.lane_press(state, (r, l, y0), p, w, true).map(|m| Action::publish(m).and_capture()),
                     _ => None,
                 }
             }

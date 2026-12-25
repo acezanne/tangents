@@ -2939,8 +2939,9 @@ impl Tangents {
         self.poll_editor();
         // The piano room's sound is kept too (see `piano_room::doc`).
         self.room_save();
-        // And a mixdown's mastering.
+        // And a mixdown's mastering, and its arrangement as edited.
         self.master_save();
+        self.arr_save_now();
         // So is what was played there (see `piano_room::capture`).
         self.room_capture_close();
         if let Err(e) = self.projects.save(&mut self.studio)

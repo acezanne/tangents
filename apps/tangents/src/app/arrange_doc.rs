@@ -69,17 +69,45 @@ impl Live {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
     /// A clip dragged: its start.
-    Move { clip: u64, to: i64 },
+    Move {
+        clip: u64,
+        to: i64,
+    },
     /// A clip's edge dragged: lengthened or shortened.
-    Trim { clip: u64, start: Option<i64>, end: Option<i64> },
+    Trim {
+        clip: u64,
+        start: Option<i64>,
+        end: Option<i64>,
+    },
     /// A track's clip cut in two at a frame.
-    Split { track: u64, at: i64 },
-    Delete { clip: u64 },
+    Split {
+        track: u64,
+        at: i64,
+    },
+    Delete {
+        clip: u64,
+    },
     /// A point of a lane set (new, or the one that was at `was`).
-    Point { track: u64, param: AutoParam, at: i64, value: f32, was: Option<i64> },
-    PointGone { track: u64, param: AutoParam, at: i64 },
+    Point {
+        track: u64,
+        param: AutoParam,
+        at: i64,
+        value: f32,
+        was: Option<i64>,
+    },
+    PointGone {
+        track: u64,
+        param: AutoParam,
+        at: i64,
+    },
     /// The pencil: a point at `at`, the points between it and the one drawn before (`from`) gone.
-    Draw { track: u64, param: AutoParam, from: Option<i64>, at: i64, value: f32 },
+    Draw {
+        track: u64,
+        param: AutoParam,
+        from: Option<i64>,
+        at: i64,
+        value: f32,
+    },
 }
 
 /// A lane's parameter as the engine's commands name it.
@@ -247,6 +275,13 @@ impl Tangents {
             }
             l.tab = ch;
         }
+        // Its track is the row picked in the view (a track with a row).
+        let track = self.studio.channel_track(ch).map(|t| t.0);
+        if let Some(v) = &mut self.sess.arr
+            && let Some(t) = track.filter(|t| v.has_row(*t))
+        {
+            v.row = Some(t);
+        }
     }
 
     /// The arrangement `s` made live: its studio and player beside the project's.
@@ -290,7 +325,12 @@ impl Tangents {
         let Some(mut v) = self.sess.arr.take() else { return };
         // The reader first, so the player's instances go here, on this thread.
         v.listening = None;
-        let Some(live) = v.live.take() else { return };
+        let Some(live) = v.live.take() else {
+            if self.sess.page.is_some() {
+                self.master_open();
+            }
+            return;
+        };
         self.sess.arr = Some(v);
         self.arr_live_end(&live);
         self.arr_save(&live);
@@ -403,7 +443,9 @@ impl Tangents {
 
     /// One edit of the arrangement (see [`Edit`]); `last`: the drag it belongs to ends with it.
     pub(super) fn arr_edit(&mut self, e: &Edit, last: bool) {
-        let Some(frames) = self.sess.arr.as_ref().filter(|v| v.live.is_some()).map(|v| i64::try_from(v.meta.frames).unwrap_or(i64::MAX)) else { return };
+        let Some(frames) = self.sess.arr.as_ref().filter(|v| v.live.is_some()).map(|v| i64::try_from(v.meta.frames).unwrap_or(i64::MAX)) else {
+            return;
+        };
         let Some(s) = Scoped::alt_mut(&mut self.studio) else { return };
         let key = match self.sess.arr.as_ref().and_then(|v| v.live.as_ref()).and_then(|l| l.gesture.clone()) {
             Some(k) => k,
@@ -521,7 +563,8 @@ impl Tangents {
         if matches!(m, Message::Mix(MixMsg::PlayStop(_) | MixMsg::RemoveTrack(_) | MixMsg::DuplicateTrack(_) | MixMsg::PadMute(_))) {
             return Task::none();
         }
-        let structural = matches!(m, Message::Inst(_) | Message::SetInstrument(..) | Message::Mix(MixMsg::AddFx(_) | MixMsg::RemoveFx(_) | MixMsg::MoveFx(..)));
+        let structural =
+            matches!(m, Message::Inst(_) | Message::SetInstrument(..) | Message::Mix(MixMsg::AddFx(_) | MixMsg::RemoveFx(_) | MixMsg::MoveFx(..)));
         if structural {
             self.arr_quiet();
         }
@@ -576,8 +619,12 @@ impl ArrView {
             AutoParam::Pan(_) | AutoParam::SendPan(_) => Some((-1.0, 1.0)),
             AutoParam::Mute | AutoParam::SendMute(_) => Some((0.0, 1.0)),
             AutoParam::Plugin { slot, .. } if *slot == soundcraft_mix::VARIANCE_LANE_SLOT => Some((0.0, 1.0)),
-            AutoParam::Plugin { param, .. } if soundcraft_mix::instrument_lane_param(p).is_some() => t.instrument.as_ref().and_then(|i| info(&i.plugin, param)),
-            AutoParam::Plugin { slot, param } => t.mixer.inserts.get(usize::from(*slot)).and_then(Option::as_ref).and_then(|i| info(&i.plugin, param)),
+            AutoParam::Plugin { param, .. } if soundcraft_mix::instrument_lane_param(p).is_some() => {
+                t.instrument.as_ref().and_then(|i| info(&i.plugin, param))
+            }
+            AutoParam::Plugin { slot, param } => {
+                t.mixer.inserts.get(usize::from(*slot)).and_then(Option::as_ref).and_then(|i| info(&i.plugin, param))
+            }
         };
         known.filter(|(a, b)| b > a).unwrap_or_else(|| {
             let (a, b) = pts.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
