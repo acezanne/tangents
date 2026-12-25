@@ -484,8 +484,13 @@ impl Plugin for Match {
     }
 
     fn set_param(&mut self, id: &str, value: f32) -> bool {
+        let before = self.p.get(id);
         let Some(i) = self.p.set(id, value) else { return false };
         let v = self.p.v(i);
+        // (A value sent again asks for nothing: no kernel is made over for it.)
+        if before.is_some_and(|b| b.to_bits() == v.to_bits()) {
+            return true;
+        }
         match i {
             AMOUNT => self.aim(),
             LEVEL | WIDTH => self.regain = true,

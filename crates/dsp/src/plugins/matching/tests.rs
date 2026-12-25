@@ -374,6 +374,18 @@ fn the_output_does_not_depend_on_the_block_size() {
         assert!(whole.iter().flatten().zip(other.iter().flatten()).all(|(a, b)| a.to_bits() == b.to_bits()), "{sizes:?}");
     }
     assert!(whole[0][30_000..].iter().zip(&x[0][30_000 - 4352..]).any(|(a, b)| (a - b).abs() > 1e-3));
+    // Every value sent again before each block (as a host may) asks for nothing new.
+    let mut m = device(rate, Some(&reference), Some(&mix), &[]);
+    let (mut again, mut at): (Stereo, usize) = ([Vec::new(), Vec::new()], 0);
+    while at < 30_000 {
+        load(&mut m, Some(&reference), Some(&mix));
+        let part = run(&mut m, &[x[0][at..at + 500].to_vec(), x[1][at..at + 500].to_vec()], &[500]);
+        again[0].extend(&part[0]);
+        again[1].extend(&part[1]);
+        at += 500;
+    }
+    let once = run(&mut device(rate, Some(&reference), Some(&mix), &[]), &[x[0][..30_000].to_vec(), x[1][..30_000].to_vec()], &[500]);
+    assert!(once.iter().flatten().zip(again.iter().flatten()).all(|(a, b)| a.to_bits() == b.to_bits()));
     // And started again (as a player and an export start it) it plays the same from the top.
     let mut m = device(rate, Some(&reference), Some(&mix), &[]);
     let first = run(&mut m, &x, &[512]);
