@@ -312,6 +312,14 @@ impl Pickup {
     pub const NONE: Pickup = Pickup { at: Spot::NONE, sense: Sense::Velocity, level: 0.0 };
 }
 
+/// The devices' `source` when they are struck by hand only: no track's notes, only the hand (see
+/// `rig`) and its knocks kept as notes ([`KNOCK`]). Every other value is what it always was (0 the
+/// device's own track, else a track's id); this is the parameter's last, which no track has.
+pub const MANUALLY: f32 = 16_777_215.0;
+/// The variation (see [`crate::Plugin::note_on_variant`]) a kept knock's note names, telling it from
+/// a note played: the last there is. Only a device struck by hand only asks.
+pub const KNOCK: u8 = 63;
+
 /// Which exciters a note strikes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Notes {

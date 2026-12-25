@@ -35,7 +35,7 @@ use crate::ui::xy::XyInput;
 use iced::Element;
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, EXCITER_NOTE, MATERIALS, Notes, Spot, Way, hand, note_at};
+use soundcraft_dsp::plugins::contraption::{Contraption, EXCITER_NOTE, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::pop::aim_value;
 use soundcraft_dsp::plugins::workshop::{self, WORKSHOP_ID};
@@ -147,8 +147,10 @@ pub enum ConMsg {
     Choose(Seat, &'static str, f32),
     /// tg-workshop's body `i` made of `MATERIALS[k]`.
     Material(Seat, usize, usize),
-    /// Whose notes strike an insert: another track (and which of its notes), or none, its own.
+    /// Whose notes strike it: another track (and which of its notes), or none, its own.
     Source(Seat, Option<(TrackId, Option<u8>)>),
+    /// No notes strike it: only clicks on its model, and those kept.
+    Manually(Seat),
     /// The tab shown (tg-plate's), the bench's part shown.
     Tab(PlateTab),
     Bench(Bench),
@@ -280,6 +282,11 @@ impl Tangents {
         self.moved_or(&super::bind::knob_press(self.con_axes(seat, &[id])), 0, set.unwrap_or(p.default))
     }
 
+    /// Whether the device at `seat` is struck by hand only.
+    pub(super) fn con_manually(&self, seat: Seat) -> bool {
+        self.con_info(seat).is_some_and(|info| self.con_value(seat, info, "source") == MANUALLY)
+    }
+
     /// The contraption at `seat` as it is now.
     pub(super) fn con_now(&self, seat: Seat) -> Option<(&'static PluginInfo, Contraption)> {
         let info = self.con_info(seat)?;
@@ -288,7 +295,8 @@ impl Tangents {
     }
 
     /// The device at `seat` as another track's instrument would be it, struck by its notes place by
-    /// place: its plugin, and its parameters as they are set (but whose notes strike it).
+    /// place: its plugin, and its parameters as they are set (but whose notes strike it:
+    /// kept only if nobody's do).
     pub(super) fn con_settings(&self, seat: Seat) -> Option<(&'static str, Vec<(&'static str, f32)>)> {
         let info = self.con_info(seat)?;
         let own = self.studio.channel_track(seat.ch);
@@ -296,7 +304,8 @@ impl Tangents {
             Some(slot) => self.studio.fx_param(seat.ch, slot, id),
             None => own.and_then(|t| self.studio.param_of(t, id)),
         };
-        let kept = info.params.iter().filter(|p| !["source", "note"].contains(&p.id));
+        let manually = set("source") == Some(MANUALLY);
+        let kept = info.params.iter().filter(|p| p.id != "note" && (p.id != "source" || manually));
         Some((info.id, kept.map(|p| (p.id, if p.id == "notes" { BY_PLACE } else { set(p.id).unwrap_or(p.default) })).collect()))
     }
 
@@ -359,6 +368,10 @@ impl Tangents {
                 let own = self.studio.channel_track(seat.ch);
                 let (track, note) = from.filter(|(t, _)| Some(*t) != own).map_or((0.0, -1.0), |(t, n)| (t.0 as f32, n.map_or(-1.0, f32::from)));
                 self.con_set(seat, "struck by", &[("source", track), ("note", note)]);
+            }
+            ConMsg::Manually(seat) => {
+                self.view.popup = None;
+                self.con_set(seat, "struck by", &[("source", MANUALLY), ("note", -1.0)]);
             }
             ConMsg::Tab(t) => self.contraption.tab = t,
             ConMsg::Bench(b) => self.contraption.bench = b,
@@ -530,7 +543,7 @@ impl Tangents {
         let axes: Vec<_> = marks(&c, plate, insert).iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
         // What was struck last, on the track's own channel or a live key.
         let channel = self.studio.audition_channel(track).saturating_sub(1);
-        let kick = self.audition.held().last_note_on(|_, c| c == channel);
+        let kick = self.audition.held().last_note_on(|_, c| c == channel).filter(|_| !self.con_manually(seat));
         let kick = kick.map(|(at, note, velocity)| Kick { at, note, velocity: f32::from(velocity.min(127)) / 127.0 });
         // An insert's sheet shivers with what its channel plays.
         let shake = if insert && self.player.is_playing() { self.meters.tracks.get(&track).map_or(0.0, |m| m.level) } else { 0.0 };
@@ -565,10 +578,12 @@ impl Tangents {
     /// inspector shown), `plate-fx` (tg-plate on the first instrument's track as an effect),
     /// `workshop` (the first instrument plays tg-workshop), `workshop:<preset>` (so, with one of
     /// its own presets by number), `workshop-<bench>` (so, that part of the bench); each with
-    /// `-open` after it: its contraption floating.
+    /// `-open` after it: its contraption floating. `plate-manually`, `plate-fx-manually`: struck
+    /// "manually", its exciters shown.
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
+        let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
         let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
         let t = self.studio.synth;
@@ -594,6 +609,10 @@ impl Tangents {
                     return false;
                 }
             }
+        }
+        if manually {
+            self.con_msg(ConMsg::Manually(seat));
+            self.con_msg(ConMsg::Tab(PlateTab::Exciters));
         }
         if open {
             self.con_show(seat);

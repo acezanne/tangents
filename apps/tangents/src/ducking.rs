@@ -17,6 +17,7 @@
 
 use crate::model::mix::Channel;
 use crate::studio::{Res, Studio};
+use soundcraft_dsp::plugins::contraption::MANUALLY;
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
 use soundcraft_engine::model::{TrackId, TrackKind};
 
@@ -186,7 +187,8 @@ impl Studio {
             for (slot, ins) in t.mixer.inserts.iter().enumerate() {
                 let Some(ins) = ins.as_ref().filter(|i| listens(&i.plugin)) else { continue };
                 let id = ins.params.get("source").copied().unwrap_or(0.0).round().max(0.0) as u64;
-                if id == 0 {
+                // (No track, or none but the hand: nobody to follow.)
+                if id == 0 || id == MANUALLY as u64 {
                     continue;
                 }
                 let to = if brought {

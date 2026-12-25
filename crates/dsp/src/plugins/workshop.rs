@@ -10,8 +10,8 @@
 //! Raw on purpose: a bench for finding out what is worth making into a device.
 
 use super::contraption::presets::PLATE;
-use super::contraption::{BODIES, Contraption, DETAIL_MAX, HOLDS, Hold, KINDS, Kind, NOTES, Notes, Rig, SENSES, Sense, Spot, TIP_NAMES, WAYS, Way};
-use super::plate::rigged;
+use super::contraption::{BODIES, Contraption, DETAIL_MAX, HOLDS, Hold, KINDS, KNOCK, Kind, MANUALLY, NOTES, Notes, Rig, SENSES, Sense, Spot, TIP_NAMES, WAYS, Way};
+use super::plate::{by_source, rigged};
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -124,7 +124,7 @@ const SHAKER: [ParamInfo; 6] = [
 
 /// The table's parts, in order: [`each`] goes through a contraption the same way.
 const OWN: [ParamInfo; 2] = [lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db), lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent)];
-const KEY: [ParamInfo; 2] = [lin("source", "Source", 0.0, 16_777_215.0, 0.0, Unit::None), lin("note", "Note", -1.0, 127.0, -1.0, Unit::None)];
+const KEY: [ParamInfo; 2] = [lin("source", "Source", 0.0, MANUALLY, 0.0, Unit::None), lin("note", "Note", -1.0, 127.0, -1.0, Unit::None)];
 const PARTS: [&[ParamInfo]; 16] = [
     &OWN,
     &ALL,
@@ -151,8 +151,9 @@ const COUNT: usize = {
     }
     n
 };
-/// Where a contraption's values start in the table, and the key's pitch.
+/// Where a contraption's values start in the table, and the key's track and pitch.
 const FROM: usize = OWN.len();
+const SOURCE: usize = COUNT - 2;
 const NOTE: usize = COUNT - 1;
 
 static WORKSHOP_PARAMS: [ParamInfo; COUNT] = {
@@ -308,13 +309,13 @@ impl Workshop {
     }
 
     fn now(&self) -> (Contraption, f32, f32) {
-        (read(|i| self.p.v(i)), self.p.v(0), self.p.v(1) / 100.0)
+        (by_source(read(|i| self.p.v(i)), self.p.v(SOURCE)), self.p.v(0), self.p.v(1) / 100.0)
     }
 }
 
 impl Plugin for Workshop {
     param_plumbing!(WORKSHOP_INFO);
-    rigged!(NOTE);
+    rigged!(SOURCE, NOTE);
 }
 
 #[cfg(test)]

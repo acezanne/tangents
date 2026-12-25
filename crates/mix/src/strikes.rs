@@ -6,7 +6,9 @@
 //!   them (whatever the clips, the live keys and a drum variation make of them): the instrument's
 //!   tap writes each down here ([`Strikes::hear`]);
 //! - with a `source`, that track's, scheduled a second time a little ahead as tg-duck's are (see
-//!   [`super::duck`]); the insert keeps them until they are due.
+//!   [`super::duck`]); the insert keeps them until they are due;
+//! - with the `source` [`MANUALLY`], nobody's: only the hand's knocks (below) strike it. (A knock kept
+//!   and looped is a note of an instrument that names [`KNOCK`]: the device tells it itself.)
 //!
 //! **The hand** (the 3D view's knocks) comes as control changes on the app's own port, addressed to
 //! the track. An insert's are preceded by [`hand::DEVICE`] with its slot, and only that insert gets
@@ -14,8 +16,11 @@
 
 use super::duck::{FEEDS, Feed};
 use super::strip::{Block, LiveInput, PluginSlot};
-use soundcraft_dsp::plugins::contraption::hand;
+use soundcraft_dsp::plugins::contraption::{KNOCK, MANUALLY, hand};
 use soundcraft_model::{Session, Track};
+
+// A kept knock is told by a variation a note can carry.
+const _: () = assert!(KNOCK < super::MAX_VARIATIONS && MANUALLY > 0.0);
 
 /// Notes written down in a block at most.
 const HEARD: usize = 64;

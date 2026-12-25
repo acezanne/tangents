@@ -110,7 +110,7 @@ impl Studio {
             return self.add_drum_hits(key, t, &[(usize::from(n.lane), n.start, n.len, n.vel, soundcraft_mix::variation_of(n.var))]);
         }
         let clip = self.link_clip(t.0).ok_or("no such track")?;
-        self.add_hand_notes(key, clip, &[(NoteKey { pitch: n.lane, start: n.start, length: n.len }, n.vel)])
+        self.add_notes(key, clip, &[(NoteKey { pitch: n.lane, start: n.start, length: n.len }, n.vel)], 0, soundcraft_mix::variation_of(n.var))
     }
 
     /// Track `t`'s timeline lanes over `a..b` (ticks): each with its points there and its value

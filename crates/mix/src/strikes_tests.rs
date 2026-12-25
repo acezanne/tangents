@@ -119,3 +119,47 @@ fn the_hand_knocks_on_the_insert_it_is_on() {
     alone(&mut s, kick);
     assert!(!knock(&s, 0), "and no other track's");
 }
+
+/// Struck "manually" no track's notes strike a contraption, an insert or an instrument; a kept knock
+/// (a note naming the variation) does, the same live, offline and in any block size.
+#[test]
+fn struck_manually_notes_are_silent_and_a_kept_knock_sounds() {
+    use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, KNOCK, MANUALLY};
+    // An insert: neither its own track's notes nor another's.
+    for which in 0..2 {
+        let (mut s, kick, other) = session(&[0, 1]);
+        for (t, slot) in [(kick, 1), (other, 0)] {
+            s.track_mut(t).unwrap().mixer.inserts[slot] = Some(plate(MANUALLY));
+        }
+        alone(&mut s, [kick, other][which]);
+        assert_eq!(starts(&play(&s, 512, 2 * BEAT as usize)), None, "insert {which}");
+    }
+    // An instrument: a note on beat 0, a knock on beat 1.
+    let (mut s, kick, _) = session(&[0, 1]);
+    alone(&mut s, kick);
+    let t = s.track_mut(kick).unwrap();
+    t.mixer.inserts = Default::default();
+    t.instrument = Some(plate(MANUALLY));
+    let ClipContent::Midi { sequence } = &mut t.playlist_mut().unwrap().clips[0].content else { panic!("notes") };
+    (sequence.notes[1].pitch, sequence.notes[1].release_velocity) = (EXCITER_NOTE, release_for(KNOCK));
+    let live = play(&s, 512, 2 * BEAT as usize);
+    let at = starts(&live).expect("the knock");
+    assert!((BEAT as usize..BEAT as usize + 48).contains(&at), "the knock alone: at {at}");
+    let offline = {
+        let mut eng = MixEngine::new(SR as f32, 512);
+        let mut out = vec![vec![0.0; 512]; 2];
+        let mut got = Vec::new();
+        while got.len() < live.len() {
+            eng.render(&s, got.len() as i64, 512, &mut out);
+            got.extend_from_slice(&out[0]);
+        }
+        got
+    };
+    for (what, x) in [("offline", offline), ("in small blocks", play(&s, 64, live.len()))] {
+        let apart = live.iter().zip(&x).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(apart < 1e-3, "the same {what} ({apart})");
+    }
+    // Struck by its notes, both sound.
+    s.track_mut(kick).unwrap().instrument = Some(plate(0.0));
+    assert!(starts(&play(&s, 512, BEAT as usize)).is_some_and(|at| at < 48));
+}

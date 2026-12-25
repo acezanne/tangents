@@ -232,8 +232,9 @@ impl Tangents {
         let clip = self.studio.synth_clip;
         let velocity = self.studio.hand_notes_of(clip).into_iter().find(|(k, _)| *k == n).map_or(crate::studio::VELOCITY, |(_, v)| v);
         let r = self.studio.action("halve", |s, k| {
-            s.delete_notes(k, &[n])?;
-            s.add_notes_with(k, &[(a, velocity), (b, velocity)])
+            // (The halves first: they take after the note, see `add_notes_with`.)
+            s.add_notes_with(k, &[(a, velocity), (b, velocity)])?;
+            s.delete_notes(k, &[n])
         });
         self.report(r);
         self.view.selection.clear();

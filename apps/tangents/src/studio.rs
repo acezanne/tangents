@@ -43,6 +43,7 @@ use crate::model::notes::NoteKey;
 use crate::model::render::Rendered;
 use crate::model::scales;
 use serde_json::{Value, json};
+use soundcraft_dsp::plugins::contraption::KNOCK;
 use soundcraft_engine::Engine;
 use soundcraft_engine::model::{ClipContent, ClipId, TrackId, b64};
 use soundcraft_mix::{NoteMutes, Swing};
@@ -897,7 +898,7 @@ impl Studio {
             let new = multiset_minus(&want, &have);
             self.delete_in(key, inst.clip, &gone, Layer::Rendered)?;
             let new: Vec<(NoteKey, u8)> = new.into_iter().map(|n| (n, VELOCITY)).collect();
-            self.add_notes(key, inst.clip, &new, RENDER_CHANNEL)?;
+            self.add_notes(key, inst.clip, &new, RENDER_CHANNEL, 0)?;
         }
         Ok(())
     }
@@ -1167,7 +1168,12 @@ impl Studio {
                 parts.push((b, *v));
             }
         }
-        self.add_notes(key, clip, &parts, 0)
+        // A copy of a kept knock is one too (see `add_knocks`).
+        let knocks: Vec<(u8, u8)> =
+            self.raw(clip).iter().filter(|r| r.layer == Layer::Hand && soundcraft_mix::variation_of(r.release) == KNOCK).map(|r| (r.key.pitch, r.velocity)).collect();
+        let (struck, plain): (Vec<_>, Vec<_>) = parts.into_iter().partition(|(k, v)| knocks.contains(&(k.pitch, *v)));
+        self.add_notes(key, clip, &plain, 0, 0)?;
+        self.add_notes(key, clip, &struck, 0, KNOCK)
     }
 
     /// Takes every note of `clip` but the hand-drawn ones away (rendered, generated).
@@ -1220,16 +1226,22 @@ impl Studio {
     /// Adds many hand-layer notes, each with its velocity, to `clip` in gesture `key` (a drum
     /// track's as plain hits, sound variation 0).
     pub fn add_hand_notes(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
-        self.add_notes(key, clip, notes, 0)
+        self.add_notes(key, clip, notes, 0, 0)
     }
 
-    /// Adds many notes on `channel` (so of its layer), each with its velocity, to `clip` in
+    /// [`Studio::add_hand_notes`] for knocks on a contraption: notes that strike it even while it is
+    /// struck "manually" only (they name the variation [`KNOCK`], which any other device ignores).
+    pub fn add_knocks(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)]) -> Res<()> {
+        self.add_notes(key, clip, notes, 0, KNOCK)
+    }
+
+    /// Adds many notes on `channel` (so of its layer) naming variation `var`, each with its velocity, to `clip` in
     /// gesture `key`. The first goes through the engine command, which opens the gesture's undo
     /// step; the rest join the clip at once: a command per note copies the session each time,
     /// too slow for a whole MIDI file.
-    fn add_notes(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)], channel: u8) -> Res<()> {
+    fn add_notes(&mut self, key: &str, clip: ClipId, notes: &[(NoteKey, u8)], channel: u8, var: u8) -> Res<()> {
         let Some((first, rest)) = notes.split_first() else { return Ok(()) };
-        self.add_in(key, clip, &first.0, first.1.clamp(1, 127), channel)?;
+        self.add_in_var(key, clip, &first.0, first.1.clamp(1, 127), channel, var)?;
         if rest.is_empty() {
             return Ok(());
         }
@@ -1239,7 +1251,7 @@ impl Studio {
         sequence.notes.extend(rest.iter().map(|(k, v)| soundcraft_midi::Note {
             pitch: k.pitch.min(127),
             velocity: (*v).clamp(1, 127),
-            release_velocity: soundcraft_mix::release_for(0),
+            release_velocity: soundcraft_mix::release_for(var),
             channel,
             start: k.start.max(0),
             length: k.length.max(1),

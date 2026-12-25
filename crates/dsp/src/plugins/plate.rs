@@ -5,7 +5,8 @@
 //! before it), and one or two pickups listen: two are the left and the right, as wide apart as
 //! `width` says. Notes strike the sheet with one or two exciters, each of its own material: as an
 //! instrument the track's notes, as an insert those of the track it is on or of another
-//! (`source`, `note`, as tg-duck's). Where everything is on the sheet decides which of its modes
+//! (`source`, `note`, as tg-duck's), or none but the hand's kept knocks
+//! ([`super::contraption::MANUALLY`]). Where everything is on the sheet decides which of its modes
 //! are heard and struck. The springs it floats on are not drawn, but they are there: soft, the
 //! sheet only sways on them; stiff, they lift its lowest modes into hearing.
 //!
@@ -14,7 +15,7 @@
 //! toolkit's config with a panel's worth of parameters.
 
 use super::contraption::presets::PLATE;
-use super::contraption::{Contraption, DETAIL_MAX, Exciter, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES};
+use super::contraption::{Contraption, DETAIL_MAX, Exciter, KNOCK, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES};
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -61,7 +62,7 @@ static PLATE_PARAMS: [ParamInfo; 34] = [
     lin("exciter2_y", "Exciter 2 Y", 0.0, 1.0, P.exciters[1].at.y, Unit::None),
     lin("shape", "Shape", 1.0, 3.0, P.bodies[0].shape, Unit::None),
     log("springs", "Spring Stiffness", 20.0, 200_000.0, P.bodies[0].springs.stiffness, Unit::None),
-    lin("source", "Source", 0.0, 16_777_215.0, 0.0, Unit::None),
+    lin("source", "Source", 0.0, MANUALLY, 0.0, Unit::None),
     lin("note", "Note", -1.0, 127.0, -1.0, Unit::None),
 ];
 const MATERIAL: usize = 2;
@@ -72,6 +73,7 @@ const EXCITERS: usize = 18;
 const EXCITER: usize = 20;
 const SHAPE: usize = 30;
 const SPRINGS: usize = 31;
+const SOURCE: usize = 32;
 const NOTE: usize = 33;
 
 pub static PLATE_INFO: PluginInfo = PluginInfo {
@@ -159,15 +161,24 @@ impl Plate {
     }
 
     fn now(&self) -> (Contraption, f32, f32) {
-        (contraption(|i| self.p.v(i)), self.p.v(0), self.p.v(1) / 100.0)
+        (by_source(contraption(|i| self.p.v(i)), self.p.v(SOURCE)), self.p.v(0), self.p.v(1) / 100.0)
     }
 }
 
+/// `c` as a device whose `source` is that plays it: struck by hand only, the notes it does take are
+/// kept knocks, which go by place whatever its `notes` says.
+pub(super) fn by_source(mut c: Contraption, source: f32) -> Contraption {
+    if source == MANUALLY {
+        c.notes = Notes::Place;
+    }
+    c
+}
+
 /// Has the rig's part of a [`Plugin`] done by the field `rig` (what tg-plate and tg-workshop share:
-/// everything but their parameters). `now` gives the contraption, level and mix; `note` the pitch
-/// another track's hits must have.
+/// everything but their parameters). `now` gives the contraption, level and mix; `source`
+/// whose notes strike it, `note` the pitch another track's hits must have.
 macro_rules! rigged {
-    ($note:expr) => {
+    ($source:expr, $note:expr) => {
         fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
             let (c, level, mix) = self.now();
             self.rig.prepare(sample_rate, channels, c, level, mix);
@@ -179,7 +190,13 @@ macro_rules! rigged {
         }
 
         fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
-            self.rig.note_on(offset, note, velocity);
+            self.note_on_variant(offset, note, velocity, 0);
+        }
+
+        fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, variant: u8) {
+            if self.p.v($source) != MANUALLY || variant == KNOCK {
+                self.rig.note_on(offset, note, velocity);
+            }
         }
 
         fn note_off(&mut self, offset: usize, note: u8) {
@@ -205,7 +222,7 @@ macro_rules! rigged {
 
         fn key_on(&mut self, offset: usize, note: u8, velocity: u8) {
             let want = self.p.v($note);
-            if velocity > 0 && (want < 0.0 || want.round() as i32 == i32::from(note)) {
+            if velocity > 0 && self.p.v($source) != MANUALLY && (want < 0.0 || want.round() as i32 == i32::from(note)) {
                 self.rig.note_on(offset, note, velocity);
             }
         }
@@ -231,7 +248,7 @@ pub(super) use rigged;
 
 impl Plugin for Plate {
     param_plumbing!(PLATE_INFO);
-    rigged!(NOTE);
+    rigged!(SOURCE, NOTE);
 }
 
 #[cfg(test)]
@@ -258,6 +275,41 @@ mod tests {
         for (i, p) in PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "source", "note"].contains(&p.id)) {
             let other = if two(i) == p.min { p.max } else { p.min };
             assert_ne!(contraption(|k| if k == i { other } else { two(k) }), was, "{}", p.id);
+        }
+    }
+
+    /// Struck "manually" neither device takes a note, its own or another track's; a kept knock and the
+    /// hand strike it, a knock by its place whatever `notes` says. `source` still means what it did.
+    #[test]
+    fn struck_manually_only_the_hand_and_its_kept_knocks_strike() {
+        use super::super::contraption::{EXCITER_NOTE, hand};
+        use super::super::workshop::Workshop;
+        let heard = |source: f32, notes: f32, tell: &dyn Fn(&mut dyn Plugin)| {
+            let devices: [Box<dyn Plugin>; 2] = [Box::new(Plate::new()), Box::new(Workshop::new())];
+            devices.map(|mut p| {
+                p.set_param("source", source);
+                p.set_param("notes", notes);
+                let mut io = vec![vec![0.0f32; 4800]; 2];
+                tell(&mut *p);
+                p.process(&mut io, 4800);
+                io[0].iter().fold(0.0f32, |m, x| m.max(x.abs())) > 1e-4
+            })
+        };
+        let first = 3.0;
+        for source in [0.0, 1.0, 7.0, 16_777_214.0] {
+            assert_eq!(heard(source, first, &|p| p.note_on(0, 60, 127)), [true; 2], "{source}");
+            assert_eq!(heard(source, first, &|p| p.key_on(0, 60, 127)), [true; 2], "{source}");
+        }
+        assert_eq!(heard(MANUALLY, first, &|p| p.note_on(0, 60, 127)), [false; 2]);
+        assert_eq!(heard(MANUALLY, first, &|p| p.note_on_variant(0, 60, 127, 1)), [false; 2]);
+        assert_eq!(heard(MANUALLY, first, &|p| p.key_on(0, 60, 127)), [false; 2]);
+        assert_eq!(heard(MANUALLY, first, &|p| p.note_on_variant(0, EXCITER_NOTE, 127, KNOCK)), [true; 2]);
+        // (No exciter's note: silent by place, though the first exciter would take it.)
+        assert_eq!(heard(MANUALLY, first, &|p| p.note_on_variant(0, 127, 127, KNOCK)), [false; 2]);
+        let knock = |p: &mut dyn Plugin| [(hand::WITH, 1), (hand::HARD, 127), (hand::KNOCK, 1)].iter().for_each(|&(c, v)| p.midi(0, [0xB0, c, v]));
+        assert_eq!(heard(MANUALLY, first, &knock), [true; 2]);
+        for p in [&PLATE_INFO, &super::super::workshop::WORKSHOP_INFO].map(|i| i.param("source").unwrap()) {
+            assert_eq!((p.min, p.max, p.default, p.clamp(MANUALLY)), (0.0, 16_777_215.0, 0.0, MANUALLY), "its range is as it was");
         }
     }
 }

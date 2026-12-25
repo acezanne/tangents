@@ -11,7 +11,8 @@
 //! **Knocks.** The mouse's knocks on a floating contraption (`app::contraption`), and the exciters it sets
 //! off there, are kept with the notes, each as the note its place has. ✓ offers them apart: on a
 //! new piano roll instrument that plays the same contraption as it is set, its notes going by
-//! place, or in place of the notes of one there is.
+//! place, or in place of the notes of one there is. They are told from played notes (see
+//! `Studio::add_knocks`), so they strike a contraption that is struck "manually" only too.
 
 use super::super::Tangents;
 use super::super::contraption::{BY_PLACE, Seat};
@@ -241,7 +242,11 @@ impl Tangents {
             self.projects.set_tracks(tracks);
             let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).ok_or("the new track has no clip")?.clip;
             self.studio.hold_part(&key, t, part)?;
-            self.studio.add_hand_notes(&key, clip, notes)?;
+            if of.is_some() {
+                self.studio.add_knocks(&key, clip, notes)?;
+            } else {
+                self.studio.add_hand_notes(&key, clip, notes)?;
+            }
             self.rerender(&key)?;
             let mark = self.new_mark();
             self.mark_settings(&key, mark)?;
@@ -273,7 +278,7 @@ impl Tangents {
                 s.hold_part(k, t, part)?;
             }
             s.delete_hand_notes(k, clip, &gone)?;
-            s.add_hand_notes(k, clip, notes)?;
+            if knocks { s.add_knocks(k, clip, notes) } else { s.add_hand_notes(k, clip, notes) }?;
             self.rerender(&key)?;
             let mut all = self.projects.meta.tracks.clone();
             let mut st = settings::of(&all, t.0);

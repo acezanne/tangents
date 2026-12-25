@@ -182,6 +182,58 @@ fn an_insert_is_struck_by_its_own_track_or_another() {
     assert_eq!((set_of(&a, seat, "source"), set_of(&a, seat, "note")), (0.0, -1.0), "its own is the same as none chosen");
 }
 
+/// "manually", of tg-plate and tg-workshop, an instrument and an insert: one undo step; the chooser
+/// offers it and says it; which exciters notes strike is then nobody's to press.
+#[test]
+fn struck_manually_is_chosen_on_either_device_wherever_it_stands() {
+    for (plugin, insert) in [(PLATE_ID, false), (PLATE_ID, true), (WORKSHOP_ID, false), (WORKSHOP_ID, true)] {
+        let (mut a, seat) = app(plugin, insert);
+        (a.contraption.tab, a.contraption.bench) = (PlateTab::Exciters, Bench::Exciters);
+        assert!(!a.con_manually(seat));
+        let undo = a.studio.engine.undo_history().len();
+        let _ = a.update(Message::Contraption(ConMsg::Manually(seat)));
+        assert_eq!((set_of(&a, seat, "source"), set_of(&a, seat, "note")), (MANUALLY, -1.0), "{plugin}");
+        assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{plugin}: one step");
+        assert!(a.con_manually(seat));
+        let popup = seat.slot.map_or(crate::state::Popup::StruckBy(CH), |s| crate::state::Popup::DuckSource(CH, s));
+        let _ = a.update(Message::Toggle(popup));
+        drop(a.view());
+        // A project bringing its tracks elsewhere leaves it as it is.
+        let t = a.studio.synth;
+        let r = a.studio.action("t", |s, k| s.fix_duck_sources(k, &[(t.0, t)], &[]));
+        assert!(r.is_ok() && a.con_manually(seat));
+        let kept = a.con_settings(seat).unwrap().1;
+        assert!(kept.contains(&("source", MANUALLY)), "a track made of its knocks is struck so too");
+        let _ = a.update(Message::Contraption(ConMsg::Source(seat, None)));
+        assert_eq!(set_of(&a, seat, "source"), 0.0);
+        assert!(a.con_settings(seat).unwrap().1.iter().all(|v| v.0 != "source"));
+    }
+}
+
+/// Through the app's own player: struck "manually", a note played on the track is silent and a click
+/// on the model is heard.
+#[test]
+fn struck_manually_a_key_is_silent_and_a_click_is_heard() {
+    for insert in [false, true] {
+        let (mut a, mut d) = devices::driven(|| Tangents::boot(None));
+        let seat = put(&mut a, PLATE_ID, insert);
+        let mut peak = |secs: f32| (0..(secs * 48_000.0 / 512.0) as usize).fold(0.0f32, |peak, _| d.render(512).iter().fold(peak, |m, x| m.max(x.abs())));
+        let _ = a.update(Message::Contraption(ConMsg::Manually(seat)));
+        if !insert {
+            peak(0.2);
+            let ch = a.studio.audition_channel(a.studio.synth);
+            a.audition.key_down(ch, 60, 127);
+            let loud = peak(0.3);
+            a.audition.key_up(ch, 60);
+            assert!(loud < 1e-6, "a key: {loud}");
+        }
+        peak(0.2);
+        let _ = a.update(Message::Contraption(ConMsg::Hand(Hand::Knock { body: 0, at: [0.6, 0.3], strength: 1.0 })));
+        let loud = peak(0.3);
+        assert!(loud > 0.003, "insert {insert}: a click: {loud}");
+    }
+}
+
 #[test]
 fn it_floats_over_the_window_one_at_a_time_and_escape_puts_it_away() {
     let Some((mut l, _d)) = look("plate-open") else { return };

@@ -175,6 +175,9 @@ pub enum Popup {
     DubMode(crate::model::mix::Channel, usize),
     /// tg-duck's "ducked by" chooser (its channel and insert slot).
     DuckSource(crate::model::mix::Channel, usize),
+    /// The "struck by" chooser of a contraption that is a track's instrument (its channel; an
+    /// insert's is [`Popup::DuckSource`]).
+    StruckBy(crate::model::mix::Channel),
     /// tg-noise's pump key chooser (its channel).
     NoiseKey(crate::model::mix::Channel),
     /// tg-space's space chooser (its channel and insert slot).

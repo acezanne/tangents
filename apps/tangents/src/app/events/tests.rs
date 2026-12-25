@@ -338,6 +338,21 @@ fn knocks_are_kept_and_a_loop_of_them_plays_the_same_contraption() {
     assert!(words(&a).iter().any(|w| w.starts_with("knocks → replace in ")), "{:?}", words(&a));
     let _ = a.update(Message::Events(EventsMsg::KnocksReplace(t.0)));
     assert_eq!(struck(&a), want);
+    // They are told from played notes, and so are their copies: struck "manually" they still sound.
+    let marks = |a: &Tangents| {
+        let clip = a.studio.roll_tracks()[0].clip;
+        let Some((_, c)) = a.studio.engine.session().find_clip(clip) else { panic!("its clip") };
+        let soundcraft_engine::model::ClipContent::Midi { sequence } = &c.content else { panic!("notes") };
+        sequence.notes.iter().map(|n| soundcraft_mix::variation_of(n.release_velocity)).collect::<Vec<_>>()
+    };
+    let knock_var = soundcraft_dsp::plugins::contraption::KNOCK;
+    assert_eq!(marks(&a), [knock_var; 2]);
+    let copy = |start, pitch, vel| (crate::model::notes::NoteKey { pitch, start, length: 120 }, vel);
+    let clip = a.studio.roll_tracks()[0].clip;
+    a.studio.synth_clip = clip;
+    let r = a.studio.action("t", |s, k| s.add_notes_with(k, &[copy(Q, EXCITER_NOTE, 64), copy(3 * Q, 60, 64)]));
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(marks(&a), [knock_var, knock_var, knock_var, 0], "a copied knock, and a note");
     // The category off: nothing is kept.
     let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
     knock(&mut a);

@@ -246,6 +246,22 @@ fn over_tabs(tabs: Element<'_, Message>) -> Element<'_, Message> {
     container(tabs).padding(Padding { top: section_tabs::ABOVE - theme::CARD_GAP, left: -INSPECTOR_LEFT, ..Padding::ZERO }).into()
 }
 
+/// What a source chooser ([`Tangents::source_menu`]) offers before the other tracks.
+struct First {
+    /// The words for none of them.
+    none: &'static str,
+    /// A contraption's "manually": its message.
+    manually: Option<Message>,
+    /// Whether the other tracks follow.
+    tracks: bool,
+}
+
+impl From<&'static str> for First {
+    fn from(none: &'static str) -> First {
+        First { none, manually: None, tracks: true }
+    }
+}
+
 impl Tangents {
     pub(super) fn panel(&self) -> Element<'_, Message> {
         if !self.view.synth_open {
@@ -2131,17 +2147,17 @@ impl Tangents {
     /// tracks listed, not offered.
     fn duck_sources(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         let v = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or(0.0);
-        self.source_menu(ch, v("source"), v("note"), "none", move |to| mix(MixMsg::DuckSource(ch, slot, to)))
+        self.source_menu(ch, v("source"), v("note"), "none".into(), move |to| mix(MixMsg::DuckSource(ch, slot, to)))
     }
 
     /// The chooser of a note-triggered duck's source (tg-duck's, tg-noise's pump): `source` and
-    /// `note` as set, `none` the words for no other track, each pick's message from `msg`.
-    pub(super) fn source_menu(
+    /// `note` as set, `first` what comes before the tracks, each pick's message from `msg`.
+    fn source_menu(
         &self,
         ch: Channel,
         source: f32,
         note: f32,
-        none: &'static str,
+        first: First,
         msg: impl Fn(Option<(soundcraft_engine::model::TrackId, Option<u8>)>) -> Message + 'static,
     ) -> Element<'_, Message> {
         let (now, note) = (source.round().max(0.0) as u64, crate::ducking::note_of(note));
@@ -2153,7 +2169,19 @@ impl Tangents {
                 .on_press(msg(to))
         };
         let mut col = Column::new().spacing(1).width(Length::Fill);
-        col = col.push(pick(none.into(), None, now == 0));
+        col = col.push(pick(first.none.into(), None, now == 0));
+        if let Some(by_hand) = first.manually {
+            let on = source == soundcraft_dsp::plugins::contraption::MANUALLY;
+            let entry = button(text("manually").type_size(TEXT_SM).wrapping(iced::widget::text::Wrapping::None))
+                .padding([3, 10])
+                .width(Length::Fill)
+                .style(theme::menu_item(on))
+                .on_press(by_hand);
+            col = col.push(crate::ui::audio_header::tip(entry.into(), "only clicks on the model strike it,\nand the knocks kept in the events lane"));
+        }
+        if !first.tracks {
+            return menu::panel(container(col).width(200));
+        }
         let groups = self.studio.duck_sources(ch);
         if groups.is_empty() {
             col = col.push(container(text("no track plays notes yet").type_size(theme::CAPTION).color(theme::text_faint())).padding([4, 10]));

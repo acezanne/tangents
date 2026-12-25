@@ -22,7 +22,7 @@
 //! ([`Tangents::con_bar`]).
 
 use super::pop::{gpa, hz, loss, material_of, material_row};
-use super::{Tangents, param_fader};
+use super::{First, Tangents, param_fader};
 use crate::app::Message;
 use crate::app::bind::pad_press;
 use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, marks, place};
@@ -41,7 +41,7 @@ use crate::ui::theme::{self, Ruled as _, Typeset as _};
 use iced::widget::{Column, Row, button, column, container, row, space, stack, text, text_input};
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, Way};
+use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, Way};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::{pop, workshop};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
@@ -137,7 +137,13 @@ impl Tangents {
     }
 
     fn con_line<'a>(&self, label: &str, e: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-        let label = container(text(label.to_string()).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None))
+        self.con_line_if(true, label, e)
+    }
+
+    /// [`Self::con_line`], its label as a disabled control's unless `on`.
+    fn con_line_if<'a>(&self, on: bool, label: &str, e: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+        let ink = if on { theme::text_dim() } else { theme::fade(theme::text_dim(), controls::DISABLED) };
+        let label = container(text(label.to_string()).type_size(theme::TEXT_SM).color(ink).wrapping(text::Wrapping::None))
             .width(super::piano::LABEL_W);
         row![label, e.into()].spacing(6).align_y(Alignment::Center).width(Length::Fill).into()
     }
@@ -156,11 +162,21 @@ impl Tangents {
 
     /// A choice parameter's switch behind `label`: on as many lines as its options need.
     fn con_choice(&self, d: &Desk, label: &str, id: &str) -> Element<'_, Message> {
-        self.con_line(label, self.con_switch(d, id, pads::inner(self.pane_w()) - super::piano::LABEL_W - 6.0))
+        self.con_line(label, self.con_switch(d, id, self.con_room_for_switch()))
+    }
+
+    /// The room a switch has beside its label.
+    fn con_room_for_switch(&self) -> f32 {
+        pads::inner(self.pane_w()) - super::piano::LABEL_W - 6.0
     }
 
     /// A choice parameter's switch in `room`.
     fn con_switch(&self, d: &Desk, id: &str, room: f32) -> Element<'_, Message> {
+        self.con_switch_if(true, d, id, room)
+    }
+
+    /// [`Self::con_switch`], disabled unless `on`.
+    fn con_switch_if(&self, on: bool, d: &Desk, id: &str, room: f32) -> Element<'_, Message> {
         let Some(p) = d.param(id) else { return space().into() };
         let (names, own) = (p.choices, self.con_value(d.seat, d.info, p.id).round().max(0.0) as usize);
         let (seat, id) = (d.seat, p.id);
@@ -172,7 +188,7 @@ impl Tangents {
                 let mut at = 0;
                 for n in controls::group_rows(names, 8.0, room) {
                     let shown = at..(at + n).min(names.len());
-                    let options = shown.clone().map(|i| (names[i].to_string(), i == driven.unwrap_or(own), Some(pick(i)))).collect();
+                    let options = shown.clone().map(|i| (names[i].to_string(), i == driven.unwrap_or(own), on.then(|| pick(i)))).collect();
                     let marks: Vec<controls::Mark> = shown
                         .map(|i| match driven {
                             Some(k) if k == i => controls::Mark::Driven,
@@ -235,16 +251,27 @@ impl Tangents {
         row![pad, space().width(Length::Fill), r, space().width(Length::Fill)].width(Length::Fill).into()
     }
 
-    /// Whose notes strike an insert: its own track's, or another's.
+    /// Whose notes strike it: its own track's, nobody's ("manually": only clicks on the model and the
+    /// knocks kept in the events lane), or, an insert, another track's.
     fn con_source(&self, d: &Desk) -> Element<'_, Message> {
-        let seat = d.seat;
-        let Some(slot) = seat.slot else { return space().into() };
-        let v = |id: &str, or: f32| self.studio.fx_param(seat.ch, slot, id).unwrap_or(or);
-        let (source, note) = (v("source", 0.0), v("note", -1.0));
         const OWN: &str = "this track's notes";
-        let popup = Popup::DuckSource(seat.ch, slot);
+        let seat = d.seat;
+        let own = self.studio.channel_track(seat.ch);
+        let v = |id: &str, or: f32| {
+            let set = match seat.slot {
+                Some(slot) => self.studio.fx_param(seat.ch, slot, id),
+                None => own.and_then(|t| self.studio.param_of(t, id)),
+            };
+            set.unwrap_or(or)
+        };
+        let (source, note) = (v("source", 0.0), v("note", -1.0));
+        let popup = seat.slot.map_or(Popup::StruckBy(seat.ch), |slot| Popup::DuckSource(seat.ch, slot));
         let open = self.view.popup == Some(popup);
-        let words = if source < 0.5 { OWN.to_string() } else { self.studio.duck_source_text(source, note) };
+        let words = match source {
+            MANUALLY => "manually".to_string(),
+            s if s < 0.5 => OWN.to_string(),
+            _ => self.studio.duck_source_text(source, note),
+        };
         let gone = words == "source gone";
         let pick = button(controls::with_caret(
             text(words).type_size(theme::TEXT_SM).color(if gone { theme::text_dim() } else { theme::text() }).wrapping(text::Wrapping::None),
@@ -253,8 +280,15 @@ impl Tangents {
         .padding([3, 6])
         .style(theme::trigger(open))
         .on_press(Message::Toggle(popup));
-        let menu = open.then(|| self.source_menu(seat.ch, source, note, OWN, move |to| Message::Contraption(ConMsg::Source(seat, to))));
+        let first = First { none: OWN, manually: Some(Message::Contraption(ConMsg::Manually(seat))), tracks: seat.slot.is_some() };
+        let menu = open.then(|| self.source_menu(seat.ch, source, note, first, move |to| Message::Contraption(ConMsg::Source(seat, to))));
         self.con_line("struck by", anchored(pick, menu, Align::Start, Message::Dismiss))
+    }
+
+    /// Which exciters the notes strike: disabled while none do (a click says itself what it strikes).
+    fn con_notes(&self, d: &Desk) -> Element<'_, Message> {
+        let on = !self.con_manually(d.seat);
+        self.con_line_if(on, "notes strike", self.con_switch_if(on, d, "notes", self.con_room_for_switch()))
     }
 
     /// The model's row: over a wire drawing of it while it floats (a press hides it), over a small
@@ -408,10 +442,7 @@ impl Tangents {
     fn plate_exciters(&self, d: &Desk) -> Element<'_, Message> {
         let two = d.c.exciters[1].way != Way::None;
         let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "how many", "exciters"));
-        if d.seat.slot.is_some() {
-            col = col.push(self.con_source(d));
-        }
-        col = col.push(self.con_choice(d, "notes strike", "notes"));
+        col = col.push(self.con_source(d)).push(self.con_notes(d));
         let first = self.con_pad(d, "exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.con_pad(d, "exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [
@@ -583,11 +614,7 @@ impl Tangents {
             }
             col = col.push(part);
         }
-        let mut last = Column::new().spacing(theme::ITEM_GAP);
-        if d.seat.slot.is_some() {
-            last = last.push(self.con_source(d));
-        }
-        col.push(last.push(self.con_choice(d, "notes strike", "notes"))).into()
+        col.push(Column::new().spacing(theme::ITEM_GAP).push(self.con_source(d)).push(self.con_notes(d))).into()
     }
 
     fn bench_sound(&self, d: &Desk) -> Element<'_, Message> {
