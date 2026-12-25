@@ -1118,22 +1118,30 @@ impl MixEngine {
             let mods = mods_of(&self.modulation, self.mod_live, &self.mod_at, &self.mod_end, self.mod_cell).track(t.id);
             // tg-duck inserts hear of their sources' notes first (see `duck`).
             let ducks = t.mixer.inserts.iter().flatten().any(|i| i.plugin == soundcraft_dsp::plugins::duck::DUCK_INFO.id);
-            if ducks && let Some(mut strip) = self.strips.remove(&t.id) {
+            // So do the contraptions among them, of what strikes them (see `strikes`).
+            let struck = self.strips.get(&t.id).is_some_and(|st| st.plugins.iter().flatten().any(|p| p.plugin.wants_key()));
+            if (ducks || struck) && let Some(mut strip) = self.strips.remove(&t.id) {
                 let live = self.live_input();
                 duck::release(&mut strip.ducks, &strip.plugins);
-                let mut rank = 0;
+                let (mut rank, mut struck_rank) = (0, 0);
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
                         && !ins.bypass
                         && !slot.failed
-                        && slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id
                     {
-                        apply_params(slot, ins, t, i, pos, mods.slot(i));
-                        duck::feed_one(s, t, i, rank, slot, &mut strip.ducks, &live, blk);
-                        rank += 1;
+                        if slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id {
+                            apply_params(slot, ins, t, i, pos, mods.slot(i));
+                            duck::feed_one(s, t, i, rank, slot, &mut strip.ducks, &live, blk);
+                            rank += 1;
+                        } else if slot.plugin.wants_key() {
+                            apply_params(slot, ins, t, i, pos, mods.slot(i));
+                            strip.strikes.feed(s, t, i, struck_rank, slot, &live, blk);
+                            struck_rank += 1;
+                        }
                     }
                 }
+                strip.strikes.follow(t, &live);
                 self.strips.insert(t.id, strip);
             }
             if let Some(strip) = self.strips.get_mut(&t.id) {
