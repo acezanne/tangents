@@ -61,6 +61,21 @@ fn starts(x: &[f32]) -> Option<usize> {
     x.iter().position(|v| v.abs() > 1e-6)
 }
 
+/// On the main output, whose inserts are run apart from the tracks'.
+#[test]
+fn another_tracks_notes_strike_one_on_main() {
+    let (mut s, kick, other) = session(&[1]);
+    let main = s.add_track(TrackKind::Master, ChannelFormat::Stereo, None);
+    if let Some(t) = s.track_mut(main) {
+        t.mixer.inserts[0] = Some(plate(kick.0 as f32));
+    }
+    for t in [kick, other] {
+        s.track_mut(t).unwrap().mixer.inserts = Default::default();
+    }
+    let at = starts(&play(&s, 512, 2 * BEAT as usize)).expect("it is struck");
+    assert!((BEAT as usize..BEAT as usize + 48).contains(&at), "at {at}");
+}
+
 #[test]
 fn notes_strike_an_insert_on_their_own_samples() {
     for which in 0..2 {
