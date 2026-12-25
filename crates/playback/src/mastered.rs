@@ -3,7 +3,7 @@
 //! What comes out has the file's length: the effects' delay is taken off its start and run out at
 //! its end.
 
-use crate::session_rec::{HEADER, frame_bytes, frames_in, header};
+use crate::session_rec::{HEADER, Lap, frame_bytes, frames_in, header};
 use soundcraft_mix::mastering::{CHAIN_BLOCK, Chain};
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -67,16 +67,24 @@ pub struct Mastered {
     rate: u32,
     from: u64,
     total: u64,
-    /// Frames of the file still to read, frames still to give, and frames of delay to drop.
-    unread: u64,
+    /// The file's frame read next, frames still to give, and frames of delay to drop.
+    at: u64,
     left: u64,
     skip: u64,
+    /// What it goes round or ends after (see [`Lap`]; one it met where it began).
+    lap: Option<Lap>,
     bytes: Vec<u8>,
 }
 
 impl Mastered {
     /// The capture at `path` from frame `from`, the effects starting afresh there.
     pub fn open(path: &Path, from: u64, through: &Through) -> Result<Mastered, String> {
+        Mastered::open_lap(path, from, through, None)
+    }
+
+    /// As [`Mastered::open`], round `lap` or to its end: the file is read on from the lap's
+    /// start, the effects running on over the seam.
+    pub fn open_lap(path: &Path, from: u64, through: &Through, lap: Option<Lap>) -> Result<Mastered, String> {
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         if frame_bytes(path) != 6 {
             return Err(format!("{}: not a 24-bit capture", path.display()));
@@ -93,8 +101,18 @@ impl Mastered {
             chain.start(from);
             chain.delay() as u64
         };
-        let left = total - from;
-        Ok(Mastered { file, through: through.clone(), rate, from, total, unread: left, left, skip, bytes: Vec::new() })
+        let lap = lap.map(|l| Lap { to: l.to.min(total), ..l }).filter(|l| l.holds(from));
+        let left = match lap {
+            Some(l) if l.round => u64::MAX,
+            Some(l) => l.to - from,
+            None => total - from,
+        };
+        Ok(Mastered { file, through: through.clone(), rate, from, total, at: from, left, skip, lap, bytes: Vec::new() })
+    }
+
+    /// The lap it goes round or ends after.
+    pub fn lap(&self) -> Option<Lap> {
+        self.lap
     }
 
     pub fn rate(&self) -> u32 {
@@ -116,10 +134,24 @@ impl Mastered {
         if self.left == 0 {
             return Ok(false);
         }
-        let n = self.unread.min(CHAIN_BLOCK as u64);
-        self.bytes.resize(n as usize * 6, 0);
-        self.file.read_exact(&mut self.bytes).map_err(|e| e.to_string())?;
-        self.unread -= n;
+        // A block of the file: round the lap, on from its start; past the end, less.
+        let end = self.lap.map_or(self.total, |l| l.to);
+        self.bytes.clear();
+        let mut want = CHAIN_BLOCK as u64;
+        while want > 0 {
+            if self.at >= end {
+                let Some(l) = self.lap.filter(|l| l.round) else { break };
+                self.file.seek(SeekFrom::Start(HEADER + l.from * 6)).map_err(|e| e.to_string())?;
+                self.at = l.from;
+            }
+            let n = (end - self.at).min(want);
+            let had = self.bytes.len();
+            self.bytes.resize(had + n as usize * 6, 0);
+            let Some(into) = self.bytes.get_mut(had..) else { break };
+            self.file.read_exact(into).map_err(|e| e.to_string())?;
+            self.at += n;
+            want -= n;
+        }
         let pre = self.through.pre;
         out.extend(self.bytes.as_chunks::<3>().0.iter().map(|c| (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8_388_608.0 * pre));
         // Past the end: silence, which runs the delay out.
@@ -131,7 +163,7 @@ impl Mastered {
         self.skip -= drop;
         out.drain(..drop as usize * 2);
         out.truncate(usize::try_from(self.left.saturating_mul(2)).unwrap_or(usize::MAX));
-        self.left -= (out.len() / 2) as u64;
+        self.left = self.left.saturating_sub((out.len() / 2) as u64);
         Ok(true)
     }
 }
@@ -220,6 +252,39 @@ mod tests {
 
     fn floats(p: &Path) -> Vec<f32> {
         std::fs::read(p).unwrap()[44..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
+    }
+
+    /// Round a lap, a capture is read on from the lap's start; to a lap's end, no further.
+    #[test]
+    fn a_capture_goes_round_a_lap_or_ends_at_its_end() {
+        let d = std::env::temp_dir().join(format!("tangents-mastered-lap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let tap = Arc::new(SessionTap::new(48_000));
+        let file = d.join("m.wav");
+        let cap = SessionCapture::start_cued(Arc::clone(&tap), &file, 48_000, None, Some(1.0)).unwrap();
+        tap.cue(false);
+        // A ramp: every frame's level says which frame it is.
+        let n = 6000;
+        let x: Vec<f32> = (0..n).map(|i| i as f32 / n as f32 * 0.5).collect();
+        tap.write(&[x.clone(), x.clone()], n, None, 48_000);
+        cap.finish().unwrap();
+        let through = || Through { pre: 1.0, post: 1.0, chain: Arc::new(Mutex::new(Chain::new(48_000, 120.0, &[]))) };
+        let frames = |lap: Lap, from: u64, most: usize| {
+            let mut m = Mastered::open_lap(&file, from, &through(), Some(lap)).unwrap();
+            let (mut buf, mut all) = (Vec::new(), Vec::new());
+            while all.len() < most && m.next(&mut buf).unwrap() {
+                all.extend(buf.iter().step_by(2).map(|v| (v * 2.0 * n as f32).round() as u64));
+            }
+            all.truncate(most);
+            all
+        };
+        let lap = Lap { from: 1000, to: 1700, round: true };
+        let want: Vec<u64> = (500..1700).chain((1000..1700).cycle()).take(4000).collect();
+        assert_eq!(frames(lap, 500, 4000), want);
+        assert_eq!(frames(Lap { round: false, ..lap }, 500, 4000), (500..1700).collect::<Vec<_>>());
+        // Begun past it: the rest of the file.
+        assert_eq!(frames(lap, 5000, 4000), (5000..6000).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A capture rendered and listened to through its chain is what the live chain gave (its delay
