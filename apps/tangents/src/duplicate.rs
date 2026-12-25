@@ -50,6 +50,10 @@ impl Studio {
         }
         // (Its gain is kept by the track's number.)
         self.set_gain(key, TrackId(copy), self.gain(t))?;
+        if drums {
+            // (So are its rows on chain b, see `drum_fx`.)
+            self.set_rows_b(key, TrackId(copy), self.rows_b(t))?;
+        }
         Ok(TrackId(copy))
     }
 }
