@@ -551,7 +551,9 @@ mod tests {
     fn effects_are_added_set_bypassed_and_removed() {
         let mut s = Studio::new().unwrap();
         let fx = builtin_effects();
-        assert!(fx.len() > 3 && fx.iter().all(|p| soundcraft_dsp::plugin_info(&p.id).is_some_and(|i| !i.is_instrument || super::BOTH.contains(&i.id))));
+        assert!(
+            fx.len() > 3 && fx.iter().all(|p| soundcraft_dsp::plugin_info(&p.id).is_some_and(|i| !i.is_instrument || super::BOTH.contains(&i.id)))
+        );
         let id = fx[0].id.clone();
         let slot = s.action("fx", |s, k| s.add_effect(k, Channel::Inst(0), &id)).unwrap();
         let slot2 = s.action("fx", |s, k| s.add_effect(k, Channel::Inst(0), &id)).unwrap();

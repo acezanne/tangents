@@ -20,7 +20,10 @@ mod tests {
     fn the_chooser_lists_it_in_the_tg_group() {
         let fx = crate::mixer::builtin_effects();
         let names: Vec<&str> = fx.iter().take(10).map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["tg-basics", "tg-brick", "tg-chop", "tg-dub", "tg-duck", "tg-plate", "tg-space", "tg-sunnnnnnn", "tg-tune", "tg-workshop"]);
+        assert_eq!(
+            names,
+            ["tg-basics", "tg-brick", "tg-chop", "tg-dub", "tg-duck", "tg-plate", "tg-space", "tg-sunnnnnnn", "tg-tune", "tg-workshop"]
+        );
     }
 
     fn add_tune(a: &mut crate::app::Tangents) -> usize {
