@@ -364,6 +364,24 @@ impl Studio {
         Ok(st)
     }
 
+    /// A session's arrangement as a studio (see `app::arrange_doc`): the project's tracks, each
+    /// with a clip for every pass it played. `rolls`: its piano roll instruments. A track with no
+    /// clips (stopped all through) is no channel; nothing of the loop (shuffle, parts, the
+    /// matrix) plays in it: the arrangement has all of that written out.
+    pub(crate) fn arranged(engine: Engine, rolls: Vec<TrackId>) -> Studio {
+        let mut st = Studio::empty();
+        st.engine = engine;
+        st.rolls = rolls;
+        let drums = st.engine.session().tracks.iter().find(|t| t.instrument.is_some() && t.name == DRUM_TRACK).map(|t| (t.id, t.clips().first().map(|c| c.id)));
+        if let Some((track, clip)) = drums {
+            (st.drums, st.base_drums, st.drum_clip) = (track, track, clip.unwrap_or(ClipId(0)));
+        }
+        if let Some(first) = st.instruments().first().copied() {
+            (st.synth, st.synth_clip) = (first.track, first.clip);
+        }
+        st
+    }
+
     /// Finds the drum track (by name, else the second instrument track) and the instruments (the
     /// other instrument tracks, in order; the first is active) and their clips.
     pub(crate) fn from_engine(engine: Engine) -> Res<Studio> {

@@ -104,6 +104,10 @@ fn slot<'a>(s: &Segment, body: Option<Element<'a, Message>>) -> Element<'a, Mess
 impl Tangents {
     /// The inspected track's segments (none but for instrument and drum tracks).
     pub(super) fn head_segments(&self) -> Option<[Segment; 3]> {
+        // An arrangement has none of the loop's own switches (see `arrange_doc`).
+        if self.arr_scoped() {
+            return None;
+        }
         let (t, drums) = self.override_track()?;
         let seg =
             |panel: HeadPanel, fits: bool, active: bool| Segment { panel, fits, active: fits && active, open: fits && self.view.head_is(panel) };

@@ -568,6 +568,10 @@ impl Tangents {
 
     /// The channel inspected (an instrument's tab is always the active instrument's).
     pub(super) fn tab(&self) -> Channel {
+        // An arrangement's panel has its own (see `arrange_doc`).
+        if self.arr_scoped() {
+            return self.arr_tab();
+        }
         // A mixdown's chain is on main (see `mastering_panel`).
         if self.page_scoped() {
             return Channel::Main;
@@ -605,6 +609,11 @@ impl Tangents {
 
     /// Inspects `ch`; an instrument's tab also makes it the active instrument.
     pub(super) fn set_tab(&mut self, ch: Channel) {
+        // An arrangement's panel: its own tab, nothing of the project's editors.
+        if self.arr_scoped() {
+            self.arr_set_tab(ch);
+            return;
+        }
         if self.view.tab != ch {
             self.view.fx_open = None;
         }

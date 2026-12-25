@@ -230,8 +230,9 @@ impl Tangents {
             width,
             popup: self.view.popup,
             playing: self.player.is_playing(),
-            can_undo: self.can_step(false),
-            can_redo: self.can_step(true),
+            // (An open arrangement's own steps: see `arrange_doc`.)
+            can_undo: if self.sess.arr.is_some() { self.arr_can_undo(true) } else { self.can_step(false) },
+            can_redo: if self.sess.arr.is_some() { self.arr_can_undo(false) } else { self.can_step(true) },
             can_rewind: self.projects.history.is_some() && self.sess.arr.is_none() && self.sess.page.is_none(),
             rewind: self.hist.rewind.is_some(),
             can_jump: self.can_jump(),

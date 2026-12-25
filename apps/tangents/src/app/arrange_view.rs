@@ -1,5 +1,6 @@
-//! The arrangement of a session (stage 2, read-mostly): unrolling from the session's page (off
-//! the UI thread, with progress, cancellable), and the arrangement view.
+//! The arrangement of a session: unrolling from the session's page (off the UI thread, with
+//! progress, cancellable), and the arrangement view, where it is edited (see `arrange_doc` for
+//! the document behind it).
 //!
 //! **Unrolling** runs in a child process of this same program (`tangents session unroll
 //! --progress`): it opens the project headless and isolated (no devices), so nothing of the
@@ -7,14 +8,25 @@
 //! half-made files go: see `arrangement`). Exports run the same way. Tests and screenshots (no
 //! devices anyway) run the work on a thread instead.
 //!
-//! **The view**, daw-traditional: the tracks at left (name, colour, whether muted or soloed at
-//! the playhead), a bar ruler, the clips as blocks (MIDI with its folded note lines, audio as
-//! blocks), one track's automation lane open with a parameter picker (the track's name opens
-//! it, the lane's name steps to the next parameter), a playhead that does not wrap. The ruler
-//! scrubs; the wheel scrolls, with cmd or ctrl it zooms. Play is A/B: the recorded master or the
-//! arrangement (as bounced for the comparison), from the same place.
+//! **The view**, daw-traditional: the tracks at left (name, colour, whether muted at the
+//! playhead), a bar ruler, the clips as blocks (MIDI with its folded note lines, audio as
+//! blocks), one track's automation lane open with a parameter picker (the chevron at the
+//! track's name opens it, the lane's name steps to the next parameter), a playhead that does
+//! not wrap, and at the right the panel: the mixer and the inspector of the track picked. The
+//! ruler scrubs; the wheel scrolls. Play is A/B: the recorded master (its file, through its
+//! mastering) or the arrangement as it is now, from the same place.
+//!
+//! **Editing.** A block is dragged by its middle, lengthened and shortened by its edges, cut
+//! in two with cmd or ctrl and a click (or "split": at the playhead), removed with delete. A
+//! lane's points are dragged, a press on the curve adds one, alt and a click (or a right
+//! click) removes one; the pencil draws the curve freehand. Times snap to the grid shown (bars,
+//! beats or finer, by the zoom); shift lets go of it. The arrow keys move the block picked by a
+//! grid step (none picked: the playhead), up and down pick the track. Undo and redo are the
+//! arrangement's own while the view is open.
 
 use crate::ui::theme::Typeset as _;
+use super::arrange_doc::{Edit, Live};
+use super::scoped::{Scope, Scoped};
 use super::sessions::SessMsg;
 use super::{Message, Tangents};
 use crate::model::note_colour::ColourBy;
@@ -23,7 +35,7 @@ use crate::model::unroll::{self as un, ArrangeMeta};
 use crate::ui::theme::{self, CAPTION, TEXT_SM, fade, ink};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::{Column, button, column, container, row, space, text};
-use iced::{Alignment, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Task, Theme, mouse};
+use iced::{Alignment, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Task, Theme, keyboard, mouse};
 use soundcraft_engine::model::{AutoParam, ClipContent, Session, TrackKind};
 use soundcraft_playback::session_rec::Listening;
 use std::io::BufRead;
@@ -36,6 +48,10 @@ const HEAD_W: f32 = 150.0;
 const RULER_H: f32 = 22.0;
 const ROW_H: f32 = 40.0;
 const LANE_H: f32 = 76.0;
+/// The chevron's place at the right of a track's head (it opens the lane).
+const CHEVRON_W: f32 = 26.0;
+/// How near the pointer takes a block's edge or a lane's point (pixels).
+const NEAR: f32 = 6.0;
 
 #[derive(Debug, Clone)]
 pub enum ArrMsg {
@@ -61,6 +77,20 @@ pub enum ArrMsg {
     /// "create mixdown…" (false) or "export zip…" (true), and where to.
     Export(bool),
     ExportTo(Option<PathBuf>),
+    /// A block picked (none: let go), a track picked (its channel inspected).
+    Select(Option<u64>),
+    Row(u64),
+    /// An edit (see `arrange_doc::Edit`); true: it is a whole step, not part of a drag.
+    Edit(Edit, bool),
+    /// A drag ended: its edits are one undo step.
+    EditEnd,
+    /// The block picked (else the track's) cut at the playhead; the block picked removed.
+    Split,
+    Delete,
+    /// The lanes' tool: the pencil, else the pointer.
+    Pencil(bool),
+    /// One of the panel's controls (the mixer's, the inspector's).
+    Inner(Box<Message>),
 }
 
 /// What a background job does.
@@ -102,6 +132,7 @@ fn is_mixdown(out: &std::path::Path) -> bool {
 /// A clip drawn: start and length (frames), MIDI notes folded (start, length as fractions of
 /// the clip; pitch), or audio.
 struct Block {
+    id: u64,
     start: i64,
     len: i64,
     notes: Vec<(f32, f32, u8)>,
@@ -117,9 +148,20 @@ struct Row {
     pitched: bool,
     blocks: Vec<Block>,
     pitches: (u8, u8),
-    /// Its lanes: label, points, and the range the curve is drawn in.
-    lanes: Vec<(String, Vec<(i64, f32)>, (f32, f32))>,
-    mute: Option<usize>,
+    /// Its lanes: volume, pan and mute always (written or not), then the others written.
+    lanes: Vec<Lane>,
+}
+
+/// A lane as the view draws and edits it.
+struct Lane {
+    param: AutoParam,
+    name: String,
+    pts: Vec<(i64, f32)>,
+    /// The range the curve is drawn in, the value where nothing is written, and whether it
+    /// steps (a mute) instead of ramping.
+    range: (f32, f32),
+    rest: f32,
+    step: bool,
 }
 
 /// The view's state.
@@ -139,11 +181,51 @@ pub struct ArrView {
     /// Listening to the arrangement (else the master).
     pub arranged: bool,
     resume: bool,
+    /// The arrangement as a document (none: it could only be read; its bounce plays).
+    pub live: Option<Live>,
+    /// What a listening of the live arrangement began at: the frame, and the arrangement's
+    /// frames in one of the output's.
+    pub(super) playing: Option<(u64, f64)>,
+    /// The block picked, the track picked, the lanes' tool.
+    pub selected: Option<u64>,
+    pub row: Option<u64>,
+    pub pencil: bool,
 }
 
 impl ArrView {
     pub fn head(&self) -> u64 {
-        self.listening.as_ref().map_or(self.at, Listening::position)
+        self.listening.as_ref().map_or(self.at, |l| self.frame_of(l))
+    }
+
+    /// The arrangement's frame `l` is at.
+    pub(super) fn frame_of(&self, l: &Listening) -> u64 {
+        match self.playing {
+            Some((from, k)) => (from + (l.position() as f64 * k).round() as u64).min(self.session.frames),
+            None => l.position(),
+        }
+    }
+
+    /// The rows read again from the arrangement as it is now (every track shown stays shown).
+    pub(super) fn read(&mut self, s: &Session) {
+        let shown: Vec<u64> = self.rows.iter().map(|r| r.id).collect();
+        self.rows = rows_of(s, &shown);
+        if self.selected.is_some_and(|c| !self.rows.iter().any(|r| r.blocks.iter().any(|b| b.id == c))) {
+            self.selected = None;
+        }
+    }
+
+    /// The row and the block of clip `clip`.
+    fn block(&self, clip: u64) -> Option<(&Row, &Block)> {
+        self.rows.iter().find_map(|r| r.blocks.iter().find(|b| b.id == clip).map(|b| (r, b)))
+    }
+
+    /// Frames in one step of the grid shown when a second is `px_per_sec` pixels wide: bars,
+    /// beats or finer, the finest still far enough apart to aim at.
+    fn grid(&self, px_per_sec: f64) -> i64 {
+        let beat = self.bar_frames / f64::from(self.session.beats_per_bar.max(1));
+        let px = |frames: f64| frames / f64::from(self.session.rate.max(1)) * px_per_sec;
+        let unit = [beat / 4.0, beat / 2.0, beat, self.bar_frames].into_iter().find(|u| px(*u) >= 10.0).unwrap_or(self.bar_frames);
+        (unit.round() as i64).max(1)
     }
 
     fn total(&self) -> f64 {
@@ -151,14 +233,16 @@ impl ArrView {
     }
 
     fn muted_at(&self, r: &Row, frame: u64) -> bool {
-        r.mute.and_then(|i| r.lanes.get(i)).is_some_and(|(_, pts, _)| {
-            let i = pts.partition_point(|p| p.0 <= i64::try_from(frame).unwrap_or(i64::MAX));
-            i.checked_sub(1).and_then(|j| pts.get(j)).is_some_and(|p| p.1 >= 0.5)
+        r.lanes.iter().find(|l| l.param == AutoParam::Mute).is_some_and(|l| {
+            let i = l.pts.partition_point(|p| p.0 <= i64::try_from(frame).unwrap_or(i64::MAX));
+            i.checked_sub(1).and_then(|j| l.pts.get(j)).is_some_and(|p| p.1 >= 0.5)
         })
     }
 }
 
-fn rows_of(s: &Session) -> Vec<Row> {
+/// The rows of `s`: every track with clips or lanes, and those of `shown` (an edit that empties
+/// a track leaves its row).
+fn rows_of(s: &Session, shown: &[u64]) -> Vec<Row> {
     // A multitrack group is one row, its clips its first channel's (they all play alike); its
     // channels have none of their own (see `crate::multitrack`).
     let clips_of = |t: &soundcraft_engine::model::Track| -> Vec<soundcraft_engine::model::Clip> {
@@ -170,7 +254,8 @@ fn rows_of(s: &Session) -> Vec<Row> {
     };
     s.tracks
         .iter()
-        .filter(|t| t.kind != TrackKind::Master && !crate::multitrack::is_member(t) && (!clips_of(t).is_empty() || !t.automation.is_empty()))
+        .filter(|t| t.kind != TrackKind::Master && !crate::multitrack::is_member(t))
+        .filter(|t| !clips_of(t).is_empty() || !t.automation.is_empty() || shown.contains(&t.id.0))
         .map(|t| {
             let mut lo = 127u8;
             let mut hi = 0u8;
@@ -193,28 +278,23 @@ fn rows_of(s: &Session) -> Vec<Row> {
                         }
                         _ => (Vec::new(), false),
                     };
-                    Block { start: c.start, len: c.length, notes, midi }
+                    Block { id: c.id.0, start: c.start, len: c.length, notes, midi }
                 })
                 .collect();
-            let lanes: Vec<(String, Vec<(i64, f32)>, (f32, f32))> = t
-                .automation
-                .iter()
-                .filter(|l| !l.points.is_empty())
-                .map(|l| {
-                    let pts: Vec<(i64, f32)> = l.points.iter().map(|p| (p.at, p.value)).collect();
-                    let range = match l.param {
-                        AutoParam::Volume | AutoParam::SendLevel(_) => (-60.0, 12.0),
-                        AutoParam::Pan(_) | AutoParam::SendPan(_) => (-1.0, 1.0),
-                        AutoParam::Mute | AutoParam::SendMute(_) => (0.0, 1.0),
-                        AutoParam::Plugin { .. } => {
-                            let (a, b) = pts.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
-                            if (b - a).abs() < 1e-6 { (a - 1.0, b + 1.0) } else { (a, b) }
-                        }
-                    };
-                    (lane_name(&l.param), pts, range)
-                })
-                .collect();
-            let mute = t.automation.iter().filter(|l| !l.points.is_empty()).position(|l| l.param == AutoParam::Mute);
+            let lane = |param: &AutoParam| {
+                let pts: Vec<(i64, f32)> = t.lane(param).map(|l| l.points.iter().map(|p| (p.at, p.value)).collect()).unwrap_or_default();
+                Lane {
+                    name: lane_name(param),
+                    range: ArrView::range_of(t, param, &pts),
+                    rest: ArrView::rest_of(t, param),
+                    step: matches!(param, AutoParam::Mute | AutoParam::SendMute(_)),
+                    param: param.clone(),
+                    pts,
+                }
+            };
+            let always = [AutoParam::Volume, AutoParam::Pan(0), AutoParam::Mute];
+            let written = t.automation.iter().filter(|l| !l.points.is_empty() && !always.contains(&l.param)).map(|l| &l.param);
+            let lanes: Vec<Lane> = always.iter().chain(written).map(lane).collect();
             Row {
                 id: t.id.0,
                 name: t.name.clone(),
@@ -223,7 +303,6 @@ fn rows_of(s: &Session) -> Vec<Row> {
                 blocks,
                 pitches: (lo.min(hi), hi),
                 lanes,
-                mute,
             }
         })
         .collect()
@@ -327,11 +406,14 @@ impl Tangents {
             p.arrangement = ArrangeMeta::read(&p.dir).ok();
             p.unroll_armed = false;
         }
-        if let Some(v) = &self.sess.arr
-            && let Ok(m) = ArrangeMeta::read(&v.dir)
+        // (Unrolled again under an open view: the view shows the new one, the old one's edits go.)
+        if let Some(dir) = self.sess.arr.as_ref().map(|v| v.dir.clone())
+            && ArrangeMeta::read(&dir).is_ok()
         {
-            let dir = v.dir.clone();
-            let _ = m;
+            if let Some(l) = self.sess.arr.as_mut().and_then(|v| v.live.as_mut()) {
+                l.forget();
+            }
+            self.arr_close();
             self.open_arrangement(&dir);
         }
     }
@@ -352,15 +434,19 @@ impl Tangents {
                 return;
             }
         };
+        self.arr_close();
         self.player.stop();
         if let Some(p) = &mut self.sess.page {
             p.listening = None;
         }
         let bar_frames = session.bar_frames();
         let span = session.seconds.max(0.001);
+        let rows = rows_of(&s, &[]);
+        let row = rows.first().map(|r| r.id);
+        let live = Some(self.arr_doc_open(s, &meta));
         self.sess.arr = Some(ArrView {
             dir: dir.to_path_buf(),
-            rows: rows_of(&s),
+            rows,
             session,
             meta,
             bar_frames,
@@ -372,7 +458,30 @@ impl Tangents {
             listening: None,
             arranged: true,
             resume: false,
+            live,
+            playing: None,
+            selected: None,
+            row: None,
+            pencil: false,
         });
+        if let Some(t) = row {
+            self.arr_row(t);
+        }
+    }
+
+    /// Track `t`'s row picked: its channel is the one the panel inspects.
+    fn arr_row(&mut self, t: u64) {
+        let ch = {
+            let _g = Scope::enter(&self.scope_on);
+            if self.arr_scoped() { self.channel_of_track(soundcraft_engine::model::TrackId(t)) } else { None }
+        };
+        if let Some(ch) = ch {
+            let _g = Scope::enter(&self.scope_on);
+            self.arr_set_tab(ch);
+        }
+        if let Some(v) = &mut self.sess.arr {
+            v.row = Some(t);
+        }
     }
 
     pub(super) fn arr_msg(&mut self, m: ArrMsg) -> Task<Message> {
@@ -390,13 +499,11 @@ impl Tangents {
                     self.open_arrangement(&dir);
                 }
             }
-            ArrMsg::Close => self.sess.arr = None,
+            ArrMsg::Close => self.arr_close(),
             ArrMsg::Play => self.arr_listen(),
             ArrMsg::Ab => {
-                let playing = self.sess.arr.as_ref().is_some_and(|v| v.listening.is_some());
+                let playing = self.arr_stop();
                 if let Some(v) = &mut self.sess.arr {
-                    v.at = v.head();
-                    v.listening = None;
                     v.arranged = !v.arranged;
                 }
                 if playing {
@@ -404,10 +511,9 @@ impl Tangents {
                 }
             }
             ArrMsg::Seek(secs) => {
+                let playing = self.arr_stop();
                 if let Some(v) = &mut self.sess.arr {
-                    if v.listening.take().is_some() {
-                        v.resume = true;
-                    }
+                    v.resume |= playing;
                     v.at = ((secs.clamp(0.0, v.total()) * f64::from(v.session.rate)) as u64).min(v.session.frames);
                 }
             }
@@ -442,17 +548,90 @@ impl Tangents {
             }
             ArrMsg::Export(zip) => return self.export_dialog(zip),
             ArrMsg::ExportTo(Some(out)) => {
+                // (The export reads the arrangement's file: as it is now.)
+                self.arr_save_now();
                 if let Some(dir) = self.sess.arr.as_ref().map(|v| v.dir.clone()).or_else(|| self.sess.page.as_ref().map(|p| p.dir.clone())) {
                     self.remember_dir(&out);
                     self.start_job(Work::Export { dir, out });
                 }
             }
             ArrMsg::ExportTo(None) => {}
+            ArrMsg::Select(clip) => {
+                let row = clip.and_then(|c| self.sess.arr.as_ref()?.block(c).map(|(r, _)| r.id));
+                if let Some(v) = &mut self.sess.arr {
+                    v.selected = clip;
+                }
+                if let Some(t) = row {
+                    self.arr_row(t);
+                }
+            }
+            ArrMsg::Row(t) => {
+                if let Some(v) = &mut self.sess.arr {
+                    v.selected = None;
+                }
+                self.arr_row(t);
+            }
+            ArrMsg::Edit(e, whole) => self.arr_edit(&e, whole),
+            ArrMsg::EditEnd => self.arr_edit_end(),
+            ArrMsg::Split => {
+                let cut = self.sess.arr.as_ref().and_then(|v| {
+                    let at = i64::try_from(v.head()).ok()?;
+                    let row = v.selected.and_then(|c| v.block(c)).map(|(r, _)| r.id).or(v.row)?;
+                    let inside = v.rows.iter().find(|r| r.id == row)?.blocks.iter().any(|b| b.start < at && at < b.start + b.len);
+                    inside.then_some(Edit::Split { track: row, at })
+                });
+                match cut {
+                    Some(e) => self.arr_edit(&e, true),
+                    None => self.status = Some(("nothing to split at the playhead: put it inside a block of the track picked".into(), Instant::now())),
+                }
+            }
+            ArrMsg::Delete => {
+                if let Some(clip) = self.sess.arr.as_mut().and_then(|v| v.selected.take()) {
+                    self.arr_edit(&Edit::Delete { clip }, true);
+                }
+            }
+            ArrMsg::Pencil(on) => {
+                if let Some(v) = &mut self.sess.arr {
+                    v.pencil = on;
+                }
+            }
+            ArrMsg::Inner(m) => return self.arr_inner(*m),
         }
         Task::none()
     }
 
+    /// The arrow keys in the view: the block picked moved by `steps` of the grid (none picked:
+    /// the playhead), the track picked `rows` further down.
+    pub(super) fn arr_nudge(&mut self, steps: i64, rows: i64) {
+        let Some(v) = &self.sess.arr else { return };
+        if rows != 0 && !v.rows.is_empty() {
+            let i = v.row.and_then(|t| v.rows.iter().position(|r| r.id == t)).map_or(0, |i| (i64::try_from(i).unwrap_or(0) + rows).clamp(0, v.rows.len() as i64 - 1));
+            if let Some(t) = v.rows.get(usize::try_from(i).unwrap_or(0)).map(|r| r.id) {
+                let _ = self.arr_msg(ArrMsg::Row(t));
+            }
+            return;
+        }
+        if steps == 0 {
+            return;
+        }
+        // (The grid as an open window shows it: about 1100 pixels of timeline.)
+        let unit = v.grid(1100.0 / v.span.max(0.001));
+        match v.selected.and_then(|c| v.block(c)).map(|(_, b)| (b.id, b.start)) {
+            Some((clip, start)) => self.arr_edit(&Edit::Move { clip, to: (start + steps * unit).max(0) }, true),
+            None => {
+                let at = (i64::try_from(v.head()).unwrap_or(0) + steps * unit).max(0);
+                let secs = at as f64 / f64::from(v.session.rate.max(1));
+                let _ = self.arr_msg(ArrMsg::Seek(secs));
+                let _ = self.arr_msg(ArrMsg::SeekEnd);
+            }
+        }
+    }
+
     fn unroll_pressed(&mut self) {
+        // (Never under an open view: its edits would be written over the new arrangement.)
+        if self.sess.arr.is_some() {
+            return;
+        }
         let Some(p) = &mut self.sess.page else { return };
         if self.sess.job.is_some() {
             return;
@@ -475,37 +654,67 @@ impl Tangents {
         v.span = span;
     }
 
+    /// Listening stopped where it is (true: it was on).
+    pub(super) fn arr_stop(&mut self) -> bool {
+        let Some(v) = &mut self.sess.arr else { return false };
+        let Some(l) = v.listening.take() else { return false };
+        v.at = v.frame_of(&l);
+        drop(l);
+        if v.playing.take().is_some()
+            && let Some(p) = Scoped::alt(&self.player)
+        {
+            p.stop();
+        }
+        true
+    }
+
     fn arr_listen(&mut self) {
-        let through = self.page_through();
-        let listen = Arc::clone(&self.sess.listen);
-        let Some(v) = &mut self.sess.arr else { return };
-        if let Some(l) = v.listening.take() {
-            v.at = l.position();
+        if self.arr_stop() {
             return;
         }
+        let listen = Arc::clone(&self.sess.listen);
+        Scoped::main(&self.player).stop();
+        let Some(v) = &mut self.sess.arr else { return };
         if v.at >= v.session.frames {
             v.at = 0;
         }
-        self.player.stop();
-        let file = v.dir.join(if v.arranged { un::BOUNCE_FILE } else { ss::MASTER });
-        // The recording as its page plays it.
-        let started = match through.filter(|_| !v.arranged) {
-            Some(t) => Listening::start_through(&listen, &file, v.at, &t),
-            None => Listening::start(&listen, &file, v.at),
+        let started = match (&v.live, v.arranged, &v.session.mastering) {
+            // The arrangement as it is now, rendered as it plays.
+            (Some(live), true, _) => {
+                let k = f64::from(v.session.rate.max(1)) / f64::from(live.out_rate);
+                let total = ((v.session.frames - v.at) as f64 / k).ceil() as u64;
+                if let Some(p) = Scoped::alt(&self.player) {
+                    p.play(i64::try_from(v.at).unwrap_or(0), None, None);
+                }
+                v.playing = Some((v.at, k));
+                Listening::start_driven(&listen, Arc::clone(&live.driver), total, live.out_rate)
+            }
+            (None, true, _) => Listening::start(&listen, &v.dir.join(un::BOUNCE_FILE), v.at),
+            // The recording as its page plays it: through its mastering.
+            (_, false, Some(m)) => {
+                let chain = soundcraft_mix::mastering::Chain::new(v.session.rate, v.session.bpm, &m.chain);
+                Listening::start_through(&listen, &v.dir.join(ss::MASTER), v.at, &m.through(Arc::new(Mutex::new(chain))))
+            }
+            (_, false, None) => Listening::start(&listen, &v.dir.join(ss::MASTER), v.at),
         };
         match started {
             Ok(l) => v.listening = Some(l),
-            Err(e) => self.report(Err(e)),
+            Err(e) => {
+                v.playing = None;
+                self.report(Err(e));
+            }
         }
     }
 
-    /// Upkeep: listening stops at the end.
+    /// Upkeep: listening stops at the end; the arrangement's document.
     pub(super) fn arr_tick(&mut self) {
         self.job_tick();
-        let Some(v) = &mut self.sess.arr else { return };
-        if v.listening.as_ref().is_some_and(Listening::finished) {
-            v.listening = None;
-            v.at = 0;
+        self.arr_doc_tick(Instant::now());
+        if self.sess.arr.as_ref().is_some_and(|v| v.listening.as_ref().is_some_and(Listening::finished)) {
+            self.arr_stop();
+            if let Some(v) = &mut self.sess.arr {
+                v.at = 0;
+            }
         }
     }
 
@@ -547,7 +756,12 @@ impl Tangents {
         let mut actions = row![].spacing(14).align_y(Alignment::Center);
         if p.arrangement.is_some() {
             actions = actions.push(crate::ui::controls::action_lg("open arrangement", a(ArrMsg::Open), false));
-            let again = if p.unroll_armed { "unroll again: replaces it — sure?" } else { "unroll again" };
+            let edited = p.arrangement.as_ref().is_some_and(|m| m.edited.is_some());
+            let again = match (p.unroll_armed, edited) {
+                (true, true) => "unroll again: replaces it and your edits — sure?",
+                (true, false) => "unroll again: replaces it — sure?",
+                _ => "unroll again",
+            };
             actions = actions.push(crate::ui::controls::action_lg(again, a(ArrMsg::Unroll), false));
             actions = actions.push(crate::ui::controls::action_lg("export zip…", a(ArrMsg::Export(true)), false));
         } else {
@@ -593,16 +807,32 @@ impl Tangents {
             crate::ui::controls::action("all", Some(a(ArrMsg::Fit))),
         ]
         .spacing(4);
+        // The edits (a live arrangement's only).
+        let live = v.live.is_some();
+        let at = i64::try_from(head).unwrap_or(0);
+        let cut_row = v.selected.and_then(|c| v.block(c)).map(|(r, _)| r.id).or(v.row);
+        let can_split = live && cut_row.and_then(|t| v.rows.iter().find(|r| r.id == t)).is_some_and(|r| r.blocks.iter().any(|b| b.start < at && at < b.start + b.len));
+        let tools = crate::ui::controls::group(vec![
+            ("pointer".to_string(), !v.pencil, live.then(|| a(ArrMsg::Pencil(false)))),
+            ("pencil".to_string(), v.pencil, live.then(|| a(ArrMsg::Pencil(true)))),
+        ]);
+        let edits = row![
+            tools,
+            crate::ui::controls::action("split", can_split.then(|| a(ArrMsg::Split))),
+            crate::ui::controls::action("delete", (live && v.selected.is_some()).then(|| a(ArrMsg::Delete))),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        // Two lines: where it is and what plays, then the tools.
         let top = row![
             back,
-            text(format!("{} · arrangement", v.session.name)).type_size(TEXT_SM).color(theme::text()),
+            text(format!("{} · arrangement", crate::ui::tile::short(&v.session.name, 24))).type_size(TEXT_SM).color(theme::text()),
             space().width(Length::Fill),
             play,
             ab(!v.arranged, "master"),
             ab(v.arranged, "arrangement"),
             time,
             space().width(Length::Fill),
-            zoom,
             crate::ui::controls::action("create mixdown…", Some(a(ArrMsg::Export(false)))),
             crate::ui::controls::action("export zip…", Some(a(ArrMsg::Export(true)))),
         ]
@@ -615,7 +845,8 @@ impl Tangents {
                 .map(|b| (b.label().to_string(), by == b, Some(Message::Look(super::look_feel::LookMsg::By(b)))))
                 .collect(),
         );
-        let top = row![top, colours].spacing(10).align_y(Alignment::Center);
+        let tools = row![edits, space().width(Length::Fill), zoom, colours].spacing(10).align_y(Alignment::Center);
+        let top = column![top, tools].spacing(8);
         let body = canvas::Canvas::new(Lanes { v, head, by_note: by == ColourBy::Note }).width(Length::Fill).height(Length::Fill);
         let body = container(body).style(|_: &Theme| container::Style {
             background: Some(iced::Background::Color(theme::grid_field())),
@@ -635,10 +866,20 @@ impl Tangents {
             );
         }
         foot = foot.push(notes_of(&v.meta, CAPTION));
-        container(column![top, body, foot].spacing(10))
+        let left = container(column![top, body, foot].spacing(10))
             .padding(Padding { top: 14.0, bottom: theme::OUTER + 48.0, left: theme::OUTER + 6.0, right: theme::OUTER + 6.0 })
-            .height(Length::Fill)
-            .into()
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if !live {
+            return left.into();
+        }
+        // The panel: the arrangement's mixer and the inspector of the track picked, the
+        // project's own code on the arrangement's document (see `arrange_doc`).
+        let pane = {
+            let _g = Scope::enter(&self.scope_on);
+            self.pane_with_edge().map(|m| Message::Sess(SessMsg::Arr(ArrMsg::Inner(Box::new(m)))))
+        };
+        row![left, container(pane).padding(Padding { bottom: theme::OUTER, ..Padding::ZERO }).height(Length::Fill)].height(Length::Fill).into()
     }
 }
 
@@ -748,15 +989,17 @@ impl Tangents {
                 let _ = self.arr_msg(ArrMsg::Open);
             }
             "arr-lane" => {
-                let Some(id) = self.sess.arr.as_ref().and_then(|v| v.rows.iter().find(|r| r.lanes.iter().any(|l| l.0 == "volume")).map(|r| r.id))
+                let Some(id) =
+                    self.sess.arr.as_ref().and_then(|v| v.rows.iter().find(|r| r.lanes.iter().any(|l| l.param == AutoParam::Volume && !l.pts.is_empty())).map(|r| r.id))
                 else {
                     return false;
                 };
                 let _ = self.arr_msg(ArrMsg::Lane(id));
+                let _ = self.arr_msg(ArrMsg::Row(id));
                 if let Some(v) = &mut self.sess.arr {
-                    let i = v.rows.iter().find(|r| r.id == id).and_then(|r| r.lanes.iter().position(|l| l.0 == "volume")).unwrap_or(0);
-                    v.param.insert(id, i);
+                    v.param.insert(id, 0);
                     v.at = v.session.frames * 8 / 12;
+                    v.selected = v.rows.iter().find(|r| r.id == id).and_then(|r| r.blocks.get(8)).map(|b| b.id);
                 }
             }
             "arr-zoom-in" => {
@@ -887,9 +1130,42 @@ struct Lanes<'a> {
     by_note: bool,
 }
 
+/// What the pointer holds.
+#[derive(Debug, Clone, PartialEq)]
+enum Drag {
+    /// A block by its middle: the frames from its start to where it was taken.
+    Move { clip: u64, grab: i64 },
+    /// A block by its left edge, by its right.
+    Start { clip: u64 },
+    End { clip: u64 },
+    /// A lane's point: where it is now, and the frames it may move between (its neighbours').
+    Point { track: u64, param: AutoParam, at: i64, lo: i64, hi: i64 },
+    /// The pencil: the frame drawn last.
+    Pencil { track: u64, param: AutoParam, last: i64 },
+}
+
 #[derive(Default)]
 struct Press {
     ruler: bool,
+    drag: Option<Drag>,
+    mods: keyboard::Modifiers,
+}
+
+/// What is under the pointer.
+enum Under<'a> {
+    Ruler,
+    /// A track's head: its name, or its chevron (`true`).
+    Head(&'a Row, bool),
+    /// The head of a track's open lane.
+    LaneHead(&'a Row),
+    /// A block, and whether the pointer is at its left edge (`Some(false)`), its right
+    /// (`Some(true)`) or its middle.
+    Block(&'a Row, &'a Block, Option<bool>),
+    /// A track's row where no block is.
+    Row(&'a Row),
+    /// A track's open lane: its top.
+    Lane(&'a Row, &'a Lane, f32),
+    Nothing,
 }
 
 impl Lanes<'_> {
@@ -900,6 +1176,16 @@ impl Lanes<'_> {
 
     fn secs_at(&self, x: f32, w: f32) -> f64 {
         self.v.left + f64::from((x - HEAD_W) / (w - HEAD_W).max(1.0)) * self.v.span
+    }
+
+    /// The frame at `x`, on the grid shown unless `free`.
+    fn frame_at(&self, x: f32, w: f32, free: bool) -> i64 {
+        let f = (self.secs_at(x, w) * f64::from(self.v.session.rate.max(1))).round() as i64;
+        if free {
+            return f;
+        }
+        let unit = self.v.grid(f64::from((w - HEAD_W).max(1.0)) / self.v.span.max(0.001));
+        (f as f64 / unit as f64).round() as i64 * unit
     }
 
     /// Each row's top and height (and whether its lane is open).
@@ -915,6 +1201,132 @@ impl Lanes<'_> {
                 (top, open)
             })
             .collect()
+    }
+
+    /// The lane shown of `r`.
+    fn lane_of<'a>(&self, r: &'a Row) -> Option<&'a Lane> {
+        let i = self.v.param.get(&r.id).copied().unwrap_or(0).min(r.lanes.len().saturating_sub(1));
+        r.lanes.get(i)
+    }
+
+    fn under(&self, p: Point, w: f32) -> Under<'_> {
+        if p.y < RULER_H {
+            return if p.x > HEAD_W { Under::Ruler } else { Under::Nothing };
+        }
+        for (r, (top, open)) in self.v.rows.iter().zip(self.layout()) {
+            if (top..top + ROW_H).contains(&p.y) {
+                if p.x < HEAD_W {
+                    return Under::Head(r, p.x >= HEAD_W - CHEVRON_W);
+                }
+                for b in &r.blocks {
+                    let (x0, x1) = (self.x_of(b.start as f64, w), self.x_of((b.start + b.len) as f64, w));
+                    if (x0..x1).contains(&p.x) {
+                        // A narrow block is only moved: its edges would leave no middle.
+                        let edge = if x1 - x0 < NEAR * 3.0 {
+                            None
+                        } else if p.x - x0 < NEAR {
+                            Some(false)
+                        } else if x1 - p.x < NEAR {
+                            Some(true)
+                        } else {
+                            None
+                        };
+                        return Under::Block(r, b, edge);
+                    }
+                }
+                return Under::Row(r);
+            }
+            if open && (top + ROW_H..top + ROW_H + LANE_H).contains(&p.y) {
+                if p.x < HEAD_W {
+                    return Under::LaneHead(r);
+                }
+                return self.lane_of(r).map_or(Under::Nothing, |l| Under::Lane(r, l, top + ROW_H));
+            }
+        }
+        Under::Nothing
+    }
+
+    /// Where value `v` of lane `l` is drawn in a lane whose top is `y0`, and the value at `y`.
+    fn lane_y(l: &Lane, y0: f32, v: f32) -> f32 {
+        let (lo, hi) = l.range;
+        y0 + LANE_H - 8.0 - ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0) * (LANE_H - 16.0)
+    }
+
+    fn lane_value(l: &Lane, y0: f32, y: f32) -> f32 {
+        let (lo, hi) = l.range;
+        let v = lo + ((y0 + LANE_H - 8.0 - y) / (LANE_H - 16.0)).clamp(0.0, 1.0) * (hi - lo);
+        if l.step { if v >= (lo + hi) / 2.0 { hi } else { lo } } else { v }
+    }
+
+    /// A press in a lane: a point taken (or removed with `gone`), a new one made, or the
+    /// pencil put down.
+    fn lane_press(&self, state: &mut Press, r: &Row, l: &Lane, y0: f32, p: Point, w: f32, gone: bool) -> Option<Message> {
+        let a = |m: ArrMsg| Message::Sess(SessMsg::Arr(m));
+        self.v.live.as_ref()?;
+        let near = l.pts.iter().position(|(at, v)| (self.x_of(*at as f64, w) - p.x).abs() <= NEAR && (Self::lane_y(l, y0, *v) - p.y).abs() <= NEAR);
+        let (track, param) = (r.id, l.param.clone());
+        if gone {
+            let at = near.and_then(|i| l.pts.get(i))?.0;
+            return Some(a(ArrMsg::Edit(Edit::PointGone { track, param, at }, true)));
+        }
+        let value = Self::lane_value(l, y0, p.y);
+        if self.v.pencil {
+            let at = self.frame_at(p.x, w, true).max(0);
+            state.drag = Some(Drag::Pencil { track, param: param.clone(), last: at });
+            return Some(a(ArrMsg::Edit(Edit::Draw { track, param, from: None, at, value }, false)));
+        }
+        let end = i64::try_from(self.v.session.frames).unwrap_or(i64::MAX);
+        match near {
+            Some(i) => {
+                let at = l.pts.get(i)?.0;
+                let lo = i.checked_sub(1).and_then(|j| l.pts.get(j)).map_or(0, |q| q.0 + 1);
+                let hi = l.pts.get(i + 1).map_or(end, |q| q.0 - 1);
+                state.drag = Some(Drag::Point { track, param, at, lo, hi: hi.max(lo) });
+                None
+            }
+            None => {
+                let at = self.frame_at(p.x, w, state.mods.shift()).clamp(0, end);
+                // Between the points around it (one already there is the one taken).
+                let i = l.pts.partition_point(|q| q.0 < at);
+                let lo = i.checked_sub(1).and_then(|j| l.pts.get(j)).map_or(0, |q| q.0 + 1);
+                let hi = l.pts.get(i).filter(|q| q.0 != at).or_else(|| l.pts.get(i + 1)).map_or(end, |q| q.0 - 1);
+                state.drag = Some(Drag::Point { track, param: param.clone(), at, lo, hi: hi.max(lo) });
+                Some(a(ArrMsg::Edit(Edit::Point { track, param, at, value, was: None }, false)))
+            }
+        }
+    }
+
+    /// The pointer moved with something held: the edit it makes.
+    fn dragged(&self, state: &mut Press, p: Point, w: f32) -> Option<Edit> {
+        let free = state.mods.shift();
+        match state.drag.as_mut()? {
+            Drag::Move { clip, grab } => {
+                let start = self.frame_at(p.x, w, true) - *grab;
+                let unit = self.v.grid(f64::from((w - HEAD_W).max(1.0)) / self.v.span.max(0.001));
+                let to = if free { start } else { (start as f64 / unit as f64).round() as i64 * unit };
+                Some(Edit::Move { clip: *clip, to: to.max(0) })
+            }
+            Drag::Start { clip } => Some(Edit::Trim { clip: *clip, start: Some(self.frame_at(p.x, w, free).max(0)), end: None }),
+            Drag::End { clip } => Some(Edit::Trim { clip: *clip, start: None, end: Some(self.frame_at(p.x, w, free)) }),
+            Drag::Point { track, param, at, lo, hi } => {
+                let (r, y0) = self.v.rows.iter().zip(self.layout()).find(|(r, _)| r.id == *track).map(|(r, (top, _))| (r, top + ROW_H))?;
+                let l = r.lanes.iter().find(|l| l.param == *param)?;
+                let to = self.frame_at(p.x, w, free).clamp(*lo, *hi);
+                let was = std::mem::replace(at, to);
+                Some(Edit::Point { track: *track, param: param.clone(), at: to, value: Self::lane_value(l, y0, p.y), was: Some(was) })
+            }
+            Drag::Pencil { track, param, last } => {
+                let (r, y0) = self.v.rows.iter().zip(self.layout()).find(|(r, _)| r.id == *track).map(|(r, (top, _))| (r, top + ROW_H))?;
+                let l = r.lanes.iter().find(|l| l.param == *param)?;
+                let to = self.frame_at(p.x, w, true).clamp(0, i64::try_from(self.v.session.frames).unwrap_or(i64::MAX));
+                // A point every two pixels at most.
+                if (self.x_of(to as f64, w) - self.x_of(*last as f64, w)).abs() < 2.0 {
+                    return None;
+                }
+                let from = std::mem::replace(last, to);
+                Some(Edit::Draw { track: *track, param: param.clone(), from: Some(from), at: to, value: Self::lane_value(l, y0, p.y) })
+            }
+        }
     }
 
     fn ruler(&self, f: &mut Frame, w: f32, h: f32) {
@@ -945,12 +1357,16 @@ impl Lanes<'_> {
         f.stroke(&Path::line(Point::new(0.0, RULER_H), Point::new(w, RULER_H)), Stroke::default().with_width(1.0).with_color(ink(20)));
     }
 
-    fn row(&self, f: &mut Frame, r: &Row, top: f32, w: f32) {
+    fn row(&self, f: &mut Frame, r: &Row, top: f32, open: bool, w: f32) {
         let muted = self.v.muted_at(r, self.head);
+        // The track picked (its channel is in the panel): its head lifted.
+        if self.v.row == Some(r.id) {
+            f.fill_rectangle(Point::new(0.0, top), Size::new(HEAD_W, ROW_H), ink(7));
+        }
         f.fill_rectangle(Point::new(10.0, top + 12.0), Size::new(4.0, ROW_H - 24.0), r.color);
         crate::ui::piano_roll::label(
             f,
-            &crate::ui::tile::short(&r.name, 16),
+            &crate::ui::tile::short(&r.name, 13),
             Point::new(22.0, top + ROW_H / 2.0),
             TEXT_SM,
             if muted { theme::text_faint() } else { theme::text() },
@@ -960,12 +1376,26 @@ impl Lanes<'_> {
             crate::ui::piano_roll::label(
                 f,
                 "m",
-                Point::new(HEAD_W - 14.0, top + ROW_H / 2.0),
+                Point::new(HEAD_W - CHEVRON_W - 8.0, top + ROW_H / 2.0),
                 CAPTION,
                 theme::accent(),
                 iced::widget::text::Alignment::Center,
             );
         }
+        // The lane's chevron: down while it is open.
+        let (cx, cy) = (HEAD_W - CHEVRON_W / 2.0, top + ROW_H / 2.0);
+        let chevron = Path::new(|b| {
+            if open {
+                b.move_to(Point::new(cx - 4.0, cy - 2.0));
+                b.line_to(Point::new(cx, cy + 2.0));
+                b.line_to(Point::new(cx + 4.0, cy - 2.0));
+            } else {
+                b.move_to(Point::new(cx - 2.0, cy - 4.0));
+                b.line_to(Point::new(cx + 2.0, cy));
+                b.line_to(Point::new(cx - 2.0, cy + 4.0));
+            }
+        });
+        f.stroke(&chevron, Stroke::default().with_width(1.5).with_color(theme::text_dim()));
         let (lo, hi) = r.pitches;
         let span_p = f32::from(hi.saturating_sub(lo)).max(1.0);
         for b in &r.blocks {
@@ -973,16 +1403,23 @@ impl Lanes<'_> {
             if x1 <= x0 {
                 continue;
             }
+            let picked = self.v.selected == Some(b.id);
             let rect = Path::rounded_rectangle(Point::new(x0 + 0.5, top + 5.0), Size::new((x1 - x0 - 1.0).max(1.0), ROW_H - 10.0), 3.0.into());
-            f.fill(&rect, fade(r.color, if muted { 0.08 } else { 0.16 }));
-            f.stroke(&rect, Stroke::default().with_width(1.0).with_color(fade(r.color, 0.55)));
+            f.fill(&rect, fade(r.color, if picked { 0.34 } else if muted { 0.08 } else { 0.16 }));
+            // The block picked: its outline in the text's colour, heavier (not by colour alone).
+            let outline = if picked { Stroke::default().with_width(2.0).with_color(theme::text()) } else { Stroke::default().with_width(1.0).with_color(fade(r.color, 0.55)) };
+            f.stroke(&rect, outline);
             let bw = self.x_of((b.start + b.len) as f64, w) - self.x_of(b.start as f64, w);
             let bx = self.x_of(b.start as f64, w);
             if b.midi {
                 let by_note = self.by_note && r.pitched;
                 for (s, l, p) in &b.notes {
+                    // (A block shortened keeps its notes: those past its end are not heard.)
+                    if *s >= 1.0 {
+                        continue;
+                    }
                     let y = top + ROW_H - 9.0 - (f32::from(p.saturating_sub(lo)) / span_p) * (ROW_H - 18.0);
-                    let (a, z) = ((bx + s * bw).max(x0), (bx + (s + l) * bw).min(x1));
+                    let (a, z) = ((bx + s * bw).max(x0), (bx + (s + l).min(1.0) * bw).min(x1));
                     if z > a {
                         let (c, w) = if by_note {
                             (fade(crate::ui::note_colour::of(i32::from(*p)), if muted { 0.5 } else { 1.0 }), 2.0)
@@ -1004,12 +1441,12 @@ impl Lanes<'_> {
 
     fn lane(&self, f: &mut Frame, r: &Row, top: f32, w: f32) {
         let i = self.v.param.get(&r.id).copied().unwrap_or(0).min(r.lanes.len().saturating_sub(1));
-        let Some((name, pts, (lo, hi))) = r.lanes.get(i) else { return };
+        let Some(l) = r.lanes.get(i) else { return };
         let y0 = top + ROW_H;
         f.fill_rectangle(Point::new(0.0, y0), Size::new(w, LANE_H), ink(4));
         crate::ui::piano_roll::label(
             f,
-            &format!("{name}  ›"),
+            &format!("{}  ›", l.name),
             Point::new(22.0, y0 + 14.0),
             CAPTION,
             theme::text_dim(),
@@ -1023,26 +1460,41 @@ impl Lanes<'_> {
             theme::text_faint(),
             iced::widget::text::Alignment::Left,
         );
-        let y_of = |v: f32| y0 + LANE_H - 8.0 - ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0) * (LANE_H - 16.0);
+        let end = self.x_of(self.v.session.frames as f64, w).clamp(HEAD_W, w);
+        // Nothing written: the parameter's own value, a fainter line.
+        if l.pts.is_empty() {
+            let y = Self::lane_y(l, y0, l.rest);
+            f.stroke(&Path::line(Point::new(HEAD_W, y), Point::new(end, y)), Stroke::default().with_width(1.0).with_color(fade(r.color, 0.45)));
+            crate::ui::piano_roll::label(f, "not written", Point::new(22.0, y0 + 46.0), CAPTION, theme::text_faint(), iced::widget::text::Alignment::Left);
+            return;
+        }
         let curve = Path::new(|b| {
-            let mut first = true;
-            let end = self.v.session.frames as f64;
-            let mut last = None;
-            for (at, v) in pts {
+            let mut last: Option<f32> = None;
+            for (at, v) in &l.pts {
                 let x = self.x_of(*at as f64, w).clamp(HEAD_W, w);
-                let y = y_of(*v);
-                if first {
-                    b.move_to(Point::new(HEAD_W, y));
-                    first = false;
+                let y = Self::lane_y(l, y0, *v);
+                match last {
+                    None => b.move_to(Point::new(HEAD_W, y)),
+                    // A mute holds until the next point.
+                    Some(before) if l.step => b.line_to(Point::new(x, before)),
+                    Some(_) => {}
                 }
                 b.line_to(Point::new(x, y));
                 last = Some(y);
             }
             if let Some(y) = last {
-                b.line_to(Point::new(self.x_of(end, w).clamp(HEAD_W, w), y));
+                b.line_to(Point::new(end, y));
             }
         });
         f.stroke(&curve, Stroke::default().with_width(1.5).with_color(fade(r.color, 0.9)));
+        // The points, where they are far enough apart to be taken one by one.
+        let shown: Vec<(f32, f32)> =
+            l.pts.iter().map(|(at, v)| (self.x_of(*at as f64, w), Self::lane_y(l, y0, *v))).filter(|(x, _)| (HEAD_W..=w).contains(x)).collect();
+        if shown.len() as f32 * 7.0 <= w - HEAD_W {
+            for (x, y) in shown {
+                f.fill(&Path::circle(Point::new(x, y), 3.0), theme::text());
+            }
+        }
     }
 }
 
@@ -1052,32 +1504,64 @@ impl canvas::Program<Message> for Lanes<'_> {
     fn update(&self, state: &mut Press, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<Message>> {
         let w = bounds.width;
         let a = |m: ArrMsg| Message::Sess(SessMsg::Arr(m));
+        let take = |m: ArrMsg| Some(Action::publish(a(m)).and_capture());
+        let live = self.v.live.is_some();
         match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.mods = *m;
+                None
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = cursor.position_in(bounds)?;
-                if p.y < RULER_H && p.x > HEAD_W {
-                    state.ruler = true;
-                    return Some(Action::publish(a(ArrMsg::Seek(self.secs_at(p.x, w)))).and_capture());
-                }
-                if p.x < HEAD_W {
-                    for (r, (top, open)) in self.v.rows.iter().zip(self.layout()) {
-                        if (top..top + ROW_H).contains(&p.y) {
-                            return Some(Action::publish(a(ArrMsg::Lane(r.id))).and_capture());
-                        }
-                        if open && (top + ROW_H..top + ROW_H + LANE_H).contains(&p.y) {
-                            return Some(Action::publish(a(ArrMsg::Param(r.id))).and_capture());
-                        }
+                match self.under(p, w) {
+                    Under::Ruler => {
+                        state.ruler = true;
+                        take(ArrMsg::Seek(self.secs_at(p.x, w)))
                     }
+                    Under::Head(r, true) => take(ArrMsg::Lane(r.id)),
+                    Under::Head(r, false) | Under::Row(r) => take(ArrMsg::Row(r.id)),
+                    Under::LaneHead(r) => take(ArrMsg::Param(r.id)),
+                    Under::Block(r, _, _) if live && state.mods.command() => {
+                        take(ArrMsg::Edit(Edit::Split { track: r.id, at: self.frame_at(p.x, w, state.mods.shift()) }, true))
+                    }
+                    Under::Block(_, b, edge) => {
+                        if live {
+                            state.drag = Some(match edge {
+                                Some(false) => Drag::Start { clip: b.id },
+                                Some(true) => Drag::End { clip: b.id },
+                                None => Drag::Move { clip: b.id, grab: self.frame_at(p.x, w, true) - b.start },
+                            });
+                        }
+                        take(ArrMsg::Select(Some(b.id)))
+                    }
+                    Under::Lane(r, l, y0) => self.lane_press(state, r, l, y0, p, w, state.mods.alt()).map(|m| Action::publish(m).and_capture()),
+                    Under::Nothing => None,
                 }
-                None
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                let p = cursor.position_in(bounds)?;
+                match self.under(p, w) {
+                    Under::Lane(r, l, y0) => self.lane_press(state, r, l, y0, p, w, true).map(|m| Action::publish(m).and_capture()),
+                    _ => None,
+                }
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.ruler => {
                 let p = cursor.position_in(bounds).unwrap_or(Point::new(cursor.position()?.x - bounds.x, 0.0));
-                Some(Action::publish(a(ArrMsg::Seek(self.secs_at(p.x, w)))).and_capture())
+                take(ArrMsg::Seek(self.secs_at(p.x, w)))
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.drag.is_some() => {
+                let at = cursor.position()?;
+                let p = Point::new(at.x - bounds.x, at.y - bounds.y);
+                let e = self.dragged(state, p, w)?;
+                take(ArrMsg::Edit(e, false))
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.ruler => {
                 state.ruler = false;
-                Some(Action::publish(a(ArrMsg::SeekEnd)).and_capture())
+                take(ArrMsg::SeekEnd)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.drag.is_some() => {
+                state.drag = None;
+                take(ArrMsg::EditEnd)
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 cursor.position_in(bounds)?;
@@ -1086,7 +1570,7 @@ impl canvas::Program<Message> for Lanes<'_> {
                     mouse::ScrollDelta::Pixels { x, y } => (*x, *y),
                 };
                 let secs_px = self.v.span / f64::from((w - HEAD_W).max(1.0));
-                Some(Action::publish(a(ArrMsg::Scroll(-f64::from(if dx.abs() > dy.abs() { dx } else { dy }) * secs_px))).and_capture())
+                take(ArrMsg::Scroll(-f64::from(if dx.abs() > dy.abs() { dx } else { dy }) * secs_px))
             }
             _ => None,
         }
@@ -1100,7 +1584,7 @@ impl canvas::Program<Message> for Lanes<'_> {
             if top > h {
                 break;
             }
-            self.row(&mut f, r, top, w);
+            self.row(&mut f, r, top, open, w);
             if open {
                 self.lane(&mut f, r, top, w);
             }
@@ -1114,10 +1598,28 @@ impl canvas::Program<Message> for Lanes<'_> {
     }
 
     fn mouse_interaction(&self, state: &Press, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
-        let over = cursor.position_in(bounds).is_some_and(|p| p.y < RULER_H || p.x < HEAD_W);
-        if state.ruler || over { mouse::Interaction::Pointer } else { mouse::Interaction::default() }
+        let live = self.v.live.is_some();
+        match &state.drag {
+            Some(Drag::Move { .. }) => return mouse::Interaction::Grabbing,
+            Some(Drag::Start { .. } | Drag::End { .. }) => return mouse::Interaction::ResizingHorizontally,
+            Some(Drag::Point { .. } | Drag::Pencil { .. }) => return mouse::Interaction::Crosshair,
+            None => {}
+        }
+        let Some(p) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
+        match self.under(p, bounds.width) {
+            _ if state.ruler => mouse::Interaction::Pointer,
+            Under::Ruler | Under::Head(..) | Under::LaneHead(_) => mouse::Interaction::Pointer,
+            Under::Block(_, _, Some(_)) if live => mouse::Interaction::ResizingHorizontally,
+            Under::Block(..) if live => mouse::Interaction::Grab,
+            Under::Lane(..) if live => mouse::Interaction::Crosshair,
+            _ => mouse::Interaction::default(),
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "arrange_edit_tests.rs"]
+mod edit_tests;
 
 #[cfg(test)]
 mod tests {

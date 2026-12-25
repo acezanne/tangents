@@ -363,6 +363,13 @@ pub struct ArrangeMeta {
     pub grains: Vec<(u64, f64, f64)>,
     #[serde(default)]
     pub comparison: Option<Comparison>,
+    /// Its piano roll instruments (track ids): which of its instruments the panel shows as keys.
+    #[serde(default)]
+    pub rolls: Vec<u64>,
+    /// When it was last edited in its view (unix seconds; none: as unrolled). An edited
+    /// arrangement is its own: the comparison is of how it was unrolled.
+    #[serde(default)]
+    pub edited: Option<i64>,
 }
 
 impl ArrangeMeta {
@@ -382,6 +389,9 @@ impl ArrangeMeta {
     /// "matches the recording", or "differs from the recording in: 0:12–0:14 (4.1 db), …".
     pub fn comparison_text(&self) -> Option<String> {
         let c = self.comparison.as_ref()?;
+        if self.edited.is_some() {
+            return Some("edited since it was unrolled: it is its own now, no longer compared with the recording".into());
+        }
         if c.matches {
             return Some(format!("matches the recording (within {TOLERANCE_DB:.1} db, largest {:.1} db)", c.max_db));
         }

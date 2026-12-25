@@ -13,7 +13,8 @@
 //! cancel or a failure leaves the previous arrangement (if any) as it was. Unrolling again
 //! replaces it. It is its own from then on: nothing is ever written back to the project.
 //!
-//! Its undo lives with the open view (the engine's own steps); there is no history on disk yet.
+//! Edited in its view (see `arrange_doc`), it is written back here ([`save`]); its undo lives
+//! with the open view (the engine's own steps): there is no history on disk yet.
 
 use crate::model::project::Store;
 use crate::model::sessions as ss;
@@ -105,6 +106,19 @@ pub fn load(dir: &Path) -> Result<(Session, ArrangeMeta), String> {
         crate::applog::line(&format!("arrangement: missing media: {m}"));
     }
     Ok((s, meta))
+}
+
+/// Keeps the arrangement `s` (as [`load`] read it and its view edited it) and its description in
+/// `dir`: each written beside its file and moved into place.
+pub fn save(dir: &Path, s: &Session, meta: &ArrangeMeta) -> Result<(), String> {
+    // (Its sources' paths are the file's own already; their audio is the project's.)
+    let mut kept = s.clone();
+    kept.pool = Default::default();
+    let text = soundcraft_engine::model::write_session(&kept, soundcraft_engine::model::MAX_SESSION_BYTES).map_err(|e| e.to_string())?;
+    let tmp = dir.join("arrangement.scraft.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, dir.join(un::SESSION_FILE)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    meta.write(dir)
 }
 
 /// Bounces `s` (the whole recording's length) to `path`: 32-bit float (`float`), else 24-bit.
