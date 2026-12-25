@@ -577,3 +577,27 @@ fn a_new_insert_writes_built_in_defaults_but_leaves_a_hosted_plugin_its_own() {
     let eq = soundcraft_dsp::plugins().iter().find(|p| !p.is_instrument && !p.params.is_empty()).unwrap();
     assert_eq!(super::fresh_insert(eq).params.len(), eq.params.len());
 }
+
+/// tangents fork: rows on a drum track's chain b, and an effect of it, are document edits of one
+/// undo step each, and without any the session is written as it was.
+#[test]
+fn rows_and_effects_go_on_chain_b_and_leave_nothing_behind() {
+    use soundcraft_mix::drum_chains::{marked, rows_set};
+    let mut e = Engine::default();
+    e.execute("track.new", &json!({"kind": "instrument"})).unwrap();
+    let t = e.session().tracks[0].id;
+    let before = e.session().to_json().unwrap();
+    e.execute("mix.chain_b_rows", &json!({"track": t.0, "rows": [1, 7]})).unwrap();
+    assert_eq!(rows_set(e.session(), t), 0b1000_0010);
+    e.execute("mix.chain_b_rows", &json!({"track": t.0, "rows": []})).unwrap();
+    assert_eq!(e.session().to_json().unwrap(), before);
+    assert!(e.undo());
+    assert_eq!(rows_set(e.session(), t), 0b1000_0010);
+    for p in [json!({"track": t.0, "rows": [14]}), json!({"track": t.0}), json!({"track": 99, "rows": [1]})] {
+        assert!(e.execute("mix.chain_b_rows", &p).is_err(), "{p}");
+    }
+    e.execute("mix.insert", &json!({"track": t.0, "plugin": "gain"})).unwrap();
+    e.execute("mix.insert", &json!({"track": t.0, "plugin": "gain", "chain_b": true})).unwrap();
+    let on_b: Vec<bool> = e.session().tracks[0].mixer.inserts.iter().flatten().map(marked).collect();
+    assert_eq!(on_b, [false, true]);
+}
