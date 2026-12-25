@@ -35,7 +35,7 @@ use crate::ui::xy::XyInput;
 use iced::Element;
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, MATERIALS, Spot, Way, hand};
+use soundcraft_dsp::plugins::contraption::{Contraption, EXCITER_NOTE, MATERIALS, Notes, Spot, Way, hand, note_at};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::pop::aim_value;
 use soundcraft_dsp::plugins::workshop::{self, WORKSHOP_ID};
@@ -162,6 +162,9 @@ pub enum ConMsg {
     Delete(String),
 }
 
+/// The choice of the parameter `notes` that has each note strike a place of its own.
+pub(super) const BY_PLACE: f32 = Notes::Place as usize as f32;
+
 /// The aura until it is set.
 const AURA: f32 = 0.5;
 
@@ -282,6 +285,19 @@ impl Tangents {
         let info = self.con_info(seat)?;
         let v = |id: &str| Some(self.con_value(seat, info, id));
         Some((info, if info.id == PLATE_ID { plate::of(v) } else { workshop::of(v) }))
+    }
+
+    /// The device at `seat` as another track's instrument would be it, struck by its notes place by
+    /// place: its plugin, and its parameters as they are set (but whose notes strike it).
+    pub(super) fn con_settings(&self, seat: Seat) -> Option<(&'static str, Vec<(&'static str, f32)>)> {
+        let info = self.con_info(seat)?;
+        let own = self.studio.channel_track(seat.ch);
+        let set = |id: &str| match seat.slot {
+            Some(slot) => self.studio.fx_param(seat.ch, slot, id),
+            None => own.and_then(|t| self.studio.param_of(t, id)),
+        };
+        let kept = info.params.iter().filter(|p| !["source", "note"].contains(&p.id));
+        Some((info.id, kept.map(|p| (p.id, if p.id == "notes" { BY_PLACE } else { set(p.id).unwrap_or(p.default) })).collect()))
     }
 
     /// Whether the contraption of the device at `seat` floats.
@@ -458,6 +474,25 @@ impl Tangents {
         for (c, v) in done {
             self.audition.control(ch, *c, *v);
         }
+        self.con_keep(t, slot, h);
+    }
+
+    /// What the hand struck, kept in the events lane as the note it would be (see `events::notes`):
+    /// a knock on the body exciter 1 is over, or an exciter set off. (What else there is to do with
+    /// a contraption has no note.)
+    fn con_keep(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+        let (note, strength) = match h {
+            Hand::Trigger { exciter, strength } => (EXCITER_NOTE + u8::try_from(exciter).unwrap_or(0), strength),
+            Hand::Knock { body, at, strength } => {
+                let on = self.con_seat().and_then(|s| self.con_now(s)).and_then(|(_, c)| c.exciters[0].at.body);
+                if on != Some(body) {
+                    return;
+                }
+                (note_at(at), strength)
+            }
+            _ => return,
+        };
+        self.events_knock(t, slot, note, cc(strength));
     }
 
     /// Escape puts the floating contraption away: whether it did.

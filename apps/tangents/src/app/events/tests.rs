@@ -295,6 +295,56 @@ fn a_loop_of_notes_replaces_a_piano_roll_instruments_notes_and_chords_still_make
     assert_eq!(a.projects.meta.sections.len(), 1, "{:?}", a.status);
 }
 
+/// Knocks on a floating contraption are kept as notes, looped in the lane, and applied on their own:
+/// a new piano roll instrument plays the same contraption, struck where the mouse struck it.
+#[test]
+fn knocks_are_kept_and_a_loop_of_them_plays_the_same_contraption() {
+    use crate::app::contraption::{BY_PLACE, ConMsg};
+    use crate::app::mixer::MixMsg;
+    use crate::ui::contraption3d::Hand;
+    use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, note_at};
+    use soundcraft_dsp::plugins::plate::PLATE_ID;
+    let mut a = rig();
+    let _ = a.update(Message::Mix(MixMsg::AddFx(PLATE_ID.into())));
+    let (ch, slot) = a.con_seat().map(|s| (s.ch, s.slot.unwrap())).expect("shown");
+    let r = a.studio.action("t", |s, k| s.set_fx_param(k, ch, slot, "thickness", 2.5));
+    a.report(r);
+    let hands = [Hand::Knock { body: 0, at: [0.1, 0.8], strength: 1.0 }, Hand::Trigger { exciter: 0, strength: 0.5 }];
+    let knock = |a: &mut Tangents| {
+        for (b, h) in [4.0, 6.0].into_iter().zip(hands) {
+            at(a, b);
+            let _ = a.update(Message::Contraption(ConMsg::Hand(h)));
+        }
+        at(a, 10.0);
+    };
+    knock(&mut a);
+    assert_eq!(a.events.body.notes.len(), 2, "shown");
+    pick_loop(&mut a, 4.0, 8.0);
+    let words = |a: &Tangents| a.events_menu_items().into_iter().map(|i| i.label).collect::<Vec<_>>();
+    assert_eq!(words(&a), ["knocks → new track"], "and no notes among them");
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::Events(EventsMsg::Apply));
+    assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "one undo step");
+    let t = a.studio.roll_tracks().first().expect("a new piano roll instrument").track;
+    let struck = |a: &Tangents| hand(a, t).into_iter().map(|n| (n.0, n.2, n.3)).collect::<Vec<_>>();
+    let want = vec![(0, note_at([0.1, 0.8]), 127), (2 * Q, EXCITER_NOTE, 64)];
+    assert_eq!(struck(&a), want);
+    assert_eq!(a.studio.instrument(t).as_deref(), Some(PLATE_ID));
+    assert_eq!((a.studio.param_of(t, "thickness"), a.studio.param_of(t, "notes")), (Some(2.5), Some(BY_PLACE)), "as the one knocked is set");
+    assert_eq!(a.chord_role_of(t), crate::model::chords::Role::Ignore, "the chords do not move its places");
+    // Again: they may take its notes' place.
+    let _ = a.update(Message::Events(EventsMsg::Clear));
+    pick_loop(&mut a, 4.0, 8.0);
+    assert!(words(&a).iter().any(|w| w.starts_with("knocks → replace in ")), "{:?}", words(&a));
+    let _ = a.update(Message::Events(EventsMsg::KnocksReplace(t.0)));
+    assert_eq!(struck(&a), want);
+    // The category off: nothing is kept.
+    let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
+    knock(&mut a);
+    let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
+    assert!(a.events.mem.notes.ring.is_empty());
+}
+
 #[test]
 fn notes_played_while_stopped_lie_on_the_tempo_grid_and_the_pedal_holds_them() {
     let mut a = rig();
@@ -576,7 +626,7 @@ fn the_wheel_scrolls_back_through_the_memory_holds_still_and_now_follows_again()
     assert!((a.events.cap.origin - 4.0).abs() < 1e-6, "{}", a.events.cap.origin);
     // A loop picked in the scrolled window: the notes there.
     pick_loop(&mut a, 4.0, 8.0);
-    assert_eq!(a.events_loop_notes(a.events.region.unwrap()).len(), 2);
+    assert_eq!(a.events_loop_notes(a.events.region.unwrap(), false).len(), 2);
     lane(&mut a, LaneInput::Scroll(5.0));
     assert!((a.events.cap.origin - 4.0).abs() < 1e-6, "a loop picked holds the window");
     let _ = a.update(Message::Events(EventsMsg::Clear));
@@ -847,7 +897,7 @@ fn passages_are_kept_stretches_apart_by_a_bar_or_more() {
 
 /// A note at capture beat `b` for a beat, kept at wall second `secs`.
 fn note_at(a: &mut Tangents, b: f64, secs: f64, pitch: u8) {
-    let n = crate::model::events::Note { pitch, vel: 90, ch: 0, port: DEV, len: Some(1.0), song: None };
+    let n = crate::model::events::Note { pitch, vel: 90, ch: 0, port: DEV, len: Some(1.0), song: None, knock: None };
     a.events.mem.notes.on(b, secs, n);
     a.events.mem.serial += 1;
 }

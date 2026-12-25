@@ -99,7 +99,7 @@ fn fill(app: &mut Tangents) {
     for (k, base) in [(-48.0, 55u8), (0.0, 60), (16.0, 48)] {
         for (i, step) in [0u8, 4, 7, 12, 11, 7, 4, 2].into_iter().enumerate() {
             let at = 52.0 + k + i as f64;
-            let n = Note { pitch: base + step, vel: 60 + (i as u8 * 8), ch: 0, port: 5, len: Some(0.8), song: None };
+            let n = Note { pitch: base + step, vel: 60 + (i as u8 * 8), ch: 0, port: 5, len: Some(0.8), song: None, knock: None };
             mem.notes.on(at, 0.0, n);
         }
     }
