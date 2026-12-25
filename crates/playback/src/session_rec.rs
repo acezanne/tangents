@@ -480,6 +480,35 @@ impl Listen {
     }
 }
 
+/// The part of what is listened to that playback goes round (`round`), or ends after: frames
+/// `from` to `to`. Started before it, playback goes into it; started at or past its end, it
+/// plays on to the end of the file as if there were none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lap {
+    pub from: u64,
+    pub to: u64,
+    pub round: bool,
+}
+
+impl Lap {
+    /// Whether a playback begun at frame `start` meets it.
+    pub fn holds(self, start: u64) -> bool {
+        self.from < self.to && start < self.to
+    }
+
+    /// Where a playhead begun at frame `start` is `moved` frames later.
+    pub fn at(self, start: u64, moved: u64) -> u64 {
+        let p = start.saturating_add(moved);
+        if !self.holds(start) || p < self.to {
+            p
+        } else if self.round {
+            self.from + (p - self.to) % (self.to - self.from)
+        } else {
+            self.to
+        }
+    }
+}
+
 /// A capture file being listened to (see [`Listen`]): its reader thread. Dropped, it stops.
 pub struct Listening {
     listen: Arc<Listen>,
@@ -488,6 +517,8 @@ pub struct Listening {
     generation: u64,
     from: u64,
     total: u64,
+    /// What it goes round or ends after (one it met when it began).
+    lap: Option<Lap>,
 }
 
 impl Listening {
@@ -495,21 +526,33 @@ impl Listening {
     /// written elsewhere (a bounce: its samples are found by its chunks, see [`Form`]). A file
     /// this cannot play is refused, never played as noise.
     pub fn start(listen: &Arc<Listen>, path: &Path, from: u64) -> Result<Listening, String> {
+        Listening::start_lap(listen, path, from, None)
+    }
+
+    /// As [`Listening::start`], round `lap` or to its end (see [`Lap`]).
+    pub fn start_lap(listen: &Arc<Listen>, path: &Path, from: u64, lap: Option<Lap>) -> Result<Listening, String> {
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         let mut file = File::open(path).map_err(err)?;
         let form = Form::of(&mut file).map_err(|e| format!("{}: {e}", path.display()))?;
         let total = form.frames;
         let from = from.min(total);
+        let lap = lap.map(|l| Lap { to: l.to.min(total), ..l }).filter(|l| l.holds(from));
         file.seek(SeekFrom::Start(form.data + from * form.frame_bytes())).map_err(err)?;
-        Listening::read(listen, from, total, move |l, s, generation| read_into(l, s, file, generation, total - from, form))
+        Listening::read(listen, (from, total, lap), move |l, s, generation| read_into(l, s, file, generation, (from, total, lap), form))
     }
 
     /// As [`Listening::start`], a 24-bit capture through its mastering (see [`Through`]): little is
     /// queued ahead, so a change of its settings is heard at once.
     pub fn start_through(listen: &Arc<Listen>, path: &Path, from: u64, through: &Through) -> Result<Listening, String> {
-        let mastered = Mastered::open(path, from, through)?;
-        let (from, total) = (mastered.from(), mastered.total());
-        Listening::read(listen, from, total, move |l, s, generation| read_mastered(l, s, mastered, generation))
+        Listening::start_through_lap(listen, path, from, through, None)
+    }
+
+    /// As [`Listening::start_through`], round `lap` or to its end (see [`Lap`]): the effects run
+    /// on over the seam, as they would over a cut.
+    pub fn start_through_lap(listen: &Arc<Listen>, path: &Path, from: u64, through: &Through, lap: Option<Lap>) -> Result<Listening, String> {
+        let mastered = Mastered::open_lap(path, from, through, lap)?;
+        let at = (mastered.from(), mastered.total(), mastered.lap());
+        Listening::read(listen, at, move |l, s, generation| read_mastered(l, s, mastered, generation))
     }
 
     /// Plays what `driver` renders through `listen`, `total` frames of it at the output's rate
@@ -517,13 +560,12 @@ impl Listening {
     /// device rate the output's). Little is queued ahead, so an edit of what it plays is heard
     /// at once. [`Listening::position`] counts from 0.
     pub fn start_driven(listen: &Arc<Listen>, driver: Arc<Mutex<Driver>>, total: u64, rate: u32) -> Result<Listening, String> {
-        Listening::read(listen, 0, total, move |l, s, generation| read_driven(l, s, &driver, generation, total, rate))
+        Listening::read(listen, (0, total, None), move |l, s, generation| read_driven(l, s, &driver, generation, total, rate))
     }
 
     fn read(
         listen: &Arc<Listen>,
-        from: u64,
-        total: u64,
+        (from, total, lap): (u64, u64, Option<Lap>),
         read: impl FnOnce(&Listen, &AtomicBool, u64) + Send + 'static,
     ) -> Result<Listening, String> {
         let generation = listen.want.fetch_add(1, Ordering::AcqRel) + 1;
@@ -534,14 +576,15 @@ impl Listening {
             .name("session listen".into())
             .spawn(move || read(&l, &s, generation))
             .map_err(|e| e.to_string())?;
-        Ok(Listening { listen: Arc::clone(listen), stop, reader: Some(reader), generation, from, total })
+        Ok(Listening { listen: Arc::clone(listen), stop, reader: Some(reader), generation, from, total, lap })
     }
 
-    /// The frame being heard (the audio thread's count of what it played).
+    /// The frame being heard (the audio thread's count of what it played; round a lap, where
+    /// in it).
     pub fn position(&self) -> u64 {
         let served = self.listen.have.load(Ordering::Acquire) == self.generation;
         let played = if served { self.listen.played.load(Ordering::Acquire) } else { 0 };
-        (self.from + played).min(self.total)
+        self.lap.map_or(self.from.saturating_add(played), |l| l.at(self.from, played)).min(self.total)
     }
 
     /// The file's length in frames.
@@ -549,9 +592,13 @@ impl Listening {
         self.total
     }
 
-    /// Played to its end.
+    /// Played to its end, or to its lap's (never while it goes round one).
     pub fn finished(&self) -> bool {
-        self.position() >= self.total
+        match self.lap {
+            Some(l) if l.round => false,
+            Some(l) => self.position() >= l.to,
+            None => self.position() >= self.total,
+        }
     }
 }
 
@@ -648,12 +695,23 @@ impl Form {
     }
 }
 
-/// The reader: `left` frames from `file` (kept as `form` says) into the ring, once the audio
-/// thread serves its generation, as room frees up. A mono file goes to both sides.
-fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64, mut left: u64, form: Form) {
+/// The reader: `file`'s frames (kept as `form` says) from `at` to its end, or round its lap or
+/// to the lap's end, into the ring, once the audio thread serves its generation, as room frees
+/// up. A mono file goes to both sides.
+fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64, (mut at, total, lap): (u64, u64, Option<Lap>), form: Form) {
     let (width, channels) = (form.width, form.channels);
     let mut bytes = vec![0u8; LISTEN_CHUNK * 4];
-    while left > 0 && !stop.load(Ordering::Acquire) {
+    let end = lap.map_or(total, |l| l.to);
+    while !stop.load(Ordering::Acquire) {
+        if at >= end {
+            // Round the lap: on from its start.
+            let Some(l) = lap.filter(|l| l.round) else { return };
+            if file.seek(SeekFrom::Start(form.data + l.from * form.frame_bytes())).is_err() {
+                return;
+            }
+            at = l.from;
+        }
+        let left = end - at;
         if listen.have.load(Ordering::Acquire) != generation {
             std::thread::sleep(Duration::from_millis(2));
             continue;
@@ -672,7 +730,12 @@ fn read_into(listen: &Listen, stop: &AtomicBool, mut file: File, generation: u64
             let at = if channels == 1 { i / 2 } else { i } * width;
             chunk.get(at..at + width).map_or(0.0, |b| form.sample(b))
         });
-        left = left.saturating_sub((pushed / 2) as u64);
+        // (What the ring did not take is read again.)
+        let taken = (pushed / 2) as u64;
+        if taken < frames as u64 && file.seek(SeekFrom::Start(form.data + (at + taken) * form.frame_bytes())).is_err() {
+            return;
+        }
+        at += taken;
     }
 }
 
@@ -889,9 +952,13 @@ mod tests {
 
     /// What `listen` plays of the file at `path` from frame `from`: the first `frames` frames.
     fn heard(path: &Path, from: u64, frames: usize) -> Vec<f32> {
+        heard_lap(path, from, frames, None)
+    }
+
+    fn heard_lap(path: &Path, from: u64, frames: usize, lap: Option<Lap>) -> Vec<f32> {
         let listen = Arc::new(Listen::new(48_000));
         let empty = listen.ring.room();
-        let _l = Listening::start(&listen, path, from).unwrap();
+        let _l = Listening::start_lap(&listen, path, from, lap).unwrap();
         listen.mix_into(&mut [0.0; 2], 2);
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while empty - listen.ring.room() < frames * 2 && std::time::Instant::now() < until {
@@ -937,6 +1004,44 @@ mod tests {
         file.extend(body);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, file).unwrap();
+    }
+
+    /// Round a lap the file is heard on from the lap's start, and the playhead is where the
+    /// sound is; without going round it ends at the lap's end; begun past it, it plays on.
+    #[test]
+    fn listening_goes_round_a_lap_or_ends_at_its_end() {
+        let d = dir("listen-lap");
+        let frames = 1000usize;
+        // Every frame its own number, both sides.
+        let x: Vec<u8> = (0..frames).flat_map(|i| [i as f32, i as f32]).flat_map(f32::to_le_bytes).collect();
+        wav(&d.join("f.wav"), 3, 2, 32, true, &x);
+        let lefts = |v: Vec<f32>| v.iter().step_by(2).map(|x| *x as usize).collect::<Vec<_>>();
+        let round = Lap { from: 200, to: 264, round: true };
+        // Into the lap from before it, then round it.
+        let got = lefts(heard_lap(&d.join("f.wav"), 150, 300, Some(round)));
+        let want: Vec<usize> = (150..264).chain((200..264).cycle()).take(300).collect();
+        assert_eq!(got, want);
+        // The playhead: where the sound is.
+        assert_eq!([0, 113, 114, 114 + 64 + 3].map(|moved| round.at(150, moved)), [150, 263, 200, 203]);
+        // To the lap's end and no further.
+        let listen = Arc::new(Listen::new(48_000));
+        let l = Listening::start_lap(&listen, &d.join("f.wav"), 150, Some(Lap { round: false, ..round })).unwrap();
+        let (mut out, mut all) = (vec![0.0f32; 128], Vec::new());
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !l.finished() && std::time::Instant::now() < until {
+            let at = l.position();
+            out.fill(0.0);
+            listen.mix_into(&mut out, 2);
+            let n = (l.position() - at) as usize;
+            all.extend_from_slice(&out[..n * 2]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!((l.position(), lefts(all)), (264, (150..264).collect::<Vec<_>>()));
+        // Begun past a lap: on to the end of the file, as without one.
+        assert_eq!(lefts(heard_lap(&d.join("f.wav"), 900, 100, Some(round))), (900..1000).collect::<Vec<_>>());
+        let past = Listening::start_lap(&listen, &d.join("f.wav"), 900, Some(round)).unwrap();
+        assert_eq!((round.at(900, 50), past.finished()), (950, false));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
