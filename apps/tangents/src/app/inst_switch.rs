@@ -105,6 +105,12 @@ impl Pos {
             Some(_) => Pos::Plugin,
         }
     }
+
+    /// Whether the switch has it, standing at `now`: what this build offers (see `unfinished`),
+    /// and the one that plays whatever it is.
+    fn offered(self, now: Pos) -> bool {
+        self == now || self.builtin().is_none_or(crate::unfinished::offered)
+    }
 }
 
 /// Whether `plugin` is one the "plug-in" position plays (not one with a place of its own).
@@ -312,6 +318,7 @@ impl Tangents {
         let shown = if open { Pos::Plugin } else { now };
         let mut options: Vec<(String, bool, Option<Message>, String)> = positions
             .iter()
+            .filter(|p| p.offered(now))
             .filter_map(|p| POSITIONS.iter().find(|q| q.0 == *p))
             .map(|(p, label, tip)| ((*label).to_string(), *p == shown, Some(Message::Inst(InstMsg::Pick(id, *p))), (*tip).to_string()))
             .collect();

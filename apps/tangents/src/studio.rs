@@ -234,7 +234,8 @@ fn add_track(e: &mut Engine, name: &str, instrument: &str) -> Res<u64> {
     t["tracks"][0].as_u64().ok_or_else(|| "track.new returned no track".into())
 }
 
-/// The engine's own instruments (`engine.plugins`), as it lists them at run time.
+/// The engine's own instruments (`engine.plugins`), as it lists them at run time, as far as this
+/// build offers them.
 fn builtin_instruments(e: &mut Engine) -> Vec<Plugin> {
     let Ok(list) = run(e, "engine.plugins", &json!({})) else { return Vec::new() };
     list.as_array()
@@ -242,7 +243,7 @@ fn builtin_instruments(e: &mut Engine) -> Vec<Plugin> {
         .flatten()
         .filter(|p| p["instrument"].as_bool() == Some(true))
         .filter_map(|p| {
-            let id = p["id"].as_str()?;
+            let id = p["id"].as_str().filter(|id| crate::unfinished::offered(id))?;
             Some(Plugin { id: id.to_string(), name: shown_name(id, p["name"].as_str()?) })
         })
         .collect()
