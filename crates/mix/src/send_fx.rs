@@ -25,7 +25,8 @@ use soundcraft_time::Samples;
 pub(crate) fn path(t: &Track, strip: &mut Strip, pos: Samples, mods: Mods<'_>) -> Option<(usize, SendPath)> {
     t.mixer.sends.iter().flatten().next()?;
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
-        let Some(ins) = ins.as_ref().filter(|ins| ins.plugin == BASICS_INFO.id) else { continue };
+        // (One on a drum track's chain b has none: the sends carry both chains, see `drum_chains`.)
+        let Some(ins) = ins.as_ref().filter(|ins| ins.plugin == BASICS_INFO.id && !super::drum_chains::on_b(t, ins)) else { continue };
         let slot = strip.plugins.get_mut(i)?.as_mut()?;
         if !ins.active || slot.failed {
             return None;

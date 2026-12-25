@@ -1,5 +1,6 @@
 use super::automation::{Level, apply_gain, transport_at, volume_level};
 use super::clips::{ClipFx, Speed, clip_fx_params, render_clip_at};
+use super::drum_chains::{ChainB, Pair};
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party};
 use super::instrument_automation::{INSTRUMENT_LANE_SLOT, apply_unmapped};
 use super::live_midi::{LiveMidi, LiveNotes, MidiPorts, midi_thru};
@@ -88,14 +89,11 @@ pub(crate) struct Strip {
     pub(crate) part: Option<super::PartWindow>,
     pub(crate) muted: bool,
     pub(crate) gr: f32,
-    /// The first tg-brick insert's meters and slot, from the last block.
-    pub(crate) brick: Option<(usize, soundcraft_dsp::BrickReading)>,
-    pub(crate) tune: Option<(usize, soundcraft_dsp::TuneReading)>,
-    pub(crate) dub: Option<(usize, soundcraft_dsp::DubReading)>,
-    pub(crate) duck: Option<(usize, soundcraft_dsp::DuckReading)>,
-    pub(crate) chop: Option<(usize, soundcraft_dsp::ChopReading)>,
-    pub(crate) basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
-    pub(crate) amp: Option<(usize, soundcraft_dsp::AmpReading)>,
+    /// The first readings of tangents' own inserts (on a split drum track chain a's), from the
+    /// last block.
+    pub(crate) read: super::meter::Readings,
+    /// A drum track's chain b while a row is on it (tangents fork, see `drum_chains`).
+    pub(crate) chain_b: Option<Box<super::drum_chains::ChainB>>,
     /// Clip notes that sounded on over a loop wrap (tangents fork): how many samples each has
     /// left and its pitch. Allocated once, here.
     pub(crate) carry: Vec<(Samples, u8)>,
@@ -232,13 +230,8 @@ impl Strip {
             part: None,
             muted: false,
             gr: 0.0,
-            brick: None,
-            tune: None,
-            dub: None,
-            duck: None,
-            chop: None,
-            basics: None,
-            amp: None,
+            read: super::meter::Readings::default(),
+            chain_b: None,
             carry: Vec::with_capacity(128),
             wrapped: false,
             ducks: [super::duck::Feed::new(), super::duck::Feed::new()],
@@ -596,6 +589,19 @@ fn switch_part(
     *was = part;
 }
 
+/// A split kit's second instance is set as the first (tangents fork, see `drum_chains`).
+fn apply_params_b(b: Option<&mut ChainB>, ins: &soundcraft_model::Insert, t: &Track, pos: Samples, live: &LiveInput<'_>) {
+    if let Some(b) = b.and_then(|b| b.instrument.as_mut()).filter(|b| b.id == ins.plugin) {
+        apply_params(b, ins, t, INSTRUMENT_SLOT, pos, live.mods.track(t.id).slot(INSTRUMENT_SLOT));
+    }
+}
+
+fn zero_buf_b(b: Option<&mut ChainB>, frames: usize) {
+    if let Some(b) = b {
+        zero_buf(&mut b.buf, frames);
+    }
+}
+
 fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput<'_>, blk: Block, transport: &Transport) {
     let Block { pos, frames, .. } = blk;
     // A device's parameters on the timeline go out first, before the block's notes (tangents
@@ -613,10 +619,20 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // `level = -12 dB` sounds the same as `level = -6 dB`.
         if let Some(ins) = &t.instrument {
             apply_params(inst, ins, t, INSTRUMENT_SLOT, pos, live.mods.track(t.id).slot(INSTRUMENT_SLOT));
+            apply_params_b(strip.chain_b.as_deref_mut(), ins, t, pos, live);
         }
         inst.plugin.set_transport(transport);
         // An instrument keyed by another track's hits (tg-noise's pump) hears of them first.
         super::duck::feed_key(s, t, INSTRUMENT_SLOT, inst, &mut strip.key_feed, live, blk);
+        // Split over two chains, the kit's two instances are played as one.
+        let mut pair;
+        let played: &mut dyn Plugin = match strip.chain_b.as_deref_mut() {
+            Some(ChainB { instrument: Some(b), rows, .. }) => {
+                pair = Pair { a: inst.plugin.as_mut(), b: b.plugin.as_mut(), rows: *rows };
+                &mut pair
+            }
+            _ => inst.plugin.as_mut(),
+        };
         // Every event the instrument gets in this block, also to the track's MIDI out when it
         // sends (tangents fork, see `midi_out`).
         let out = super::midi_out::OutBlock::of(live.midi_out, t.id, live.out_ns, live.sample_rate);
@@ -624,7 +640,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // Under pressure a costly track strikes only so many clip notes (tangents fork, see
         // `watchdog`); what it is sent besides, and the keys played live, always pass.
         let budget = live.watchdog.map_or(u32::MAX, |w| w.budget(t.id));
-        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out, range, budget, shed: 0, strikes: Some(&mut strip.strikes) };
+        let mut tap = super::midi_out::Tap { inner: played, out, range, budget, shed: 0, strikes: Some(&mut strip.strikes) };
         // Whether the clips' controller values were sent to the instrument for this block.
         // A start or seek: notes already sounding are struck again too (not when only a live
         // source went away, below; those notes are still held).
@@ -781,15 +797,15 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 *x = 0.5 * (*x + *y);
             }
         }
+        let failed_b = strip.chain_b.as_deref_mut().is_some_and(|b| super::drum_chains::render(b, blk));
         timed.stop(t.id, Some(0), frames, live.sample_rate);
-        if contain_failure(inst, &mut strip.buf, frames) {
+        if contain_failure(inst, &mut strip.buf, frames) || failed_b {
             strip.failures.record(INSTRUMENT_SLOT);
         }
         // Internal off: the instrument played (it keeps its state) and is not heard.
         if live.midi_out.is_some_and(|m| m.silent(t.id)) {
-            for c in &mut strip.buf {
-                c.iter_mut().take(frames).for_each(|x| *x = 0.0);
-            }
+            zero_buf(&mut strip.buf, frames);
+            zero_buf_b(strip.chain_b.as_deref_mut(), frames);
         }
     }
 }
@@ -823,21 +839,22 @@ fn end_carried(
     }
 }
 
-/// Run the active inserts in order; records their latency and the first gain reduction.
+/// Run the active inserts in order; records their latency and the first gain reduction. A split
+/// drum track's go through the chain each is on (tangents fork, see `drum_chains`), and the two
+/// meet at the end.
 fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge, live: &LiveInput<'_>) {
     let Block { pos, frames, .. } = blk;
     let mods = live.mods.track(t.id);
     let mut gr = 0.0f32;
-    let mut brick = None;
-    let mut tune = None;
-    let mut dub = None;
-    let mut duck = None;
-    let mut chop = None;
-    let mut basics = None;
-    let mut amp = None;
     let inst_latency = strip.instrument.as_ref().filter(|i| !i.failed).map_or(0, |i| i.plugin.latency());
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
+    strip.read = super::meter::Readings::default();
+    let rows = strip.chain_b.as_deref().map_or(0, |b| b.rows);
+    if let Some(b) = &mut strip.chain_b {
+        b.latency = inst_latency;
+        b.read = super::meter::Readings::default();
+    }
     super::duck::release(&mut strip.ducks, &strip.plugins);
     let (mut duck_rank, mut struck_rank) = (0, 0);
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
@@ -845,6 +862,13 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
         if !ins.active || ins.bypass || slot.failed {
             continue;
         }
+        // The chain it is on: its sound, latency and readings. One on b rests while b does.
+        let on_b = super::drum_chains::on_b(t, ins);
+        let (buf, latency, read) = match strip.chain_b.as_deref_mut().filter(|_| on_b) {
+            Some(b) => (&mut b.buf, &mut b.latency, &mut b.read),
+            None if on_b => continue,
+            None => (&mut strip.buf, &mut latency, &mut strip.read),
+        };
         apply_params(slot, ins, t, i, pos, mods.slot(i));
         slot.plugin.set_transport(transport);
         if slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id {
@@ -852,54 +876,33 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
             duck_rank += 1;
         } else if slot.plugin.wants_key() {
             // A contraption (tangents fork, see `strikes`): its track's notes or another's strike it.
-            strip.strikes.feed(s, t, i, struck_rank, slot, live, blk);
+            strip.strikes.feed(s, t, (i, struck_rank), (rows, on_b), slot, live, blk);
             struck_rank += 1;
         }
         let timed = super::watchdog::Timed::start(live.watchdog);
-        slot.plugin.process(&mut strip.buf, frames);
+        slot.plugin.process(buf, frames);
         timed.stop(t.id, Some(i + 1), frames, live.sample_rate);
-        if contain_failure(slot, &mut strip.buf, frames) {
+        if contain_failure(slot, buf, frames) {
             strip.failures.record(i);
             continue;
         }
         let declared_latency = slot.plugin.latency();
-        latency = latency.saturating_add(declared_latency);
-        send_age = send_age.delayed(declared_latency);
+        *latency = latency.saturating_add(declared_latency);
+        if !on_b {
+            send_age = send_age.delayed(declared_latency);
+        }
         if gr == 0.0 {
             gr = slot.plugin.gain_reduction_db();
         }
-        if brick.is_none() {
-            brick = slot.plugin.brick_reading().map(|r| (i, r));
-        }
-        if tune.is_none() {
-            tune = slot.plugin.tune_reading().map(|r| (i, r));
-        }
-        if dub.is_none() {
-            dub = slot.plugin.dub_reading().map(|r| (i, r));
-        }
-        if duck.is_none() {
-            duck = slot.plugin.duck_reading().map(|r| (i, r));
-        }
-        if chop.is_none() {
-            chop = slot.plugin.chop_reading().map(|r| (i, r));
-        }
-        if basics.is_none() {
-            basics = slot.plugin.basics_reading().map(|r| (i, r));
-        }
-        if amp.is_none() {
-            amp = slot.plugin.amp_reading().map(|r| (i, r));
-        }
+        read.take(i, slot.plugin.as_ref());
     }
     strip.strikes.follow(t, live);
     strip.strikes.done();
     strip.gr = gr;
-    strip.brick = brick;
-    strip.tune = tune;
-    strip.dub = dub;
-    strip.duck = duck;
-    strip.chop = chop;
-    strip.basics = basics;
-    strip.amp = amp;
+    if let Some(b) = strip.chain_b.as_deref_mut().filter(|b| b.sounds()) {
+        latency = b.join(&mut strip.buf, latency.min(MAX_LATENCY), frames);
+        send_age = input_age.delayed(latency);
+    }
     strip.latency = latency.min(MAX_LATENCY);
     strip.send_pre_age = send_age;
     strip.send_post_age = send_age;
@@ -954,6 +957,7 @@ fn gate_mute_automation(t: &Track, strip: &mut Strip, blk: Block) {
 pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &HashMap<BusId, BusBuf>, live: &LiveInput<'_>, blk: Block) {
     let Block { pos, frames, any_solo } = blk;
     zero_buf(&mut strip.buf, frames);
+    zero_buf_b(strip.chain_b.as_deref_mut(), frames);
     let mut input_age = SignalAge::Known(0);
     let transport = transport_at(s, pos, !live.monitor_only, live.recording);
     match t.kind {
@@ -973,7 +977,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
     }
     let trim = db_to_gain(t.mixer.trim_db) * if t.mixer.phase_invert { -1.0 } else { 1.0 };
     if (trim - 1.0).abs() > f32::EPSILON {
-        for c in strip.buf.iter_mut() {
+        for c in strip.buf.iter_mut().chain(strip.chain_b.iter_mut().flat_map(|b| b.buf.iter_mut())) {
             c.iter_mut().take(frames).for_each(|x| *x *= trim);
         }
     }

@@ -110,6 +110,8 @@ pub mod physics;
 /// tangents fork: a MIDI device's parameters moved by the timeline, sent with the notes.
 pub mod device_out;
 mod duck;
+/// tangents fork: a drum track's two effect chains.
+pub mod drum_chains;
 mod offline;
 mod pan;
 mod routing;
@@ -141,7 +143,7 @@ pub use instances::{
 pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
 pub use live_targets::{LIVE_TARGETS, LiveTargets};
-pub use meter::StripMeter;
+pub use meter::{Readings, StripMeter};
 use midi::sync_sample;
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 use modulation::Mods;
@@ -515,6 +517,7 @@ impl MixEngine {
         for st in self.strips.values_mut() {
             out.extend(st.plugins.iter_mut().filter_map(Option::take).map(|s| s.plugin));
             out.extend(st.instrument.take().map(|s| s.plugin));
+            out.extend(st.chain_b.take().and_then(|b| b.instrument).map(|s| s.plugin));
         }
         out.extend(self.adopt.drain().map(|(_, p)| p.plugin));
         self.synced = (usize::MAX, usize::MAX, usize::MAX);
@@ -585,7 +588,10 @@ impl MixEngine {
                     p.retried = true;
                 }
             }
-            if let Some(i) = &mut s.instrument {
+            if let Some(b) = &mut s.chain_b {
+                b.clear();
+            }
+            for i in s.instrument.iter_mut().chain(s.chain_b.iter_mut().filter_map(|b| b.instrument.as_mut())) {
                 i.plugin.all_notes_off();
                 i.plugin.reset();
                 if i.failed && !i.retried {
@@ -669,6 +675,7 @@ impl MixEngine {
                     cx.retire(p);
                 }
                 cx.retire(st.instrument.take());
+                cx.retire(st.chain_b.and_then(|b| b.instrument));
             }
         }
         for t in &s.tracks {
@@ -707,6 +714,7 @@ impl MixEngine {
                 strip.sample = None;
             }
             sync_sample(strip, want, s);
+            drum_chains::sync(&mut strip.chain_b, s, t, (ich, mb), &mut cx);
         }
         // Instances nobody claimed (the session changed again before they arrived).
         let leftovers: Vec<(TrackId, usize)> = cx.adopt.keys().copied().collect();
@@ -946,7 +954,7 @@ impl MixEngine {
             } else if pos != self.last_end {
                 // Seek: silence held notes and ringing plugins.
                 for st in self.strips.values_mut() {
-                    if let Some(i) = &mut st.instrument {
+                    for i in st.instrument.iter_mut().chain(st.chain_b.iter_mut().filter_map(|b| b.instrument.as_mut())) {
                         i.plugin.all_notes_off();
                     }
                     st.held.clear();
@@ -959,6 +967,9 @@ impl MixEngine {
             self.last_end = pos.saturating_add(frames as i64);
         }
         self.ensure_synced(s);
+        for (id, st) in self.strips.iter_mut().filter(|(_, st)| st.chain_b.is_some()) {
+            drum_chains::begin(&mut st.chain_b, s.track(*id).map_or(0, |t| drum_chains::rows_on_b(s, t)), &mut self.retired);
+        }
         for b in self.busses.values_mut() {
             b.age = send_automation::SignalAge::Empty;
             for c in b.buf.iter_mut() {
@@ -1138,7 +1149,7 @@ impl MixEngine {
                             rank += 1;
                         } else if slot.plugin.wants_key() {
                             apply_params(slot, ins, t, i, pos, mods.slot(i));
-                            strip.strikes.feed(s, t, i, struck_rank, slot, &live, blk);
+                            strip.strikes.feed(s, t, (i, struck_rank), (0, false), slot, &live, blk);
                             struck_rank += 1;
                         }
                     }
@@ -1291,14 +1302,15 @@ impl MixEngine {
         let m = self.meters.entry(t.id).or_default();
         m.measure(&strip.buf, frames, strip.gr);
         m.plugin_failures = strip.failures;
-        m.brick = strip.brick;
-        m.tune = strip.tune;
-        m.dub = strip.dub;
-        m.duck = strip.duck;
-        m.chop = strip.chop;
-        m.basics = strip.basics;
+        m.brick = strip.read.brick;
+        m.tune = strip.read.tune;
+        m.dub = strip.read.dub;
+        m.duck = strip.read.duck;
+        m.chop = strip.read.chop;
+        m.basics = strip.read.basics;
         m.basics_send = strip.send_reading;
-        m.amp = strip.amp;
+        m.amp = strip.read.amp;
+        m.chain_b = strip.chain_b.as_ref().map(|b| b.read).unwrap_or_default();
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
         for (i, snd) in t.mixer.sends.iter().enumerate() {
@@ -1434,6 +1446,9 @@ mod stops_tests;
 
 #[cfg(test)]
 mod duck_tests;
+
+#[cfg(test)]
+mod drum_chains_tests;
 
 #[cfg(test)]
 mod noise_key_tests;

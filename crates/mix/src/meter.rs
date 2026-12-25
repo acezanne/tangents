@@ -1,5 +1,36 @@
 use super::instances::PluginFailures;
 
+/// What the first insert of each of tangents' own effects in a chain read in a block, with its
+/// slot (tangents fork).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Readings {
+    pub brick: Option<(usize, soundcraft_dsp::BrickReading)>,
+    pub tune: Option<(usize, soundcraft_dsp::TuneReading)>,
+    pub dub: Option<(usize, soundcraft_dsp::DubReading)>,
+    pub duck: Option<(usize, soundcraft_dsp::DuckReading)>,
+    pub chop: Option<(usize, soundcraft_dsp::ChopReading)>,
+    pub basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
+    pub amp: Option<(usize, soundcraft_dsp::AmpReading)>,
+}
+
+impl Readings {
+    /// Takes the readings of `plugin`, just processed in slot `i`, where none is held yet.
+    pub(crate) fn take(&mut self, i: usize, plugin: &dyn soundcraft_dsp::Plugin) {
+        fn first<T>(held: &mut Option<(usize, T)>, i: usize, read: impl FnOnce() -> Option<T>) {
+            if held.is_none() {
+                *held = read().map(|r| (i, r));
+            }
+        }
+        first(&mut self.brick, i, || plugin.brick_reading());
+        first(&mut self.tune, i, || plugin.tune_reading());
+        first(&mut self.dub, i, || plugin.dub_reading());
+        first(&mut self.duck, i, || plugin.duck_reading());
+        first(&mut self.chop, i, || plugin.chop_reading());
+        first(&mut self.basics, i, || plugin.basics_reading());
+        first(&mut self.amp, i, || plugin.amp_reading());
+    }
+}
+
 /// Peak meter values for one strip (linear, per channel). [`MixEngine`] measures one block; a
 /// realtime host folds blocks together with [`StripMeter::accumulate`] so a reader polling less
 /// often than blocks arrive sees the highest peak since it last looked, not just the latest block.
@@ -28,9 +59,16 @@ pub struct StripMeter {
     pub basics_send: Option<soundcraft_dsp::BasicsReading>,
     /// The first tracking tg-sunnnnnnn insert's tuner, with its slot (tangents fork). Latest wins.
     pub amp: Option<(usize, soundcraft_dsp::AmpReading)>,
+    /// The same of a drum track's chain b, while it sounds (tangents fork, see `drum_chains`).
+    pub chain_b: Readings,
 }
 
 impl StripMeter {
+    /// What the strip's effects read, without a drum track's chain b.
+    pub fn readings(&self) -> Readings {
+        Readings { brick: self.brick, tune: self.tune, dub: self.dub, duck: self.duck, chop: self.chop, basics: self.basics, amp: self.amp }
+    }
+
     /// Copy another meter without reallocating once the channel count is stable.
     pub fn copy_from(&mut self, o: &StripMeter) {
         self.peak = o.peak;
@@ -45,6 +83,7 @@ impl StripMeter {
         self.basics = o.basics;
         self.basics_send = o.basics_send;
         self.amp = o.amp;
+        self.chain_b = o.chain_b;
     }
 
     /// Fold another (later) measurement in: per-channel peaks and the gain reduction keep their
@@ -73,6 +112,7 @@ impl StripMeter {
         self.basics = o.basics;
         self.basics_send = o.basics_send;
         self.amp = o.amp;
+        self.chain_b = o.chain_b;
     }
 
     /// Zero the levels (peaks and gain reduction) after a reader took them, keeping the channel
