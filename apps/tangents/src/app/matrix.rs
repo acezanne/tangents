@@ -147,7 +147,11 @@ impl Offer {
 
 /// How a parameter's control travel (0…1) maps to its value.
 pub fn range_of(p: &ParamInfo) -> ModRange {
+    use soundcraft_dsp::plugins::drum_sampler::{CUSTOM_KIT, KITS};
     match (p.unit, p.taper) {
+        // The drum sampler's kits, up to "custom": saved rows keep places in this travel, so a kit
+        // added since (tg-live) stays out of it rather than move the kits they pick.
+        (Unit::Choice, _) if p.id == "kit" && p.choices == KITS => ModRange::Steps { min: p.min, max: CUSTOM_KIT as f32 },
         (Unit::Choice | Unit::Toggle, _) => ModRange::Steps { min: p.min, max: p.max },
         (_, Taper::Log) if p.min > 0.0 => ModRange::Log { min: p.min, max: p.max },
         _ => ModRange::Linear { min: p.min, max: p.max },

@@ -92,13 +92,15 @@ fn hit(kit: usize, pad: usize) -> &'static [f32] {
 
 #[test]
 fn every_kit_has_every_pad_at_48k() {
-    for k in 0..KIT_COUNT {
+    for k in BUNDLED {
         for (p, pad) in PADS.iter().enumerate() {
             for (v, var) in variation_names(k, p).enumerate() {
                 let h = kits().hit(k, p, v).expect("every variation");
                 assert_eq!(h.rate, 48_000.0, "{} {pad} {var}", name(k));
                 assert!(h.data.len() > 480, "{} {pad} {var} is too short", name(k));
-                assert!(peak(&h.data) > 0.5 && peak(&h.data) <= 1.0, "{} {pad} {var}", name(k));
+                // tg-live keeps a balance between its pads; the others are at full scale.
+                let least = if k == LIVE_KIT { 0.3 } else { 0.5 };
+                assert!(peak(&h.data) > least && peak(&h.data) <= 1.0, "{} {pad} {var}", name(k));
             }
         }
     }
@@ -106,7 +108,7 @@ fn every_kit_has_every_pad_at_48k() {
 
 #[test]
 fn each_gm_note_plays_its_pad_in_every_kit() {
-    for kit in 0..KIT_COUNT {
+    for kit in BUNDLED {
         for &(note, pad) in &MAP {
             assert_eq!(pad_for_note(note), Some(pad));
             let mut d = drums(SR, kit);
@@ -126,16 +128,16 @@ fn each_gm_note_plays_its_pad_in_every_kit() {
 fn kits_sound_different() {
     // Pads every machine has its own voice for differ between every pair of kits.
     for pad in [0, 1, 4, 7, 8, 10] {
-        for a in 0..KIT_COUNT {
-            for b in a + 1..KIT_COUNT {
+        for (i, a) in BUNDLED.into_iter().enumerate() {
+            for b in BUNDLED.into_iter().skip(i + 1) {
                 assert_ne!(hit(a, pad), hit(b, pad), "{} {} vs {}", PADS[pad], name(a), name(b));
             }
         }
     }
     let pattern: Vec<(usize, u8, u8)> = MAP.iter().enumerate().map(|(i, &(n, _))| (i * 2400, n, 100)).collect();
-    let renders: Vec<_> = (0..KIT_COUNT).map(|k| run(&mut drums(SR, k), &pattern, 60_000)).collect();
-    for a in 0..KIT_COUNT {
-        for b in a + 1..KIT_COUNT {
+    let renders: Vec<_> = BUNDLED.into_iter().map(|k| run(&mut drums(SR, k), &pattern, 60_000)).collect();
+    for a in 0..renders.len() {
+        for b in a + 1..renders.len() {
             assert_ne!(renders[a][0], renders[b][0]);
         }
     }
@@ -177,7 +179,7 @@ fn velocity_scales_level() {
 
 #[test]
 fn tune_resamples_the_hit() {
-    for kit in 0..KIT_COUNT {
+    for kit in BUNDLED {
         let base = run(&mut drums(SR, kit), &[(0, 47, 127)], 96_000);
         let mut up = drums(SR, kit);
         assert!(up.set_param("mt_tune", 12.0));
@@ -208,7 +210,7 @@ fn decay_shortens_the_tail() {
 fn kit_switch_mid_hit_is_seamless() {
     let hits = [(0, 46, 127), (0, 36, 127), (0, 49, 110)];
     let plain = run(&mut drums(SR, 0), &hits, 24_000);
-    for kit in 1..KIT_COUNT {
+    for kit in BUNDLED.into_iter().skip(1) {
         let mut d = drums(SR, 0);
         let switched = run_with(&mut d, &hits, 24_000, |d, at| {
             if at == 2048 {
@@ -227,7 +229,7 @@ fn kit_switch_mid_hit_is_seamless() {
 
 #[test]
 fn retriggers_fade_instead_of_clicking() {
-    for kit in 0..KIT_COUNT {
+    for kit in BUNDLED {
         for &(note, _) in &MAP {
             let single = run(&mut drums(SR, kit), &[(0, note, 127)], 4800);
             let hits: Vec<_> = (0..8).map(|i| (i * 307, note, 127)).collect();
@@ -332,7 +334,7 @@ fn a_custom_kit_plays_the_variation_a_note_names() {
     pads[0] = vars.clone();
     publish_custom_kit(number, Some(Arc::new(CustomKit::new(pads))));
     assert!(custom_kit_published(number));
-    assert_eq!(KITS[CUSTOM_KIT], "custom", "the last kit choice");
+    assert_eq!(KITS[CUSTOM_KIT], "custom");
     for var in 0..5u8 {
         let mut d = custom(number);
         let out = run_var(&mut d, &[(0, 36, 127, var)], 2048);
@@ -452,7 +454,7 @@ fn fnv(b: &[u8]) -> u64 {
 }
 
 /// Per kit and pad, the FNV-1a of the file it played before variations (`tg_808/bd.wav` ...).
-const BEFORE: [[u64; PAD_COUNT]; KIT_COUNT] = [
+const BEFORE: [[u64; PAD_COUNT]; 4] = [
     [
         0xee7c_dfa9_21ed_a1f2, 0xcd40_ecf1_d256_348f, 0xc946_1237_1227_a8f8, 0x7998_64d1_cdb8_323f, 0x946d_9203_e038_6d15, 0x5787_a668_16ab_048e,
         0xe827_9f4a_6acf_25ca, 0x491d_babe_928f_9406, 0xea76_a61a_5286_6330, 0x6ee0_bcb9_3659_29e0, 0xb6ab_9278_a1a4_3d68, 0xbd16_d2d4_6d48_66d7,
@@ -474,6 +476,32 @@ const BEFORE: [[u64; PAD_COUNT]; KIT_COUNT] = [
         0xd3f2_70f4_b8c5_e7b2, 0xf6d5_b08f_ea83_314a,
     ],
 ];
+
+#[test]
+fn kits_keep_their_numbers_and_tg_live_has_two_to_four_variations_a_pad() {
+    // A project saves the kit's number: these never change, new ones go after them.
+    assert_eq!(KITS, ["tg-808", "tg-909", "tg-707", "tg-606", "custom", "tg-live"]);
+    assert_eq!((KITS[CUSTOM_KIT], KITS[LIVE_KIT]), ("custom", "tg-live"));
+    let mut order = KIT_ORDER;
+    assert_eq!(order.last(), Some(&CUSTOM_KIT), "shown last");
+    order.sort_unstable();
+    assert_eq!(order, [0, 1, 2, 3, 4, 5], "each shown once");
+    for (p, pad) in PADS.iter().enumerate() {
+        let names: Vec<_> = variation_names(LIVE_KIT, p).collect();
+        assert!((3..=5).contains(&names.len()) && names[0] == "1", "{pad}: {names:?}");
+        assert!(names.iter().all(|n| *n == n.to_lowercase()), "{names:?}");
+        assert_eq!(variation_names(CUSTOM_KIT, p).count(), 0, "custom's are its own");
+    }
+}
+
+#[test]
+fn tg_lives_longer_hits_leave_the_other_kits_tail_alone() {
+    let tail = |kit| drums(SR, kit).tail_samples();
+    let longest = |kits: &[usize]| kits.iter().flat_map(|k| (0..PAD_COUNT).map(move |p| hit(*k, p).len())).max();
+    assert_eq!(Some(tail(0)), longest(&[0, 1, 2, 3]));
+    assert_eq!(Some(tail(LIVE_KIT)), longest(&BUNDLED));
+    assert!(tail(LIVE_KIT) > tail(0));
+}
 
 /// The first note of pad `pad` in [`MAP`].
 fn note_of(pad: usize) -> u8 {
@@ -500,7 +528,7 @@ fn variation_0_is_every_pads_sound_as_before() {
 #[test]
 fn every_variation_sounds_different_from_the_pads_own() {
     let mut count = 0;
-    for k in 0..KIT_COUNT {
+    for k in BUNDLED {
         for (p, pad) in PADS.iter().enumerate() {
             let hits = [(0, note_of(p), 100)];
             let own = run(&mut drums(SR, k), &hits, 24_000);

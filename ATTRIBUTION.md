@@ -19,11 +19,17 @@ The demo session's audio (drums, bass, pad) and its MIDI parts are synthesised i
 `crates/engine/src/demo.rs` by the SoundCraft contributors (MIT OR Apache-2.0). No sample files
 are bundled.
 
-The Drum Sampler's four kits (`crates/dsp/assets/drum_kits/`, compiled into `soundcraft-dsp`) are
+The Drum Sampler's four drum-machine kits (`crates/dsp/assets/drum_kits/`, compiled into
+`soundcraft-dsp`) are
 one-shot recordings by MckAudio of their own drum machine, from
 https://github.com/MckAudio/MckSamplePacks (folder `TR8`), released under CC0-1.0. They were
 trimmed and converted by `crates/dsp/tools/prepare_drum_kits.py`; the kit README lists the source
 commit, processing and every file used. They are listed under Files below.
+
+Its acoustic kit, tg-live (`crates/dsp/assets/drum_kits/LIVE/`, compiled in likewise), is mixed and
+trimmed by the same script from two recordings released under CC0-1.0: Gogodze Phu Vol II by
+Karoryfer Samples and Virtuosity Drums by Versilian Studios with Karoryfer Samples, played by
+Austin McMahon. The kit README lists every source file.
 
 ## Fonts
 
@@ -75,7 +81,9 @@ here. The subset uses default_fonts; the parent face uses monochrome_emoji_fonts
 | `assets/app-icon/soundcraft-nightly-macos-512.png` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
 | `assets/app-icon/soundcraft-nightly.icns` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
 | `assets/app-icon/soundcraft-nightly.ico` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
-| `crates/dsp/assets/drum_kits/` | MckAudio (recordings); trimmed and converted by SoundCraft contributors | https://github.com/MckAudio/MckSamplePacks `TR8` at `5db40e8fe26785c256845a5bb38921b2654a887f` (see `crates/dsp/assets/drum_kits/README.md`) | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE`) |
+| `crates/dsp/assets/drum_kits/` (but `LIVE/`) | MckAudio (recordings); trimmed and converted by SoundCraft contributors | https://github.com/MckAudio/MckSamplePacks `TR8` at `5db40e8fe26785c256845a5bb38921b2654a887f` (see `crates/dsp/assets/drum_kits/README.md`) | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE`) |
+| `crates/dsp/assets/drum_kits/LIVE/` (part, per file in the kit README) | Karoryfer Samples (Gogodze Phu Vol II); mixed, trimmed and converted by `crates/dsp/tools/prepare_drum_kits.py` | https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-ii, release v1.001 | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE-gogodze-phu-vol-ii`) |
+| `crates/dsp/assets/drum_kits/LIVE/` (part, per file in the kit README) | Versilian Studios with Karoryfer Samples, played by Austin McMahon (Virtuosity Drums); mixed, trimmed and converted by `crates/dsp/tools/prepare_drum_kits.py` | https://github.com/sfzinstruments/virtuosity_drums at `9f04cf9a734527edfbb0a4eee1f674e45bbf71bc` | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE-virtuosity-drums`) |
 | `docs/images/` | SoundCraft contributors | screenshots of SoundCraft rendered from the synthesised demo session | MIT OR Apache-2.0 |
 
 ---
@@ -105,6 +113,7 @@ has no entry). tangents itself is GPL-3.0-or-later (see `LICENSE` and `NOTICE`).
 | Item | Author | Source | Licence |
 |---|---|---|---|
 | tg-808, tg-909, tg-707 and tg-606 kits (`crates/dsp/assets/drum_kits/`, the Drum Sampler's, listed above) | MckAudio (recordings) | https://github.com/MckAudio/MckSamplePacks | CC0-1.0 (`crates/dsp/assets/drum_kits/LICENSE`) |
+| tg-live kit (`crates/dsp/assets/drum_kits/LIVE/`, the Drum Sampler's, listed above) | Karoryfer Samples; Versilian Studios with Karoryfer Samples, played by Austin McMahon | https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-ii, https://github.com/sfzinstruments/virtuosity_drums | CC0-1.0 (`LICENSE-gogodze-phu-vol-ii` and `LICENSE-virtuosity-drums` in `crates/dsp/assets/drum_kits/`) |
 | `Iced-Icons.ttf`, the icon font embedded by the `iced_graphics` 0.14 crate | the iced authors; generated with Fontello (the font's own copyright string: "Copyright (C) 2020 by original authors @ fontello.com") | https://github.com/iced-rs/iced | shipped inside `iced_graphics`, whose licence is MIT; the glyphs' own sources are not stated |
 
 tangents' own app icon (`apps/tangents/assets/icon.png`, `icon-window.png`, `tangents.icns`,

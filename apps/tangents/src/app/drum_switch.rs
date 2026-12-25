@@ -1,7 +1,7 @@
 //! The drum switch of a drum track's inspector, laid out as the instrument switch is (see
 //! `inst_switch`): "sound" and its source, internal · plug-in · off; under it, while internal,
-//! "kit" and the drum sampler's kits (tg-808 · tg-909 · tg-707 · tg-606 · custom). ("midi out" is
-//! on the head's icon strip, see `head_switch`.)
+//! "kit" and the drum sampler's kits (tg-808 · tg-909 · tg-707 · tg-606 · tg-live · custom).
+//! ("midi out" is on the head's icon strip, see `head_switch`.)
 //!
 //! - **internal** plays the built-in drum sampler on the kit it has (from another instrument it
 //!   puts the sampler back, as the header's instrument dropdown did).
@@ -28,14 +28,14 @@ use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
 use iced::widget::{Row, button, column, container, text};
 use iced::{Alignment, Element, Length};
-use soundcraft_dsp::plugins::drum_sampler::CUSTOM_KIT;
+use soundcraft_dsp::plugins::drum_sampler::{CUSTOM_KIT, KIT_ORDER};
 use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
 
 /// A position of the switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrumPos {
-    /// The drum sampler on its kit `i` (the last: custom).
+    /// The drum sampler on its kit `i` (a value of its `kit` parameter).
     Kit(usize),
     Plugin,
     Off,
@@ -53,11 +53,12 @@ pub enum DrumSwitchMsg {
 /// The switch's horizontal padding per option, as the instrument switch's.
 const PAD_X: f32 = 6.0;
 
-/// The kits' labels: the drum sampler's `kit` choices, as the drum header shows them.
-pub fn kit_labels() -> Vec<String> {
+/// The kits in the order the choosers show them (custom last): the value of the drum sampler's
+/// `kit` parameter, and its label.
+pub fn kits_shown() -> Vec<(usize, String)> {
     soundcraft_dsp::plugin_info(DRUM_SAMPLER)
         .and_then(|p| p.param("kit"))
-        .map(|p| p.choices.iter().map(|c| c.to_lowercase()).collect())
+        .map(|p| KIT_ORDER.iter().filter_map(|i| Some((*i, p.choices.get(*i)?.to_lowercase()))).collect())
         .unwrap_or_default()
 }
 
@@ -159,9 +160,8 @@ impl Tangents {
         let source = super::inst_switch::labelled("sound", switch);
         let source = anchored(source, open.then(|| self.drum_plugin_list(t)), Align::Start, Message::Dismiss);
         // The kits, while the sampler plays (first of the drum sampler's panels).
-        let kits: Vec<(String, bool, Option<Message>, String)> = kit_labels()
+        let kits: Vec<(String, bool, Option<Message>, String)> = kits_shown()
             .into_iter()
-            .enumerate()
             .map(|(i, l)| {
                 let tip = if i == CUSTOM_KIT {
                     "custom: the drum sampler on a kit of your own samples".to_string()

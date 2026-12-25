@@ -99,7 +99,7 @@ pub fn present(dir: &str) -> bool {
 
 /// Everything third-party the app ships, read from each item's own licence file or README (see
 /// `ATTRIBUTION.md`, "tangents").
-pub const BUNDLED: [Bundled; 10] = [
+pub const BUNDLED: [Bundled; 12] = [
     Bundled {
         name: "upright piano kw",
         used_by: "tg-piano",
@@ -170,6 +170,22 @@ pub const BUNDLED: [Bundled; 10] = [
         author: "mckaudio",
         licence: "cc0 1.0",
         link: Some("https://github.com/MckAudio/MckSamplePacks"),
+        dir: None,
+    },
+    Bundled {
+        name: "gogodze phu vol ii",
+        used_by: "tg-live",
+        author: "karoryfer samples",
+        licence: "cc0 1.0",
+        link: Some("https://github.com/sfzinstruments/karoryfer.gogodze-phu-vol-ii"),
+        dir: None,
+    },
+    Bundled {
+        name: "virtuosity drums",
+        used_by: "tg-live",
+        author: "versilian studios and karoryfer samples, played by austin mcmahon",
+        licence: "cc0 1.0",
+        link: Some("https://github.com/sfzinstruments/virtuosity_drums"),
         dir: None,
     },
     Bundled {

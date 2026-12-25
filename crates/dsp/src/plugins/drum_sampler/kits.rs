@@ -1,4 +1,4 @@
-//! The Drum Sampler's four bundled kits: WAV files compiled into the binary and decoded once.
+//! The Drum Sampler's bundled kits (four drum machines and the acoustic tg-live): WAV files compiled into the binary and decoded once.
 //!
 //! The files live in `crates/dsp/assets/drum_kits/` (provenance, licence and pad tables in its
 //! README; regenerate them with `crates/dsp/tools/prepare_drum_kits.py`, which also writes
@@ -13,8 +13,15 @@ use std::sync::OnceLock;
 
 /// Pads per kit, in [`super::PADS`] order.
 pub(crate) const PAD_COUNT: usize = 14;
-/// Kits, in the order of the `kit` parameter's choices.
-pub(crate) const KIT_COUNT: usize = 4;
+/// Bundled kits.
+pub(crate) const KIT_COUNT: usize = 5;
+/// The bundled kits' numbers as the `kit` parameter has them, in the order of [`VARIATIONS`].
+pub(crate) const BUNDLED: [usize; KIT_COUNT] = [0, 1, 2, 3, super::LIVE_KIT];
+
+/// Kit `kit`'s (a `kit` parameter value's) pads in [`VARIATIONS`]; none for the custom kit.
+fn pads(kit: usize) -> Option<&'static [&'static [(&'static str, usize)]; PAD_COUNT]> {
+    VARIATIONS.get(BUNDLED.iter().position(|k| *k == kit)?)
+}
 
 /// One decoded hit: mono frames at their own rate.
 #[derive(Debug, Default)]
@@ -33,16 +40,16 @@ impl Kits {
     /// Kit `kit`'s pad `pad` as variation `var` plays it: a variation the pad lacks is its own
     /// sound (variation 0).
     pub(crate) fn hit(&self, kit: usize, pad: usize, var: usize) -> Option<&Hit> {
-        let vars = VARIATIONS.get(kit)?.get(pad)?;
+        let vars = pads(kit)?.get(pad)?;
         let (_, file) = vars.get(var).or(vars.first())?;
         self.hits.get(*file)
     }
 }
 
 /// The names of kit `kit`'s pad `pad`'s variations, its own sound ("1") first; empty for a kit
-/// or pad there is not.
+/// or pad there is not. `kit` is a value of the `kit` parameter.
 pub fn variation_names(kit: usize, pad: usize) -> impl Iterator<Item = &'static str> {
-    VARIATIONS.get(kit).and_then(|k| k.get(pad)).into_iter().flat_map(|v| v.iter()).map(|(n, _)| *n)
+    pads(kit).and_then(|k| k.get(pad)).into_iter().flat_map(|v| v.iter()).map(|(n, _)| *n)
 }
 
 /// The decoded kits, shared by every instance (decoded on first use, off the audio thread: the
@@ -55,7 +62,7 @@ pub(crate) fn kits() -> &'static Kits {
 /// The bytes of kit `kit`'s pad `pad`'s variation `var` (tests).
 #[cfg(test)]
 pub(crate) fn file(kit: usize, pad: usize, var: usize) -> Option<&'static [u8]> {
-    let (_, f) = VARIATIONS.get(kit)?.get(pad)?.get(var)?;
+    let (_, f) = pads(kit)?.get(pad)?.get(var)?;
     FILES.get(*f).copied()
 }
 

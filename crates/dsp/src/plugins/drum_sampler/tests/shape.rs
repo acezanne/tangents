@@ -14,7 +14,7 @@ fn plain(kit: usize, pad: usize, vel: u8, len: usize) -> Vec<f32> {
 
 #[test]
 fn at_their_defaults_attack_and_filters_leave_the_output_bit_for_bit() {
-    for kit in 0..KIT_COUNT {
+    for kit in BUNDLED {
         for (note, pad) in [(36, 0), (38, 1), (42, 7), (49, 10)] {
             let out = run(&mut drums(SR, kit), &[(0, note, 100)], 9600);
             assert_eq!(out[0], plain(kit, pad, 100, 9600), "{} {}", name(kit), PADS[pad]);

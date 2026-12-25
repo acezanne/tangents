@@ -832,15 +832,11 @@ impl Tangents {
     fn drum_header(&self, t: TrackId) -> Element<'_, Message> {
         let id = self.studio.instrument(t);
         let builtin = id.as_deref().is_none_or(|i| soundcraft_dsp::plugin_info(i).is_some());
-        // A kit switcher when the instrument has a choice parameter called `kit`; its labels
-        // come from the descriptor.
-        let kit =
-            id.as_deref().and_then(soundcraft_dsp::plugin_info).and_then(|p| p.param("kit")).filter(|p| p.unit == soundcraft_dsp::Unit::Choice).map(
-                |p| {
-                    let at = self.studio.param_of(t, "kit").unwrap_or(p.default).round().max(0.0) as usize;
-                    (p.choices.iter().map(|c| c.to_lowercase()).collect(), at)
-                },
-            );
+        // The drum sampler's kit switcher.
+        let kit = (id.as_deref() == Some(crate::model::drums::DRUM_SAMPLER)).then(|| {
+            let at = self.studio.param_of(t, "kit").unwrap_or(0.0).round().max(0.0) as usize;
+            (super::drum_switch::kits_shown(), at)
+        });
         // Only the edited track's header opens its chooser (each header has one).
         let mine = t == self.studio.drums;
         Header {
@@ -857,7 +853,8 @@ impl Tangents {
             missing: (0..crate::model::drums::ROWS.len()).any(|r| !map_for(id.as_deref().unwrap_or(DRUM_SYNTH)).sounds(r)),
             muted: self.studio.muted(t),
             soloed: self.studio.soloed(t),
-            room: self.view.avail_w,
+            // The header is as wide as the editors' block, narrower than the room when zoomed out.
+            room: self.view.avail_w.min(self.view.block(self.studio.total_ticks()).width()),
             channel: if t == self.studio.base_drums { crate::model::mix::Channel::Drums } else { crate::model::mix::Channel::DrumTrack(t.0) },
             choices: (mine && self.view.popup == Some(Popup::DrumInstrument)).then(|| self.instrument_list(Part::Drums)),
             custom: self.on_custom(t).then(|| {

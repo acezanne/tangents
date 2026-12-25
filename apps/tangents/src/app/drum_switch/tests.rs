@@ -2,13 +2,13 @@
 //! header's kit group does; plug-in reaches every other drum instrument the header's dropdown
 //! offered (the drum synth, hosted ones); off is the track's own sound off; one layout.
 
-use super::{DrumPos, DrumSwitchMsg, kit_labels};
+use super::{DrumPos, DrumSwitchMsg, kits_shown};
 use crate::app::mixer::MixMsg;
 use crate::app::{Message, Projects, Tangents};
 use crate::model::drums::{DRUM_SAMPLER, DRUM_SYNTH};
 use crate::model::mix::Channel;
 use crate::state::Popup;
-use soundcraft_dsp::plugins::drum_sampler::CUSTOM_KIT;
+use soundcraft_dsp::plugins::drum_sampler::{CUSTOM_KIT, LIVE_KIT};
 
 fn app() -> Tangents {
     let (studio, projects, _) = Projects::boot(None);
@@ -29,8 +29,54 @@ fn kit(a: &Tangents) -> usize {
 
 #[test]
 fn its_kits_are_the_drum_headers_kits_then_plug_in_and_off() {
-    assert_eq!(kit_labels(), ["tg-808", "tg-909", "tg-707", "tg-606", "custom"]);
-    assert_eq!(kit_labels().len(), CUSTOM_KIT + 1, "custom last");
+    let shown = kits_shown();
+    let labels: Vec<&str> = shown.iter().map(|k| k.1.as_str()).collect();
+    assert_eq!(labels, ["tg-808", "tg-909", "tg-707", "tg-606", "tg-live", "custom"], "custom last");
+    // Projects save the numbers: custom keeps the one it had before tg-live.
+    let numbers: Vec<usize> = shown.iter().map(|k| k.0).collect();
+    assert_eq!(numbers, [0, 1, 2, 3, 5, 4]);
+    assert_eq!((CUSTOM_KIT, LIVE_KIT), (4, 5));
+}
+
+#[test]
+fn tg_live_on_the_switch_plays_and_its_pads_have_takes_to_choose() {
+    let mut a = app();
+    let t = a.studio.drums;
+    send(&mut a, DrumSwitchMsg::Pick(DrumPos::Kit(LIVE_KIT)));
+    assert_eq!((kit(&a), a.drum_pos(t)), (LIVE_KIT, DrumPos::Kit(LIVE_KIT)));
+    assert!(!a.on_custom(t) && a.kit_ref(t).is_none(), "a bundled kit, not the custom one");
+    let s = a.scope(Channel::Drums, false);
+    for pad in soundcraft_dsp::plugins::drum_sampler::PADS {
+        assert!(a.kit_variations(&s, pad).is_some(), "{pad} has takes to choose");
+    }
+}
+
+#[test]
+fn a_project_comes_back_on_the_kit_it_was_saved_with() {
+    let dir = crate::tempdir::TempDir::new("tangents-live-kit");
+    let (studio, projects, _) = Projects::boot(Some(crate::model::project::Store::new(dir.to_path_buf())));
+    let mut a = Tangents::with(studio, projects);
+    a.dialogs = false;
+    let mut saved = Vec::new();
+    for n in [3, CUSTOM_KIT, LIVE_KIT] {
+        let _ = a.update(Message::NewProject);
+        let _ = a.update(Message::DrumKit(n as f32));
+        saved.push((a.projects.meta.id.clone(), n));
+    }
+    let _ = a.update(Message::NewProject);
+    for (id, n) in saved {
+        let _ = a.update(Message::OpenProject(id));
+        assert_eq!(kit(&a), n);
+        assert_eq!(a.on_custom(a.studio.drums), n == 4, "4 is custom, as before tg-live");
+    }
+}
+
+#[test]
+fn a_shape_moving_the_kit_picks_the_kits_it_picked_before_tg_live() {
+    let a = app();
+    let r = a.resolve_target(&a.inst_target(Channel::Drums, "kit")).unwrap().range;
+    let picked: Vec<f32> = [0.0, 0.25, 0.5, 0.75, 1.0].iter().map(|n| r.value(*n)).collect();
+    assert_eq!(picked, [0.0, 1.0, 2.0, 3.0, 4.0]);
 }
 
 #[test]

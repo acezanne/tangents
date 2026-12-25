@@ -5,7 +5,7 @@ A playful, minimal, futuristic baby DAW for sketching electronic music.
 tangents is a sketchbook more than a studio: thin glowing vector lines on deep space, lowercase
 labels, as little chrome as possible. You draw shapes on a canvas and they play: lines, curves,
 waves and brush strokes become notes, and the same shapes can drive sound. Beside the canvas
-there is a piano roll, drum tracks (the tg-808, tg-909, tg-707 and tg-606 kits), audio tracks
+there is a piano roll, drum tracks (the tg-808, tg-909, tg-707, tg-606 and tg-live kits), audio tracks
 you can record into, chords and song parts, auto-automate (move a control while it plays and
 keep the movement), a modulation matrix, and a small family of built-in devices, the tg- devices
 (tg-piano, tg-mid, tg-chop, tg-space, tg-duck and others).

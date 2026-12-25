@@ -1,4 +1,5 @@
-//! Drum Sampler: four bundled sampled drum-machine kits on a General-MIDI drum note map.
+//! Drum Sampler: five bundled sampled kits (four drum machines and the acoustic tg-live) on a
+//! General-MIDI drum note map.
 //!
 //! Fourteen pads per kit, one-shot. Notes: bd 35/36, rim 37, sd 38/40, cp 39, lt 41/43/45,
 //! hh 42/44, oh 46, mt 47/48, cr 49/57, ht 50, rd 51/59, tb 54, cb 56, sh 70/82. A closed hat
@@ -7,7 +8,9 @@
 //!
 //! The `kit` choice picks the kit for new hits; hits already sounding finish in the kit they
 //! started in, so switching is click-free. All kits are decoded once and shared (see `kits.rs`).
-//! Its last choice, "custom", plays the user's kit published under the `custom` parameter's
+//! Projects keep the choice by its number, so a kit's number never changes: tg-live, added after
+//! "custom", is the last choice, and [`KIT_ORDER`] is the order choosers show them in.
+//! The choice "custom" plays the user's kit published under the `custom` parameter's
 //! number (see `custom.rs`): up to fourteen pads, each with any number of variations; a note
 //! sent with [`Plugin::note_on_variant`] plays the variation it names (modulo the pad's count),
 //! any other note the first. A missing kit or an empty pad is silent.
@@ -51,15 +54,20 @@ use crate::pan::{PanLaw, gains};
 use crate::params::{Params, choice, lin, param_plumbing};
 use crate::util::{Smoother, frames_in, ms_to_samples, sane_channels, sane_sr};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit, db_to_gain};
-use kits::{Hit, KIT_COUNT, Kits, PAD_COUNT, kits};
+use kits::{BUNDLED, Hit, KIT_COUNT, Kits, PAD_COUNT, kits};
 use std::sync::Arc;
 
 /// Pad ids, in parameter and kit-file order.
 pub const PADS: [&str; PAD_COUNT] = ["bd", "sd", "rim", "cp", "lt", "mt", "ht", "hh", "oh", "rd", "cr", "tb", "sh", "cb"];
-/// The `kit` parameter's choices: the bundled kits, then "custom".
-pub const KITS: [&str; KIT_COUNT + 1] = ["tg-808", "tg-909", "tg-707", "tg-606", "custom"];
+/// The `kit` parameter's choices, by number. Projects save the number: add new kits at the end
+/// (and to [`KIT_ORDER`]), never between.
+pub const KITS: [&str; KIT_COUNT + 1] = ["tg-808", "tg-909", "tg-707", "tg-606", "custom", "tg-live"];
 /// The `kit` choice that plays the custom kit numbered by the `custom` parameter.
-pub const CUSTOM_KIT: usize = KIT_COUNT;
+pub const CUSTOM_KIT: usize = 4;
+/// The `kit` choice of the acoustic kit.
+pub const LIVE_KIT: usize = 5;
+/// The choices in the order choosers show them: the bundled kits, then "custom".
+pub const KIT_ORDER: [usize; KITS.len()] = [0, 1, 2, 3, LIVE_KIT, CUSTOM_KIT];
 /// The largest custom kit number.
 pub const MAX_CUSTOM_KIT: u32 = 1 << 24;
 /// The custom kit number an editor publishes a sample under to audition it (every pad plays it).
@@ -333,7 +341,9 @@ impl DrumSampler {
     fn update(&mut self) {
         self.level.set(db_to_gain(self.p.v(LEVEL)));
         let stereo = self.ch == 2;
-        let mut tail = 0.0f64;
+        let live = self.p.choice(KIT) == LIVE_KIT;
+        // What still sounds, whatever kit it started in.
+        let mut tail = self.voices.iter().filter(|v| v.active()).fold(0.0f64, |t, v| t.max(v.src.data().len() as f64 / v.step));
         for pad in 0..PAD_COUNT {
             let g = db_to_gain(self.pv(pad, P_LEVEL));
             let (l, r) = if stereo { gains(self.pv(pad, P_PAN) / 100.0, PanLaw::Zero) } else { (1.0, 1.0) };
@@ -346,7 +356,8 @@ impl DrumSampler {
                 f.set(hp, lp);
             }
             let var = self.p.choice(var_param(pad));
-            for kit in 0..KIT_COUNT {
+            // tg-live's longer hits count only while it is chosen, so the other kits' tail is theirs.
+            for kit in BUNDLED.into_iter().filter(|k| *k != LIVE_KIT || live) {
                 if let Some(hit) = self.kits.hit(kit, pad, var) {
                     tail = tail.max(hit.data.len() as f64 / self.step(hit, pad));
                 }
@@ -375,7 +386,7 @@ impl DrumSampler {
         if vel == 0 {
             return;
         }
-        let kit = self.p.choice(KIT).min(CUSTOM_KIT);
+        let kit = self.p.choice(KIT);
         let preview = var == PREVIEW_VALUE;
         let (src, rate, len) = if kit == CUSTOM_KIT || preview {
             let Some(k) = (if preview { self.preview_kit() } else { self.custom_kit() }) else { return };

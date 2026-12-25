@@ -552,7 +552,7 @@ impl Tangents {
         let kit = self.studio.param_of(s.track, "kit").unwrap_or(0.0).round().max(0.0) as usize;
         let at = PADS.iter().position(|p| *p == pad)?;
         let names: Vec<&'static str> = variation_names(kit, at).collect();
-        if kit >= CUSTOM_KIT || names.len() < 2 {
+        if kit == CUSTOM_KIT || names.len() < 2 {
             return None;
         }
         let id = soundcraft_dsp::plugin_info(DRUM_SAMPLER)?.param(&format!("{pad}_var"))?.id;

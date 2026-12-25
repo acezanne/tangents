@@ -6,7 +6,7 @@
 //! (`DrumMap::row_of`), else by General MIDI's drum notes ([`gm_row`]): kick 35/36, snare 38/40,
 //! rim 37, clap 39, toms 41/43/45, 47/48, 50, closed hat 42/44, open hat 46, ride 51/59, crash
 //! 49/57, tambourine 54, shaker 70/82 (maracas, shaker), cowbell 56. A note with no row is not
-//! played and not recorded. Every kit (tg-808 … tg-606, a custom kit, a hosted plugin) has the
+//! played and not recorded. Every kit (tg-808 … tg-live, a custom kit, a hosted plugin) has the
 //! same fourteen rows, each with its role, so the map is the same for all; a custom kit's pads
 //! sit on those rows.
 //!
