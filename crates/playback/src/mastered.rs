@@ -169,6 +169,55 @@ mod tests {
         i
     }
 
+    /// tg-match holding a reference brighter and louder than the mix it was analysed on.
+    fn matched() -> Insert {
+        use soundcraft_dsp::plugins::matching::{Side, profile::Profile, stored};
+        let shape = |tilt: f32| std::array::from_fn(|i| -40.0 + tilt * i as f32);
+        let reference = Profile { bands: shape(0.1), lufs: -12.0, side_db: -9.0, secs: 30.0 };
+        let mix = Profile { bands: shape(0.0), lufs: -15.0, side_db: -12.0, secs: 30.0 };
+        let mut i = Insert::new("tg-match");
+        let all = stored(Side::Reference, &reference).into_iter().chain(stored(Side::Mix, &mix));
+        i.params.extend(all.map(|(k, v)| (k.to_string(), v)));
+        i
+    }
+
+    /// The export of a capture through tg-match and the brick is the live chain's sound with the
+    /// delay the chain reports taken off: as long as the capture, nothing of it lost at the end.
+    #[test]
+    fn an_export_through_a_match_is_the_live_sound_at_its_reported_delay() {
+        let d = std::env::temp_dir().join(format!("tangents-mastered-match-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let tap = Arc::new(SessionTap::new(48_000));
+        let (file, out) = (d.join("m.wav"), d.join("o.wav"));
+        let cap = SessionCapture::start_cued(Arc::clone(&tap), &file, 48_000, None, Some(0.25)).unwrap();
+        tap.cue(false);
+        let n = 40_000;
+        let x: Vec<f32> = (0..n).map(|i| (i as f32 * 0.04).sin() * 0.3 + (i as f32 * 0.9).sin() * 0.1).collect();
+        let y: Vec<f32> = (0..n).map(|i| (i as f32 * 0.011).sin() * 0.2).collect();
+        tap.write(&[x.clone(), y.clone()], n, None, 48_000);
+        cap.finish().unwrap();
+        let inserts = [matched(), brick()];
+        let through = Through { pre: 4.0, post: 1.0, chain: Arc::new(Mutex::new(Chain::new(48_000, 120.0, &inserts))) };
+        assert_eq!(render(&file, &out, &through, |_| true).unwrap(), n as u64);
+        let got = floats(&out);
+        // Live: the same sound through the same effects, in blocks of another size.
+        let mut chain = Chain::new(48_000, 120.0, &inserts);
+        chain.reset();
+        let late = chain.latency();
+        let mut live: Vec<f32> = x.iter().zip(&y).flat_map(|(l, r)| [*l, *r]).chain(vec![0.0; late * 2]).collect();
+        for part in live.chunks_mut(2 * 300) {
+            chain.process(part);
+        }
+        let alone = Chain::new(48_000, 120.0, &inserts[..1]).latency();
+        assert!(alone > 0 && late > alone, "both report a delay: {alone} {late}");
+        assert_eq!(got.len(), n * 2);
+        let off = got.iter().zip(&live[late * 2..]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(off < 1e-4, "{off}");
+        let dry = got.as_chunks::<2>().0.iter().zip(x.iter().zip(&y)).map(|(g, (l, r))| (g[0] - l).abs().max((g[1] - r).abs())).fold(0.0, f32::max);
+        assert!(dry > 0.01, "and the match works: {dry}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn floats(p: &Path) -> Vec<f32> {
         std::fs::read(p).unwrap()[44..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
     }

@@ -374,6 +374,12 @@ fn the_output_does_not_depend_on_the_block_size() {
         assert!(whole.iter().flatten().zip(other.iter().flatten()).all(|(a, b)| a.to_bits() == b.to_bits()), "{sizes:?}");
     }
     assert!(whole[0][30_000..].iter().zip(&x[0][30_000 - 4352..]).any(|(a, b)| (a - b).abs() > 1e-3));
+    // And started again (as a player and an export start it) it plays the same from the top.
+    let mut m = device(rate, Some(&reference), Some(&mix), &[]);
+    let first = run(&mut m, &x, &[512]);
+    m.reset();
+    let again = run(&mut m, &x, &[300]);
+    assert!(first.iter().flatten().zip(again.iter().flatten()).all(|(a, b)| a.to_bits() == b.to_bits()));
 }
 
 /// A correction that arrives while the sound plays comes in without a click: a tone's output
