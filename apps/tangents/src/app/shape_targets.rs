@@ -167,6 +167,9 @@ impl Tangents {
         {
             return Some(SELF_TARGET);
         }
+        if target.what == What::Notes {
+            return self.send_status(&r.source, target.track);
+        }
         self.target_status(target)
     }
 

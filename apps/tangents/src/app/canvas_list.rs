@@ -25,6 +25,9 @@
 //!
 //! Folded, the lane's handle lies under the list, in the canvas' corner.
 //!
+//! In pick mode (see `context`) every instrument a shape's notes can be sent to is listed whole,
+//! outlined, with "send notes" by its name: a click anywhere on the row sends them (see `sends`).
+//!
 //! Groups, while there are any, are the topmost rows.
 //!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
@@ -242,10 +245,12 @@ impl Tangents {
         let heard = self.heard_instruments();
         let flags = self.inst_flags();
         let active = self.studio.active;
-        let compact = self.list_compact();
+        let picking = insts.iter().any(|x| self.pick_sends_to(x.track));
+        let compact = self.list_compact() && !picking;
+        let most = if picking { insts.len() } else { MOST };
         // The groups first (see the module notes).
         let mut col = self.group_rows().into_iter().fold(Column::new().spacing(0), Column::push);
-        for (i, inst) in insts.iter().enumerate().take(MOST) {
+        for (i, inst) in insts.iter().enumerate().take(most) {
             let n = self.canvas.shapes.iter().filter(|s| s.inst == i && !s.mod_curve).count();
             let on = i == active;
             let quiet = !heard.get(i).copied().unwrap_or(true);
@@ -265,7 +270,8 @@ impl Tangents {
             });
             let name = text(self.channel_name(Channel::Inst(i))).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
             let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
-            let line = row![name, count].spacing(6).align_y(Alignment::Center);
+            let send = self.pick_sends_to(inst.track).then(|| text(super::sends::SEND_NOTES).type_size(theme::TEXT_SM).color(theme::accent()));
+            let line = row![name, count].push(send).spacing(6).align_y(Alignment::Center);
             let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
             let (muted, soloed) = (self.studio.muted(inst.track), self.studio.soloed(inst.track));
@@ -278,11 +284,11 @@ impl Tangents {
             ];
             let r = grid(i, lead, toggles, pick.into(), hover, (0.0, compact));
             let r = mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i));
-            col = col.push(r);
+            col = col.push(self.sendable(Some(inst.track), r.into(), false));
         }
-        if insts.len() > MOST {
+        if insts.len() > most {
             col = col.push(
-                container(text(format!("+{} more", insts.len() - MOST)).type_size(theme::TEXT_SM).color(theme::text_faint()))
+                container(text(format!("+{} more", insts.len() - most)).type_size(theme::TEXT_SM).color(theme::text_faint()))
                     .padding(Padding { left: INSIDE_X - MARGIN_X + 18.0, ..Padding::ZERO }),
             );
         }

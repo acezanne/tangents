@@ -349,23 +349,29 @@ pub fn set_detail_velocities(studio: &mut crate::studio::Studio, tracks: &Tracks
 /// [`shape_xf::base_time`]).
 pub fn set_shape_velocities(studio: &mut crate::studio::Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Res<()> {
     let insts = studio.instruments();
-    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
-    let moving = |s: &Shape| auto.get(&s.id).filter(|m| m.drives(shape_xf::Field::Velocity));
-    for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY) || moving(s).is_some()) {
+    let moving = |s: &Shape| auto.get(&s.id).is_some_and(|m| m.drives(shape_xf::Field::Velocity));
+    for s in shapes.iter().filter(|s| s.velocity.is_some_and(|v| v != VELOCITY) || moving(s)) {
         let Some(inst) = insts.get(s.inst) else { continue };
-        let own = s.velocity.unwrap_or(VELOCITY);
-        let notes: Vec<(NoteKey, u8)> = render_moving(studio, std::slice::from_ref(s), g, tracks, auto)
-            .into_iter()
-            .map(|r| {
-                let v = moving(s)
-                    .and_then(|m| m.value(shape_xf::Field::Velocity, shape_xf::base_time(s, Some(m), r.key.start as f64 / q)))
-                    .map_or(own, |v| v.round().clamp(1.0, 127.0) as u8);
-                (r.key, v.clamp(1, 127))
-            })
-            .collect();
+        let notes = shape_notes(studio, s, g, tracks, auto);
         studio.set_rendered_velocities(inst.clip, &notes)?;
     }
     Ok(())
+}
+
+/// The notes shape `s` renders, each at the shape's velocity (see [`set_shape_velocities`]).
+pub fn shape_notes(studio: &crate::studio::Studio, s: &Shape, g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> Vec<(NoteKey, u8)> {
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let moving = auto.get(&s.id).filter(|m| m.drives(shape_xf::Field::Velocity));
+    let own = s.velocity.unwrap_or(VELOCITY);
+    render_moving(studio, std::slice::from_ref(s), g, tracks, auto)
+        .into_iter()
+        .map(|r| {
+            let v = moving
+                .and_then(|m| m.value(shape_xf::Field::Velocity, shape_xf::base_time(s, Some(m), r.key.start as f64 / q)))
+                .map_or(own, |v| v.round().clamp(1.0, 127.0) as u8);
+            (r.key, v.clamp(1, 127))
+        })
+        .collect()
 }
 
 /// The rendered notes' manual offsets as the shapes have them (see `Shape::nudge_ms`): each
@@ -387,18 +393,29 @@ pub fn set_shape_nudges(studio: &mut crate::studio::Studio, key: &str, shapes: &
                 }
             }
         }
-        let have: HashMap<crate::studio::NudgeId, f64> = studio.nudges_of(inst.clip).into_iter().filter(|(id, _)| id.0 == ch).collect();
-        let mut set: Vec<(crate::studio::NudgeId, Option<f64>)> = have.keys().filter(|id| !want.contains_key(id)).map(|id| (*id, None)).collect();
-        set.extend(want.iter().filter(|(id, ms)| have.get(id) != Some(ms)).map(|(id, ms)| (*id, Some(*ms))));
-        set.sort_by_key(|(id, _)| *id);
-        studio.set_nudges(key, inst.clip, &set)?;
+        put_nudges(studio, key, inst.clip, ch, &want)?;
     }
     Ok(())
 }
 
+/// Within gesture `key`: the manual offsets of `clip`'s notes on channel `ch` become `want`.
+pub fn put_nudges(
+    studio: &mut crate::studio::Studio,
+    key: &str,
+    clip: soundcraft_engine::model::ClipId,
+    ch: u8,
+    want: &HashMap<crate::studio::NudgeId, f64>,
+) -> Res<()> {
+    let have: HashMap<crate::studio::NudgeId, f64> = studio.nudges_of(clip).into_iter().filter(|(id, _)| id.0 == ch).collect();
+    let mut set: Vec<(crate::studio::NudgeId, Option<f64>)> = have.keys().filter(|id| !want.contains_key(id)).map(|id| (*id, None)).collect();
+    set.extend(want.iter().filter(|(id, ms)| have.get(id) != Some(ms)).map(|(id, ms)| (*id, Some(*ms))));
+    set.sort_by_key(|(id, _)| *id);
+    studio.set_nudges(key, clip, &set)
+}
+
 /// The offsets (ms) curve `s`'s notes have of their own (see `model::note_grips`), by their
 /// start (ticks), as it renders in `studio`.
-fn note_nudges(studio: &crate::studio::Studio, s: &Shape, g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> HashMap<i64, f64> {
+pub fn note_nudges(studio: &crate::studio::Studio, s: &Shape, g: Grid, tracks: &Tracks, auto: &shape_xf::Automation) -> HashMap<i64, f64> {
     if !s.anchors.iter().any(|a| a.note.is_some_and(|m| m.nudge_ms.is_some())) {
         return HashMap::new();
     }
@@ -1131,9 +1148,11 @@ impl Tangents {
         set_detail_velocities(&mut self.studio, &self.projects.meta.tracks)?;
         set_shape_velocities(&mut self.studio, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
         set_shape_nudges(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
-        super::slides::set_shape_slides(&mut self.studio, key, &shapes, self.view.grid, &self.projects.meta.tracks, auto)?;
+        // What the matrix sends to other tracks' notes goes along (see `sends`).
+        let sends = self.sends(auto);
+        super::slides::set_shape_slides(&mut self.studio, key, (&shapes, &sends), self.view.grid, &self.projects.meta.tracks, auto)?;
         // Code patterns follow the shapes (`x`), the scale and the bars too.
-        self.regenerate(key)
+        self.regenerate_with(key, &sends)
     }
 
     /// Runs `f` and a re-render as one undo step.

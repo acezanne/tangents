@@ -143,8 +143,9 @@ impl Projects {
         // instrument (from an older tangents that opened projects before it knew their piano
         // roll instruments) go.
         let stale = want != studio.rendered() || studio.rolls_hold_rendered();
-        if stale || !super::pattern::generated_in_step(&studio, &meta.shapes, meta.grid(), &meta.tracks) {
-            let generated = super::pattern::generate_for(&studio, &meta.shapes, meta.grid(), &meta.tracks);
+        let sends = super::sends::Sends::of_file(&studio, &meta);
+        if stale || !super::pattern::generated_in_step(&studio, &meta.shapes, meta.grid(), &meta.tracks, &sends) {
+            let generated = super::pattern::generate_for(&studio, &meta.shapes, meta.grid(), &meta.tracks, &sends);
             studio.action("repair", |s, k| {
                 s.replace_rendered(k, &want)?;
                 super::canvas::set_detail_velocities(s, &meta.tracks)?;
@@ -152,7 +153,7 @@ impl Projects {
                 for (_, clip, gens, _) in &generated {
                     s.replace_generated(k, *clip, gens)?;
                 }
-                Ok(())
+                sends.put_nudges(s, k, (meta.grid(), &meta.tracks), &generated)
             })?;
             studio.reset_history();
         }

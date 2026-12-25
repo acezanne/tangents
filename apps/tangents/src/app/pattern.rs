@@ -13,9 +13,11 @@
 //! renders (a shape, key, scale, grid, metre or bars change), since `x` follows the shapes and
 //! numbers the scale. A pattern longer than the arrangement spans several passes, all in the
 //! clip; the player picks the pass (`soundcraft_mix::FreeRun::set_passes`), and the canvas and
-//! drum grid show the one sounding.
+//! drum grid show the one sounding. The notes canvas shapes send to a track (see `sends`) are in
+//! the same layer, on piano roll tracks too, which have no pattern of their own.
 
 use crate::ui::theme::Typeset as _;
+use super::sends::Sends;
 use super::{Message, Tangents};
 use crate::model::grid::Grid;
 use crate::model::render::ScaleMap;
@@ -105,9 +107,13 @@ pub fn follows_shapes(tracks: &Tracks, t: TrackId) -> bool {
     compiled(tracks, t, false).is_some_and(|c| c.uses_x)
 }
 
-/// Every instrument and drum track's generated notes (none without a pattern) and passes,
-/// with `shapes` on the canvas, the project's grid `g` and the tracks' settings.
-pub fn generate_for(studio: &Studio, shapes: &[Shape], g: Grid, tracks: &Tracks) -> Vec<(TrackId, ClipId, Vec<Gen>, u32)> {
+/// A track's generated notes, every pass, and how many those are.
+pub type Made = (TrackId, ClipId, Vec<Gen>, u32);
+
+/// Every instrument and drum track's generated notes (none without a pattern or a shape sent
+/// there, see `sends`) and passes, with `shapes` on the canvas, the project's grid `g` and the
+/// tracks' settings.
+pub fn generate_for(studio: &Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, sends: &Sends) -> Vec<Made> {
     let (root, mode) = studio.key();
     let global = Global { root, mode, grid: g, swing: 0.0 };
     let (bar, bars) = (studio.ticks_per_bar(), studio.bars());
@@ -131,12 +137,17 @@ pub fn generate_for(studio: &Studio, shapes: &[Shape], g: Grid, tracks: &Tracks)
         };
         out.push((d.track, d.clip, gens, n));
     }
+    out.extend(studio.roll_tracks().iter().map(|r| (r.track, r.clip, Vec::new(), 1)));
+    for (t, _, gens, n) in &mut out {
+        sends.add(studio, (g, tracks), *t, gens, *n);
+    }
     out
 }
 
-/// Whether every track's generated layer in `studio` is what its pattern makes now.
-pub fn generated_in_step(studio: &Studio, shapes: &[Shape], g: Grid, tracks: &Tracks) -> bool {
-    generate_for(studio, shapes, g, tracks).into_iter().all(|(_, clip, mut want, _)| {
+/// Whether every track's generated layer in `studio` is what its pattern and the shapes sent there
+/// make now.
+pub fn generated_in_step(studio: &Studio, shapes: &[Shape], g: Grid, tracks: &Tracks, sends: &Sends) -> bool {
+    generate_for(studio, shapes, g, tracks, sends).into_iter().all(|(_, clip, mut want, _)| {
         want.sort();
         studio.generated_of(clip) == want
     })
@@ -151,10 +162,18 @@ pub fn of_pass(notes: &[Gen], pass: i64, pass_len: i64) -> Vec<Gen> {
 impl Tangents {
     /// Within gesture `key`: every track's generated notes made again.
     pub(super) fn regenerate(&mut self, key: &str) -> Res<()> {
-        for (_, clip, gens, _) in generate_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks) {
-            self.studio.replace_generated(key, clip, &gens)?;
+        let sends = self.sends(&self.canvas.auto);
+        self.regenerate_with(key, &sends)
+    }
+
+    /// [`Self::regenerate`] with the shapes sent to tracks as `sends` has them.
+    pub(super) fn regenerate_with(&mut self, key: &str, sends: &Sends) -> Res<()> {
+        let at = (self.view.grid, &self.projects.meta.tracks);
+        let made = generate_for(&self.studio, &self.canvas.shapes, at.0, at.1, sends);
+        for (_, clip, gens, _) in &made {
+            self.studio.replace_generated(key, *clip, gens)?;
         }
-        Ok(())
+        sends.put_nudges(&mut self.studio, key, at, &made)
     }
 
     /// After a change of the document: each track's generated notes (to show), an editor for
@@ -178,6 +197,8 @@ impl Tangents {
             }
             self.ensure_editor(t, drums);
         }
+        // Piano roll tracks have only what shapes send them.
+        generated.extend(self.studio.roll_tracks().iter().map(|r| (r.track, (self.studio.generated_of(r.clip), 1))));
         self.pattern.generated = generated;
         let pass_ticks = self.studio.total_ticks();
         for t in self.pattern.told.iter().filter(|t| !passes.iter().any(|(p, _)| p == *t)) {

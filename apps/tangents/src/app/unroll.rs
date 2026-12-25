@@ -206,6 +206,11 @@ type Heard = (f64, f64, Note);
 
 /// The notes track `t` plays in piece `p` (written clips, a pattern's pass, the shuffle).
 fn clip_notes(l: &Loop, t: &Track, p: &Piece) -> Vec<Heard> {
+    timeline_notes(l, t, p, |_| true)
+}
+
+/// [`clip_notes`] of the notes on the channels `takes` has.
+fn timeline_notes(l: &Loop, t: &Track, p: &Piece, takes: impl Fn(u8) -> bool) -> Vec<Heard> {
     let sr = l.s.sample_rate;
     let pass = l.passes.get(&t.id.0).map(|n| (p.pass(l.len()).rem_euclid(i64::from(*n)), l.pass_ticks));
     let chase = p.clock == p.from;
@@ -215,7 +220,7 @@ fn clip_notes(l: &Loop, t: &Track, p: &Piece) -> Vec<Heard> {
         let ClipContent::Midi { sequence } = &clip.content else { continue };
         let base = l.s.tempo.samples_to_ticks(clip.start, sr);
         let clip_end = clip.end() as f64;
-        for (i, n) in sequence.notes.iter().enumerate() {
+        for (i, n) in sequence.notes.iter().enumerate().filter(|(_, n)| takes(n.channel)) {
             let mut start = n.start;
             if let Some((k, ticks)) = pass.filter(|(_, t)| *t > 0)
                 && soundcraft_mix::PATTERN_CHANNELS.contains(&n.channel)
@@ -241,7 +246,8 @@ fn clip_notes(l: &Loop, t: &Track, p: &Piece) -> Vec<Heard> {
     out
 }
 
-/// The notes a piano roll part's window plays in piece `p` (see `soundcraft_mix::PartWindow`).
+/// The notes a piano roll part's window plays in piece `p` (see `soundcraft_mix::PartWindow`), and
+/// those canvas shapes send to the track, which play on the timeline (see `sends`).
 fn part_notes(l: &Loop, t: &Track, p: &Piece, w: PartWindow) -> Vec<Heard> {
     let Some((clip, seq)) = t.clips().iter().find_map(|c| if let ClipContent::Midi { sequence } = &c.content { Some((c, sequence)) } else { None })
     else {
@@ -252,14 +258,15 @@ fn part_notes(l: &Loop, t: &Track, p: &Piece, w: PartWindow) -> Vec<Heard> {
     let (ca, cb) = (l.ticks_f(clock as f64), l.ticks_f((clock + p.len()) as f64));
     let loop_from = l.ticks_f(p.from as f64);
     let len = w.len.max(1);
-    let mut out = Vec::new();
+    let sent = |ch: u8| soundcraft_mix::PATTERN_CHANNELS.contains(&ch);
+    let mut out = timeline_notes(l, t, p, sent);
     let mut j = ((ca - w.anchor as f64) / len as f64).floor() as i64 - 1;
     loop {
         let cs = w.anchor + j * len;
         if cs as f64 >= cb {
             break;
         }
-        for (i, n) in seq.notes.iter().enumerate().filter(|(_, n)| (w.from..w.from + len).contains(&n.start)) {
+        for (i, n) in seq.notes.iter().enumerate().filter(|(_, n)| !sent(n.channel) && (w.from..w.from + len).contains(&n.start)) {
             let rel = n.start - w.from;
             let on = (cs + rel) as f64;
             if !(ca..cb).contains(&on) {

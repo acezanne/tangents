@@ -416,7 +416,9 @@ impl Tangents {
         let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
         let indent = self.header_indent();
         let lit = track.and_then(|t| self.lit_id(|m| *m == super::lit::Mark::Track(t.0)));
-        row![space().width(indent), Self::lit_box(container(super::context::object(header)).width(w - indent).into(), lit), space().width(unit + TAIL - w)].into()
+        // In pick mode a track that plays notes takes a shape's (see `sends`).
+        let header = self.sendable(track, container(super::context::object(header)).width(w - indent).into(), true);
+        row![space().width(indent), Self::lit_box(header, lit), space().width(unit + TAIL - w)].into()
     }
 
     /// How long the track headers keep their indent after a press that began with it (a

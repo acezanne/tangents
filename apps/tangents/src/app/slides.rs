@@ -76,30 +76,39 @@ fn scale_steps(studio: &Studio, tracks: &Tracks, g: crate::model::grid::Grid, t:
 }
 
 /// The slides' bends into the engine, within gesture `key`: each instrument's clip gets the
-/// slide events of its curves' notes (see `model::note_grips::slide`). A track with no slide
-/// and none in its clip is not touched (an old project renders as it did).
+/// slide events of its curves' notes (see `model::note_grips::slide`), and of the curves sent to
+/// it (see `sends`; piano roll instruments too, drums have no pitch to bend). A track with no
+/// slide and none in its clip is not touched (an old project renders as it did).
 pub fn set_shape_slides(
     studio: &mut Studio,
     key: &str,
-    shapes: &[Shape],
+    (shapes, sends): (&[Shape], &super::sends::Sends),
     g: crate::model::grid::Grid,
     tracks: &Tracks,
     auto: &shape_xf::Automation,
 ) -> Res<()> {
-    for (i, inst) in studio.instruments().into_iter().enumerate() {
-        let follows = super::pattern::follows_shapes(tracks, inst.track);
-        let mine: Vec<&Shape> =
-            shapes.iter().filter(|s| s.inst == i && !follows && note_grips::takes(s) && !s.ink.as_ref().is_some_and(|i| i.shows()) && has_slides(s)).collect();
+    let insts = studio.instruments();
+    let follows: Vec<bool> = insts.iter().map(|x| super::pattern::follows_shapes(tracks, x.track)).collect();
+    let slid = |s: &&Shape| {
+        !follows.get(s.inst).copied().unwrap_or(true) && note_grips::takes(s) && !s.ink.as_ref().is_some_and(|i| i.shows()) && has_slides(s)
+    };
+    let canvas = insts.iter().enumerate().map(|(i, x)| (Some(i), *x));
+    let on: Vec<_> = canvas.chain(studio.roll_tracks().into_iter().map(|x| (None, x))).collect();
+    for (i, inst) in on {
+        let own = shapes.iter().filter(|s| Some(s.inst) == i);
+        let mine: Vec<&Shape> = own.chain(sends.to(inst.track)).filter(slid).collect();
         if mine.is_empty() && !studio.has_slides(inst.clip) {
             continue;
         }
-        let (scale, steps) = scale_steps(studio, tracks, g, inst.track);
         // The curve as it is (to four octaves): the instrument, or the host in the track's
         // bend range, holds it at its own edge (so a change of range needs no new events).
         let range = f64::from(soundcraft_mix::SLIDE_MAX_CENTS) / 100.0;
-        let k = shape_xf::per_semitone(scale.len());
         let mut per = Vec::new();
         for s in mine {
+            // (In its own instrument's scale and grid, as its notes are.)
+            let Some(home) = insts.get(s.inst) else { continue };
+            let (scale, steps) = scale_steps(studio, tracks, g, home.track);
+            let k = shape_xf::per_semitone(scale.len());
             let p = crate::model::physics::played(&shape_xf::applied_moving(s, auto.get(&s.id), k)).into_owned();
             for n in note_grips::grips(&p, &scale, steps, studio.total_ticks()).iter().filter(|n| n.slide != [0.0; 2]) {
                 per.push(slide::bends(&p, n, &scale, range).events);

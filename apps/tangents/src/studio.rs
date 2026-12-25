@@ -708,22 +708,24 @@ impl Studio {
 
     /// A clip's notes as the chord field moves them (all layers, but the pitches a code pattern
     /// keeps to itself), each with where it sounds and shows: a part's in its window (the others
-    /// are not played), the rest where they are written.
+    /// are not played), the rest (and the notes shapes send a part's track) where they are
+    /// written.
     pub fn chord_notes_of(&self, i: Inst) -> Vec<crate::model::depth::ClipNote> {
         let window = self.part_windows().into_iter().find(|w| w.0 == i.track).map(|w| w.1);
         let (view, total) = (self.views.get(&i.clip), self.total_ticks());
+        let sent = |r: &Raw| window.is_some() && r.layer == Layer::Generated;
         self.raw(i.clip)
             .into_iter()
             .filter(|r| r.channel != soundcraft_mix::VERBATIM_CHANNEL)
             // Past the arrangement's end nothing plays (but a long pattern's later passes).
             .filter(|r| window.is_some() || r.key.start < total || soundcraft_mix::PATTERN_CHANNELS.contains(&r.channel))
-            .filter(|r| window.is_none_or(|w| (w.from..w.from + w.len).contains(&r.key.start)))
+            .filter(|r| sent(r) || window.is_none_or(|w| (w.from..w.from + w.len).contains(&r.key.start)))
             .map(|r| crate::model::depth::ClipNote {
                 start: r.key.start,
                 pitch: r.key.pitch,
                 length: r.key.length,
-                at: window.map_or(r.key.start, |w| w.anchor + r.key.start - w.from),
-                shown: view.map_or_else(|| vec![r.key.start], |v| v.shown(r.key.start)),
+                at: window.filter(|_| !sent(&r)).map_or(r.key.start, |w| w.anchor + r.key.start - w.from),
+                shown: view.filter(|_| !sent(&r)).map_or_else(|| vec![r.key.start], |v| v.shown(r.key.start)),
             })
             .collect()
     }

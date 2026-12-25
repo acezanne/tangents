@@ -34,7 +34,9 @@
 //! the free clock (it is longer than the arrangement: it plays through the loop wraps, as a
 //! bar-locked audio loop does; offline, the timeline position is the clock); else on the
 //! timeline (tiled from `anchor` within each pass). At the window's end every note still sounding
-//! gets its note-off. These slots are their own too.
+//! gets its note-off. These slots are their own too. Notes on [`PATTERN_CHANNELS`] in such a clip
+//! (a canvas shape sends them to the track) are not the part's: they play on the timeline, where
+//! they are written, whatever the window.
 //!
 //! Not part of the session: the host keeps an `Arc` and changes it from any thread; the audio
 //! thread only loads atomics.

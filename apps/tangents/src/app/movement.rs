@@ -431,7 +431,7 @@ impl Tangents {
                 return Some(if *which == 0 { intensity } else { predict });
             }
             What::Velocity { .. } => return Some(1.0),
-            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } | What::TimeWarp { .. } => return None,
+            What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } | What::TimeWarp { .. } | What::Notes => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
             What::BendRange => self.studio.bend_range(track) as f32,
             What::Gain => self.studio.gain(track) as f32,

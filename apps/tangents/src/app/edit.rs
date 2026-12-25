@@ -463,7 +463,11 @@ impl Tangents {
             Part::Drums => self.studio.set_drum_instrument(&key, plugin).and_then(|()| {
                 let moves = crate::model::drums::remap(from, self.studio.drum_map_of(t));
                 let mut m = self.projects.meta.matrix.clone();
-                if m.follow_drum_rows(t.0, &moves) { self.put_matrix(&key, m) } else { Ok(()) }
+                if m.follow_drum_rows(t.0, &moves) {
+                    self.put_matrix(&key, m)?;
+                }
+                // The notes canvas shapes send here find their rows in the new map (see `sends`).
+                self.regenerate(&key)
             }),
         };
         self.studio.end_gesture();

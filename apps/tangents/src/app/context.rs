@@ -19,7 +19,8 @@
 //! `bind::pad_target_boxes`): a click on one connects that axis; a press on a pad without them asks which axis (x, y or both) in the hint. Escape or a right click cancels; no
 //! other key acts meanwhile. Which control is which target is [`Tangents::control_targets`]:
 //! the matrix's own targets (`matrix_offers`), so a control the matrix cannot reach is not
-//! taken.
+//! taken. The headers of the tracks that play notes and the canvas' layers are outlined too and say
+//! "send notes": a click plays the shape's notes there as well (see `sends`).
 
 use crate::ui::theme::Typeset as _;
 use super::matrix::Offer;
@@ -104,6 +105,10 @@ pub enum CtxMsg {
     ShowRow(u64),
     /// "Add modulation target" for canvas shape `i`.
     AddTarget(usize),
+    /// Pick mode over, nothing connected.
+    PickEnd,
+    /// Pick mode: the shape's notes sent to this track (its header or layer clicked; see `sends`).
+    SendNotes(u64),
     /// Connects canvas shape `i` to these targets (one row).
     Connect(usize, Vec<Target>),
     /// A random or perlin wave's next variation; a made shape plain; a distorted one undistorted.
@@ -179,6 +184,10 @@ impl Tangents {
                     self.view.popup = None;
                 }
             }
+            CtxMsg::PickEnd => {
+                self.ctx_escape();
+            }
+            CtxMsg::SendNotes(t) => self.pick_send(t),
             CtxMsg::Connect(i, targets) => {
                 self.ctx.menu = None;
                 return self.connect_shape(i, targets);
@@ -510,8 +519,8 @@ impl Tangents {
         let shape = self.ctx.picking?;
         let body: Element<'_, Message> = if self.ctx.axes.is_empty() {
             let mut words = match self.phys.picking.and_then(|id| self.tangent_label(id)) {
-                Some(t) => format!("click a fader, pad, chord or part to target with {} · esc cancels", t.rsplit(" · ").next().unwrap_or("the tangent")),
-                None => String::from("click a fader, pad, chord or part to connect · esc cancels"),
+                Some(t) => format!("click a fader, pad, chord or part to target with {}, or a track to send notes · esc cancels", t.rsplit(" · ").next().unwrap_or("the tangent")),
+                None => String::from("click a fader, pad, chord or part to connect, or a track to send notes · esc cancels"),
             };
             if self.player.any_editor_open() {
                 words.push_str(" · plugin windows cannot be picked");

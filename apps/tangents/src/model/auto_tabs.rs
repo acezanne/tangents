@@ -216,9 +216,9 @@ pub fn numbered(names: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Whether `what` is a parameter a strip offers (all a track has).
+/// Whether `what` is a parameter a strip offers (all a track has; its notes are no parameter).
 pub fn offered(what: &What) -> bool {
-    !matches!(what, What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ChordSet { .. } | What::ShapeXf { .. })
+    !matches!(what, What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ChordSet { .. } | What::ShapeXf { .. } | What::Notes)
 }
 
 #[cfg(test)]

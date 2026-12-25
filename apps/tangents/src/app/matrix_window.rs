@@ -396,11 +396,20 @@ pub struct LinkView {
     pub value: Option<f32>,
     /// Other rows drive this parameter too (the tooltip says how they add up).
     pub shared: bool,
+    /// A track's notes (see `sends`): on or off, no range.
+    pub notes: bool,
 }
 
 /// What a target box's tooltip says.
 pub fn target_tip(l: &LinkView) -> String {
     let mut s = l.label.clone();
+    if l.notes {
+        match l.missing {
+            Some(m) => s.push_str(&format!("\n{m}: this target does nothing")),
+            None => s.push_str("\nthe shape's notes play here too, as well as on its own instrument; the row's speed, depth, gain and range do nothing to them"),
+        }
+        return s;
+    }
     match l.missing {
         Some(m) => s.push_str(&format!("\n{m}: this target does nothing until it is back")),
         None => s.push_str("\nfollows the matrix only: its own setting and any automation lane wait until the last row on it goes"),
@@ -660,7 +669,7 @@ impl Tangents {
                         let missing = self.link_status(r, &l.target);
                         let shared = m.rows.iter().filter(|o| o.targets.iter().any(|x| x.target == l.target)).count() > 1;
                         let value = out.filter(|_| r.enabled && active && missing.is_none()).map(|o| l.map(o));
-                        LinkView { label: label(&l.target), missing, min: l.min, max: l.max, value, shared }
+                        LinkView { label: label(&l.target), missing, min: l.min, max: l.max, value, shared, notes: l.target.what == matrix::What::Notes }
                     })
                     .collect();
                 RowView {

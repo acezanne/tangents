@@ -560,7 +560,7 @@ impl Tangents {
         self.set_roll_view(t, (rows * row_h - y, row_h));
     }
 
-    fn lane_control(&mut self, t: TrackId, c: LaneControl) {
+    pub(super) fn lane_control(&mut self, t: TrackId, c: LaneControl) {
         let v = self.roll_view_of(t);
         let h = self.lane_height(t);
         match c {
@@ -571,9 +571,8 @@ impl Tangents {
             LaneControl::Fit => {
                 let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).map(|i| i.clip);
                 let notes = clip.map(|c| self.studio.notes_of(c)).unwrap_or_default();
-                let lo = notes.iter().map(|n| n.pitch).min();
-                let hi = notes.iter().map(|n| n.pitch).max();
-                let fit = match (lo, hi) {
+                let pitches: Vec<u8> = notes.iter().chain(&self.sent_notes(t)).map(|n| n.pitch).collect();
+                let fit = match (pitches.iter().min(), pitches.iter().max()) {
                     (Some(lo), Some(hi)) => view_on(lo.saturating_sub(2), hi.saturating_add(2), h),
                     _ => default_view(self.effective(t).root, h),
                 };
@@ -948,7 +947,9 @@ impl Tangents {
         let editing = self.studio.synth == t;
         let notes: Vec<NoteKey> = if editing { self.notes.clone() } else { self.studio.notes_of(clip) };
         let velocities: Vec<(NoteKey, u8)> = self.studio.shown_hand_notes_of(clip).into_iter().filter(|n| n.1 != crate::studio::VELOCITY).collect();
-        let lit = self.lit_in(t, &notes);
+        // The notes canvas shapes send here, drawn as a code pattern's (see `sends`).
+        let sent = self.sent_notes(t);
+        let lit = self.lit_in(t, &[notes.as_slice(), &sent].concat());
         // Snapped or following the chord, where a note sounds is drawn faintly beside it (the
         // note stays where it is written, which is what is edited).
         let sound = self.roll_sound(t);
@@ -966,6 +967,7 @@ impl Tangents {
             repeats: if editing { self.roll_ghosts() } else { Vec::new() },
             // A take on its way shows what is played as it is played, faintly (as it sounds).
             provisional: self.provisional_notes(t),
+            sent,
             ghosts,
             notes,
             velocities,
@@ -995,6 +997,11 @@ impl Tangents {
 }
 
 impl Tangents {
+    /// The notes canvas shapes send to piano roll track `t` (see `sends`).
+    fn sent_notes(&self, t: TrackId) -> Vec<NoteKey> {
+        self.shown_generated(t).iter().map(|g| NoteKey { pitch: g.pitch, start: g.start, length: g.length }).collect()
+    }
+
     /// A folded piano roll instrument's one line, as a folded drum track's: its notes drawn
     /// small in its colour across the arrangement, pitch up over the track's own range (so a
     /// bass line reads unlike chords), length as length, velocity as brightness.
@@ -1009,6 +1016,7 @@ impl Tangents {
                 n.3 = v;
             }
         }
+        notes.extend(self.shown_generated(t).iter().map(|g| (g.start, g.length, g.pitch, g.velocity)));
         notes.sort_unstable();
         let program = Folded {
             notes,
@@ -1259,6 +1267,8 @@ struct Lane<'a> {
     repeats: Vec<NoteKey>,
     ghosts: Vec<NoteKey>,
     provisional: Vec<NoteKey>,
+    /// What canvas shapes send here (see `sends`).
+    sent: Vec<NoteKey>,
     velocities: Vec<(NoteKey, u8)>,
     lit: Vec<(NoteKey, f32)>,
     selection: Vec<NoteKey>,
@@ -1290,7 +1300,7 @@ impl Lane<'_> {
         PianoRoll {
             notes: &self.notes,
             ghosts: &self.ghosts,
-            generated: self.provisional.clone(),
+            generated: self.provisional.iter().chain(&self.sent).copied().collect(),
             repeats: self.repeats.clone(),
             color: self.color,
             selection: &self.selection,

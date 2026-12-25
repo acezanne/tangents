@@ -359,6 +359,10 @@ impl Tangents {
                 push(&thing, &p.name.to_lowercase(), kind, what);
             }
         }
+        // What a canvas shape plays on it (see `sends`).
+        if super::sends::plays_notes(&self.studio, t.id) {
+            push("track", "notes", Kind::Instrument, What::Notes);
+        }
     }
 
     /// The send slot of `t` that feeds aux `n`, if it has one.
@@ -439,6 +443,7 @@ impl Tangents {
             What::Chord | What::Part => return Err(SELECTOR_TARGET),
             What::ChordSet { .. } => return Err(STEPPED_TARGET),
             What::TimeWarp { .. } => return Err(super::time_warp::WARP_TARGET),
+            What::Notes => return Err(super::sends::NOTES_TARGET),
             What::AuxSolo if t.kind == TrackKind::Master => (ModParam::AuxSolo, ModRange::Steps { min: 0.0, max: 1.0 }),
             What::AuxSolo => return Err("not main"),
             What::Gain if self.studio.is_audio_track(t.id) => (ModParam::Gain, ModRange::Linear { min: 0.0, max: soundcraft_mix::GAIN_MAX }),
@@ -464,6 +469,9 @@ impl Tangents {
                 Some(_) => None,
             };
         }
+        if target.what == What::Notes {
+            return self.notes_status(target.track);
+        }
         if target.what.selector() || matches!(target.what, What::ChordSet { .. } | What::TimeWarp { .. }) {
             return None;
         }
@@ -486,6 +494,7 @@ impl Tangents {
             What::AuxSolo => "aux solo".to_string(),
             What::BendRange => "bend range".to_string(),
             What::Gain => "gain".to_string(),
+            What::Notes => "notes".to_string(),
             What::TimeWarp { pitch } => self.warp_name(TrackId(target.track), *pitch),
             What::ChordSet { param } => return format!("chords · chord field · {}", param.label()),
             What::Chord => return "chords · chord field · chord".into(),
@@ -664,6 +673,7 @@ impl Tangents {
             What::AuxSolo => "aux solo".into(),
             What::BendRange => "bend range".into(),
             What::Gain => "gain".into(),
+            What::Notes => "notes".into(),
             What::TimeWarp { pitch } => self.warp_name(TrackId(target.track), *pitch),
             What::ShapeXf { field, .. } => field.label().into(),
             What::ChordSet { param } => param.label().into(),
@@ -814,7 +824,7 @@ impl Tangents {
     /// Whether a row on `t` can be tied to parts: not on a time warp, nor on what the app draws into the notes or a
     /// ball's path beforehand (canvas shapes, physics settings), which it moves always.
     pub fn part_scopes(&self, t: &Target) -> bool {
-        !matches!(t.what, What::ShapeXf { .. } | What::Physics { .. } | What::TimeWarp { .. })
+        !matches!(t.what, What::ShapeXf { .. } | What::Physics { .. } | What::TimeWarp { .. } | What::Notes)
     }
 
     /// Row `row` tied to part `part` or no longer (none: tied to none, as every row at first).
@@ -890,9 +900,11 @@ impl Tangents {
 
     /// Within gesture `key`: the matrix becomes `m`, kept under a new canvas mark.
     pub(super) fn put_matrix(&mut self, key: &str, m: Matrix) -> crate::studio::Res<()> {
+        let sent = self.send_rows();
         self.projects.set_matrix(m);
-        // Shapes the matrix moves play as it now moves them (see `shape_targets`).
-        if self.xf_automation() != self.canvas.auto {
+        // Shapes the matrix moves play as it now moves them (see `shape_targets`), those it sends
+        // to other tracks play there (see `sends`).
+        if self.xf_automation() != self.canvas.auto || self.send_rows() != sent {
             self.rerender(key)?;
         }
         // An old timeline lane drawn on is this matrix's now (see `auto_strip`).

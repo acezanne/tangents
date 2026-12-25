@@ -593,6 +593,7 @@ fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) 
     head = head.push(x);
     let bar: Element<'a, Message> = match l.missing {
         Some(m) => container(small(m, theme::error())).height(20).center_y(20).into(),
+        None if l.notes => container(small("the shape's notes play here too", theme::text_faint())).height(20).center_y(20).into(),
         None => RangeBar { min: l.min, max: l.max, value: l.value, color, dim }.view(TARGET_W, 20.0, move |r| msg(MatrixMsg::Range(row_id, i, r))),
     };
     tip(column![head, bar].spacing(1).width(TARGET_W), target_tip(l), Position::Left)

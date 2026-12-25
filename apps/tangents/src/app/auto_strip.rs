@@ -357,6 +357,7 @@ impl Tangents {
         let mut out = Vec::new();
         let sends = self.channel_of_track(TrackId(t)).is_some_and(super::matrix::sends_from);
         self.offers_of(tr, sends, &mut out);
+        out.retain(|o| auto_tabs::offered(&o.target.what));
         let have = self.auto_ids(t);
         out.retain(|o| !have.iter().any(|x| x.target == o.target));
         out.sort_by_key(|o| match o.kind {

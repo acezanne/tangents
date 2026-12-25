@@ -178,7 +178,11 @@ impl Tangents {
                     picked = at;
                     self.commit(&key, mark, all)?;
                 }
-                (None, None) => self.mark_settings(&key, mark)?,
+                (None, None) => {
+                    // (Notes shapes send to the track are not the copy's: see `sends`.)
+                    self.regenerate(&key)?;
+                    self.mark_settings(&key, mark)?;
+                }
                 (Some(Split::Shapes(sel)), Some(i)) => {
                     // The copy plays the moved shapes only (rendered again by the commit).
                     let c = clip(&self.studio, copy)?;

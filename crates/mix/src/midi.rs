@@ -52,6 +52,9 @@ fn midi_offset(s: &Session, t: &Track) -> i64 {
 /// in pieces cut at each moment they move, and there every clip note sounding (struck before it,
 /// not ending there) whose pitch the maps now put elsewhere is struck again at the new pitch,
 /// at the velocity it was struck with (its old pitch let go first).
+///
+/// `only` (tangents fork): all of the clips, or one of the two times of a clip with a part window
+/// (see [`Only`]).
 // The block, the instrument, its held and live notes, and whether this block chases: one call per
 // block from `render_instrument`, so a struct would only repack these.
 #[allow(clippy::too_many_arguments)]
@@ -65,12 +68,12 @@ pub(crate) fn schedule_notes(
     live: &mut LiveNotes,
     (chase, muted, groove, pitch, from): (bool, u128, super::Groove<'_>, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
-    (floor, until, index): (Samples, Samples, Option<&super::NoteIndex>),
+    (floor, until, index, only): (Samples, Samples, Option<&super::NoteIndex>, Only),
     mods: super::Mods<'_>,
 ) {
     let led = pitch.and_then(|(m, c)| Some((m, c?))).filter(|(m, _)| m.held_lead(t.id));
     let Some((maps, clock)) = led else {
-        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, groove, pitch, from), passes, (floor, until, index), mods);
+        return schedule_piece(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, groove, pitch, from), passes, (floor, until, index, only), mods);
     };
     let end = clock.saturating_add(frames as i64);
     let offset = midi_offset(s, t);
@@ -83,7 +86,7 @@ pub(crate) fn schedule_notes(
             let run = usize::try_from(stop - x).unwrap_or(0);
             let mut shifted = Shifted { inner: &mut *inst, shift: done };
             let piece = (chase && done == 0, muted, groove, Some((maps, Some(x))), from.saturating_sub(done));
-            schedule_piece(s, t, pos.saturating_add(done as i64), run, &mut shifted, (&mut *held, &mut *sounding), &mut *live, piece, passes, (floor, until, index), mods);
+            schedule_piece(s, t, pos.saturating_add(done as i64), run, &mut shifted, (&mut *held, &mut *sounding), &mut *live, piece, passes, (floor, until, index, only), mods);
             x = stop;
         }
         let Some(m) = mark else { break };
@@ -117,7 +120,7 @@ fn schedule_piece(
     live: &mut LiveNotes,
     (chase, muted, groove, pitch, from): (bool, u128, super::Groove<'_>, Option<(super::PitchesAt<'_>, Option<Samples>)>, usize),
     passes: Option<(i64, i64)>,
-    (floor, until, index): (Samples, Samples, Option<&super::NoteIndex>),
+    (floor, until, index, only): (Samples, Samples, Option<&super::NoteIndex>, Only),
     mods: super::Mods<'_>,
 ) {
     let sr = s.sample_rate;
@@ -143,7 +146,7 @@ fn schedule_piece(
         let base = s.tempo.samples_to_ticks(clip.start, sr);
         // Canvas slides first (tangents fork, see `slides`): a note struck where one begins
         // starts on it. Not moved by the real-time properties (they belong to the curve).
-        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
+        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && only != Only::Window) {
             let Some(cents) = super::slides::slide_cents(c) else { continue };
             // (With the note, where the track is warped.)
             let tick = base.saturating_add(c.tick);
@@ -197,6 +200,9 @@ fn schedule_piece(
         let skipped = around.start;
         for (idx, n0) in sequence.notes.get(around).unwrap_or(&[]).iter().enumerate() {
             let idx = idx + skipped;
+            if !only.takes(n0.channel) {
+                continue;
+            }
             let mut n = *n0;
             n.velocity = (i64::from(n.velocity) + dv).clamp(1, 127) as u8;
             n.pitch = (i64::from(n.pitch) + dp).clamp(0, 127) as u8;
@@ -231,7 +237,10 @@ fn schedule_piece(
                     maps.sound(t.id, (n.pitch, Some(n0.start)), strong, clock.map(|c| c.saturating_add(at as i64)))
                 });
                 sounding.on(n.pitch, p);
-                sounding.ends_at(n.pitch, off);
+                // (A window's notes end in its own time: no end a loop wrap could act on.)
+                if only != Only::Window {
+                    sounding.ends_at(n.pitch, off);
+                }
                 // A drum hit's sound variation rides on its release velocity (see `variation_of`).
                 // A row's velocity the modulation matrix scales (tangents fork, see `modulation`).
                 let vel = mods.velocity(n0.pitch, velocity);
@@ -257,7 +266,7 @@ fn schedule_piece(
             }
         }
         // Events before tick 0 are what a start trim hid: they don't play.
-        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && super::slides::slide_cents(c).is_none()) {
+        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && only != Only::Timeline && super::slides::slide_cents(c).is_none()) {
             let tick = c.tick.saturating_add(delay).max(0);
             if !near.contains(&tick) {
                 continue;
@@ -391,10 +400,19 @@ impl Sounding {
         self.until[usize::from(w & 0x7F)] = off;
     }
 
-    /// No note's end is known any more: a loop wrap leaves every note alone (tangents fork: a
-    /// part window plays on its own time, its note-offs come from its notes).
-    pub(crate) fn forget_ends(&mut self) {
-        self.until = [NO_END; 128];
+    /// A part window ends (tangents fork): its notes, those with no known end, are counted out;
+    /// the ones on the timeline sound on (see [`Only`]).
+    fn end_window(&mut self) {
+        for w in 0..128 {
+            let p = self.of[w];
+            if p == SILENT || self.until[w] != NO_END {
+                continue;
+            }
+            self.of[w] = SILENT;
+            self.vel[w] = 0;
+            let c = &mut self.count[usize::from(p)];
+            *c = c.saturating_sub(1);
+        }
     }
 
     /// Whether something sounds at pitch `p`.
@@ -653,22 +671,52 @@ pub(crate) fn schedule_part(
             &mut *live,
             (chase && done == 0, muted, groove, pitch, first),
             None,
-            (start, start.saturating_add(len), index),
+            (start, start.saturating_add(len), index, Only::Window),
             mods,
         );
         done += run;
         if rel.saturating_add(run as i64) >= len {
             // The window's end: what sounds ends here (the next piece starts it over).
             let at = done.min(frames.saturating_sub(1));
-            for p in held.drain(..) {
-                if live.holds(p) {
-                    live.clip_off_held_back(p, at);
-                } else {
-                    inst.note_off(at, p);
+            sounding.end_window();
+            held.retain(|p| {
+                if sounding.sounds(*p) {
+                    return true;
                 }
-            }
-            sounding.clear();
+                if live.holds(*p) {
+                    live.clip_off_held_back(*p, at);
+                } else {
+                    inst.note_off(at, *p);
+                }
+                false
+            });
         }
     }
-    sounding.forget_ends();
+    // Notes sent here by canvas shapes play where the arrangement has them, whatever the window.
+    let whole = (Samples::MIN, Samples::MAX, index, Only::Timeline);
+    schedule_notes(s, t, pos, frames, inst, (held, sounding), live, (chase, muted, groove, pitch, from), None, whole, mods);
+}
+
+/// Which of a clip's notes a call plays (tangents fork). A clip with a part window (see
+/// `free_run`) holds notes of two times: the part's own, played by its window, and the generated
+/// ones ([`super::PATTERN_CHANNELS`]: a canvas shape sends its notes to the track) with the
+/// slides, written where the arrangement has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Only {
+    /// Every note, on the timeline (a clip without a window).
+    All,
+    /// The part's own notes and controllers.
+    Window,
+    /// The generated notes and the slides.
+    Timeline,
+}
+
+impl Only {
+    fn takes(self, channel: u8) -> bool {
+        match self {
+            Only::All => true,
+            Only::Window => !super::PATTERN_CHANNELS.contains(&channel),
+            Only::Timeline => super::PATTERN_CHANNELS.contains(&channel),
+        }
+    }
 }

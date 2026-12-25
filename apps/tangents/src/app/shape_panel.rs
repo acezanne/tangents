@@ -13,7 +13,8 @@
 //! - **Under the head**, the shapes' note per grid step and their own grid (see `draw_aids`):
 //!   drawing aids kept with the shape, not sound parameters (not bound, never automated).
 //! - **Then** mirror in time and in pitch (invert) and duplicate, acting on what is
-//!   selected.
+//!   selected, and for a lone shape the target: pick mode (see `context`), for a control it
+//!   moves or a track that plays its notes too (see `sends`).
 //! - Every sound parameter in it is the shared bound control (`bind`): the same right-click
 //!   menu, pick mode, auto-automate (its lane opens at the panel's foot) and readout as
 //!   anywhere else.
@@ -108,25 +109,32 @@ impl<'a> Rows<'a> {
 }
 
 /// Mirror in time and in pitch (invert), then duplicate, on the selected shapes: the same
-/// messages, keys and tips as they had in the tool switcher.
-fn mirror_row<'a>() -> Element<'a, Message> {
+/// messages, keys and tips as they had in the tool switcher. `target`: a lone shape's index and
+/// whether pick mode is on for it (a press again ends it).
+fn mirror_row<'a>(target: Option<(usize, bool)>) -> Element<'a, Message> {
+    use super::context::CtxMsg;
     use crate::state::Axis;
     use crate::ui::icons::{Icon, icon};
-    let b = |glyph: Icon, msg: Message, tip: &str| {
-        let b = iced::widget::button(container(icon(glyph, 15.0, theme::text_dim())).center(Length::Fill))
+    let b = |glyph: Icon, on: bool, msg: Message, tip: &str| {
+        let b = iced::widget::button(container(icon(glyph, 15.0, if on { theme::accent() } else { theme::text_dim() })).center(Length::Fill))
             .width(MIRROR_H)
             .height(MIRROR_H)
             .padding(0)
-            .style(theme::icon_button(false))
+            .style(theme::icon_button(on))
             .on_press(msg);
         super::tools::tipped(b, tip.to_string())
     };
     row![
-        b(Icon::MirrorTime, Message::Mirror(Axis::Time), "mirror in time  ⇧h"),
-        b(Icon::MirrorPitch, Message::Mirror(Axis::Pitch), "mirror in pitch  ⇧v"),
-        b(Icon::Duplicate, Message::Duplicate, "duplicate  ⌘d")
+        b(Icon::MirrorTime, false, Message::Mirror(Axis::Time), "mirror in time  ⇧h"),
+        b(Icon::MirrorPitch, false, Message::Mirror(Axis::Pitch), "mirror in pitch  ⇧v"),
+        b(Icon::Duplicate, false, Message::Duplicate, "duplicate  ⌘d")
     ]
-    .spacing(4)
+    .push(target.map(|(i, on)| {
+        let msg = if on { CtxMsg::PickEnd } else { CtxMsg::AddTarget(i) };
+        b(Icon::Target, on, Message::Ctx(msg), "target: click this, then a control to move,\nor a track or layer to send the notes to")
+    }))
+    // (Four fit the inner width, `SLIDER_W`, just.)
+    .spacing(2)
     .align_y(Alignment::Center)
     .height(MIRROR_H)
     .into()
@@ -191,7 +199,11 @@ impl Tangents {
         let mut rows = Rows::default();
         self.shape_head(&mut rows);
         rows.push("aids", self.shape_aids_row(), AIDS_H);
-        rows.push("mirror", mirror_row(), MIRROR_H);
+        let target = match self.view.shape_sel.as_slice() {
+            [i] => Some((*i, self.ctx.picking == Some(*i) && self.phys.picking.is_none())),
+            _ => None,
+        };
+        rows.push("mirror", mirror_row(target), MIRROR_H);
         for f in [Field::Velocity, Field::Smooth, Field::Simplify] {
             if let Some(r) = self.shape_row(&ids, f) {
                 rows.push(f.label(), r, STACK_H);

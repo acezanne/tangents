@@ -294,6 +294,9 @@ pub enum What {
     /// An audio track's gain, before its effects and its fader: silence, as it is in the middle,
     /// twice as loud (see `soundcraft_mix::gain_set`).
     Gain,
+    /// A track's notes: a canvas shape's play there too (see `app::sends`). No travel: the app
+    /// writes the notes, the engine never sees it.
+    Notes,
 }
 
 impl What {

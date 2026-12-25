@@ -726,7 +726,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                     &mut strip.live,
                     (chase, muted, groove, pitch, from),
                     passes,
-                    (Samples::MIN, Samples::MAX, live.note_index),
+                    (Samples::MIN, Samples::MAX, live.note_index, super::midi::Only::All),
                     live.mods.track(t.id),
                 );
             }

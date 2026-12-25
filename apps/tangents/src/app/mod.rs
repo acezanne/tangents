@@ -158,6 +158,7 @@ pub mod drum_switch;
 mod panel;
 pub mod parts;
 pub mod pattern;
+pub mod sends;
 pub mod perf;
 pub mod watchdog;
 pub mod loop_dialog;
@@ -1119,10 +1120,11 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 15] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 16] = [
         watchdog::look_step,
         hotspots::look_step,
         slides::look_step,
+        sends::look_step,
         note_handles::look_step,
         inspector_tabs::look_step,
         block_chords::look_step,
@@ -2521,7 +2523,7 @@ impl Tangents {
             Message::NoiseLift(on) => self.noise_lift(on),
             Message::Mix(m) => self.mix(m),
             // A drum header's handle is no edit: no focus.
-            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..) | Message::NoteLinks(..)) => return self.dispatch(*m),
+            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..) | Message::NoteLinks(..) | Message::Ctx(context::CtxMsg::SendNotes(_))) => return self.dispatch(*m),
             Message::OnDrums(t, m) => {
                 // A press the grid did not take is only a candidate (see `margin`): no focus.
                 if let Message::Drums(crate::ui::drums::DrumInput::Outside { at, dist, shift }) = *m {

@@ -381,3 +381,30 @@ fn a_part_window_shorter_than_the_arrangement_tiles_from_its_anchor_on_the_timel
     assert!(on.is_empty(), "left on: {on:?} in {seq:?}");
     assert_eq!(seq[..2], [(true, 62), (false, 62)], "the old window's note ends at the move");
 }
+
+#[test]
+fn notes_sent_to_a_part_play_on_the_timeline_whatever_its_window() {
+    // A four-bar part under a one-bar arrangement, and a note a shape sends to beat 3 of the
+    // arrangement (generated, see `PATTERN_CHANNELS`), as long as to near the wrap.
+    let mut notes: Vec<(u8, u8, i64, i64)> = (0..4).map(|b| (60 + b as u8, 0, b * 3840, 960)).collect();
+    notes.push((40, 14, 1920, 960));
+    let (s, t, mut eng, heard) = logged(&notes, 4 * BAR, 500);
+    let free = Arc::new(FreeRun::default());
+    free.set_part(t, Some(PartWindow { from: 0, len: 4 * 3840, anchor: 0, free: true }));
+    eng.free_run = Some(Arc::clone(&free));
+    let _ = play(&s, &mut eng, 500, Some(BAR), 4 * BAR as usize, |_, _| {});
+    let seq = heard_seq(&heard);
+    let want: Vec<(bool, u8)> = (60..64u8).flat_map(|p| [(true, p), (false, p), (true, 40), (false, 40)]).collect();
+    assert_eq!(seq, want, "the part's bars in turn, the sent note in every pass");
+    // The window's end cuts its own note, not the sent one sounding over it.
+    let notes = [(61, 0, 0, 3840), (40, 14, 1920, 2880)];
+    let (s, t, mut eng, heard) = logged(&notes, 4 * BAR, 500);
+    let free = Arc::new(FreeRun::default());
+    free.set_part(t, Some(PartWindow { from: 0, len: 2880, anchor: 0, free: false }));
+    eng.free_run = Some(free);
+    let _ = play(&s, &mut eng, 500, None, 2 * BAR as usize, |_, _| {});
+    let sent: Vec<(bool, usize)> = heard.lock().unwrap().iter().filter(|e| e.2 == 40).map(|e| (e.0, e.1)).collect();
+    assert_eq!(sent.iter().map(|e| e.0).collect::<Vec<_>>(), [true, false], "struck once, let go once: {sent:?}");
+    let own = heard_seq(&heard).into_iter().filter(|e| e.1 == 61).count();
+    assert!(own >= 4, "the part's own goes round under it");
+}
