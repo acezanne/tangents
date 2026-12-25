@@ -317,7 +317,7 @@ impl Tangents {
             | Message::Drums(..) | Message::Lane(..) | Message::Scroll(..) | Message::Ctx(..) | Message::ToggleLoop | Message::ToggleFollow
             | Message::Key(..) | Message::Tick(..) | Message::Backstop(..) | Message::Scrolled | Message::MarginWheel(..) | Message::Project(..)
             | Message::Todo(..) | Message::Lit(..) | Message::Quick(..) | Message::OpenLogFolder | Message::OpenDataFolder | Message::Credits(..) | Message::Setup(..)
-            | Message::Object(..) | Message::Pop(..) | Message::Bug | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
+            | Message::Object(..) | Message::Pop(..) | Message::Bug | Message::BugDance(..) | Message::BugDanceDone | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
             | Message::CloseRequested | Message::Screenshot(..) | Message::Audio(..) | Message::Rec(..) | Message::RollRec(..) | Message::RecLane(..)
             | Message::RollTake(..) | Message::Part(..) | Message::MarginPress | Message::MarginRelease | Message::Strip(..) | Message::Tip(..)
             | Message::Phys(..) | Message::Midi(..) | Message::Inst(..) | Message::Device(..) | Message::Rig(..) | Message::Chords(..)

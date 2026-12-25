@@ -178,6 +178,9 @@ pub struct Prefs {
     /// The view following the playhead turned off (on by default, see `app::follow`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follow_off: bool,
+    /// How much the bug dances, 0 (idling only) to 1 (None: 1, in full; see `app::bug`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bug_dance: Option<f32>,
     /// The events lane: hidden, open, its categories (None: its defaults; see `app::events`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<crate::model::events::EventPrefs>,
@@ -491,6 +494,7 @@ impl Default for Prefs {
             autorepeat_off: false,
             wrap_draw_off: false,
             follow_off: false,
+            bug_dance: None,
             events: None,
             session_page: SessionPagePrefs::default(),
         }

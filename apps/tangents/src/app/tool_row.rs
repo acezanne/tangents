@@ -161,7 +161,7 @@ impl Tangents {
     }
 
     /// The most height the panel shows from its top before it scrolls: down to the zoom corner
-    /// (the bug's button and the upright slider over "fit"), clear of it.
+    /// (the bug's button, its slider while it is out, and the upright slider over "fit"), clear of it.
     pub(super) fn panel_room(&self) -> f32 {
         (self.corner_top() - CLEAR - self.panel_top()).max(120.0)
     }
@@ -172,7 +172,7 @@ impl Tangents {
         if wh <= 0.0 {
             return f32::MAX;
         }
-        wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::zoom::V_SLIDER_H + 10.0 + super::bug::BUTTON)
+        wh - (theme::OUTER + theme::ZOOM_ROW_H + 10.0 + super::zoom::V_SLIDER_H + 10.0 + super::bug::BUTTON + self.bug_slider_room())
     }
 
     /// The compact row: the four tools, the one on lit, each with its tip under it.

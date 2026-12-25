@@ -1,89 +1,143 @@
-// The bug's shading, after `object3d/object.wgsl` (its uniforms, studio, lights, tone curve and
-// composite are used as they are): dark lacquer under a clear coat, wearing a pattern of 16 × 16
-// pixels seen from above (the seam down the back, lit spots, a sparse dither at the rim); a matte
-// belly; the legs and antennae plain ink.
+// The bug's shading: neutral mirror chrome all over, with no colour or pattern of its own. It
+// reflects a dim grey studio, over that the picture of the project (`picture.rs`), and one star
+// (`star.rs`), whose glow is a soft sprite over the bug and a little past its edge. After
+// `object3d/object.wgsl`: its uniforms, tone curve and composite are used as they are.
 
 struct Bones {
     m: array<mat4x4<f32>, 16>,
+    // The star on the shell and on the head: where (xyz), how squarely caught.
+    hot: array<vec4<f32>, 2>,
+    // Toward the star; the bug's size in the room.
+    star: vec4<f32>,
+    // How far the star shows on each (x: shell, y: head).
+    seen: vec4<f32>,
 };
 
 @group(0) @binding(2) var<uniform> bones: Bones;
+@group(0) @binding(3) var project: texture_2d<f32>;
+@group(0) @binding(4) var smoothly: sampler;
 
 struct BIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    // The part, the surface (0 lacquer, 1 belly, 2 ink).
-    @location(3) part: vec2<f32>,
+    @location(2) part: f32,
 };
 
 struct BOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) kind: f32,
+    // How squarely this part catches the star.
+    @location(2) @interpolate(flat) caught: f32,
 };
 
 @vertex
 fn vs_bug(v: BIn) -> BOut {
-    let m = u.model * bones.m[i32(v.part.x + 0.5)];
+    let part = i32(v.part + 0.5);
+    let m = u.model * bones.m[part];
     let w = m * vec4<f32>(v.pos, 1.0);
     var o: BOut;
     o.clip = u.view_proj * w;
     o.world = w.xyz;
     o.normal = (m * vec4<f32>(v.normal, 0.0)).xyz;
-    o.uv = v.uv;
-    o.kind = v.part.y;
+    o.caught = 0.0;
+    if (part < 2) {
+        o.caught = bones.hot[part].w;
+    }
     return o;
 }
 
-// The pattern's pixel at `uv` (y from the tail to the head): its colour, linear; how it glows.
-fn pixel(uv: vec2<f32>) -> vec4<f32> {
-    let c = clamp(floor(uv * 16.0), vec2<f32>(0.0), vec2<f32>(15.0));
-    // Pixels off the seam: 0 the seam itself.
-    let off = abs(c.x - 7.5) - 0.5;
-    let spot = (off >= 2.0 && off <= 3.0 && ((c.y >= 4.0 && c.y <= 5.0) || (c.y >= 10.0 && c.y <= 11.0)))
-        || (off >= 3.0 && off <= 4.0 && c.y >= 7.0 && c.y <= 8.0);
-    if (spot) {
-        return vec4<f32>(decode(vec3<f32>(0.847, 0.933, 1.0)), 1.0);
-    }
-    if (off < 0.5 && c.y > 1.0 && c.y < 15.0) {
-        return vec4<f32>(decode(vec3<f32>(0.027, 0.035, 0.047)), 0.0);
-    }
-    let r = length((c - vec2<f32>(7.5)) / 8.0);
-    if (r > 0.8 && r <= 1.02 && i32(min(c.x, 15.0 - c.x) * 2.0 + c.y) % 5 == 0) {
-        return vec4<f32>(decode(vec3<f32>(0.353, 0.455, 0.533)), 0.16);
-    }
-    return vec4<f32>(decode(vec3<f32>(0.11, 0.133, 0.161)), 0.0);
+// How the sheets hang: their frame's across, up and toward the middle of the front one (which
+// is above and behind whoever looks), turned back 0.62 and rolled 0.38 radians.
+const SHEET_X: vec3<f32> = vec3<f32>(0.9287, 0.3709, 0.0);
+const SHEET_Y: vec3<f32> = vec3<f32>(-0.3019, 0.7558, -0.5810);
+const SHEET_Z: vec3<f32> = vec3<f32>(-0.2155, 0.5396, 0.8139);
+
+// The studio in direction `d`: greys, a line of light at the horizon, two soft strips, a soft box
+// overhead. `s`: how blurred.
+fn studio(d: vec3<f32>, s: f32) -> f32 {
+    let light = 1.0 - u.params.y;
+    let up = sat(d.y);
+    var c = mix(0.42 + 0.10 * light, 0.035 + 0.02 * light, smoothstep(0.0, 0.38, up)) + 0.13 * smoothstep(0.42, 1.0, up);
+    c = mix(c, 0.012 + 0.20 * sat(-d.y), 1.0 - smoothstep(-0.03 - s, 0.01, d.y));
+    let line = d.y / (0.022 + s);
+    c += 0.75 * exp(-line * line);
+    let az = atan2(d.x, d.z);
+    let tall = band(d.y, 0.05, 0.62, 0.08 + s);
+    c += 0.34 * tall * (band(az, -1.75, -1.25, 0.10 + s) + 0.7 * band(az, 1.35, 1.62, 0.08 + s));
+    // Overhead, a long light box, brighter to one end.
+    let lamp = band(d.x + 0.35 * d.z, -0.17, 0.17, 0.015 + s) * band(d.z - 0.35 * d.x, -0.62, 0.42, 0.015 + s) * step(0.0, d.y);
+    c += lamp * (0.42 - 0.40 * d.z);
+    return c;
 }
 
 @fragment
 fn fs_bug(i: BOut) -> @location(0) vec4<f32> {
     let n = normalize(i.normal);
-    let dx = dpdx(i.uv) * 0.25;
-    let dy = dpdy(i.uv) * 0.25;
-    if (i.kind > 1.5) {
-        // Ink: light on a dark app, dark on a light one.
-        let ink = mix(vec3<f32>(0.16, 0.19, 0.23), vec3<f32>(0.90, 0.94, 0.97), u.params.y);
-        return vec4<f32>(ink * (0.86 + 0.14 * n.y), 1.0);
-    }
-    if (i.kind > 0.5) {
-        return vec4<f32>(0.03, 0.035, 0.045, 1.0);
-    }
-    let p = 0.25 * (pixel(i.uv + dx + dy) + pixel(i.uv + dx - dy) + pixel(i.uv - dx + dy) + pixel(i.uv - dx - dy));
     let v = normalize(u.eye.xyz - i.world);
     let r = reflect(-v, n);
     let nv = max(dot(n, v), 1e-3);
-    let l1 = normalize(vec3<f32>(-0.45, 0.85, 0.55));
-    let l2 = normalize(vec3<f32>(0.75, 0.25, 0.45));
-    let f = schlick(mix(vec3<f32>(0.06), p.rgb, 0.15), nv);
-    let diffuse = p.rgb * (irradiance(n) * 0.6 + vec3<f32>(max(dot(n, l1), 0.0) * 0.8 + max(dot(n, l2), 0.0) * 0.3));
-    let coat = env(r, 0.02) * f * 1.5;
-    let sheen = env(r, 0.3) * schlick(vec3<f32>(0.03), nv) * 0.7;
-    let glints = glint(n, v, l1, 0.13) * 1.4 + glint(n, v, l2, 0.18) * 0.6;
-    // The theme's hues along the edges, so the dark shell stands off a dark app.
-    let edge = pow(1.0 - nv, 2.5) * mix(u.inlay.rgb, u.body.rgb, 0.5 + 0.5 * n.x) * 0.5;
-    let col = diffuse * (vec3<f32>(1.0) - f) + coat + sheen + vec3<f32>(glints) + edge + p.rgb * p.a * 0.5;
+    let spread = length(fwidth(r));
+
+    // The project around it. The level is worked out from the direction, so the picture's seam
+    // (behind the bug) does not show.
+    // The sheets lean back and hang askew, off the bug's own axis.
+    let q = vec3<f32>(dot(r, SHEET_X), dot(r, SHEET_Y), dot(r, SHEET_Z));
+    let at = vec2<f32>(0.75 - atan2(q.x, q.z) / 6.2831853, acos(clamp(q.y, -1.0, 1.0)) / 3.1415927);
+    let marks = textureSampleLevel(project, smoothly, at, log2(max(spread * 81.0, 1.0))).rgb;
+    let room = vec3<f32>(0.95, 0.985, 1.04) * studio(r, min(spread, 0.2));
+
+    // The star: a hot core and a streak along the curve, swelling as a face catches it.
+    let l = bones.star.xyz;
+    let e = r - l;
+    let across = normalize(cross(l, vec3<f32>(0.0, 1.0, 0.0)));
+    let ex = dot(e, across);
+    let ey2 = max(dot(e, e) - ex * ex, 0.0);
+    let c = i.caught;
+    let wide = mix(0.17, 0.62, c);
+    let thin = mix(0.045, 0.46, c);
+    let streak = exp(-(ex * ex) / (wide * wide) - ey2 / (thin * thin)) * mix(1.4, 6.0, c * c);
+    let core = exp(-dot(e, e) / 0.0035) * 9.0;
+
+    let f = 0.74 + 0.26 * pow(1.0 - nv, 5.0);
+    let rim = 0.22 * pow(1.0 - nv, 3.5);
+    let col = (room + marks * 2.6 + vec3<f32>(streak + core)) * f + vec3<f32>(rim);
     return vec4<f32>(encode(tone(col)), 1.0);
+}
+
+// ---- the star's glow: one soft sprite per dome, over everything of the bug ---------------------
+
+struct HOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) q: vec2<f32>,
+    @location(1) @interpolate(flat) strength: vec2<f32>,
+};
+
+@vertex
+fn vs_halo(@builtin(vertex_index) k: u32, @builtin(instance_index) which: u32) -> HOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    let hot = bones.hot[which];
+    let q = corners[k];
+    // The head is half the shell's size, its glow so too.
+    let size = bones.star.w * mix(1.45, 0.95, f32(which)) * mix(0.55, 1.0, hot.w);
+    var o: HOut;
+    o.clip = u.view_proj * vec4<f32>(hot.xyz + vec3<f32>(q * size, 0.0), 1.0);
+    o.q = q;
+    o.strength = vec2<f32>(bones.seen[which], hot.w);
+    return o;
+}
+
+@fragment
+fn fs_halo(i: HOut) -> @location(0) vec4<f32> {
+    let d = length(i.q);
+    let edge = sat(1.0 - d);
+    let veil = edge * edge * (0.11 / (0.11 + d * d));
+    var a = i.strength.x * (veil * mix(0.20, 1.25, i.strength.y));
+    // Half a step of noise, so the glow has no rings on black.
+    let grain = fract(sin(dot(floor(i.clip.xy), vec2<f32>(12.9898, 78.233))) * 43758.547) - 0.5;
+    a = sat(a + grain * min(a, 1.0) * 0.06 + grain * step(0.002, a) / 255.0);
+    return vec4<f32>(vec3<f32>(a), a);
 }

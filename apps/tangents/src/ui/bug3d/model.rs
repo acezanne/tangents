@@ -1,6 +1,5 @@
 //! The bug's shape and how it stands: a port of the owner's own bug (built in code there too):
-//! a domed shell and a smaller domed head in dark lacquer with a pixel pattern (drawn in
-//! `bug.wgsl`), a flat belly, two antennae of stepped cubes, six thin legs of two segments, the
+//! a domed shell and a smaller domed head, a flat belly, two antennae of stepped cubes, six thin legs of two segments, the
 //! knee found from the hip and the foot.
 //!
 //! The mesh is made once; each vertex belongs to one of [`BONES`] parts, and a pose is a matrix
@@ -16,18 +15,20 @@ type Mat = [f32; 16];
 
 /// The parts: the body, the head, two antennae, six legs' thighs and shins.
 pub const BONES: usize = 16;
-const HEAD: usize = 1;
+pub const HEAD: usize = 1;
 const ANTENNAE: usize = 2;
 const LEGS: usize = 4;
 
 /// The shell's half axes, its rim's height over the ground, and how far back it sits.
-const SHELL: V3 = [0.75, 0.589, 0.792];
+pub const SHELL: V3 = [0.75, 0.589, 0.792];
 const SHELL_Y: f32 = 0.42;
 const SHELL_Z: f32 = -0.12;
+pub const SHELL_AT: V3 = [0.0, SHELL_Y, SHELL_Z];
 /// The neck (the head turns about it), the head's half axes, its middle from the neck.
 const NECK_Z: f32 = 0.592;
-const SKULL: V3 = [0.405, 0.342, 0.374];
+pub const SKULL: V3 = [0.405, 0.342, 0.374];
 const SKULL_Z: f32 = 0.18;
+pub const SKULL_AT: V3 = [0.0, 0.0, SKULL_Z];
 /// The antennae: their roots from the neck, their splay, their cubes' size and places (along, up).
 const ANT_ROOT: V3 = [0.12, 0.22, 0.48];
 const SPLAY: f32 = 0.5;
@@ -60,19 +61,16 @@ pub const RADIUS: f32 = 2.05;
 /// How wide it stands (foot to foot).
 pub const SPAN: f32 = 2.82;
 
-/// One vertex: position, normal, place in the pixel pattern (0..1), its part, its surface
-/// (0 lacquer, 1 belly, 2 the lines' ink).
+/// One vertex: position, normal, its part.
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
     pub pos: V3,
     pub normal: V3,
-    uv: [f32; 2],
     pub bone: usize,
-    kind: f32,
 }
 
-/// Bytes per vertex on the GPU (ten 32-bit floats).
-pub const STRIDE: u64 = 40;
+/// Bytes per vertex on the GPU (seven 32-bit floats).
+pub const STRIDE: u64 = 28;
 
 #[derive(Default)]
 pub struct Mesh {
@@ -84,7 +82,7 @@ impl Mesh {
     pub fn vertex_bytes(&self) -> Vec<u8> {
         self.vertices
             .iter()
-            .flat_map(|v| v.pos.into_iter().chain(v.normal).chain(v.uv).chain([v.bone as f32, v.kind]))
+            .flat_map(|v| v.pos.into_iter().chain(v.normal).chain([v.bone as f32]))
             .flat_map(f32::to_le_bytes)
             .collect()
     }
@@ -106,9 +104,7 @@ impl Mesh {
                 self.vertices.push(Vertex {
                     pos: [at[0] + q[0] * half[0], at[1] + q[1] * half[1], at[2] + q[2] * half[2]],
                     normal: norm([q[0] / half[0], q[1] / half[1], q[2] / half[2]]),
-                    uv: [0.5 + 0.5 * q[0], 0.5 + 0.5 * q[2]],
                     bone,
-                    kind: 0.0,
                 });
             }
         }
@@ -123,13 +119,13 @@ impl Mesh {
                 [at[0] + c * half[0], at[1], at[2] + s * half[2]]
             })
             .collect();
-        self.fan(bone, &ring, [0.0, -1.0, 0.0], 1.0);
+        self.fan(bone, &ring, [0.0, -1.0, 0.0]);
     }
 
     /// A flat polygon, counter-clockwise seen from where `normal` points.
-    fn fan(&mut self, bone: usize, ring: &[V3], normal: V3, kind: f32) {
+    fn fan(&mut self, bone: usize, ring: &[V3], normal: V3) {
         let base = self.vertices.len() as u32;
-        self.vertices.extend(ring.iter().map(|&pos| Vertex { pos, normal, uv: [0.0; 2], bone, kind }));
+        self.vertices.extend(ring.iter().map(|&pos| Vertex { pos, normal, bone }));
         for k in 1..ring.len() as u32 - 1 {
             self.indices.extend([base, base + k, base + k + 1]);
         }
@@ -149,7 +145,12 @@ impl Mesh {
                     p[v] += b * h;
                     p
                 });
-                self.fan(bone, &ring, normal, 2.0);
+                let base = self.vertices.len();
+                self.fan(bone, &ring, normal);
+                // Its faces bulge a little, or each would mirror one flat grey.
+                for v in &mut self.vertices[base..] {
+                    v.normal = norm(along(normal, sub(v.pos, at), 0.35 / h));
+                }
             }
         }
     }
@@ -165,14 +166,14 @@ impl Mesh {
             let base = self.vertices.len() as u32;
             for (j, z) in [(k, 0.0), (k + 1, 0.0), (k + 1, 1.0), (k, 1.0)] {
                 let n = at(j, 0.0);
-                self.vertices.push(Vertex { pos: at(j, z), normal: n, uv: [0.0; 2], bone, kind: 2.0 });
+                self.vertices.push(Vertex { pos: at(j, z), normal: n, bone });
             }
             self.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
         let near: Vec<V3> = (0..SIDES).rev().map(|k| at(k, 0.0)).collect();
         let far: Vec<V3> = (0..SIDES).map(|k| at(k, 1.0)).collect();
-        self.fan(bone, &near, [0.0, 0.0, -1.0], 2.0);
-        self.fan(bone, &far, [0.0, 0.0, 1.0], 2.0);
+        self.fan(bone, &near, [0.0, 0.0, -1.0]);
+        self.fan(bone, &far, [0.0, 0.0, 1.0]);
     }
 }
 
@@ -181,8 +182,8 @@ pub fn mesh() -> &'static Mesh {
     static M: OnceLock<Mesh> = OnceLock::new();
     M.get_or_init(|| {
         let mut m = Mesh::default();
-        m.dome(0, SHELL, [0.0, SHELL_Y, SHELL_Z]);
-        m.dome(HEAD, SKULL, [0.0, 0.0, SKULL_Z]);
+        m.dome(0, SHELL, SHELL_AT);
+        m.dome(HEAD, SKULL, SKULL_AT);
         for side in 0..2 {
             for (along, up) in STAIRS {
                 m.cube(ANTENNAE + side, [0.0, up * VOXEL, along * VOXEL]);
@@ -222,6 +223,10 @@ pub struct Moves {
     pub feet: [f32; 6],
 }
 
+/// How high the spin leaves the ground; how far a weak dance's swing goes instead, radians.
+const HOP: f32 = 0.22;
+const SWING: f32 = 1.6;
+
 fn smooth(u: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
@@ -255,11 +260,55 @@ pub fn moves(beat: f64, bar: f32, amount: f32) -> Moves {
         pitch: k * 0.07 * (TAU * f).sin(),
         twist: k * 0.3 * (PI * bars).sin(),
         spin: k * TAU * turn,
-        hop: k * 0.22 * (PI * turn).sin(),
+        hop: k * HOP * (PI * turn).sin(),
         nod: k * 0.3 * hit,
         look: k * 0.25 * side,
         antennae: [antenna(-1.0), antenna(1.0)],
         feet: std::array::from_fn(|i| if n.rem_euclid(2) == TRIPOD[i] { k * step * if i < 2 { 0.34 } else { 0.2 } } else { 0.0 }),
+    }
+}
+
+/// Alive but calm, `t` seconds in: it breathes, its weight shifting a little, its antennae and
+/// head wandering; its feet stay where they are.
+pub fn idle(t: f32) -> Moves {
+    // Each on its own slow round (seconds), so the whole does not repeat at a glance.
+    let at = |every: f32, from: f32| (TAU * (t / every + from)).sin();
+    Moves {
+        bob: 0.022 * at(4.2, 0.0),
+        sway: 0.02 * at(9.1, 0.1),
+        roll: -0.022 * at(9.1, 0.1),
+        pitch: 0.018 * at(6.3, 0.4),
+        twist: 0.05 * at(13.0, 0.0),
+        nod: 0.05 * at(5.3, 0.2),
+        look: 0.09 * at(11.0, 0.6),
+        antennae: [(0.1 * at(3.7, 0.0), 0.05 * at(5.9, 0.3)), (0.1 * at(4.3, 0.5), 0.05 * at(5.1, 0.8))],
+        ..Moves::default()
+    }
+}
+
+/// The dance at `strength` (1: [`moves`] itself, 0: [`idle`] alone, `t` seconds in; between, some
+/// of each). The spin has to end where it began, so it cannot be a part of a turn: from half
+/// strength up it is the whole turn, below that a swing round and back.
+pub fn moves_at(strength: f32, beat: f64, bar: f32, amount: f32, t: f32) -> Moves {
+    if strength >= 1.0 {
+        return moves(beat, bar, amount);
+    }
+    let k = strength.max(0.0);
+    let (d, i, w) = (moves(beat, bar, amount * k), idle(t), 1.0 - k);
+    let spin = if k >= 0.5 { moves(beat, bar, amount).spin } else { amount * 2.0 * k * SWING * moves(beat, bar, 1.0).hop / HOP };
+    let part = |a: (f32, f32), b: (f32, f32)| (a.0 + w * b.0, a.1 + w * b.1);
+    Moves {
+        bob: d.bob + w * i.bob,
+        sway: d.sway + w * i.sway,
+        roll: d.roll + w * i.roll,
+        pitch: d.pitch + w * i.pitch,
+        twist: d.twist + w * i.twist,
+        spin,
+        hop: d.hop,
+        nod: d.nod + w * i.nod,
+        look: d.look + w * i.look,
+        antennae: [part(d.antennae[0], i.antennae[0]), part(d.antennae[1], i.antennae[1])],
+        feet: d.feet,
     }
 }
 

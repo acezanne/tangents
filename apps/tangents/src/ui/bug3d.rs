@@ -4,22 +4,29 @@
 //! it dances to the beat.
 //!
 //! - [`model`]: the shape and the dance (pure, tested);
+//! - [`picture`]: what its chrome reflects, the project's content as glowing marks;
+//! - [`star`]: the light out of sight that burns out on it now and then;
 //! - [`gpu`]: the drawing, with `bug.wgsl`.
 //!
 //! The dance follows the transport's place, given at each view, and asks for no frames of its
 //! own: the app draws every frame while it plays. The widget asks for frames only while the dance
-//! fades in or out and while the view glides; stopped, the bug stands still.
+//! fades in or out and while the view glides; stopped, the bug stands still. With its strength
+//! turned down it also idles, on a clock of its own, playing or not: that asks for frames (a few,
+//! [`IDLE_FRAME`] apart), while the window has the focus.
 
 pub mod gpu;
 pub mod model;
+pub mod picture;
+pub mod star;
 #[cfg(test)]
 mod tests;
 
 use super::object3d::camera::{self, Camera, FOV_Y, HOME_DIST, mul};
-use super::object3d::{self, rgb};
+use super::object3d;
 use iced::widget::shader::{self, Action};
-use iced::{Color, Element, Length, Point, Rectangle, Size, keyboard, mouse, window};
-use std::time::Instant;
+use iced::{Element, Length, Point, Rectangle, Size, keyboard, mouse, window};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// How wide the bug stands at first, points: about the mixer.
 pub const WIDTH: f32 = 300.0;
@@ -30,9 +37,12 @@ const PITCH: f32 = 0.5;
 const FADE: f32 = 0.25;
 /// How near a leg or an antenna the pointer is on it, points.
 const NEAR: f32 = 6.0;
+/// The idle motion's frames: it is slow, half the display's are plenty.
+pub const IDLE_FRAME: Duration = Duration::from_millis(33);
 
-/// The widget: where the transport is and the colours (the view and the fade are its state).
-#[derive(Clone, Copy, Debug)]
+/// The widget: where the transport is, how much it dances and what it reflects (the view, the
+/// fade and the idle clock are its state).
+#[derive(Clone, Debug)]
 pub struct Bug {
     /// Beats from the arrangement's start, and to a bar.
     pub beat: f64,
@@ -40,8 +50,9 @@ pub struct Bug {
     pub playing: bool,
     /// A picture taken as if playing: the dance in full at once.
     pub posed: bool,
-    pub body: Color,
-    pub inlay: Color,
+    /// How much it dances: 1 in full, 0 not at all, only idling.
+    pub strength: f32,
+    pub picture: Arc<picture::Picture>,
     pub dark: bool,
 }
 
@@ -71,14 +82,39 @@ impl Dance {
     }
 }
 
+/// The idle motion's clock: seconds idled, the last frame's time; stopped while the window is
+/// not the one in use.
+#[derive(Debug, Default)]
+pub struct Idle {
+    pub secs: f32,
+    last: Option<Instant>,
+    away: bool,
+}
+
+impl Idle {
+    /// A frame at `now`, `on` while there is idling to see: when the next is due.
+    pub fn step(&mut self, on: bool, now: Instant) -> Option<Instant> {
+        if !on || self.away {
+            self.last = None;
+            return None;
+        }
+        // A long gap (the window hidden) is no jump.
+        let dt = self.last.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32().min(0.1));
+        self.last = Some(now);
+        self.secs += dt;
+        Some(now + IDLE_FRAME)
+    }
+}
+
 pub struct State {
     hand: object3d::State,
     dance: Dance,
+    idle: Idle,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { hand: object3d::State::new(Camera::homed(YAW, PITCH)), dance: Dance::default() }
+        State { hand: object3d::State::new(Camera::homed(YAW, PITCH)), dance: Dance::default(), idle: Idle::default() }
     }
 }
 
@@ -136,15 +172,15 @@ fn holds(t: [Point; 3], p: Point) -> bool {
 }
 
 impl Bug {
-    /// How it stands now.
-    pub fn pose(&self, dance: &Dance) -> model::Pose {
-        let (beat, amount) = if self.posed {
-            (self.beat, 1.0)
+    /// How it stands now, `idled` seconds of idling in.
+    pub fn pose(&self, dance: &Dance, idled: f32) -> model::Pose {
+        let (beat, amount, idled) = if self.posed {
+            (self.beat, 1.0, 0.5 * self.beat as f32)
         } else {
             let a = dance.amount;
-            (if self.playing { self.beat } else { dance.beat }, a * a * (3.0 - 2.0 * a))
+            (if self.playing { self.beat } else { dance.beat }, a * a * (3.0 - 2.0 * a), idled)
         };
-        model::pose(&model::moves(beat, self.bar, amount))
+        model::pose(&model::moves_at(self.strength, beat, self.bar, amount, idled))
     }
 
     /// Whether the point `p` of the window is on the bug.
@@ -154,7 +190,7 @@ impl Bug {
         if !shows(cam, size).contains(p) {
             return false;
         }
-        let pose = self.pose(&state.dance);
+        let pose = self.pose(&state.dance, state.idle.secs);
         let (view_proj, placed) = matrices(cam, size);
         let m = mul(&view_proj, &placed);
         if pose.lines.iter().any(|&(a, b)| off_line(p, on_screen(&m, a, size), on_screen(&m, b, size)) <= NEAR) {
@@ -166,14 +202,15 @@ impl Bug {
         mesh.indices.as_chunks::<3>().0.iter().any(|t| holds(t.map(|i| at[i as usize]), p))
     }
 
-    /// A frame at `now`: whether another is wanted.
-    fn frame(&self, now: Instant, state: &mut State) -> bool {
+    /// A frame at `now`: the next one it wants, if any.
+    fn frame<M>(&self, now: Instant, state: &mut State) -> Option<Action<M>> {
         let fading = !self.posed && state.dance.step(self.playing, self.beat, now);
         let gliding = state.hand.camera.moving();
         if gliding {
             state.hand.camera.step(now);
         }
-        fading || gliding
+        let idling = state.idle.step(!self.posed && self.strength < 1.0, now);
+        if fading || gliding { Some(Action::request_redraw()) } else { idling.map(Action::request_redraw_at) }
     }
 }
 
@@ -196,7 +233,15 @@ impl<M> shader::Program<M> for Bug {
                 state.hand.modifiers(*m);
                 None
             }
-            iced::Event::Window(window::Event::RedrawRequested(now)) => self.frame(*now, state).then(Action::request_redraw),
+            iced::Event::Window(window::Event::RedrawRequested(now)) => self.frame(*now, state),
+            iced::Event::Window(window::Event::Unfocused) => {
+                state.idle.away = true;
+                None
+            }
+            iced::Event::Window(window::Event::Focused) => {
+                state.idle.away = false;
+                (self.strength < 1.0).then(Action::request_redraw)
+            }
             iced::Event::Mouse(e) => {
                 // Only a press or a scroll asks where the bug is.
                 let asks = matches!(e, mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. });
@@ -212,18 +257,23 @@ impl<M> shader::Program<M> for Bug {
     fn draw(&self, state: &State, _cursor: mouse::Cursor, bounds: Rectangle) -> gpu::Draw {
         let cam = &state.hand.camera;
         let (view_proj, model) = matrices(cam, bounds.size());
+        let bones = self.pose(&state.dance, state.idle.secs).bones;
         gpu::Draw {
+            hot: star::hot(&model, &bones, cam.eye()),
+            unit: unit(bounds.height),
+            picture: Arc::clone(&self.picture),
             frame: object3d::gpu::Frame {
                 view_proj,
                 model,
                 eye: cam.eye(),
-                body: rgb(self.body),
-                inlay: rgb(self.inlay),
+                // (Chrome: no colour of its own.)
+                body: [1.0; 3],
+                inlay: [1.0; 3],
                 material: 0.0,
                 dark: self.dark,
                 shadow: [0.0; 6],
             },
-            bones: self.pose(&state.dance).bones,
+            bones,
             shows: shows(cam, bounds.size()),
         }
     }

@@ -113,6 +113,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         2,
         "stage 5: an audio track's stretch and grain (no matrix target yet); the recording helper's input gain (settings)",
     ),
+    ("bug.rs", "vertical_slider(", 1, "ui only: how much the bug dances (kept in the prefs)"),
     ("brush.rs", "vertical_slider(", 1, "tool default: the brush's size and pressure"),
     ("controllers.rs", "slider(", 1, "settings: a controller's dead zone"),
     ("look_feel.rs", "slider(", 4, "settings: look & feel (note colours' depth; transitions: speed, easing; ghost note opacity: UI only)"),

@@ -73,6 +73,7 @@
 //! - `msg=pop`, `msg=pop-open`, `msg=pop-wood`: tg-pop on the synth, its panel; its contraption
 //!   floating in the window; so, a wooden stick on a glass plate with a bend stored (see `app::pop`);
 //! - `msg=bug`: the bug out, or away; `msg=bug:<beat>`: out, dancing as if playing there;
+//!   `msg=bug-dance:<0..1>`: how much it dances (its slider; 0: idling only);
 //! - `msg=credits`: the credits (settings → help & credits → credits; see `app::credits`);
 //!   `msg=credits-crates`: so, with the crates' list unfolded (`wheel=` scrolls it);
 //! - `msg=tool:<name>`: a canvas

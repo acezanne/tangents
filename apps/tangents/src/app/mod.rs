@@ -501,8 +501,10 @@ pub enum Message {
     /// The 3D object experiment (see `object`).
     Object(object::ObjMsg),
     Pop(pop::PopMsg),
-    /// The bug, out or away (see `bug`).
+    /// The bug, out or away (see `bug`); how much it dances (its slider), and the slider let go.
     Bug,
+    BugDance(f32),
+    BugDanceDone,
     /// The piano room (see `piano_room`).
     Room(piano_room::RoomMsg),
     /// tg-piano's hd samples switch (its panel).
@@ -777,8 +779,8 @@ pub struct Tangents {
     /// The 3D object experiment (see `object`).
     pub(crate) object: object::ObjectState,
     pub(crate) pop: pop::PopState,
-    /// The bug is out (see `bug`).
-    pub(crate) bug: bool,
+    /// The bug: out or not, how much it dances, what it reflects (see `bug`).
+    pub(crate) bug: bug::BugState,
     /// The piano room (see `piano_room`).
     pub(crate) room: piano_room::RoomState,
     /// The phone link (see `phone`).
@@ -1526,6 +1528,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         _ if name.starts_with("piano-room") => return app.look_room(name),
         // The bug (see `bug::look_bug`).
         "bug" => return app.look_bug(None),
+        _ if name.starts_with("bug-dance:") => return app.look_bug_dance(&name["bug-dance:".len()..]),
         _ if name.starts_with("bug:") => return app.look_bug(Some(&name["bug:".len()..])),
         _ if name.starts_with("object:") => return app.look_object(name),
         // Sessions, stage 2: one unrolled (its page), its arrangement, a lane open, zoomed in.
@@ -2250,7 +2253,7 @@ impl Tangents {
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
             pop: pop::PopState::default(),
-            bug: false,
+            bug: bug::BugState::new(prefs.as_ref()),
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),
             matrix: matrix::MatrixState::default(),
@@ -2731,7 +2734,9 @@ impl Tangents {
             Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
             Message::Pop(m) => self.pop_msg(m),
-            Message::Bug => self.bug = !self.bug,
+            Message::Bug => self.bug.out = !self.bug.out,
+            Message::BugDance(v) => self.bug.dance = v.clamp(0.0, 1.0),
+            Message::BugDanceDone => self.keep_bug_dance(),
             Message::Room(m) => return self.room_msg(m),
             Message::PianoHd(i) => self.piano_hd_msg(i),
             Message::Phone(m) => self.phone_msg(m),

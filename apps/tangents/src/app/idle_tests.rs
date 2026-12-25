@@ -625,6 +625,26 @@ fn the_bug_rests_when_stopped() {
     });
 }
 
+/// Its dance turned down it idles: its own spaced frames, and nothing else of the app's; put
+/// away again, none.
+#[test]
+fn an_idling_bug_moves_alone() {
+    let Some(mut l) = look() else { return };
+    msg(&mut l, "bug-dance:0");
+    msg(&mut l, "bug");
+    let now = settle(&mut l, None);
+    let m = moving(&mut l, now);
+    assert!(m.len() == 1 && m[0].contains("At("), "the idle motion's frame alone: {m:?}");
+    let drawn = l.app.bug_picture();
+    let now = settle(&mut l, None);
+    assert!(std::sync::Arc::ptr_eq(&drawn, &l.app.bug_picture()), "what it reflects is not drawn again");
+    assert_eq!(moving(&mut l, now).len(), 1);
+    msg(&mut l, "bug");
+    let now = settle(&mut l, None);
+    let m = moving(&mut l, now);
+    assert!(m.is_empty(), "away: {m:?}");
+}
+
 #[test]
 fn both_themes_rest() {
     rests("light", |l| msg(l, "theme:light"));
