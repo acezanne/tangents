@@ -370,7 +370,10 @@ impl DrumGrid<'_> {
             f.fill_rectangle(cell.position(), cell.size(), ink(28));
         }
         if b {
-            f.stroke(&Path::rounded_rectangle(cell.position(), cell.size(), 2.0.into()), Stroke::default().with_width(1.0).with_color(theme::text_dim()));
+            f.stroke(
+                &Path::rounded_rectangle(cell.position(), cell.size(), 2.0.into()),
+                Stroke::default().with_width(1.0).with_color(theme::text_dim()),
+            );
         }
         if letters {
             let color = if b || hover { theme::text() } else { theme::text_faint() };

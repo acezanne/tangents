@@ -62,7 +62,13 @@ pub fn slot_specs(s: &Session) -> Vec<InstanceSpec> {
             out.push(InstanceSpec { track: t.id, slot: INSTRUMENT_SLOT, id: ins.plugin.clone(), ch: ch.max(2), state: state(ins) });
             // A split drum track's second instance (see `drum_chains`).
             if super::drum_chains::rows_on_b(s, t) != 0 {
-                out.push(InstanceSpec { track: t.id, slot: super::drum_chains::INSTRUMENT_B_SLOT, id: ins.plugin.clone(), ch: ch.max(2), state: None });
+                out.push(InstanceSpec {
+                    track: t.id,
+                    slot: super::drum_chains::INSTRUMENT_B_SLOT,
+                    id: ins.plugin.clone(),
+                    ch: ch.max(2),
+                    state: None,
+                });
             }
         }
     }
