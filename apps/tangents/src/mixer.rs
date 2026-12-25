@@ -21,12 +21,14 @@ use soundcraft_engine::model::{INSERT_SLOTS, Insert, Route, TrackId, TrackKind};
 /// The aux returns' names (their bus's and their track's).
 pub const AUX: [&str; 2] = ["aux 1", "aux 2"];
 
-/// One effect of a track's chain: its slot, plugin id and whether it is bypassed.
+/// One effect of a track's chain: its slot, plugin id, whether it is bypassed, and whether it is
+/// on a drum track's chain b (see `drum_fx`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fx {
     pub slot: usize,
     pub plugin: String,
     pub bypass: bool,
+    pub b: bool,
 }
 
 impl Studio {
@@ -209,14 +211,15 @@ impl Studio {
         name.strip_prefix("drums ").and_then(|n| n.parse::<usize>().ok()).map_or(0, |n| n.saturating_sub(1))
     }
 
-    /// The effects of `ch`'s track, in chain order.
+    /// The effects of `ch`'s track, in chain order (a drum track's of both its chains, see
+    /// [`Self::chain`]).
     pub fn effects(&self, ch: Channel) -> Vec<Fx> {
         let Some(t) = self.channel_track(ch).and_then(|t| self.engine.session().track(t)) else { return Vec::new() };
         t.mixer
             .inserts
             .iter()
             .enumerate()
-            .filter_map(|(slot, i)| i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass }))
+            .filter_map(|(slot, i)| i.as_ref().map(|i| Fx { slot, plugin: i.plugin.clone(), bypass: i.bypass, b: soundcraft_mix::drum_chains::on_b(t, i) }))
             .collect()
     }
 
@@ -256,19 +259,23 @@ impl Studio {
         self.add_effect_in(key, ch, plugin, false).map(|(slot, _)| slot)
     }
 
-    /// [`Self::add_effect`]; on main at the end of its mastering preview (`mastering`, or an
+    /// [`Self::add_effect`]; on main at the end of its mastering preview (`second`, or an
     /// effect that is always there; tg-match in front of a tg-brick there), else at the end of its
-    /// inserts. The effects after it may move
-    /// to other slots: where each old slot went is returned too.
-    pub fn add_effect_in(&mut self, key: &str, ch: Channel, plugin: &str, mastering: bool) -> Res<(usize, Option<Vec<usize>>)> {
+    /// inserts. On a drum track at the end of its chain b (`second`) or a. The effects after it may
+    /// move to other slots: where each old slot went is returned too.
+    pub fn add_effect_in(&mut self, key: &str, ch: Channel, plugin: &str, second: bool) -> Res<(usize, Option<Vec<usize>>)> {
         let inserts = self.main_inserts();
         let t = self.track_for_edit(key, ch)?;
-        let v = self.merged(key, "mix.insert", &json!({"track": t.0, "plugin": plugin}))?;
+        let mut p = json!({"track": t.0, "plugin": plugin});
+        if second && self.has_chain_b(t) {
+            p["chain_b"] = json!(true);
+        }
+        let v = self.merged(key, "mix.insert", &p)?;
         let slot = v["slot"].as_u64().and_then(|s| usize::try_from(s).ok()).ok_or_else(|| "mix.insert: no slot".to_string())?;
         if ch != Channel::Main {
-            return Ok((slot, None));
+            return if self.effects(ch).iter().any(|f| f.b) { self.place_at_chain_end(key, ch, slot) } else { Ok((slot, None)) };
         }
-        let mastering = mastering || soundcraft_mix::mastering::always(plugin);
+        let mastering = second || soundcraft_mix::mastering::always(plugin);
         let chain = self.effects(ch);
         let from = chain.iter().position(|f| f.slot == slot).unwrap_or(0);
         // tg-match goes in front of the limiter (tg-brick stays last); the rest at the end.

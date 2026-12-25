@@ -438,6 +438,10 @@ impl Studio {
             if marked {
                 self.merged(key, "track.comments", &json!({"track": t.0, "comments": ""}))?;
             }
+            if drums {
+                // Its rows on chain b, kept by the track's number (see `drum_fx`).
+                self.set_rows_b(key, *t, soundcraft_mix::drum_chains::rows_set(&offer.session, TrackId(*from)))?;
+            }
         }
         Ok(pairs)
     }

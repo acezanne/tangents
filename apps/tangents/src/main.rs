@@ -49,6 +49,7 @@ mod contraptions;
 mod controls;
 mod demo;
 mod device_data;
+mod drum_fx;
 mod drum_tracks;
 mod ducking;
 mod duplicate;
