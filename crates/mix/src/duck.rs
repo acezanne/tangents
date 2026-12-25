@@ -152,7 +152,7 @@ pub(crate) fn feed_one(
     feed(s, t, (i, rank, false), slot, feeds, live, blk);
 }
 
-fn feed(s: &Session, t: &Track, (i, rank, key): (usize, usize, bool), slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
+pub(crate) fn feed(s: &Session, t: &Track, (i, rank, key): (usize, usize, bool), slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
     let reset = |p: &mut dyn Plugin| if key { p.key_reset() } else { p.all_notes_off() };
     let Some(f) = feeds.get_mut(rank) else { return };
     if f.slot != i {

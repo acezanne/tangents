@@ -107,6 +107,8 @@ pub(crate) struct Strip {
     pub(crate) ducks: [super::duck::Feed; super::duck::FEEDS],
     /// The instrument's shadow of its key source (tg-noise, see `duck::feed_key`).
     pub(crate) key_feed: [super::duck::Feed; super::duck::FEEDS],
+    /// What strikes the contraptions among the inserts (tangents fork, see `strikes`).
+    pub(crate) strikes: super::strikes::Strikes,
     /// A drum variation (tangents fork, see `variance`): whether it played last block, its
     /// note-offs to come, and room for a bar's written hits (both allocated once, here).
     pub(crate) var_on: bool,
@@ -241,6 +243,7 @@ impl Strip {
             wrapped: false,
             ducks: [super::duck::Feed::new(), super::duck::Feed::new()],
             key_feed: [super::duck::Feed::new(), super::duck::Feed::new()],
+            strikes: super::strikes::Strikes::new(),
             device: super::device_out::Sent::new(),
             var_on: false,
             var_offs: Vec::with_capacity(super::variance::OFFS),
@@ -621,7 +624,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // Under pressure a costly track strikes only so many clip notes (tangents fork, see
         // `watchdog`); what it is sent besides, and the keys played live, always pass.
         let budget = live.watchdog.map_or(u32::MAX, |w| w.budget(t.id));
-        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out, range, budget, shed: 0 };
+        let mut tap = super::midi_out::Tap { inner: inst.plugin.as_mut(), out, range, budget, shed: 0, strikes: Some(&mut strip.strikes) };
         // Whether the clips' controller values were sent to the instrument for this block.
         // A start or seek: notes already sounding are struck again too (not when only a live
         // source went away, below; those notes are still held).
@@ -836,7 +839,7 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
     super::duck::release(&mut strip.ducks, &strip.plugins);
-    let mut duck_rank = 0;
+    let (mut duck_rank, mut struck_rank) = (0, 0);
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
         let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
         if !ins.active || ins.bypass || slot.failed {
@@ -847,6 +850,10 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
         if slot.plugin.info().id == soundcraft_dsp::plugins::duck::DUCK_INFO.id {
             super::duck::feed_one(s, t, i, duck_rank, slot, &mut strip.ducks, live, blk);
             duck_rank += 1;
+        } else if slot.plugin.wants_key() {
+            // A contraption (tangents fork, see `strikes`): its track's notes or another's strike it.
+            strip.strikes.feed(s, t, i, struck_rank, slot, live, blk);
+            struck_rank += 1;
         }
         let timed = super::watchdog::Timed::start(live.watchdog);
         slot.plugin.process(&mut strip.buf, frames);
@@ -883,6 +890,8 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
             amp = slot.plugin.amp_reading().map(|r| (i, r));
         }
     }
+    strip.strikes.follow(t, live);
+    strip.strikes.done();
     strip.gr = gr;
     strip.brick = brick;
     strip.tune = tune;

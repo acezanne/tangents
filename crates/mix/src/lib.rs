@@ -117,6 +117,8 @@ mod send_automation;
 // tangents fork: tg-basics on the send path.
 mod send_fx;
 mod stops;
+// tangents fork: what strikes the contraptions among the inserts.
+mod strikes;
 mod strip;
 mod threads;
 pub mod timing;
@@ -1425,6 +1427,9 @@ mod duck_tests;
 
 #[cfg(test)]
 mod noise_key_tests;
+
+#[cfg(test)]
+mod strikes_tests;
 
 #[cfg(test)]
 mod wrap_tests;
