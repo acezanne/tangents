@@ -8,6 +8,10 @@
 //! ([`crate::Plugin::knock_on`]), which strike it whether it is an instrument or an insert; the
 //! strikes each of these tells of are void apart from the others' ([`Rig::forget`]).
 //!
+//! **In tune** ([`Rig::set_tuned`]): notes strike a second contraption, one body of which they tune,
+//! and its sound joins the first's, which goes on as it is: the transducer shakes it, the hand and
+//! the kept knocks strike it.
+//!
 //! **By hand** (the 3D view, or any controller), as control changes: [`hand::X`] and [`hand::Y`]
 //! say where (64 the middle), [`hand::BODY`] on which body, [`hand::HARD`] how hard a knock is or
 //! how high a stick is taken; [`hand::KNOCK`] and [`hand::PLUCK`] do it when their value changes
@@ -61,6 +65,9 @@ enum Ev {
 
 pub struct Rig {
     machine: Machine,
+    /// What notes strike while they are `in_tune` (none: a device whose notes never are).
+    tuned: Option<Box<Machine>>,
+    in_tune: bool,
     ch: usize,
     events: [(usize, Ev); EVENTS],
     waiting: usize,
@@ -90,6 +97,8 @@ impl Rig {
     pub fn new() -> Rig {
         Rig {
             machine: Machine::new(),
+            tuned: None,
+            in_tune: false,
             ch: 2,
             events: [(0, Ev::AllOff); EVENTS],
             waiting: 0,
@@ -109,6 +118,11 @@ impl Rig {
         }
     }
 
+    /// One whose notes can be in tune.
+    pub fn tunable() -> Rig {
+        Rig { tuned: Some(Box::new(Machine::new())), ..Rig::new() }
+    }
+
     /// Readies it, playing `c`.
     pub fn prepare(&mut self, sample_rate: f32, channels: usize, c: Contraption, level_db: f32, mix: f32) {
         let sr = sane_sr(sample_rate);
@@ -122,11 +136,14 @@ impl Rig {
             s.snap();
         }
         self.machine.prepare(sr);
+        if let Some(t) = &mut self.tuned {
+            t.prepare(sr);
+        }
         self.reset();
     }
 
     pub fn reset(&mut self) {
-        self.machine.reset();
+        self.all(Machine::reset);
         self.waiting = 0;
         self.wheel = 0.0;
         self.slide = 0.0;
@@ -149,13 +166,30 @@ impl Rig {
         self.machine.set(c);
     }
 
+    /// From now on notes strike `c`, whose body they tune (none: what everything else does). What
+    /// they struck before rings on.
+    pub fn set_tuned(&mut self, c: Option<Contraption>) {
+        self.in_tune = c.is_some() && self.tuned.is_some();
+        if let (Some(t), Some(c)) = (&mut self.tuned, c) {
+            t.set(c);
+        }
+    }
+
     pub fn machine(&self) -> &Machine {
         &self.machine
     }
 
+    fn all(&mut self, mut f: impl FnMut(&mut Machine)) {
+        f(&mut self.machine);
+        if let Some(t) = &mut self.tuned {
+            f(t);
+        }
+    }
+
     /// How long it rings on, at the longest that is waited for.
     pub fn tail_samples(&self) -> usize {
-        self.machine.tail_samples()
+        let tuned = self.tuned.as_ref().filter(|t| self.in_tune || !t.at_rest()).map_or(0, |t| t.tail_samples());
+        self.machine.tail_samples().max(tuned)
     }
 
     // What the host says.
@@ -237,12 +271,18 @@ impl Rig {
 
     fn apply(&mut self, ev: Ev) {
         match ev {
-            Ev::On(note, velocity) | Ev::Key(note, velocity) => self.machine.note_on(note, velocity),
+            Ev::On(note, velocity) | Ev::Key(note, velocity) => {
+                let strikes = match &mut self.tuned {
+                    Some(t) if self.in_tune => t.note_on(note, velocity),
+                    _ => self.machine.note_on(note, velocity),
+                };
+                self.machine.see(strikes, velocity);
+            }
             Ev::Knock(_, note, velocity) => self.machine.knocked(note, velocity),
-            Ev::Off(note) => self.machine.note_off(note),
+            Ev::Off(note) => self.all(|m| m.note_off(note)),
             Ev::Cc(cc, value) => self.control(cc, value),
-            Ev::Bend(semitones) => self.machine.bend(semitones),
-            Ev::AllOff => self.machine.all_off(),
+            Ev::Bend(semitones) => self.all(|m| m.bend(semitones)),
+            Ev::AllOff => self.all(Machine::all_off),
         }
     }
 
@@ -273,13 +313,13 @@ impl Rig {
                 self.last[0] = value;
             }
             hand::HOLD => self.machine.hush(value > 0),
-            120 => self.machine.reset(),
+            120 => self.all(Machine::reset),
             121 => {
                 self.wheel = 0.0;
                 self.slide = 0.0;
-                self.machine.bend(0.0);
+                self.all(|m| m.bend(0.0));
             }
-            123 => self.machine.all_off(),
+            123 => self.all(Machine::all_off),
             _ => {}
         }
     }
@@ -337,6 +377,11 @@ impl Rig {
                 }
             }
             self.machine.run(n, Some(&input), &mut out);
+            if let Some(t) = self.tuned.as_mut().filter(|t| !t.at_rest()) {
+                let mut more = [[0.0f32; CHUNK]; PICKUPS];
+                t.run(n, None, &mut more);
+                out.iter_mut().flatten().zip(more.iter().flatten()).for_each(|(o, m)| *o += m);
+            }
             self.place(&mut out, n);
             self.blend(io, ch, at, n, &out);
             at += n;
@@ -365,7 +410,7 @@ impl Rig {
                 *o = if y.is_finite() { y } else { 0.0 };
             }
         }
-        if self.machine.at_rest() {
+        if self.machine.at_rest() && self.tuned.as_ref().is_none_or(|t| t.at_rest()) {
             // (What is left in the cut is far below hearing: gone, so that rest is silence.)
             self.low.iter_mut().for_each(|l| *l = if l.abs() < 1e-7 { 0.0 } else { *l });
         }
