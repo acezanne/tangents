@@ -10,13 +10,18 @@
 //! - with the `source` [`MANUALLY`], nobody's: only the hand's knocks (below) strike it. (A knock kept
 //!   and looped is a note of an instrument that names [`KNOCK`]: the device tells it itself.)
 //!
+//! Besides, whether it is an insert or an instrument, the notes of the tracks its [`KNOCKS`] name
+//! strike it: knocks kept from the events lane, looped on silent tracks of their own. They are
+//! scheduled as another track's are ([`knocks`]), but for their track's mute, which silences them.
+//!
 //! **The hand** (the 3D view's knocks) comes as control changes on the app's own port, addressed to
 //! the track. An insert's are preceded by [`hand::DEVICE`] with its slot, and only that insert gets
 //! them, so knocking on one contraption of a track leaves the others still.
 
-use super::duck::{FEEDS, Feed};
+use super::duck::{FEEDS, Feed, To};
 use super::strip::{Block, LiveInput, PluginSlot};
-use soundcraft_dsp::plugins::contraption::{KNOCK, MANUALLY, hand};
+use soundcraft_dsp::Plugin;
+use soundcraft_dsp::plugins::contraption::{KNOCK, KNOCKS, MANUALLY, hand};
 use soundcraft_model::{Session, Track};
 
 // A kept knock is told by a variation a note can carry.
@@ -31,6 +36,20 @@ pub(crate) struct Strikes {
     own: Vec<(usize, u8, u8)>,
     feeds: [Feed; FEEDS],
     on: u8,
+}
+
+/// The shadows `plugin` needs of the tracks its knocks are on (none for all but a contraption).
+pub(crate) fn feeds_for(plugin: &dyn Plugin) -> Vec<Feed> {
+    let n = if plugin.wants_key() && plugin.param(KNOCKS[0]).is_some() { KNOCKS.len() } else { 0 };
+    (0..n).map(|_| Feed::new()).collect()
+}
+
+/// Hands the device in `slot` of track `t` the kept knocks it is struck by in the block `blk` (call
+/// after its parameters are set and before it processes).
+pub(crate) fn knocks(s: &Session, t: &Track, slot: &mut PluginSlot, live: &LiveInput<'_>, blk: Block) {
+    for (k, f) in slot.knocks.iter_mut().enumerate() {
+        super::duck::follow(s, t, f, To::Knock(k), slot.plugin.as_mut(), live, blk);
+    }
 }
 
 /// The hand on no insert.
@@ -69,7 +88,8 @@ impl Strikes {
         live: &LiveInput<'_>,
         blk: Block,
     ) {
-        super::duck::feed(s, t, (i, rank, true), slot, &mut self.feeds, live, blk);
+        super::duck::feed(s, t, (i, rank, To::Key), slot, &mut self.feeds, live, blk);
+        knocks(s, t, slot, live, blk);
         if slot.plugin.param("source").unwrap_or(0.0).round() < 1.0 {
             let device = t.instrument.as_ref().map_or("", |x| x.plugin.as_str());
             for &(offset, note, velocity) in self.own.iter().filter(|x| super::drum_chains::plays(device, rows, x.1) == on_b) {

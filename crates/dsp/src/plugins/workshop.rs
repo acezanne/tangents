@@ -11,7 +11,7 @@
 
 use super::contraption::presets::PLATE;
 use super::contraption::{BODIES, Contraption, DETAIL_MAX, HOLDS, Hold, KINDS, KNOCK, Kind, MANUALLY, NOTES, Notes, Rig, SENSES, Sense, Spot, TIP_NAMES, WAYS, Way};
-use super::plate::{by_source, rigged};
+use super::plate::{KNOCKED, by_source, rigged};
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -125,7 +125,7 @@ const SHAKER: [ParamInfo; 6] = [
 /// The table's parts, in order: [`each`] goes through a contraption the same way.
 const OWN: [ParamInfo; 2] = [lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db), lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent)];
 const KEY: [ParamInfo; 2] = [lin("source", "Source", 0.0, MANUALLY, 0.0, Unit::None), lin("note", "Note", -1.0, 127.0, -1.0, Unit::None)];
-const PARTS: [&[ParamInfo]; 16] = [
+const PARTS: [&[ParamInfo]; 17] = [
     &OWN,
     &ALL,
     &body!("1", 0),
@@ -142,6 +142,7 @@ const PARTS: [&[ParamInfo]; 16] = [
     &pickup!("1", 0),
     &pickup!("2", 1),
     &KEY,
+    &KNOCKED,
 ];
 const COUNT: usize = {
     let (mut n, mut i) = (0, 0);
@@ -153,8 +154,8 @@ const COUNT: usize = {
 };
 /// Where a contraption's values start in the table, and the key's track and pitch.
 const FROM: usize = OWN.len();
-const SOURCE: usize = COUNT - 2;
-const NOTE: usize = COUNT - 1;
+const SOURCE: usize = COUNT - KNOCKED.len() - KEY.len();
+const NOTE: usize = SOURCE + 1;
 
 static WORKSHOP_PARAMS: [ParamInfo; COUNT] = {
     let mut out = [OWN[0]; COUNT];
@@ -327,7 +328,7 @@ mod tests {
     fn a_contraption_is_its_parameters_and_back() {
         for p in &PRESETS {
             let said = write(&p.contraption);
-            assert_eq!(said.len(), COUNT - OWN.len() - KEY.len(), "every parameter is a part and every part a parameter");
+            assert_eq!(said.len(), COUNT - OWN.len() - KEY.len() - KNOCKED.len(), "every parameter is a part and every part a parameter");
             let back = of(|id| said.iter().find(|(i, _)| *i == id).map(|v| v.1));
             assert_eq!(back, p.contraption, "{}: nothing of it is out of the table's ranges", p.name);
         }

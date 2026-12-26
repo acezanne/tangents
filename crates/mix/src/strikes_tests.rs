@@ -2,7 +2,7 @@
 //! or another's, on their own samples and the same in any block size, and by a hand on it alone.
 
 use super::*;
-use soundcraft_dsp::plugins::contraption::hand;
+use soundcraft_dsp::plugins::contraption::{MANUALLY, hand};
 use soundcraft_model::Insert;
 
 const SR: usize = 48_000;
@@ -124,7 +124,7 @@ fn the_hand_knocks_on_the_insert_it_is_on() {
 /// (a note naming the variation) does, the same live, offline and in any block size.
 #[test]
 fn struck_manually_notes_are_silent_and_a_kept_knock_sounds() {
-    use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, KNOCK, MANUALLY};
+    use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, KNOCK};
     // An insert: neither its own track's notes nor another's.
     for which in 0..2 {
         let (mut s, kick, other) = session(&[0, 1]);
@@ -162,4 +162,85 @@ fn struck_manually_notes_are_silent_and_a_kept_knock_sounds() {
     // Struck by its notes, both sound.
     s.track_mut(kick).unwrap().instrument = Some(plate(0.0));
     assert!(starts(&play(&s, 512, BEAT as usize)).is_some_and(|at| at < 48));
+}
+
+/// Knocks looped on a silent track strike the device that names it, an instrument, an insert or on
+/// main, as it is set now: another setting is another sound of the same notes. Their track's mute
+/// silences them; "manually" does not.
+#[test]
+fn knocks_on_a_silent_track_strike_the_device_that_names_them() {
+    let two = 2 * BEAT as usize;
+    for (which, source) in [(0, 0.0), (1, 0.0), (2, 0.0), (0, MANUALLY), (1, MANUALLY), (2, MANUALLY)] {
+        let (mut s, knocks, other) = session(&[1]);
+        s.track_mut(knocks).unwrap().instrument = None;
+        s.track_mut(knocks).unwrap().mixer.inserts.fill(None);
+        s.track_mut(other).unwrap().mixer.inserts.fill(None);
+        let on = match which {
+            0 => s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None),
+            1 => other,
+            _ => s.add_track(TrackKind::Master, ChannelFormat::Stereo, None),
+        };
+        let mut device = plate(source);
+        device.params.insert("knocks2".into(), knocks.0 as f32);
+        let t = s.track_mut(on).unwrap();
+        if which == 0 { t.instrument = Some(device) } else { t.mixer.inserts[0] = Some(device) }
+        let was = play(&s, 512, two);
+        let at = starts(&was).expect("struck");
+        assert!((BEAT as usize..BEAT as usize + 48).contains(&at), "{which}, {source}: at {at}");
+        let small = play(&s, 64, two);
+        let apart = was.iter().zip(&small).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(apart < 1e-3, "{which}: the same in any block size ({apart})");
+
+        let t = s.track_mut(on).unwrap();
+        let device = if which == 0 { t.instrument.as_mut() } else { t.mixer.inserts[0].as_mut() };
+        device.unwrap().params.insert("size".into(), 20.0);
+        let now = play(&s, 512, two);
+        let changed = was.iter().zip(&now).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(changed > 0.01, "{which}: the plate's settings are heard ({changed})");
+
+        s.track_mut(knocks).unwrap().mixer.mute = true;
+        assert_eq!(starts(&play(&s, 512, two)), None, "{which}: muted");
+        // By its lane (an arrangement unrolled from a session mutes so).
+        let t = s.track_mut(knocks).unwrap();
+        t.mixer.mute = false;
+        let mut lane = soundcraft_model::AutomationLane::new(AutoParam::Mute);
+        lane.set_point(BEAT / 2, 1.0);
+        t.automation.push(lane);
+        t.mixer.automation_mode = soundcraft_model::AutomationMode::Read;
+        assert_eq!(starts(&play(&s, 512, two)), None, "{which}: muted by its lane");
+    }
+}
+
+/// A loop of knocks in a part window (shorter than the arrangement, or longer and playing through its
+/// wraps) strikes where its own track would play it.
+#[test]
+fn knocks_in_a_part_window_go_round_with_it() {
+    let (mut s, knocks, other) = session(&[1, 2, 3]);
+    s.track_mut(knocks).unwrap().instrument = None;
+    s.track_mut(knocks).unwrap().mixer.inserts.fill(None);
+    let mut device = plate(MANUALLY);
+    // (Dead at once, so each strike is told from the last.)
+    device.params.extend([("knocks1".to_string(), knocks.0 as f32), ("damping".to_string(), 100.0)]);
+    s.track_mut(other).unwrap().mixer.inserts[0] = Some(device);
+    let free = Arc::new(FreeRun::default());
+    // Its first two beats round and round: knocks on beats 1, 3, 5 …
+    assert!(free.set_part(knocks, Some(PartWindow { from: 0, len: 2 * 960, anchor: 0, free: true })));
+    let mut eng = MixEngine::new(SR as f32, 480);
+    eng.free_run = Some(free);
+    let mut out = vec![vec![0.0; 480]; 2];
+    let loud: Vec<bool> = (0..6)
+        .map(|beat| {
+            let mut first = 0.0f32;
+            for k in 0..BEAT / 480 {
+                let pos = beat * BEAT + k * 480;
+                eng.free_clock = Some(pos);
+                eng.render(&s, pos, 480, &mut out);
+                if k < 4 {
+                    first = out[0].iter().fold(first, |m, x| m.max(x.abs()));
+                }
+            }
+            first > 0.02
+        })
+        .collect();
+    assert_eq!(loud, [false, true, false, true, false, true]);
 }

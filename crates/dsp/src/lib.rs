@@ -304,6 +304,12 @@ pub trait Plugin: Send {
     }
     /// The key's schedule jumped or its source changed: the hits told and not yet struck are void.
     fn key_reset(&mut self) {}
+    /// A knock kept as a note (tangents fork, see `plugins::contraption`), at a sample offset within the
+    /// next block or a little after it: `from` is which of the device's knocks tracks has it
+    /// ([`plugins::contraption::KNOCKS`]). Only contraptions listen.
+    fn knock_on(&mut self, _offset: usize, _from: usize, _note: u8, _velocity: u8) {}
+    /// As [`Plugin::key_reset`], for the knocks of track `from`.
+    fn knock_reset(&mut self, _from: usize) {}
     fn note_off(&mut self, _offset: usize, _note: u8) {}
     /// Instruments: any other MIDI 1.0 channel message (control change, pitch bend, pressure,
     /// program change) at a sample offset within the next block.
