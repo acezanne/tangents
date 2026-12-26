@@ -238,6 +238,8 @@ fn button_of(b: PadButton) -> Option<gilrs::Button> {
         PadButton::DPadDown => B::DPadDown,
         PadButton::DPadLeft => B::DPadLeft,
         PadButton::DPadRight => B::DPadRight,
+        // (gilrs has no name for it.)
+        PadButton::Touchpad => return None,
     })
 }
 
