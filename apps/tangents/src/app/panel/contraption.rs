@@ -26,6 +26,7 @@ use super::{First, Tangents, param_fader};
 use crate::app::Message;
 use crate::app::bind::pad_press;
 use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, marks, place};
+use crate::app::mixer::MixMsg;
 use crate::model::theme::CurveColour;
 use crate::state::Popup;
 use crate::ui::contraption3d;
@@ -45,6 +46,7 @@ use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, Wa
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::{pop, workshop};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
+use soundcraft_engine::model::TrackId;
 
 /// Between the parts of a long column.
 const PART_GAP: f32 = 12.0;
@@ -287,6 +289,24 @@ impl Tangents {
         self.con_line("struck by", anchored(pick, menu, Align::Start, Message::Dismiss))
     }
 
+    /// The tracks of looped knocks that strike it besides (see `crate::knocks`), each a way to its
+    /// track; nothing while there are none.
+    fn con_knocks(&self, d: &Desk) -> Option<Element<'_, Message>> {
+        let own = self.studio.channel_track(d.seat.ch)?;
+        let tracks = self.studio.knock_tracks((own, d.seat.slot));
+        if tracks.is_empty() {
+            return None;
+        }
+        let to = |t: TrackId| {
+            let ch = self.channel_of_track(t)?;
+            let name = text(self.channel_name(ch)).type_size(theme::TEXT_SM).wrapping(text::Wrapping::None);
+            let b = button(name).padding([3, 6]).style(theme::trigger(false)).on_press(Message::Mix(MixMsg::Tab(ch)));
+            Some(crate::ui::audio_header::tip(b.into(), "its notes are knocks on this: show the track"))
+        };
+        let list = Row::with_children(tracks.into_iter().filter_map(to)).spacing(4);
+        Some(self.con_line("knocks", list.wrap()))
+    }
+
     /// Which exciters the notes strike: disabled while none do (a click says itself what it strikes).
     fn con_notes(&self, d: &Desk) -> Element<'_, Message> {
         let on = !self.con_manually(d.seat);
@@ -445,6 +465,9 @@ impl Tangents {
         let two = d.c.exciters[1].way != Way::None;
         let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "how many", "exciters"));
         col = col.push(self.con_source(d)).push(self.con_notes(d));
+        if let Some(knocks) = self.con_knocks(d) {
+            col = col.push(knocks);
+        }
         let first = self.con_pad(d, "exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.con_pad(d, "exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [
@@ -616,7 +639,11 @@ impl Tangents {
             }
             col = col.push(part);
         }
-        col.push(Column::new().spacing(theme::ITEM_GAP).push(self.con_source(d)).push(self.con_notes(d))).into()
+        let mut last = Column::new().spacing(theme::ITEM_GAP).push(self.con_source(d)).push(self.con_notes(d));
+        if let Some(knocks) = self.con_knocks(d) {
+            last = last.push(knocks);
+        }
+        col.push(last).into()
     }
 
     fn bench_sound(&self, d: &Desk) -> Element<'_, Message> {

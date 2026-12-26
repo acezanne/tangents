@@ -202,11 +202,8 @@ fn struck_manually_is_chosen_on_either_device_wherever_it_stands() {
         let t = a.studio.synth;
         let r = a.studio.action("t", |s, k| s.fix_duck_sources(k, &[(t.0, t)], &[]));
         assert!(r.is_ok() && a.con_manually(seat));
-        let kept = a.con_settings(seat).unwrap().1;
-        assert!(kept.contains(&("source", MANUALLY)), "a track made of its knocks is struck so too");
         let _ = a.update(Message::Contraption(ConMsg::Source(seat, None)));
         assert_eq!(set_of(&a, seat, "source"), 0.0);
-        assert!(a.con_settings(seat).unwrap().1.iter().all(|v| v.0 != "source"));
     }
 }
 
@@ -555,4 +552,47 @@ fn it_comes_to_rest() {
     }
     l.app.audition.key_up(ch, 60);
     assert!(frames > 20 && frames < 60 * 60, "a note moved it, and it settled: {frames} frames");
+}
+
+/// Through the app's own player: a loop of kept knocks strikes the plate that was knocked, an
+/// instrument or an insert, so its settings are heard in it at once; "manually" leaves it be.
+#[test]
+fn looped_knocks_follow_the_plates_settings() {
+    for insert in [false, true] {
+        let (mut a, mut d) = devices::driven(|| Tangents::boot(None));
+        let seat = put(&mut a, PLATE_ID, insert);
+        let _ = a.update(Message::Contraption(ConMsg::Manually(seat)));
+        a.con_set(seat, "t", &[("mix", 100.0)]);
+        let key = a.studio.gesture("t");
+        let t = a.studio.add_roll_track(&key, None).unwrap();
+        a.studio.rolls.push(t);
+        let device = (a.studio.channel_track(seat.ch).unwrap(), seat.slot);
+        a.studio.add_knock_track(&key, device, t).unwrap();
+        let clip = a.studio.roll_tracks()[0].clip;
+        let note = crate::model::notes::NoteKey { pitch: 30, start: 0, length: 120 };
+        a.studio.add_knocks(&key, clip, &[(note, 127)]).unwrap();
+        a.studio.end_gesture();
+        // (The new track plays a synth of its own: silent, as the lane makes it.)
+        a.midi_step(t, "t", |m| m.internal = false);
+        a.sync();
+        a.player.update_session(a.studio.engine.session_arc());
+        let mut heard = |a: &mut Tangents| {
+            a.player.play(0, None, None);
+            let out: Vec<f32> = (0..40).flat_map(|_| d.render(512)).collect();
+            a.player.stop();
+            (0..200).for_each(|_| drop(d.render(512)));
+            out
+        };
+        let was = heard(&mut a);
+        let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(peak(&was) > 0.003, "insert {insert}: struck ({})", peak(&was));
+        a.con_set(seat, "t", &[("size", 25.0), ("material", 3.0)]);
+        a.player.update_session(a.studio.engine.session_arc());
+        let now = heard(&mut a);
+        let apart = was.iter().zip(&now).fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+        assert!(apart > 0.2 * peak(&was), "insert {insert}: {apart}");
+        let _ = a.update(Message::Mix(MixMsg::Mute(Channel::Roll(t.0))));
+        a.player.update_session(a.studio.engine.session_arc());
+        assert!(peak(&heard(&mut a)) < 1e-4, "insert {insert}: muted");
+    }
 }

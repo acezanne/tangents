@@ -294,19 +294,11 @@ impl Tangents {
         Some((info, if info.id == PLATE_ID { plate::of(v) } else { workshop::of(v) }))
     }
 
-    /// The device at `seat` as another track's instrument would be it, struck by its notes place by
-    /// place: its plugin, and its parameters as they are set (but whose notes strike it:
-    /// kept only if nobody's do).
-    pub(super) fn con_settings(&self, seat: Seat) -> Option<(&'static str, Vec<(&'static str, f32)>)> {
-        let info = self.con_info(seat)?;
-        let own = self.studio.channel_track(seat.ch);
-        let set = |id: &str| match seat.slot {
-            Some(slot) => self.studio.fx_param(seat.ch, slot, id),
-            None => own.and_then(|t| self.studio.param_of(t, id)),
-        };
-        let manually = set("source") == Some(MANUALLY);
-        let kept = info.params.iter().filter(|p| p.id != "note" && (p.id != "source" || manually));
-        Some((info.id, kept.map(|p| (p.id, if p.id == "notes" { BY_PLACE } else { set(p.id).unwrap_or(p.default) })).collect()))
+    /// Which device `d` is, in words: "tg-plate on lead".
+    pub(super) fn con_place(&self, d: crate::knocks::Device) -> String {
+        let Some(ch) = self.channel_of_track(d.0) else { return String::new() };
+        let name = self.con_info(Seat { ch, slot: d.1 }).map_or("", |i| i.name);
+        format!("{name} on {}", self.channel_name(ch))
     }
 
     /// Whether the contraption of the device at `seat` floats.

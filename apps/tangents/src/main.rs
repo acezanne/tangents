@@ -59,6 +59,7 @@ mod gm_bank;
 mod history;
 mod isolation;
 mod kits;
+mod knocks;
 mod library;
 mod live_tempo;
 #[cfg(feature = "dev-tools")]

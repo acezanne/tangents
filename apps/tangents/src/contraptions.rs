@@ -39,7 +39,7 @@ pub struct Saved {
 /// Whether `id` belongs to a contraption and is kept with it (not how loud the device is here, how
 /// much of it is mixed in and whose notes it takes).
 pub fn kept(id: &str) -> bool {
-    !["level", "mix", "source", "note"].contains(&id)
+    !["level", "mix"].contains(&id) && !soundcraft_dsp::plugins::contraption::is_link(id)
 }
 
 /// A name as it is kept: its spaces tidied, no longer than [`NAME_MAX`]; none when nothing is left.

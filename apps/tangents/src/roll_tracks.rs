@@ -17,12 +17,17 @@ impl Studio {
     /// Adds a piano roll instrument playing the built-in synth (or `instrument`), an empty clip
     /// as long as the arrangement. The app marks its kind in the same gesture.
     pub fn add_roll_track(&mut self, key: &str, instrument: Option<&str>) -> Res<TrackId> {
+        self.add_roll_track_named(key, ROLL_TRACK, instrument)
+    }
+
+    /// [`Studio::add_roll_track`], called `name` (or that and the next free number).
+    pub fn add_roll_track_named(&mut self, key: &str, name: &str, instrument: Option<&str>) -> Res<TrackId> {
         self.room_for_a_track()?;
         let names: Vec<String> = self.engine.session().tracks.iter().map(|t| t.name.clone()).collect();
-        let name = std::iter::once(ROLL_TRACK.to_string())
-            .chain((2..).map(|k| format!("{ROLL_TRACK} {k}")))
+        let name = std::iter::once(name.to_string())
+            .chain((2..).map(|k| format!("{name} {k}")))
             .find(|n| !names.contains(n))
-            .unwrap_or_else(|| ROLL_TRACK.into());
+            .unwrap_or_else(|| name.into());
         let p = json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": instrument.unwrap_or(SYNTH)});
         let t = self.merged(key, "track.new", &p)?;
         let track = TrackId(t["tracks"][0].as_u64().ok_or("track.new returned no track")?);
