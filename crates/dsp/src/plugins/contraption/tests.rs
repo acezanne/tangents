@@ -300,6 +300,47 @@ fn a_moved_pickup_fades_and_a_resized_plate_rings_on() {
     assert!(rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]) > 1e-3, "it goes on ringing");
 }
 
+/// A low tone through a plate whose size (or thickness) goes on in steps, sixty a second, as a hand on a
+/// gamepad or a slider sends them: nothing is heard far over the tone but what is there at rest too.
+#[test]
+fn a_plate_resized_as_it_sounds_neither_scratches_nor_clicks() {
+    let tone = |i: usize| 0.2 * (i as f32 * std::f32::consts::TAU * 110.0 / SR).sin();
+    // What is over a few kHz, against all of it.
+    let over = |y: &[f32]| {
+        let mut y = y.to_vec();
+        let all = rms(&y);
+        for _ in 0..3 {
+            y = y.windows(2).map(|w| w[1] - w[0]).collect();
+        }
+        rms(&y) / all
+    };
+    type Resize = fn(&mut Body, f32);
+    let sizes: [(&str, Resize); 4] = [
+        ("large", |b, t| b.size = 160.0 * 1.75f32.powf(t)),
+        ("smaller", |b, t| b.size = 200.0 * 0.3f32.powf(t)),
+        ("small", |b, t| b.size = 30.0 * 2f32.powf(t)),
+        ("thicker", |b, t| b.thickness = 0.4 * 4f32.powf(t)),
+    ];
+    for (name, size) in sizes {
+        let at = |t: f32| {
+            let mut c = PLATE;
+            size(&mut c.bodies[0], t);
+            c
+        };
+        let mut r = rig(at(0.0), SR, 1.0);
+        let _ = run(&mut r, 0.5, SR, tone);
+        let (step, steps) = (800, 36);
+        let mut moved = Vec::new();
+        for k in 0..steps {
+            r.set(at(k as f32 / steps as f32), 0.0, 1.0);
+            let y = run(&mut r, step as f32 / SR, SR, |i| tone(24_000 + k * step + i));
+            moved.extend_from_slice(&y[0]);
+        }
+        let over = over(&moved);
+        assert!(over < 0.002, "{name}: {over}");
+    }
+}
+
 #[test]
 fn hits_told_early_wait_for_their_time() {
     let mut r = rig(PLATE, SR, 1.0);

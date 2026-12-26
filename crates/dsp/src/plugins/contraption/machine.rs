@@ -6,14 +6,19 @@
 //! the pickups hear is faded from the old places to the new. Only another kind of body, or
 //! another way of holding them, starts from rest.
 //!
+//! While something sounds a body's sizes and springs glide to their new values in [`GLIDE`]
+//! seconds. A hand on a control sends sixty steps a second at best, and sixty jumps of every pitch a
+//! second are a growl of their own; gone over in even steps, each ending where the next
+//! begins, they are one movement.
+//!
 //! **Loudness.** A strike puts in the same energy whatever it strikes (times its force), so a
 //! contraption is about as loud in felt as in glass, large as small. The transducer is scaled so
 //! that a sound with music's balance (as much in every octave) comes out about as loud as it went
 //! in, whatever the body's size and damping.
 
 use super::super::pop::{ENERGY, ceiling, model, pulse_share};
-use super::bank::{Bank, CHUNK, Pushes, SOURCES};
-use super::bodies::{Form, Mode, Modes, Reach};
+use super::bank::{Bank, CHUNK, FADE, Pushes, SHAKEN, SOURCES};
+use super::bodies::{Form, GAP, Mode, Modes, Reach};
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
     BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SEEN, SPLIT, Sense, Spot,
@@ -26,15 +31,16 @@ use std::f64::consts::TAU;
 pub const VOICES: usize = 6;
 /// The most modes a contraption may have.
 pub const DETAIL_MAX: usize = 1536;
-/// The sources' numbers: the transducer, the exciters from [`FIRST`], the hand.
-const SHAKEN: usize = 0;
+/// The sources' numbers: the transducer ([`SHAKEN`]), the exciters from [`FIRST`], the hand.
 const FIRST: usize = 1;
 const HAND: usize = 3;
 /// Strikes under way at once.
 const PULSES: usize = 24;
-/// The samples between two changes of the config, and over which the pickups' places fade.
-const SETTLE: usize = 96;
-const FADE: f32 = 96.0;
+/// The samples between two changes of the config: as many as one is gone over to in.
+const SETTLE: usize = FADE;
+/// The seconds a body takes to a new size: two frames of a screen, so that a control moved frame by
+/// frame moves it evenly.
+const GLIDE: f64 = 0.032;
 /// A full strike's energy against a full pull's (as tg-pop's knock against its pluck), and the
 /// pickups' scale on a stick and on everything else.
 const STRIKE: f64 = 0.4;
@@ -43,8 +49,11 @@ const HEARD: f64 = 1.25;
 /// What brings a sound shaken in out as loud as it came (the pickups' scale and the device's
 /// output undone, and what the transducer's filters take).
 const SHAKEN_HEARD: f32 = 1.8;
-/// Under this (Hz) a mode is a slow sway, seen and not heard: it takes no part in the balance.
+/// Under this (Hz) a mode is a slow sway, seen and not heard: it takes no part in the balance (it
+/// comes into it little by little, from as much below to as much above: a plate on the move has a mode
+/// pass here every few moments, and none may be heard to).
 const SWAY: f64 = 25.0;
+const SWAY_EDGE: f64 = 5.0;
 /// The loss a full felt pad adds, a second; a hand on the body; a note let go at `release` 1.
 const PAD: f64 = 300.0;
 const HAND_ON: f64 = 260.0;
@@ -98,11 +107,13 @@ pub struct Machine {
     c: Contraption,
     want: Contraption,
     since: usize,
+    /// The builds left until a body is the size that is wanted.
+    glide: usize,
     modes: [Modes; BODIES],
     forms: [Option<Form>; BODIES],
     /// Where each mode rings (rad/s) and what it loses a second.
     rings: [Vec<(f64, f64)>; BODIES],
-    /// Where each body's free modes start in the bank.
+    /// Where each body's lanes start in the bank.
     from: [usize; BODIES],
     places: [Place; PLACES],
     bank: Bank,
@@ -112,12 +123,14 @@ pub struct Machine {
     count: u64,
     turn: usize,
     semitones: f64,
-    /// The transducer: what a sample is worth, and its filters.
+    /// The transducer: what a sample is worth (now, and where that goes with the fade), and its
+    /// filters.
     shake: f32,
+    shaking: f32,
     level: crate::util::Smoother,
     low: Biquad,
     high: Biquad,
-    /// How far the pickups' places have faded over (1: all the way).
+    /// How far the last change is gone over to (1: all the way).
     fade: f32,
     /// A hand on what no note tunes.
     hushed: bool,
@@ -145,12 +158,13 @@ impl Machine {
             c: Contraption::EMPTY,
             want: Contraption::EMPTY,
             since: 0,
+            glide: 0,
             modes: std::array::from_fn(|_| Modes::default()),
             forms: [None; BODIES],
             rings: std::array::from_fn(|_| Vec::with_capacity(DETAIL_MAX)),
             from: [0; BODIES],
             places: std::array::from_fn(|_| Place::default()),
-            bank: Bank::new(DETAIL_MAX + N),
+            bank: Bank::new(DETAIL_MAX + N + BODIES * GAP),
             frame: Box::new(Frame::new()),
             voices: Box::new(std::array::from_fn(|_| Voice::default())),
             pulses: [Pulse::default(); PULSES],
@@ -158,6 +172,7 @@ impl Machine {
             turn: 0,
             semitones: 0.0,
             shake: 0.0,
+            shaking: 0.0,
             level: crate::util::Smoother::new(1.0),
             low: Biquad::design(FilterType::HighPass, 20.0, 0.707, 0.0, 48_000.0),
             high: Biquad::design(FilterType::LowPass, 20_000.0, 0.707, 0.0, 48_000.0),
@@ -186,7 +201,7 @@ impl Machine {
         self.high.reset();
         self.semitones = 0.0;
         self.turn = 0;
-        self.fade = 1.0;
+        self.arrive();
         self.hushed = false;
         self.seen.shake = 0.0;
     }
@@ -206,9 +221,40 @@ impl Machine {
         self.pulses = [Pulse::default(); PULSES];
     }
 
+    /// Whatever is being gone over to is there now.
+    fn arrive(&mut self) {
+        self.fade = 1.0;
+        self.shaking = self.shake;
+        self.bank.arrive();
+    }
+
     /// Has it be `c` from the next chunk on.
     pub fn set(&mut self, c: Contraption) {
-        self.want = c;
+        if c != self.want {
+            self.want = c;
+            self.glide = (GLIDE / (SETTLE as f64 * self.dt)).round() as usize;
+        }
+    }
+
+    /// What is wanted, the bodies' sizes and springs one step nearer to it than they are.
+    fn nearer(&mut self) -> Contraption {
+        let mut c = self.want;
+        let left = self.glide;
+        self.glide = left.saturating_sub(1);
+        if left > 1 && !self.at_rest() {
+            for (to, now) in c.bodies.iter_mut().zip(&self.c.bodies).filter(|(to, now)| to.kind == now.kind) {
+                let near = |to: &mut f32, now: f32| {
+                    if *to > 0.0 && now > 0.0 {
+                        *to = now * (*to / now).powf(1.0 / left as f32);
+                    }
+                };
+                near(&mut to.size, now.size);
+                near(&mut to.shape, now.shape);
+                near(&mut to.thickness, now.thickness);
+                near(&mut to.springs.stiffness, now.springs.stiffness);
+            }
+        }
+        c
     }
 
     /// The contraption as it is wanted.
@@ -238,7 +284,7 @@ impl Machine {
 
     /// Builds what is wanted; `fresh`: all of it, whatever was there.
     fn build(&mut self, fresh: bool) {
-        let (was, now) = (self.c, self.want);
+        let (was, now) = (self.c, if fresh { self.want } else { self.nearer() });
         self.since = 0;
         let kinds = |c: &Contraption| {
             let bodies: [(Kind, bool); BODIES] = std::array::from_fn(|b| (c.bodies[b].kind, c.is_tied(b)));
@@ -277,6 +323,12 @@ impl Machine {
         let c = self.c;
         let there = (0..BODIES).filter(|b| c.body(*b).is_some()).count().max(1);
         let share = (c.detail.min(DETAIL_MAX) / there).max(EACH);
+        // (Each body has as many lanes as it may ever need, so that one leaves the others theirs.)
+        let mut from = 0;
+        for b in (0..BODIES).filter(|b| c.body(*b).is_some()) {
+            self.from[b] = from;
+            from += share + GAP;
+        }
         for (b, body) in c.bodies.iter().enumerate() {
             self.modes[b].fill(body, self.top, share, c.tuned == Some(b) || share <= EACH);
             self.forms[b] = c.body(b).map(Form::of);
@@ -343,7 +395,6 @@ impl Machine {
             self.frame.n[b] = tied;
             self.frame.springs[b] = k;
             self.frame.loss[b] = loss;
-            self.from[b] = self.bank.len();
             self.rings[b].clear();
             for i in 0..self.modes[b].list.len() {
                 let m = self.modes[b].list[i];
@@ -354,11 +405,10 @@ impl Machine {
                     self.frame.modes[b * EACH + i] = m;
                     self.frame.drag[b * EACH + i] = drag;
                 } else if c.tuned != Some(b) {
-                    self.bank.add(w * self.dt, 0.5 * (loss * w + drag) * self.dt);
+                    self.bank.add(self.from[b] + usize::from(m.seat), w * self.dt, 0.5 * (loss * w + drag) * self.dt);
                 }
             }
         }
-        self.bank.end();
     }
 
     /// The joints as rows over the tied modes.
@@ -431,7 +481,7 @@ impl Machine {
             self.weigh_source(source);
         }
         let senses: [Sense; PICKUPS] = std::array::from_fn(|p| c.pickups[p].sense);
-        self.bank.remember(senses);
+        self.bank.go_over(senses);
         self.frame.was = if senses == self.frame.sense { self.frame.hear } else { [[0.0; N]; PICKUPS] };
         self.frame.sense = senses;
         self.fade = 0.0;
@@ -460,7 +510,7 @@ impl Machine {
                             Sense::Velocity => 1.0,
                             Sense::Air => -*w / reference,
                         };
-                        self.bank.hear(self.from[b] + i - tied, p, (heard * scale) as f32);
+                        self.bank.hear(self.from[b] + usize::from(m.seat), p, (heard * scale) as f32);
                     }
                 }
             }
@@ -480,7 +530,7 @@ impl Machine {
                 if i < tied {
                     self.frame.push[source][b * EACH + i] = by;
                 } else if self.c.tuned != Some(b) {
-                    self.bank.push(self.from[b] + i - tied, source, by as f32);
+                    self.bank.push(self.from[b] + usize::from(m.seat), source, by as f32);
                 }
             }
         }
@@ -491,8 +541,9 @@ impl Machine {
     fn balance(&self, b: usize, by: impl Fn(f64) -> f64) -> f64 {
         let mut sum = 0.0;
         for (m, &(w, c)) in self.modes[b].list.iter().zip(&self.rings[b]) {
-            if w > TAU * SWAY {
-                sum += by(w) * f64::from(m.stands_for) * music(w, self.dt) / (2.0 * c.max(1e-3) * self.dt);
+            let share = ((w / TAU - SWAY) / (2.0 * SWAY_EDGE) + 0.5).clamp(0.0, 1.0);
+            if share > 0.0 {
+                sum += share * by(w) * f64::from(m.stands_for) * music(w, self.dt) / (2.0 * c.max(1e-3) * self.dt);
             }
         }
         sum
@@ -750,7 +801,7 @@ impl Machine {
             if i < tied {
                 x[i] = scale * give;
             } else {
-                self.bank.pull(self.from[b] + i - tied, (scale * give * stiff.sqrt()) as f32);
+                self.bank.pull(self.from[b] + usize::from(list[i].seat), (scale * give * stiff.sqrt()) as f32);
             }
         }
         if tied > 0 {
@@ -778,7 +829,7 @@ impl Machine {
         let mut signal = [[0.0f32; CHUNK]; SOURCES];
         let shaken = self.shaken(n, input, &mut signal[SHAKEN]);
         if !shaken && self.at_rest() {
-            self.fade = 1.0;
+            self.arrive();
             return;
         }
         // Each voice's strikes, and all of them together for the free modes.
@@ -793,9 +844,8 @@ impl Machine {
                 all.iter_mut().zip(one).for_each(|(a, v)| *a += v);
             }
         }
-        let by = 1.0 / FADE;
-        let fade = (self.fade < 1.0).then_some((self.fade, by));
-        self.bank.run(n, &Pushes { signal: &signal, on }, out, fade);
+        let by = 1.0 / FADE as f32;
+        self.bank.run(n, &Pushes { signal: &signal, on }, out);
         if shaken && !self.frame.is_empty() && self.voices.iter().all(|v| !v.active) {
             // Nothing sounds yet: the contraption as it is takes the sound.
             self.voice_for(None, [1.0, 0.0]);
@@ -818,8 +868,12 @@ impl Machine {
     fn shaken(&mut self, n: usize, input: Option<&[f32; CHUNK]>, out: &mut [f32; CHUNK]) -> bool {
         let Some(input) = input else { return false };
         let mut loud = 0.0f32;
+        // (What is left of the fade, evenly.)
+        let mut left = ((1.0 - self.fade) * FADE as f32).round() as usize;
         for (o, x) in out.iter_mut().zip(input).take(n) {
-            *o = self.high.process_sample(self.low.process_sample(*x)) * self.level.next() * self.shake;
+            self.shaking = if left > 1 { self.shaking + (self.shake - self.shaking) / left as f32 } else { self.shake };
+            left = left.saturating_sub(1);
+            *o = self.high.process_sample(self.low.process_sample(*x)) * self.level.next() * self.shaking;
             loud = loud.max(o.abs());
         }
         let falls = (-self.dt * n as f64 / SHAKE_FALLS).exp() as f32;
