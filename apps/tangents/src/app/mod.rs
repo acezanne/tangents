@@ -118,7 +118,7 @@ mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
-mod plate_pad;
+pub(crate) mod plate_pad;
 pub mod hotspots;
 pub mod inspector_tabs;
 mod xf_panel;
