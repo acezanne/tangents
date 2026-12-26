@@ -7707,6 +7707,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tangents-clap"
+version = "0.21.0"
+dependencies = [
+ "clap-sys",
+ "soundcraft-clap-host",
+ "soundcraft-dsp",
+]
+
+[[package]]
 name = "tangents-llm"
 version = "0.21.0"
 dependencies = [

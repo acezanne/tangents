@@ -1,0 +1,46 @@
+//! tangents' own devices as CLAP plugins, for other hosts.
+//!
+//! One library (`tangents.clap` once installed) that offers the devices [`kinds::KINDS`] lists:
+//! for now tg-plate, once as an effect and once as an instrument. What sounds is the device
+//! itself, the same code tangents plays (`soundcraft_dsp`), so a plugin sounds as its device does
+//! in the app at the same settings.
+//!
+//! **What a host gets.**
+//! - Every control of the device as a parameter it can automate ([`params`]): choices as steps
+//!   with their names, the rest in the device's own units, shown and typed as the app shows them.
+//!   Those that span decades (a cutoff, the springs) go by their control's travel, so a host's
+//!   own slider moves them as the app's does.
+//! - Notes: the instrument is played by them; the effect is struck by them besides the sound that
+//!   shakes it, in hosts that send notes to effects. Controllers and the pitch wheel go to the
+//!   device as they come.
+//! - Its settings, kept and brought back with the host's project or preset ([`state`]).
+//! - How long it rings on after its input stops.
+//!
+//! **What it does not have yet.**
+//! - A window of its own: the host shows its own controls for the parameters. So nothing of the
+//!   3D view is here, nor what goes with it: knocks by hand, the gamepad, what is seen of the sound.
+//! - The parameters that name other tracks of a tangents project (whose notes strike it, its
+//!   knocks tracks): a host has no such tracks to name. They stay at "its own track", which in a
+//!   host is the notes the host sends it. The instrument leaves out the transducer and the mix
+//!   too, as its panel does in the app: nothing shakes it but its notes.
+//! - The host's tempo and position (no device here follows them).
+//!
+//! **How it is put together.** [`device`] is the plugin without CLAP: the values both of a
+//! host's threads see, and the device itself with its buffers, which only the audio thread has.
+//! [`ffi`] is CLAP's C interface over it, and the only module with `unsafe` code. A further
+//! device is a row in [`kinds::KINDS`].
+//!
+//! A parameter change takes hold at the start of the block it arrives in, not at its sample.
+//!
+//! **To try it.** `cargo build --release -p tangents-clap`, then `apps/tangents-clap/bundle.sh
+//! --install`: the library packed as `tangents.clap` and copied to this user's CLAP folder, where
+//! hosts find it at their next scan. tangents itself is such a host.
+
+pub mod device;
+#[allow(unsafe_code)]
+mod ffi;
+pub mod kinds;
+pub mod params;
+pub mod state;
+
+pub use ffi::clap_entry;
