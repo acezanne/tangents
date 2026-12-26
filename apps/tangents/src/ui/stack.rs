@@ -11,6 +11,19 @@
 //! top "bite"). Behind its puck, the tone stack's response from 40 Hz to 10 kHz with the mid
 //! knob as it is: the stack's own scoop, its lows following the puck across, its highs up.
 //!
+//! The floor's pads (see the amp's `pedals`), a pair for each pedal, shown while it is on:
+//!
+//! The auto-wah's "sweep": across its sensitivity (left "shy", right "eager"), up its peak
+//! (bottom "broad", top "sharp"); behind the puck, the filter's response where it rests and
+//! where a full sweep takes it. Its "motion": across its decay (left "quick", right "slow"), up
+//! where it starts (bottom "low", top "high"); behind the puck, the sweep's window on a
+//! frequency line and how it lets go.
+//!
+//! The fuzz's "bite": across its drive (left "mild", right "fierce"), up its gate (bottom
+//! "open", top "gated"); behind the puck, the second stage's curve. Its "nerve": across comp
+//! (left "loose", right "pinched"), up stability (bottom "starved", top "steady"). Where the
+//! fuzz squeals on its own, the pad is hatched as a danger zone (see `ui::danger`).
+//!
 //! The values under the pads read as the amp's dials do: 0 to 10.
 
 use crate::ui::brick::{State, draw_axes, draw_plate, field, finish, interact, pointer, puck_at};
@@ -21,6 +34,7 @@ use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
 use soundcraft_dsp::plugins::stack::tone::{Knobs, response_db};
 use soundcraft_dsp::AmpReading;
 use soundcraft_dsp::plugins::stack::pitch::{Pitch, Steady};
+use soundcraft_dsp::plugins::stack::pedals;
 use soundcraft_dsp::plugins::stack::{STACK_INFO, drive_at, master_db, power_curve};
 
 /// Which of the two pads.
@@ -30,6 +44,14 @@ pub enum Which {
     Volume,
     /// Pad 2 (the right stick): bass across, treble up.
     Tone,
+    /// The auto-wah's: sensitivity across, peak up.
+    Sweep,
+    /// The auto-wah's: decay across, start up.
+    Motion,
+    /// The fuzz's: drive across, gate up.
+    Bite,
+    /// The fuzz's: comp across, stability up.
+    Nerve,
 }
 
 impl Which {
@@ -38,6 +60,10 @@ impl Which {
         match self {
             Which::Volume => ["normal", "brite"],
             Which::Tone => ["bass", "treble"],
+            Which::Sweep => ["wah_sens", "wah_peak"],
+            Which::Motion => ["wah_decay", "wah_start"],
+            Which::Bite => ["fuzz_drive", "fuzz_gate"],
+            Which::Nerve => ["fuzz_comp", "fuzz_stab"],
         }
     }
 
@@ -52,8 +78,48 @@ impl Which {
         match self {
             Which::Volume => "volume",
             Which::Tone => "tone",
+            Which::Sweep => "sweep",
+            Which::Motion => "motion",
+            Which::Bite => "bite",
+            Which::Nerve => "nerve",
         }
     }
+
+    /// What its values are called under the pad (across, up).
+    pub fn short(self) -> [&'static str; 2] {
+        match self {
+            Which::Sweep => ["sens", "peak"],
+            Which::Motion => ["decay", "start"],
+            Which::Bite => ["drive", "gate"],
+            Which::Nerve => ["comp", "stab"],
+            _ => self.ids(),
+        }
+    }
+}
+
+/// The gain dial's readout: "+7.5", "0", "-11.0".
+pub fn gain_text(d: f32) -> String {
+    let d = if d.is_finite() { (10.0 * d).round() / 10.0 } else { 0.0 };
+    if d == 0.0 { "0".to_string() } else { format!("{d:+.1}") }
+}
+
+/// Where the gain dial's danger zone begins (its travel): the right quarter.
+pub const GAIN_DANGER: f32 = 0.75;
+/// Where the room feedback's does: the right two thirds.
+pub const FEEDBACK_DANGER: f32 = 1.0 / 3.0;
+/// The fuzz squeals on its own past this (see `pedals::fuzz_squeal`).
+pub const SQUEAL_FROM: f32 = 1.0 / 3.0;
+
+/// What the floor's pads draw with besides their own two values.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Floor {
+    pub mode: usize,
+    pub range: usize,
+    pub down: bool,
+    pub start: f32,
+    pub peak: f32,
+    pub decay: f32,
+    pub drive: f32,
 }
 
 /// A knob's travel as the amp's dial reads it: "5.0" (0 to 10).
@@ -167,6 +233,8 @@ pub struct Pad {
     pub y: f32,
     /// The mid knob (the tone pad's curve).
     pub mid: f32,
+    /// The pedals' other settings (the floor's pads' grounds).
+    pub floor: Floor,
     pub ink: Color,
     pub automated: bool,
     /// Its automation's route, dot and the hand's trail (see `xy_path`).
@@ -203,7 +271,7 @@ pub fn drive(normal: f32, brite: f32) -> f32 {
 impl Pad {
     /// What it reads (see `pads::cell`): across, up.
     pub fn values(&self) -> (String, String) {
-        let [a, b] = self.which.ids();
+        let [a, b] = self.which.short();
         (format!("{a} {}", dial(self.x)), format!("{b} {}", dial(self.y)))
     }
 
@@ -268,6 +336,98 @@ impl Pad {
     }
 }
 
+impl Pad {
+    /// A frequency (Hz) along a pad's field: 40 Hz to 10 kHz.
+    fn hz_x(fl: Rectangle, hz: f32) -> f32 {
+        fl.x + fl.width * ((hz.clamp(40.0, 10_000.0) / 40.0).ln() / 250f32.ln())
+    }
+
+    /// The sweep pad's ground: the filter's response at rest (faint) and swept all the way.
+    fn filter(&self, f: &mut Frame, fl: Rectangle, puck: Point) {
+        let (rest, top) = pedals::wah_window(self.floor.range, self.floor.start);
+        let q = pedals::wah_q(self.y);
+        let (top_y, bottom_y) = (fl.y + fl.height * 0.12, fl.y + fl.height * 0.9);
+        let curve = |fc: f32| -> Vec<Point> {
+            (0..=STEPS)
+                .map(|i| {
+                    let t = i as f32 / STEPS as f32;
+                    let db = pedals::wah_response_db(self.floor.mode, q, fc, 40.0 * 250f32.powf(t)).clamp(-30.0, 12.0);
+                    Point::new(fl.x + fl.width * t, top_y + (bottom_y - top_y) * (12.0 - db) / 42.0)
+                })
+                .collect()
+        };
+        let (near, far) = if self.floor.down { (top, rest) } else { (rest, top) };
+        let faint = Path::new(|b| {
+            for (i, p) in curve(far).iter().enumerate() {
+                if i == 0 { b.move_to(*p) } else { b.line_to(*p) }
+            }
+        });
+        f.stroke(
+            &faint,
+            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(34)) },
+        );
+        self.glow(f, &curve(near), puck);
+    }
+
+    /// The motion pad's ground: the sweep's window on the frequency line (a bar from where it
+    /// rests to its top), and over it how the filter lets go (a decay as long as the puck is
+    /// far right).
+    fn window(&self, f: &mut Frame, fl: Rectangle, puck: Point) {
+        let (rest, top) = pedals::wah_window(self.floor.range, self.y);
+        let y = fl.y + fl.height * 0.78;
+        let (x0, x1) = (Self::hz_x(fl, rest), Self::hz_x(fl, top));
+        self.glow(f, &[Point::new(x0, y - 4.0), Point::new(x0, y), Point::new(x1, y), Point::new(x1, y - 4.0)], puck);
+        for hz in [100.0f32, 1000.0] {
+            let x = Self::hz_x(fl, hz).round() + 0.5;
+            let foot = fl.y + fl.height;
+            f.stroke(
+                &Path::line(Point::new(x, foot - 3.0), Point::new(x, foot)),
+                Stroke::default().with_width(1.0).with_color(theme::pad_helper_at(0.6)),
+            );
+        }
+        // The let-go: an exponential fall across the field, slower to the right.
+        let tau = 0.06 + 0.9 * self.x * self.x;
+        let (hi, lo) = (fl.y + fl.height * 0.14, fl.y + fl.height * 0.62);
+        let points: Vec<Point> = (0..=STEPS)
+            .map(|i| {
+                let t = i as f32 / STEPS as f32;
+                Point::new(fl.x + fl.width * (0.08 + 0.84 * t), lo - (lo - hi) * (-t / tau).exp())
+            })
+            .collect();
+        self.glow(f, &points, puck);
+    }
+
+    /// The bite pad's ground: the second stage's curve over a dashed diagonal.
+    fn stage(&self, f: &mut Frame, fl: Rectangle, puck: Point) {
+        let inset = 0.12;
+        let (x0, x1) = (fl.x + fl.width * inset, fl.x + fl.width * (1.0 - inset));
+        let (y0, y1) = (fl.y + fl.height * inset, fl.y + fl.height * (1.0 - inset));
+        let at = |u: f32, v: f32| Point::new(x0 + (x1 - x0) * (u + 1.0) / 2.0, y1 - (y1 - y0) * (v + 1.0) / 2.0);
+        f.stroke(
+            &Path::line(at(-1.0, -1.0), at(1.0, 1.0)),
+            Stroke { line_dash: LineDash { segments: &[2.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(34)) },
+        );
+        let points: Vec<Point> = (0..=STEPS)
+            .map(|i| {
+                let u = -1.0 + 2.0 * i as f32 / STEPS as f32;
+                at(u, pedals::fuzz_curve(u, self.x, self.y).clamp(-1.0, 1.0))
+            })
+            .collect();
+        self.glow(f, &points, puck);
+    }
+
+    /// The nerve pad's ground: its danger zone, where the fuzz squeals on its own at this drive.
+    fn nerve(&self, f: &mut Frame, fl: Rectangle) {
+        let drive = self.floor.drive;
+        crate::ui::danger::hatch(f, fl, crate::ui::danger::zone(), |p| squeals(drive, (p.x - fl.x) / fl.width, 1.0 - (p.y - fl.y) / fl.height));
+    }
+}
+
+/// Whether the fuzz squeals on its own at these knobs (the nerve pad's danger zone).
+pub fn squeals(drive: f32, comp: f32, stab: f32) -> bool {
+    pedals::fuzz_squeal(drive, comp, stab).0 > SQUEAL_FROM
+}
+
 impl canvas::Program<XyInput> for Pad {
     type State = State;
 
@@ -289,6 +449,22 @@ impl canvas::Program<XyInput> for Pad {
             Which::Tone => {
                 self.response(&mut f, fl, puck);
                 ["bite", "dark", "thin", "deep"]
+            }
+            Which::Sweep => {
+                self.filter(&mut f, fl, puck);
+                ["sharp", "broad", "shy", "eager"]
+            }
+            Which::Motion => {
+                self.window(&mut f, fl, puck);
+                ["high", "low", "quick", "slow"]
+            }
+            Which::Bite => {
+                self.stage(&mut f, fl, puck);
+                ["gated", "open", "mild", "fierce"]
+            }
+            Which::Nerve => {
+                self.nerve(&mut f, fl);
+                ["steady", "starved", "loose", "pinched"]
             }
         };
         draw_axes(&mut f, size, words);
@@ -316,8 +492,27 @@ mod tests {
         assert_eq!(intensity_text(5.0), "5");
         assert_eq!(intensity_text(10.6), "11");
         assert_eq!((input_text(0.0), input_text(-0.3), input_text(17.6), input_text(-12.0)), ("0 db".into(), "0 db".into(), "+18 db".into(), "-12 db".into()));
-        let p = Pad { which: Which::Tone, x: 0.3, y: 0.7, mid: 0.5, ink: Color::WHITE, automated: false, route: Default::default() };
+        let p = Pad {
+            which: Which::Tone,
+            x: 0.3,
+            y: 0.7,
+            mid: 0.5,
+            floor: Floor::default(),
+            ink: Color::WHITE,
+            automated: false,
+            route: Default::default(),
+        };
         assert_eq!(p.values(), ("bass 3.0".to_string(), "treble 7.0".to_string()));
+        assert_eq!((gain_text(0.0), gain_text(0.04), gain_text(7.5), gain_text(-11.0)), ("0".into(), "0".into(), "+7.5".into(), "-11.0".into()));
+    }
+
+    #[test]
+    fn the_nerve_pads_danger_zone_is_where_the_fuzz_squeals() {
+        // As it comes (steady) it never does; starved it does; the zone grows with comp and drive.
+        assert!(!squeals(1.0, 1.0, 1.0) && !squeals(0.6, 0.3, 1.0));
+        assert!(squeals(0.6, 0.3, 0.2));
+        let edge = |drive: f32, comp: f32| (0..=100).rev().map(|i| i as f32 / 100.0).find(|s| squeals(drive, comp, *s)).unwrap_or(0.0);
+        assert!(edge(0.6, 1.0) > edge(0.6, 0.0) && edge(1.0, 0.5) > edge(0.5, 0.5));
     }
 
     #[test]

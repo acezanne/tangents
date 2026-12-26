@@ -1900,13 +1900,16 @@ impl Tangents {
         row![tap, container(level).width(Length::Fill)].spacing(8).align_y(Alignment::Center).into()
     }
 
-    /// tg-stack: the gamepad's row as the pad has it (the master fader, the "volume" pad,
+    /// tg-stack: its warning; the floor (the gain dial, the pedals' switches and order, and each
+    /// pedal's pads and switches while it is on); then the amp:
+    /// the gamepad's row as the pad has it (the master fader, the "volume" pad,
     /// the "tone" pad, the presence fader), the input gain under the volume pad and mid under the
     /// tone pad (both outside the gamepad's row); the speaker's switch; and set
     /// apart under them, the condition from mint to trash.
     fn stack(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
         use crate::ui::stack::{self as amp_ui, Which};
         use soundcraft_dsp::plugins::stack::CABS;
+        use soundcraft_dsp::plugins::stack::pedals::{ORDERS, WAH_MODES, WAH_RANGES, WAH_SWEEPS};
         let target = Target::Fx(ch, slot);
         let ink = self.channel_color(ch);
         let default = |id: &str| STACK_INFO.param(id).map_or(0.0, |p| p.default);
@@ -1914,6 +1917,16 @@ impl Tangents {
         let travel = |id: &'static str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
             self.device_travel(ch, slot, id).unwrap_or_else(|| self.moved_or(&self.param_press(target, id, ch), 0, stored))
+        };
+        let stored = |id: &str| self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
+        let floor = amp_ui::Floor {
+            mode: stored("wah_mode").round().max(0.0) as usize,
+            range: stored("wah_range").round().max(0.0) as usize,
+            down: stored("wah_sweep") >= 0.5,
+            start: travel("wah_start"),
+            peak: travel("wah_peak"),
+            decay: travel("wah_decay"),
+            drive: travel("fuzz_drive"),
         };
         let side = self.pad_side(true);
         let lever = |id: &'static str, short: &str, words: String| {
@@ -1932,11 +1945,13 @@ impl Tangents {
                 x,
                 y,
                 mid: travel("mid"),
+                floor,
                 ink,
                 automated: which.ids().iter().any(|id| self.studio.fx_automated(ch, slot, id)),
                 route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let values = p.values();
+            let side = if matches!(which, Which::Volume | Which::Tone) { side } else { self.pad_side(false) };
             pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| amp_ui::view(p, on), move |i| mix(MixMsg::Stack(ch, slot, which, i))), values, side)
         };
         let master = travel("master");
@@ -1960,6 +1975,80 @@ impl Tangents {
             let fader = self.param_bound(target, id, ch, f);
             (caption(name), fader, text(value).type_size(theme::CAPTION).color(theme::text_dim()))
         };
+        // The floor's switches: a choice as segments, an on/off as a toggle.
+        let choose = |id: &'static str, names: &'static [&'static str]| {
+            let own = (stored(id).round().max(0.0) as usize).min(names.len() - 1);
+            self.bound_segments(
+                self.mix_axes(target, id, ch),
+                None,
+                move |driven, pick| {
+                    let shown = driven.unwrap_or(own);
+                    let marks: Vec<controls::Mark> = (0..names.len()).map(|k| seg_mark(driven, own, k)).collect();
+                    let items = names.iter().enumerate().map(|(k, name)| ((*name).to_string(), k == shown, Some(pick(k)))).collect();
+                    controls::group_marked(items, [2.0, 7.0], &marks)
+                },
+                move |k| mix(MixMsg::StackSet(ch, slot, id, k as f32)),
+            )
+        };
+        let step_on = |id: &'static str, name: &'static str| {
+            self.bound_toggle(
+                self.mix_axes(target, id, ch),
+                None,
+                stored(id) >= 0.5,
+                move |on, mark, press| controls::toggle_marked(name, on, Some(press), mark),
+                move |i| mix(MixMsg::StackSet(ch, slot, id, i as f32)),
+            )
+        };
+        fn tip<'a>(e: Element<'a, Message>, s: &'static str) -> Element<'a, Message> {
+            let t = container(text(s).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
+            iced::widget::tooltip(e, t, iced::widget::tooltip::Position::Top).gap(4).into()
+        }
+        // The gain dial: -11 to 11, 0 in its middle, its right quarter a danger zone.
+        let gain = {
+            let d = self.moved_or(&self.param_press(target, "gain", ch), 0, stored("gain"));
+            let mut f = Fader::new(STACK_INFO.param("gain").map_or(0.5, |p| p.to_normalized(d)), String::new());
+            f.horizontal = true;
+            f.origin = 0.5;
+            f.width = 150.0;
+            f.height = 18.0;
+            f.color = ink;
+            f.danger = Some(amp_ui::GAIN_DANGER);
+            f.automated = self.studio.fx_automated(ch, slot, "gain");
+            let fader = self.param_bound(target, "gain", ch, f);
+            let name = tip(
+                caption("gain"),
+                "a gain stage before the pedals, -11 to 11:\nfour db a step, into its own rails. turned\nright up it is a square wave. 0: not there.",
+            );
+            let value = container(text(amp_ui::gain_text(d)).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None))
+                .width(30)
+                .align_x(iced::alignment::Horizontal::Right);
+            row![name, space().width(Length::Fill), fader, value].spacing(6).align_y(Alignment::Center)
+        };
+        let pedals = row![step_on("wah", "auto-wah"), step_on("fuzz", "fuzz"), space().width(Length::Fill), choose("order", &ORDERS)].spacing(10).align_y(Alignment::Center);
+        let mut floor_rows = column![gain, pedals].spacing(8);
+        let wah_body = || -> Element<'_, Message> {
+            let switches = row![choose("wah_range", &WAH_RANGES), choose("wah_sweep", &WAH_SWEEPS), space().width(Length::Fill), step_on("wah_boost", "boost")]
+                .spacing(8)
+                .align_y(Alignment::Center);
+            let mode = row![caption("mode"), space().width(Length::Fill), choose("wah_mode", &WAH_MODES)].spacing(6).align_y(Alignment::Center);
+            column![pads::pair(pad(Which::Sweep), pad(Which::Motion)), mode, switches].spacing(8).into()
+        };
+        let fuzz_body = || -> Element<'_, Message> {
+            let level = travel("fuzz_level");
+            let (name, fader, value) = small("fuzz_level", "level", 96.0, amp_ui::dial(level));
+            let level = row![name, space().width(Length::Fill), fader, value].spacing(6).align_y(Alignment::Center);
+            column![pads::pair(pad(Which::Bite), pad(Which::Nerve)), level].spacing(8).into()
+        };
+        let (wah_on, fuzz_on) = (stored("wah") >= 0.5, stored("fuzz") >= 0.5);
+        let fuzz_first = stored("order") >= 0.5;
+        for wah in if fuzz_first { [false, true] } else { [true, false] } {
+            if wah && wah_on {
+                floor_rows = floor_rows.push(wah_body());
+            } else if !wah && fuzz_on {
+                floor_rows = floor_rows.push(fuzz_body());
+            }
+        }
+        let warning = crate::ui::danger::banner("IT MIGHT GET LOUD. BEWARE OF THE DANGER ZONES.");
         // Input, under the volume pad: its value in db, its travel the parameter's own.
         let input_db = {
             let stored = self.studio.fx_param(ch, slot, "input").unwrap_or_else(|| default("input"));
@@ -2022,7 +2111,7 @@ impl Tangents {
         let word = text(amp_ui::condition_word(c)).type_size(theme::CAPTION).color(theme::text_dim());
         let condition =
             row![name, container(word).width(40), space().width(Length::Fill), faint("mint"), fader, faint("trash")].spacing(6).align_y(Alignment::Center);
-        let body = column![top, under, speaker, feedback, container(condition).padding(Padding { top: 6.0, ..Padding::ZERO })].spacing(8);
+        let body = column![warning, floor_rows, top, under, speaker, feedback, container(condition).padding(Padding { top: 6.0, ..Padding::ZERO })].spacing(8);
         column![tuner, body].into()
     }
 
@@ -2063,6 +2152,7 @@ impl Tangents {
         f.width = 72.0;
         f.height = 18.0;
         f.color = if on { self.channel_color(ch) } else { theme::fade(self.channel_color(ch), 0.35) };
+        f.danger = Some(crate::ui::stack::FEEDBACK_DANGER);
         f.automated = self.studio.fx_automated(ch, slot, "feedback_amount");
         let fader = self.param_bound(target, "feedback_amount", ch, f);
         let words = |s: &'static str| text(s).type_size(theme::CAPTION);

@@ -25,6 +25,7 @@ pub mod context_area;
 pub mod fx_chain;
 pub mod contraption3d;
 pub mod controls;
+pub mod danger;
 pub mod device_bar;
 pub mod drag_value;
 pub mod drum_header;

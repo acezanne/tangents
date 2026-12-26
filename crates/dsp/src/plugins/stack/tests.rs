@@ -1118,3 +1118,322 @@ fn feedback_demos() {
         write_wav(&dir.join(format!("{name}.wav")), &y);
     }
 }
+
+// ---- the floor: the gain stage, the auto-wah, the fuzz --------------------------------------
+
+/// A clean amp (low volumes, the speaker off) with the floor set by `more`.
+fn clean(more: &[(&'static str, f32)]) -> Vec<(&'static str, f32)> {
+    [("normal", 0.2), ("brite", 0.0)].into_iter().chain(more.iter().copied()).collect()
+}
+
+#[test]
+fn the_floor_out_of_circuit_is_the_amp_as_it_was() {
+    let play = |params: &[(&str, f32)]| {
+        let mut a = amp(params);
+        a.set_transport(&Transport { playing: true, samples: 0, ..Transport::default() });
+        bits_hash(&run(&mut a, &riff(2.0), 512))
+    };
+    // Every pedal knob moved, both pedals off, the gain at 0: bit for bit the amp alone.
+    let moved = [
+        ("gain", 0.0),
+        ("wah_sens", 0.9),
+        ("wah_peak", 1.0),
+        ("wah_mode", 3.0),
+        ("wah_range", 1.0),
+        ("wah_sweep", 1.0),
+        ("wah_boost", 1.0),
+        ("fuzz_drive", 1.0),
+        ("fuzz_gate", 0.9),
+        ("fuzz_stab", 0.1),
+        ("order", 1.0),
+    ];
+    assert_eq!(play(&moved), play(&[]));
+    assert_ne!(play(&[("gain", 0.5)]), play(&[]));
+    assert_eq!(pedals::boost_gain(0.0).to_bits(), 1.0f32.to_bits());
+}
+
+#[test]
+fn each_step_of_gain_is_four_db_while_the_stage_is_clean() {
+    // A quiet tone through a clean amp: the level follows the dial.
+    let level = |g: f32| db(rms(&steady(&clean(&[("gain", g)]), 440.0, 0.001)));
+    let zero = level(0.0);
+    for g in [-11.0, -4.0, 3.0, 7.0] {
+        let want = pedals::DB_PER_STEP * g;
+        assert!((level(g) - zero - want).abs() < 0.5, "gain {g}: {:.2} db, want {want}", level(g) - zero);
+    }
+}
+
+#[test]
+fn cranked_gain_is_a_squarer_wave_never_a_higher_one() {
+    // The gain stage alone, a full-scale tone: its output stays inside its rails at every
+    // setting, and at 11 it is nearly square.
+    let fs = SR * FACTOR as f32;
+    let through = |dial: f32, level: f32| {
+        let mut f = Floor::default();
+        f.prepare(fs);
+        let gain = pedals::boost_gain(dial);
+        f.tune(gain, fs);
+        let s = Step { boosted: true, gain, hiss: 0.0, wah: 0.0, fuzz: 0.0, fuzz_first: false, dip: 1.0, seed: 0.0, wake: 1.0 };
+        let t = Tuned::default();
+        (0..(0.5 * fs) as usize).map(|i| f.run(level * (std::f32::consts::TAU * 220.0 * i as f32 / fs).sin(), &s, &t)).collect::<Vec<f32>>()
+    };
+    let mut last = 0.0;
+    for dial in [0.5, 3.0, 6.0, 9.0, 11.0] {
+        let y = through(dial, 1.0);
+        let y = &y[y.len() / 2..];
+        // The coupling cap after the rails re-centres an uneven wave: a little over a rail.
+        assert!(peak(y) < 1.15 * pedals::RAIL_UP, "gain {dial}: peak {}", peak(y));
+        assert!(rms(y) >= last, "gain {dial}: no quieter than a lower setting");
+        last = rms(y);
+        let mean = y.iter().sum::<f32>() / y.len() as f32;
+        assert!(mean.abs() < 0.01, "gain {dial}: dc {mean}");
+    }
+    let y = through(11.0, 0.25);
+    let y = &y[y.len() / 2..];
+    assert!(peak(y) / rms(y) < 1.15, "nearly square: crest {}", peak(y) / rms(y));
+    // More gain, less bandwidth: a quiet 15 kHz tone loses more at 11 than its 44 dB promise.
+    let top = |dial: f32| {
+        let mut f = Floor::default();
+        f.prepare(fs);
+        let gain = pedals::boost_gain(dial);
+        f.tune(gain, fs);
+        let s = Step { boosted: true, gain, hiss: 0.0, wah: 0.0, fuzz: 0.0, fuzz_first: false, dip: 1.0, seed: 0.0, wake: 1.0 };
+        let t = Tuned::default();
+        let y: Vec<f32> = (0..(0.2 * fs) as usize).map(|i| f.run(1e-4 * (std::f32::consts::TAU * 15_000.0 * i as f32 / fs).sin(), &s, &t)).collect();
+        db(rms(&y[y.len() / 2..]))
+    };
+    assert!(top(11.0) - top(0.5) < pedals::DB_PER_STEP * 10.5 - 1.0, "{} db", top(11.0) - top(0.5));
+}
+
+#[test]
+fn every_floor_setting_stays_finite_bounded_and_no_louder_than_the_amp_flat_out() {
+    let n = 9_600;
+    let mut rng = Rng::new(11);
+    let noise: Vec<f32> = (0..n).map(|_| rng.bipolar()).collect();
+    let signals = [sine(82.0, 1.0, n), sine(1000.0, 1.0, n), vec![1.0; n], noise, sine(220.0, 0.01, n)];
+    // The amp alone, flat out: what the floor may not exceed by much (it only feeds the amp).
+    let flat_out: Vec<f32> = signals
+        .iter()
+        .map(|x| {
+            let mut a = amp(&[("master", 1.0), ("normal", 1.0), ("brite", 1.0), ("input", 24.0), ("presence", 1.0)]);
+            peak(&run(&mut a, x, 333))
+        })
+        .collect();
+    let flat_out = flat_out.iter().copied().fold(0.0f32, f32::max);
+    let ids = ["wah_sens", "wah_peak", "wah_start", "wah_decay", "fuzz_drive", "fuzz_gate", "fuzz_comp", "fuzz_stab", "fuzz_level"];
+    for case in 0..96u32 {
+        let mut params: Vec<(&str, f32)> = vec![("master", 1.0), ("normal", 1.0), ("brite", 1.0), ("presence", 1.0), ("input", 24.0)];
+        params.push(("gain", [11.0, -11.0, 6.0, 0.0][(case % 4) as usize]));
+        params.push(("wah", (case & 1) as f32));
+        params.push(("fuzz", ((case >> 1) & 1) as f32));
+        params.push(("order", ((case >> 2) & 1) as f32));
+        params.push(("wah_mode", ((case >> 3) % 4) as f32));
+        params.push(("wah_range", ((case >> 4) & 1) as f32));
+        params.push(("wah_sweep", ((case >> 5) & 1) as f32));
+        params.push(("wah_boost", ((case >> 6) & 1) as f32));
+        for id in ids {
+            params.push((id, if rng.bipolar() > 0.0 { 1.0 } else { 0.0 }));
+        }
+        for (k, x) in signals.iter().enumerate() {
+            let mut a = amp(&params);
+            let y = run(&mut a, x, 333);
+            assert!(y.iter().all(|v| v.is_finite()), "case {case}, signal {k}: not finite ({params:?})");
+            assert!(peak(&y) < 1.25 * flat_out, "case {case}, signal {k}: peak {} over the amp's {flat_out} ({params:?})", peak(&y));
+        }
+    }
+    // Hostile values, odd rates.
+    let mut a = amp(&[("wah", 1.0), ("fuzz", 1.0), ("gain", 11.0)]);
+    for id in ["gain", "wah", "fuzz", "order", "wah_mode", "wah_range", "wah_sweep", "wah_boost"].into_iter().chain(ids) {
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1e30, 1e30] {
+            assert!(a.set_param(id, v), "{id}");
+        }
+    }
+    let mut x = sine(220.0, 0.8, 4800);
+    x[100] = f32::NAN;
+    x[200] = f32::INFINITY;
+    assert!(run(&mut a, &x, 64).iter().all(|v| v.is_finite()));
+    for sr in [8000.0, 22_050.0, 192_000.0] {
+        let mut a = amp(&[("wah", 1.0), ("fuzz", 1.0), ("gain", 11.0), ("fuzz_stab", 0.0), ("wah_peak", 1.0), ("wah_range", 1.0)]);
+        a.prepare(sr, 64, 2);
+        let y = run(&mut a, &sine(440.0, 0.5, 8192), 64);
+        assert!(y.iter().all(|v| v.is_finite()) && peak(&y) < 8.0, "{sr}");
+    }
+}
+
+#[test]
+fn cranked_gain_into_the_fuzz_does_not_alias() {
+    let hz = 3100.0;
+    let y = steady(&clean(&[("gain", 11.0), ("fuzz", 1.0), ("fuzz_drive", 1.0)]), hz, 0.5);
+    let f = tone(&y, hz);
+    let mut worst = f32::MIN;
+    for k in 8..=30 {
+        let h = hz * k as f32;
+        let folded = (h % SR).min(SR - h % SR);
+        if folded < 20.0 || (folded / hz - (folded / hz).round()).abs() * hz < 60.0 {
+            continue;
+        }
+        worst = worst.max(db(tone(&y, folded) / f));
+    }
+    eprintln!("worst alias through the floor: {worst:.1} db under the fundamental");
+    assert!(worst < -60.0, "worst alias {worst:.1} db");
+}
+
+/// A low and a high tone together at `level` through the auto-wah (`more`): how far the high
+/// one stands over the low one at the end (dB).
+fn wah_tilt(more: &[(&'static str, f32)], level: f32) -> f32 {
+    let (lo, hi) = (150.0, 1500.0);
+    let n = (1.5 * SR) as usize;
+    let x: Vec<f32> = sine(lo, level, n).iter().zip(sine(hi, level, n)).map(|(a, b)| a + b).collect();
+    let params: Vec<(&str, f32)> = clean(&[("wah", 1.0), ("wah_peak", 0.6)]).into_iter().chain(more.iter().copied()).collect();
+    let mut a = amp(&params);
+    let y = run(&mut a, &x, 256);
+    let y = &y[y.len() - (0.5 * SR) as usize..];
+    db(tone(y, hi)) - db(tone(y, lo))
+}
+
+#[test]
+fn the_wah_follows_the_playing_up_or_down_and_its_switches_do_what_they_say() {
+    // Band-pass, low range, sweeping up: hard playing opens it towards the high tone.
+    let (soft, loud) = (wah_tilt(&[], 0.003), wah_tilt(&[], 0.4));
+    assert!(loud > soft + 12.0, "up: soft {soft:.1} db, loud {loud:.1} db");
+    // Sweeping down: it rests open and closes as it is played.
+    let down = [("wah_sweep", 1.0)];
+    let (soft, loud) = (wah_tilt(&down, 0.003), wah_tilt(&down, 0.4));
+    assert!(soft > loud + 12.0, "down: soft {soft:.1} db, loud {loud:.1} db");
+    // More sensitivity: a soft note opens it further.
+    assert!(wah_tilt(&[("wah_sens", 1.0)], 0.01) > wah_tilt(&[("wah_sens", 0.0)], 0.01) + 6.0);
+    // The high range and a later start both rest higher.
+    assert!(wah_tilt(&[("wah_range", 1.0)], 0.003) > wah_tilt(&[], 0.003) + 3.0);
+    assert!(wah_tilt(&[("wah_start", 1.0)], 0.003) > wah_tilt(&[("wah_start", 0.0)], 0.003) + 6.0);
+    // At rest the low-pass keeps the low tone, the high-pass the high one; the mix keeps more of
+    // the low tone than the band-pass alone (the dry signal is in it).
+    let (low, band, high, mix) = (
+        wah_tilt(&[("wah_mode", 0.0)], 0.003),
+        wah_tilt(&[("wah_mode", 1.0)], 0.003),
+        wah_tilt(&[("wah_mode", 2.0)], 0.003),
+        wah_tilt(&[("wah_mode", 3.0)], 0.003),
+    );
+    assert!(low < band && band < high, "low {low:.1}, band {band:.1}, high {high:.1}");
+    assert!(high > low + 20.0);
+    assert!((mix - band).abs() > 1.0 && mix.abs() < band.abs(), "mix {mix:.1}, band {band:.1}");
+    // The peak: a narrower band (the tone off its centre falls further).
+    assert!(wah_tilt(&[("wah_peak", 1.0)], 0.003) < wah_tilt(&[("wah_peak", 0.0)], 0.003) - 6.0);
+    // Boost: the detector's gain reaches the filter, so the same note comes out louder.
+    let level = |boost: f32| db(rms(&steady(&clean(&[("wah", 1.0), ("wah_sens", 0.8), ("wah_boost", boost), ("wah_mode", 3.0)]), 220.0, 0.01)));
+    assert!(level(1.0) > level(0.0) + 6.0, "boost {:.1} db over {:.1} db", level(1.0), level(0.0));
+    // A slow decay lets go later: after a note stops, a tone that only an open filter passes
+    // is still louder a moment on.
+    let after = |decay: f32| {
+        let mut x = sine(150.0, 0.4, (0.5 * SR) as usize);
+        x.extend(sine(1500.0, 0.002, (0.3 * SR) as usize));
+        let mut a = amp(&clean(&[("wah", 1.0), ("wah_peak", 0.6), ("wah_decay", decay)]));
+        let y = run(&mut a, &x, 256);
+        db(rms(&y[(0.65 * SR) as usize..(0.75 * SR) as usize]))
+    };
+    assert!(after(1.0) > after(0.0) + 3.0, "slow {:.1} db, quick {:.1} db", after(1.0), after(0.0));
+}
+
+#[test]
+fn the_fuzz_distorts_gates_and_pinches() {
+    let fuzz =
+        |more: &[(&'static str, f32)]| -> Vec<(&'static str, f32)> { clean(&[("fuzz", 1.0)]).into_iter().chain(more.iter().copied()).collect() };
+    // More drive, more harmonics; even a soft note is fuzzed at full drive.
+    let t = |drive: f32, level: f32| thd(&steady(&fuzz(&[("fuzz_drive", drive), ("fuzz_gate", 0.0)]), 220.0, level), 220.0);
+    assert!(t(1.0, 0.1) > 2.0 * t(0.0, 0.1), "drive: {:.2} then {:.2}", t(0.0, 0.1), t(1.0, 0.1));
+    assert!(t(1.0, 0.005) > 5.0 * t(0.0, 0.005), "a soft note: {:.3} then {:.3}", t(0.0, 0.005), t(1.0, 0.005));
+    // The gate: a soft note that passes with it down is shut out with it up, a loud one is not.
+    let level = |gate: f32, x: f32| db(rms(&steady(&fuzz(&[("fuzz_gate", gate), ("fuzz_drive", 0.3)]), 220.0, x)));
+    assert!(level(0.0, 0.004) > level(1.0, 0.004) + 30.0, "soft: open {:.1} db, gated {:.1} db", level(0.0, 0.004), level(1.0, 0.004));
+    assert!(level(1.0, 0.5) > level(1.0, 0.004) + 40.0, "loud through the gate: {:.1} db", level(1.0, 0.5));
+    // Comp: after a hard hit the cap's charge holds the level down for a while, more with more.
+    let dent = |comp: f32| {
+        let mut x = sine(220.0, 1.0, (0.3 * SR) as usize);
+        x.extend(sine(220.0, 0.02, (0.2 * SR) as usize));
+        let mut a = amp(&fuzz(&[("fuzz_comp", comp), ("fuzz_drive", 0.5)]));
+        let y = run(&mut a, &x, 256);
+        db(rms(&y[(0.3 * SR) as usize + 480..(0.3 * SR) as usize + 2400]))
+    };
+    assert!(dent(0.0) > dent(0.6) + 3.0, "comp: {:.1} db against {:.1} db", dent(0.6), dent(0.0));
+    // The level knob is a level.
+    let out = |l: f32| db(rms(&steady(&fuzz(&[("fuzz_level", l)]), 220.0, 0.1)));
+    assert!(out(1.0) > out(0.5) + 6.0 && out(0.5) > out(0.2) + 6.0);
+}
+
+#[test]
+fn the_fuzz_squeals_only_when_unstable_and_dies_with_the_wake() {
+    // A short note, then silence: what is left a second on, and five seconds on.
+    let after = |more: &[(&'static str, f32)]| {
+        let mut x = sine(196.0, 0.3, (0.3 * SR) as usize);
+        x.resize((6.0 * SR) as usize, 0.0);
+        let params: Vec<(&str, f32)> = clean(&[("fuzz", 1.0)]).into_iter().chain(more.iter().copied()).collect();
+        let mut a = amp(&params);
+        let y = run(&mut a, &x, 512);
+        assert!(y.iter().all(|v| v.is_finite()));
+        let ringing = y[(1.0 * SR) as usize..(1.5 * SR) as usize].to_vec();
+        (ringing, peak(&y[(5.0 * SR) as usize..]), a.asleep)
+    };
+    // Stable (as it comes): nothing left.
+    let (ring, end, asleep) = after(&[]);
+    let quiet = rms(&ring);
+    assert!(quiet < 1e-4 && end == 0.0 && asleep, "stable: {quiet} then {end}");
+    // Starved: it squeals on after the note, at a pitch, and is gone once the amp sleeps.
+    let starved = [("fuzz_stab", 0.2), ("fuzz_gate", 0.0)];
+    let (ring, end, asleep) = after(&starved);
+    assert!(rms(&ring) > 30.0 * quiet.max(1e-5), "starved: {} over {quiet}", rms(&ring));
+    assert!(end == 0.0 && asleep, "the squeal dies with the wake: {end}");
+    let (_, want) = pedals::fuzz_squeal(0.6, 0.3, 0.2);
+    let got = dominant(&ring);
+    assert!((got / want).log2().abs() < 0.75, "the squeal's pitch {got} hz, its path's {want} hz");
+    // The gate, turned up, shuts the squeal out.
+    let (ring, ..) = after(&[("fuzz_stab", 0.2), ("fuzz_gate", 1.0)]);
+    assert!(rms(&ring) < 1e-4, "gated: {}", rms(&ring));
+    // Never played: never a sound.
+    let mut a = amp(&clean(&[("fuzz", 1.0), ("fuzz_stab", 0.0), ("gain", 11.0), ("wah", 1.0)]));
+    assert!(run(&mut a, &vec![0.0; 48_000], 512).iter().all(|v| *v == 0.0));
+}
+
+#[test]
+fn the_pedals_order_is_heard_and_their_switches_do_not_click() {
+    let both = |order: f32| clean(&[("wah", 1.0), ("fuzz", 1.0), ("order", order), ("fuzz_drive", 0.8), ("wah_peak", 0.8)]);
+    // The wah before the fuzz is fuzzed flat; after it, its peak stands out of the fuzz.
+    let crest = |order: f32| {
+        let y = steady(&both(order), 110.0, 0.3);
+        peak(&y) / rms(&y)
+    };
+    assert!((crest(0.0) - crest(1.0)).abs() > 0.1, "wah first {}, fuzz first {}", crest(0.0), crest(1.0));
+    // A quiet low tone; each switch thrown in turn: no step much larger than the tone's own.
+    let x = sine(110.0, 0.1, (0.4 * SR) as usize);
+    let step = |y: &[f32]| y.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    for (id, v) in [("wah", 1.0), ("fuzz", 1.0), ("order", 1.0), ("gain", 6.0), ("wah", 0.0), ("fuzz", 0.0), ("gain", 0.0)] {
+        let mut a = amp(&both(0.0));
+        let before = run(&mut a, &x, 256);
+        let own = step(&before[before.len() / 2..]);
+        let mut b = amp(&both(0.0));
+        if id != "order" {
+            // From the other state of the switch.
+            let other = if id == "gain" { 6.0 } else { 1.0 };
+            b.set_param(id, if v > 0.0 { 0.0 } else { other });
+            b.reset();
+        }
+        let settled = run(&mut b, &x, 256);
+        b.set_param(id, v);
+        let thrown = run(&mut b, &x, 256);
+        let around = step(&settled[settled.len() / 2..]).max(own).max(step(&thrown[thrown.len() / 2..]));
+        assert!(step(&thrown[..4800]) < 4.0 * around + 0.01, "{id} to {v}: a step of {} where the tone's is {around}", step(&thrown[..4800]));
+    }
+}
+
+#[test]
+fn the_floor_costs_little_enough() {
+    let secs = 10.0;
+    let x = riff(secs);
+    let mut a = amp(&[("normal", 0.8), ("cab", 2.0), ("gain", 6.0), ("wah", 1.0), ("fuzz", 1.0)]);
+    let start = std::time::Instant::now();
+    for l in x.chunks(512) {
+        let mut io = vec![l.to_vec(), l.to_vec()];
+        a.process(&mut io, l.len());
+    }
+    let took = start.elapsed().as_secs_f32();
+    eprintln!("tg-stack with its floor: {secs} s at 48 kHz in {took:.3} s: {:.0}× realtime", secs / took);
+    assert!(secs / took > 3.0, "{:.1}× realtime", secs / took);
+}
