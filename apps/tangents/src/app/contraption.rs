@@ -9,7 +9,7 @@
 //! an exciter…) which moves the same two parameters its pad does, through the same bound control.
 //! Everything well beside it is the app's, as if the view were not there. Under it are a few of the
 //! device's controls and the aura: how far the arrangement round it is dimmed (never the toolbar,
-//! the rail or the panel; kept in the prefs).
+//! the rail or the panel), and whether the notes that strike it are seen to; the two are kept in the prefs.
 //!
 //! **The hand** goes to the device as control changes on its track's channel, as tg-pop's does,
 //! preceded by which of the track's devices it is on (see `contraption::hand`).
@@ -26,7 +26,7 @@ use crate::model::matrix::Target as Axis;
 use crate::model::mix::Channel;
 use crate::model::project::Prefs;
 use crate::model::theme::CurveColour;
-use crate::ui::contraption3d::{self, Hand, Handle, Kick, float, scene};
+use crate::ui::contraption3d::{self, Hand, Handle, float, scene};
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::place_pad::Mark;
 use crate::ui::synth_pads::Which;
@@ -35,11 +35,12 @@ use crate::ui::xy::XyInput;
 use iced::Element;
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, EXCITER_NOTE, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at};
+use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, EXCITER_NOTE, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::pop::aim_value;
 use soundcraft_dsp::plugins::workshop::{self, WORKSHOP_ID};
 use soundcraft_engine::model::TrackId;
+use soundcraft_mix::INSTRUMENT_SLOT;
 use std::path::Path;
 
 /// Where a contraption stands: a channel's instrument (no slot), or one of its inserts.
@@ -157,6 +158,8 @@ pub enum ConMsg {
     /// How far the app round it is dimmed; let go: kept.
     Aura(f32),
     AuraDone,
+    /// Whether the notes that strike it are seen to.
+    Animate(bool),
     Load(Seat, Preset),
     /// The name to save under, as it is typed.
     Name(String),
@@ -178,6 +181,8 @@ pub struct ContraptionState {
     pub bench: Bench,
     /// How far the app round it is dimmed, 0 … 1.
     pub aura: f32,
+    /// Whether the notes that strike it are seen to.
+    pub animate: bool,
     pub name: String,
     /// The user's contraptions, as last read.
     pub mine: Vec<Saved>,
@@ -187,10 +192,11 @@ pub struct ContraptionState {
 }
 
 impl ContraptionState {
-    /// `aura`: as the prefs have it.
-    pub fn new(data: Option<&Path>, aura: Option<f32>) -> ContraptionState {
-        let aura = aura.filter(|a| a.is_finite()).unwrap_or(AURA).clamp(0.0, 1.0);
-        ContraptionState { mine: data.map(contraptions::list).unwrap_or_default(), aura, ..ContraptionState::default() }
+    /// The aura and whether notes are seen: as the prefs have them.
+    pub fn new(data: Option<&Path>, prefs: Option<&Prefs>) -> ContraptionState {
+        let animate = prefs.is_none_or(|p| !p.contraption_notes_still);
+        let aura = prefs.and_then(|p| p.contraption_aura).filter(|a| a.is_finite()).unwrap_or(AURA).clamp(0.0, 1.0);
+        ContraptionState { mine: data.map(contraptions::list).unwrap_or_default(), aura, animate, ..ContraptionState::default() }
     }
 }
 
@@ -368,12 +374,10 @@ impl Tangents {
             ConMsg::Tab(t) => self.contraption.tab = t,
             ConMsg::Bench(b) => self.contraption.bench = b,
             ConMsg::Aura(a) => self.contraption.aura = a.clamp(0.0, 1.0),
-            ConMsg::AuraDone => {
-                if let Some(store) = &self.projects.store {
-                    let prefs = Prefs { contraption_aura: Some(self.contraption.aura), ..store.prefs() };
-                    let r = store.write_prefs(&prefs);
-                    self.report(r);
-                }
+            ConMsg::AuraDone => self.con_keep_view(),
+            ConMsg::Animate(on) => {
+                self.contraption.animate = on;
+                self.con_keep_view();
             }
             ConMsg::Load(seat, preset) => {
                 let values = match &preset {
@@ -526,6 +530,22 @@ impl Tangents {
         [theme::OUTER + side + theme::GAP, super::tool_row::TOP, settings + pane, theme::BOTTOM_SPACE]
     }
 
+    /// Keeps how the view is set for the next start.
+    fn con_keep_view(&mut self) {
+        if let Some(store) = &self.projects.store {
+            let c = &self.contraption;
+            let prefs = Prefs { contraption_aura: Some(c.aura), contraption_notes_still: !c.animate, ..store.prefs() };
+            let r = store.write_prefs(&prefs);
+            self.report(r);
+        }
+    }
+
+    /// What the device at `seat`, on `track`, was last heard to do (none: it has not sounded yet).
+    fn con_sounds(&self, track: TrackId, seat: Seat) -> Option<ContraptionReading> {
+        let (shown, slot) = seat.slot.map_or((&self.meters.fx, INSTRUMENT_SLOT), |s| (self.displays(seat.ch, s), s));
+        shown.contraptions.get(&track)?.iter().flatten().find(|(s, _)| *s == slot).map(|(_, r)| *r)
+    }
+
     /// The window's floating layer, while a contraption is out.
     pub(super) fn con_layer(&self) -> Option<Element<'_, Message>> {
         let seat = self.con_seat()?;
@@ -533,12 +553,6 @@ impl Tangents {
         let track = self.studio.channel_track(seat.ch)?;
         let (plate, insert) = (info.id == PLATE_ID, seat.slot.is_some());
         let axes: Vec<_> = marks(&c, plate, insert).iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
-        // What was struck last, on the track's own channel or a live key.
-        let channel = self.studio.audition_channel(track).saturating_sub(1);
-        let kick = self.audition.held().last_note_on(|_, c| c == channel).filter(|_| !self.con_manually(seat));
-        let kick = kick.map(|(at, note, velocity)| Kick { at, note, velocity: f32::from(velocity.min(127)) / 127.0 });
-        // An insert's sheet shivers with what its channel plays.
-        let shake = if insert && self.player.is_playing() { self.meters.tracks.get(&track).map_or(0.0, |m| m.level) } else { 0.0 };
         let room = self.con_room();
         // (A session's page has no arrangement to dim.)
         let arranging = self.sess.arr.is_none() && self.sess.page.is_none();
@@ -549,8 +563,8 @@ impl Tangents {
             inlay: theme::curve_ink(CurveColour::Pink),
             dark: theme::is_dark(),
             handles: Self::con_handles(&c, plate, insert),
-            kick,
-            shake,
+            sounds: self.con_sounds(track, seat),
+            animate: self.contraption.animate,
             aura: if arranging { self.contraption.aura } else { 0.0 },
             room,
             back: theme::background(),
@@ -571,11 +585,12 @@ impl Tangents {
     /// `workshop` (the first instrument plays tg-workshop), `workshop:<preset>` (so, with one of
     /// its own presets by number), `workshop-<bench>` (so, that part of the bench); each with
     /// `-open` after it: its contraption floating. `plate-manually`, `plate-fx-manually`: struck
-    /// "manually", its exciters shown.
+    /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played.
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
         let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
+        let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
         let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
         let t = self.studio.synth;
@@ -605,6 +620,11 @@ impl Tangents {
         if manually {
             self.con_msg(ConMsg::Manually(seat));
             self.con_msg(ConMsg::Tab(PlateTab::Exciters));
+        }
+        if let (true, Some(slot)) = (sounding, seat.slot) {
+            let r = ContraptionReading { shake: 0.4, ..ContraptionReading::default() };
+            self.meters.fx.contraptions.insert(t, [Some((slot, r)), None, None]);
+            self.meters.frozen = true;
         }
         if open {
             self.con_show(seat);

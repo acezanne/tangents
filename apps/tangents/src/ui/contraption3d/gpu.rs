@@ -9,6 +9,7 @@
 //! last picture is put over the app.
 
 use super::mesh::{Mesh, STRIDE};
+use super::waves::LEVELS;
 use crate::ui::object3d::gpu::{Frame, Shared, Targets, UNIFORM_BYTES, composite, uniform_entry};
 use crate::ui::trim3d::Use;
 use iced::wgpu;
@@ -23,7 +24,8 @@ pub const MAX_INDICES: usize = 393_216;
 /// As the shader has them.
 pub const SHEETS: usize = 3;
 pub const SOLIDS: usize = 16;
-const SCENE_FLOATS: usize = 4 * (6 + 2 * SHEETS + 2 * SOLIDS);
+pub const WAVE_FLOATS: usize = 8 + LEVELS;
+const SCENE_FLOATS: usize = 4 * (6 + 2 * SHEETS + 2 * SOLIDS) + WAVE_FLOATS;
 
 /// The app round the contraption dimmed: how much (0 … 1), round what (the contraption, and its
 /// controls: `bar`, empty while there are none; the two in one shape), and where it may be
@@ -54,6 +56,8 @@ pub struct Scene {
     /// The floor's height, and how dark the shadow on it is.
     pub ground: [f32; 2],
     pub aura: Aura,
+    /// The rings running out from the transducer (see `Waves::floats`; none: all 0).
+    pub waves: [f32; WAVE_FLOATS],
 }
 
 impl Scene {
@@ -74,7 +78,8 @@ impl Scene {
         for (a, b, r, part) in &self.solids[..solids] {
             f.extend([a[0], a[1], a[2], *r, b[0], b[1], b[2], *part]);
         }
-        f.resize(SCENE_FLOATS, 0.0);
+        f.resize(SCENE_FLOATS - WAVE_FLOATS, 0.0);
+        f.extend(self.waves);
         f.into_iter().flat_map(f32::to_le_bytes).collect()
     }
 }

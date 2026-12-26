@@ -27,7 +27,7 @@ fn every_contraption_fits_its_buffers_and_its_view() {
     for c in PRESETS.iter().map(|p| p.contraption).chain([full(), Contraption::EMPTY]) {
         let l = Layout::of(&c);
         let handles: Vec<Handle> = (0..14).map(|i| Handle { mark: crate::ui::place_pad::Mark::Exciter, body: i % BODIES, at: [0.5, 0.5] }).collect();
-        let mesh = build(&c, &l, &[Motion::default(); BODIES], &handles, [0.0; 2], true);
+        let mesh = build(&c, &l, &[Motion::default(); BODIES], &handles, Moves::default(), true);
         assert!(
             mesh.vertices.len() <= MAX_VERTICES && mesh.indices.len() <= MAX_INDICES,
             "{} vertices, {} indices",
@@ -77,7 +77,7 @@ fn what_is_struck_moves_and_comes_to_rest() {
         let c = &p.contraption;
         let feel = Feel::of(c);
         let mut s = Sim::default();
-        s.note(c, &feel, 60, 1.0);
+        s.trigger(c, &feel, 0, 1.0);
         s.trigger(c, &feel, 1, 1.0);
         for b in 0..BODIES {
             s.knock(&feel, b, [0.2, 0.3], 1.0);
@@ -93,6 +93,83 @@ fn what_is_struck_moves_and_comes_to_rest() {
         }
         assert!(frames > 20 && frames < 60 * 60, "{}: still after {frames} frames", p.name);
     }
+}
+
+fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, ()> {
+    let contraption = PRESETS[1].contraption;
+    let t = contraption.transducer.at;
+    View {
+        contraption,
+        springs: false,
+        body: Color::WHITE,
+        inlay: Color::WHITE,
+        dark: true,
+        handles: vec![Handle { mark: Mark::Transducer, body: t.body.unwrap(), at: [t.x, t.y] }],
+        sounds: Some(sounds),
+        animate,
+        aura: 0.0,
+        room: [0.0; 4],
+        back: Color::BLACK,
+        on_hand: |_| (),
+        on_mark: Box::new(|_, _| ()),
+    }
+}
+
+/// Every strike by a note since the last frame is seen, once; not those before the first, nor a count
+/// begun again, nor any while they are to be left still.
+#[test]
+fn what_notes_strike_is_seen_to_be_struck() {
+    let now = Instant::now();
+    let mut r = ContraptionReading::default();
+    r.exciters[0] = (u32::MAX, 0.8);
+    let mut state = State::default();
+    watched(r, true).redraw(&mut state, now);
+    assert!(!state.sim.moving(), "struck before it was looked at");
+    r.exciters[0].0 = 1;
+    watched(r, true).redraw(&mut state, now);
+    assert!(state.sim.dips[0].at > 0.0 && state.sim.dips[1].at == 0.0 && state.sim.bodies[0].lift.speed != 0.0);
+    // Two by place at once: as far as both push it.
+    let pushed = |places: u32| {
+        let mut state = State::default();
+        let mut r = ContraptionReading { places: 6, struck: [(Place::on(0, 0.3, 0.3), 1.0); SEEN], ..Default::default() };
+        watched(r, true).redraw(&mut state, now);
+        r.places += places;
+        watched(r, true).redraw(&mut state, now);
+        assert_eq!(state.sim.dips[0].at, 0.0);
+        state.sim.bodies[0].lift.speed.abs()
+    };
+    assert!(pushed(1) > 0.0 && pushed(2) > 1.5 * pushed(1) && pushed(100_000) == 0.0);
+    let mut still = State::default();
+    watched(r, false).redraw(&mut still, now);
+    r.exciters[0].0 = 9;
+    watched(r, false).redraw(&mut still, now);
+    assert!(!still.sim.moving(), "left still");
+    watched(r, true).redraw(&mut still, now);
+    assert!(!still.sim.moving(), "and not made up for later");
+}
+
+/// While the transducer plays rings run out from it, the loudest where it was loud; then all is still.
+#[test]
+fn rings_run_out_from_the_transducer_and_die_away() {
+    let mut now = Instant::now();
+    let mut state = State::default();
+    let mut frame = |state: &mut State, shake: f32| {
+        now += std::time::Duration::from_millis(16);
+        watched(ContraptionReading { shake, ..Default::default() }, true).redraw(state, now).is_some()
+    };
+    assert!(!frame(&mut state, 0.0));
+    (0..12).for_each(|_| assert!(frame(&mut state, 0.5)));
+    // (The levels follow eight numbers about where they are.)
+    let far = |s: &State| s.waves.floats([0.0; 3], 0.1)[8..].iter().rposition(|l| *l > 0.0);
+    let near = far(&state);
+    (0..12).for_each(|_| assert!(frame(&mut state, 0.0)));
+    assert!(far(&state) > near && state.waves.floats([0.0; 3], 0.1)[8] == 0.0, "on their way, and none after them");
+    let v = watched(ContraptionReading::default(), true);
+    let l = Layout::of(&v.contraption);
+    let (at, r) = scene::transducer(&l, &[Motion::default(); BODIES], &v.handles).unwrap();
+    assert!(r > 0.0 && (0..3).all(|k| at[k] >= l.min[k] - 1e-3 && at[k] <= l.max[k] + 1e-3), "{at:?} in {:?} {:?}", l.min, l.max);
+    let frames = (0..60 * 60).take_while(|_| frame(&mut state, 0.0)).count();
+    assert!(frames < 60 * 60 && !state.waves.moving());
 }
 
 /// An exciter waits close over the plate, a third of its head's width whatever its weight, and comes

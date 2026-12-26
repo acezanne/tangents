@@ -35,6 +35,13 @@ struct Scene {
     ground: vec4<f32>,
     sheets: array<Sheet, SHEETS>,
     solids: array<Solid, SOLIDS>,
+    // The rings from the transducer (see `wave_at`): where from; w: how far out they start.
+    wave: vec4<f32>,
+    // x: where in its swing the transducer is, y: a turn's length in radians a unit, z: the levels to
+    // a unit, w: how long ago the second level was, a share of the time between two.
+    ring: vec4<f32>,
+    // How loud it was, the newest first.
+    levels: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(2) var<uniform> s: Scene;
@@ -360,6 +367,32 @@ fn wood(i: Seen, light: vec3<f32>, k: vec2<f32>) -> vec3<f32> {
     return base * light + shine * schlick(vec3<f32>(0.04), nv) * mix(0.4, 1.0, k.x) * 1.2;
 }
 
+// The rings that run out over a sheet from the transducer: how it slopes at `p` for them (x, z), and how
+// high they are there (−1 … 1).
+fn wave_at(p: vec3<f32>) -> vec3<f32> {
+    let d = p.xz - s.wave.xz;
+    let r = length(d);
+    let out = r - s.wave.w;
+    // Another sheet's, or under the transducer.
+    if (out < 0.0 || abs(p.y - s.wave.y) > 0.12) {
+        return vec3<f32>(0.0);
+    }
+    // What sounded when what is here now set out.
+    let age = out * s.ring.z;
+    var x = max(age - s.ring.w, 0.0) + 1.0;
+    if (age < s.ring.w) {
+        x = age / s.ring.w;
+    }
+    let k = i32(x);
+    if (k > 14) {
+        return vec3<f32>(0.0);
+    }
+    let a = mix(s.levels[k / 4][k % 4], s.levels[(k + 1) / 4][(k + 1) % 4], fract(x)) * smoothstep(0.0, 0.03, out) * exp(-2.2 * out)
+        * (1.0 - smoothstep(10.0, 15.0, x));
+    let turn = r * s.ring.y - s.ring.x;
+    return vec3<f32>(d / r * a * cos(turn), a * sin(turn));
+}
+
 @fragment
 fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let eye = into(u.eye.xyz - u.model[3].xyz);
@@ -376,6 +409,12 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     i.sheet = f.part > 31.5;
     let part = i32(f.part + 0.5) % 32;
     let l = into(KEY);
+    var ring = 0.0;
+    if (i.sheet && i.n.y > 0.5 && s.ring.y > 0.0) {
+        let w = wave_at(i.p);
+        i.n = normalize(i.n - vec3<f32>(w.x, 0.0, w.y) * 0.13);
+        ring = w.z;
+    }
     var k = vec2<f32>(1.0);
     if (i.sheet) {
         k = lit_at(i.p, i.n, l);
@@ -474,7 +513,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
                 + around(i.p, r, 0.42) * schlick(vec3<f32>(0.05), nv) * 0.8;
         }
     }
-    return vec4<f32>(encode(tone(c)), 1.0);
+    return vec4<f32>(encode(tone(c * (1.0 + 0.3 * ring))), 1.0);
 }
 
 // ---- the shadow on the floor far under it ----------------------------------------------------------
