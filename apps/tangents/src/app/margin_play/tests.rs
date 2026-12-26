@@ -411,6 +411,144 @@ mod window {
     }
 }
 
+// ---- played on a device or the computer keyboard ----------------------------------------------
+
+/// What plays a pitch of the phrase.
+#[derive(Clone, Copy, Debug)]
+enum From {
+    Device,
+    Keys,
+}
+
+/// The same app with a stand-in device plugged in and note input on.
+fn live_app() -> Tangents {
+    let mut a = canvas_app();
+    a.audition.stand_in_devices(&["a keyboard"]);
+    a.press_note_input();
+    a
+}
+
+fn live(a: &mut Tangents, from: From, pitch: u8, down: bool) {
+    match from {
+        From::Device => {
+            let ports = std::sync::Arc::clone(a.audition.feed().ports());
+            let port = (0..u8::MAX).find(|i| ports.name(*i) == Some("a keyboard")).expect("plugged in");
+            a.live.ear().hear(port, &[if down { 0x90 } else { 0x80 }, pitch, 70]);
+        }
+        From::Keys => {
+            use crate::app::computer_keys::{KeyAct, act, pitch as pitch_of};
+            use iced::keyboard::{self, Key, Location, Modifiers, key::Code, key::Physical};
+            let (root, mode) = a.studio.key();
+            let codes = [Code::KeyA, Code::KeyS, Code::KeyD, Code::KeyF, Code::KeyG, Code::KeyQ, Code::KeyW, Code::KeyE, Code::KeyR, Code::KeyT];
+            let plays = |c: &Code| matches!(act(*c), Some(KeyAct::Note { octave, step }) if pitch_of(root, &mode, octave, step) == Some(pitch));
+            let code = codes.into_iter().find(plays).unwrap_or_else(|| panic!("a key for {pitch}"));
+            let key = Key::Character("x".into());
+            let (modified_key, physical_key, location, modifiers) = (key.clone(), Physical::Code(code), Location::Standard, Modifiers::empty());
+            let _ = a.update(Message::Key(if down {
+                keyboard::Event::KeyPressed { key, modified_key, physical_key, location, modifiers, text: None, repeat: false }
+            } else {
+                keyboard::Event::KeyReleased { key, modified_key, physical_key, location, modifiers }
+            }));
+        }
+    }
+    let _ = a.update(Message::Tick(Instant::now()));
+}
+
+/// The strip's `phrase`, played on `from`.
+fn live_phrase(a: &mut Tangents, from: From) {
+    let [low, up, last] = [played()[0].pitch, played()[1].pitch, played()[2].pitch];
+    at(a, 0);
+    at(a, 10);
+    live(a, from, low, true);
+    at(a, 2 * S + 12);
+    live(a, from, up, true);
+    live(a, from, low, false);
+    at(a, Q - 9);
+    live(a, from, up, false);
+    at(a, 2 * Q + 20);
+    live(a, from, last, true);
+    at(a, 3 * Q + 30);
+    live(a, from, last, false);
+}
+
+#[test]
+fn notes_from_a_device_or_the_computer_keyboard_are_suggested_as_the_strips() {
+    let mut s = canvas_app();
+    phrase(&mut s);
+    let want: Vec<_> = s.strip_ghost().0.into_iter().map(|s| (s.inst, s.anchors)).collect();
+    for from in [From::Device, From::Keys] {
+        let mut a = live_app();
+        // Stopped: nothing is captured.
+        live(&mut a, from, played()[0].pitch, true);
+        live(&mut a, from, played()[0].pitch, false);
+        assert!(a.strip_ghost().0.is_empty());
+        live_phrase(&mut a, from);
+        let (ghost, past) = a.strip_ghost();
+        assert!(!past && a.strip_tip_shows());
+        assert_eq!(ghost.into_iter().map(|s| (s.inst, s.anchors)).collect::<Vec<_>>(), want, "{from:?}");
+        // Tab keeps it, autorepeat goes on from there.
+        let _ = a.update(Message::AutoTab);
+        assert_eq!(rendered(&a), played(), "{from:?}");
+        assert!(a.ar.suggest.is_some() && a.strip_ghost().0.is_empty());
+        // Escape lets the next one go.
+        live(&mut a, from, played()[0].pitch, true);
+        assert!(!a.strip_ghost().0.is_empty() && a.ar.suggest.is_none());
+        live(&mut a, from, played()[0].pitch, false);
+        let _ = a.update(Message::Escape);
+        assert!(a.mplay.round.notes.is_empty());
+    }
+}
+
+#[test]
+fn a_live_note_ends_where_the_loop_turns_and_tab_waits_for_it() {
+    for from in [From::Device, From::Keys] {
+        let mut a = live_app();
+        let total = a.studio.total_ticks();
+        let p = played()[0].pitch;
+        at(&mut a, total - 2 * Q);
+        live(&mut a, from, p, true);
+        assert!(a.strip_tab() && a.canvas.shapes.is_empty(), "held: tab waits");
+        at(&mut a, total - 10);
+        at(&mut a, 20);
+        assert!(a.mplay.round.notes.is_empty(), "a new round");
+        assert_eq!(a.mplay.kept.len(), 1);
+        let n = a.mplay.kept[0].notes[0];
+        assert_eq!((n.pitch, n.to), (p, Some(total)), "cut at the end");
+        live(&mut a, from, p, false);
+        assert!(a.mplay.round.notes.is_empty() && a.mplay.live.is_empty());
+    }
+}
+
+#[test]
+fn a_chord_played_live_is_kept_whole() {
+    let mut a = live_app();
+    let chord = [48, 51, 55];
+    at(&mut a, 0);
+    chord.iter().for_each(|p| live(&mut a, From::Device, *p, true));
+    at(&mut a, Q);
+    chord.iter().for_each(|p| live(&mut a, From::Device, *p, false));
+    let _ = a.update(Message::AutoTab);
+    assert_eq!(rendered(&a), chord.map(|pitch| NoteKey { pitch, start: 0, length: Q }));
+}
+
+#[test]
+fn live_notes_for_another_instrument_or_a_lost_key_stay_out_of_the_round() {
+    let mut a = live_app();
+    at(&mut a, 0);
+    // Its release never comes: the device is pulled out.
+    live(&mut a, From::Device, 48, true);
+    assert_eq!(a.mplay.live.len(), 1);
+    a.audition.stand_in_devices(&[]);
+    at(&mut a, Q);
+    assert!(a.mplay.live.is_empty() && a.mplay.round.notes.iter().all(|n| n.to.is_some()));
+    let n = a.mplay.round.notes.len();
+    a.audition.stand_in_devices(&["a keyboard"]);
+    // A piano roll instrument is edited: the devices play that.
+    let _ = a.update(Message::AddRollTrack);
+    live(&mut a, From::Device, 50, true);
+    assert_eq!((a.mplay.round.notes.len(), a.mplay.live.len()), (n, 0));
+}
+
 #[test]
 fn the_strip_keeps_curves_or_steps_as_set_the_same_notes() {
     let kept = |steps: bool| {

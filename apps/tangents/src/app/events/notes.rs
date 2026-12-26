@@ -1,4 +1,4 @@
-//! The events lane's notes in: MIDI notes played on the devices (see `tap`), kept whether a
+//! The events lane's notes in: notes played on the devices and the computer keyboard (see `tap`), kept whether a
 //! track is armed or not, with their velocities; the sustain pedal holds them on as it does a
 //! take (a key let go while it is down ends when it comes up).
 //!

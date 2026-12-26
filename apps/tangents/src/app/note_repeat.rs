@@ -78,7 +78,8 @@ impl Tangents {
                 self.audition.repeat().set_grid(None);
                 for k in &mut self.rolls_ui.keys.held {
                     k.sounds = false;
-                    self.audition.key_up(k.channel, k.pitch);
+                    self.audition.repeat().let_go(k.channel.clamp(1, 16) - 1, k.pitch);
+                    self.live.quiet(k.channel, k.pitch);
                 }
             }
             None => {}

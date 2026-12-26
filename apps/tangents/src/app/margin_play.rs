@@ -17,6 +17,11 @@
 //! instrument it was played on. Stopping keeps the round as it is (the ghost stays, ready to be
 //! kept); starting again begins a new one.
 //!
+//! **Played elsewhere.** Notes played on the active canvas instrument from a MIDI device or the
+//! computer keyboard join the round as the strip's do (they sound by their own way; see
+//! `live_keys` for how they come here). Several may be held at once: a chord's notes lie on
+//! lines of their own (`mp::lines`).
+//!
 //! **Keeping.** Tab, once nothing is held, makes the ghost shown real: one undo step, the
 //! shapes (several, grouped, where the playing had gaps) on the instrument the round was played
 //! on, selected; autorepeat then suggests their repeats as for a shape drawn, so the next tab
@@ -34,6 +39,7 @@
 //! project.
 
 use crate::ui::theme::Typeset as _;
+use super::events::tap::Raw;
 use super::{Message, Tangents};
 use crate::model::margin_play::{self as mp, Played, Round};
 use crate::model::shapes::Shape;
@@ -71,6 +77,10 @@ struct Held {
 #[derive(Default)]
 pub struct MarginPlay {
     held: Option<Held>,
+    /// The notes held on the devices and the computer keyboard, and the port each came on.
+    live: Vec<(u8, Held)>,
+    /// What came from there, on its way (empty between updates).
+    heard: Vec<Raw>,
     /// The round being played, and the kept ones (oldest first).
     pub round: Round,
     pub kept: Vec<Round>,
@@ -125,36 +135,129 @@ impl Tangents {
         self.strip_follow();
         self.strip_release();
         let Some((pitch, channel, inst)) = self.strip_pitch(d, free) else { return };
+        self.audition.key_down(channel, pitch, mp::VELOCITY);
+        let open = self.strip_began(pitch, inst, self.head_ticks());
+        self.mplay.held = Some(Held { pitch, channel, inst, open });
+    }
+
+    /// A note was struck on canvas instrument `inst` at `at`, on the strip or elsewhere; true
+    /// when it is in the round.
+    fn strip_began(&mut self, pitch: u8, inst: usize, at: i64) -> bool {
         // Playing dismisses autorepeat's ghosts.
         self.autorepeat_dismiss();
-        self.audition.key_down(channel, pitch, mp::VELOCITY);
         let open = self.playing();
         if open {
-            self.strip_note_on(pitch, inst);
+            self.strip_note_on(pitch, inst, at);
         }
-        self.mplay.held = Some(Held { pitch, channel, inst, open });
         self.mplay.touched = Some(Instant::now());
         self.mplay.done = false;
         self.mplay.shown = None;
+        open
     }
 
-    /// A note starts in the round at the playhead (a round of another instrument is kept first).
-    fn strip_note_on(&mut self, pitch: u8, inst: usize) {
+    /// Held note `h` was let go at `at`.
+    fn strip_ended(&mut self, h: Held, at: i64) {
+        if h.open {
+            self.strip_note_off(h.pitch, at);
+        }
+        self.mplay.touched = Some(Instant::now());
+    }
+
+    /// A note starts in the round at `at` (a round of another instrument is kept first).
+    fn strip_note_on(&mut self, pitch: u8, inst: usize, at: i64) {
         let m = &mut self.mplay;
         if m.round.inst != inst && !m.round.notes.is_empty() {
             let done = std::mem::take(&mut m.round);
             mp::keep(&mut m.kept, done);
         }
         m.round.inst = inst;
-        let from = self.head_ticks().clamp(0, self.studio.total_ticks());
+        let from = at.clamp(0, self.studio.total_ticks());
         self.mplay.round.notes.push(Played { pitch, from, to: None });
     }
 
-    /// The round's held note ends at `at`.
-    fn strip_note_off(&mut self, at: i64) {
-        if let Some(n) = self.mplay.round.notes.iter_mut().rev().find(|n| n.to.is_none()) {
+    /// The round's held note of `pitch` ends at `at`.
+    fn strip_note_off(&mut self, pitch: u8, at: i64) {
+        if let Some(n) = self.mplay.round.notes.iter_mut().rev().find(|n| n.to.is_none() && n.pitch == pitch) {
             n.to = Some(at.max(n.from));
         }
+    }
+
+    /// Every note held in the round ends there at `at`; what is held is in it no more.
+    fn strip_close(&mut self, at: i64) {
+        for n in self.mplay.round.notes.iter_mut().filter(|n| n.to.is_none()) {
+            n.to = Some(at.max(n.from));
+        }
+        self.strip_shut();
+    }
+
+    /// What is held is in the round no more.
+    fn strip_shut(&mut self) {
+        let m = &mut self.mplay;
+        m.held.iter_mut().chain(m.live.iter_mut().map(|l| &mut l.1)).for_each(|h| h.open = false);
+    }
+
+    /// Whether a note is held, on the strip or elsewhere.
+    fn strip_holding(&self) -> bool {
+        self.mplay.held.is_some() || !self.mplay.live.is_empty()
+    }
+
+    // ---- played elsewhere -------------------------------------------------------------------
+
+    /// The notes played on the devices and the computer keyboard since the last update.
+    fn strip_listen(&mut self) {
+        let mut raw = std::mem::take(&mut self.mplay.heard);
+        self.live.ear().canvas().drain(&mut raw);
+        if !raw.is_empty() {
+            let now = self.head_ticks();
+            let per_sec = self.studio.bpm() / 60.0 * soundcraft_time::TICKS_PER_QUARTER as f64;
+            let wall = Instant::now();
+            for m in raw.drain(..) {
+                let at = now - (wall.saturating_duration_since(m.when).as_secs_f64() * per_sec).round() as i64;
+                match (m.kind(), m.bytes) {
+                    (0x90, [_, pitch, vel]) if vel > 0 => self.live_began(m.port, m.channel() + 1, pitch, at),
+                    (0x80 | 0x90, [_, pitch, _]) => self.live_ended(m.port, m.channel() + 1, pitch, at),
+                    _ => {}
+                }
+            }
+        }
+        self.mplay.heard = raw;
+        // A key whose release never came (its device was pulled out) is held no more.
+        if !self.mplay.live.is_empty() {
+            let keys = std::sync::Arc::clone(self.audition.held());
+            let gone = |l: &(u8, Held)| !keys.pitches(|p, c| (p, c + 1) == (l.0, l.1.channel)).contains(&l.1.pitch);
+            self.live_drop(gone);
+        }
+    }
+
+    fn live_began(&mut self, port: u8, channel: u8, pitch: u8, at: i64) {
+        let track = if port == self.live.port() { Some(self.studio.synth) } else { self.live_track().0 };
+        let inst = self.studio.active;
+        // Only what plays the canvas instrument in front.
+        if track.is_none() || self.studio.instruments().get(inst).map(|i| i.track) != track {
+            return;
+        }
+        self.live_ended(port, channel, pitch, at);
+        let open = self.strip_began(pitch, inst, at);
+        self.mplay.live.push((port, Held { pitch, channel, inst, open }));
+    }
+
+    fn live_ended(&mut self, port: u8, channel: u8, pitch: u8, at: i64) {
+        let Some(i) = self.mplay.live.iter().position(|(p, h)| (*p, h.channel, h.pitch) == (port, channel, pitch)) else { return };
+        let (_, h) = self.mplay.live.swap_remove(i);
+        self.strip_ended(h, at);
+    }
+
+    /// The live notes that are `gone` end now.
+    fn live_drop(&mut self, gone: impl Fn(&(u8, Held)) -> bool) {
+        let ended: Vec<_> = self.mplay.live.extract_if(.., |l| gone(l)).collect();
+        for (_, h) in ended {
+            self.strip_ended(h, self.strip_now());
+        }
+    }
+
+    /// The playhead, or where it stopped.
+    fn strip_now(&self) -> i64 {
+        if self.playing() { self.head_ticks() } else { self.mplay.last.unwrap_or_else(|| self.head_ticks()) }
     }
 
     fn strip_move(&mut self, d: f64, free: bool) {
@@ -170,9 +273,9 @@ impl Tangents {
         if open {
             let now = self.head_ticks();
             if h.open {
-                self.strip_note_off(now);
+                self.strip_note_off(h.pitch, now);
             }
-            self.strip_note_on(pitch, inst);
+            self.strip_note_on(pitch, inst, now);
         }
         self.mplay.held = Some(Held { pitch, channel, inst, open });
         self.mplay.touched = Some(Instant::now());
@@ -182,11 +285,7 @@ impl Tangents {
     pub(super) fn strip_release(&mut self) {
         let Some(h) = self.mplay.held.take() else { return };
         self.audition.key_up(h.channel, h.pitch);
-        if h.open {
-            let now = if self.playing() { self.head_ticks() } else { self.mplay.last.unwrap_or_else(|| self.head_ticks()) };
-            self.strip_note_off(now);
-        }
-        self.mplay.touched = Some(Instant::now());
+        self.strip_ended(h, self.strip_now());
     }
 
     /// After every message: the transport followed. Starting begins a round; going back (the loop
@@ -195,6 +294,10 @@ impl Tangents {
         // Another instrument in front: the held note ends.
         if self.mplay.held.is_some_and(|h| h.inst != self.studio.active) {
             self.strip_release();
+        }
+        let active = self.studio.active;
+        if self.mplay.live.iter().any(|l| l.1.inst != active) {
+            self.live_drop(|l| l.1.inst != active);
         }
         let playing = self.playing();
         let now = self.head_ticks();
@@ -205,30 +308,24 @@ impl Tangents {
                 // Gone round: a note held ends where the loop turned (at the end, going round
                 // the whole arrangement).
                 let last = self.mplay.last.unwrap_or(total);
-                self.strip_note_off(if last >= total / 2 { total } else { last });
+                self.strip_close(if last >= total / 2 { total } else { last });
                 self.strip_new_round();
             }
             (true, false) => {
                 let at = self.mplay.last.unwrap_or(now);
-                if self.mplay.held.is_some_and(|h| h.open) {
-                    self.strip_note_off(at);
-                }
-                if let Some(h) = &mut self.mplay.held {
-                    h.open = false;
-                }
+                self.strip_close(at);
             }
             _ => {}
         }
         self.mplay.was_playing = playing;
         self.mplay.last = playing.then_some(now);
+        self.strip_listen();
     }
 
     /// The round ends (kept if it has notes) and a new one begins; a held note is in neither.
     fn strip_new_round(&mut self) {
+        self.strip_shut();
         let m = &mut self.mplay;
-        if let Some(h) = &mut m.held {
-            h.open = false;
-        }
         let done = std::mem::take(&mut m.round);
         m.round.inst = done.inst;
         mp::keep(&mut m.kept, done);
@@ -276,9 +373,9 @@ impl Tangents {
     fn round_shapes(&self, r: &Round, now: i64) -> Vec<Shape> {
         let Some(inst) = self.studio.instruments().get(r.inst).map(|i| i.track) else { return Vec::new() };
         let steps = self.grid_of(inst).steps_in(self.studio.ticks_per_bar());
-        let placed = mp::placed(&r.notes, steps, self.studio.total_ticks(), now);
         let scale = self.inst_scale(r.inst);
-        self.shapes_from_notes(mp::shapes_of(&placed, r.inst, &scale), &scale, steps)
+        let shapes = mp::lines(&r.notes).into_iter().flat_map(|l| mp::shapes_of(&mp::placed(&l, steps, self.studio.total_ticks(), now), r.inst, &scale));
+        self.shapes_from_notes(shapes.collect(), &scale, steps)
     }
 
     /// The ghost for the canvas, and whether it is an earlier round's.
@@ -304,7 +401,7 @@ impl Tangents {
     /// a note is held tab waits (taken, nothing done).
     pub(super) fn strip_tab(&mut self) -> bool {
         let Some(c) = self.strip_choice() else { return false };
-        if self.mplay.held.is_some() {
+        if self.strip_holding() {
             return true;
         }
         let Some(r) = self.strip_round(c).cloned() else { return false };
@@ -346,9 +443,7 @@ impl Tangents {
         match self.strip_choice() {
             Some(Choice::Current) => {
                 self.mplay.round.notes.clear();
-                if let Some(h) = &mut self.mplay.held {
-                    h.open = false;
-                }
+                self.strip_shut();
                 true
             }
             Some(Choice::Kept(_)) => {
@@ -419,7 +514,7 @@ impl Tangents {
             button(t).padding([0, 5]).style(theme::icon_button(false)).on_press_maybe(on.then_some(Message::Strip(m)))
         };
         let faint = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
-        let hint = if self.mplay.held.is_some() { "· let go, then tab keeps" } else { "· tab keeps · esc clears" };
+        let hint = if self.strip_holding() { "· let go, then tab keeps" } else { "· tab keeps · esc clears" };
         let body = row![
             small("‹", can_back, StripMsg::Back),
             text(words).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None),
@@ -466,7 +561,7 @@ impl Tangents {
                 self.mplay.touched = Some(now);
                 if what == "kept" {
                     self.mplay.held = None;
-                    self.strip_note_off(7 * q);
+                    self.strip_note_off(67, 7 * q);
                     self.shot_play = None;
                     self.mplay.was_playing = false;
                     self.mplay.last = None;

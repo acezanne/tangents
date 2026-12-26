@@ -20,6 +20,7 @@ pub mod events;
 mod autorepeat;
 mod links;
 mod lit;
+mod live_keys;
 pub mod tempo_lock;
 mod stairs;
 mod wrap_draw;
@@ -482,6 +483,8 @@ pub enum Message {
     Paste,
     Mirror(crate::state::Axis),
     Key(keyboard::Event),
+    /// The same from a window, with what was done about it on the way (see `live_keys`).
+    LiveKey(window::Id, keyboard::Event, live_keys::Done),
     /// Player upkeep (and the screenshot modes' clock).
     Tick(Instant),
     /// The timer beside the frames while playing: a tick only when frames have stopped coming
@@ -649,6 +652,8 @@ pub struct Tangents {
     /// Ticks the app when another thread has something for it (see `wake`).
     wake: wake::Wake,
     audition: Audition,
+    /// The computer keyboard's notes, and what hears those played live (see `live_keys`).
+    live: std::sync::Arc<live_keys::LiveKeys>,
     pub view: View,
     pub projects: scoped::Scoped<Projects>,
     last_rev: u64,
@@ -2143,16 +2148,16 @@ impl Tangents {
         ctl.controls.hub.set_wake(Some(std::sync::Arc::new(move || waker.ping())));
         // The piano roll's live display hears them too (see `audition::Held`).
         let controls_tap = crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()));
-        let held = std::sync::Arc::clone(audition.held());
+        // So do the events lane and the canvas, and the computer keyboard is heard by the same
+        // (see `live_keys`).
+        let ear = std::sync::Arc::new(live_keys::Ear::new(std::sync::Arc::clone(audition.held()), std::sync::Arc::clone(&events_state.log)));
+        let live = live_keys::LiveKeys::new(std::sync::Arc::clone(audition.feed()), audition.port(), std::sync::Arc::clone(&ear), wake.waker());
         let waker = wake.waker();
         // The piano room's piano hears them too while it is there (see `piano_room::sound`).
         let room_link = std::sync::Arc::new(piano_room::sound::RoomLink::default());
         let room_tap = std::sync::Arc::clone(&room_link);
-        // The events lane keeps what the devices play (see `events::tap`).
-        let events_tap = std::sync::Arc::clone(&events_state.log);
         audition.feed().set_tap(Some(std::sync::Arc::new(move |port: u8, bytes: &[u8]| {
-            held.hear(port, bytes);
-            events_tap.hear(port, bytes);
+            ear.hear(port, bytes);
             controls_tap(port, bytes);
             room_tap.hear(port, bytes);
             waker.ping();
@@ -2302,6 +2307,7 @@ impl Tangents {
             auto: autoauto::AutoState::default(),
             bind: bind::BindState::default(),
             sections: sections::SectionState::default(),
+            live: std::sync::Arc::new(live),
             events: events_state,
             mx: matrix_window::MatrixUi::new(matrix_place),
             super_ui,
@@ -2372,6 +2378,9 @@ impl Tangents {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.on_main_thread &= std::thread::current().name() == Some("main");
+        if let Message::LiveKey(id, event, done) = message {
+            return self.live_key(id, event, done);
+        }
         // The main window's own event (a key, a press, a drop: see `window_event`) is the message
         // it wraps, taken out here. Handed on wrapped it came back through this function (see
         // `window_msg`), and all that follows a message ran twice for every key and press.
@@ -2436,6 +2445,7 @@ impl Tangents {
         self.keys_follow();
         self.drum_rec_follow();
         self.strip_follow();
+        self.keys_publish();
         self.history_sync();
         self.keep_lock();
         self.feed_variance();
@@ -2956,7 +2966,7 @@ impl Tangents {
             // Something another thread has for the app (see `wake`).
             self.wake.subscription().map(|()| Message::Tick(Instant::now())),
             // Keys, close buttons, drops and moves by window: each window's go to it.
-            iced::event::listen_with(window_event),
+            live_keys::events(&self.live),
             // The pointer's moves, only while the folded panel peeks (see `inspector_tabs`).
             if self.view.peek.shown { iced::event::listen_with(inspector_tabs::peek_event) } else { Subscription::none() },
             window::close_requests().map(|id| Message::In(id, Box::new(Message::CloseRequested))),

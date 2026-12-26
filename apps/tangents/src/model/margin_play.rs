@@ -76,7 +76,27 @@ pub fn degree_for(scale: &ScaleMap, pitch: u8) -> f64 {
     0.0
 }
 
-/// The notes of a round placed on the grid `steps` (see the module notes), in time order; a
+/// A round's notes dealt to lines, none with two at once (a chord's go to one each): each note
+/// goes on the free line that ended nearest its pitch, else begins another. What the strip plays
+/// is one line.
+pub fn lines(notes: &[Played]) -> Vec<Vec<Played>> {
+    let mut sorted = notes.to_vec();
+    sorted.sort_by_key(|n| n.from);
+    let mut out: Vec<Vec<Played>> = Vec::new();
+    for n in sorted {
+        let free = out.iter_mut().filter_map(|l| {
+            let last = l.last().copied()?;
+            (last.pitch == n.pitch || last.to.is_some_and(|t| t <= n.from)).then_some((last.pitch.abs_diff(n.pitch), l))
+        });
+        match free.min_by_key(|f| f.0) {
+            Some((_, l)) => l.push(n),
+            None => out.push(vec![n]),
+        }
+    }
+    out
+}
+
+/// The notes of a line placed on the grid `steps` (see the module notes), in time order; a
 /// note still held ends at `now` (as it is, not on the grid: the ghost grows with the playhead),
 /// a step long at least.
 pub fn placed(notes: &[Played], steps: Steps, total: i64, now: i64) -> Vec<Placed> {
@@ -189,6 +209,14 @@ mod tests {
         // Two on the same step: the later one.
         let twice = [note(57, 0, Q), note(59, 5, Q)];
         assert_eq!(placed(&twice, steps(), total, 0), vec![(59, 0, Q)]);
+    }
+
+    #[test]
+    fn a_chord_goes_on_lines_of_its_own_and_what_follows_on_stays_on_one() {
+        let run = [note(57, 0, 100), note(60, 100, 200), note(60, 230, 300)];
+        assert_eq!(lines(&run), [run.to_vec()]);
+        let chords = [note(57, 0, Q), note(64, 5, Q), note(65, 2 * Q, 3 * Q), Played { pitch: 55, from: 2 * Q + 3, to: None }];
+        assert_eq!(lines(&chords), [vec![chords[0], chords[3]], vec![chords[1], chords[2]]], "each to the nearest");
     }
 
     #[test]

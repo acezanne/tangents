@@ -30,7 +30,7 @@
 //! holding more than chords opens a small menu of what it holds instead (see `notes`), unless
 //! there is only one way to apply it: then ✓ applies that at once. ✕ (esc) lets the loop go.
 //!
-//! **Notes in** (`notes`, `tap`): the devices' notes, kept whether a track is armed or not.
+//! **Notes in** (`notes`, `tap`): the devices' and the computer keyboard's notes, kept whether a track is armed or not.
 //! **Curves** (`curves`): bound controls' changes and the devices' controller data.
 //! **Audio in** (`audio`): the chosen input above a threshold, off unless switched on.
 //!

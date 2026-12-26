@@ -1,7 +1,7 @@
-//! The events lane's ear on the MIDI devices: the feed's tap (see `Tangents::new`) hands each
-//! message of a connected device here, on the device's thread; the app's upkeep tick drains it
-//! (see `Tangents::events_tick`). The app's own port (auditions, the computer keyboard) is not
-//! tapped, and what the tracks hear does not change.
+//! The events lane's ear on what is played live: each message of a connected device (on the
+//! device's thread) and each note of the computer keyboard comes in here (see `live_keys::Ear`);
+//! the app's upkeep tick drains it (see `Tangents::events_tick`). Auditions on the app's own
+//! port are not kept, and what the tracks hear does not change.
 //!
 //! The log is bounded and preallocated: at most [`LOG_CAP`] messages wait (the oldest give way),
 //! and nothing is allocated on the device's thread. A category switched off is not kept at all.
@@ -14,7 +14,7 @@ use std::time::Instant;
 /// Most messages waiting for the tick.
 pub const LOG_CAP: usize = 1024;
 
-/// A message heard: the device's port, its bytes (channel messages, at most three), when.
+/// A message heard: the port it came on, its bytes (channel messages, at most three), when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Raw {
     pub port: u8,

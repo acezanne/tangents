@@ -11,10 +11,12 @@
 //!
 //! The notes go to the instrument being edited (`Studio::synth`: the piano roll instrument
 //! being edited, else the canvas instrument in front), on the app's own MIDI port like the
-//! auditions. A held note is the pitch it began as and ends when its key is let go (the key, the
-//! scale or the octave changed meanwhile or not), and on every way out: caps lock off, another
-//! instrument edited, the transport stopping, the window losing focus, another project opening.
+//! auditions, by the short way of `live_keys`. A held note is the pitch it began as and ends
+//! when its key is let go (the key, the scale or the octave changed meanwhile or not), and on
+//! every way out: caps lock off, another instrument edited, the transport stopping, the window
+//! losing focus, another project opening.
 
+use super::live_keys::{Done, Table};
 use super::{Message, Tangents};
 use crate::model::scales;
 use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
@@ -167,6 +169,8 @@ pub struct ComputerKeys {
     /// presses are followed).
     pub lock: Option<LockReader>,
     pub(super) held: Vec<Down>,
+    /// What was done already about the key event being handled (see `live_keys`).
+    done: Done,
     /// The modifiers held (see `note_repeat`).
     pub(super) mods: keyboard::Modifiers,
     /// The instrument the held notes play on.
@@ -223,7 +227,8 @@ impl Tangents {
     /// Ends every note the computer keyboard holds.
     pub(super) fn release_computer_keys(&mut self) {
         for k in std::mem::take(&mut self.rolls_ui.keys.held) {
-            self.audition.key_up(k.channel, k.pitch);
+            self.audition.repeat().let_go(k.channel.clamp(1, 16) - 1, k.pitch);
+            self.live.lift(k.code);
         }
         self.rolls_ui.keys.track = None;
         self.repeat_follow();
@@ -276,7 +281,11 @@ impl Tangents {
         let i = held.iter().position(|h| h.code == code)?;
         let k = held.swap_remove(i);
         if !held.iter().any(|h| (h.pitch, h.channel) == (k.pitch, k.channel)) {
-            self.audition.key_up(k.channel, k.pitch);
+            // (The repeat first: its last strike is then before the note-off.)
+            self.audition.repeat().let_go(k.channel.clamp(1, 16) - 1, k.pitch);
+        }
+        if self.rolls_ui.keys.done == Done::Passed {
+            self.live.lift(code);
         }
         self.repeat_follow();
         Some(())
@@ -300,12 +309,74 @@ impl Tangents {
         self.rolls_ui.keys.track = Some(t);
         // Repeating, its first strike is the grid's too.
         let lines = self.repeat_lines();
+        // Struck on the way here, unless that was another note than it is now.
+        let struck = std::mem::take(&mut self.rolls_ui.keys.done);
         match lines {
-            Some(_) => self.audition.key_repeat(channel, pitch, feel.velocity, false),
-            None => self.audition.key_down(channel, pitch, feel.velocity),
+            Some(_) => {
+                self.live.lift(code);
+                self.audition.key_repeat(channel, pitch, feel.velocity, false);
+                self.live.hold(code, channel, pitch, feel.velocity);
+            }
+            None if struck == Done::Struck(channel, pitch) => {}
+            None => self.live.strike(code, channel, pitch, feel.velocity),
         }
         self.rolls_ui.keys.held.push(Down { code, pitch, channel, sounds: lines.is_none() });
         self.repeat_follow();
+    }
+
+    /// A window's key event, `done` about it already (see `live_keys`): handled as any, and a
+    /// note struck that nothing here took ends.
+    pub(super) fn live_key(&mut self, id: iced::window::Id, event: keyboard::Event, done: Done) -> iced::Task<Message> {
+        self.rolls_ui.keys.done = done;
+        let code = match &event {
+            keyboard::Event::KeyPressed { physical_key: Physical::Code(code), .. } => Some(*code),
+            _ => None,
+        };
+        let task = self.update(Message::In(id, Box::new(Message::Key(event))));
+        if let (Done::Struck(..), Some(code)) = (std::mem::take(&mut self.rolls_ui.keys.done), code) {
+            self.live.lift(code);
+        }
+        if done == Done::Passed {
+            self.live.handled();
+        }
+        task
+    }
+
+    /// After every update: what the note keys play now, for the short way (see `live_keys`).
+    pub(super) fn keys_publish(&self) {
+        self.live.publish(self.keys_table());
+    }
+
+    /// Whether something else has the keys (the order in which `handle` asks), or they wait.
+    fn keys_elsewhere(&self) -> bool {
+        self.sliding()
+            || self.room.open
+            || self.setup.open
+            || self.gallery.welcome.is_some()
+            || self.midi_drop.dialog.is_some()
+            || self.loops.dialog.is_some()
+            || self.credits.open
+            || self.bring.dialog.is_some()
+            || self.kits.editor.is_some()
+            || self.todo.phase.is_some()
+            || self.ctx.menu.is_some()
+            || self.ctx.picking.is_some()
+    }
+
+    fn keys_table(&self) -> Option<Table> {
+        let k = &self.rolls_ui.keys;
+        let window = self.mx.main?;
+        let t = self.studio.synth;
+        // (Repeating, the audio thread strikes them: see `note_repeat`.)
+        if !k.on || !k.mods.is_empty() || self.audition.repeat().grid().is_some() || self.keys_elsewhere() || self.studio.engine.session().track(t).is_none() {
+            return None;
+        }
+        let (root, mode) = self.studio.key();
+        let notes = ROWS.iter().flat_map(|r| r.iter()).filter(|c| !self.drum_takes(**c)).filter_map(|c| match act(*c)? {
+            KeyAct::Note { octave, step } => Some((*c, pitch(root, &mode, k.feel.octave + octave, step)?)),
+            _ => None,
+        });
+        Some(Table { window, channel: self.studio.audition_channel(t), velocity: k.feel.velocity, notes: notes.collect() })
     }
 
     /// The instrument being edited changed, or the transport stopped: the held notes end.
