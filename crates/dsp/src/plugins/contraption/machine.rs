@@ -16,7 +16,8 @@ use super::bank::{Bank, CHUNK, Pushes, SOURCES};
 use super::bodies::{Form, Mode, Modes, Reach};
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
-    BODIES, Contraption, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SPLIT, Sense, Spot, TIPS, Way, place_of,
+    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SEEN, SPLIT, Sense, Spot,
+    TIPS, Way, place_of,
 };
 use crate::biquad::{Biquad, FilterType};
 use std::f64::consts::TAU;
@@ -50,6 +51,8 @@ const HAND_ON: f64 = 260.0;
 const LET_GO: f64 = 420.0;
 /// How a quiet sound is told from none.
 const QUIET: f32 = 1.0e-9;
+/// How soon the transducer's reading falls off, seconds.
+const SHAKE_FALLS: f64 = 0.1;
 
 /// The places kept read: the transducer, the exciters, the hand, the pickups, the dampers.
 const PLACES: usize = SOURCES + PICKUPS + DAMPERS;
@@ -118,6 +121,7 @@ pub struct Machine {
     fade: f32,
     /// A hand on what no note tunes.
     hushed: bool,
+    seen: ContraptionReading,
 }
 
 impl Default for Machine {
@@ -159,6 +163,7 @@ impl Machine {
             high: Biquad::design(FilterType::LowPass, 20_000.0, 0.707, 0.0, 48_000.0),
             fade: 1.0,
             hushed: false,
+            seen: ContraptionReading::default(),
         };
         m.prepare(48_000.0);
         m
@@ -183,6 +188,12 @@ impl Machine {
         self.turn = 0;
         self.fade = 1.0;
         self.hushed = false;
+        self.seen.shake = 0.0;
+    }
+
+    /// What it was seen to do.
+    pub fn reading(&self) -> ContraptionReading {
+        self.seen
     }
 
     /// Nothing moves any more.
@@ -551,6 +562,15 @@ impl Machine {
             Notes::Place => [0, 1].map(|e| on(usize::from(e)) && note == EXCITER_NOTE + e),
         };
         self.exciters(strikes, Some(note), velocity);
+        self.see(strikes, velocity);
+    }
+
+    /// Notes set off the exciters `strikes` says.
+    fn see(&mut self, strikes: [bool; EXCITERS], velocity: u8) {
+        for ((count, hard), _) in self.seen.exciters.iter_mut().zip(strikes).filter(|(_, on)| *on) {
+            *count = count.wrapping_add(1);
+            *hard = f32::from(velocity.min(127)) / 127.0;
+        }
     }
 
     /// Struck at the place `note` has, as the hand knocks there; false for a note that has none.
@@ -558,7 +578,10 @@ impl Machine {
         let Some([x, y]) = place_of(note) else { return false };
         let c = &self.c;
         let (body, tip) = (c.exciters[0].at.body.or_else(|| c.bodies.iter().position(|b| b.kind != Kind::None)), c.exciters[0].tip);
-        self.by_hand(Way::Strike, Spot { body, x, y }, tip, f32::from(velocity.min(127)) / 127.0);
+        let (at, strength) = (Spot { body, x, y }, f32::from(velocity.min(127)) / 127.0);
+        self.by_hand(Way::Strike, at, tip, strength);
+        self.seen.struck[self.seen.places as usize % SEEN] = (at, strength);
+        self.seen.places = self.seen.places.wrapping_add(1);
         true
     }
 
@@ -567,7 +590,9 @@ impl Machine {
     pub fn knocked(&mut self, note: u8, velocity: u8) {
         self.build_now();
         if !self.placed(note, velocity) {
-            self.trigger(usize::from(note.saturating_sub(EXCITER_NOTE)), velocity);
+            let e = usize::from(note.saturating_sub(EXCITER_NOTE));
+            self.trigger(e, velocity);
+            self.see([e == 0, e == 1], velocity);
         }
     }
 
@@ -795,6 +820,10 @@ impl Machine {
             *o = self.high.process_sample(self.low.process_sample(*x)) * self.level.next() * self.shake;
             loud = loud.max(o.abs());
         }
+        let falls = (-self.dt * n as f64 / SHAKE_FALLS).exp() as f32;
+        // (Its level, not what a sample of it is worth to this contraption.)
+        let shake = (loud / self.shake.max(1e-12)).min(4.0).max(self.seen.shake * falls);
+        self.seen.shake = if shake > 1.0e-4 { shake } else { 0.0 };
         loud > QUIET
     }
 

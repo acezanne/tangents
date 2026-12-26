@@ -143,7 +143,7 @@ pub use instances::{
 pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
 pub use live_targets::{LIVE_TARGETS, LiveTargets};
-pub use meter::{Readings, StripMeter};
+pub use meter::{Contraptions, Readings, StripMeter};
 use midi::sync_sample;
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 use modulation::Mods;
@@ -1171,6 +1171,7 @@ impl MixEngine {
                 let mut chop = None;
                 let mut basics = None;
                 let mut amp = None;
+                let mut contraptions = meter::Contraptions::default();
                 let divider = if self.capturing && !self.kept_piece { mastering::starts_at(&t.mixer.inserts) } else { usize::MAX };
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if i == divider {
@@ -1215,6 +1216,7 @@ impl MixEngine {
                         if amp.is_none() {
                             amp = slot.plugin.amp_reading().map(|r| (i, r));
                         }
+                        meter::take_contraption(&mut contraptions, i, slot.plugin.as_ref());
                     }
                 }
                 // Read at every sample, like track faders: a breakpoint acts on its own sample.
@@ -1229,6 +1231,7 @@ impl MixEngine {
                 m.chop = chop;
                 m.basics = basics;
                 m.amp = amp;
+                m.contraptions = contraptions;
             }
         }
     }
@@ -1310,6 +1313,7 @@ impl MixEngine {
         m.basics = strip.read.basics;
         m.basics_send = strip.send_reading;
         m.amp = strip.read.amp;
+        m.contraptions = strip.read.contraptions;
         m.chain_b = strip.chain_b.as_ref().map(|b| b.read).unwrap_or_default();
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;

@@ -11,6 +11,18 @@ pub struct Readings {
     pub chop: Option<(usize, soundcraft_dsp::ChopReading)>,
     pub basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
     pub amp: Option<(usize, soundcraft_dsp::AmpReading)>,
+    pub contraptions: Contraptions,
+}
+
+/// What the first contraptions of a strip read (tangents fork), each with its slot (the instrument's:
+/// [`crate::INSTRUMENT_SLOT`]).
+pub type Contraptions = [Option<(usize, soundcraft_dsp::ContraptionReading)>; 3];
+
+/// Takes the reading of the contraption `plugin` in slot `i`, where there is room for it.
+pub(crate) fn take_contraption(held: &mut Contraptions, i: usize, plugin: &dyn soundcraft_dsp::Plugin) {
+    if let (Some(free), Some(r)) = (held.iter_mut().find(|h| h.is_none()), plugin.contraption_reading()) {
+        *free = Some((i, r));
+    }
 }
 
 impl Readings {
@@ -28,6 +40,7 @@ impl Readings {
         first(&mut self.chop, i, || plugin.chop_reading());
         first(&mut self.basics, i, || plugin.basics_reading());
         first(&mut self.amp, i, || plugin.amp_reading());
+        take_contraption(&mut self.contraptions, i, plugin);
     }
 }
 
@@ -59,6 +72,8 @@ pub struct StripMeter {
     pub basics_send: Option<soundcraft_dsp::BasicsReading>,
     /// The first tracking tg-sunnnnnnn insert's tuner, with its slot (tangents fork). Latest wins.
     pub amp: Option<(usize, soundcraft_dsp::AmpReading)>,
+    /// The first contraptions, the instrument among them (tangents fork). Latest wins.
+    pub contraptions: Contraptions,
     /// The same of a drum track's chain b, while it sounds (tangents fork, see `drum_chains`).
     pub chain_b: Readings,
 }
@@ -66,7 +81,16 @@ pub struct StripMeter {
 impl StripMeter {
     /// What the strip's effects read, without a drum track's chain b.
     pub fn readings(&self) -> Readings {
-        Readings { brick: self.brick, tune: self.tune, dub: self.dub, duck: self.duck, chop: self.chop, basics: self.basics, amp: self.amp }
+        Readings {
+            brick: self.brick,
+            tune: self.tune,
+            dub: self.dub,
+            duck: self.duck,
+            chop: self.chop,
+            basics: self.basics,
+            amp: self.amp,
+            contraptions: self.contraptions,
+        }
     }
 
     /// Copy another meter without reallocating once the channel count is stable.
@@ -83,6 +107,7 @@ impl StripMeter {
         self.basics = o.basics;
         self.basics_send = o.basics_send;
         self.amp = o.amp;
+        self.contraptions = o.contraptions;
         self.chain_b = o.chain_b;
     }
 
@@ -112,6 +137,7 @@ impl StripMeter {
         self.basics = o.basics;
         self.basics_send = o.basics_send;
         self.amp = o.amp;
+        self.contraptions = o.contraptions;
         self.chain_b = o.chain_b;
     }
 

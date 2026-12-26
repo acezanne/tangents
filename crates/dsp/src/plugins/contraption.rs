@@ -325,6 +325,30 @@ pub const KNOCK: u8 = 63;
 /// besides whatever `source` says.
 pub const KNOCKS: [&str; 4] = ["knocks1", "knocks2", "knocks3", "knocks4"];
 
+/// The strikes at places a reading holds at most.
+pub const SEEN: usize = 4;
+
+/// What a contraption was seen to do as it sounded, for its picture. The counts only grow (and wrap), so
+/// a reader that comes less often than blocks do misses none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContraptionReading {
+    /// How often notes have set off each exciter, and how hard the last time (0 … 1). What the
+    /// hand sets off is not counted: whoever moves the hand sees it already.
+    pub exciters: [(u32, f32); EXCITERS],
+    /// How often notes have struck a place (see [`Notes::Place`]), and the last [`SEEN`] of those:
+    /// where and how hard, the `n`th at `n` % [`SEEN`].
+    pub places: u32,
+    pub struck: [(Spot, f32); SEEN],
+    /// How loud the transducer is: the peak of what it plays, falling off in a tenth of a second.
+    pub shake: f32,
+}
+
+impl Default for ContraptionReading {
+    fn default() -> Self {
+        ContraptionReading { exciters: [(0, 0.0); EXCITERS], places: 0, struck: [(Spot::NONE, 0.0); SEEN], shake: 0.0 }
+    }
+}
+
 /// Whether the devices' parameter `id` says whose notes strike them: a track or a pitch, no
 /// setting of the contraption.
 pub fn is_link(id: &str) -> bool {
