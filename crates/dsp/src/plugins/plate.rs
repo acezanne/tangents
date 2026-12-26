@@ -261,6 +261,10 @@ macro_rules! rigged {
             self.rig.process(io, frames);
         }
 
+        fn contraption_reading(&self) -> Option<crate::ContraptionReading> {
+            Some(self.rig.machine().reading())
+        }
+
         fn tail_samples(&self) -> usize {
             self.rig.tail_samples()
         }
@@ -334,6 +338,41 @@ mod tests {
             p.key_reset();
         });
         assert!(early.iter().all(|at| at.is_some_and(|at| (100..2000).contains(&at))), "{early:?}");
+    }
+
+    /// The picture is told of every strike by a note or a kept knock, each once and when it sounds, not of the
+    /// hand's; and how loud the transducer is, by its own level.
+    #[test]
+    fn its_reading_tells_what_notes_struck_and_how_loud_the_transducer_is() {
+        use super::super::contraption::{EXCITER_NOTE, hand, note_at};
+        let mut p = Plate::new();
+        let mut io = vec![vec![0.0f32; 480]; 2];
+        let mut after = |p: &mut Plate, x: f32| {
+            io.iter_mut().for_each(|c| c.iter_mut().enumerate().for_each(|(i, v)| *v = x * (i as f32 * 0.1).sin()));
+            p.process(&mut io, 480);
+            p.contraption_reading().unwrap()
+        };
+        p.note_on(0, 60, 127);
+        p.key_on(480 + 100, 60, 64);
+        assert_eq!(after(&mut p, 0.0).exciters.map(|e| e.0), [1, 0], "the second is not due yet, and there is one exciter");
+        let r = after(&mut p, 0.0);
+        assert!(r.exciters[0].0 == 2 && (r.exciters[0].1 - 0.5).abs() < 0.01 && r.places == 0, "{r:?}");
+        p.knock_on(0, 0, EXCITER_NOTE, 127);
+        p.knock_on(0, 0, note_at([0.2, 0.9]), 127);
+        let r = after(&mut p, 0.0);
+        assert_eq!((r.exciters[0].0, r.places), (3, 1));
+        let (at, hard) = r.struck[0];
+        assert!(at.body == Some(0) && (at.x - 0.2).abs() < 0.1 && (at.y - 0.9).abs() < 0.1 && hard == 1.0, "{at:?}");
+        for (c, v) in [(hand::WITH, 1), (hand::HARD, 127), (hand::KNOCK, 1), (hand::WITH, 0), (hand::KNOCK, 2)] {
+            p.midi(0, [0xB0, c, v]);
+        }
+        let r = after(&mut p, 0.0);
+        assert_eq!((r.exciters[0].0, r.places, r.shake), (3, 1, 0.0), "the hand's own, seen already");
+        let quiet = after(&mut p, 0.1).shake;
+        let loud = after(&mut p, 0.4).shake;
+        assert!(quiet > 0.02 && loud > 2.0 * quiet && loud < 1.0, "{quiet}, {loud}");
+        let gone = (0..100).map(|_| after(&mut p, 0.0).shake).last().unwrap();
+        assert!(gone < 0.01, "{gone}");
     }
 
     /// Struck "manually" neither device takes a note, its own or another track's; a kept knock and the

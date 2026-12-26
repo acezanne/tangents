@@ -30,6 +30,7 @@ pub use osc::Waveform;
 pub use plugins::basics::{BasicsReading, SendPath};
 pub use plugins::brick::BrickReading;
 pub use plugins::chop::ChopReading;
+pub use plugins::contraption::ContraptionReading;
 pub use plugins::dub::DubReading;
 pub use plugins::duck::DuckReading;
 pub use plugins::eq::{eq1_response, eq7_response};
@@ -310,6 +311,11 @@ pub trait Plugin: Send {
     fn knock_on(&mut self, _offset: usize, _from: usize, _note: u8, _velocity: u8) {}
     /// As [`Plugin::key_reset`], for the knocks of track `from`.
     fn knock_reset(&mut self, _from: usize) {}
+    /// What notes have struck of a contraption and how loud its transducer is (tangents fork; none for
+    /// every other plugin), read like [`Plugin::brick_reading`].
+    fn contraption_reading(&self) -> Option<ContraptionReading> {
+        None
+    }
     fn note_off(&mut self, _offset: usize, _note: u8) {}
     /// Instruments: any other MIDI 1.0 channel message (control change, pitch bend, pressure,
     /// program change) at a sample offset within the next block.

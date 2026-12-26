@@ -853,6 +853,9 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
     let mut latency = inst_latency;
     let mut send_age = input_age.delayed(inst_latency);
     strip.read = super::meter::Readings::default();
+    if let Some(inst) = strip.instrument.as_ref().filter(|i| !i.failed) {
+        super::meter::take_contraption(&mut strip.read.contraptions, INSTRUMENT_SLOT, inst.plugin.as_ref());
+    }
     let rows = strip.chain_b.as_deref().map_or(0, |b| b.rows);
     if let Some(b) = &mut strip.chain_b {
         b.latency = inst_latency;
