@@ -97,7 +97,7 @@ pub mod squiggle;
 pub mod staff;
 pub mod space;
 pub mod spectrum;
-pub mod sunnnnnnn;
+pub mod stack;
 pub mod synth_pads;
 pub mod switch;
 pub mod synth_pane;

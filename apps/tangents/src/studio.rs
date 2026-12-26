@@ -274,6 +274,26 @@ pub const NEW_SYNTH_SOUND: [(&str, f32); 7] = [
     ("resonance", 73.004_89),
 ];
 
+/// A project saved while tg-stack had its former name: its inserts take the new one, so every
+/// place that knows the effect by its id finds it. A project that was unchanged stays so (the
+/// name goes into the file with its next save).
+fn rename_former_effects(engine: &mut Engine) {
+    use soundcraft_dsp::plugins::stack::{FORMER_ID, STACK_INFO};
+    let former = |s: &soundcraft_engine::model::Session| s.tracks.iter().flat_map(|t| &t.mixer.inserts).flatten().any(|i| i.plugin == FORMER_ID);
+    if !former(engine.session()) {
+        return;
+    }
+    let clean = !engine.is_dirty();
+    for i in engine.session_mut().tracks.iter_mut().flat_map(|t| &mut t.mixer.inserts).flatten() {
+        if i.plugin == FORMER_ID {
+            i.plugin = STACK_INFO.id.to_string();
+        }
+    }
+    if clean {
+        engine.mark_clean();
+    }
+}
+
 impl Studio {
     /// A new project: 120 bpm in 4/4, C minor, one bar, the subtractive synth (empty) and the
     /// built-in drum kit with a kick on every beat. The session is then handed to a fresh engine
@@ -387,7 +407,8 @@ impl Studio {
 
     /// Finds the drum track (by name, else the second instrument track) and the instruments (the
     /// other instrument tracks, in order; the first is active) and their clips.
-    pub(crate) fn from_engine(engine: Engine) -> Res<Studio> {
+    pub(crate) fn from_engine(mut engine: Engine) -> Res<Studio> {
+        rename_former_effects(&mut engine);
         let s = engine.session();
         let instruments: Vec<_> = s.tracks.iter().filter(|t| t.instrument.is_some()).collect();
         let drum_track = crate::drum_tracks::main_among(instruments.iter().copied()).or_else(|| instruments.get(1).copied()).ok_or("the session has no drum track")?;

@@ -1,4 +1,4 @@
-//! tg-sunnnnnnn in the app: each insert's serial number (its wear's seed, so two amps on two
+//! tg-stack in the app: each insert's serial number (its wear's seed, so two amps on two
 //! tracks age differently and the same amp sounds the same every time), and the tests: the
 //! chooser's tg- group, the pads' undo steps, every control a lane and a matrix target (the
 //! serial is not one: it names the instance), the panel in both modes, a save and reopen.
@@ -23,12 +23,12 @@ mod tests {
     use crate::app::mixer::{MixMsg, Target};
     use crate::model::mix::Channel;
     use crate::ui::knob::KnobInput;
-    use crate::ui::sunnnnnnn::Which;
+    use crate::ui::stack::Which;
     use crate::ui::theme::{self, Palette};
     use crate::ui::xy::XyInput;
-    use soundcraft_dsp::plugins::sunnnnnnn::{CABS, SUNNNNNNN_INFO};
+    use soundcraft_dsp::plugins::stack::{CABS, STACK_INFO};
 
-    const AMP: &str = SUNNNNNNN_INFO.id;
+    const AMP: &str = STACK_INFO.id;
 
     fn add_amp(a: &mut crate::app::Tangents, ch: Channel) -> usize {
         let _ = a.update(Message::Mix(MixMsg::Tab(ch)));
@@ -40,13 +40,13 @@ mod tests {
     fn it_is_in_the_tg_group() {
         let fx = crate::mixer::builtin_effects();
         let tg: Vec<&str> = fx.iter().take_while(|p| crate::mixer::is_tg(&p.name)).map(|p| p.name.as_str()).collect();
-        assert_eq!(tg, ["tg-basics", "tg-brick", "tg-chop", "tg-dub", "tg-duck", "tg-match", "tg-plate", "tg-space", "tg-sunnnnnnn", "tg-tune", "tg-workshop"]);
+        assert_eq!(tg, ["tg-basics", "tg-brick", "tg-chop", "tg-dub", "tg-duck", "tg-match", "tg-plate", "tg-space", "tg-stack", "tg-tune", "tg-workshop"]);
     }
 
     #[test]
     fn every_control_is_a_lane_and_a_matrix_target_but_the_serial() {
         let ids: Vec<&str> = crate::app::matrix::plugin_params(AMP).iter().map(|p| p.id).collect();
-        let want: Vec<&str> = SUNNNNNNN_INFO.params.iter().map(|p| p.id).filter(|id| *id != "serial").collect();
+        let want: Vec<&str> = STACK_INFO.params.iter().map(|p| p.id).filter(|id| *id != "serial").collect();
         assert_eq!(ids, want);
     }
 
@@ -69,20 +69,20 @@ mod tests {
         let slot = add_amp(&mut a, ch);
         let v = |a: &crate::app::Tangents, id: &str| a.studio.fx_param(ch, slot, id).unwrap();
         let steps = a.studio.engine.undo_history().len();
-        let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(ch, slot, Which::Tone, XyInput::Begin(Some((0.8, 0.3))))));
-        let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(ch, slot, Which::Tone, XyInput::Drag { dx: -0.1, dy: 0.0, fine: false })));
-        let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(ch, slot, Which::Tone, XyInput::End)));
+        let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, Which::Tone, XyInput::Begin(Some((0.8, 0.3))))));
+        let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, Which::Tone, XyInput::Drag { dx: -0.1, dy: 0.0, fine: false })));
+        let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, Which::Tone, XyInput::End)));
         assert!((v(&a, "bass") - 0.7).abs() < 1e-5 && (v(&a, "treble") - 0.3).abs() < 1e-5, "{} {}", v(&a, "bass"), v(&a, "treble"));
         assert_eq!(a.studio.engine.undo_history().len(), steps + 1, "one step");
         // A double-click: the defaults.
-        let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(ch, slot, Which::Volume, XyInput::Begin(Some((0.9, 0.9))))));
-        let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(ch, slot, Which::Volume, XyInput::End)));
-        let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(ch, slot, Which::Volume, XyInput::Reset)));
+        let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, Which::Volume, XyInput::Begin(Some((0.9, 0.9))))));
+        let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, Which::Volume, XyInput::End)));
+        let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, Which::Volume, XyInput::Reset)));
         assert_eq!((v(&a, "normal"), v(&a, "brite")), Which::Volume.reset());
         a.studio.undo().unwrap();
         assert!((v(&a, "normal") - 0.9).abs() < 1e-5);
         // The speaker switch: an undo step.
-        let _ = a.update(Message::Mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", 2.0)));
+        let _ = a.update(Message::Mix(MixMsg::StackSet(ch, slot, "cab", 2.0)));
         assert_eq!(v(&a, "cab"), 2.0);
         a.studio.undo().unwrap();
         assert_eq!(v(&a, "cab"), 0.0);
@@ -183,7 +183,7 @@ mod tests {
         // The room feedback: off where never set (an old project), on as one undo step.
         assert_eq!(a.studio.fx_param(ch, slot, "feedback"), Some(0.0));
         assert_eq!(a.studio.fx_param(ch, slot, "feedback_amount"), Some(5.0));
-        let _ = a.update(Message::Mix(MixMsg::SunnnnnnnSet(ch, slot, "feedback", 1.0)));
+        let _ = a.update(Message::Mix(MixMsg::StackSet(ch, slot, "feedback", 1.0)));
         assert_eq!(a.studio.engine.undo_history().len(), steps + 1);
         for p in [Palette::DARK, Palette::LIGHT] {
             theme::install(p);
@@ -213,7 +213,7 @@ mod tests {
         };
         a.studio.action("input", |s, k| s.set_fx_param(k, ch, slot, "input", 24.0)).unwrap();
         for (k, _) in CABS.iter().enumerate() {
-            let _ = a.update(Message::Mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", k as f32)));
+            let _ = a.update(Message::Mix(MixMsg::StackSet(ch, slot, "cab", k as f32)));
             look(&mut a);
         }
         // On an aux return.

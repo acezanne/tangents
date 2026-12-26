@@ -9,7 +9,7 @@
 //!   [`LOW_HZ`], [`HIGH_CUT_DB`] over [`HIGH_HZ`]) and after it shelved up again by exactly as
 //!   much: the mids drive the curve hardest (mid-forward, the bass stays tight), and the highs
 //!   make fewer harmonics of their own (smooth rather than fizzy).
-//! - **Oversampled** 4× around the curve with tg-sunnnnnnn's IIR oversampler (12th-order
+//! - **Oversampled** 4× around the curve with tg-stack's IIR oversampler (12th-order
 //!   Chebyshev on both sides): no latency.
 //! - **Level**: the output's loudness follows the input's: their energies over [`LEVEL_MS`]
 //!   (both channels together), the wet signal scaled by their ratio (within ±[`MAX_COMP_DB`]).
@@ -20,7 +20,7 @@
 //! - Stereo: each channel through its own curve and filters, the drive and the level linked.
 
 use crate::biquad::{Biquad, FilterType};
-use crate::plugins::sunnnnnnn::os::{FACTOR, Oversampler};
+use crate::plugins::stack::os::{FACTOR, Oversampler};
 use crate::util::{Smoother, flush, time_coef};
 
 /// The drive over the control's travel (dB), from this much of the input.

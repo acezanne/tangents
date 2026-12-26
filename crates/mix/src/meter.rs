@@ -70,7 +70,7 @@ pub struct StripMeter {
     pub basics: Option<(usize, soundcraft_dsp::BasicsReading)>,
     /// That tg-basics' send instance's compressor, while it runs (tangents fork, see `send_fx`).
     pub basics_send: Option<soundcraft_dsp::BasicsReading>,
-    /// The first tracking tg-sunnnnnnn insert's tuner, with its slot (tangents fork). Latest wins.
+    /// The first tracking tg-stack insert's tuner, with its slot (tangents fork). Latest wins.
     pub amp: Option<(usize, soundcraft_dsp::AmpReading)>,
     /// The first contraptions, the instrument among them (tangents fork). Latest wins.
     pub contraptions: Contraptions,

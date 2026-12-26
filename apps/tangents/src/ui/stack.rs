@@ -1,4 +1,4 @@
-//! tg-sunnnnnnn's two pads, side by side, in tg-brick's family: the same plate, puck and mouse
+//! tg-stack's two pads, side by side, in tg-brick's family: the same plate, puck and mouse
 //! ([`crate::ui::brick::interact`]); the gamepad's sticks move them when the panel is armed (see
 //! `app::pad_map`). Their curves and words in the pads' helper ink.
 //!
@@ -18,10 +18,10 @@ use crate::ui::theme::{self, ink};
 use crate::ui::xy::XyInput;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Element, Point, Rectangle, Renderer, Theme, mouse};
-use soundcraft_dsp::plugins::sunnnnnnn::stack::{Knobs, response_db};
+use soundcraft_dsp::plugins::stack::tone::{Knobs, response_db};
 use soundcraft_dsp::AmpReading;
-use soundcraft_dsp::plugins::sunnnnnnn::pitch::{Pitch, Steady};
-use soundcraft_dsp::plugins::sunnnnnnn::{SUNNNNNNN_INFO, drive_at, master_db, power_curve};
+use soundcraft_dsp::plugins::stack::pitch::{Pitch, Steady};
+use soundcraft_dsp::plugins::stack::{STACK_INFO, drive_at, master_db, power_curve};
 
 /// Which of the two pads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,7 +43,7 @@ impl Which {
 
     /// Where a double-click puts the puck: the parameters' defaults.
     pub fn reset(self) -> (f32, f32) {
-        let d = |id: &str| SUNNNNNNN_INFO.param(id).map_or(0.5, |p| p.default);
+        let d = |id: &str| STACK_INFO.param(id).map_or(0.5, |p| p.default);
         let [a, b] = self.ids();
         (d(a), d(b))
     }

@@ -398,7 +398,7 @@ pub struct View {
     pub info_open: std::collections::BTreeSet<&'static str>,
     pub pad: usize,
     pub fx_open: Option<usize>,
-    /// The tg-sunnnnnnn panels whose tuner row is open (channel, slot): the view's, not saved.
+    /// The tg-stack panels whose tuner row is open (channel, slot): the view's, not saved.
     pub tuners: Vec<(crate::model::mix::Channel, usize)>,
     /// The tg-basics shown on their send side (see `app::basics::Path`), by channel and slot.
     pub basics_send: Vec<(crate::model::mix::Channel, usize)>,

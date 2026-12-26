@@ -344,7 +344,7 @@ fn edit(o: &Opts) -> Res<Vec<Reading>> {
         });
         out.push(reading("edit", format!("a {plugin} track added while playing (3×)"), loads));
     }
-    for plugin in ["tg-space", "tg-dub", "tg-brick", "tg-tune", "tg-chop", "tg-sunnnnnnn", "tg-plate", "room_reverb"] {
+    for plugin in ["tg-space", "tg-dub", "tg-brick", "tg-tune", "tg-chop", "tg-stack", "tg-plate", "room_reverb"] {
         let (mut s, _) = studio_with(&["subtractive_synth"], 2, true)?;
         let looped = whole(&s);
         let mut added = 0usize;

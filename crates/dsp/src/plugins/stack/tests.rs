@@ -4,8 +4,8 @@ use crate::util::Rng;
 const SR: f32 = 48_000.0;
 
 /// A prepared amp: mint, the speaker off, serial 7, but for `params`.
-fn amp(params: &[(&str, f32)]) -> Sunnnnnnn {
-    let mut a = Sunnnnnnn::new();
+fn amp(params: &[(&str, f32)]) -> Stack {
+    let mut a = Stack::new();
     for (id, v) in [("condition", 0.0), ("cab", OFF as f32), ("serial", 7.0)].iter().chain(params) {
         assert!(a.set_param(id, *v), "{id}");
     }
@@ -14,7 +14,7 @@ fn amp(params: &[(&str, f32)]) -> Sunnnnnnn {
 }
 
 /// `x` on both inputs through `a` in blocks of `block`: the left output.
-fn run(a: &mut Sunnnnnnn, x: &[f32], block: usize) -> Vec<f32> {
+fn run(a: &mut Stack, x: &[f32], block: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(x.len());
     for chunk in x.chunks(block) {
         let mut io = vec![chunk.to_vec(), chunk.to_vec()];
@@ -135,9 +135,9 @@ fn riff(secs: f32) -> Vec<f32> {
 
 #[test]
 fn registered_with_every_parameter_and_no_latency() {
-    let mut p = crate::create("tg-sunnnnnnn").expect("tg-sunnnnnnn");
+    let mut p = crate::create("tg-stack").expect("tg-stack");
     p.prepare(SR, 256, 2);
-    assert_eq!((p.info().id, p.latency()), ("tg-sunnnnnnn", 0));
+    assert_eq!((p.info().id, p.latency()), ("tg-stack", 0));
     for id in ["master", "normal", "brite", "bass", "mid", "treble", "presence", "condition", "cab", "serial", "input"] {
         assert!(p.param(id).is_some(), "{id}");
     }
@@ -240,16 +240,16 @@ impl C {
 }
 
 /// The stack's output at `hz` by Gaussian elimination on the complex nodal equations (no
-/// polynomials): an independent check of `stack::analog`.
+/// polynomials): an independent check of `tone::analog`.
 fn stack_direct(k: &Knobs, hz: f64) -> f64 {
     let s = C(0.0, std::f64::consts::TAU * hz);
-    let t = stack::audio_taper(k.treble);
-    let l = stack::audio_taper(k.bass).max(1e-3);
+    let t = tone::audio_taper(k.treble);
+    let l = tone::audio_taper(k.bass).max(1e-3);
     let m = k.mid.max(1e-3);
     let g = |r: f64| C(1.0 / r, 0.0);
     let cap = |c: f64| s.mul(C(c, 0.0));
-    let (gt, gs, gb, gm) = (g(stack::R_TREBLE), g(stack::R_SLOPE), g(stack::R_BASS * l), g(stack::R_MID * m));
-    let (ct, cb, cm) = (cap(stack::C_TREBLE), cap(stack::C_BASS), cap(stack::C_MID));
+    let (gt, gs, gb, gm) = (g(tone::R_TREBLE), g(tone::R_SLOPE), g(tone::R_BASS * l), g(tone::R_MID * m));
+    let (ct, cb, cm) = (cap(tone::C_TREBLE), cap(tone::C_BASS), cap(tone::C_MID));
     let z = C(0.0, 0.0);
     let neg = |c: C| z.sub(c);
     let mut a = [
@@ -280,7 +280,7 @@ fn the_stack_solved_by_polynomials_matches_a_direct_solve() {
     for (b, m, t) in [(0.5, 0.5, 0.5), (0.0, 1.0, 0.2), (1.0, 0.0, 1.0), (0.3, 0.7, 0.9)] {
         let k = Knobs { bass: b, mid: m, treble: t, drift: [1.0; 4] };
         for hz in [30.0, 100.0, 400.0, 1000.0, 3000.0, 9000.0] {
-            let (poly, direct) = (stack::response_db(&k, hz), stack_direct(&k, hz));
+            let (poly, direct) = (tone::response_db(&k, hz), stack_direct(&k, hz));
             assert!((poly - direct).abs() < 0.01, "b{b} m{m} t{t} at {hz}: {poly} vs {direct}");
         }
     }
@@ -288,7 +288,7 @@ fn the_stack_solved_by_polynomials_matches_a_direct_solve() {
 
 #[test]
 fn bass_mid_and_treble_move_their_bands_and_noon_scoops_the_mids() {
-    let at = |b: f64, m: f64, t: f64, hz: f64| stack::response_db(&Knobs { bass: b, mid: m, treble: t, drift: [1.0; 4] }, hz);
+    let at = |b: f64, m: f64, t: f64, hz: f64| tone::response_db(&Knobs { bass: b, mid: m, treble: t, drift: [1.0; 4] }, hz);
     // Each knob moves its own band most.
     let swing = |f: &dyn Fn(f64) -> f64| f(1.0) - f(0.0);
     let bass = |hz: f64| swing(&|v| at(v, 0.5, 0.5, hz));
@@ -310,7 +310,7 @@ fn bass_mid_and_treble_move_their_bands_and_noon_scoops_the_mids() {
         let y: Vec<f32> = x.iter().map(|v| a.amps[0].stack.run(*v)).collect();
         let tail = &y[y.len() / 2..];
         let got = db(rms(tail) * std::f32::consts::SQRT_2);
-        let want = stack::response_db(&k, f64::from(hz)) as f32;
+        let want = tone::response_db(&k, f64::from(hz)) as f32;
         assert!((got - want).abs() < 0.3, "{hz}: {got} vs {want}");
     }
 }
@@ -329,7 +329,7 @@ fn low_volume_is_clean_high_volume_saturates_and_compresses() {
     assert!(t2 > 0.12, "full: {:.2} %", 100.0 * t2);
     // The pot's travel from a quarter to full is +16 dB at the first grid; the output rises
     // far less (the power stage compresses).
-    let pot = 20.0 * (stack::audio_taper(1.0) / stack::audio_taper(0.25)).log10() as f32;
+    let pot = 20.0 * (tone::audio_taper(1.0) / tone::audio_taper(0.25)).log10() as f32;
     let rise = db(rms(&full)) - db(rms(&clean));
     assert!(rise < pot * 0.6, "the output rose {rise:.1} db for {pot:.1} db more drive");
 }
@@ -566,7 +566,7 @@ fn it_runs_many_times_faster_than_realtime() {
             a.process(&mut io, l.len());
         }
         let took = start.elapsed().as_secs_f32();
-        eprintln!("tg-sunnnnnnn {label}: {secs} s at 48 kHz in {took:.3} s: {:.0}× realtime", secs / took);
+        eprintln!("tg-stack {label}: {secs} s at 48 kHz in {took:.3} s: {:.0}× realtime", secs / took);
         assert!(secs / took > 3.0, "{label}: {:.1}× realtime", secs / took);
     }
 }
@@ -666,7 +666,7 @@ const GOLDEN: [u64; 3] = [0x970a_cee9_92d1_45c3, 0xccab_1bab_2340_7d77, 0xd0cc_6
 fn input_at_its_default_plays_bit_for_bit_as_before() {
     assert_eq!(golden(), GOLDEN);
     assert_eq!(input_gain(0.0).to_bits(), 1.0f32.to_bits());
-    let p = SUNNNNNNN_INFO.param("input").expect("input");
+    let p = STACK_INFO.param("input").expect("input");
     assert_eq!((p.min, p.max, p.default, p.unit), (-12.0, 24.0, 0.0, Unit::Db));
     // Set to 0 dB explicitly (a project that saved it): the same.
     let mut a = amp(&[("input", 0.0)]);

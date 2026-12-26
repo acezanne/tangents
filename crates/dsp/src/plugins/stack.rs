@@ -1,4 +1,4 @@
-//! tg-sunnnnnnn: a 150-watt all-tube guitar head of the late sixties, modelled stage by stage
+//! tg-stack: a 150-watt all-tube guitar head of the late sixties, modelled stage by stage
 //! from its topology (our own circuit-inspired model, not a copy of any measured amp or any other
 //! program), with a speaker and microphone after it and a condition from mint to trash.
 //!
@@ -69,7 +69,7 @@ mod cab;
 pub mod howl;
 pub(crate) mod os;
 pub mod pitch;
-pub mod stack;
+pub mod tone;
 mod wear;
 
 pub use cab::{CABS, OFF, response_db as cab_response_db};
@@ -80,7 +80,7 @@ use crate::util::{Smoother, flush, frames_in, sane_channels, sane_sr, time_coef}
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Transport, Unit};
 use os::{FACTOR, Oversampler};
 use std::sync::atomic::{AtomicBool, Ordering};
-use stack::{Knobs, Stack};
+use tone::{Knobs, ToneStack};
 use wear::{Ring, Wear};
 
 /// The parameters, in their table's order.
@@ -143,10 +143,14 @@ pub fn input_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
-pub static SUNNNNNNN_INFO: PluginInfo = PluginInfo {
-    id: "tg-sunnnnnnn",
-    name: "tg-sunnnnnnn",
-    short_name: "tg-amp",
+/// The id the effect was saved under before it was renamed: still made by that id, so a
+/// project from then plays.
+pub const FORMER_ID: &str = "tg-sunnnnnnn";
+
+pub static STACK_INFO: PluginInfo = PluginInfo {
+    id: "tg-stack",
+    name: "tg-stack",
+    short_name: "tg-stack",
     category: Category::Harmonic,
     params: &PARAMS,
     is_instrument: false,
@@ -283,8 +287,8 @@ pub fn power_curve(p: f32, headroom: f32) -> f32 {
 /// typical peak (-12 dBFS) at 1 kHz reaches, before clipping (the panel's curve).
 pub fn drive_at(normal: f32, brite: f32) -> f32 {
     let x = 0.25 * IN_VOLTS * V1_GAIN;
-    let n = stack::audio_taper(f64::from(normal)) as f32;
-    let b = stack::audio_taper(f64::from(brite)) as f32;
+    let n = tone::audio_taper(f64::from(normal)) as f32;
+    let b = tone::audio_taper(f64::from(brite)) as f32;
     // The brite channel at 1 kHz: its pot divider with the cap's lift.
     let (tau1, tau2) = brite_taus(b);
     let w = std::f32::consts::TAU * 1000.0;
@@ -364,7 +368,7 @@ struct Amp {
     brite: First,
     v2_miller: First,
     v2_couple: First,
-    stack: Stack,
+    stack: ToneStack,
     pi_couple: First,
     feedback_hp: First,
     feedback: f32,
@@ -385,7 +389,7 @@ impl Default for Amp {
             brite: First::default(),
             v2_miller: First::default(),
             v2_couple: First::default(),
-            stack: Stack::default(),
+            stack: ToneStack::default(),
             pi_couple: First::default(),
             feedback_hp: First::default(),
             feedback: 0.0,
@@ -485,7 +489,7 @@ struct Supply {
     rise: f32,
 }
 
-pub struct Sunnnnnnn {
+pub struct Stack {
     p: Params,
     sr: f32,
     ch: usize,
@@ -541,16 +545,16 @@ pub struct Sunnnnnnn {
     fed: bool,
 }
 
-impl Default for Sunnnnnnn {
+impl Default for Stack {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Sunnnnnnn {
-    pub fn new() -> Sunnnnnnn {
+impl Stack {
+    pub fn new() -> Stack {
         let wear = Wear::new(0);
-        let mut s = Sunnnnnnn {
+        let mut s = Stack {
             p: Params::new(&PARAMS),
             sr: 48_000.0,
             ch: 2,
@@ -609,7 +613,7 @@ impl Sunnnnnnn {
     fn update(&mut self) {
         self.master.set(master_gain(self.p.v(MASTER)));
         self.input.set(input_gain(self.p.v(INPUT)));
-        self.normal.set(stack::audio_taper(f64::from(self.p.v(NORMAL))) as f32);
+        self.normal.set(tone::audio_taper(f64::from(self.p.v(NORMAL))) as f32);
         self.brite.set(self.p.v(BRITE));
         self.bass.set(self.p.v(BASS));
         self.mid.set(self.p.v(MID));
@@ -667,7 +671,7 @@ impl Sunnnnnnn {
         }
         self.stack_dirty = false;
         let fs = self.sr * FACTOR as f32;
-        let v = stack::audio_taper(f64::from(b)) as f32;
+        let v = tone::audio_taper(f64::from(b)) as f32;
         let (tau1, tau2) = brite_taus(v);
         let k = Knobs { bass: f64::from(bass), mid: f64::from(mid), treble: f64::from(treble), drift: self.slow.stack };
         for a in &mut self.amps {
@@ -907,8 +911,8 @@ impl Sunnnnnnn {
     }
 }
 
-impl Plugin for Sunnnnnnn {
-    param_plumbing!(SUNNNNNNN_INFO);
+impl Plugin for Stack {
+    param_plumbing!(STACK_INFO);
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
         self.sr = sane_sr(sample_rate);

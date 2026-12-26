@@ -450,7 +450,7 @@ fn every_slider_pad_pad_slider_row_has_square_pads_spanning_the_inspector() {
         for (step, a, b) in [
             ("noise", "colour · focus", "grain · drop"),
             ("chop", "pitch · move", "repeat · shape"),
-            ("sunnnnnnn", "volume", "tone"),
+            ("stack", "volume", "tone"),
             ("basics", "compress", "modulate"),
         ] {
             let Some(mut look) = window(size) else {

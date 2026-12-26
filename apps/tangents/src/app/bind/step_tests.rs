@@ -364,12 +364,12 @@ struct FxCase {
 }
 
 fn cases() -> Vec<FxCase> {
-    use soundcraft_dsp::plugins::{basics::BASICS_INFO, duck::DUCK_INFO, dub::DUB_INFO, sunnnnnnn::SUNNNNNNN_INFO};
+    use soundcraft_dsp::plugins::{basics::BASICS_INFO, duck::DUCK_INFO, dub::DUB_INFO, stack::STACK_INFO};
     vec![
         FxCase { plugin: BASICS_INFO.id, id: "auto_makeup", options: 2, apply: |c, s, i| crate::app::basics::set(c, s, "auto_makeup", i as f32) },
         FxCase { plugin: BASICS_INFO.id, id: "mod_type", options: 3, apply: |c, s, i| crate::app::basics::set(c, s, "mod_type", i as f32) },
-        FxCase { plugin: SUNNNNNNN_INFO.id, id: "cab", options: 4, apply: |c, s, i| Message::Mix(MixMsg::SunnnnnnnSet(c, s, "cab", i as f32)) },
-        FxCase { plugin: SUNNNNNNN_INFO.id, id: "feedback", options: 2, apply: |c, s, i| Message::Mix(MixMsg::SunnnnnnnSet(c, s, "feedback", i as f32)) },
+        FxCase { plugin: STACK_INFO.id, id: "cab", options: 4, apply: |c, s, i| Message::Mix(MixMsg::StackSet(c, s, "cab", i as f32)) },
+        FxCase { plugin: STACK_INFO.id, id: "feedback", options: 2, apply: |c, s, i| Message::Mix(MixMsg::StackSet(c, s, "feedback", i as f32)) },
         FxCase { plugin: DUB_INFO.id, id: "mode", options: soundcraft_dsp::plugins::dub::MODES.len() as u32, apply: |c, s, i| Message::Mix(MixMsg::DubSet(c, s, "mode", i as f32)) },
         FxCase { plugin: DUB_INFO.id, id: "sync", options: 2, apply: |c, s, i| Message::Mix(MixMsg::DubSet(c, s, "sync", i as f32)) },
         FxCase { plugin: DUB_INFO.id, id: "hold", options: 2, apply: |c, s, i| Message::Mix(MixMsg::DubSet(c, s, "hold", i as f32)) },
