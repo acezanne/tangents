@@ -1,0 +1,37 @@
+[package]
+name = "tangents-clap"
+description = "tangents' own devices as CLAP plugins for other hosts: tg-plate as an instrument and as an effect, without a window of their own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The plugin library a host loads (installed as `tangents.clap`), and the same code as a Rust
+# library for its tests.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The workspace's lints, with one difference: `unsafe_code` is "deny" here, not "forbid", so the
+# one module that speaks CLAP's C interface (`src/ffi.rs`) can allow it for itself. Kept in step
+# with `[workspace.lints]` by hand.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+too_many_arguments = "deny"
+type_complexity = "allow"
+
+[dependencies]
+# The devices themselves.
+soundcraft-dsp.workspace = true
+# CLAP's C interface (already in the tree: the CLAP host's bindings, at the same version).
+clap-sys = "0.5"
+
+[dev-dependencies]
+# The tests load the built plugin as a host does.
+soundcraft-clap-host.workspace = true
