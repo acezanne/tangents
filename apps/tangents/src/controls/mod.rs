@@ -37,7 +37,7 @@ pub mod thread;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -350,10 +350,12 @@ impl Raw {
 
     /// The latest value `c` takes (see [`Control::takes`]).
     pub fn latest(&self, c: &Control) -> Option<f32> {
-        if let Some((v, _)) = self.values.get(c) {
-            return Some(*v);
-        }
-        self.values.iter().filter(|(k, _)| c.takes(k)).max_by_key(|(_, (_, n))| *n).map(|(_, (v, _))| *v)
+        self.newest(c).map(|(v, _)| v)
+    }
+
+    /// [`Raw::latest`], and its count.
+    fn newest(&self, c: &Control) -> Option<(f32, u64)> {
+        self.values.get(c).copied().or_else(|| self.values.iter().filter(|(k, _)| c.takes(k)).map(|(_, v)| *v).max_by_key(|(_, n)| *n))
     }
 }
 
@@ -380,6 +382,8 @@ pub struct Hub {
     presses: Mutex<VecDeque<Control>>,
     /// Told when a button is pressed, so the app ticks for it (see `app::wake`).
     wake: Mutex<Option<Wake>>,
+    /// Told of the sticks and triggers too (see [`Hub::watch`]).
+    watched: AtomicBool,
 }
 
 /// What a hub calls when the app should look at it soon.
@@ -421,11 +425,29 @@ impl Hub {
             }
             q.push_back(c.clone());
             drop(q);
-            if let Some(w) = self.wake.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-                w();
-            }
+            self.wake();
         }
+        let pushed = matches!(c, Control::Pad { input: PadInput::Stick { .. } | PadInput::Trigger { .. }, .. }) && v != c.rest();
         raw.set(c, v);
+        if pushed && self.watched() {
+            self.wake();
+        }
+    }
+
+    fn wake(&self) {
+        if let Some(w) = self.wake.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            w();
+        }
+    }
+
+    /// Whether the app is woken for a stick or a trigger off its rest as well, and the pads are read
+    /// as often as for a row (the app moves parameters with them itself: see `app::plate_pad`).
+    pub fn watch(&self, on: bool) {
+        self.watched.store(on, Ordering::Relaxed);
+    }
+
+    pub fn watched(&self) -> bool {
+        self.watched.load(Ordering::Relaxed)
     }
 
     /// What to call when a button is pressed (none: nothing).
@@ -464,6 +486,11 @@ impl Hub {
 
     pub fn latest(&self, c: &Control) -> Option<f32> {
         self.with_raw(|r| r.latest(c))
+    }
+
+    /// [`Hub::latest`], if it was sent after the count was `since` (see [`Raw::count`]).
+    pub fn latest_since(&self, c: &Control, since: u64) -> Option<f32> {
+        self.with_raw(|r| r.newest(c)).filter(|(_, n)| *n > since).map(|(v, _)| v)
     }
 
     /// Arms learning for `what` (None: disarms).
