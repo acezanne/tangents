@@ -37,9 +37,11 @@ const STRING_REACH: f32 = 0.12;
 /// over the collar the spring is held by (which stays where it is while the rest comes down).
 const ROD_R: f32 = 0.0105;
 const COIL_R: f32 = 0.030;
-const COIL_LONG: f32 = 0.24;
-const ROD_OVER: f32 = 0.10;
-const COLLAR_H: f32 = 0.036;
+const COIL_LONG: f32 = 0.12;
+const ROD_OVER: f32 = 0.05;
+const COLLAR_H: f32 = 0.028;
+/// How far up it is thrown, struck as hard as can be (as [`Beater::dip`] goes under 0).
+const RECOIL: f32 = 0.07;
 /// Sides round what is turned.
 const ROUND: usize = 40;
 const STICK_SIDES: usize = 20;
@@ -436,15 +438,15 @@ impl Beater {
         })
     }
 
-    /// How far over the place it hits it waits: its head's own diameter.
+    /// How far over the place it hits it waits: a third of its head's diameter.
     pub fn poise(&self) -> f32 {
-        2.0 * self.head
+        2.0 * self.head / 3.0
     }
 
     /// Over the place it hits: its head's middle, its spring's two ends, the end of its rod.
     pub(super) fn heights(&self) -> [f32; 4] {
         let poise = self.poise();
-        let up = poise * (1.0 - self.dip);
+        let up = if self.dip > 0.0 { poise * (1.0 - self.dip) } else { poise - RECOIL * self.dip };
         let top = poise + 2.0 * self.head + COIL_LONG;
         [up + self.head, up + 1.92 * self.head, top, top + COLLAR_H + ROD_OVER - (poise - up)]
     }
@@ -541,7 +543,7 @@ fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater
 
 /// The wire of a beater's spring.
 fn wound(foot: V3, top: V3, r: f32) -> Vec<V3> {
-    const TURNS: usize = 8;
+    const TURNS: usize = 5;
     const EACH: usize = 18;
     let axis = sub(top, foot);
     let u = unit(cross([0.0, 0.0, 1.0], unit(axis)));
