@@ -624,7 +624,8 @@ impl Tangents {
 /// lone selected shape with those settings, targeted as a hand would: `notes`, `none`, or
 /// through pick mode `cutoff`, `volume`, `pan`, `aux-solo`), `physics-open:<n>` (its nth
 /// tangent's settings open in the panel, 0: none), `derivative-math:<0…3>` (the open one based on
-/// that derivative), `derivative-target` (its first control's range and gain open), `row-physics:<g>,<i>,<f>,<a>` (the first
+/// that derivative), `derivative-target` (its first control's range and gain open), `matrix-gain:<g>` (the
+/// first matrix row's gain), `row-physics:<g>,<i>,<f>,<a>` (the first
 /// matrix row given a physics transformer). False when `name` is none of them.
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
     use crate::model::shapes::{Anchor, Pt};
@@ -662,6 +663,11 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
     if let Some(order) = name.strip_prefix("derivative-math:") {
         let (Ok(order), Some(id)) = (order.parse::<u8>(), app.phys.open) else { return false };
         app.physics_msg(PhysMsg::Math(id, Some(order)));
+        return true;
+    }
+    if let Some(gain) = name.strip_prefix("matrix-gain:") {
+        let (Ok(gain), Some(id)) = (gain.parse::<f32>(), app.projects.meta.matrix.rows.first().map(|r| r.id)) else { return false };
+        app.edit_matrix("look", |m| m.rows.iter_mut().filter(|r| r.id == id).for_each(|r| r.standard_mut().gain = gain));
         return true;
     }
     if name == "derivative-target" {

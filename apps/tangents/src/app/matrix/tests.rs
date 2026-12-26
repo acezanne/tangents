@@ -391,6 +391,34 @@ fn sixty_four_rows_of_eight_targets_cost_little() {
     eprintln!("matrix: a bounce of the arrangement with it {with:?}, without {without:?}");
 }
 
+/// A negative gain turns the modulation over at the target: in the table playback reads and in the
+/// bounce, as the depth upside down does.
+#[test]
+fn a_negative_gain_inverts_the_target_live_and_in_the_bounce() {
+    let mut a = app();
+    content(&mut a);
+    let synth = a.studio.synth;
+    let mut c = 0;
+    a.edit_matrix("curve", |m| {
+        c = m.add_curve();
+        m.curve_mut(c).unwrap().strokes = vec![line((0.0, 0.0), (1.0, 1.0))];
+    });
+    let row = connect(&mut a, Source::Curve { id: c }, vec![on(synth, What::Pan)]);
+    let mut heard = |gain: f32, depth: f32| {
+        a.edit_matrix("gain", |m| {
+            let s = m.row_mut(row).unwrap().standard_mut();
+            (s.gain, s.depth) = (gain, depth);
+        });
+        let mut v = Vec::new();
+        a.matrix.table.as_ref().unwrap().evaluate(0.25, &mut v);
+        (v[0], bounce(&a))
+    };
+    let (drawn, over, depth, twice) = (heard(1.0, 1.0), heard(-1.0, 1.0), heard(1.0, -1.0), heard(-1.0, -1.0));
+    assert!((drawn.0 + 0.5).abs() < 1e-2 && (over.0 + drawn.0).abs() < 1e-5, "{} {}", drawn.0, over.0);
+    assert!(max_diff(&over.1, &drawn.1) > 1e-3);
+    assert!(max_diff(&over.1, &depth.1) < 1e-6 && max_diff(&twice.1, &drawn.1) < 1e-6);
+}
+
 #[test]
 fn the_stages_run_in_order_source_tangent_speed_depth_gain_range() {
     let mut a = app();

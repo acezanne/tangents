@@ -76,6 +76,8 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
     let ink = names(&a);
     let at = ink.iter().position(|n| n == "expression").unwrap();
     assert_eq!(ink[at..at + 4], ["expression", "tip", "smooth", "simplify"].map(String::from));
+    let marks = a.shape_panel().unwrap().2;
+    assert_eq!(marks[at + 2].1 - marks[at + 1].1, crate::app::tips::ROW_H + ROW_GAP + GROUP_GAP, "a small margin under the tip");
     gaps(&a, &["expression"]);
     a.view.shape_sel = vec![2];
     assert_eq!(names(&a), ["header", "pulse", "velocity", "steps", "roll", "chord", "mirror", "notes"], "nothing to derive");

@@ -314,14 +314,22 @@ fn drags_sound_at_once_and_are_one_undo_step() {
     let st = a.projects.meta.matrix.rows[0].standard();
     assert_eq!((st.speed, st.depth), (-7, -1.0));
     // The gain, a range end.
-    send(&mut a, MatrixMsg::Gain(row, 0.75));
-    send(&mut a, MatrixMsg::Gain(row, 1.0));
-    send(&mut a, MatrixMsg::Done);
+    use crate::ui::knob::KnobInput;
+    let gain = |a: &App| a.projects.meta.matrix.rows[0].standard().gain;
+    send(&mut a, MatrixMsg::Gain(row, KnobInput::Begin));
+    send(&mut a, MatrixMsg::Gain(row, KnobInput::Drag { dy: 42.0, fine: false }));
+    assert_eq!(gain(&a), 0.0, "caught in the middle");
+    send(&mut a, MatrixMsg::Gain(row, KnobInput::Drag { dy: 300.0, fine: false }));
+    send(&mut a, MatrixMsg::Gain(row, KnobInput::End));
+    assert_eq!(gain(&a), -matrix::GAIN_MAX);
+    send(&mut a, MatrixMsg::Gain(row, KnobInput::Reset));
+    assert_eq!(gain(&a), 1.0, "a double-click: as it was at first");
+    let _ = a.update(Message::Undo);
     send(&mut a, MatrixMsg::Range(row, 0, RangeInput::Set(End::Max, 0.4)));
     send(&mut a, MatrixMsg::Range(row, 0, RangeInput::Set(End::Max, 0.3)));
     send(&mut a, MatrixMsg::Range(row, 0, RangeInput::Done));
     assert_eq!(a.projects.meta.matrix.rows[0].targets[0].max, 0.3);
-    assert_eq!(a.projects.meta.matrix.rows[0].standard().gain, matrix::GAIN_MAX);
+    assert_eq!(a.projects.meta.matrix.rows[0].standard().gain, -matrix::GAIN_MAX);
     let _ = a.update(Message::Undo);
     assert_eq!(a.projects.meta.matrix.rows[0].targets[0].max, 1.0, "the range: one step");
     let _ = a.update(Message::Undo);

@@ -124,6 +124,36 @@ fn any_block_size_and_a_bounce_render_the_same() {
     assert!(diff(&off, &a[..LEN as usize]) < 1e-6, "bounce = live: {}", diff(&off, &a[..LEN as usize]));
 }
 
+/// A negative gain is the signal upside down: played and bounced as the turned over signal is.
+#[test]
+fn a_negative_gain_inverts_live_and_in_a_bounce() {
+    let (s, t) = dc_session(LEN);
+    let with = |signal: Arc<[f32]>, gain: f32| {
+        // (Off the fader's floor, where the last bit decides between -60 dB and silence.)
+        let targets = vec![ModLink { min: 0.1, ..ModLink::full(fader(t)) }];
+        let c = ModConnection { signal, ratio: 1.0, depth: 1.0, gain, targets, live: None, driven: None, scope: crate::ModScope::default() };
+        Arc::new(Modulation::new(0, len_ticks(&s), vec![c]))
+    };
+    let bounce = |m: Arc<Modulation>| {
+        let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
+        r.set_modulation(Some(m));
+        let mut off = Vec::new();
+        while let Some((buf, n)) = r.next_block(&s) {
+            off.extend_from_slice(&buf[0][..n]);
+        }
+        off
+    };
+    let diff = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| (p - q).abs()).fold(0.0f32, f32::max);
+    let up = ramp(64);
+    let over: Arc<[f32]> = up.iter().map(|v| 1.0 - v).collect();
+    for gain in [1.0, 3.0] {
+        let live = play(&s, Some(with(Arc::clone(&up), -gain)), 256, LEN as usize);
+        assert!(diff(&live, &play(&s, Some(with(Arc::clone(&over), gain)), 256, LEN as usize)) < 1e-5, "live, {gain}");
+        assert!(diff(&live, &play(&s, Some(with(Arc::clone(&up), gain)), 256, LEN as usize)) > 0.1, "not as drawn");
+        assert!(diff(&live, &bounce(with(Arc::clone(&up), -gain))) < 1e-6, "bounce = live, {gain}");
+    }
+}
+
 #[test]
 fn a_slow_curve_goes_on_across_passes() {
     let (s, t) = dc_session(LEN);

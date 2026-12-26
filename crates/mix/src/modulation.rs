@@ -15,7 +15,7 @@
 //! **Values.** In this order: the source (its tangent already applied by the host), the speed
 //! (where in the signal the clock is), the depth and the gain with hard clipping:
 //! `out = clamp(0.5 + gain · depth · (signal - 0.5), 0, 1)` (depth 1 as drawn, -1 upside down;
-//! gain past 1 squares a curve off at the rails). Each of a connection's targets then maps `out`
+//! a gain below 0 turns it over too, past 1 either way it squares a curve off at the rails). Each of a connection's targets then maps `out`
 //! into its own window of the parameter's travel: `v = min + out · (max - min)` (min above max
 //! maps upside down). On a parameter, the first connection sets it and each further one adds
 //! how far it is from the middle of its own window: `clamp(v₁ + Σᵢ₌₂ (vᵢ - midᵢ), 0, 1)` (with
@@ -422,6 +422,11 @@ pub fn pans_for(p: f32) -> [f32; 2] {
     if p >= 0.0 { [(-1.0 + 2.0 * p).min(1.0), 1.0] } else { [-1.0, (1.0 + 2.0 * p).max(-1.0)] }
 }
 
+/// A connection's gain within its limits (below 0: upside down); a broken one is ×1.
+fn clean_gain(g: f32) -> f32 {
+    if g.is_finite() { g.clamp(-64.0, 64.0) } else { 1.0 }
+}
+
 /// The depth and gain on one signal value, clipped: `clamp(0.5 + gain · depth · (v - 0.5), 0, 1)`.
 pub fn shape(v: f32, depth: f32, gain: f32) -> f32 {
     (0.5 + gain * depth * (v - 0.5)).clamp(0.0, 1.0)
@@ -461,7 +466,7 @@ impl Modulation {
                 driven: c.driven,
                 ratio: if c.ratio.is_finite() && c.ratio > 0.0 { c.ratio } else { 1.0 },
                 depth: if c.depth.is_finite() { c.depth.clamp(-1.0, 1.0) } else { 1.0 },
-                gain: if c.gain.is_finite() { c.gain.clamp(0.0, 64.0) } else { 1.0 },
+                gain: clean_gain(c.gain),
                 scope: c.scope,
             })
             .collect();
@@ -479,7 +484,7 @@ impl Modulation {
             .map(|d| ModDriver {
                 ratio: if d.ratio.is_finite() && d.ratio > 0.0 { d.ratio } else { 1.0 },
                 depth: if d.depth.is_finite() { d.depth.clamp(-1.0, 1.0) } else { 1.0 },
-                gain: if d.gain.is_finite() { d.gain.clamp(0.0, 64.0) } else { 1.0 },
+                gain: clean_gain(d.gain),
                 min: unit(d.min, 0.0),
                 max: unit(d.max, 1.0),
                 ..d
@@ -812,6 +817,8 @@ mod tests {
         assert_eq!(shape(0.9, 1.0, 8.0), 1.0, "clipped at the top rail");
         assert_eq!(shape(0.9, -1.0, 8.0), 0.0, "upside down: the bottom rail");
         assert_eq!(shape(0.9, 1.0, 0.0), 0.5, "no gain: the middle");
+        assert!((shape(0.6, 1.0, -3.0) - 0.2).abs() < 1e-6, "below zero: upside down, as much");
+        assert!((shape(0.7, -1.0, -1.0) - 0.7).abs() < 1e-6, "turned over twice: as drawn");
         let a = target(1, ModParam::Volume);
         let link = |min, max| ModLink { target: a.clone(), min, max };
         let one = |sig: f32, gain: f32, l: ModLink| ModConnection {

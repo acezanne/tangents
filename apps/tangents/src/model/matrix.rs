@@ -28,9 +28,10 @@
 //! - y: inversion depth, +1 at the bottom (as drawn, the default) … 0 in the middle (flat at
 //!   0.5) … -1 at the top (upside down): `out = 0.5 + depth · (in - 0.5)`.
 //! - "tangent": the source's slope instead of the source (see [`tangent`]).
-//! - gain ([`gain_at`], ×0 … ×8, log taper, ×1 in the middle): applied with the depth around the
-//!   middle and clipped to 0…1, `out = clamp(0.5 + gain · depth · (in - 0.5), 0, 1)`; cranked up
-//!   it squares a curve off at the rails.
+//! - gain ([`gain_at`], ×-8 … ×8, ×0 in the middle, log taper either way): applied with the depth
+//!   around the middle and clipped to 0…1, `out = clamp(0.5 + gain · depth · (in - 0.5), 0, 1)`;
+//!   cranked up it squares a curve off at the rails. Its sign and the depth's multiply: below 0
+//!   either turns the source over, both together leave it as drawn.
 //!
 //! **Controllers** (a source too: MIDI, a gamepad, the performance panel, see `controls`) give
 //! their value as it is now, served by the controls thread: no speed (it has no cycle); instead
@@ -112,7 +113,7 @@ pub struct Standard {
     /// The source's slope instead of the source.
     #[serde(default)]
     pub tangent: bool,
-    /// ×0 … ×8 (see [`gain_at`]).
+    /// ×-8 … ×8, below 0 upside down (see [`gain_at`]).
     #[serde(default = "one")]
     pub gain: f32,
     /// A controller's slew, seconds (0: none; others ignore it).
@@ -163,7 +164,7 @@ impl Standard {
 
     /// One value through the depth and the gain, clipped to 0 … 1 (what the engine does).
     pub fn apply(&self, v: f32) -> f32 {
-        soundcraft_mix::mod_shape(v, self.depth.clamp(-1.0, 1.0), self.gain.clamp(0.0, GAIN_MAX))
+        soundcraft_mix::mod_shape(v, self.depth.clamp(-1.0, 1.0), self.gain.clamp(-GAIN_MAX, GAIN_MAX))
     }
 }
 
@@ -343,24 +344,51 @@ pub fn zone_middle(i: usize, n: usize) -> f32 {
 pub const SUM_RULE: &str =
     "the first row on a parameter sets it within its range; each further row adds how far it is from the middle of its own range";
 
-/// The gain's top (its bottom is 0).
+/// The gain's top (its bottom is as far below 0: the signal upside down).
 pub const GAIN_MAX: f32 = 8.0;
+/// The slider's middle is ×0, this far either way (of a half); ×1 and ×-1 catch it this far (of
+/// the way from ×0 to the top).
+const GAIN_ZERO: f32 = 0.05;
+const GAIN_ONE: f32 = 0.015;
 
-/// The gain at slider position `p` (0 … 1): 0 at the bottom, then log from ×1/8 to ×8, ×1 in
-/// the middle.
+/// The gain at slider position `p` (0 … 1): ×0 in the middle; to the right log from ×1/8 to ×8,
+/// ×1 halfway; to the left the same below 0.
 pub fn gain_at(p: f32) -> f32 {
-    let p = p.clamp(0.0, 1.0);
-    if p <= 0.0 { 0.0 } else { GAIN_MAX.powf(2.0 * p - 1.0) }
+    let x = 2.0 * p.clamp(0.0, 1.0) - 1.0;
+    let m = (x.abs() - GAIN_ZERO) / (1.0 - GAIN_ZERO);
+    if m.is_nan() || m <= 0.0 {
+        return 0.0;
+    }
+    let g = if (m - 0.5).abs() < GAIN_ONE { 1.0 } else { GAIN_MAX.powf(2.0 * m - 1.0) };
+    g.copysign(x)
 }
 
 /// Where gain `g` sits on the slider (the inverse of [`gain_at`]).
 pub fn gain_pos(g: f32) -> f32 {
-    if g <= 0.0 || g.is_nan() { 0.0 } else { ((g.ln() / GAIN_MAX.ln() + 1.0) / 2.0).clamp(0.0, 1.0) }
+    if g == 0.0 || g.is_nan() {
+        return 0.5;
+    }
+    let m = ((g.abs().ln() / GAIN_MAX.ln() + 1.0) / 2.0).clamp(0.0, 1.0);
+    0.5 + 0.5 * (GAIN_ZERO + m * (1.0 - GAIN_ZERO)).copysign(g)
 }
 
-/// The gain as text: "×1.00", "×0" at the bottom.
+/// The gain a wheel step from `g` (never held by a catch: on to the next there is).
+pub fn gain_step(g: f32, dir: i8, fine: bool) -> f32 {
+    let mut p = gain_pos(g);
+    for _ in 0..100 {
+        p = crate::ui::knob::step_of(p, dir, fine);
+        let to = gain_at(p);
+        // (The same gain read back is off by its rounding.)
+        if (to - g).abs() > 1e-4 {
+            return to;
+        }
+    }
+    g
+}
+
+/// The gain as text: "×1.00", "×−1.00", "×0" in the middle.
 pub fn gain_text(g: f32) -> String {
-    if g <= 0.0 { "×0".into() } else { format!("×{g:.2}") }
+    if g == 0.0 { "×0".into() } else { format!("×{}{:.2}", if g < 0.0 { "−" } else { "" }, g.abs()) }
 }
 
 /// A row's target and its range: the window of the parameter's travel (0 … 1) the row's output
@@ -894,15 +922,35 @@ mod tests {
     }
 
     #[test]
-    fn the_gain_is_log_with_unity_in_the_middle_and_clips() {
-        assert_eq!(gain_at(0.5), 1.0);
-        assert_eq!(gain_at(1.0), GAIN_MAX);
-        assert_eq!(gain_at(0.0), 0.0);
-        assert!((gain_at(0.75) - GAIN_MAX.sqrt()).abs() < 1e-5);
-        for p in [0.1f32, 0.3, 0.5, 0.9] {
-            assert!((gain_pos(gain_at(p)) - p).abs() < 1e-5);
+    fn the_gain_is_zero_in_the_middle_log_either_way_and_clips() {
+        assert_eq!((gain_at(0.5), gain_pos(0.0)), (0.0, 0.5), "the middle is nothing");
+        assert_eq!((gain_at(0.48), gain_at(0.52)), (0.0, 0.0), "easy to hit");
+        assert_eq!((gain_at(1.0), gain_at(0.0)), (GAIN_MAX, -GAIN_MAX));
+        for g in [0.2f32, 1.0, 2.5, 8.0] {
+            assert!((gain_at(gain_pos(g)) - g).abs() < 1e-4, "{g}");
+            assert!((gain_at(gain_pos(-g)) + g).abs() < 1e-4, "-{g}");
+            assert!((gain_pos(g) + gain_pos(-g) - 1.0).abs() < 1e-6, "one mirrors the other");
         }
-        assert_eq!(gain_text(1.0), "×1.00");
+        assert_eq!((gain_at(gain_pos(1.02)), gain_at(gain_pos(-1.02))), (1.0, -1.0), "×1 either way catches");
+        // The wheel goes through the catches, all the way.
+        let mut g = GAIN_MAX;
+        let mut seen = vec![g];
+        while g > -GAIN_MAX && seen.len() < 2000 {
+            g = gain_step(g, -1, true);
+            assert!(g < *seen.last().unwrap(), "{g}");
+            seen.push(g);
+        }
+        assert!(g == -GAIN_MAX && [1.0, 0.0, -1.0].iter().all(|v| seen.contains(v)));
+        assert_eq!(["×1.00", "×−1.00", "×0"], [1.0, -1.0, 0.0].map(gain_text));
+        let over = Standard { gain: -1.0, ..Standard::default() };
+        assert!((over.apply(0.8) - 0.2).abs() < 1e-6, "upside down");
+        assert!((Standard { depth: -1.0, ..over }.apply(0.8) - 0.8).abs() < 1e-6, "turned over twice: as drawn");
+        // An old file's gain is as it was; a new one's sign is kept.
+        for (text, gain) in [(r#"{"gain":3.5}"#, 3.5), (r#"{"gain":-2.0}"#, -2.0)] {
+            let s: Standard = serde_json::from_str(text).unwrap();
+            assert_eq!(s.gain, gain);
+            assert_eq!(serde_json::from_str::<Standard>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+        }
         let s = Standard { gain: 4.0, ..Standard::default() };
         assert_eq!(s.apply(0.75), 1.0, "cranked: flat at the top rail");
         assert!((s.apply(0.55) - 0.7).abs() < 1e-6);

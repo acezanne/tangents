@@ -188,7 +188,8 @@
 //!   through pick mode: `cutoff`, `volume`, `pan`, `aux-solo`), `msg=physics-open:<n>` (the
 //!   selected shape's nth tangent open in its panel; 0: none), `msg=derivative-math:<0…3>` (the
 //!   open one based on that derivative), `msg=derivative-target` (its first control's range and
-//!   gain open), `msg=row-physics:<g>,<i>,<f>,<a>`
+//!   gain open), `msg=matrix-gain:<g>` (the first matrix row's gain),
+//!   `msg=row-physics:<g>,<i>,<f>,<a>`
 //!   (the first matrix row given a physics transformer);
 //! - creating a to-do (see `app::todo_pick`): `msg=todo-start` (the window captured, pick mode;
 //!   then `drag=` or `click=` picks, `type=` names it, `key=enter` creates it),

@@ -39,7 +39,7 @@ const LINE_W: f32 = 24.0;
 const POINTS: usize = 40;
 /// A small button's side; the least room of the gain's name and readout beside its slider.
 const SMALL: f32 = 20.0;
-const GAIN_WORDS: f32 = 60.0;
+const GAIN_WORDS: f32 = 62.0;
 
 /// A derivative's kind in a word.
 fn kind(t: &Tangent) -> &'static str {

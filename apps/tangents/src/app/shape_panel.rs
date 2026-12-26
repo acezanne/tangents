@@ -347,7 +347,11 @@ impl Tangents {
         }
         if all {
             rows.group();
-            rows.extend(self.ink_rows(shapes));
+            let ink = self.ink_rows(shapes);
+            if !ink.is_empty() {
+                rows.extend(ink);
+                rows.group();
+            }
             for f in [Field::Smooth, Field::Simplify] {
                 if let Some(r) = self.shape_row(&ids, f) {
                     rows.push(f.label(), r, STACK_H);

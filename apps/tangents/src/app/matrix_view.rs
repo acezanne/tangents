@@ -12,6 +12,7 @@ use crate::model::matrix::{self, MAX_ROWS, MAX_TARGETS, Source};
 use crate::state::{CANVAS_TOOLS, CanvasTool};
 use crate::ui::backdrop::Backdrop;
 use crate::ui::controls::{self, led};
+use crate::ui::fader::Fader;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::matrix::{CurveCanvas, RangeBar, Trace};
 use crate::ui::theme::{self, TEXT_SM, fade};
@@ -197,11 +198,7 @@ impl Tangents {
             "the source's slope instead of the source: rising above the middle, falling below",
             Position::Bottom,
         );
-        let gain = tip(
-            gain_row(id, r.st.gain, 64.0),
-            "gain around the middle, clipped at the rails: cranked up it squares the curve off",
-            Position::Bottom,
-        );
+        let gain = gain_row(id, r.st.gain, 64.0);
         let side = column![small(format!("{}  ·  depth {:+.2}", r.speed, r.st.depth), theme::text()), tangent, gain].spacing(2);
         container(row![pad, side].spacing(8).align_y(Alignment::Center)).padding([2, 6]).style(theme::card).into()
     }
@@ -565,15 +562,19 @@ fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a
     .into()
 }
 
-/// Row `id`'s gain: its name, a slider `w` wide, its readout (the shape panel's derivatives have
-/// it too).
+/// The gain's readout's room.
+const GAIN_TEXT_W: f32 = 38.0;
+
+/// Row `id`'s gain: its name, a slider `w` wide lit from ×0 in its middle, its readout (the shape
+/// panel's derivatives have it too).
 pub(super) fn gain_row<'a>(id: u64, gain: f32, w: f32) -> Element<'a, Message> {
-    let bar = slider(0.0..=1.0, matrix::gain_pos(gain), move |p| msg(MatrixMsg::Gain(id, p)))
-        .step(0.001_f32)
-        .on_release(msg(MatrixMsg::Done))
-        .width(w)
-        .style(theme::thin_slider);
-    row![small("gain", theme::text_faint()), bar, small(matrix::gain_text(gain), theme::text_dim())].spacing(4).align_y(Alignment::Center).into()
+    let bar = Fader { horizontal: true, origin: 0.5, width: w, height: 16.0, ..Fader::new(matrix::gain_pos(gain), matrix::gain_text(gain)) };
+    let bar = crate::ui::fader::view(bar, move |i| msg(MatrixMsg::Gain(id, i)));
+    let readout = container(small(matrix::gain_text(gain), theme::text_dim())).align_right(GAIN_TEXT_W);
+    let line = row![small("gain", theme::text_faint()), bar, readout].align_y(Alignment::Center);
+    tip(line, "gain around the middle, clipped at the rails: cranked up it squares the curve off.
+left of the middle: upside down (with the depth upside down too: as drawn again)
+double-click: ×1", Position::Bottom)
 }
 
 /// A target, link `i` of row `row_id`, `w` wide: its label, remove (`x`), its range on a bar with

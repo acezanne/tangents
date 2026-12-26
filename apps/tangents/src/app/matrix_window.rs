@@ -30,6 +30,7 @@ use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::transform::{self, BoxHandle, Mods, Rect};
 use crate::state::{CanvasTool, Tool};
 use crate::ui::matrix::{CurveInput, End, Grabs, Plot, RangeInput, curve_affine, curve_pick, curve_pt, curve_pt_free, curve_rect, curve_xy};
+use crate::ui::knob::KnobInput;
 use crate::ui::xy::{self, XyInput};
 use iced::{Point, Size, Task, window};
 use std::collections::HashMap;
@@ -85,8 +86,8 @@ pub enum MatrixMsg {
     Slew(u64, f32),
     /// A stick's row: by position or nudging.
     StickMode(u64, StickMode),
-    /// A row's gain slider (its position 0 … 1).
-    Gain(u64, f32),
+    /// A row's gain slider (below ×0 the signal is upside down).
+    Gain(u64, KnobInput),
     /// A slider let go: the live edit becomes one undo step.
     Done,
     /// A row's target's range (by its place in the row).
@@ -327,6 +328,8 @@ pub struct MatrixUi {
     pad: Option<(u64, (f32, f32))>,
     /// A live edit not yet kept as an undo step: what it is.
     pub(super) live: Option<&'static str>,
+    /// A gain slider held: where the pointer has it (travel).
+    gain_at: f32,
     pub previews: HashMap<u64, Preview>,
     /// A row lit (the arrangement's context menu opened the window on it).
     pub flash: Option<u64>,
@@ -352,6 +355,7 @@ impl MatrixUi {
             curve: CurveEdit::default(),
             pad: None,
             live: None,
+            gain_at: 0.5,
             previews: HashMap::new(),
             flash: None,
         }
@@ -812,6 +816,36 @@ impl Tangents {
         self.report(r);
     }
 
+    /// Row `id`'s gain slider: a press to its release one undo step, so is a wheel step; a
+    /// double-click is ×1 again.
+    fn matrix_gain(&mut self, id: u64, input: KnobInput) {
+        let Some(gain) = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).map(|r| r.standard().gain) else { return };
+        let to = match input {
+            KnobInput::Begin => {
+                self.matrix_done();
+                self.mx.gain_at = matrix::gain_pos(gain);
+                return;
+            }
+            KnobInput::Drag { dy, fine } => {
+                // (Where the pointer is, apart from the gain it catches on.)
+                self.mx.gain_at = crate::ui::fader::dragged(self.mx.gain_at, dy, fine);
+                matrix::gain_at(self.mx.gain_at)
+            }
+            KnobInput::End => return self.matrix_done(),
+            KnobInput::Reset => Standard::default().gain,
+            KnobInput::Step { dir, fine } => matrix::gain_step(gain, dir, fine),
+            KnobInput::Lane | KnobInput::Context(_) => return,
+        };
+        self.matrix_live("matrix-gain", |m| {
+            if let Some(r) = m.row_mut(id) {
+                r.standard_mut().gain = to;
+            }
+        });
+        if !matches!(input, KnobInput::Drag { .. }) {
+            self.matrix_done();
+        }
+    }
+
     pub(super) fn matrix_msg(&mut self, m: MatrixMsg) -> Task<Message> {
         match m {
             MatrixMsg::Open => return self.open_matrix(),
@@ -848,11 +882,7 @@ impl Tangents {
                     *m = mode;
                 }
             }),
-            MatrixMsg::Gain(id, pos) => self.matrix_live("matrix-gain", |m| {
-                if let Some(r) = m.row_mut(id) {
-                    r.standard_mut().gain = matrix::gain_at(pos);
-                }
-            }),
+            MatrixMsg::Gain(id, input) => self.matrix_gain(id, input),
             MatrixMsg::Done => self.matrix_done(),
             MatrixMsg::Range(id, i, input) => match input {
                 RangeInput::Set(end, v) => self.matrix_live("matrix-range", |m| {
