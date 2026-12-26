@@ -180,3 +180,116 @@ fn two_columns_make_the_panel_wider_and_nothing_else() {
     let _ = w.update(Msg::Panel(PanelMsg::Columns(false)));
     assert_eq!(w.panel_width(), one);
 }
+
+mod pad {
+    use super::*;
+    use crate::controls::pads::{PadEvent, PadInfo};
+    use crate::controls::{Axis, PadButton, Side};
+    use gamepad::PadMsg;
+    use std::time::{Duration, Instant};
+
+    const PAD: &str = "a gamepad";
+
+    /// A window whose gamepad is on, a pad connected, and the time it is.
+    fn played() -> (Arc<Fake>, Window, Instant) {
+        let fake = Fake::new();
+        let mut w = Window::new(fake.clone());
+        w.pad_on_by_hand();
+        let info = PadInfo {
+            name: PAD.into(),
+            sticks: Vec::new(),
+            triggers: Vec::new(),
+            buttons: PadButton::ALL.to_vec(),
+            extra: Vec::new(),
+            backend: "fake",
+        };
+        w.pad_feed(vec![PadEvent::Connected(info)]);
+        (fake, w, Instant::now())
+    }
+
+    fn ticks(w: &mut Window, now: &mut Instant, n: usize) {
+        for _ in 0..n {
+            *now += Duration::from_millis(16);
+            w.pad_tick(*now);
+        }
+    }
+
+    fn stick(value: f32) -> PadEvent {
+        PadEvent::Stick { pad: PAD.into(), side: Side::Left, axis: Axis::X, value }
+    }
+
+    fn press(button: PadButton) -> Vec<PadEvent> {
+        [true, false].map(|pressed| PadEvent::Button { pad: PAD.into(), button, pressed }).to_vec()
+    }
+
+    #[test]
+    fn a_stick_pushes_its_exciter_on_as_one_gesture_and_it_stays() {
+        let (fake, mut w, mut now) = played();
+        let before = fake.value("exciter1_x");
+        w.pad_feed(vec![stick(1.0)]);
+        ticks(&mut w, &mut now, 10);
+        let pushed = fake.value("exciter1_x");
+        assert!(pushed > before, "{before} {pushed}");
+        assert!(!fake.said().contains(&"free exciter1_x".to_string()), "held while it is pushed");
+        w.pad_feed(vec![stick(0.0)]);
+        ticks(&mut w, &mut now, 3);
+        assert_eq!(fake.value("exciter1_x"), pushed, "let go, it stays");
+        let said = fake.said();
+        assert_eq!(said.iter().filter(|s| *s == "hold exciter1_x").count(), 1);
+        assert_eq!(said.last().unwrap(), "free exciter1_x");
+    }
+
+    #[test]
+    fn with_snap_back_what_was_pushed_is_back_where_it_was_to_the_bit() {
+        let (fake, mut w, mut now) = played();
+        w.pad_feed(press(PadButton::Touchpad));
+        ticks(&mut w, &mut now, 1);
+        assert!(w.pad_snaps(), "the touchpad pressed switches it on");
+        let before = (fake.value("exciter1_x"), fake.value("size"));
+        w.pad_feed(vec![stick(1.0), PadEvent::Trigger { pad: PAD.into(), side: Side::Right, value: 1.0 }]);
+        ticks(&mut w, &mut now, 10);
+        assert!(fake.value("exciter1_x") > before.0 && fake.value("size") > before.1);
+        w.pad_feed(vec![stick(0.0), PadEvent::Trigger { pad: PAD.into(), side: Side::Right, value: 0.0 }]);
+        ticks(&mut w, &mut now, 3);
+        assert_eq!((fake.value("exciter1_x"), fake.value("size")), before);
+    }
+
+    #[test]
+    fn the_bumpers_set_the_exciters_off_and_the_right_one_brings_the_second_in() {
+        let (fake, mut w, mut now) = played();
+        assert!(fake.peak() < 1e-6);
+        w.pad_feed(press(PadButton::LeftShoulder));
+        ticks(&mut w, &mut now, 1);
+        assert!(fake.peak() > 1e-3, "exciter 1 struck the plate");
+        assert!(fake.value("exciters") < 0.5);
+        w.pad_feed(press(PadButton::RightShoulder));
+        ticks(&mut w, &mut now, 1);
+        assert!(fake.value("exciters") >= 0.5, "the second exciter is there");
+    }
+
+    #[test]
+    fn the_d_pad_goes_through_the_plates_materials_round_and_round() {
+        let (fake, mut w, mut now) = played();
+        let many = soundcraft_dsp::plugin_info("tg-plate").unwrap().param("material").unwrap().choices.len() as f32;
+        let first = fake.value("material");
+        w.pad_feed(press(PadButton::DPadRight));
+        ticks(&mut w, &mut now, 1);
+        assert_eq!(fake.value("material"), (first + 1.0) % many);
+        w.pad_feed(press(PadButton::DPadLeft));
+        w.pad_feed(press(PadButton::DPadLeft));
+        ticks(&mut w, &mut now, 1);
+        assert_eq!(fake.value("material"), (first + many - 1.0) % many);
+    }
+
+    #[test]
+    fn switched_off_mid_push_it_lets_go_and_reads_nothing_more() {
+        let (fake, mut w, mut now) = played();
+        w.pad_feed(vec![stick(1.0)]);
+        ticks(&mut w, &mut now, 5);
+        let _ = w.update(Msg::Pad(PadMsg::On(false)));
+        assert_eq!(fake.said().last().unwrap(), "free exciter1_x");
+        let at = fake.value("exciter1_x");
+        ticks(&mut w, &mut now, 5);
+        assert_eq!(fake.value("exciter1_x"), at);
+    }
+}

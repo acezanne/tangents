@@ -65,7 +65,7 @@ fn info() -> Option<&'static PluginInfo> {
     soundcraft_dsp::plugin_info(PLATE_ID)
 }
 
-fn param(id: &str) -> Option<&'static ParamInfo> {
+pub(super) fn param(id: &str) -> Option<&'static ParamInfo> {
     info()?.param(id)
 }
 
@@ -78,7 +78,7 @@ fn travel_to(link: &dyn Link, p: &ParamInfo, travel: f32) {
 }
 
 /// One gesture that sets `p` to `value` at once (a pick, a reset, a wheel's step).
-fn set_once(link: &dyn Link, p: &ParamInfo, value: f32) {
+pub(super) fn set_once(link: &dyn Link, p: &ParamInfo, value: f32) {
     let to = p.clamp(value);
     if to != link.value(p.id) {
         link.hold(p.id, true);
@@ -289,7 +289,8 @@ impl Window {
         let logo = container(canvas::Canvas::new(Logo).width(Length::Fill).height(LOGO_H)).padding([10.0, EDGE]);
         let edge = crate::ui::pane_snap::view(self.two, true, |two| Msg::Panel(PanelMsg::Columns(two)));
         let fill = |_: &Theme| container::Style { background: Some(theme::panel_fill().into()), ..container::Style::default() };
-        container(row![edge, column![logo, body]]).width(self.panel_width()).height(Length::Fill).style(fill).into()
+        let pad = container(self.pad_section()).padding(iced::Padding { top: 0.0, right: EDGE, bottom: PART_GAP, left: EDGE });
+        container(row![edge, column![logo, pad, body]]).width(self.panel_width()).height(Length::Fill).style(fill).into()
     }
 
     /// The controls under the plate, as the app has them there.
