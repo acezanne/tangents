@@ -1,6 +1,6 @@
 [package]
 name = "tangents-clap"
-description = "tangents' own devices as CLAP plugins for other hosts: tg-plate as an instrument and as an effect, without a window of their own"
+description = "tangents' own devices as CLAP plugins for other hosts: tg-plate as an instrument and as an effect"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -31,6 +31,14 @@ type_complexity = "allow"
 soundcraft-dsp.workspace = true
 # CLAP's C interface (already in the tree: the CLAP host's bindings, at the same version).
 clap-sys = "0.5"
+
+# The window: tangents' own views (the app as a library) inside the host's window, which
+# iced_baseview opens there (iced on baseview; default features off: the wgpu renderer only, as
+# the app's, with the features of iced the app's views are built on).
+tangents = { path = "../tangents" }
+iced_baseview = { version = "0.4", default-features = false, features = ["app-builder", "wgpu", "canvas", "advanced", "smol", "thread-pool", "crisp", "web-colors", "x11"] }
+# The host's window as baseview takes it (already in the tree, at the version baseview is built on).
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 # The tests load the built plugin as a host does.

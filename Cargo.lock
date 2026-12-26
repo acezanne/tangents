@@ -694,6 +694,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "baseview"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7fee31c5ff593b43ef62afbaea18a6b3fa62e84171d00aaf014b9d4ea128776e"
+dependencies = [
+ "block2 0.6.2",
+ "bytemuck",
+ "dispatch2",
+ "dpi",
+ "keyboard-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "percent-encoding",
+ "polling",
+ "raw-window-handle",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-sys 0.61.2",
+ "x11-dl",
+ "x11rb",
+ "xkbcommon-dl",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3595,6 +3621,26 @@ dependencies = [
  "iced_widget",
  "iced_winit",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "iced_baseview"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95c6bdc09b2dc24a9608819e71e498977992762dd639eeb7dcb5cdfa14e7b4aa"
+dependencies = [
+ "baseview",
+ "iced_core",
+ "iced_debug",
+ "iced_futures",
+ "iced_program",
+ "iced_renderer",
+ "iced_runtime",
+ "iced_widget",
+ "keyboard-types",
+ "raw-window-handle",
+ "thiserror 2.0.21",
+ "window_clipboard",
 ]
 
 [[package]]
@@ -7711,8 +7757,11 @@ name = "tangents-clap"
 version = "0.21.0"
 dependencies = [
  "clap-sys",
+ "iced_baseview",
+ "raw-window-handle",
  "soundcraft-clap-host",
  "soundcraft-dsp",
+ "tangents",
 ]
 
 [[package]]
@@ -9522,6 +9571,7 @@ dependencies = [
  "once_cell",
  "rustix 1.1.6",
  "x11rb-protocol",
+ "xcursor",
 ]
 
 [[package]]

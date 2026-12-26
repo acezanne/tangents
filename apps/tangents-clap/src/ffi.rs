@@ -2,7 +2,8 @@
 //!
 //! A host loads the library, reads [`clap_entry`], asks its factory which plugins there are and
 //! makes one. From then on it calls the functions of the [`clap_plugin`] it was given, and of the
-//! extensions it asks for: parameters, settings, audio and note ports, and the tail.
+//! extensions it asks for: parameters, settings, audio and note ports, the tail, and the window
+//! ([`gui`], this module's other half).
 //!
 //! **What this module holds to.**
 //! - Every pointer a host passes is checked for null before it is read, and every function
@@ -13,25 +14,31 @@
 //!   in the calls CLAP says never run at the same time as each other: `activate` and `deactivate`
 //!   (main thread, while nothing plays), `start_processing`, `stop_processing`, `reset` and
 //!   `process` (the audio thread). `params.flush` and the settings may run beside `process`, so
-//!   they go through [`Shared`] alone.
+//!   they go through [`Shared`] alone. The window's state ([`gui::Gui`]) is borrowed only in
+//!   `clap.gui`'s calls and `destroy`: the main thread's.
+//! - The window never calls the host itself. It asks through [`HostCalls`], which `destroy`
+//!   empties before the plugin is gone, so a window still closing finds nobody to call.
 //! - Sound is copied in before any is written out, so a host may hand the same memory for both.
 //!
 //! Soundness rests on the host keeping CLAP's contract: the pointers it passes are valid for
 //! the call, buffers are as long as it says, and the calls above do not overlap.
 
-use crate::device::{CHANNELS, Engine, Shared, Shown};
+use crate::device::{CHANNELS, Did, Engine, Shared, Shown};
 use crate::kinds::{KINDS, Kind};
+use crate::window::Hands;
 use crate::{params, state};
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::{
-    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE,
-    clap_event_header, clap_event_midi, clap_event_note, clap_event_param_value, clap_input_events, clap_output_events,
+    CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN,
+    CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_midi, clap_event_note, clap_event_param_gesture,
+    clap_event_param_value, clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::{CLAP_AUDIO_PORT_IS_MAIN, CLAP_EXT_AUDIO_PORTS, CLAP_PORT_STEREO, clap_audio_port_info, clap_plugin_audio_ports};
+use clap_sys::ext::gui::CLAP_EXT_GUI;
 use clap_sys::ext::note_ports::{CLAP_EXT_NOTE_PORTS, CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, clap_note_port_info, clap_plugin_note_ports};
 use clap_sys::ext::params::{
-    CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_ENUM, CLAP_PARAM_IS_STEPPED, clap_param_info, clap_plugin_params,
+    CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_ENUM, CLAP_PARAM_IS_STEPPED, clap_host_params, clap_param_info, clap_plugin_params,
 };
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
@@ -46,6 +53,9 @@ use clap_sys::version::{CLAP_VERSION, clap_version_is_compatible};
 use soundcraft_dsp::Unit;
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_void};
+use std::sync::{Arc, Mutex};
+
+mod gui;
 
 // ---- what a host is told there is ------------------------------------------------------------
 
@@ -128,12 +138,13 @@ unsafe extern "C" fn factory_create(_factory: *const clap_plugin_factory, host: 
     let (Some((kind, desc)), true) = (found, fits) else {
         return std::ptr::null();
     };
-    let Some(shared) = Shared::new(kind) else {
+    let Some(shared) = Shared::new(kind).map(Arc::new) else {
         return std::ptr::null();
     };
     let Some(engine) = Engine::new(&shared) else {
         return std::ptr::null();
     };
+    let calls = Arc::new(HostCalls(Mutex::new(None)));
     let instance = Box::into_raw(Box::new(Instance {
         plugin: clap_plugin {
             desc,
@@ -149,8 +160,15 @@ unsafe extern "C" fn factory_create(_factory: *const clap_plugin_factory, host: 
             get_extension: Some(plugin_get_extension),
             on_main_thread: Some(plugin_on_main_thread),
         },
+        hands: {
+            let calls = Arc::clone(&calls);
+            Arc::new(Hands::new(Arc::clone(&shared), Box::new(move || calls.flush())))
+        },
         shared,
         engine: UnsafeCell::new(engine),
+        host,
+        calls,
+        gui: UnsafeCell::new(gui::Gui::new()),
     }));
     // SAFETY: `instance` was just made by `Box::into_raw`: valid, and nobody else has it yet.
     unsafe {
@@ -161,11 +179,50 @@ unsafe extern "C" fn factory_create(_factory: *const clap_plugin_factory, host: 
 
 // ---- a plugin ----------------------------------------------------------------------------------
 
-/// A plugin a host made: what it calls, and the two parts of [`crate::device`].
+/// A plugin a host made: what it calls, the two parts of [`crate::device`], and its window.
 struct Instance {
     plugin: clap_plugin,
-    shared: Shared,
+    shared: Arc<Shared>,
     engine: UnsafeCell<Engine>,
+    /// The host that made it (valid for the plugin's life, per CLAP).
+    host: *const clap_host,
+    calls: Arc<HostCalls>,
+    /// What a window reaches the plugin through.
+    hands: Arc<Hands>,
+    gui: UnsafeCell<gui::Gui>,
+}
+
+/// The one thing the window asks of the host: to come for parameter changes while nothing plays.
+struct HostCalls(Mutex<Option<Flush>>);
+
+/// The host, and its function that asks for a flush.
+struct Flush {
+    host: *const clap_host,
+    request: unsafe extern "C" fn(host: *const clap_host),
+}
+
+// SAFETY: the pointer is only ever handed back to the host's own `request_flush`, which CLAP
+// says any thread may call, and only while the plugin lives (see `HostCalls::flush`).
+unsafe impl Send for Flush {}
+
+impl HostCalls {
+    /// Asks the host to flush, if it is still there and can.
+    fn flush(&self) {
+        if let Ok(flush) = self.0.lock()
+            && let Some(flush) = flush.as_ref()
+        {
+            // SAFETY: the host is valid while the plugin lives, and `plugin_destroy` empties
+            // this under the same lock before the plugin is gone; `request_flush` may be
+            // called from any thread.
+            unsafe { (flush.request)(flush.host) };
+        }
+    }
+
+    fn set(&self, flush: Option<Flush>) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = flush;
+        }
+    }
 }
 
 /// The instance behind the host's `plugin`, if it is one of ours and alive.
@@ -191,7 +248,19 @@ impl Instance {
     }
 }
 
-unsafe extern "C" fn plugin_init(_plugin: *const clap_plugin) -> bool {
+unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
+    // SAFETY: a live plugin of ours, per CLAP.
+    let Some(it) = (unsafe { instance(plugin) }) else {
+        return false;
+    };
+    // SAFETY: the host is valid for the plugin's life; its `get_extension` is called as CLAP
+    // says (from `init` on), and what it returns for this name is null or its `clap_host_params`,
+    // valid as long as the host.
+    let request = unsafe {
+        it.host.as_ref().and_then(|h| h.get_extension).and_then(|get| get(it.host, CLAP_EXT_PARAMS.as_ptr()).cast::<clap_host_params>().as_ref())
+    }
+    .and_then(|params| params.request_flush);
+    it.calls.set(request.map(|request| Flush { host: it.host, request }));
     true
 }
 
@@ -202,7 +271,13 @@ unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
     };
     if !data.is_null() {
         // SAFETY: `data` came from `Box::into_raw` in `factory_create` and is freed only here.
-        drop(unsafe { Box::from_raw(data) });
+        let it = unsafe { Box::from_raw(data) };
+        // The window first (closed here if the host left it open), and nothing of it calls the
+        // host from now on.
+        it.calls.set(None);
+        // SAFETY: `destroy` is on the main thread after the host's last call: no other borrow.
+        unsafe { &mut *it.gui.get() }.close();
+        drop(it);
     }
 }
 
@@ -237,12 +312,13 @@ unsafe extern "C" fn plugin_reset(plugin: *const clap_plugin) {
 unsafe extern "C" fn plugin_on_main_thread(_plugin: *const clap_plugin) {}
 
 unsafe extern "C" fn plugin_get_extension(_plugin: *const clap_plugin, id: *const c_char) -> *const c_void {
-    let extensions: [(&CStr, *const c_void); 5] = [
+    let extensions: [(&CStr, *const c_void); 6] = [
         (CLAP_EXT_PARAMS, (&raw const PARAMS).cast()),
         (CLAP_EXT_STATE, (&raw const STATE).cast()),
         (CLAP_EXT_AUDIO_PORTS, (&raw const AUDIO_PORTS).cast()),
         (CLAP_EXT_NOTE_PORTS, (&raw const NOTE_PORTS).cast()),
         (CLAP_EXT_TAIL, (&raw const TAIL).cast()),
+        (CLAP_EXT_GUI, (&raw const gui::GUI).cast()),
     ];
     // SAFETY: the host passes null or a zero-ended name valid for the call.
     extensions.iter().find(|(name, _)| unsafe { named(id, name) }).map_or(std::ptr::null(), |(_, ext)| *ext)
@@ -341,6 +417,42 @@ fn hear(shared: &Shared, mut engine: Option<&mut Engine>, header: &clap_event_he
             }
         }
         _ => {}
+    }
+}
+
+/// Tells the host what the window did to a parameter (a controller is not the host's to hear).
+///
+/// SAFETY contract for callers: `out` is null or the host's list for events going out, valid
+/// for the call.
+unsafe fn tell(out: *const clap_output_events, did: Did) {
+    // SAFETY: not null, and valid per this function's contract.
+    let Some(push) = (unsafe { out.as_ref() }).and_then(|o| o.try_push) else {
+        return;
+    };
+    let header = |size: usize, type_| clap_event_header { size: size as u32, time: 0, space_id: CLAP_CORE_EVENT_SPACE_ID, type_, flags: 0 };
+    match did {
+        Did::Value { id, value } => {
+            let e = clap_event_param_value {
+                header: header(size_of::<clap_event_param_value>(), CLAP_EVENT_PARAM_VALUE),
+                param_id: id,
+                cookie: std::ptr::null_mut(),
+                note_id: -1,
+                port_index: -1,
+                channel: -1,
+                key: -1,
+                value,
+            };
+            // SAFETY: the list is the host's, and the event is whole and alive for the call
+            // (the host copies it). A list that is full drops it: nothing to do about that.
+            unsafe { push(out, &raw const e.header) };
+        }
+        Did::Hold { id, held } => {
+            let type_ = if held { CLAP_EVENT_PARAM_GESTURE_BEGIN } else { CLAP_EVENT_PARAM_GESTURE_END };
+            let e = clap_event_param_gesture { header: header(size_of::<clap_event_param_gesture>(), type_), param_id: id };
+            // SAFETY: as above.
+            unsafe { push(out, &raw const e.header) };
+        }
+        Did::Control { .. } => {}
     }
 }
 
@@ -447,6 +559,12 @@ unsafe extern "C" fn plugin_process(plugin: *const clap_plugin, process: *const 
         return CLAP_PROCESS_ERROR;
     }
     engine.catch_up(&it.shared);
+    // What the window did since the last block: its controllers to the device, the rest to the host.
+    it.shared.did(|did| match did {
+        Did::Control { controller, value } => engine.midi(0, [0xB0, controller, value]),
+        // SAFETY: the call's list for events going out (or null), valid for the call.
+        did => unsafe { tell(call.out_events, did) },
+    });
     let frames = call.frames_count as usize;
     let mut start = 0;
     // (In pieces only if the host sends more frames than it said it would.)
@@ -582,7 +700,7 @@ unsafe extern "C" fn params_text_to_value(plugin: *const clap_plugin, id: clap_i
 
 /// Parameter changes outside `process`. The host may call it from its main thread beside the
 /// audio thread, so the values go through [`Shared`], and the device hears of them at its next block.
-unsafe extern "C" fn params_flush(plugin: *const clap_plugin, input: *const clap_input_events, _output: *const clap_output_events) {
+unsafe extern "C" fn params_flush(plugin: *const clap_plugin, input: *const clap_input_events, output: *const clap_output_events) {
     // SAFETY: a live plugin of ours, per CLAP.
     let Some(it) = (unsafe { instance(plugin) }) else {
         return;
@@ -592,6 +710,9 @@ unsafe extern "C" fn params_flush(plugin: *const clap_plugin, input: *const clap
     while let Some(header) = events.due(None) {
         hear(&it.shared, None, header, 0);
     }
+    // What the window did meanwhile, for the host to hear (a strike is lost: nothing plays).
+    // SAFETY: null or the host's list for events going out, valid for the call.
+    it.shared.did(|did| unsafe { tell(output, did) });
 }
 
 // ---- settings ----------------------------------------------------------------------------------
@@ -921,7 +1042,8 @@ mod tests {
             assert!(factory_create(&raw const FACTORY, &raw const HOST, c"audio.tangents.no-such".as_ptr()).is_null());
             assert!(factory_create(&raw const FACTORY, std::ptr::null(), KINDS[0].clap_id.as_ptr()).is_null());
             assert!(factory_descriptor(&raw const FACTORY, factory_count(&raw const FACTORY)).is_null());
-            assert!(plugin_get_extension(std::ptr::null(), c"clap.gui".as_ptr()).is_null());
+            assert!(plugin_get_extension(std::ptr::null(), c"clap.latency".as_ptr()).is_null());
+            assert!(!plugin_get_extension(std::ptr::null(), c"clap.gui".as_ptr()).is_null(), "its window is there to ask for");
             assert_eq!(plugin_process(std::ptr::null(), std::ptr::null()), CLAP_PROCESS_ERROR);
         }
         let instrument = Made::of(&KINDS[1], 64);
@@ -953,5 +1075,163 @@ mod tests {
             assert_eq!(unsafe { CStr::from_ptr(desc.id) }, kind.clap_id);
         }
         assert!(VERSION.to_bytes().first().is_some_and(u8::is_ascii_digit));
+    }
+
+    /// The host's list for events going out, as a list of what was pushed: the event's type,
+    /// its parameter and (a value's) value.
+    fn out_list(into: &mut Vec<(u16, clap_id, f64)>) -> clap_output_events {
+        unsafe extern "C" fn push(list: *const clap_output_events, event: *const clap_event_header) -> bool {
+            // SAFETY: `ctx` is the list `out_list` was given, alive for the call; the event is
+            // whole, and its type says which it is.
+            unsafe {
+                let into = &mut *(*list).ctx.cast::<Vec<(u16, clap_id, f64)>>();
+                let header = &*event;
+                match header.type_ {
+                    CLAP_EVENT_PARAM_VALUE => {
+                        let e = &*event.cast::<clap_event_param_value>();
+                        into.push((header.type_, e.param_id, e.value));
+                    }
+                    _ => into.push((header.type_, (*event.cast::<clap_event_param_gesture>()).param_id, 0.0)),
+                }
+            }
+            true
+        }
+        clap_output_events { ctx: std::ptr::from_mut(into).cast(), try_push: Some(push) }
+    }
+
+    #[test]
+    fn what_the_window_sets_is_told_to_the_host_as_one_gesture() {
+        let fx = Made::of(&KINDS[0], 64);
+        // SAFETY: alive until `fx` is dropped.
+        let hands = &unsafe { instance(fx.0) }.unwrap().hands;
+        use tangents::plugin_window::Link;
+        hands.hold("pickup1_x", true);
+        hands.set("pickup1_x", 0.75);
+        hands.hold("pickup1_x", false);
+        let id = params::host_id("pickup1_x");
+        let mut told = Vec::new();
+        let (none, out) = (list_of(&[]), out_list(&mut told));
+        // SAFETY: a live plugin and both of a host's lists, alive for the call.
+        unsafe { params_flush(fx.0, &raw const none, &raw const out) };
+        assert_eq!(told, [(CLAP_EVENT_PARAM_GESTURE_BEGIN, id, 0.0), (CLAP_EVENT_PARAM_VALUE, id, 0.75), (CLAP_EVENT_PARAM_GESTURE_END, id, 0.0)]);
+        let mut value = 0.0;
+        // SAFETY: a live plugin and room for one number.
+        assert!(unsafe { params_get_value(fx.0, id, &raw mut value) } && value == 0.75, "and the host reads the same");
+    }
+
+    #[test]
+    fn a_knock_in_the_window_sounds_at_the_next_block() {
+        use soundcraft_dsp::plugins::contraption::hand;
+        use tangents::plugin_window::Link;
+        let instrument = Made::of(&KINDS[1], 64);
+        // SAFETY: alive until `instrument` is dropped.
+        let hands = &unsafe { instance(instrument.0) }.unwrap().hands;
+        let (mut left, mut right) = (vec![0.0f32; 64], vec![0.0f32; 64]);
+        let mut both = [left.as_mut_ptr(), right.as_mut_ptr()];
+        instrument.process(64, None, &mut both, &[]);
+        assert_eq!(peak(&left), 0.0);
+        for (controller, value) in [(hand::WITH, 0), (hand::BODY, 0), (hand::X, 40), (hand::Y, 80), (hand::HARD, 120), (hand::KNOCK, 1)] {
+            hands.control(controller, value);
+        }
+        let mut loudest = 0.0f32;
+        for _ in 0..40 {
+            instrument.process(64, None, &mut both, &[]);
+            loudest = loudest.max(peak(&left));
+        }
+        assert!(loudest > 1e-3, "the plate was struck: {loudest}");
+        assert!(hands.sounds().is_some(), "and the window sees what the device does");
+    }
+
+    #[test]
+    fn the_window_is_embedded_only_and_sized_in_the_hosts_units() {
+        use clap_sys::ext::gui::{CLAP_WINDOW_API_WAYLAND, clap_window, clap_window_handle};
+        use tangents::plugin_window::{LEAST, SIZE};
+        let fx = Made::of(&KINDS[0], 64);
+        let Some(api) = [c"cocoa", c"win32", c"x11"].into_iter().find(|api| {
+            // SAFETY: a live plugin and a zero-ended name.
+            unsafe { gui::GUI.is_api_supported.unwrap()(fx.0, api.as_ptr(), false) }
+        }) else {
+            panic!("no kind of window is taken on this system");
+        };
+        let g = &gui::GUI;
+        let size = || {
+            let (mut w, mut h) = (0u32, 0u32);
+            // SAFETY: a live plugin and room for two numbers.
+            assert!(unsafe { g.get_size.unwrap()(fx.0, &raw mut w, &raw mut h) });
+            (w, h)
+        };
+        // SAFETY: a live plugin, the calls of `clap.gui` as a host makes them on one thread;
+        // no window is ever opened (there is no parent to open it in).
+        unsafe {
+            assert!(!g.is_api_supported.unwrap()(fx.0, api.as_ptr(), true), "not floating");
+            assert!(!g.is_api_supported.unwrap()(fx.0, CLAP_WINDOW_API_WAYLAND.as_ptr(), false));
+            assert!(!g.create.unwrap()(fx.0, api.as_ptr(), true));
+            // Not before it was made, and not in another kind of window.
+            let parent = clap_window { api: api.as_ptr(), specific: clap_window_handle { ptr: std::ptr::null_mut() } };
+            assert!(!g.set_parent.unwrap()(fx.0, &raw const parent));
+            assert!(g.create.unwrap()(fx.0, api.as_ptr(), false));
+            let other = clap_window { api: CLAP_WINDOW_API_WAYLAND.as_ptr(), specific: clap_window_handle { ptr: std::ptr::null_mut() } };
+            assert!(!g.set_parent.unwrap()(fx.0, &raw const other));
+            assert!(!g.set_parent.unwrap()(fx.0, std::ptr::null()));
+        }
+        assert_eq!(size(), (SIZE.0 as u32, SIZE.1 as u32));
+        // SAFETY: as above.
+        let scaled = unsafe { g.set_scale.unwrap()(fx.0, 2.0) };
+        if scaled {
+            assert_eq!(size(), (2 * SIZE.0 as u32, 2 * SIZE.1 as u32), "in pixels where the host counts in them");
+        }
+        let k = if scaled { 2 } else { 1 };
+        let (mut w, mut h) = (10u32, 5000u32);
+        // SAFETY: as above, with room for two numbers.
+        unsafe {
+            assert!(g.adjust_size.unwrap()(fx.0, &raw mut w, &raw mut h));
+            assert_eq!((w, h), (k * LEAST.0 as u32, 5000), "no smaller than it is of use");
+            assert!(g.set_size.unwrap()(fx.0, k * 1300, k * 900));
+        }
+        assert_eq!(size(), (k * 1300, k * 900));
+        // SAFETY: alive until `fx` is dropped.
+        use tangents::plugin_window::Link;
+        assert_eq!(unsafe { instance(fx.0) }.unwrap().hands.room(), Some((1300.0, 900.0)), "the window is told, in points");
+        // SAFETY: as above.
+        unsafe { g.destroy.unwrap()(fx.0) };
+    }
+
+    #[test]
+    fn the_window_asks_the_host_to_come_for_what_it_set() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use tangents::plugin_window::Link;
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "C" fn request_flush(_host: *const clap_host) {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+        }
+        static HOST_PARAMS: clap_host_params = clap_host_params { rescan: None, clear: None, request_flush: Some(request_flush) };
+        unsafe extern "C" fn get_extension(_host: *const clap_host, id: *const c_char) -> *const c_void {
+            // SAFETY: the plugin passes a zero-ended name.
+            if unsafe { named(id, CLAP_EXT_PARAMS) } { (&raw const HOST_PARAMS).cast() } else { std::ptr::null() }
+        }
+        static ASKING: clap_host = clap_host {
+            clap_version: CLAP_VERSION,
+            host_data: std::ptr::null_mut(),
+            name: c"test".as_ptr(),
+            vendor: c"".as_ptr(),
+            url: c"".as_ptr(),
+            version: c"0".as_ptr(),
+            get_extension: Some(get_extension),
+            request_restart: None,
+            request_process: None,
+            request_callback: None,
+        };
+        // SAFETY: the factory's and the plugin's own functions, called as a host calls them.
+        let plugin = unsafe { factory_create(&raw const FACTORY, &raw const ASKING, KINDS[0].clap_id.as_ptr()) };
+        assert!(!plugin.is_null() && unsafe { plugin_init(plugin) });
+        // SAFETY: alive until it is destroyed below.
+        let hands = Arc::clone(&unsafe { instance(plugin) }.unwrap().hands);
+        hands.set("size", 1.0);
+        assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+        // A window slow to close after its plugin is gone finds nobody to ask.
+        // SAFETY: destroyed once.
+        unsafe { plugin_destroy(plugin) };
+        hands.set("size", 2.0);
+        assert_eq!(ASKED.load(Ordering::Relaxed), 1);
     }
 }

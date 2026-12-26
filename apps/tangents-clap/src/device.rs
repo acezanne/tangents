@@ -8,12 +8,17 @@
 //! - [`Engine`]: the device and its buffers, the audio thread's alone (and the main thread's
 //!   only while the host says nothing plays: when it activates the plugin).
 //!
+//! The plugin's window is a third party (see `crate::window`): it sets values as the main thread
+//! does, and what else it does (takes hold of a parameter, lets it go, strikes the plate) it
+//! queues in [`Shared`] as [`Did`], for the audio thread to act on and to tell the host.
+//!
 //! Nothing here allocates or waits once [`Engine::activate`] has run.
 
 use crate::kinds::Kind;
 use crate::{params, state};
-use soundcraft_dsp::{ParamInfo, Plugin, PluginInfo};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use soundcraft_dsp::{ContraptionReading, ParamInfo, Plugin, PluginInfo};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// The channels a device is run with: stereo.
 pub const CHANNELS: usize = 2;
@@ -28,6 +33,86 @@ pub struct Shown {
     pub id: u32,
 }
 
+/// Something the plugin's window did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Did {
+    /// Took hold of the parameter the host knows by `id` (`true`) or let it go: what it sets
+    /// in between is one gesture.
+    Hold { id: u32, held: bool },
+    /// Set that parameter to this (as the host counts it). The device is told another way (as
+    /// by [`Shared::set`]); this is for the host to hear of.
+    Value { id: u32, value: f64 },
+    /// A controller message for the device.
+    Control { controller: u8, value: u8 },
+}
+
+/// How many of the window's doings wait at most for the audio thread; more are dropped.
+const WAITING: usize = 1024;
+
+/// The window's doings on their way to the audio thread: one thread puts in, one takes out,
+/// neither ever waits.
+struct Queue {
+    /// Each as [`Queue::pack`] writes it.
+    slots: Box<[AtomicU64]>,
+    /// How many were ever put in and taken out.
+    put: AtomicUsize,
+    taken: AtomicUsize,
+    /// Held by whoever is taking out or putting in, so that a second one at the same end leaves
+    /// it instead of racing the first.
+    taking: AtomicBool,
+    putting: AtomicBool,
+}
+
+impl Queue {
+    fn new() -> Queue {
+        Queue {
+            slots: (0..WAITING).map(|_| AtomicU64::new(0)).collect(),
+            put: AtomicUsize::new(0),
+            taken: AtomicUsize::new(0),
+            taking: AtomicBool::new(false),
+            putting: AtomicBool::new(false),
+        }
+    }
+
+    /// What it is (8 bits), its parameter's place in the device's table or its controller (24)
+    /// and its value's bits (32).
+    fn pack(what: u64, which: usize, bits: u32) -> u64 {
+        what << 56 | (which as u64 & 0xFF_FFFF) << 32 | u64::from(bits)
+    }
+
+    /// `false`: full (or another thread is putting in), and `packed` was dropped.
+    fn put(&self, packed: u64) -> bool {
+        if self.putting.swap(true, Ordering::Acquire) {
+            return false;
+        }
+        let put = self.put.load(Ordering::Relaxed);
+        let room = put.wrapping_sub(self.taken.load(Ordering::Acquire)) < self.slots.len();
+        if room && let Some(slot) = self.slots.get(put % self.slots.len()) {
+            slot.store(packed, Ordering::Relaxed);
+            self.put.store(put.wrapping_add(1), Ordering::Release);
+        }
+        self.putting.store(false, Ordering::Release);
+        room
+    }
+
+    /// Takes out all that waits, in order (nothing if another thread is at it).
+    fn take(&self, mut each: impl FnMut(u64)) {
+        if self.taking.swap(true, Ordering::Acquire) {
+            return;
+        }
+        let put = self.put.load(Ordering::Acquire);
+        let mut taken = self.taken.load(Ordering::Relaxed);
+        while taken != put {
+            if let Some(slot) = self.slots.get(taken % self.slots.len()) {
+                each(slot.load(Ordering::Relaxed));
+            }
+            taken = taken.wrapping_add(1);
+        }
+        self.taken.store(taken, Ordering::Release);
+        self.taking.store(false, Ordering::Release);
+    }
+}
+
 /// What both threads see of a plugin.
 pub struct Shared {
     pub kind: &'static Kind,
@@ -40,6 +125,11 @@ pub struct Shared {
     any_fresh: AtomicBool,
     /// How long the device rings on, in samples, as of its last block.
     tail: AtomicU32,
+    /// What the window did that the audio thread has not acted on yet.
+    did: Queue,
+    /// What the device was last seen to do, for the window's picture (the audio thread writes
+    /// it only when nobody is reading: it never waits).
+    seen: Mutex<Option<ContraptionReading>>,
 }
 
 impl Shared {
@@ -61,6 +151,8 @@ impl Shared {
             fresh: info.params.iter().map(|_| AtomicBool::new(false)).collect(),
             any_fresh: AtomicBool::new(false),
             tail: AtomicU32::new(0),
+            did: Queue::new(),
+            seen: Mutex::new(None),
         })
     }
 
@@ -120,7 +212,74 @@ impl Shared {
     pub fn tail(&self) -> u32 {
         self.tail.load(Ordering::Relaxed)
     }
+
+    // ---- the window's side ----
+
+    /// Where the device's parameter `id` is in its table.
+    fn place(&self, id: &str) -> Option<usize> {
+        self.info.params.iter().position(|p| p.id == id)
+    }
+
+    /// The device's parameter `id` as it is now, in the device's own units (shown to the host or
+    /// not; 0 if there is none such).
+    pub fn hand_value(&self, id: &str) -> f32 {
+        self.place(id).map_or(0.0, |at| self.at(at))
+    }
+
+    /// The window sets the device's parameter `id` (in the device's own units): the device hears
+    /// of it at its next block, and so does the host if it is shown the parameter.
+    pub fn hand_set(&self, id: &str, value: f32) {
+        let Some((at, p)) = self.place(id).and_then(|at| Some((at, self.info.params.get(at)?))) else {
+            return;
+        };
+        let value = p.clamp(value);
+        self.keep(at, value);
+        if self.shown.iter().any(|s| s.at == at) {
+            self.did.put(Queue::pack(VALUE, at, value.to_bits()));
+        }
+    }
+
+    /// The window takes hold of the device's parameter `id`, or lets it go.
+    pub fn hand_hold(&self, id: &str, held: bool) {
+        if let Some(at) = self.place(id).filter(|at| self.shown.iter().any(|s| s.at == *at)) {
+            self.did.put(Queue::pack(HOLD, at, u32::from(held)));
+        }
+    }
+
+    /// The window sends the device a controller message.
+    pub fn hand_control(&self, controller: u8, value: u8) {
+        self.did.put(Queue::pack(CONTROL, usize::from(controller & 0x7F), u32::from(value & 0x7F)));
+    }
+
+    /// What the device was last seen to do (none: it has not played yet).
+    pub fn seen(&self) -> Option<ContraptionReading> {
+        self.seen.lock().ok().and_then(|seen| *seen)
+    }
+
+    /// Takes all the window did since the last call, in order. For one thread at a time: the
+    /// audio thread as it plays, or whichever thread the host flushes parameters on while
+    /// nothing plays.
+    pub fn did(&self, mut each: impl FnMut(Did)) {
+        self.did.take(|packed| {
+            let which = (packed >> 32 & 0xFF_FFFF) as usize;
+            let bits = packed as u32;
+            let shown = || self.shown.iter().find(|s| s.at == which);
+            let did = match packed >> 56 {
+                HOLD => shown().map(|s| Did::Hold { id: s.id, held: bits != 0 }),
+                VALUE => shown().map(|s| Did::Value { id: s.id, value: params::to_host(s.info, f32::from_bits(bits)) }),
+                _ => Some(Did::Control { controller: which as u8 & 0x7F, value: bits as u8 & 0x7F }),
+            };
+            if let Some(did) = did {
+                each(did);
+            }
+        });
+    }
 }
+
+/// What a queued doing is (see [`Queue::pack`]).
+const HOLD: u64 = 1;
+const VALUE: u64 = 2;
+const CONTROL: u64 = 3;
 
 /// The device itself, and the buffers it plays in.
 pub struct Engine {
@@ -215,6 +374,9 @@ impl Engine {
         let frames = frames.min(self.most());
         self.device.process(&mut self.io, frames);
         shared.tail.store(tail_of(self.device.as_ref()), Ordering::Relaxed);
+        if let Ok(mut seen) = shared.seen.try_lock() {
+            *seen = self.device.contraption_reading();
+        }
     }
 }
 
@@ -338,5 +500,41 @@ mod tests {
         assert_eq!(shared.value(shown(&shared, "width")), 1.0);
         assert_eq!(shared.value(shown(&shared, "level")), 0.0);
         assert_eq!(shared.value(shown(&shared, "material")), 7.0);
+    }
+
+    #[test]
+    fn what_the_window_does_reaches_the_device_and_is_told_in_order() {
+        let (shared, mut engine) = ready(FX);
+        shared.hand_hold("size", true);
+        shared.hand_set("size", 1e9);
+        shared.hand_hold("size", false);
+        // (Not shown to the host: set, and nothing to tell.)
+        shared.hand_set("note", 3.0);
+        shared.hand_hold("note", true);
+        let size = shown(&shared, "size");
+        let most = params::range(size.info).1;
+        let mut told = Vec::new();
+        shared.did(|did| told.push(did));
+        assert_eq!(told, [Did::Hold { id: size.id, held: true }, Did::Value { id: size.id, value: most }, Did::Hold { id: size.id, held: false }]);
+        assert_eq!(shared.value(size), most, "kept within its range");
+        assert_eq!(shared.hand_value("note"), 3.0);
+        shared.did(|did| panic!("taken once only: {did:?}"));
+        play(&shared, &mut engine, 1, 0.0);
+        assert_eq!(shared.seen().map(|seen| seen.exciters[0].0), Some(0), "the window sees what the device does");
+    }
+
+    #[test]
+    fn more_than_the_queue_holds_is_dropped_and_what_follows_still_arrives() {
+        let (shared, _engine) = ready(FX);
+        for n in 0..WAITING + 10 {
+            shared.hand_control(7, (n % 128) as u8);
+        }
+        let mut count = 0;
+        shared.did(|_| count += 1);
+        assert_eq!(count, WAITING);
+        shared.hand_control(9, 1);
+        let mut told = Vec::new();
+        shared.did(|did| told.push(did));
+        assert_eq!(told, [Did::Control { controller: 9, value: 1 }]);
     }
 }
