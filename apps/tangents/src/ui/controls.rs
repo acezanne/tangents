@@ -272,6 +272,15 @@ pub fn group_width(labels: &[&str], pad_x: f32) -> f32 {
     options + labels.len().saturating_sub(1) as f32 + 2.0
 }
 
+/// A choice's name as a switch shows it: how many of something as its figure ("one" is "1").
+pub fn short(name: &str) -> &str {
+    match name {
+        "one" => "1",
+        "two" => "2",
+        _ => name,
+    }
+}
+
 /// How a group of `labels` is laid out in `room` points: the options per capsule, one capsule
 /// under the other. One capsule when they fit; else as few as fit, the options shared out
 /// evenly (six that do not fit in one go three and three), in order.
