@@ -130,7 +130,16 @@ pub struct Shared {
     /// What the device was last seen to do, for the window's picture (the audio thread writes
     /// it only when nobody is reading: it never waits).
     seen: Mutex<Option<ContraptionReading>>,
+    /// The last of what it played, thinned out ([`WAVE_EVERY`]), for the window's line: the
+    /// bits of each value, and how many have been written in all.
+    wave: Box<[AtomicU32]>,
+    waved: AtomicUsize,
 }
+
+/// How many values of its sound the window is given, and every which frame is one of them
+/// (a thirtieth of a second or so in all: a look, not a measurement).
+pub const WAVE: usize = 256;
+const WAVE_EVERY: usize = 6;
 
 impl Shared {
     /// A plugin of `kind` at its defaults (`None` if there is no such device).
@@ -153,6 +162,8 @@ impl Shared {
             tail: AtomicU32::new(0),
             did: Queue::new(),
             seen: Mutex::new(None),
+            wave: (0..WAVE).map(|_| AtomicU32::new(0)).collect(),
+            waved: AtomicUsize::new(0),
         })
     }
 
@@ -252,6 +263,14 @@ impl Shared {
     }
 
     /// What the device was last seen to do (none: it has not played yet).
+    /// The last [`WAVE`] values of what it played, oldest first.
+    pub fn wave(&self, into: &mut Vec<f32>) {
+        let at = self.waved.load(Ordering::Relaxed);
+        into.clear();
+        into.extend((0..WAVE).map(|i| f32::from_bits(self.wave[(at + i) % WAVE].load(Ordering::Relaxed))));
+    }
+
+    /// What the device was last seen to do (none: it has not played yet).
     pub fn seen(&self) -> Option<ContraptionReading> {
         self.seen.lock().ok().and_then(|seen| *seen)
     }
@@ -285,12 +304,14 @@ const CONTROL: u64 = 3;
 pub struct Engine {
     device: Box<dyn Plugin>,
     io: Vec<Vec<f32>>,
+    /// How many frames of the next block go by before one is taken for the window's line.
+    wave_skip: usize,
 }
 
 impl Engine {
     /// The device of `shared`'s kind (`None` if there is none), not yet ready to play.
     pub fn new(shared: &Shared) -> Option<Engine> {
-        Some(Engine { device: soundcraft_dsp::create(shared.kind.device)?, io: vec![Vec::new(); CHANNELS] })
+        Some(Engine { device: soundcraft_dsp::create(shared.kind.device)?, io: vec![Vec::new(); CHANNELS], wave_skip: 0 })
     }
 
     /// Makes it ready to play at `sample_rate`, blocks of up to `most` frames at a time, with
@@ -377,6 +398,16 @@ impl Engine {
         if let Ok(mut seen) = shared.seen.try_lock() {
             *seen = self.device.contraption_reading();
         }
+        let mut at = shared.waved.load(Ordering::Relaxed);
+        let channels = self.io.len().max(1) as f32;
+        for frame in (0..frames).skip(self.wave_skip).step_by(WAVE_EVERY) {
+            let sum: f32 = self.io.iter().filter_map(|c| c.get(frame)).sum();
+            shared.wave[at % WAVE].store((sum / channels).to_bits(), Ordering::Relaxed);
+            at = at.wrapping_add(1);
+        }
+        shared.waved.store(at, Ordering::Relaxed);
+        // (The next block goes on where this one's every-so-many left off.)
+        self.wave_skip = (self.wave_skip + WAVE_EVERY - frames % WAVE_EVERY) % WAVE_EVERY;
     }
 }
 

@@ -18,6 +18,7 @@ use crate::ui::pads;
 use crate::ui::part_tabs;
 use crate::ui::place_pad::{self, Mark};
 use crate::ui::range::{self, Range, RangeInput};
+use crate::ui::swatches::{self, Ring};
 use crate::ui::theme::{self, Typeset as _};
 use crate::ui::wordmark;
 use crate::ui::xy::XyInput;
@@ -161,10 +162,11 @@ impl Window {
     /// A choice parameter's switch in `room`: on as many lines as its options need.
     fn switch(&self, id: &str, room: f32) -> Element<'_, Msg> {
         let Some(p) = param(id) else { return space().into() };
-        let (names, own, id) = (p.choices, self.value(p.id).round().max(0.0) as usize, p.id);
+        let (own, id) = (self.value(p.id).round().max(0.0) as usize, p.id);
+        let names: Vec<&str> = p.choices.iter().map(|n| controls::short(n)).collect();
         let mut col = Column::new().spacing(3);
         let mut at = 0;
-        for n in controls::group_rows(names, 8.0, room) {
+        for n in controls::group_rows(&names, 8.0, room) {
             let shown = at..(at + n).min(names.len());
             let options = shown.map(|i| (names[i].to_string(), i == own, Some(Msg::Panel(PanelMsg::Pick(id, i))))).collect();
             col = col.push(controls::group_padded(options, [2.0, 8.0]));
@@ -286,29 +288,35 @@ impl Window {
             };
             column(column![tabs, body].spacing(PART_GAP).into())
         };
-        let logo = container(canvas::Canvas::new(Logo).width(Length::Fill).height(LOGO_H)).padding([10.0, EDGE]);
+        let logo = container(canvas::Canvas::new(Logo { wave: &self.wave }).width(Length::Fill).height(LOGO_H)).padding([10.0, 0.0]);
+        let logo = iced::widget::stack![logo, container(self.display_button()).padding([6.0, EDGE]).align_right(Length::Fill)];
+        let below = iced::Padding { top: 0.0, right: EDGE, bottom: PART_GAP, left: EDGE };
+        let display = self.display_open.then(|| container(self.display_section()).padding(below));
         let edge = crate::ui::pane_snap::view(self.two, true, |two| Msg::Panel(PanelMsg::Columns(two)));
         let fill = |_: &Theme| container::Style { background: Some(theme::panel_fill().into()), ..container::Style::default() };
-        let pad = container(self.pad_section()).padding(iced::Padding { top: 0.0, right: EDGE, bottom: PART_GAP, left: EDGE });
-        container(row![edge, column![logo, pad, body]]).width(self.panel_width()).height(Length::Fill).style(fill).into()
+        let pad = container(self.pad_section()).padding(below);
+        container(row![edge, column![logo].push(display).push(pad).push(body)]).width(self.panel_width()).height(Length::Fill).style(fill).into()
     }
 
     /// The controls under the plate, as the app has them there.
     pub(super) fn bar(&self, room: f32) -> Element<'_, Msg> {
         let inner = (room - 40.0).clamp(260.0, BAR_W);
         let switch = |id: &str| self.switch(id, inner - BAR_LABEL_W);
-        let hint = "knock it · click a spring · drag the marks · scroll to scale it";
-        let head = row![text("tg-plate").type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint)].spacing(10).align_y(Alignment::Center);
-        let mut col = Column::new().spacing(5).push(head).push(bar_line("plate", switch("material")));
-        let mut tips = Row::new().spacing(BAR_GAP);
+        let chips = |id: &'static str| -> Element<'_, Msg> {
+            let Some(p) = param(id) else { return space().into() };
+            let own = self.value(id).round().max(0.0) as usize;
+            let ring = |i| if i == own { Ring::Chosen } else { Ring::None };
+            swatches::view(p.choices.iter().enumerate().map(|(i, n)| (*n, ring(i), Some(Msg::Panel(PanelMsg::Pick(id, i))))).collect())
+        };
+        let mut tips = Row::new().spacing(BAR_GAP).align_y(Alignment::Center).push(bar_line("plate", chips("material")));
         for ((name, id), _) in [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")]
             .into_iter()
             .zip(&self.plate.exciters)
             .filter(|(_, e)| e.way != Way::None)
         {
-            tips = tips.push(bar_line(name, switch(id)));
+            tips = tips.push(bar_line(name, chips(id)));
         }
-        col = col.push(tips.wrap().vertical_spacing(5));
+        let col = Column::new().spacing(6).push(tips.wrap().vertical_spacing(5));
         let notes = controls::toggle("animate notes", self.animate, Some(Msg::Panel(PanelMsg::Animate(!self.animate))));
         let last = Row::new()
             .spacing(BAR_GAP)
@@ -316,9 +324,10 @@ impl Window {
             .push(bar_line("pickups", switch("pickups")))
             .push(bar_line("exciters", switch("exciters")))
             .push(notes)
+            .push(quiet("knock · click a spring · drag · scroll"))
             .wrap()
             .vertical_spacing(5);
-        container(col.push(last)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
+        container(col.push(last)).max_width(inner + 24.0).padding([7, 12]).style(theme::popover).into()
     }
 }
 
@@ -341,17 +350,31 @@ fn quiet<'a>(words: &str) -> iced::widget::Text<'a> {
 }
 
 fn bar_line<'a>(label: &str, e: Element<'a, Msg>) -> Element<'a, Msg> {
-    row![container(quiet(label)).width(BAR_LABEL_W), e].align_y(Alignment::Center).into()
+    row![quiet(label), e].spacing(7).align_y(Alignment::Center).into()
 }
 
-/// The tangents wordmark at rest, as large as its place lets it be.
-struct Logo;
+/// The tangents wordmark at rest, as large as its place lets it be, on a thin line across the
+/// panel: the last of what the device played (flat while it is silent).
+struct Logo<'a> {
+    wave: &'a [f32],
+}
 
-impl canvas::Program<Msg> for Logo {
+impl canvas::Program<Msg> for Logo<'_> {
     type State = ();
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, bounds.size());
+        let (mid, reach) = (bounds.height * 0.62, bounds.height * 0.36);
+        let n = self.wave.len().max(2);
+        let wave = canvas::Path::new(|b| {
+            b.move_to(iced::Point::new(0.0, mid));
+            for (i, v) in self.wave.iter().enumerate() {
+                // (Loud is not drawn out of its place: it bends over toward the edge.)
+                b.line_to(iced::Point::new(bounds.width * i as f32 / (n - 1) as f32, mid - reach * (v * 3.0).tanh()));
+            }
+            b.line_to(iced::Point::new(bounds.width, mid));
+        });
+        f.stroke(&wave, canvas::Stroke::default().with_width(1.0).with_color(theme::fade(theme::accent(), 0.55)));
         let line = wordmark::rest();
         let (runs, total) = wordmark::runs(line);
         wordmark::draw_strokes(&mut f, bounds.size(), line, &runs, total, 0.0, 0.5);

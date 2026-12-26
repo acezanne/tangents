@@ -27,7 +27,6 @@ use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, hand
 use soundcraft_dsp::plugins::plate;
 use soundcraft_dsp::plugins::pop::aim_value;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How often the window looks at the link.
@@ -55,6 +54,9 @@ pub trait Link: Send + Sync + 'static {
     fn control(&self, controller: u8, value: u8);
     /// What the device last did as it sounded (none: it has not played yet).
     fn sounds(&self) -> Option<ContraptionReading>;
+    /// The last of what the device played, oldest first, for the line under the wordmark
+    /// (left empty: none is drawn).
+    fn wave(&self, into: &mut Vec<f32>);
     /// The room the host has given the window since this was last asked (points; none: the same
     /// as before). The window makes itself that large.
     fn room(&self) -> Option<(f32, f32)>;
@@ -71,8 +73,8 @@ pub enum Msg {
     Mark(&'static [&'static str; 2], XyInput),
     /// A control of the panel or the bar.
     Panel(panel::PanelMsg),
-    /// Drawn light, or dark.
-    Light(bool),
+    /// How the window looks.
+    Display(display::DisplayMsg),
     /// The gamepad's section.
     Pad(gamepad::PadMsg),
     /// Nothing to do (a press on what cannot be moved).
@@ -95,11 +97,14 @@ pub struct Window {
     /// The window's size (points), as the host last gave it.
     size: (f32, f32),
     pad: gamepad::Pad,
+    display_open: bool,
+    /// The last of what the device played, for the line under the wordmark.
+    wave: Vec<f32>,
 }
 
 impl Window {
     pub fn new(link: Arc<dyn Link>) -> Window {
-        dress();
+        display::dress();
         let plate = plate_of(link.as_ref());
         Window {
             sounds: link.sounds(),
@@ -112,13 +117,16 @@ impl Window {
             animate: true,
             size: SIZE,
             pad: gamepad::Pad::default(),
+            display_open: false,
+            wave: Vec::new(),
         }
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Look => {
-                dress();
+                display::dress();
+                self.link.wave(&mut self.wave);
                 self.pad_tick(Instant::now());
                 self.plate = plate_of(self.link.as_ref());
                 self.sounds = self.link.sounds();
@@ -132,7 +140,7 @@ impl Window {
                 self.panel_update(m);
                 self.plate = plate_of(self.link.as_ref());
             }
-            Msg::Light(light) => LIGHT.store(light, Ordering::Relaxed),
+            Msg::Display(m) => self.display_update(m),
             Msg::Hand(h) => self.hand(h),
             Msg::Pad(m) => {
                 self.pad_update(m);
@@ -219,10 +227,7 @@ impl Window {
             .center_x(Length::Fill)
             .align_bottom(Length::Fill)
             .padding(16);
-        let light = LIGHT.load(Ordering::Relaxed);
-        let mode = controls::group(vec![("dark".to_string(), !light, Some(Msg::Light(false))), ("light".to_string(), light, Some(Msg::Light(true)))]);
-        let top = row![choice, mode].spacing(10);
-        let plate = stack![container(model).width(Length::Fill).height(Length::Fill).style(back), bar, container(top).padding(14)];
+        let plate = stack![container(model).width(Length::Fill).height(Length::Fill).style(back), bar, container(choice).padding(14)];
         row![plate, self.panel()].into()
     }
 
@@ -277,23 +282,13 @@ fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
     }
 }
 
-/// Whether the plugins' windows are drawn light: one choice for all of them in a host, as long
-/// as it runs (a project of the app keeps its own look; a plugin has no project to ask).
-static LIGHT: AtomicBool = AtomicBool::new(false);
-
-/// The palette of that choice, installed on this thread if it is not (each window may have its
-/// own thread, and another window may have changed the choice).
-fn dress() {
-    let mode = if LIGHT.load(Ordering::Relaxed) { crate::model::theme::Mode::Light } else { crate::model::theme::Mode::Dark };
-    theme::install(theme::Palette::defaults(mode));
-}
-
 /// Where the plugin is, told by its host: the fonts are looked for inside it (a macOS bundle's
 /// `Contents/Resources/fonts`, as in the app's), before the places the app looks in.
 pub fn found_at(plugin: &std::path::Path) {
     crate::ui::fonts::also_in(plugin.join("Contents").join("Resources").join("fonts"));
 }
 
+mod display;
 mod gamepad;
 mod panel;
 #[cfg(test)]

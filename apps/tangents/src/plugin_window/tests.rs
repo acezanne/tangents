@@ -59,6 +59,7 @@ impl Link for Fake {
     fn sounds(&self) -> Option<ContraptionReading> {
         self.device.lock().unwrap().contraption_reading()
     }
+    fn wave(&self, _into: &mut Vec<f32>) {}
     fn room(&self) -> Option<(f32, f32)> {
         None
     }
@@ -119,6 +120,7 @@ fn the_instrument_has_no_transducer_to_drag() {
         fn hold(&self, _: &str, _: bool) {}
         fn set(&self, _: &str, _: f32) {}
         fn control(&self, _: u8, _: u8) {}
+        fn wave(&self, _: &mut Vec<f32>) {}
         fn sounds(&self) -> Option<ContraptionReading> {
             None
         }
@@ -291,5 +293,51 @@ mod pad {
         let at = fake.value("exciter1_x");
         ticks(&mut w, &mut now, 5);
         assert_eq!(fake.value("exciter1_x"), at);
+    }
+}
+
+mod look {
+    use super::display::{Chosen, Which, palette, wanted};
+    use crate::model::theme::Mode;
+    use crate::ui::oklch::Oklch;
+    use crate::ui::theme::Palette;
+    use crate::ui::theme_rules;
+
+    fn points() -> impl Iterator<Item = (f32, f32)> {
+        (0..=10).flat_map(|x| (0..=4).map(move |y| (x as f32 / 10.0, y as f32 / 4.0)))
+    }
+
+    #[test]
+    fn whatever_is_picked_in_the_fields_keeps_the_themes_rules() {
+        for light in [false, true] {
+            for a in points() {
+                for g in points().step_by(7) {
+                    let p = palette(Chosen { light, accent: Some(a), ground: Some(g) });
+                    assert!(theme_rules::valid(&p), "light {light}, accent at {a:?}, ground at {g:?}: {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_picked_is_the_modes_own_look_and_a_pick_changes_it() {
+        for light in [false, true] {
+            let mode = if light { Mode::Light } else { Mode::Dark };
+            let plain = palette(Chosen { light, ..Chosen::default() });
+            assert_eq!(plain, Palette::defaults(mode));
+            let picked = palette(Chosen { light, accent: Some((0.1, 0.5)), ground: Some((0.9, 0.5)) });
+            assert_ne!(picked.accent, plain.accent);
+            assert_ne!(picked.background, plain.background);
+        }
+    }
+
+    #[test]
+    fn on_paper_the_accents_are_inks_darker_and_duller_than_the_wordmarks() {
+        for (x, y) in points() {
+            let (ink, glow) = (wanted(Mode::Light, Which::Accent, x, y), wanted(Mode::Dark, Which::Accent, x, y));
+            assert!(ink.l < glow.l && ink.c < glow.c, "at {x} {y}");
+            let paper = Oklch::of(wanted(Mode::Light, Which::Ground, x, y).fitted());
+            assert!(paper.l > ink.l + 0.3, "an ink shows on every paper, at {x} {y}");
+        }
     }
 }

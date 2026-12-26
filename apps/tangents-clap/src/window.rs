@@ -62,6 +62,10 @@ impl Link for Hands {
         self.shared.hand_control(controller, value);
     }
 
+    fn wave(&self, into: &mut Vec<f32>) {
+        self.shared.wave(into);
+    }
+
     fn sounds(&self) -> Option<ContraptionReading> {
         self.shared.seen()
     }
