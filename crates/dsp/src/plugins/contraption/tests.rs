@@ -227,8 +227,8 @@ fn the_tips_go_from_dull_to_bright() {
         rms(&step) / rms(y)
     };
     let by: Vec<f32> = (0..TIPS.len()).map(bright).collect();
-    let [wood, metal, glass, felt, rubber] = by[..] else { panic!() };
-    assert!(rubber < felt && felt < wood && wood < metal && metal < glass, "{by:?}");
+    let [wood, metal, glass, felt, rubber, cork] = by[..] else { panic!() };
+    assert!(rubber < felt && felt < cork && cork < wood && wood < metal && metal < glass, "{by:?}");
 }
 
 #[test]

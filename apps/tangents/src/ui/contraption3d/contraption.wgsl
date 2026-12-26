@@ -126,6 +126,30 @@ fn brushed(uv: vec2<f32>, w: f32) -> f32 {
     return sum;
 }
 
+// Granules pressed together, one a unit: the shade of the one at `p` (0 … 1), and how near its edge
+// it is (0 … 1). What is finer than a pixel (`w`) is left out.
+fn granules(p: vec2<f32>, w: f32) -> vec2<f32> {
+    let i = floor(p);
+    var near = 9.0;
+    var next = 9.0;
+    var shade = 0.5;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = i + vec2<f32>(f32(x), f32(y));
+            let d = length(c + 0.5 + 0.8 * (vec2<f32>(hash(c), hash(c + 17.3)) - 0.5) - p);
+            if (d < near) {
+                next = near;
+                near = d;
+                shade = hash(c + 41.7);
+            } else if (d < next) {
+                next = d;
+            }
+        }
+    }
+    let seen = 1.0 - smoothstep(0.25, 0.9, w);
+    return vec2<f32>(mix(0.5, shade, seen), (1.0 - smoothstep(0.02, 0.14, next - near)) * seen);
+}
+
 // ---- the studio --------------------------------------------------------------------------------
 
 // A soft light, a rectangle about `c` (its sides along `x` and `y`, half sizes `half`), as a
@@ -188,9 +212,10 @@ fn plain(part: f32) -> vec3<f32> {
         case 5: { return vec3<f32>(0.93, 0.52, 0.36); }
         case 6: { return vec3<f32>(0.82, 0.83, 0.84); }
         case 7: { return vec3<f32>(1.0, 0.70, 0.27); }
-        case 8: { return vec3<f32>(0.45, 0.44, 0.41); }
-        case 11, 13: { return vec3<f32>(0.05, 0.05, 0.055); }
-        case 12: { return u.body.rgb; }
+        case 8: { return vec3<f32>(0.47, 0.29, 0.155); }
+        case 9: { return vec3<f32>(0.45, 0.44, 0.41); }
+        case 12, 14: { return vec3<f32>(0.05, 0.05, 0.055); }
+        case 13: { return u.body.rgb; }
         default: { return vec3<f32>(0.60, 0.60, 0.60); }
     }
 }
@@ -445,7 +470,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             c = base * light * 1.1 + around(i.p, r, 0.75) * schlick(vec3<f32>(0.03), nv) * (0.30 + 0.25 * g) * k.x;
         }
         // Plastic in the channel's colour, and the same under a clear coat.
-        case 1, 12: {
+        case 1, 13: {
             let a = schlick(vec3<f32>(0.045), nv);
             let ripple = vec3<f32>(clouds(i.uv * 7.0) - 0.5, 0.0, clouds(i.uv * 7.0 + 4.0) - 0.5) * 0.012;
             var shine = around(i.p, normalize(r + ripple), 0.05);
@@ -496,15 +521,23 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             i.n = normalize(i.n - (i.along * slope.x + across * slope.y) * 0.010);
             c = metal(i, vec3<f32>(1.0, 0.70, 0.27), 0.12, 0.05, 0.07, k);
         }
-        // Felt: matt, fibrous, a pale fringe.
+        // Cork: pressed from granules, each its own brown, dark in the gaps and here and there a pore.
         case 8: {
+            let g = granules(i.uv * 15.0, max(i.w.x, i.w.y) * 15.0);
+            let pore = smoothstep(0.80, 0.90, noise(i.uv * 34.0 + 5.0)) * (1.0 - smoothstep(0.15, 0.6, max(i.w.x, i.w.y) * 34.0));
+            var base = mix(vec3<f32>(0.36, 0.205, 0.105), vec3<f32>(0.60, 0.385, 0.215), g.x);
+            base *= (1.0 - 0.45 * g.y) * (1.0 - 0.6 * pore) * (1.0 + 0.5 * grain(i.uv, 90.0, i.w));
+            c = base * light + base * pow(1.0 - nv, 3.0) * irradiance(wn) * 0.35;
+        }
+        // Felt: matt, fibrous, a pale fringe.
+        case 9: {
             let g = grain(i.uv, 60.0, i.w);
             let base = mix(vec3<f32>(0.50, 0.48, 0.44), vec3<f32>(0.44, 0.42, 0.39), dark) * (1.0 + 0.5 * g);
             c = base * light + base * pow(1.0 - nv, 2.5) * irradiance(wn) * 0.7;
         }
-        case 9: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
-        case 10: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
-        case 13: {
+        case 10: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
+        case 11: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
+        case 14: {
             c = vec3<f32>(0.030, 0.030, 0.034) * light + around(i.p, r, 0.5) * schlick(vec3<f32>(0.035), nv) * 0.5;
         }
         // The case: dark, bead blasted.

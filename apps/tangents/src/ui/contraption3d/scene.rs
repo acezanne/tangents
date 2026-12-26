@@ -428,8 +428,8 @@ impl Beater {
     /// The exciters of `c` that are there, in order (as the handles have them).
     pub fn all(c: &Contraption, dips: [f32; 2]) -> impl Iterator<Item = Beater> {
         let there = c.exciters.into_iter().zip(dips).enumerate().filter(|(_, (e, _))| e.way != Way::None && c.there(&e.at));
-        // Wood, metal, glass, felt, rubber: `TIPS`' names among the surfaces.
-        let tip = |t: usize| [2.0, POLISHED, 3.0, FELT, 0.0].get(t).copied().unwrap_or(CASE);
+        // Wood, metal, glass, felt, rubber, cork: `TIPS`' names among the surfaces.
+        let tip = |t: usize| [2.0, POLISHED, 3.0, FELT, 0.0, 8.0].get(t).copied().unwrap_or(CASE);
         there.map(move |(exciter, (e, dip))| Beater {
             exciter,
             tip: tip(e.tip),
