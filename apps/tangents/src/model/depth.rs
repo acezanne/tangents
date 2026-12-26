@@ -189,6 +189,12 @@ impl Voiced {
         self.notes.is_none() && self.maps.is_identity()
     }
 
+    /// The same playing at depth `d` whatever the player's is.
+    pub fn at_depth(self, d: PitchDepth) -> Voiced {
+        let own = |n: Arc<NoteSounds>| Arc::new(Arc::unwrap_or_clone(n).at_depth(d));
+        Voiced { notes: self.notes.map(own), shown: self.shown.map(own), ..self }
+    }
+
     /// Whether the player is told the same by both (it has the depth apart).
     pub fn same_told(&self, other: &Voiced) -> bool {
         self.maps == other.maps && self.notes == other.notes

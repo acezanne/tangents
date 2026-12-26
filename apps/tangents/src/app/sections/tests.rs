@@ -103,7 +103,7 @@ impl Rig {
 }
 
 fn sound(d: Option<usize>, root: u8) -> Sounding {
-    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root, mode: "major".into() }
+    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root, mode: "major".into(), own: None }
 }
 
 #[test]
@@ -581,7 +581,7 @@ fn a_mixdown_with_lead_ins_plays_what_the_live_player_does() {
 /// A sounding of an absolute chord (a scratchpad's), in c major.
 fn abs_sound(root: u8, minor: bool) -> Sounding {
     let a = chords::Abs { root, kind: Kind::Triad, stack: vec![0, if minor { 3 } else { 4 }, 7], implied: None };
-    Sounding { pick: Some(Pick::of_abs(a)), root: 0, mode: "major".into() }
+    Sounding { pick: Some(Pick::of_abs(a)), root: 0, mode: "major".into(), own: None }
 }
 
 /// What the lead's C4 and E4 sound at for notes starting at each of `beats`.
@@ -815,7 +815,7 @@ fn a_structure_changes_the_chords_as_one_long_part_does_and_so_does_its_mixdown(
         row.insert(usize::MAX, abs_sound(root, false).pick.unwrap().abs.unwrap(), beats);
     }
     // (The song part, of the same id as the row, is in a key of its own.)
-    let a = Section { id: 3, name: "A".into(), beats: 4.0, steps: vec![Step { at: 0.0, sound: Sounding { pick: abs_sound(9, true).pick, root: 9, mode: "minor".into() } }] };
+    let a = Section { id: 3, name: "A".into(), beats: 4.0, steps: vec![Step { at: 0.0, sound: Sounding { pick: abs_sound(9, true).pick, root: 9, mode: "minor".into(), own: None } }] };
     let it = |part, times| Item { part, times };
     let s = Structure { id: 1, name: "structure 1".into(), items: vec![it(PartRef::Row(3), 2), it(PartRef::Part(3), 1), it(PartRef::Row(8), 5)] };
     let mut steps = row.steps(0, "major");

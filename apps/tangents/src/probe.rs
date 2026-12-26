@@ -2711,7 +2711,7 @@ fn smoke_parts() -> Res<String> {
         s.set_bars(k, 1)?;
         s.add_note(k, &NoteKey { pitch: 60, start: 0, length: 4 * soundcraft_time::TICKS_PER_QUARTER })
     })?;
-    let chord = |degree| Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() };
+    let chord = |degree| Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into(), own: None };
     let a = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: chord(0) }, Step { at: 4.0, sound: chord(4) }] };
     let run = Run::of(&a, 0.0);
     let dir = crate::tempdir::TempDir::new("tangents-smoke-parts");

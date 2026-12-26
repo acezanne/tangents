@@ -104,6 +104,8 @@ pub struct NoteSounds {
     /// The thresholds of what is not in the table (keys played live), by written pitch: weak, strong.
     limits: Maps,
     notes: Vec<NoteSound>,
+    /// The depth it plays at whatever the table's is (none: that; see [`Self::at_depth`]).
+    own: Option<PitchDepth>,
 }
 
 impl NoteSounds {
@@ -111,7 +113,16 @@ impl NoteSounds {
     pub fn new(base: Maps, limits: Maps, mut notes: Vec<NoteSound>) -> NoteSounds {
         notes.sort_by_key(|n| (n.start, n.pitch));
         notes.dedup_by_key(|n| (n.start, n.pitch));
-        NoteSounds { base, limits, notes }
+        NoteSounds { base, limits, notes, own: None }
+    }
+
+    /// The same playing at a depth of its own, not the table's (a chord with its own).
+    pub fn at_depth(self, own: PitchDepth) -> NoteSounds {
+        NoteSounds { own: Some(own), ..self }
+    }
+
+    pub fn own_depth(&self) -> Option<PitchDepth> {
+        self.own
     }
 
     pub fn notes(&self) -> &[NoteSound] {
@@ -136,6 +147,7 @@ impl NoteSounds {
     pub fn sound(&self, (pitch, start): (u8, Option<i64>), strong: bool, full: u8, d: PitchDepth) -> (u8, u16) {
         let i = usize::from(pitch & 0x7F);
         let of = |m: &Maps| if strong { m.strong[i] } else { m.weak[i] } & 0x7F;
+        let d = self.own.unwrap_or(d);
         // NaN: as at none.
         if d.percent >= FULL_DEPTH {
             return (full, FULL_GAIN);
@@ -650,6 +662,12 @@ mod tests {
         let deep = |percent| p.at(PitchDepth { percent, dim: true }).sound(t, (60, Some(480)), false, Some(1000));
         assert_eq!([0.0, 1.0, 30.0, 100.0].map(|d| deep(d).0), [60, 60, 70, 63]);
         assert_eq!((deep(0.0).1, deep(100.0).1, deep(30.0).1), (FULL_GAIN, FULL_GAIN, 350));
+        // One with a depth of its own (its chord's) is read at that, whatever the table's.
+        let own = |percent| table(62, 50.0).map(|n| Arc::new((*n).clone().at_depth(PitchDepth { percent, dim: false })));
+        assert!(p.set_noted(t, (&up(2), own(100.0)), None, None));
+        assert_eq!(p.at(PitchDepth { percent: 0.0, dim: true }).sound(t, (60, Some(480)), false, Some(0)), (62, FULL_GAIN));
+        assert!(p.set_noted(t, (&up(2), own(0.0)), None, None));
+        assert_eq!(p.at(PitchDepth { percent: 100.0, dim: true }).sound(t, (60, Some(480)), false, Some(0)).0, 60);
         assert!(p.set(t, &up(1), None));
         assert_eq!(at(Some(480), 0), (61, FULL_GAIN));
         assert_eq!((gained(97, FULL_GAIN), gained(100, 350), gained(1, 350)), (97, 35, 1));

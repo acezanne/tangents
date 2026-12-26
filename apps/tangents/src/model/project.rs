@@ -622,7 +622,7 @@ pub struct ProjectFile {
     pub colors: std::collections::BTreeMap<String, String>,
     /// The chord field: the chosen chord and its options (see `model::chords`). Not part of the
     /// undo history.
-    #[serde(default, skip_serializing_if = "is_default_field")]
+    #[serde(default = "crate::model::chords::Field::unsaid", skip_serializing_if = "is_unsaid_field")]
     pub chords: crate::model::chords::Field,
     /// The song parts recorded from the chord field (A, B, C …; see `model::sections`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -799,8 +799,8 @@ pub struct Zoom {
     pub canvas: Option<f32>,
 }
 
-fn is_default_field(f: &crate::model::chords::Field) -> bool {
-    *f == crate::model::chords::Field::default()
+fn is_unsaid_field(f: &crate::model::chords::Field) -> bool {
+    *f == crate::model::chords::Field::unsaid()
 }
 
 fn roll() -> String {

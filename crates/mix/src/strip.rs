@@ -365,6 +365,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) pitch_maps: Option<super::PitchesAt<'a>>,
     /// Audio clips are silent from here on (tangents fork, an export's tail).
     pub(crate) clips_until: Option<Samples>,
+    /// The clips' notes end here, as at a stop (tangents fork, an export cut short).
+    pub(crate) notes_until: Option<Samples>,
     /// Drum tracks playing a variation (tangents fork, see `variance`).
     pub(crate) variance: Option<&'a super::Variance>,
     /// The modulation matrix as evaluated for this piece (tangents fork, see `modulation`).
@@ -675,7 +677,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             strip.live.resend_controllers(&mut tap);
             chased = true;
         }
-        let gate = if live.monitor_only { super::stops::Gate::Silent } else { super::stops::gate(live.stops, s, t.id, pos, frames, live.free_clock) };
+        let over = live.notes_until.is_some_and(|u| pos >= u);
+        let gate = if live.monitor_only || over { super::stops::Gate::Silent } else { super::stops::gate(live.stops, s, t.id, pos, frames, live.free_clock) };
         if !live.monitor_only && gate == super::stops::Gate::Silent {
             // Stopped (tangents fork, see `stops`): what sounds gets its note-off now and rings
             // out; nothing new is struck.

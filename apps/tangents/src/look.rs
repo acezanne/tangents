@@ -155,13 +155,16 @@
 //!   switch faint); `now` timing now (the word that it leaves no lead-in). The parts end on the
 //!   canvas's right edge and the chevron sits in the tail beside the row, over the bar buttons
 //!   (`size=960x640` for the crowded row, `msg=theme:light` for the light look);
-//!   `msg=chords:panel[:pad=<n>][:hover=<d>,<kind>][:tab=<instrument>][:drag=<d>,<kind>][:pulse=<i>][:lane][:pick=<i>][:menu=<i>][:roll][:key=<root>:<mode>][:closed][:auto]`:
+//!   `msg=chords:panel[:pad=<n>][:hover=<d>,<kind>][:tab=<instrument>][:drag=<d>,<kind>][:pulse=<i>][:lane][:pick=<i>][:menu=<i>][:roll][:key=<root>:<mode>][:closed][:auto][:parts][:tied][:step=<part>,<i>][:global]`:
 //!   the chord panel (see `app::chord_panel`) open in c major, V chosen: `n` chords in the
 //!   scratchpad, a cell hovered (its info on the right: staff, keys, fretboard), the tab
 //!   instrument, a cell dragged over the scratchpad's second place, a scratchpad chord pulsing,
 //!   the lane in scratchpad mode, scratchpad chord `i` chosen or its menu, a piano roll
 //!   instrument playing chords the roll recognises (its strip's chord blocks; `move=` over one
-//!   shows its "+"), another key, the panel closed again;
+//!   shows its "+"), another key, the panel closed again; `parts` its parts & structures (made
+//!   up), `tied` part 1's automation listed, `step` a part's chord picked with a lead-in of its
+//!   own, `global` the transition's "apply globally". `msg=export-part` / `msg=export-structure`:
+//!   the mixdown popup on a part or a structure of those;
 //! - the super matrix window (see `app::super_matrix`): `window=super` shows it (the piano
 //!   room's in the room), `msg=super[:demo][:played=<n>][:panel][:tab][:dim][:bright][:chromatic][:absolute][:schemes][:ink=<auto|contrast|#rrggbb>][:<dim-by|global|font|root-shade|mix-shade|dark-tint|flip>=<value>][:<root-weight|name-weight>=<light|regular|medium|semibold|bold>][:hover=<quality>][:drag]` its states,
 //! - the key panel (see `app::key_panel`): `msg=key-panel[:<root>:<mode>][:tab=<guitar|bass|ukulele|banjo>][:preview=<i>]`,

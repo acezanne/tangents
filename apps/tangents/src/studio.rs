@@ -2313,7 +2313,7 @@ impl Studio {
             .map(|(t, n)| {
                 let flat = |m: &soundcraft_mix::PitchMap| m.weak.iter().chain(&m.strong).copied().collect::<Vec<u8>>();
                 let notes: Vec<Value> = n.notes().iter().map(|n| json!([n.start, n.pitch, n.was, n.to, n.limit])).collect();
-                (t.0.to_string(), json!({"base": flat(n.base()), "limits": flat(n.limits()), "notes": notes}))
+                (t.0.to_string(), json!({"base": flat(n.base()), "limits": flat(n.limits()), "notes": notes, "own": n.own_depth().map(|d| json!([d.percent, d.dim]))}))
             })
             .collect();
         // And code patterns longer than the arrangement go on pass after pass.

@@ -174,7 +174,7 @@ fn a_parts_mixdown_plan_ranks_each_of_its_chords() {
     let (mut a, lead, _) = rig();
     let chord = |at: f64, degree: usize| Step {
         at,
-        sound: Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() },
+        sound: Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into(), own: None },
     };
     let part = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![chord(0.0, 3), chord(4.0, 4)] };
     let (_, notes, changes) = a.part_plan(&part, 2);
@@ -224,7 +224,7 @@ fn a_depth_at_rest_sounds_to_the_sample_as_it_did() {
     }
     let chord = |at: f64, degree: usize| Step {
         at,
-        sound: Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() },
+        sound: Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into(), own: None },
     };
     a.projects.set_sections(vec![Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![chord(0.0, 3), chord(4.0, 4)] }]);
     a.sections.fake = Some(0);

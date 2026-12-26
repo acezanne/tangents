@@ -60,6 +60,8 @@ use crate::ui::icons::Icon;
 use crate::ui::key_panel::SheetInput;
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
+use super::super_matrix::From;
+use crate::ui::section_tabs::{self, Rest, Tabs};
 use crate::ui::theme;
 use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, stack, text, tooltip};
 use iced::{Alignment, Element, Length, Padding, Point};
@@ -138,8 +140,15 @@ const PAD_HEAD_H: f32 = 18.0;
 const PAD_BLOCK_H: f32 = 24.0;
 pub(super) const PAD_W: f32 = 62.0;
 const PAD_MIN: f32 = 30.0;
-/// The gap under the scratchpad, and the info title's height.
+/// The gap under the scratchpad.
 const PAD_GAP: f32 = 6.0;
+/// The right side's padding above: less than the matrix's, so the scratchpad's caption is level
+/// with the matrix's first row.
+const RIGHT_TOP: f32 = 7.0;
+/// The tabs over the info, with the gap under them; a side narrower than this has shorter words.
+const TABS_GAP: f32 = 4.0;
+const TABS_H: f32 = section_tabs::HEIGHT + TABS_GAP;
+const TABS_WIDE: f32 = 280.0;
 /// How long the pointer rests on a chord before "play on hover" sounds it.
 pub const DWELL: Duration = Duration::from_millis(120);
 /// How long a chord dragged in again pulses where it already is.
@@ -189,6 +198,12 @@ pub enum PanelMsg {
     LaneMode,
     HoverPlay,
     Tab(TabInstrument),
+    /// The chord's info, or (true) the parts and structures.
+    PartsTab(bool),
+    /// The transition block back on the project's settings.
+    Unpick,
+    /// A part's automation listed, or no more.
+    Automation(u64),
     Close,
 }
 
@@ -228,6 +243,18 @@ pub struct PanelState {
     pub sound: Option<Sounding>,
     /// "play on hover" (kept in the prefs).
     pub hover_play: bool,
+    /// The parts and structures shown, not the chord's info; the chord in one of them whose
+    /// transition the block shows, and the part whose automation is listed (see `panel_parts`).
+    pub parts_tab: bool,
+    pub picked: Option<super::panel_parts::Picked>,
+    pub auto_open: Option<u64>,
+}
+
+impl PanelState {
+    /// Another project is open.
+    pub fn forget(&mut self) {
+        (self.picked, self.auto_open) = (None, None);
+    }
 }
 
 /// The scratchpad's `n` chords in a tray `w` wide: how many to a row and each one's width (as
@@ -559,6 +586,7 @@ impl Tangents {
                 }
             }
             PanelMsg::Move(at) => {
+                self.super_panel_move(at);
                 let p = &mut self.chords.panel;
                 p.at = Some(at);
                 if p.press.is_some() && !p.dragging {
@@ -617,6 +645,12 @@ impl Tangents {
                 }
             }
             PanelMsg::Tab(t) => self.set_tab_instrument(t),
+            PanelMsg::PartsTab(on) => self.chords.panel.parts_tab = on,
+            PanelMsg::Unpick => self.chords.panel.picked = None,
+            PanelMsg::Automation(id) => {
+                let p = &mut self.chords.panel;
+                p.auto_open = (p.auto_open != Some(id)).then_some(id);
+            }
             PanelMsg::Close => self.close_chord_panel(),
         }
     }
@@ -637,6 +671,10 @@ impl Tangents {
     }
 
     fn panel_release(&mut self) {
+        if self.super_ui.in_panel {
+            self.super_panel_release();
+            return;
+        }
         let p = std::mem::take(&mut self.chords.panel.press);
         let dragging = std::mem::take(&mut self.chords.panel.dragging);
         self.chords.panel.from = None;
@@ -644,6 +682,13 @@ impl Tangents {
         let canvas_at = self.chords.panel.canvas_at.take();
         self.chords.panel.canvas_from = None;
         let Some(src) = p.filter(|_| dragging) else { return };
+        // Onto a row or a song part.
+        if let Some(over) = self.super_ui.over.take() {
+            if let Some(a) = self.dragged_chord(&src) {
+                self.super_drop_new(a, over);
+            }
+            return;
+        }
         if drop_at.is_none() && !lane && self.chord_drop(&src, canvas_at) {
             return;
         }
@@ -672,6 +717,9 @@ impl Tangents {
 
     /// Escape closes the panel (the key panel, when open too, takes it first).
     pub(super) fn chord_panel_takes(&mut self, m: &Message) -> bool {
+        if matches!(m, Message::Escape) && self.panel_parts_escape() {
+            return true;
+        }
         // A chord being dragged: escape drops the drag (nothing is made), not the panel.
         if matches!(m, Message::Escape) && self.chord_drag_escape() {
             return true;
@@ -811,7 +859,8 @@ impl Tangents {
         // The info has the right side but for the scratchpad and the block at its foot; as
         // strips those are over and under both sides.
         let others = scratch_h + trans.h;
-        let (beside, across) = if trans.strip { (0.0, others) } else { (others, 0.0) };
+        // (Beside the matrix its padding above is less: see `RIGHT_TOP`.)
+        let (beside, across) = if trans.strip { (TABS_H, others) } else { (others + TABS_H + RIGHT_TOP - PAD, 0.0) };
         // The left side sets the panel's height: the info is drawn as tall as that leaves it.
         let left_h = self.left_h(&l, &trans);
         let comp_h = info.height(comp_w, compact, left_h - beside);
@@ -824,12 +873,33 @@ impl Tangents {
     /// The panel's measures as laid out now: compact when the canvas would keep less than
     /// [`CANVAS_KEEP`] under it at full size.
     pub(super) fn panel_geo(&self) -> Geo {
+        let mut g = self.panel_geo_as();
+        if !self.chords.panel.parts_tab {
+            return g;
+        }
+        // The parts and structures take what they need, as far as the canvas keeps its least
+        // (what is under it may be scrolled to).
+        let editors = self.editors_h.get();
+        let spare = if editors > 0.0 { self.chord_panel_room(editors) - CANVAS_KEEP - DRUMS_LEAST - g.panel_h() } else { f32::MAX };
+        let more = (self.parts_h(g.room.width) - g.room.height).min(spare).max(0.0);
+        g.content_h += more;
+        g.room.height += more;
+        g
+    }
+
+    /// The room for the panel and the canvas under it in the editors' height.
+    fn chord_panel_room(&self, editors: f32) -> f32 {
+        editors - super::chords::ROW_H - self.events_slot_h() - self.key_panel_h() - BELOW
+    }
+
+    /// The measures as the matrix and the info make them.
+    fn panel_geo_as(&self) -> Geo {
         let full = self.panel_geo_at(false);
         let editors = self.editors_h.get();
         if editors <= 0.0 {
             return full;
         }
-        let room = editors - super::chords::ROW_H - self.events_slot_h() - self.key_panel_h() - BELOW;
+        let room = self.chord_panel_room(editors);
         if room - DRUMS_LEAST - full.panel_h() >= CANVAS_KEEP {
             return full;
         }
@@ -865,7 +935,13 @@ impl Tangents {
         let options = container(self.panel_options(&l, &g.trans)).padding(Padding { left: OPT_INSET, ..Padding::ZERO });
         let left = column![grid, space().height(6), options].width(l.left);
         let (x, y) = info_place(g.room, g.comp);
-        let info = container(self.chord_info(self.panel_info(), g.comp, l.compact)).padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height);
+        let info: Element<'_, Message> = if self.chords.panel.parts_tab {
+            self.panel_parts(g.room)
+        } else {
+            let info = container(self.chord_info(self.panel_info(), g.comp, l.compact));
+            info.padding(Padding { left: x, top: y, ..Padding::ZERO }).width(g.room.width).height(g.room.height).into()
+        };
+        let info = column![self.panel_tabs(g.room.width), info];
         let strip = g.trans.strip;
         let scratch: Element<'_, Message> = container(self.scratchpad_view(if strip { g.trans.w } else { g.room.width })).height(g.scratch_h).into();
         // The scratchpad and the transition block, over and under the info or across the panel
@@ -880,7 +956,7 @@ impl Tangents {
         let bleed = if strip { 0.0 } else { TRANS_INSET };
         let upper = column![head, info].padding([0.0, SIDE_PAD]);
         let foot = container(foot).padding(Padding { left: SIDE_PAD - bleed, ..Padding::ZERO });
-        let right = column![upper, foot].padding(Padding { top: side_pad, bottom: (side_pad - bleed).max(0.0), ..Padding::ZERO });
+        let right = column![upper, foot].padding(Padding { top: if strip { 0.0 } else { RIGHT_TOP }, bottom: (side_pad - bleed).max(0.0), ..Padding::ZERO });
         let right = container(right).width(l.right).height(Length::Fill).style(move |t| {
             let mut s = theme::secondary_side(t);
             if strip {
@@ -905,7 +981,7 @@ impl Tangents {
                 };
                 iced::widget::pin(e).x(at.x - PAD_W / 2.0).y(at.y - PAD_BLOCK_H / 2.0).into()
             }
-            _ => iced::widget::pin(space()).into(),
+            _ => self.panel_ghost(),
         };
         let inner = stack![body, ghost].width(Length::Fill).height(Length::Fill);
         let panel = container(inner)
@@ -914,6 +990,18 @@ impl Tangents {
             .height(g.panel_h())
             .style(theme::panel);
         container(panel).padding(Padding { bottom: BELOW, ..Padding::ZERO }).into()
+    }
+
+    /// The tabs over the right side's middle, `w` wide: the chord's info, the parts and
+    /// structures; each word in its own room, the lines crossing between them.
+    fn panel_tabs(&self, w: f32) -> Element<'_, Message> {
+        let rest = if self.chords.panel.parts_tab { Rest::Right } else { Rest::Left };
+        let (left, right) = if w < TABS_WIDE { ("info", "parts") } else { ("chord info", "parts & structures") };
+        let share = if w < TABS_WIDE { 0.5 } else { 0.4 };
+        let msg = |r: Rest| Message::Chords(ChordMsg::Panel(PanelMsg::PartsTab(r == Rest::Right)));
+        let cross = (w * share).round();
+        let tabs = section_tabs::split(Tabs { left, right, rest, both: false }, cross, w, msg);
+        container(tabs).width(w).height(TABS_H).into()
     }
 
     /// A block for absolute chord `a`: its numeral in the key over its name where there is
@@ -1037,7 +1125,7 @@ impl Tangents {
         let n = pad.len();
         let slot = PAD_SLOT;
         let (per, bw) = pad_rows(w, n);
-        let dragging = self.chords.panel.dragging;
+        let dragging = self.chords.panel.dragging || self.panel_chord_dragged();
         let drop_at = self.chords.panel.drop_at.filter(|_| dragging);
         let chosen = self.sounding_pick().and_then(|p| p.abs.clone());
         let glow = if self.chords_pending() { self.pending_pulse() } else { 1.0 };
@@ -1082,6 +1170,7 @@ impl Tangents {
         let over = dragging && drop_at.is_some();
         let tray_h = lines * (PAD_BLOCK_H + 2.0) + 2.0;
         let tray = container(tray).padding([0, 2]).width(Length::Fill).height(tray_h).center_y(tray_h).style(move |_| container::Style {
+            background: Some(theme::panel_fill().into()),
             border: iced::Border {
                 color: if over { theme::fade(theme::accent(), 0.7) } else { theme::line() },
                 width: 1.0,
@@ -1150,7 +1239,11 @@ impl Tangents {
         let groups = self.transition_groups([line_pad(t.line), t.pad], t.slider);
         let note = quiet(if t.strip { self.options_note() } else { "" });
         let word = text("transition").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
-        let head = container(row![word, note].spacing(GROUP_GAP).align_y(Alignment::Center)).height(t.head).clip(true);
+        let everywhere = self.projects.meta.chords.everywhere;
+        let all = controls::toggle_low("apply globally", everywhere, Some(Message::Chords(ChordMsg::Everywhere)));
+        let all = crate::ui::audio_header::tip(all, "these settings hold for every chord, also where one in a part has its own; those are kept, and count again once this is off");
+        let words = row![word, self.picked_words(), note].spacing(GROUP_GAP).align_y(Alignment::Center);
+        let head = row![container(words).width(Length::Fill).clip(true), all].align_y(Alignment::Center).height(t.head);
         // At the right side's foot it is inset on the matrix's ground; across the panel it is on
         // that ground already.
         let (pad, ground) = if t.strip { (0.0, false) } else { (TRANS_INSET, true) };
@@ -1170,7 +1263,7 @@ impl Tangents {
     }
 
     fn options_note(&self) -> &'static str {
-        let field = self.chord_set();
+        let field = self.shown_set();
         let (root, mode) = self.key_of_active();
         let chosen = self.sounding_pick().and_then(|p| chords::realise(p, root, &mode, field.voicing));
         if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
@@ -1240,7 +1333,8 @@ impl Tangents {
     /// How a chord comes in, two groups a row: depth, velocity dimming; rule, pin lowest;
     /// timing, lead-in.
     fn transition_groups(&self, pad: [f32; 2], slider: f32) -> Vec<Element<'_, Message>> {
-        let field = &self.projects.meta.chords;
+        // (The project's, or those of the chord picked in a part.)
+        let field = self.shown_field();
         const RULES: [Rule; 3] = [Rule::Snap, Rule::Shift, Rule::ShiftSnap];
         const TIMINGS: [Timing; 3] = [Timing::Now, Timing::Beat, Timing::Bar];
         let at = RULES.iter().position(|r| *r == field.rule).unwrap_or(0);
@@ -1382,6 +1476,16 @@ impl Tangents {
                 self.projects.set_depth(depth);
             } else if p == "lane" {
                 self.projects.set_lane_scratch(true);
+            } else if p == "parts" {
+                self.look_parts();
+            } else if p == "tied" {
+                self.chords.panel.auto_open = Some(1);
+            } else if p == "global" {
+                let _ = self.update(Message::Chords(ChordMsg::Everywhere));
+            } else if let Some(c) = p.strip_prefix("step=") {
+                let Some((id, i)) = c.split_once(',').and_then(|(d, i)| Some((d.parse().ok()?, i.parse().ok()?))) else { return false };
+                self.pick_chord(&From::Step(id, i));
+                let _ = self.update(Message::Chords(ChordMsg::Lead(crate::model::chords::LeadIn::Quarter)));
             } else if let Some(i) = p.strip_prefix("pick=") {
                 let Some(a) = i.parse::<usize>().ok().and_then(|i| self.projects.meta.scratchpad.get(i).cloned()) else { return false };
                 self.chord_choose_quiet(a);

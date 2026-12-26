@@ -131,6 +131,13 @@ pub fn toggle<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Opti
     toggle_in(label, on, accent(), press)
 }
 
+/// [`toggle`] on a caption's line: no higher than its words.
+pub fn toggle_low<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, press: Option<M>) -> Element<'a, M> {
+    let label = text(label.into()).type_size(theme::CAPTION).line_height(1.0);
+    let content = row![led(on, accent(), press.is_some()), label].spacing(LED_GAP).align_y(Alignment::Center);
+    button(content).padding([0, 6]).style(toggle_style(on)).on_press_maybe(press).into()
+}
+
 /// A toggle lit in `color` (a track's own).
 pub fn toggle_in<'a, M: Clone + 'a>(label: impl Into<String>, on: bool, color: Color, press: Option<M>) -> Element<'a, M> {
     let enabled = press.is_some();

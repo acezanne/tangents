@@ -793,6 +793,8 @@ impl Tangents {
         self.studio.set_active(self.projects.meta.active);
         // The new project's chord field (its tracks are others); no part plays, no take.
         self.sections = super::sections::SectionState::default();
+        self.super_ui.solo = None;
+        self.chords.panel.forget();
         self.apply_chords(false);
         // The bounce's variance is made afresh for it (a version of the project has the same).
         self.variance.forget_bounce();

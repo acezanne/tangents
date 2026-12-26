@@ -5,6 +5,7 @@
 //! Lengths are in quarter-note beats. A block's right edge dragged goes to a beat of the row
 //! ([`resized`]; to a bar line with [`Snap::Bar`], anywhere with [`Snap::Free`]).
 
+use super::chord_params::Own;
 use super::chords::{Abs, Pick};
 use super::sections::{Sounding, Step};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,9 @@ pub const MOST: f64 = 256.0;
 pub struct Block {
     pub chord: Abs,
     pub beats: f64,
+    /// How it comes in, where it does so in its own way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Own>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,7 +64,7 @@ impl Progression {
 
     /// A chord put before place `at`, `beats` long.
     pub fn insert(&mut self, at: usize, chord: Abs, beats: f64) {
-        self.blocks.insert(at.min(self.blocks.len()), Block { chord, beats });
+        self.blocks.insert(at.min(self.blocks.len()), Block { chord, beats, own: None });
     }
 
     /// Block `from` to land before place `to` (in the row as it is).
@@ -78,7 +82,7 @@ impl Progression {
         let mut at = 0.0;
         let mut out = Vec::with_capacity(self.blocks.len());
         for b in &self.blocks {
-            out.push(Step { at, sound: Sounding { pick: Some(Pick::of_abs(b.chord.clone())), root, mode: mode.into() } });
+            out.push(Step { at, sound: Sounding { pick: Some(Pick::of_abs(b.chord.clone())), root, mode: mode.into(), own: b.own } });
             at += b.beats;
         }
         out

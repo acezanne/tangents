@@ -6,6 +6,11 @@
 //! ring over the seams), then a tail until silence (at most [`TAIL_SECS`]). Everything live
 //! playing applies goes in: shuffle, stretches, the chord field's chord, tracks whose own sound is
 //! off. It renders on a thread of its own, with its progress in the popup and a cancel.
+//!
+//! **What** ([`What`]): the arrangement, as above (with a part playing, that part over it: whole
+//! cycles of both); or a part or a structure chosen here, whether it plays or not, `repeats`
+//! times from its start, the arrangement looping under it as it does live. It ends with the
+//! last repeat, wherever the arrangement is then.
 
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
@@ -15,6 +20,7 @@ use super::chord_auto::SetAt;
 use crate::model::chord_params::Over;
 use crate::model::depth::Voiced;
 use crate::model::sections::{self, Run, Section};
+use crate::model::structures::Line;
 use crate::state::Popup;
 use crate::ui::menu::{self, caption};
 use crate::ui::theme;
@@ -32,8 +38,20 @@ pub const TAIL_SECS: f64 = 10.0;
 /// The most repeats an export takes.
 pub const MAX_REPEATS: u32 = 64;
 
+/// What a mixdown renders (see the module notes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum What {
+    #[default]
+    Arrangement,
+    Part,
+    Structure,
+}
+
 #[derive(Clone, Debug)]
 pub enum ExportMsg {
+    What(What),
+    /// Which part (a progression row too) or structure.
+    Which(Line),
     /// The repeats stepper: one more or one less.
     Repeats(i32),
     /// "create mixdown…": the save dialog.
@@ -57,6 +75,10 @@ pub struct Job {
 
 pub struct ExportState {
     pub repeats: u32,
+    pub what: What,
+    /// The part (or row) and the structure last chosen (gone: the first there is).
+    part: Option<Line>,
+    structure: Option<Line>,
     pub job: Option<Job>,
     /// Shows a mixdown's file (from its marker on the history's timeline; see `reveal`).
     pub opener: super::reveal::Opener,
@@ -64,7 +86,7 @@ pub struct ExportState {
 
 impl Default for ExportState {
     fn default() -> ExportState {
-        ExportState { repeats: 1, job: None, opener: super::reveal::Opener::default() }
+        ExportState { repeats: 1, what: What::Arrangement, part: None, structure: None, job: None, opener: super::reveal::Opener::default() }
     }
 }
 
@@ -106,6 +128,11 @@ fn part_id(s: &Section) -> Option<u64> {
 impl Tangents {
     pub(super) fn export_msg(&mut self, m: ExportMsg) -> Task<Message> {
         match m {
+            ExportMsg::What(w) => self.export.what = w,
+            ExportMsg::Which(l) => match l {
+                Line::Structure(_) => self.export.structure = Some(l),
+                _ => self.export.part = Some(l),
+            },
             ExportMsg::Repeats(d) => {
                 self.export.repeats = (i64::from(self.export.repeats) + i64::from(d)).clamp(1, i64::from(MAX_REPEATS)) as u32;
             }
@@ -156,8 +183,12 @@ impl Tangents {
         }
         self.remember_dir(path);
         let free = super::audio::free_tracks(&self.studio, &self.projects.meta.tracks);
-        let part = self.mixdown_part();
-        let passes = part.as_ref().map_or(self.export.repeats, |(_, loops, _)| loops.saturating_mul(self.export.repeats));
+        let chosen = self.mixdown_chosen()?;
+        let part = chosen.clone().map(|s| (s, 0, true)).or_else(|| self.mixdown_part());
+        let (passes, body) = match &chosen {
+            Some(s) => self.chosen_passes(s),
+            None => (part.as_ref().map_or(self.export.repeats, |(_, loops, _)| loops.saturating_mul(self.export.repeats)), None),
+        };
         // Controllers on shapes play where they are now, all along (see `shape_live`): rendered
         // as a dry run, the document untouched.
         let mut job = match self.live_mixdown_auto() {
@@ -172,6 +203,9 @@ impl Tangents {
             }
             None => self.studio.export_job(path, passes, TAIL_SECS, &free)?,
         };
+        if let Some(samples) = body {
+            job = job.with_body(samples);
+        }
         let part_name = part.as_ref().map(|p| p.0.name.clone());
         if let Some((s, _, _)) = &part {
             let (init, notes, changes) = self.part_plan(s, passes);
@@ -235,6 +269,47 @@ impl Tangents {
         self.projects.add_artifact(a);
     }
 
+    /// The parts (and progression rows) or the structures there are to choose from.
+    pub(super) fn mixdown_choices(&self) -> Vec<(Line, String)> {
+        let meta = &self.projects.meta;
+        let some = |l: &(Line, String)| self.line_section(l.0).is_some();
+        match self.export.what {
+            What::Arrangement => Vec::new(),
+            What::Part => {
+                let parts = meta.sections.iter().map(|s| (Line::Part(s.id), s.name.clone()));
+                parts.chain(meta.progressions.iter().map(|r| (Line::Row(r.id), r.name.clone()))).filter(some).collect()
+            }
+            What::Structure => meta.structures.iter().map(|s| (Line::Structure(s.id), s.name.clone())).filter(some).collect(),
+        }
+    }
+
+    /// Which of them is chosen.
+    fn mixdown_line(&self) -> Option<Line> {
+        let of = if self.export.what == What::Structure { self.export.structure } else { self.export.part };
+        let all = self.mixdown_choices();
+        of.filter(|l| all.iter().any(|a| a.0 == *l)).or(all.first().map(|a| a.0))
+    }
+
+    /// The part or structure chosen here to render (none: the arrangement).
+    fn mixdown_chosen(&self) -> Result<Option<Section>, String> {
+        let none = match self.export.what {
+            What::Arrangement => return Ok(None),
+            What::Part => "there is no part to mix down yet",
+            What::Structure => "there is no structure to mix down yet",
+        };
+        self.mixdown_line().and_then(|l| self.line_section(l)).map(Some).ok_or_else(|| none.into())
+    }
+
+    /// The arrangement loops that `repeats` times `s` take, and their length in samples where
+    /// they end before the last loop does.
+    fn chosen_passes(&self, s: &Section) -> (u32, Option<i64>) {
+        let beats = s.beats * f64::from(self.export.repeats);
+        let passes = (beats / self.loop_beats().max(1e-9) - 1e-6).ceil().max(1.0);
+        let whole = (passes * self.loop_beats() - beats).abs() < 1e-6;
+        let samples = (beats * self.samples_per_beat()).round() as i64;
+        (passes as u32, (!whole).then_some(samples))
+    }
+
     /// The part a mixdown plays, while one plays (or is coming): it, the arrangement loops one
     /// whole cycle of it takes, and whether the part ends with them (see
     /// `model::sections::mixdown_loops`).
@@ -277,9 +352,9 @@ impl Tangents {
             self.chords.over = over;
             // Its lead-in, as the live player is told it: back from the change, never past the
             // change before.
+            let keep = self.sections.sounding.replace(sound);
             let window = chords::lead_window(self.chord_set().lead_beats(), b - came, spb).filter(|_| i > 0 && chord);
             came = b;
-            let keep = self.sections.sounding.replace(sound);
             let want: Vec<(TrackId, Voiced, u16)> = self.wanted_maps().into_iter().map(|(t, m)| (t, m, self.lead_scale(t))).collect();
             self.sections.sounding = keep;
             for (t, m, scale) in want {
@@ -323,6 +398,16 @@ impl Tangents {
     fn export_length(&self) -> String {
         let (start, end) = self.studio.loop_range();
         let rate = self.studio.engine.session().sample_rate.as_f64().max(1.0);
+        match self.mixdown_chosen() {
+            Err(none) => return none,
+            Ok(None) => {}
+            Ok(Some(s)) => {
+                let beats = s.beats * f64::from(self.export.repeats);
+                let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+                let time = clock(beats * self.samples_per_beat() / rate);
+                return format!("{} · {time} + tail", super::super_structures::bars(beats, bar));
+            }
+        }
         let part = self.mixdown_part();
         let loops = part.as_ref().map_or(1, |p| p.1);
         let n = loops.saturating_mul(self.export.repeats);
@@ -348,6 +433,15 @@ impl Tangents {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        let what = |w: What, words: &str| (words.to_string(), self.export.what == w, Some(msg(ExportMsg::What(w))));
+        let what = crate::ui::controls::group(vec![what(What::Arrangement, "arrangement"), what(What::Part, "part"), what(What::Structure, "structure")]);
+        let chosen = self.mixdown_line();
+        let which = self.mixdown_choices().into_iter().map(|(l, name)| {
+            let on = chosen == Some(l);
+            let words = text(name).type_size(theme::CAPTION).wrapping(text::Wrapping::None);
+            iced::widget::button(words).padding([1, 6]).style(crate::ui::controls::toggle_style(on)).on_press(msg(ExportMsg::Which(l))).into()
+        });
+        let which = iced::widget::Row::with_children(which).spacing(2).wrap().vertical_spacing(2);
         let length = text(self.export_length()).type_size(theme::CAPTION).color(theme::text_faint());
         let action: Element<'_, Message> = match &self.export.job {
             Some(j) => row![
@@ -357,9 +451,9 @@ impl Tangents {
             ]
             .align_y(Alignment::Center)
             .into(),
-            None => row![space().width(Length::Fill), crate::ui::controls::primary("create mixdown…", Some(msg(ExportMsg::Export)))].into(),
+            None => row![space().width(Length::Fill), crate::ui::controls::primary("create mixdown…", self.mixdown_chosen().is_ok().then(|| msg(ExportMsg::Export)))].into(),
         };
-        menu::panel(column![caption("create mixdown"), repeats, length, action].spacing(10).padding(6).width(240))
+        menu::panel(column![caption("create mixdown"), what, which, repeats, length, action].spacing(10).padding(6).width(240))
     }
 
     /// Whether the export popup is open.
@@ -512,7 +606,7 @@ mod tests {
         run_job(job, &AtomicU32::new(0), &AtomicBool::new(false)).unwrap();
         let direct = std::fs::read(&path).unwrap();
         assert_eq!(plain, direct, "no part: the export as before");
-        let chord = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() };
+        let chord = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into(), own: None };
         let part = Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: chord(0) }, Step { at: 4.0, sound: chord(4) }] };
         a.projects.set_sections(vec![part]);
         assert_eq!(render(&mut a, "kept.wav"), plain, "a part kept, not playing: the same");

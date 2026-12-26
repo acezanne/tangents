@@ -351,6 +351,8 @@ pub struct MixEngine {
     /// tangents fork: from this timeline position on audio clips are silent (an export's tail:
     /// the transport has stopped; instruments and effects ring out).
     pub clips_until: Option<Samples>,
+    /// The clips' notes end here, as at a stop (tangents fork, an export cut short within the loop).
+    pub notes_until: Option<Samples>,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -431,6 +433,7 @@ impl MixEngine {
             tap: None,
             pitch_maps: None,
             clips_until: None,
+            notes_until: None,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -910,6 +913,7 @@ impl MixEngine {
             stops: self.stops.as_deref(),
             pitch_maps: self.pitch_maps.as_deref().map(|m| m.at(self.pitch_depth(m.depth()))),
             clips_until: self.clips_until,
+            notes_until: self.notes_until,
             variance: self.variance.as_deref(),
             mods: self.mods(),
             looped: self.looped.map(|r| (r.start, r.end)),

@@ -289,3 +289,23 @@ fn a_lead_in_walks_new_notes_and_with_held_the_sounding_chord_too() {
         }
     }
 }
+
+#[test]
+fn a_render_cut_short_strikes_nothing_past_its_end() {
+    let s = session(0.0);
+    let all = written(&s);
+    // Between two notes, in the second pass.
+    let mid = all.iter().map(|n| n.0).find(|x| *x > LEN / 4).unwrap();
+    let cut = LEN + mid;
+    let mut r = RangeRender::new(&s, None, Range::new(0, LEN), 1024);
+    r.set_passes(3, 48_000);
+    r.set_body(usize::try_from(cut).ok());
+    r.engine().set_external_instances(true);
+    let (inst, heard) = ears(&s);
+    r.engine().adopt(vec![inst]);
+    while r.next_block(&s).is_some() {}
+    let h = heard.lock().unwrap().clone();
+    let struck = h.iter().filter(|e| e.3).count();
+    assert_eq!(struck, all.len() + all.iter().filter(|n| n.0 < mid).count());
+    assert_eq!(h.iter().filter(|e| !e.3).count(), struck, "all let go");
+}

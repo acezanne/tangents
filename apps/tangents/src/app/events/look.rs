@@ -91,7 +91,7 @@ fn fill(app: &mut Tangents) {
         m.add_row(Source::Control { control: cc(74) }, vec![level.clone()]);
     });
     let mem = &mut app.events.mem;
-    let sound = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None, abs: None }), root, mode: mode.clone() };
+    let sound = |d: usize| Sounding { pick: Some(Pick { degree: d, kind: Kind::Triad, mode: None, abs: None }), root, mode: mode.clone(), own: None };
     for (i, d) in [0usize, 5, 3, 4, 0, 5].into_iter().enumerate() {
         mem.chords.ring.push(48.0 + i as f64 * 8.0, 0.0, sound(d));
     }

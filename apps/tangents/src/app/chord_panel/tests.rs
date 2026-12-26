@@ -423,7 +423,10 @@ fn the_info_block_is_centred_in_its_room() {
             assert!(g.comp.width <= g.room.width + 0.01 && g.comp.height <= g.room.height + 0.01, "{what}: it fits");
             assert!((x + g.comp.width / 2.0 - g.room.width / 2.0).abs() <= 1.0, "{what}: across");
             assert!((y + g.comp.height / 2.0 - g.room.height / 2.0).abs() <= 1.0, "{what}: down");
-            assert!((g.trans.h + g.scratch_h + g.room.height - g.content_h).abs() < 0.01, "{what}: the room is what the scratchpad and the transition block leave");
+            // (Beside the matrix the padding above is less than its.)
+            let tabs = if g.trans.strip { TABS_H } else { TABS_H + RIGHT_TOP - PAD };
+            let taken = g.trans.h + g.scratch_h + tabs;
+            assert!((taken + g.room.height - g.content_h).abs() < 0.01, "{what}: the room is what the scratchpad, the tabs and the transition block leave");
         }
     }
 }

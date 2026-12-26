@@ -1,6 +1,7 @@
 //! The chord field's settings as parameters the matrix can move (`model::matrix::What::ChordSet`):
 //! each one's range, words, and where it lives in the field (see `app::chord_auto`).
 
+use crate::model::depth::Depth;
 use crate::model::chords::{Field, LEAD_CUSTOM, LeadIn, Rule, Timing, Voicing, lead_stepped, lead_words};
 use serde::{Deserialize, Serialize};
 use soundcraft_mix::ModRange;
@@ -171,6 +172,47 @@ impl Set {
             LeadIn::Eighth => 0.5,
             LeadIn::Quarter => 1.0,
             LeadIn::Custom => lead_stepped(self.lead_custom, 0),
+        }
+    }
+}
+
+/// A chord's own transition, how it comes in where it stands in a part or a progression row: in
+/// place of the project's settings (none: those), unless they hold everywhere
+/// ([`Field::everywhere`]). Automation moves it as it moves them. When a chord comes in is where
+/// it stands; its timing says when the part does that it is the first of.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    pub rule: Rule,
+    pub pin_lowest: bool,
+    pub timing: Timing,
+    pub lead: LeadIn,
+    pub lead_custom: f64,
+    #[serde(flatten)]
+    pub depth: Depth,
+}
+
+impl Default for Own {
+    fn default() -> Own {
+        Own::of(&Field::default())
+    }
+}
+
+impl Own {
+    pub fn of(f: &Field) -> Own {
+        Own { rule: f.rule, pin_lowest: f.pin_lowest, timing: f.timing, lead: f.lead, lead_custom: f.lead_custom, depth: f.depth }
+    }
+
+    /// `f` with this transition.
+    pub fn onto(self, f: &Field) -> Field {
+        Field {
+            rule: self.rule,
+            pin_lowest: self.pin_lowest,
+            timing: self.timing,
+            lead: self.lead,
+            lead_custom: self.lead_custom,
+            depth: self.depth,
+            ..f.clone()
         }
     }
 }

@@ -13,7 +13,7 @@
 
 use super::chord_panel::{PAD_SLOT, drop_line};
 use super::super_matrix::{From, NAME_ID, Over, SuperMsg};
-use super::super_view::{NAME_W, ROW_H, TOOLS_W, msg, play_button, small_button, tip, tray_style};
+use super::super_view::{ROW_H, RowRoom, msg, play_button, small_button, tip, tray_style};
 use super::{Message, Tangents, keys};
 use crate::model::sections::Step;
 use crate::model::structures::{self, Item, Line, MOST_ITEMS, MOST_TIMES, PartRef, Structure, Turn};
@@ -119,7 +119,7 @@ impl Tangents {
     }
 
     /// A part's first chord's root colour.
-    fn part_tint(&self, p: PartRef) -> Option<iced::Color> {
+    pub(super) fn part_tint(&self, p: PartRef) -> Option<iced::Color> {
         match p {
             PartRef::Row(id) => self.chord_tint(self.super_row(id)?.blocks.first()?.chord.root),
             PartRef::Part(id) => self.super_meta().sections.iter().find(|s| s.id == id)?.steps.iter().find_map(|s| self.sounding_ink(&s.sound)),
@@ -196,6 +196,11 @@ impl Tangents {
     // ---- the view --------------------------------------------------------------------------
 
     pub(super) fn super_structures(&self, w: f32) -> Element<'_, Message> {
+        self.structures_in(RowRoom::sheet(w))
+    }
+
+    /// The structures, here and in the chord panel.
+    pub(super) fn structures_in(&self, room: RowRoom) -> Element<'_, Message> {
         let add = tip(
             controls::action("+ structure", Some(on(StructureMsg::Add))),
             "parts one after the other: progression rows and song parts",
@@ -206,26 +211,24 @@ impl Tangents {
         let playing = self.super_playing();
         for s in &self.super_meta().structures {
             let turn = playing.filter(|p| p.0 == Line::Structure(s.id)).and_then(|p| s.at(p.1, |p| self.part_beats(p)));
-            col = col.push(self.structure_row(s, w, turn));
+            col = col.push(self.structure_row(s, room, turn));
         }
         col.into()
     }
 
-    fn structure_row<'a>(&'a self, s: &'a Structure, w: f32, turn: Option<Turn>) -> Element<'a, Message> {
+    fn structure_row<'a>(&'a self, s: &'a Structure, room: RowRoom, turn: Option<Turn>) -> Element<'a, Message> {
         let id = s.id;
         let line = Line::Structure(id);
         let lit = self.super_line_on(line);
         let beats = s.beats(|p| self.part_beats(p));
         let (_, _, bar) = self.super_time();
         let play = play_button(lit, (beats > 0.0).then_some(SuperMsg::Structure(StructureMsg::Play(id))));
-        let name = self.super_name(line, &s.name, lit, SuperMsg::Structure(StructureMsg::Rename(id)));
-        let long = if beats > 0.0 { bars(beats, bar) } else { String::new() };
+        let name = self.super_name(line, &s.name, lit, SuperMsg::Structure(StructureMsg::Rename(id)), room.name);
+        let long = if beats > 0.0 && !room.panel { bars(beats, bar) } else { String::new() };
         let long = text(long).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         let trash = tip(menu::icon_button(Icon::Trash, 12.0, Some(on(StructureMsg::Delete(id))), false), "delete the structure", Position::Top);
-        let tools = row![space().width(Length::Fill), long, trash].spacing(4).align_y(Alignment::Center).width(TOOLS_W);
-        // (As a progression row's lane.)
-        let lane = (w - NAME_W - TOOLS_W - 30.0 - 24.0).max(80.0);
-        row![play, name, self.structure_lane(s, lane, turn), tools].spacing(8).align_y(Alignment::Center).height(ROW_H).into()
+        let tools = row![space().width(Length::Fill), long, trash].spacing(4).align_y(Alignment::Center).width(room.tools);
+        room.line(play, name, self.structure_lane(s, room.lane, turn), tools.into())
     }
 
     /// The width chip `it` would take.
@@ -318,7 +321,14 @@ impl Tangents {
             theme::text_dim()
         };
         let word = |s: String, c| text(s).type_size(theme::TEXT_SM).color(c).wrapping(text::Wrapping::None);
-        let name = self.part_name(it.part).unwrap_or_else(|| "gone".into());
+        let mut name = self.part_name(it.part).unwrap_or_else(|| "gone".into());
+        // Where it does not fit, what tells it apart: "A" of "part A", "r1" of "row 1".
+        if theme::text_w(&name, theme::TEXT_SM) > w - 2.0 * CHIP_PAD {
+            name = match it.part {
+                PartRef::Part(_) => name.trim_start_matches("part ").into(),
+                PartRef::Row(_) => name.strip_prefix("row ").map_or(name.clone(), |n| format!("r{n}")),
+            };
+        }
         let times = word(times_words(it.times(), time), if lit { theme::text() } else { theme::text_faint() });
         // (The name gives way before the times do.)
         let words =

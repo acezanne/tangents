@@ -16,6 +16,7 @@
 //! blocks down to the room there is (widths first, then the labels shorten and go).
 
 use crate::model::autoauto::{Capture, Region};
+use crate::model::chord_params::Own;
 use crate::model::chords::Pick;
 use serde::{Deserialize, Serialize};
 
@@ -24,13 +25,16 @@ pub const EARLY: f64 = 1.0 / 16.0;
 /// A section's name is at most this many characters.
 pub const NAME_CHARS: usize = 6;
 
-/// What sounds: a chord of the field (none: off) in a key (root pitch class) and scale.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What sounds: a chord of the field (none: off) in a key (root pitch class) and scale, and how it
+/// comes in where it does so in its own way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sounding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pick: Option<Pick>,
     pub root: u8,
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Own>,
 }
 
 /// From beat `at` on (beats into the section), what sounds.
@@ -53,6 +57,29 @@ pub struct Section {
 }
 
 impl Section {
+    /// The stretches as blocks: what sounds, and for how many beats.
+    pub fn blocks(&self) -> Vec<(Sounding, f64)> {
+        self.segments().into_iter().map(|(a, b, s)| (s.clone(), b - a)).collect()
+    }
+
+    /// The part made of `blocks` one after the other (none: it stays as it is, a part has a
+    /// chord at the least).
+    pub fn set_blocks(&mut self, blocks: &[(Sounding, f64)]) {
+        if blocks.is_empty() {
+            return;
+        }
+        let mut at = 0.0;
+        self.steps = blocks
+            .iter()
+            .map(|(sound, beats)| {
+                let s = Step { at, sound: sound.clone() };
+                at += beats;
+                s
+            })
+            .collect();
+        self.beats = at;
+    }
+
     /// The stretches of the cycle: (from, to, what sounds), in beats.
     pub fn segments(&self) -> Vec<(f64, f64, &Sounding)> {
         let n = self.steps.len();

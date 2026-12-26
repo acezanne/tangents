@@ -2,11 +2,11 @@ use super::*;
 use crate::model::chords::Kind;
 
 fn chord(degree: usize) -> Sounding {
-    Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() }
+    Sounding { pick: Some(Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into(), own: None }
 }
 
 fn off() -> Sounding {
-    Sounding { pick: None, root: 0, mode: "major".into() }
+    Sounding { pick: None, root: 0, mode: "major".into(), own: None }
 }
 
 fn step(at: f64, sound: Sounding) -> Step {

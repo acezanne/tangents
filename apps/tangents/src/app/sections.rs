@@ -78,6 +78,8 @@ pub enum SectionMsg {
     Discard,
     /// A part's block: play it.
     Play(u64),
+    /// A structure's block: play it.
+    PlayStructure(u64),
     /// The ✕ beside the parts: the part stops, chords off.
     Cancel,
     /// A part's right-click menu.
@@ -129,6 +131,21 @@ pub struct Cued {
     pub id: Option<u64>,
     pub row: Option<Line>,
     pub run: Run,
+}
+
+impl Cued {
+    /// It is `steps` over `beats` now, if it was not: on at the place in it reached at song beat
+    /// `at` (none: it has not begun).
+    fn run_on(&mut self, steps: &[Step], beats: f64, at: Option<f64>) {
+        let r = &mut self.run;
+        if r.steps == steps && (r.beats - beats).abs() <= 1e-9 {
+            return;
+        }
+        if let Some(beat) = at {
+            r.anchor = beat - r.phase(beat);
+        }
+        (r.steps, r.beats) = (steps.to_vec(), beats.max(1e-9));
+    }
 }
 
 /// What plays the chords (see the module notes).
@@ -187,11 +204,19 @@ impl Play {
     fn row_changed(&mut self, id: Line, steps: &[Step], beats: f64) {
         let beat = self.beat;
         for (c, coming) in std::iter::once((&mut self.now, false)).chain(self.next.as_mut().map(|n| (&mut n.1, true))) {
-            if c.row == Some(id) && (c.run.steps != steps || (c.run.beats - beats).abs() > 1e-9) {
-                if !coming {
-                    c.run.anchor = beat - c.run.phase(beat);
-                }
-                (c.run.steps, c.run.beats) = (steps.to_vec(), beats.max(1e-9));
+            if c.row == Some(id) {
+                c.run_on(steps, beats, (!coming).then_some(beat));
+            }
+        }
+    }
+
+    /// Part `s` was changed (in the chord panel, by an undo): it plays on so, at the place in it
+    /// reached.
+    fn part_changed(&mut self, s: &Section) {
+        let beat = self.beat;
+        for (c, coming) in std::iter::once((&mut self.now, false)).chain(self.next.as_mut().map(|n| (&mut n.1, true))) {
+            if c.id == Some(s.id) {
+                c.run_on(&s.steps, s.beats, (!coming).then_some(beat));
             }
         }
     }
@@ -276,7 +301,7 @@ impl Tangents {
     /// What the chord field and the key make sound now, by hand.
     pub(super) fn hand_sounding(&self) -> Sounding {
         let (root, mode) = self.studio.key();
-        Sounding { pick: self.projects.meta.chords.pick.clone(), root, mode }
+        Sounding { pick: self.projects.meta.chords.pick.clone(), root, mode, own: None }
     }
 
     /// The part playing or coming, if any.
@@ -686,6 +711,26 @@ impl Tangents {
         }
     }
 
+    /// Structure `id` plays with the song as a part does (its parts' changes one after the other;
+    /// see `super_structures`), the transport starting if stopped.
+    fn structure_play(&mut self, id: u64) {
+        let line = Line::Structure(id);
+        let Some(s) = self.line_section(line) else { return };
+        self.view.popup = None;
+        self.super_ui.solo = None;
+        self.chord_preview_stop();
+        let playing = self.sec_playing();
+        self.row_play_with(line, &s, false);
+        if !playing && self.sections.fake.is_none() {
+            self.toggle_play();
+        }
+    }
+
+    /// Whether something in the lane's right plays: a part, a row or a structure (its ✕ shows).
+    pub(super) fn parts_playing(&self) -> bool {
+        self.part_playing().is_some() || self.row_driving().is_some()
+    }
+
     /// Part `s` (or, with `row`, that progression row or structure) cued: at the chords' timing
     /// while the song plays, on the bar line there when it does not (or `at_once`); `before`
     /// holds until then.
@@ -694,7 +739,7 @@ impl Tangents {
         let pos = self.sec_beat();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let (bar, beat) = (self.studio.ticks_per_bar() as f64 / tpq, self.studio.ticks_per_beat() as f64 / tpq);
-        let timing = self.timing_now();
+        let timing = self.timing_of(s.steps.first().map(|s| &s.sound));
         let loop_len = self.lap_beats();
         let mut play = self.sections.play.take().filter(|p| !p.preview).unwrap_or_else(|| {
             // Until it comes in, what the hand chose holds.
@@ -794,7 +839,7 @@ impl Tangents {
                 p.pending = Some(song + d);
                 p.came = song + d;
             } else {
-                let base = Set::of(&self.projects.meta.chords);
+                let base = Set::of(&self.field_of(p.at(b + 1e-6).as_ref()));
                 let over = self.over_at(set_at(p, b + 1e-6), true);
                 let window = chords::lead_window(over.on(base).lead_beats(), b - p.came, spb);
                 let early = window.map_or(0.0, |w| w.0 as f64);
@@ -827,6 +872,9 @@ impl Tangents {
         let gone = self.part_playing().is_some_and(|id| !self.projects.meta.sections.iter().any(|s| s.id == id));
         if gone {
             self.part_cancel();
+        }
+        if let Some(p) = self.sections.play.as_mut().filter(|p| !p.preview) {
+            self.projects.meta.sections.iter().for_each(|s| p.part_changed(s));
         }
         self.take_tick();
         self.play_tick();
@@ -888,6 +936,7 @@ impl Tangents {
                 self.view.popup = None;
                 self.part_play(id);
             }
+            SectionMsg::PlayStructure(id) => self.structure_play(id),
             SectionMsg::Cancel => self.part_cancel(),
             // Alt and a digit: the part of that place, if there is one; alt `: none.
             SectionMsg::Key(Some(i)) => {
@@ -1021,12 +1070,12 @@ impl Tangents {
         container(body).padding(iced::Padding { top: 4.0, ..iced::Padding::ZERO }).width(Length::Fill).height(h).clip(true).into()
     }
 
-    /// The parts at the right of the chord row, `fit` wide each, the last on the canvas's right
-    /// edge, and before them the ✕ that stops the one playing (no width while none plays, so the
+    /// The parts at the right of the chord row and right of them the structures, `fit` wide each,
+    /// the last on the canvas's right edge, and before them the ✕ that stops the one playing (no width while none plays, so the
     /// row keeps its shape and the parts never move).
     pub(super) fn parts_row(&self, fit: &Fit) -> Element<'_, Message> {
         let mut r = Row::new().spacing(fit.gap).align_y(Alignment::Center);
-        let playing = self.part_playing().is_some();
+        let playing = self.parts_playing();
         let stop = button(container(icon(Icon::Reset, 11.0, theme::text_dim())).center(Length::Fill))
             .width(CANCEL_W)
             .height(BLOCK_H)
@@ -1038,7 +1087,55 @@ impl Tangents {
         for s in &self.projects.meta.sections {
             r = r.push(self.part_block(s, fit.part));
         }
+        for s in &self.projects.meta.structures {
+            r = r.push(self.structure_block(s, fit.part));
+        }
         r.into()
+    }
+
+    /// A structure's block: as a part's, but only outlined, its strip its parts one by one in
+    /// their first chords' colours, a gap between them.
+    fn structure_block<'a>(&'a self, s: &'a structures::Structure, w: f32) -> Element<'a, Message> {
+        let line = Line::Structure(s.id);
+        let play = self.sections.play.as_ref().filter(|p| !p.preview);
+        let on = play.is_some_and(|p| p.now.row == Some(line) && p.next.is_none());
+        let coming = play.is_some_and(|p| p.next.as_ref().is_some_and(|n| n.1.row == Some(line)));
+        let glow = if coming { self.pending_pulse() } else { 1.0 };
+        let turns = s.turns(|p| self.part_beats(p));
+        let total = turns.last().map_or(0.0, |t| t.start + t.beats);
+        let quarter = |b: f64| ((b * 4.0).round() as u16).max(1);
+        let mut strip = Row::new().spacing(2).height(3);
+        for t in &turns {
+            let tint = s.items.get(t.item).and_then(|it| self.part_tint(it.part));
+            let c = tint.map_or_else(|| theme::ink(18), |c| theme::fade(c, if on { 0.95 } else { 0.6 }));
+            strip = strip.push(container(space()).width(Length::FillPortion(quarter(t.beats))).height(3).style(theme::fill(c)));
+        }
+        let strip: Element<'_, Message> = match play.filter(|_| on && total > 0.0) {
+            Some(p) => {
+                let done = ((p.now.run.phase(p.beat) / total * 1000.0).round() as u16).clamp(1, 999);
+                let head = container(space()).width(2).height(9).style(theme::fill(theme::text()));
+                stack![
+                    container(strip).height(9).center_y(9),
+                    row![space().width(Length::FillPortion(done)), head, space().width(Length::FillPortion(1000 - done))].height(9)
+                ]
+                .into()
+            }
+            None => container(strip).height(9).center_y(9).into(),
+        };
+        // "structure 2" is "s2" where only that fits.
+        let short = || match s.name.strip_prefix("structure ") {
+            Some(n) => format!("s{n}"),
+            None => s.name.chars().take(if w >= 40.0 { 6 } else { 2 }).collect(),
+        };
+        let words = if theme::text_w(&s.name, theme::CAPTION) <= w - 10.0 { s.name.clone() } else { short() };
+        let ink = if on { theme::text() } else { theme::text_dim() };
+        let name = text(words).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+        let body = column![container(name).center_x(Length::Fill).height(Length::Fill).center_y(Length::Fill), strip].padding([2, 4]);
+        let b = button(body).width(w).height(BLOCK_H).padding(0).clip(true).style(theme::structure_block(on || coming, glow));
+        let block = b.on_press_maybe((total > 0.0).then_some(Message::Section(SectionMsg::PlayStructure(s.id))));
+        let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        let what = format!("{} · {} · click plays it", s.name, super::super_structures::bars(total, bar));
+        tooltip(block, container(text(what).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4).into()
     }
 
     /// A part's block: its name over its progression (a strip of its chords' colours), lit and
@@ -1119,7 +1216,7 @@ impl Tangents {
         self.sync();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let bar = self.studio.ticks_per_bar() as f64 / tpq;
-        let chord = |d: usize| Sounding { pick: Some(chords::Pick { degree: d, kind: chords::Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into() };
+        let chord = |d: usize| Sounding { pick: Some(chords::Pick { degree: d, kind: chords::Kind::Triad, mode: None, abs: None }), root: 0, mode: "major".into(), own: None };
         let mut parts = what.split(':');
         let stage = parts.next().unwrap_or("idle");
         let arg = parts.next();
@@ -1150,7 +1247,7 @@ impl Tangents {
                 let len = if stage == "recording" { 13.0 } else { 18.5 };
                 cap.push(0.0, [0.0; 2]);
                 cap.push(len, [0.0; 2]);
-                let mut steps = vec![Step { at: 0.0, sound: Sounding { pick: None, root: 0, mode: "major".into() } }];
+                let mut steps = vec![Step { at: 0.0, sound: Sounding { pick: None, root: 0, mode: "major".into(), own: None } }];
                 for (i, d) in [0usize, 4, 5, 3].iter().enumerate() {
                     steps.push(Step { at: 2.0 + i as f64 * bar, sound: chord(*d) });
                 }

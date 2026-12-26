@@ -1136,6 +1136,15 @@ pub fn chord_block(on: bool, glow: f32, tint: Option<Color>) -> impl Fn(&Theme, 
     }
 }
 
+/// A structure's block beside the parts': the edge alone, no wash.
+pub fn structure_block(on: bool, glow: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let edge = if on { fade(text(), 0.8 * glow) } else { line_strong() };
+        let ground = (on || hot(status)).then(|| ink(10));
+        plain(ground, text_dim(), Some(edge), BLOCK_RADIUS)
+    }
+}
+
 /// A chord block's colour bar from `inks` (the root's colour, then its other tones' in stack
 /// order), at `alpha`: its first half the root's colour alone, its second a gradient through the
 /// other tones, left to right (see [`chord_bar_stops`]). One ink: a plain fill.

@@ -58,6 +58,8 @@ pub struct RangeRender {
     /// plain render), its length, and the tail after the last pass: the most it may last and
     /// what it lasted so far, and how long it has been silent.
     passes: usize,
+    /// Where the passes end early (see [`RangeRender::set_body`]).
+    body: Option<usize>,
     len: usize,
     tail_max: usize,
     tail_done: usize,
@@ -90,6 +92,7 @@ impl RangeRender {
             total: len,
             latency: 0,
             passes: 0,
+            body: None,
             len,
             tail_max: 0,
             tail_done: 0,
@@ -111,9 +114,31 @@ impl RangeRender {
         self.tail_max = if self.len == 0 { 0 } else { tail };
     }
 
+    /// tangents fork: the passes end after `body` samples of them (none: with the last), the
+    /// transport stopping there wherever the range is then; the tail follows. Call after
+    /// [`RangeRender::set_passes`], before the first block.
+    pub fn set_body(&mut self, body: Option<usize>) {
+        self.body = body;
+        self.total = self.body_len();
+    }
+
+    /// Samples of the passes, all told.
+    fn body_len(&self) -> usize {
+        let all = self.len.saturating_mul(self.passes.max(1));
+        self.body.map_or(all, |b| b.min(all))
+    }
+
+    /// How far into the range the passes end.
+    fn stop(&self) -> usize {
+        match self.body_len() % self.len.max(1) {
+            0 => self.len,
+            w => w,
+        }
+    }
+
     /// Samples of the passes (not the tail) rendered so far, and in all.
     pub fn passes_progress(&self) -> (usize, usize) {
-        let body = self.len.saturating_mul(self.passes.max(1));
+        let body = self.body_len();
         (self.done.min(body), body)
     }
 
@@ -122,12 +147,12 @@ impl RangeRender {
         if self.passes == 0 {
             return (self.start + self.done as i64, usize::MAX, false);
         }
-        let body = self.len.saturating_mul(self.passes);
+        let body = self.body_len();
         if self.done < body && self.len > 0 {
             let w = self.done % self.len;
-            (self.start + w as i64, self.len - w, false)
+            (self.start + w as i64, (self.len - w).min(body - self.done), false)
         } else {
-            (self.start + self.len as i64 + self.done.saturating_sub(body) as i64, usize::MAX, true)
+            (self.start + self.stop() as i64 + self.done.saturating_sub(body) as i64, usize::MAX, true)
         }
     }
 
@@ -262,7 +287,10 @@ impl RangeRender {
             self.eng.free_clock = (!past).then(|| self.start + self.done as i64);
             if past {
                 self.eng.free_run = None;
-                self.eng.clips_until = Some(self.start + self.len as i64);
+                let stop = self.start + self.stop() as i64;
+                self.eng.clips_until = Some(stop);
+                // Cut short, the clips have more notes past the stop: those are not struck.
+                self.eng.notes_until = self.body.map(|_| stop);
             }
         }
         // A progression's changes in this block, told as the app tells the live table.

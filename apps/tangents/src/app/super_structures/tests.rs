@@ -146,7 +146,7 @@ fn a_song_part_in_a_structure_keeps_its_rests() {
     use crate::model::sections::{Section, Sounding};
     let mut a = open();
     rows(&mut a);
-    let sound = |pick| Sounding { pick, root: 0, mode: "major".into() };
+    let sound = |pick| Sounding { pick, root: 0, mode: "major".into(), own: None };
     let am = crate::model::chords::Pick::of_abs(triad(9, true));
     let steps = vec![Step { at: 0.0, sound: sound(None) }, Step { at: 3.0, sound: sound(Some(am)) }];
     a.projects.set_sections(vec![Section { id: 1, name: "A".into(), beats: 4.0, steps }]);

@@ -396,12 +396,14 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         .filter_map(|(k, v)| {
             let notes = v.get("notes")?.as_array()?.iter().filter_map(note_sound).collect();
             let table = soundcraft_mix::NoteSounds::new(pitch_map(v.get("base")?)?, pitch_map(v.get("limits")?)?, notes);
+            let table = match v.get("own").and_then(depth_of) {
+                Some(d) => table.at_depth(d),
+                None => table,
+            };
             Some((soundcraft_model::TrackId(k.parse().ok()?), std::sync::Arc::new(table)))
         })
         .collect();
-    let pitch_depth = p.get("pitch_depth").and_then(|d| {
-        Some(soundcraft_mix::PitchDepth { percent: d.get(0)?.as_f64()? as f32, dim: d.get(1)?.as_bool()? })
-    });
+    let pitch_depth = p.get("pitch_depth").and_then(depth_of);
     // tangents fork: one-shots that keep playing across wraps (`soundcraft_mix::FreeRun`).
     let free: Vec<(soundcraft_model::TrackId, bool)> = p
         .get("free")
@@ -456,6 +458,11 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
         Some(n) => b.with_passes(u32::try_from(n).unwrap_or(1024), p.get("tail").and_then(Value::as_f64).unwrap_or(0.0)),
         None => Ok(b),
     }
+}
+
+/// `[percent, dimmed]` as a depth of the pitch maps.
+fn depth_of(d: &Value) -> Option<soundcraft_mix::PitchDepth> {
+    Some(soundcraft_mix::PitchDepth { percent: d.get(0)?.as_f64()? as f32, dim: d.get(1)?.as_bool()? })
 }
 
 /// `[clip tick, pitch, sounding pitch, gain per mille]` as a note over a pitch map.

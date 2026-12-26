@@ -17,7 +17,7 @@
 //!
 //! Keys: shift 1…9 choose the basic chord of degrees 1…9, shift ` turns the field off.
 
-use crate::model::chord_params::ChordParam;
+use crate::model::chord_params::{ChordParam, Own};
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::depth::{self, Voiced};
@@ -62,6 +62,8 @@ pub enum ChordMsg {
     Depth(KnobInput),
     /// Its velocity dimming, on or off.
     DepthDim,
+    /// The transition's settings for every chord, or chords in parts by their own.
+    Everywhere,
     /// Fold or unfold the matrix.
     Open,
     /// An instrument's role (by track id; follow is the default).
@@ -70,6 +72,23 @@ pub enum ChordMsg {
     Abs(Abs),
     /// The chord panel's own (see `chord_panel`).
     Panel(super::chord_panel::PanelMsg),
+}
+
+/// The transition's settings in `f` changed by `m` (depth and its dimming apart: a slider's drag
+/// is one step); whether it is a message of theirs.
+fn transition_edit(f: &mut chords::Field, m: &ChordMsg) -> bool {
+    match m {
+        ChordMsg::Rule(r) => f.rule = *r,
+        ChordMsg::PinLowest => f.pin_lowest = !f.pin_lowest,
+        ChordMsg::Timing(t) => f.timing = *t,
+        ChordMsg::Lead(l) => f.lead = *l,
+        ChordMsg::LeadCustom(by) => {
+            f.lead = LeadIn::Custom;
+            f.lead_custom = chords::lead_stepped(f.lead_custom, *by);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The player's pitch maps and what the app last told them.
@@ -156,6 +175,14 @@ impl Tangents {
 
     /// A message of the chord field; `begin`: a chord chosen may begin a take (by hand).
     fn chord_choose(&mut self, m: ChordMsg, begin: bool) {
+        // A chord picked in a part: the transition block sets its own (see `panel_parts`).
+        if self.picked_open().is_some() {
+            let mut f = self.shown_field();
+            if transition_edit(&mut f, &m) {
+                self.put_own(Own::of(&f));
+                return;
+            }
+        }
         let mut field = self.projects.meta.chords.clone();
         let borrow = field.borrow.clone();
         let mut timed = false;
@@ -199,23 +226,14 @@ impl Tangents {
                 field.borrow = b;
                 self.view.popup = None;
             }
-            ChordMsg::Rule(r) => {
-                field.rule = r;
-                timed = true;
+            ChordMsg::Rule(_) | ChordMsg::PinLowest => timed = transition_edit(&mut field, &m),
+            ChordMsg::Timing(_) | ChordMsg::Lead(_) | ChordMsg::LeadCustom(_) => {
+                transition_edit(&mut field, &m);
             }
+            ChordMsg::Everywhere => field.everywhere = !field.everywhere,
             ChordMsg::Voicing(v) => {
                 field.voicing = v;
                 timed = true;
-            }
-            ChordMsg::PinLowest => {
-                field.pin_lowest = !field.pin_lowest;
-                timed = true;
-            }
-            ChordMsg::Timing(t) => field.timing = t,
-            ChordMsg::Lead(l) => field.lead = l,
-            ChordMsg::LeadCustom(by) => {
-                field.lead = LeadIn::Custom;
-                field.lead_custom = chords::lead_stepped(field.lead_custom, by);
             }
             ChordMsg::LeadHeld => field.lead_held = !field.lead_held,
             ChordMsg::Depth(i) => {
@@ -223,7 +241,7 @@ impl Tangents {
                 return;
             }
             ChordMsg::DepthDim => {
-                let d = self.projects.meta.chords.depth;
+                let d = self.shown_field().depth;
                 self.depth_step(depth::Depth { dim: !d.dim, ..d });
                 return;
             }
@@ -329,7 +347,7 @@ impl Tangents {
 
     /// The depth slider's input: a drag is one undo step, as is a wheel step or a reset (100 %).
     fn depth_input(&mut self, i: KnobInput) {
-        let now = self.projects.meta.chords.depth;
+        let now = self.shown_field().depth;
         match i {
             KnobInput::Begin => {
                 self.studio.end_gesture();
@@ -367,10 +385,16 @@ impl Tangents {
     /// Within gesture `key`, the depth becomes `to` under `mark` (see `mark_settings`); it is
     /// heard at once.
     fn put_depth(&mut self, to: depth::Depth, key: &str, mark: u64) {
-        if self.projects.meta.chords.depth == to {
+        let mut f = self.shown_field();
+        if f.depth == to {
             return;
         }
-        self.projects.set_depth(to);
+        if self.picked_open().is_some() {
+            f.depth = to;
+            self.set_own(Own::of(&f));
+        } else {
+            self.projects.set_depth(to);
+        }
         let r = self.mark_settings(key, mark);
         self.report(r);
         self.apply_chords(false);
@@ -420,14 +444,19 @@ impl Tangents {
         let lowest = self.chord_lowest();
         let (insts, rolls) = (self.studio.instruments(), self.studio.roll_tracks());
         let full = insts.iter().map(|i| (*i, self.chord_maps_of(i.track, lowest))).chain(rolls.iter().map(|i| (*i, self.roll_maps(i.track, lowest))));
-        let set = self.projects.meta.chords.depth;
+        // (The chord's own depth, where it has one: see `chord_auto`.)
+        let own = self.own_depth();
+        let set = if own.is_some() { self.chord_depth() } else { self.projects.meta.chords.depth };
         let moves = self.depth_moves();
         if set.percent() >= depth::FULL && !moves {
             return full.map(|(i, m)| (i.track, m.into())).collect();
         }
         let (ids, tracks): (Vec<TrackId>, Vec<depth::Track>) = full.map(|(i, full)| (i.track, self.depth_track(i, full))).unzip();
         let voiced = depth::voiced(&tracks, &set, moves, self.studio.ticks_per_beat(), self.studio.ticks_per_bar());
-        ids.into_iter().zip(voiced).collect()
+        ids.into_iter().zip(voiced).map(|(t, v)| (t, match own {
+            Some(d) => v.at_depth(d),
+            None => v,
+        })).collect()
     }
 
     /// Instrument `i` as the transposition depth ranks it: `full` its maps, all of the chord
@@ -619,8 +648,8 @@ impl Tangents {
     pub(super) fn lane_fit(&self) -> crate::model::sections::Fit {
         let degrees = self.chord_scale().map_or(7, |s| s.len());
         let n = if self.projects.meta.lane_scratch { self.projects.meta.scratchpad.len() } else { degrees };
-        let parts = self.projects.meta.sections.len();
-        let fixed = if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
+        let parts = self.projects.meta.sections.len() + self.projects.meta.structures.len();
+        let fixed = if self.parts_playing() { super::sections::CANCEL_W } else { 0.0 };
         crate::model::sections::lane(self.chord_room(), n.max(degrees) + 1, parts, fixed)
     }
 
@@ -645,8 +674,8 @@ impl Tangents {
         let scratch = self.projects.meta.lane_scratch;
         let pad = &self.projects.meta.scratchpad;
         let n_chords = if scratch { pad.len() } else { scale.len() };
-        let parts = self.projects.meta.sections.len();
-        let fixed = if self.part_playing().is_some() { super::sections::CANCEL_W } else { 0.0 };
+        let parts = self.projects.meta.sections.len() + self.projects.meta.structures.len();
+        let fixed = if self.parts_playing() { super::sections::CANCEL_W } else { 0.0 };
         let (room, _) = self.chord_row_geometry();
         let fit = self.lane_fit();
         let label_for = |numeral: String, name: String, root: Option<iced::Color>| -> Element<'_, Message> {
@@ -820,13 +849,13 @@ impl Tangents {
     /// with a lead-in). Always the same widgets, whatever is chosen.
     pub(super) fn lead_groups(&self, pad: [f32; 2]) -> (Element<'_, Message>, Element<'_, Message>) {
         const LEADS: [LeadIn; 4] = [LeadIn::Off, LeadIn::Eighth, LeadIn::Quarter, LeadIn::Custom];
-        let field = &self.projects.meta.chords;
+        let field = self.shown_field();
         let msg = Message::Chords;
         let own = LEADS.iter().position(|l| *l == field.lead).unwrap_or(0);
         let lead = self.chord_choice(ChordParam::Lead, &["off", "1/8", "1/4", "custom"], own, pad, |k| ChordMsg::Lead(LEADS[k.min(3)]));
         let lead = crate::ui::audio_header::tip(lead, "lead-in: before a chord change, notes walk to the new chord through the scale's tones between");
         let axes = vec![vec![super::chord_auto::target(ChordParam::LeadLength)]];
-        let shown = self.chord_set();
+        let shown = self.shown_set();
         let custom = shown.lead == LeadIn::Custom;
         let driven = self.driven_step(&axes);
         let len = chords::lead_stepped(field.lead_custom, 0);
@@ -851,7 +880,7 @@ impl Tangents {
     /// The transposition depth (see `model::depth`): its slider and percent, and the velocity
     /// dimming's switch.
     pub(super) fn depth_groups(&self, slider_w: f32) -> (Element<'_, Message>, Element<'_, Message>) {
-        let d = self.projects.meta.chords.depth;
+        let d = self.shown_field().depth;
         let on = |i: KnobInput| Message::Chords(ChordMsg::Depth(i));
         let axes = vec![vec![super::chord_auto::target(ChordParam::Depth)]];
         let driven = axes.first().and_then(|a| a.first()).and_then(|t| self.read_shown(t)).map(|s| s.0 as f32);
@@ -1231,7 +1260,7 @@ mod tests {
     #[test]
     fn lead_in_options_are_saved_and_old_files_load_an_eighth() {
         let (mut a, _, _) = two_instruments();
-        assert_eq!(a.projects.meta.chords.lead, LeadIn::Eighth, "a new project: an eighth");
+        assert_eq!(a.projects.meta.chords.lead, LeadIn::Off, "a new project: off");
         let _ = a.update(Message::Chords(ChordMsg::LeadCustom(1)));
         assert_eq!((a.projects.meta.chords.lead, a.projects.meta.chords.lead_beats()), (LeadIn::Custom, 1.0), "3/16 to 1/4");
         let _ = a.update(Message::Chords(ChordMsg::LeadHeld));

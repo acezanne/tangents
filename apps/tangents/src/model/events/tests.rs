@@ -2,7 +2,7 @@ use super::*;
 use crate::model::chords::{Kind, Pick};
 
 fn sound(d: Option<usize>, root: u8) -> Sounding {
-    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root, mode: "major".into() }
+    Sounding { pick: d.map(|degree| Pick { degree, kind: Kind::Triad, mode: None, abs: None }), root, mode: "major".into(), own: None }
 }
 
 fn idle(secs: f64) -> Now {

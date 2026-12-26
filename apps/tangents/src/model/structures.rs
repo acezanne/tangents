@@ -25,10 +25,12 @@ pub enum PartRef {
     Part(u64),
 }
 
-/// A line of the chord sheet that plays, by its id: a progression row or a structure.
+/// A line that plays, by its id: a progression row or a structure (of the chord sheet), or a song
+/// part (`model::sections`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line {
     Row(u64),
+    Part(u64),
     Structure(u64),
 }
 
@@ -205,7 +207,7 @@ mod tests {
 
     #[test]
     fn its_steps_are_its_parts_one_after_the_other() {
-        let step = |at: f64, root: u8| Step { at, sound: Sounding { pick: None, root, mode: "major".into() } };
+        let step = |at: f64, root: u8| Step { at, sound: Sounding { pick: None, root, mode: "major".into(), own: None } };
         let part = |p: PartRef| match p {
             A => Some((8.0, vec![step(0.0, 1), step(4.0, 2)])),
             B => Some((6.0, vec![step(0.0, 3)])),

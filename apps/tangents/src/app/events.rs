@@ -302,7 +302,7 @@ impl Tangents {
         let (root, mode) = self.studio.key();
         if self.events.mem.chords.ring.is_empty() {
             // The first thing kept: what sounded, in the new key.
-            let s = Sounding { pick: self.projects.meta.chords.pick.clone(), root, mode: mode.clone() };
+            let s = Sounding { pick: self.projects.meta.chords.pick.clone(), root, mode: mode.clone(), own: None };
             self.events.mem.chords.ring.push(b, secs, s);
         } else {
             self.events.mem.chords.key(b, secs, root, &mode);

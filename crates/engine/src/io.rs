@@ -369,6 +369,8 @@ pub struct Bounce {
     /// samples (tangents fork, see `soundcraft_mix::RangeRender::set_passes`; 0: a plain bounce).
     passes: u32,
     tail: usize,
+    /// Of its passes, only so many samples (see [`Bounce::with_body`]).
+    body: Option<usize>,
 }
 
 /// The Broadcast Wave stamp of timeline position `at`: the session's timecode start plus `at`, in
@@ -458,6 +460,7 @@ impl Bounce {
             stretches: None,
             passes: 0,
             tail: 0,
+            body: None,
         })
     }
 
@@ -636,6 +639,14 @@ impl Bounce {
         Ok(self)
     }
 
+    /// tangents fork: a looped bounce ([`Bounce::with_passes`], called before) that ends after
+    /// `samples` of its passes, as if stopped there, then its tail.
+    pub fn with_body(mut self, samples: i64) -> Bounce {
+        self.body = usize::try_from(samples).ok();
+        self.render.set_body(self.body);
+        self
+    }
+
     /// tangents fork: one-shots that keep playing across the loop's wraps (track, repeats at its
     /// end), with the bar-locked tracks (see `soundcraft_mix::FreeRun`). Only a looped bounce
     /// ([`Bounce::with_passes`]) has the free clock they run on.
@@ -723,6 +734,7 @@ impl Bounce {
     /// How far along the bounce is, from 0 to 1.
     pub fn progress(&self) -> f32 {
         let whole = self.range.len().max(1) as f64 * f64::from(self.passes.max(1));
+        let whole = self.body.map_or(whole, |b| whole.min(b.max(1) as f64));
         let pass = (self.done as f64 / whole).min(1.0) as f32;
         match (self.normalize, self.measuring) {
             (false, _) => pass,
@@ -783,6 +795,7 @@ impl Bounce {
                     }
                     if self.passes > 0 {
                         self.render.set_passes(self.passes, self.tail);
+                        self.render.set_body(self.body);
                     }
                 }
                 None => return self.finish().map(Some),

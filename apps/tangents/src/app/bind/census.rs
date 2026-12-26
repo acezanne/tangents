@@ -42,6 +42,7 @@ const CALLS: &[&str] = &[
     "pan::view(",
     // The stepped controls (stage 4): toggles, choices in segments, steppers, switches.
     "controls::toggle(",
+    "controls::toggle_low(",
     "toggle_in(",
     "controls::group(",
     "controls::group_sm(",
@@ -67,6 +68,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "owner decision: an audio track's crossfade, keep pitch, follow key and chords, keep playing and repeat; settings: the recording helper's monitor and multi",
     ),
     ("chord_panel.rs", "controls::toggle(", 1, "ui only: play on hover"),
+    ("chord_panel.rs", "controls::toggle_low(", 1, "settings: whether the transition's settings hold for every chord"),
     ("chords.rs", "controls::group(", 1, "routing: an instrument's chord role"),
     ("chords.rs", "controls::toggle(", 1, "owner decision: the lead-in's held notes (they change the sound, and are not a target yet)"),
     ("device_view.rs", "controls::toggle(", 3, "routing: a midi device's send on open, drum notes, nrpn null"),
@@ -74,6 +76,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("drum_fx.rs", "group_tipped(", 1, "routing: the chain a drum track's fx tab shows, or the one a pad is on (a · b)"),
     ("drum_record.rs", "controls::group(", 2, "recording setting: a drum take's add or replace, and its timing played or grid"),
     ("drum_switch.rs", "group_tipped(", 2, "routing: the drum switch (internal · plug-in · off) and its kits, as the instrument switch (the kits the drum header's kit group, plain there too)"),
+    ("export.rs", "controls::group(", 1, "settings: what a mixdown renders"),
     ("export.rs", "controls::stepper(", 1, "settings: the export's repeats"),
     ("extract.rs", "controls::group(", 2, "settings: an extraction's octave and source"),
     ("extract.rs", "controls::toggle(", 1, "settings: an extraction's options"),

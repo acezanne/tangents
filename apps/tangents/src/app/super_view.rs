@@ -21,7 +21,7 @@ use super::{Message, Tangents};
 use crate::model::chords::{Abs, Scale};
 use crate::model::progressions::Progression;
 use crate::model::scales::NOTE_NAMES;
-use crate::model::structures::Line;
+use crate::model::structures::{Line, PartRef};
 use crate::model::super_chords::{self, InkMode, NameWeight, QUALITIES, SheetLook};
 use crate::ui::backdrop::Backdrop;
 use crate::ui::controls;
@@ -52,6 +52,13 @@ pub(super) const PAD_H: f32 = 32.0;
 pub(super) const ROW_H: f32 = 34.0;
 pub(super) const NAME_W: f32 = 86.0;
 pub(super) const TOOLS_W: f32 = 84.0;
+/// The same in the chord panel; where its side is narrower than [`STACK_UNDER`], a row's name and
+/// buttons are on a line [`STACK_H`] high over its lane.
+const PANEL_NAME_W: f32 = 64.0;
+const PANEL_TOOLS_W: f32 = 58.0;
+const PLAY_W: f32 = 26.0;
+const STACK_UNDER: f32 = 280.0;
+const STACK_H: f32 = 26.0;
 /// A block's edge to drag.
 const EDGE_W: f32 = 7.0;
 /// The most of the window's height the scratchpad and the rows take (they scroll past it).
@@ -59,11 +66,75 @@ const LOWER_SHARE: f32 = 0.5;
 /// The least bars a row shows room for.
 const LEAST_BARS: f64 = 4.0;
 
+/// How a row (or a structure) is laid out in the room it has: its name's, its buttons' and its
+/// lane's width.
+#[derive(Clone, Copy)]
+pub(super) struct RowRoom {
+    pub name: f32,
+    pub tools: f32,
+    pub lane: f32,
+    /// In the chord panel, where the buttons have less to say.
+    pub panel: bool,
+    stacked: bool,
+}
+
+impl RowRoom {
+    /// In the chord sheet, `w` wide.
+    pub fn sheet(w: f32) -> RowRoom {
+        RowRoom { name: NAME_W, tools: TOOLS_W, lane: (w - NAME_W - TOOLS_W - 30.0 - 24.0).max(80.0), panel: false, stacked: false }
+    }
+
+    /// In the chord panel's side, `w` wide.
+    pub fn panel(w: f32) -> RowRoom {
+        if w < STACK_UNDER {
+            let name = (w - PLAY_W - PANEL_TOOLS_W - 8.0).max(20.0);
+            return RowRoom { name, tools: PANEL_TOOLS_W, lane: w, panel: true, stacked: true };
+        }
+        RowRoom { name: PANEL_NAME_W, tools: PANEL_TOOLS_W, lane: w - PLAY_W - PANEL_NAME_W - PANEL_TOOLS_W - 12.0, panel: true, stacked: false }
+    }
+
+    /// How high a row is.
+    pub fn h(&self) -> f32 {
+        if self.stacked { STACK_H + ROW_H } else { ROW_H }
+    }
+
+    /// A row's things in their places.
+    pub fn line<'a>(&self, play: Element<'a, Message>, name: Element<'a, Message>, lane: Element<'a, Message>, tools: Element<'a, Message>) -> Element<'a, Message> {
+        let gap = if self.panel { 4.0 } else { 8.0 };
+        if self.stacked {
+            return column![row![play, name, tools].spacing(gap).align_y(Alignment::Center).height(STACK_H), container(lane).center_y(ROW_H)].into();
+        }
+        row![play, name, lane, tools].spacing(gap).align_y(Alignment::Center).height(ROW_H).into()
+    }
+}
+
+/// Block `i` of a row or a song part, as what is pressed; a place in one; its edge pressed.
+fn block_of(part: PartRef, i: usize) -> From {
+    match part {
+        PartRef::Row(id) => From::Block(id, i),
+        PartRef::Part(id) => From::Step(id, i),
+    }
+}
+
+fn place_in(part: PartRef, i: usize) -> Over {
+    match part {
+        PartRef::Row(id) => Over::Row(id, i),
+        PartRef::Part(id) => Over::Part(id, i),
+    }
+}
+
+fn edge_of(part: PartRef, i: usize, scale: f32) -> SuperMsg {
+    match part {
+        PartRef::Row(id) => SuperMsg::Edge(id, i, scale),
+        PartRef::Part(id) => SuperMsg::StepEdge(id, i, scale),
+    }
+}
+
 pub(super) fn msg(m: SuperMsg) -> Message {
     Message::Super(m)
 }
 
-pub(super) fn tip<'a>(e: impl Into<Element<'a, Message>>, s: &'a str, at: Position) -> Element<'a, Message> {
+pub(super) fn tip<'a>(e: impl Into<Element<'a, Message>>, s: impl text::IntoFragment<'a>, at: Position) -> Element<'a, Message> {
     iced::widget::tooltip(e, container(text(s).type_size(theme::CAPTION)).padding([4, 8]).max_width(360).style(theme::popover), at).gap(4).into()
 }
 
@@ -160,12 +231,12 @@ impl Tangents {
         // The pointer is followed only while something is held (a chord or an item dragged, a
         // block's edge): a move over the resting window is no update and no new view of every
         // window.
-        let held = u.press.is_some() || u.dragging || u.edge.is_some();
+        let held = !u.in_panel && (u.press.is_some() || u.dragging || u.edge.is_some());
         let content = if held { content.on_move(|p| msg(SuperMsg::Move(p))) } else { content };
         // The chord dragged, under the pointer.
-        let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging).and_then(|s| self.super_chord(s)), u.at) {
+        let ghost: Element<'_, Message> = match (u.press.as_ref().filter(|_| u.dragging && held).and_then(|s| self.super_chord(s)), u.at) {
             (Some(a), Some(at)) => iced::widget::pin(self.super_block(&a, (62.0, 26.0), true, true)).x(at.x - 31.0).y(at.y - 13.0).into(),
-            (None, Some(at)) if u.dragging => self.item_ghost(at),
+            (None, Some(at)) if u.dragging && held => self.item_ghost(at),
             _ => iced::widget::pin(space()).into(),
         };
         let mut layers = stack![Backdrop, ground, strip, content, ghost];
@@ -382,10 +453,9 @@ impl Tangents {
     fn super_progressions(&self, w: f32) -> Element<'_, Message> {
         let rows = self.super_rows();
         let (_, _, bar) = self.super_time();
-        let lane = (w - NAME_W - TOOLS_W - 30.0 - 24.0).max(80.0);
+        let room = RowRoom::sheet(w);
         // (An edge held keeps the scale it was pressed at.)
-        let scale = self.super_ui.edge.as_ref().map_or_else(|| per_beat(&rows, lane, bar), |e| e.per_beat);
-        let playing = self.super_playing();
+        let scale = self.super_ui.edge.as_ref().map_or_else(|| per_beat(&rows, room.lane, bar), |e| e.per_beat);
         let add = tip(
             controls::action("+ row", Some(msg(SuperMsg::AddRow))),
             "another progression row: rows are alternatives, one plays at a time",
@@ -394,35 +464,32 @@ impl Tangents {
         let head = row![caption("progressions"), space().width(Length::Fill), add].align_y(Alignment::Center);
         let mut col = column![head].spacing(4);
         for r in rows {
-            let at = playing.filter(|p| p.0 == Line::Row(r.id)).map(|p| p.1);
-            col = col.push(self.super_progression(r, lane, scale, bar, at));
+            col = col.push(self.super_progression(r, room, scale));
         }
         col.into()
     }
 
-    fn super_progression(&self, r: Progression, w: f32, scale: f32, bar: f64, at: Option<f64>) -> Element<'_, Message> {
+    /// A progression row, here and in the chord panel, at `scale` points a beat.
+    pub(super) fn super_progression(&self, r: Progression, room: RowRoom, scale: f32) -> Element<'_, Message> {
+        let at = self.super_playing().filter(|p| p.0 == Line::Row(r.id)).map(|p| p.1);
         let id = r.id;
         let some = !r.blocks.is_empty();
         let on = self.super_line_on(Line::Row(id));
         let play = play_button(on, some.then_some(SuperMsg::Play(id)));
-        let name = self.super_name(Line::Row(id), &r.name, on, SuperMsg::Rename(id));
+        let name = self.super_name(Line::Row(id), &r.name, on, SuperMsg::Rename(id), room.name);
         let kept = !self.super_meta().progressions.is_empty();
         let part: Element<'_, Message> = if self.super_in_room() {
             space().into()
         } else {
-            tip(controls::action("→ part", some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top)
+            tip(controls::action(if room.panel { "→" } else { "→ part" }, some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top)
         };
         let trash = tip(menu::icon_button(Icon::Trash, 12.0, kept.then_some(msg(SuperMsg::DeleteRow(id))), false), "delete the row", Position::Top);
-        let tools = row![space().width(Length::Fill), part, trash].spacing(4).align_y(Alignment::Center).width(TOOLS_W);
-        row![play, name, self.super_lane(r, w, scale, bar, at), tools]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .height(ROW_H)
-            .into()
+        let tools = row![space().width(Length::Fill), part, trash].spacing(4).align_y(Alignment::Center).width(room.tools);
+        room.line(play, name, self.super_lane(PartRef::Row(id), r, room.lane, scale, at), tools.into())
     }
 
-    /// The name of a row or a structure, `NAME_W` wide: a press on it renames it (`rename`).
-    pub(super) fn super_name(&self, line: Line, name: &str, on: bool, rename: SuperMsg) -> Element<'_, Message> {
+    /// The name of a row or a structure, `w` wide: a press on it renames it (`rename`).
+    pub(super) fn super_name(&self, line: Line, name: &str, on: bool, rename: SuperMsg, w: f32) -> Element<'_, Message> {
         let name: Element<'_, Message> = match self.super_ui.renaming.as_ref().filter(|n| n.0 == line) {
             Some((_, typed)) => text_input("name", typed)
                 .id(super::super_matrix::NAME_ID)
@@ -436,18 +503,20 @@ impl Tangents {
                     .color(if on { theme::text() } else { theme::text_dim() })
                     .wrapping(text::Wrapping::None);
                 tip(
-                    mouse_area(container(words).width(NAME_W).clip(true)).on_press(msg(rename)).interaction(Interaction::Text),
+                    mouse_area(container(words).width(w).clip(true)).on_press(msg(rename)).interaction(Interaction::Text),
                     "rename",
                     Position::Top,
                 )
             }
         };
-        container(name).width(NAME_W).into()
+        container(name).width(w).into()
     }
 
     /// A row's lane: its bar lines, its blocks as long as they last, where a chord dropped
     /// lands, where it plays.
-    fn super_lane(&self, r: Progression, w: f32, scale: f32, bar: f64, at: Option<f64>) -> Element<'_, Message> {
+    /// (`part`: what it is the lane of; a song part is drawn as a row, see `panel_parts`.)
+    pub(super) fn super_lane(&self, part: PartRef, r: Progression, w: f32, scale: f32, at: Option<f64>) -> Element<'_, Message> {
+        let (_, _, bar) = self.super_time();
         let u = &self.super_ui;
         let h = ROW_H - 4.0;
         let bar_w = bar as f32 * scale;
@@ -458,15 +527,16 @@ impl Tangents {
                 .push(space().width((bar_w - 1.0).max(0.0)))
                 .push(container(space()).width(1).height(Length::Fill).style(theme::hairline(theme::line())));
         }
-        let edge = u.edge.as_ref().filter(|e| e.row == r.id);
+        let edge = u.edge.as_ref().filter(|e| e.part == part);
         let playing = at.and_then(|b| r.block_at(b));
         let drop_at = match self.super_landing() {
-            Some(Over::Row(id, i)) if id == r.id => Some(i),
+            Some(Over::Row(id, i)) if PartRef::Row(id) == part => Some(i),
+            Some(Over::Part(id, i)) if PartRef::Part(id) == part => Some(i),
             _ => None,
         };
         let mut blocks = Row::new().height(h);
         for (i, b) in r.blocks.iter().enumerate() {
-            blocks = blocks.push(self.super_held(r.id, i, &b.chord, held(edge, i, b.beats), scale, playing == Some(i), drop_at == Some(i)));
+            blocks = blocks.push(self.super_held(part, i, &b.chord, held(edge, i, b.beats), scale, playing == Some(i), drop_at == Some(i)));
         }
         blocks = blocks.push(super::chord_panel::drop_line(drop_at == Some(r.blocks.len()), PAD_SLOT));
         let hint = if r.blocks.is_empty() { "drag chords here" } else { "" };
@@ -481,25 +551,38 @@ impl Tangents {
             .height(h)
             .clip(true)
             .style(tray_style(drop_at.is_some()));
-        let id = r.id;
         mouse_area(lane)
-            .on_move(move |p| msg(SuperMsg::Over(Some(Over::Row(id, row_insertion(&r, p.x, scale))))))
+            .on_move(move |p| msg(SuperMsg::Over(Some(place_in(part, row_insertion(&r, p.x, scale))))))
             .on_exit(msg(SuperMsg::Over(None)))
             .into()
     }
 
-    /// Block `i` of row `id`, `beats` long, its right edge to drag.
+    /// Block `i` of `part`, `beats` long, its right edge to drag; edged while its transition is
+    /// shown (see `panel_parts`).
     #[allow(clippy::too_many_arguments)]
-    fn super_held(&self, id: u64, i: usize, a: &Abs, beats: f64, scale: f32, on: bool, drop: bool) -> Element<'_, Message> {
+    fn super_held(&self, part: PartRef, i: usize, a: &Abs, beats: f64, scale: f32, on: bool, drop: bool) -> Element<'_, Message> {
         let w = (beats as f32 * scale).max(4.0);
         let h = ROW_H - 4.0;
-        let src = From::Block(id, i);
+        let src = block_of(part, i);
         let hot = self.super_ui.hover.as_ref() == Some(&src);
-        let body = self.super_block(a, ((w - 1.0).max(3.0), h), on, hot);
+        let size = ((w - 1.0).max(3.0), h);
+        let body = if a.is_rest() { rest_block(size, on, hot) } else { self.super_block(a, size, on, hot) };
+        let picked = self.is_picked(part, i);
+        let body = stack![
+            body,
+            container(space()).width(size.0).height(size.1).style(move |_| container::Style {
+                border: iced::Border {
+                    color: if picked { theme::text() } else { iced::Color::TRANSPARENT },
+                    width: 1.0,
+                    radius: theme::BLOCK_RADIUS.into(),
+                },
+                ..container::Style::default()
+            })
+        ];
         let off = corner(Icon::Reset, (hot && w > 30.0).then(|| SuperMsg::Remove(src.clone())), h, false);
         // The edge under the pointer takes a press before the block does.
         let grip = mouse_area(space().width(EDGE_W.min(w / 2.0)).height(h))
-            .on_press(msg(SuperMsg::Edge(id, i, scale)))
+            .on_press(msg(edge_of(part, i, scale)))
             .interaction(Interaction::ResizingHorizontally);
         let mark = super::chord_panel::drop_line(drop, PAD_SLOT);
         let over = row![mark, container(off).width(Length::Fill), grip].height(h);
@@ -512,6 +595,21 @@ impl Tangents {
             .on_exit(msg(SuperMsg::HoverOut(src)))
             .into()
     }
+}
+
+/// A stretch of a song part with the chords off.
+fn rest_block<'a>((w, h): (f32, f32), on: bool, hot: bool) -> Element<'a, Message> {
+    let ink = if on || hot { theme::text_dim() } else { theme::text_faint() };
+    let word = text(if w >= 24.0 { "off" } else { "" }).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+    container(word)
+        .center_x(w)
+        .center_y(h)
+        .clip(true)
+        .style(|_| container::Style {
+            border: iced::Border { color: theme::line_strong(), width: 1.0, radius: theme::BLOCK_RADIUS.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// A row's or a structure's play button (none: it has nothing to play).

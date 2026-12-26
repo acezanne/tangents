@@ -18,8 +18,10 @@
 
 use super::Tangents;
 use crate::model::chord_params::{ChordParam, Over, Set};
-use crate::model::depth::Voiced;
+use crate::model::chords::Field;
+use crate::model::depth::{Depth, Voiced};
 use crate::model::matrix::{Link, Source, Standard, Target, What};
+use crate::model::sections::Sounding;
 use soundcraft_mix::{ModScope, PartNow, PitchDepth};
 use std::sync::Arc;
 
@@ -85,9 +87,29 @@ impl Tangents {
         ModScope { parts: (!r.parts.is_empty()).then(|| r.parts.as_slice().into()), from_start: r.cycle.is_some() }
     }
 
-    /// The stepped settings' own values.
+    /// The settings a chord sounding as `s` comes in with: its own transition, where it has one
+    /// and the project's do not hold everywhere (see `model::chord_params::Own`), else those.
+    pub(super) fn field_of(&self, s: Option<&Sounding>) -> Field {
+        let field = &self.projects.meta.chords;
+        s.and_then(|s| s.own).filter(|_| !field.everywhere).map_or_else(|| field.clone(), |own| own.onto(field))
+    }
+
+    /// The stepped settings' own values, of the chord sounding.
     fn chord_base(&self) -> Set {
-        Set::of(&self.projects.meta.chords)
+        Set::of(&self.field_of(self.sections.sounding.as_ref()))
+    }
+
+    /// The transposition depth of the chord sounding, unmoved.
+    pub(super) fn chord_depth(&self) -> Depth {
+        self.field_of(self.sections.sounding.as_ref()).depth
+    }
+
+    /// The depth the player's table is told with the chord sounding: its own, where that is not
+    /// the project's. (Moved, depth and dimming are the mixer's for every chord.)
+    pub(super) fn own_depth(&self) -> Option<PitchDepth> {
+        let own = self.chord_depth();
+        let moved = self.depth_moves() || self.param_moves(ChordParam::Dim);
+        (own != self.projects.meta.chords.depth && !moved).then(|| own.now())
     }
 
     /// The stepped settings as the player was last told them.
@@ -101,7 +123,13 @@ impl Tangents {
 
     /// When a chord chosen now comes in (moved, else as set).
     pub(super) fn timing_now(&self) -> crate::model::chords::Timing {
-        self.over_at(self.set_now(), self.sec_playing()).on(self.chord_base()).timing
+        self.timing_of(None)
+    }
+
+    /// When a part whose first chord is `first` comes in, played now (moved, else as set for
+    /// that chord).
+    pub(super) fn timing_of(&self, first: Option<&Sounding>) -> crate::model::chords::Timing {
+        self.over_at(self.set_now(), self.sec_playing()).on(Set::of(&self.field_of(first))).timing
     }
 
     /// The song's place now, as the rows count it.
@@ -205,7 +233,11 @@ impl Tangents {
     /// Whether anything moves the depth (then every note's threshold is told, see
     /// `model::depth::voiced`).
     pub(super) fn depth_moves(&self) -> bool {
-        let t = target(ChordParam::Depth);
+        self.param_moves(ChordParam::Depth)
+    }
+
+    fn param_moves(&self, p: ChordParam) -> bool {
+        let t = target(p);
         let cells = self.matrix.hand.iter().chain(&self.matrix.preview).any(|c| c.0 == t);
         cells
             || self
@@ -231,7 +263,7 @@ impl Tangents {
         if moves != self.chords.moves {
             self.apply_chords(false);
         }
-        let d = if moves { self.depth_now() } else { self.projects.meta.chords.depth.now() };
+        let d = if moves { self.depth_now() } else { self.own_depth().unwrap_or_else(|| self.projects.meta.chords.depth.now()) };
         let stale = |v: &Voiced| v.notes.is_some() && v.depth != d;
         for (_, v) in self.studio.chord_maps.iter_mut().filter(|m| stale(&m.1)) {
             v.depth = d;

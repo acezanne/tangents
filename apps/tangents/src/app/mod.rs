@@ -159,6 +159,7 @@ mod bug_tests;
 pub mod inst_switch;
 pub mod drum_switch;
 mod panel;
+mod panel_parts;
 pub mod parts;
 pub mod pattern;
 pub mod sends;
@@ -1459,6 +1460,11 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "projects" => Message::Toggle(Popup::Projects),
         "add" => Message::Toggle(Popup::Add),
         "export" => Message::Toggle(Popup::Export),
+        // The mixdown of a part or a structure (`chords:panel:parts` makes some).
+        "export-part" | "export-structure" => {
+            let _ = app.update(Message::Toggle(Popup::Export));
+            Message::Export(export::ExportMsg::What(if name == "export-part" { export::What::Part } else { export::What::Structure }))
+        }
         "history" => Message::History(history::HistoryMsg::ToggleTrim),
         // The history's timeline (the clock).
         "timeline" => Message::Rewind(rewind::RewindMsg::Toggle),
@@ -2453,8 +2459,9 @@ impl Tangents {
         self.carry_settle(false);
         self.key_panel_follow();
         self.chord_panel_follow(std::time::Instant::now());
-        // The super matrix follows what it is attached to (closed with it).
-        let task = if self.super_window().is_some() { Task::batch([task, self.super_follow(Instant::now())]) } else { task };
+        // The super matrix follows what it is attached to (closed with it); its rows and
+        // structures play from the chord panel and the lane too, without it.
+        let task = Task::batch([task, self.super_follow(Instant::now())]);
         // Room for the tracks under the canvas (see `fit_lanes`).
         self.autos_follow();
         self.lane_fit_follow();

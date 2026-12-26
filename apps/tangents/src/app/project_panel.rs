@@ -290,6 +290,7 @@ impl Tangents {
             }
             PanelMsg::Escape => {
                 self.pp.editing = None;
+                self.super_ui.renaming = None;
                 self.head_name_escape();
             }
         }

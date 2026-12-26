@@ -221,6 +221,15 @@ impl Implied {
 }
 
 impl Abs {
+    /// No chord at all, where a row of them has a gap (a song part's "off").
+    pub fn rest() -> Abs {
+        Abs { root: 0, kind: Kind::Triad, stack: Vec::new(), implied: None }
+    }
+
+    pub fn is_rest(&self) -> bool {
+        self.stack.is_empty()
+    }
+
     /// A chord of a scale made absolute.
     pub fn of(c: &Chord) -> Abs {
         let root = c.full.first().copied().unwrap_or(0) % 12;
@@ -335,8 +344,9 @@ pub struct Field {
     /// The lowest instrument track plays the bass tone (off by default).
     pub pin_lowest: bool,
     pub timing: Timing,
-    /// How a change is approached while playing (an eighth by default; a file from before
-    /// lead-ins loads with it too).
+    /// How a change is approached while playing (off by default; a file that does not say was
+    /// made when an eighth was the default, and keeps it: see [`Field::unsaid`]).
+    #[serde(default = "unsaid_lead")]
     pub lead: LeadIn,
     /// The custom lead-in's length, beats (one of [`LEAD_CUSTOM`]).
     pub lead_custom: f64,
@@ -347,6 +357,21 @@ pub struct Field {
     /// changing it is an undo step.
     #[serde(flatten)]
     pub depth: crate::model::depth::Depth,
+    /// These settings hold for every chord, also where one in a part has its own transition
+    /// (see `chord_params::Own`; those are kept, and count again once this is off).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub everywhere: bool,
+}
+
+fn unsaid_lead() -> LeadIn {
+    LeadIn::Eighth
+}
+
+impl Field {
+    /// The settings of a file that says none (it was saved with what was the default then).
+    pub fn unsaid() -> Field {
+        Field { lead: unsaid_lead(), ..Field::default() }
+    }
 }
 
 impl Default for Field {
@@ -359,10 +384,11 @@ impl Default for Field {
             voicing: Voicing::Shell,
             pin_lowest: false,
             timing: Timing::Bar,
-            lead: LeadIn::Eighth,
+            lead: LeadIn::Off,
             lead_custom: LEAD_CUSTOM_DEFAULT,
             lead_held: false,
             depth: crate::model::depth::Depth::default(),
+            everywhere: false,
         }
     }
 }
@@ -1019,6 +1045,7 @@ mod tests {
     #[test]
     fn the_field_saves_and_reads_back() {
         let f = Field {
+            everywhere: true,
             pick: Some(Pick { degree: 4, kind: Kind::Thirteenth, mode: Some("minor".into()), abs: None }),
             inversion: 1,
             borrow: Some("minor".into()),
@@ -1034,7 +1061,7 @@ mod tests {
         let text = serde_json::to_string(&f).unwrap();
         assert!(text.contains("\"shift-snap\"") && text.contains("\"thirteenth\""), "{text}");
         assert_eq!(serde_json::from_str::<Field>(&text).unwrap(), f);
-        assert_eq!(serde_json::from_str::<Field>("{}").unwrap(), Field::default());
+        assert_eq!(serde_json::from_str::<Field>("{}").unwrap(), Field::unsaid());
     }
 
     #[test]
@@ -1072,10 +1099,11 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_in_defaults_to_an_eighth_and_old_files_load_with_it() {
+    fn the_lead_in_is_off_by_default_and_old_files_keep_their_eighth() {
         let d = Field::default();
-        assert_eq!((d.lead, d.lead_beats(), d.lead_held), (LeadIn::Eighth, 0.5, false));
-        // A file from before lead-ins: the default (an eighth, held notes stay).
+        assert_eq!((d.lead, d.lead_beats(), d.lead_held), (LeadIn::Off, 0.0, false));
+        assert_eq!(serde_json::from_str::<Field>(&serde_json::to_string(&d).unwrap()).unwrap(), d, "off is said");
+        // A file that says none: an eighth, as it was saved with (held notes stay).
         let old: Field = serde_json::from_str(r#"{"timing":"beat","pin_lowest":true}"#).unwrap();
         assert_eq!((old.lead, old.lead_beats(), old.lead_held, old.timing), (LeadIn::Eighth, 0.5, false, Timing::Beat));
         let f = Field { lead: LeadIn::Custom, lead_custom: 0.375, lead_held: true, ..Field::default() };

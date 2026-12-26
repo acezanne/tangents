@@ -63,19 +63,31 @@ pub fn over<'a, M: Clone + 'a>(t: Tabs<'a>, left: f32, right: f32, on: impl Fn(R
     container(parts(t, [cell(left), cell(right)], on)).padding([PAD[0], 0.0]).width(Length::Fill).id(iced::advanced::widget::Id::new(ROW_ID)).into()
 }
 
+/// The tabs in a room `w` wide with their lines, crossing `cross` into it: a word each side of
+/// there, centred in its side (where the two need more or less room than half).
+pub fn split<'a, M: Clone + 'a>(t: Tabs<'a>, cross: f32, w: f32, on: impl Fn(Rest) -> M) -> Element<'a, M> {
+    let cells = [(Length::FillPortion((cross * 10.0) as u16), 0.0), (Length::FillPortion(((w - cross) * 10.0) as u16), 0.0)];
+    let gap = 2.0 * cross - w;
+    let words = row![word(&t, t.left, Rest::Left, cells[0], &on), word(&t, t.right, Rest::Right, cells[1], &on)];
+    lined(container(words).width(w).into(), t.rest, (gap.max(0.0), (-gap).max(0.0)))
+}
+
 /// The words (each a target `cells[i].0` wide, its word centred in what is left after
 /// `cells[i].1` at the row's end) and the middle between them.
 fn parts<'a, M: Clone + 'a>(t: Tabs<'a>, cells: [(Length, f32); 2], on: impl Fn(Rest) -> M) -> Element<'a, M> {
-    let word = |w: &str, r: Rest, width: Length, pad: Padding| -> Element<'a, M> {
-        // The other side's word dim (readable, not faint: it is a choice, not disabled).
-        let ink = if t.rest == r || t.rest == Rest::Middle { theme::text() } else { theme::text_dim() };
-        let words = container(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None)).center(Length::Fill);
-        button(words).padding(pad).width(width).height(HEIGHT).style(bare).on_press(on(r)).into()
-    };
-    let left = word(t.left, Rest::Left, cells[0].0, Padding { left: cells[0].1, ..Padding::ZERO });
-    let right = word(t.right, Rest::Right, cells[1].0, Padding { right: cells[1].1, ..Padding::ZERO });
+    let left = word(&t, t.left, Rest::Left, cells[0], &on);
+    let right = word(&t, t.right, Rest::Right, cells[1], &on);
     let between = button(space()).padding(0).width(Length::FillPortion(1)).height(HEIGHT).style(bare).on_press_maybe(t.both.then(|| on(Rest::Middle)));
     row![left, between, right].align_y(Alignment::Center).into()
+}
+
+/// The word of side `r` in its cell.
+fn word<'a, M: Clone + 'a>(t: &Tabs<'a>, w: &str, r: Rest, (width, out): (Length, f32), on: &impl Fn(Rest) -> M) -> Element<'a, M> {
+    // The other side's word dim (readable, not faint: it is a choice, not disabled).
+    let ink = if t.rest == r || t.rest == Rest::Middle { theme::text() } else { theme::text_dim() };
+    let words = container(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None)).center(Length::Fill);
+    let pad = if r == Rest::Left { Padding { left: out, ..Padding::ZERO } } else { Padding { right: out, ..Padding::ZERO } };
+    button(words).padding(pad).width(width).height(HEIGHT).style(bare).on_press(on(r)).into()
 }
 
 /// A word as shown: in capitals.

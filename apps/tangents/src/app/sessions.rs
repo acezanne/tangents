@@ -439,6 +439,7 @@ impl Tangents {
         play.row_now()?;
         Some(match self.super_playing()? {
             (Line::Row(id), _) => self.super_row(id)?.name.clone(),
+            (Line::Part(id), _) => named(id)?,
             (Line::Structure(id), beat) => {
                 let s = self.super_structure(id)?;
                 let part = s.at(beat, |p| self.part_beats(p)).and_then(|t| s.items.get(t.item)).and_then(|it| match it.part {
