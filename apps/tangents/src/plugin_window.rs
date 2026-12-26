@@ -1,0 +1,224 @@
+//! tg-plate's window as a plugin shows it in another host (see `apps/tangents-clap`): the app's
+//! own views of the plate, played by hand as in the app, over a [`Link`] to the plugin instead of
+//! the app's project.
+//!
+//! **What is here so far.** The plate over all of the window: live (the 3D model, knocked,
+//! turned and scaled as in the app, its marks dragged along it, shaken by what it sounds) or as
+//! the schematic the inspector draws (lines, still), chosen at the upper left. The panels, the
+//! controls under the plate and the gamepad are to come.
+//!
+//! **The link.** The window never touches the device. It reads the parameters' values, says
+//! which it takes hold of, moves and lets go (a host records that as automation), sends what the
+//! hand does as the controllers the device takes it by, and reads what the device last did. All
+//! of that is the plugin's to carry between the host's threads.
+//!
+//! **Time.** Nothing tells a window in a host that a parameter moved or the plate sounded, so it
+//! looks: [`Window::subscription`] ticks, and each tick reads the link again.
+
+use crate::ui::contraption3d::{self, Hand, Handle};
+use crate::ui::controls;
+use crate::ui::place_pad::Mark;
+use crate::ui::theme;
+use crate::ui::xy::{self, XyInput};
+use iced::widget::{container, stack};
+use iced::{Element, Length, Size, Subscription, Task, Theme};
+use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, hand};
+use soundcraft_dsp::plugins::plate;
+use soundcraft_dsp::plugins::pop::aim_value;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How often the window looks at the link.
+const LOOK: Duration = Duration::from_millis(33);
+/// The window's first size, and the least it is useful at (points).
+pub const SIZE: (f32, f32) = (1100.0, 680.0);
+pub const LEAST: (f32, f32) = (640.0, 420.0);
+
+/// What a window needs of the plugin it is the window of. Called on the window's thread only;
+/// what it reaches is shared with the host's other threads.
+pub trait Link: Send + Sync + 'static {
+    /// Played by notes only, with no sound coming in (so: no transducer on the plate).
+    fn instrument(&self) -> bool;
+    /// The parameter's value now, in the device's own units (its default if there is none such).
+    fn value(&self, id: &str) -> f32;
+    /// The hand takes hold of the parameter (`true`) or lets it go: what it sets between the
+    /// two is one gesture to the host.
+    fn hold(&self, id: &str, held: bool);
+    /// Sets the parameter, in the device's own units: the device and the host both hear of it.
+    fn set(&self, id: &str, value: f32);
+    /// A controller message to the device (the hand's, see [`hand`]).
+    fn control(&self, controller: u8, value: u8);
+    /// What the device last did as it sounded (none: it has not played yet).
+    fn sounds(&self) -> Option<ContraptionReading>;
+    /// The room the host has given the window since this was last asked (points; none: the same
+    /// as before). The window makes itself that large.
+    fn room(&self) -> Option<(f32, f32)>;
+}
+
+#[derive(Clone, Debug)]
+pub enum Msg {
+    /// Time to look at the link again.
+    Look,
+    /// The live model (`true`) or the schematic.
+    Live(bool),
+    Hand(Hand),
+    /// A drag on what is placed at these two parameters.
+    Mark(&'static [&'static str; 2], XyInput),
+    /// Nothing to do (a press on what cannot be moved).
+    Idle,
+}
+
+pub struct Window {
+    link: Arc<dyn Link>,
+    live: bool,
+    /// The plate as its parameters last said it, and what it last did.
+    plate: Contraption,
+    sounds: Option<ContraptionReading>,
+    /// How many of the hand's strikes were sent (1 … 127, round and round: the device takes a
+    /// changed number as a new strike).
+    sent: u8,
+}
+
+impl Window {
+    pub fn new(link: Arc<dyn Link>) -> Window {
+        let plate = plate_of(link.as_ref());
+        Window { sounds: link.sounds(), link, live: true, plate, sent: 0 }
+    }
+
+    pub fn update(&mut self, msg: Msg) -> Task<Msg> {
+        match msg {
+            Msg::Look => {
+                self.plate = plate_of(self.link.as_ref());
+                self.sounds = self.link.sounds();
+                if let Some((w, h)) = self.link.room() {
+                    return iced::window::resize(iced::window::Id::unique(), Size::new(w.max(LEAST.0), h.max(LEAST.1)));
+                }
+            }
+            Msg::Live(on) => self.live = on,
+            Msg::Hand(h) => {
+                self.sent = self.sent % 127 + 1;
+                for (controller, value) in hand_controls(h, self.sent) {
+                    self.link.control(controller, value);
+                }
+            }
+            Msg::Mark(ids, input) => {
+                self.mark(ids, input);
+                self.plate = plate_of(self.link.as_ref());
+            }
+            Msg::Idle => {}
+        }
+        Task::none()
+    }
+
+    /// A drag on a mark, as its pad in the app takes one: both of its parameters held from the
+    /// press to the release, moved together.
+    fn mark(&self, ids: &'static [&'static str; 2], input: XyInput) {
+        let at = (self.link.value(ids[0]), self.link.value(ids[1]));
+        let to = match input {
+            XyInput::Begin(to) => {
+                ids.iter().for_each(|id| self.link.hold(id, true));
+                to
+            }
+            XyInput::Drag { dx, dy, fine } => Some(xy::dragged(at, dx, dy, fine)),
+            XyInput::End => {
+                ids.iter().for_each(|id| self.link.hold(id, false));
+                None
+            }
+            XyInput::Reset | XyInput::Context(_) => None,
+        };
+        if let Some((x, y)) = to.filter(|to| *to != at) {
+            self.link.set(ids[0], x);
+            self.link.set(ids[1], y);
+        }
+    }
+
+    /// What is placed on the plate, and the parameters that place each.
+    fn marks(&self) -> Vec<(Mark, soundcraft_dsp::plugins::contraption::Spot, &'static [&'static str; 2])> {
+        crate::app::contraption::marks(&self.plate, true, !self.link.instrument())
+    }
+
+    pub fn view(&self) -> Element<'_, Msg> {
+        let marks = self.marks();
+        let handles: Vec<Handle> = marks.iter().map(|(mark, at, _)| Handle { mark: *mark, body: at.body.unwrap_or(0), at: [at.x, at.y] }).collect();
+        let model: Element<'_, Msg> = if self.live {
+            let ids: Vec<_> = marks.iter().map(|(_, _, ids)| *ids).collect();
+            contraption3d::view(contraption3d::View {
+                contraption: self.plate,
+                springs: false,
+                body: theme::accent(),
+                inlay: theme::curve_ink(crate::model::theme::CurveColour::Pink),
+                dark: theme::is_dark(),
+                handles,
+                sounds: self.sounds,
+                animate: true,
+                set_off: Default::default(),
+                // (Nothing round it to dim: the window is its own.)
+                aura: 0.0,
+                room: [0.0; 4],
+                back: theme::background(),
+                on_hand: Msg::Hand,
+                on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
+            })
+        } else {
+            container(contraption3d::wire(self.plate, handles, theme::text_dim())).padding(48).into()
+        };
+        let choice = controls::group(vec![
+            ("live 3d".to_string(), self.live, Some(Msg::Live(true))),
+            ("schematic".to_string(), !self.live, Some(Msg::Live(false))),
+        ]);
+        let back = |_: &Theme| container::Style { background: Some(theme::background().into()), ..container::Style::default() };
+        stack![container(model).width(Length::Fill).height(Length::Fill).style(back), container(choice).padding(14)].into()
+    }
+
+    pub fn theme(&self) -> Theme {
+        theme::theme()
+    }
+
+    pub fn subscription(&self) -> Subscription<Msg> {
+        iced::time::every(LOOK).map(|_| Msg::Look)
+    }
+}
+
+/// The plate the link's parameters say.
+fn plate_of(link: &dyn Link) -> Contraption {
+    plate::of(|id| Some(link.value(id)))
+}
+
+/// What the hand did as the controllers the device takes it by, the `n`th strike sent (as the
+/// app sends them to a track's device, see `app::contraption`).
+fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
+    let share = |v: f32| (v.clamp(0.0, 1.0) * 127.0).round() as u8;
+    let body = |b: usize| u8::try_from(b).unwrap_or(0);
+    let aim = |a: f32| aim_value(2.0 * a - 1.0);
+    match h {
+        Hand::Grab => vec![(hand::HOLD, 127)],
+        Hand::Drop => vec![(hand::HOLD, 0)],
+        Hand::Knock { body: b, at, strength } => {
+            vec![
+                (hand::WITH, 0),
+                (hand::BODY, body(b)),
+                (hand::X, aim(at[0])),
+                (hand::Y, aim(at[1])),
+                (hand::HARD, share(strength)),
+                (hand::KNOCK, n),
+            ]
+        }
+        Hand::Trigger { exciter, strength } => {
+            vec![(hand::WITH, u8::try_from(exciter + 1).unwrap_or(0)), (hand::HARD, share(strength)), (hand::KNOCK, n)]
+        }
+        Hand::Twang { body: b, at, strength } => {
+            vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, share(strength)), (hand::PLUCK, n)]
+        }
+        Hand::Pull { body: b, pull, height } => vec![
+            (hand::HOLD, 0),
+            (hand::BODY, body(b)),
+            (hand::X, aim_value(pull[0])),
+            (hand::Y, aim_value(pull[1])),
+            (hand::HARD, share(height)),
+            (hand::PLUCK, n),
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests;

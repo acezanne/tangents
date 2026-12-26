@@ -34,7 +34,8 @@
 //! without an error; what the window has to say goes to the log (`applog`).
 //!
 //! **A library too.** All of the app is in this library; `main.rs` only calls [`run`]. That is so
-//! that the plugins (`apps/tangents-clap`) can show the app's own views in a host's window.
+//! that the plugins (`apps/tangents-clap`) can show the app's own views in a host's window: what
+//! they are given of it is [`plugin_window`], and nothing else here is public.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod app;
@@ -79,6 +80,7 @@ mod multitrack;
 mod notation;
 mod param_names;
 mod pattern;
+pub mod plugin_window;
 mod piano_hd;
 mod piano_samples;
 mod portable;
