@@ -704,6 +704,19 @@ pub fn rejoin(links: &mut [Group], s: &Score, id: u64, c: &Copy) {
     }
 }
 
+/// Those of `notes` that start in another bar `by` later: a copy within the bar is a plain one,
+/// linked to nothing.
+pub fn to_other_bars(notes: &[Note], by: i64, bar: i64) -> Vec<Note> {
+    let bar = bar.max(1);
+    notes.iter().filter(|n| n.start.div_euclid(bar) != (n.start + by).div_euclid(bar)).copied().collect()
+}
+
+/// Whether group `id` has a copy that starts in the same bar of the same track as `c`.
+pub fn in_bar_of(links: &[Group], bar: i64, id: u64, c: &Copy) -> bool {
+    let at = |x: &Copy| (x.track, x.start.div_euclid(bar.max(1)));
+    links.iter().any(|g| g.id == id && g.copies.iter().any(|x| at(x) == at(c)))
+}
+
 /// `links` with the pens as they are in `now`.
 pub fn with_pens(mut links: Vec<Group>, now: &[Group]) -> Vec<Group> {
     for g in &mut links {

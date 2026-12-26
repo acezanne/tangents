@@ -4,7 +4,8 @@
 //! **Made** where things are duplicated, each path once its notes are down
 //! ([`Tangents::lay_links`]): the bars grown (whole bars), duplicate track (whole bars, all of
 //! it), autorepeat's bar for bar fill (whole bars); duplicate, copy and paste and a copy dragged
-//! to another track (the notes picked).
+//! to another track (the notes picked, but those whose copy starts in the bar they start in: these
+//! are plain notes).
 //!
 //! **Kept in step** in one place, after every update ([`Tangents::note_links_follow`]): what an
 //! edit made of the linked tracks' notes is held against how they were, whatever tool made it.
@@ -134,12 +135,14 @@ impl Tangents {
     }
 
     /// The notes at `places` (lane, start) of track `t` were copied `by` ticks on, onto `to`.
+    /// Those copied within their bar are not linked.
     pub(super) fn link_copied(&mut self, t: TrackId, places: &[(u8, i64)], to: TrackId, by: i64) {
         if self.studio.is_drum_track(t) != self.studio.is_drum_track(to) {
             return;
         }
         self.lay_links(|l, s| {
-            note_link::copied(l, s, (t.0, &at(s, t.0, places)), to.0, by, 0);
+            let notes = note_link::to_other_bars(&at(s, t.0, places), by, s.bar);
+            note_link::copied(l, s, (t.0, &notes), to.0, by, 0);
         });
     }
 
@@ -201,18 +204,25 @@ impl Tangents {
         let has = |t: u64, notes: &[Note]| s.tracks.get(&t).is_some_and(|x| notes.iter().all(|n| x.notes.contains(n)));
         if has(o.track, &o.notes) {
             self.lay_links(|l, s| {
-                note_link::copied(l, s, (o.track, &o.notes), to.0, by, 0);
+                note_link::copied(l, s, (o.track, &note_link::to_other_bars(&o.notes, by, s.bar)), to.0, by, 0);
             });
             return;
         }
         // Cut (or changed since): the copies cut join their groups again, or what is left of
         // them; else this paste is what the next one copies.
+        // (Not cut but moved within the bar pasted into: a plain copy.)
+        let mut plain = false;
         let laid = self.lay_links(|l, s| {
             for (id, c) in &o.copies {
-                note_link::rejoin(l, s, *id, &Copy { track: to.0, start: c.start + by, ..c.clone() });
+                let c = Copy { track: to.0, start: c.start + by, ..c.clone() };
+                if note_link::in_bar_of(l, s.bar, *id, &c) {
+                    plain = true;
+                } else {
+                    note_link::rejoin(l, s, *id, &c);
+                }
             }
         });
-        if laid {
+        if laid || plain {
             return;
         }
         if let Some((t, notes, later)) = o.kin.as_ref().filter(|k| has(k.0, &k.1))

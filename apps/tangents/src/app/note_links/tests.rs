@@ -467,3 +467,59 @@ fn a_right_click_on_a_linked_part_unlinks_it() {
     assert_eq!(a.projects.meta.note_links.iter().find(|l| l.id == g).unwrap().copies.len(), n - 1);
     assert_eq!(a.under(Some(t.0), iced::Point::new(x, 6.0)), crate::app::context::Under::Empty, "its own again");
 }
+
+#[test]
+fn a_duplicate_within_the_bar_is_plain_notes() {
+    for which in 0..2 {
+        // One bar: a bar later does not fit, so the copies land in the same bar.
+        let mut a = app(1);
+        let t = both(&a)[which];
+        put(&mut a, t, &[note(1, 0), note(3, S)]);
+        a.studio.reset_history();
+        select(&mut a, t, &[(1, 0), (3, S)]);
+        let _ = a.update(Message::Duplicate);
+        assert_eq!(notes(&a, t).len(), 4, "track kind {which}");
+        assert!(links(&a).is_empty(), "track kind {which}");
+        let _ = a.update(Message::Undo);
+        assert_eq!(notes(&a, t), [(1, 0), (3, S)]);
+        assert!(!a.studio.engine.can_undo(), "one step");
+    }
+}
+
+#[test]
+fn across_a_bar_line_only_the_notes_copied_into_another_bar_are_linked() {
+    let mut a = app(3);
+    let (t, b) = (a.studio.synth, bar(&a));
+    put(&mut a, t, &[note(60, 0), note(62, b - S)]);
+    a.link_copied(t, &[(60, 0), (62, b - S)], t, S);
+    assert!(links(&a).is_empty(), "nothing is there yet to link");
+    put(&mut a, t, &[note(60, S), note(62, b)]);
+    a.link_copied(t, &[(60, 0), (62, b - S)], t, S);
+    assert_eq!(made(&a), [(false, 2)]);
+    assert_eq!(links(&a)[0].bits.values().map(|x| x.lane).collect::<Vec<_>>(), [62]);
+}
+
+#[test]
+fn a_paste_beside_the_moved_original_in_its_bar_is_plain_notes() {
+    for (which, linked) in [(0, false), (0, true), (1, false), (1, true)] {
+        let mut a = app(4);
+        let t = both(&a)[which];
+        let b = bar(&a);
+        let l = [1, 60][which];
+        put(&mut a, t, &[note(l, 0)]);
+        select(&mut a, t, &[(l, 0)]);
+        if linked {
+            let _ = a.update(Message::Duplicate);
+        }
+        let at = if linked { b } else { 0 };
+        select(&mut a, t, &[(l, at)]);
+        let _ = a.update(Message::Copy);
+        let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 1, semitones: 0 }));
+        let before = made(&a);
+        assert!(!notes(&a, t).contains(&(l, at)), "moved");
+        a.player.locate(a.studio.samples_at(at + S));
+        let _ = a.update(Message::Paste);
+        assert!(notes(&a, t).contains(&(l, at)), "pasted");
+        assert_eq!(made(&a), before, "track kind {which}, linked {linked}");
+    }
+}

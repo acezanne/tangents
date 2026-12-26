@@ -366,3 +366,30 @@ fn links_are_saved_and_change_nothing_that_plays() {
     assert!(with.iter().flatten().any(|x| x.abs() > 1e-3), "heard");
     assert!(with == bounce(&mut a));
 }
+
+#[test]
+fn a_duplicate_or_a_paste_within_the_bar_is_a_plain_copy() {
+    // The last bar: a bar later does not fit, so the copy lands a step on.
+    let mut a = app(vec![curve().shifted(12.0, 0.0)]);
+    a.view.shape_sel = vec![0];
+    let _ = a.update(Message::Duplicate);
+    assert_eq!((a.canvas.shapes.len(), links(&a)), (2, vec![0, 0]));
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.canvas.shapes.len(), 1);
+    assert!(!a.studio.engine.can_undo(), "one step");
+    // Of a linked one: the copy is linked to nothing, the pair stays.
+    let mut a = app(vec![curve().shifted(8.0, 0.0)]);
+    a.view.shape_sel = vec![0];
+    let _ = a.update(Message::Duplicate);
+    let _ = a.update(Message::Duplicate);
+    assert_eq!(links(&a), [1, 1, 0]);
+    // Pasted into the bar of the original, which has moved on in it; then into another bar.
+    let mut a = app(vec![curve()]);
+    a.view.shape_sel = vec![0];
+    let _ = a.update(Message::Copy);
+    let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 1, semitones: 0 }));
+    paste_in_bar(&mut a, 0);
+    assert_eq!((starts(&a), links(&a)), (vec![(1.0, 0.0), (0.0, 0.0)], vec![0, 0]));
+    paste_in_bar(&mut a, 1);
+    assert_eq!(links(&a), [1, 0, 1]);
+}

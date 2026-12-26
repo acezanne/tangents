@@ -13,7 +13,7 @@
 //! that crosses the end goes round it (`model::wrap`). Everything a shape carries comes along:
 //! its note marks, smoothing, steps, velocity, transform, its going round; copies of a group
 //! are a group of their own; a physics tangent's copy gets its own id and rows. They are
-//! linked copies of what was copied (see `model::link`); a shape cut and pasted has moved: it
+//! linked copies of what was copied (see `model::link`), but plain ones in the bar that is in; a shape cut and pasted has moved: it
 //! keeps the linked copies it had. A shape that is already there exactly (the same instrument,
 //! the same place) is not pasted again.
 //!
@@ -149,12 +149,17 @@ impl Tangents {
 
     /// The shapes pasted (`all` from `first` on; `of`: their places in the clipboard) linked
     /// (see `model::link`): to the shape each copies while it is there, else (it was cut) to the
-    /// copies it was linked to, else to those pasted beside it that it was linked to.
+    /// copies it was linked to, else to those pasted beside it that it was linked to. Pasted into
+    /// the bar what it copies is in, it is linked to nothing.
     fn link_pasted(&self, clip: &ShapeClip, of: &[usize], first: usize, all: &mut [Shape]) {
         let here = clip.project == self.projects.meta.id;
+        let bar = self.studio.ticks_per_bar() as f64 / Q;
         for (k, &c) in of.iter().enumerate() {
             let was = &clip.shapes[c];
             let there = |id: u64| all[..first].iter().position(|s| here && s.id == id);
+            if there(was.id).is_some_and(|i| crate::model::link::same_bar(&all[i], &all[first + k], bar)) {
+                continue;
+            }
             let beside = || of[..k].iter().position(|j| was.link != 0 && clip.shapes[*j].link == was.link).map(|j| first + j);
             let Some(to) = there(was.id).or_else(|| clip.mates[c].iter().find_map(|m| there(*m))).or_else(beside) else { continue };
             crate::model::link::join(all, to, first + k);

@@ -4,7 +4,9 @@
 //! rendering and mixing know nothing of links.
 //!
 //! **Made** by the paths that duplicate ([`join`]): duplicate, the bars' "+" and "×2", duplicate
-//! track, paste, autorepeat's fill. A group left with one member is none ([`dissolve_singles`]).
+//! track, paste, autorepeat's fill. A duplicate or a paste that starts in its source's bar
+//! ([`same_bar`]) is linked to nothing. A group left with one member is none
+//! ([`dissolve_singles`]).
 //!
 //! **Kept in step** in one place: [`follow`], run on every edit's result (see
 //! `Tangents::commit`) whatever tool made it. The member edited leads; every other member becomes
@@ -44,6 +46,12 @@ pub fn join(shapes: &mut [Shape], of: usize, copy: usize) {
             s.link = id;
         }
     }
+}
+
+/// Whether two shapes start in the same bar (`bar` beats long).
+pub fn same_bar(a: &Shape, b: &Shape, bar: f64) -> bool {
+    let of = |s: &Shape| s.bounds().map(|x| ((x.0 + 1e-9) / bar).floor());
+    of(a) == of(b)
 }
 
 /// Links with one member left are none.
