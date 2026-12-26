@@ -10,16 +10,19 @@
 //!
 //! **Knocks.** The mouse's knocks on a floating contraption (`app::contraption`), and the exciters it sets
 //! off there, are kept with the notes, each as the note its place has. ✓ offers them apart: on a
-//! new piano roll instrument that plays the same contraption as it is set, its notes going by
-//! place, or in place of the notes of one there is. They are told from played notes (see
-//! `Studio::add_knocks`), so they strike a contraption that is struck "manually" only too.
+//! new piano roll instrument that is silent itself and whose notes strike the very contraption that
+//! was knocked, as it is set when they play (see `crate::knocks`), or in place of the notes of one
+//! there is (or of an instrument that is a contraption: they then strike that one). They are told from
+//! played notes (see `Studio::add_knocks`), so they strike a contraption that is struck "manually"
+//! only too.
 
 use super::super::Tangents;
-use super::super::contraption::{BY_PLACE, Seat};
+use super::super::contraption::BY_PLACE;
 use super::super::lit::Mark;
 use super::Cat;
 use crate::model::autoauto::Region;
 use crate::model::chords::Role;
+use crate::knocks::Device;
 use crate::model::events::{LoopNote, Note};
 use crate::model::notes::NoteKey;
 use crate::model::rec_take;
@@ -34,8 +37,8 @@ const REACH: f64 = 64.0;
 const KNOCKS: u8 = u8::MAX;
 const KNOCK_LONG: f64 = 0.125;
 
-/// A contraption knocked: its plugin and its parameters.
-type Knocked = (&'static str, Vec<(&'static str, f32)>);
+/// What a track of knocks is called.
+const KNOCKS_TRACK: &str = "knocks";
 
 impl Tangents {
     /// What the devices played since the last tick, kept (nothing to do while nothing came).
@@ -206,36 +209,50 @@ impl Tangents {
         self.studio.engine.session().track(t).map(|x| x.name.clone()).unwrap_or_default()
     }
 
-    /// The contraption the loop's last knock was on that is still there: its plugin, and every
-    /// parameter as it is set, its notes going by place.
-    fn events_knocked(&self, r: Region) -> Option<Knocked> {
+    /// The contraption the loop's last knock was on that is still there.
+    fn events_knocked(&self, r: Region) -> Option<Device> {
         let early = self.events_early();
         let mut on: Vec<_> = self.events.mem.notes.ring.range(r.from - early, r.to - early).filter_map(|s| s.v.knock).collect();
         on.reverse();
-        on.into_iter().find_map(|(t, slot)| self.con_settings(Seat { ch: self.channel_of_track(TrackId(t))?, slot }))
+        let there = |d: &Device| {
+            let ch = self.channel_of_track(d.0);
+            ch.is_some_and(|ch| self.con_info(super::super::contraption::Seat { ch, slot: d.1 }).is_some())
+        };
+        on.into_iter().map(|(t, slot)| (TrackId(t), slot)).find(there)
     }
 
-    /// The piano roll instruments a loop's knocks may go to: those that play a contraption.
-    fn events_knockable(&self) -> Vec<TrackId> {
-        let plays = |t: TrackId| self.studio.instrument(t).is_some_and(|p| crate::mixer::BOTH.contains(&p.as_str()));
-        self.studio.roll_tracks().into_iter().map(|i| i.track).filter(|t| plays(*t)).collect()
+    /// Whether track `t`'s instrument is a contraption.
+    fn plays_contraption(&self, t: TrackId) -> bool {
+        self.studio.instrument(t).is_some_and(|p| crate::mixer::BOTH.contains(&p.as_str()))
     }
 
-    /// A new piano roll instrument (as `add_roll_track` makes one) holding `notes`; `of`: playing
-    /// that contraption, whatever the chords are.
-    fn events_notes_new(&mut self, notes: &[(NoteKey, u8)], part: Option<settings::Part>, of: Option<Knocked>) -> Result<(TrackId, String), String> {
+    /// The piano roll instruments whose notes the loop's knocks may take the place of: those whose
+    /// knocks strike what the loop's did, and those that play a contraption themselves.
+    fn events_knockable(&self, r: Region) -> Vec<TrackId> {
+        let linked = self.events_knocked(r).map(|d| self.studio.knock_tracks(d)).unwrap_or_default();
+        self.studio.roll_tracks().into_iter().map(|i| i.track).filter(|t| linked.contains(t) || self.plays_contraption(*t)).collect()
+    }
+
+    /// A new piano roll instrument (as `add_roll_track` makes one) holding `notes`; `of`: silent, its
+    /// notes knocks on that contraption, whatever the chords are.
+    fn events_notes_new(&mut self, notes: &[(NoteKey, u8)], part: Option<settings::Part>, of: Option<Device>) -> Result<(TrackId, String), String> {
         let key = self.studio.gesture("events notes");
         let r = (|| -> Result<TrackId, String> {
-            let t = self.studio.add_roll_track(&key, of.as_ref().map(|k| k.0))?;
-            for (id, v) in of.iter().flat_map(|k| &k.1) {
-                self.studio.set_param_of(&key, t, id, *v)?;
-            }
+            let t = match of {
+                Some(d) => {
+                    let t = self.studio.add_roll_track_named(&key, KNOCKS_TRACK, None)?;
+                    self.studio.add_knock_track(&key, d, t)?;
+                    t
+                }
+                None => self.studio.add_roll_track(&key, None)?,
+            };
             self.studio.rolls.push(t);
             let mut tracks = self.projects.meta.tracks.clone();
             let mut st = settings::of(&tracks, t.0);
             (st.roll, st.roll_chords) = (true, true);
             if of.is_some() {
                 st.chord_role = Some(Role::Ignore);
+                st.midi = Some(settings::MidiSetting { internal: false, ..settings::MidiSetting::default() });
             }
             st.part = part;
             settings::put(&mut tracks, t.0, st);
@@ -263,15 +280,16 @@ impl Tangents {
 
     /// Piano roll instrument `t`'s notes replaced by `notes`, its part by `part` (as a replacing
     /// take's piece, see `roll_record::place_roll_selection`); `knocks`: they are a contraption's,
-    /// and its notes go by place from now on.
+    /// and if the track plays one itself its notes go by place from now on.
     fn events_notes_replace(&mut self, t: TrackId, notes: &[(NoteKey, u8)], part: Option<settings::Part>, knocks: bool) -> Result<String, String> {
         let clip = self.studio.roll_tracks().into_iter().find(|i| i.track == t).ok_or("that piano roll instrument is gone")?.clip;
         let had = self.studio.parts.get(&t).copied();
         let gone: Vec<NoteKey> = self.studio.hand_notes_of(clip).iter().map(|n| n.0).collect();
+        let own = knocks && self.plays_contraption(t);
         let key = self.studio.gesture("events notes");
         let res = (|| -> Result<(), String> {
             let (s, k) = (&mut self.studio, key.as_str());
-            if knocks {
+            if own {
                 s.set_param_of(k, t, "notes", BY_PLACE)?;
             }
             if part != had {
@@ -316,7 +334,7 @@ impl Tangents {
         }
         if !self.events_loop_notes(r, true).is_empty() {
             items.push(item("knocks → new track", m(EventsMsg::KnocksNew), false));
-            for t in self.events_knockable() {
+            for t in self.events_knockable(r) {
                 items.push(item(format!("knocks → replace in {}", self.track_name(t)), m(EventsMsg::KnocksReplace(t.0)), false));
             }
         }

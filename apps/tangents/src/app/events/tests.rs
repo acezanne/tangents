@@ -296,10 +296,11 @@ fn a_loop_of_notes_replaces_a_piano_roll_instruments_notes_and_chords_still_make
 }
 
 /// Knocks on a floating contraption are kept as notes, looped in the lane, and applied on their own:
-/// a new piano roll instrument plays the same contraption, struck where the mouse struck it.
+/// the notes of a new, silent piano roll instrument strike the very contraption that was knocked,
+/// where the mouse struck it.
 #[test]
-fn knocks_are_kept_and_a_loop_of_them_plays_the_same_contraption() {
-    use crate::app::contraption::{BY_PLACE, ConMsg};
+fn knocks_are_kept_and_a_loop_of_them_strikes_the_contraption_knocked() {
+    use crate::app::contraption::ConMsg;
     use crate::app::mixer::MixMsg;
     use crate::ui::contraption3d::Hand;
     use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, note_at};
@@ -329,8 +330,9 @@ fn knocks_are_kept_and_a_loop_of_them_plays_the_same_contraption() {
     let struck = |a: &Tangents| hand(a, t).into_iter().map(|n| (n.0, n.2, n.3)).collect::<Vec<_>>();
     let want = vec![(0, note_at([0.1, 0.8]), 127), (2 * Q, EXCITER_NOTE, 64)];
     assert_eq!(struck(&a), want);
-    assert_eq!(a.studio.instrument(t).as_deref(), Some(PLATE_ID));
-    assert_eq!((a.studio.param_of(t, "thickness"), a.studio.param_of(t, "notes")), (Some(2.5), Some(BY_PLACE)), "as the one knocked is set");
+    let device = (a.studio.channel_track(ch).unwrap(), Some(slot));
+    assert_eq!((a.studio.knock_tracks(device), a.studio.knocked_by(t)), (vec![t], vec![device]), "the one knocked, no copy of it");
+    assert_eq!(a.inst_pos(t), crate::app::inst_switch::Pos::Off, "silent itself");
     assert_eq!(a.chord_role_of(t), crate::model::chords::Role::Ignore, "the chords do not move its places");
     // Again: they may take its notes' place.
     let _ = a.update(Message::Events(EventsMsg::Clear));
@@ -338,9 +340,23 @@ fn knocks_are_kept_and_a_loop_of_them_plays_the_same_contraption() {
     assert!(words(&a).iter().any(|w| w.starts_with("knocks → replace in ")), "{:?}", words(&a));
     let _ = a.update(Message::Events(EventsMsg::KnocksReplace(t.0)));
     assert_eq!(struck(&a), want);
+    // Or be another loop on the same plate; a copy of a track of knocks is one too, a fifth is refused.
+    for n in 2..=5 {
+        let _ = a.update(Message::Events(EventsMsg::Clear));
+        pick_loop(&mut a, 4.0, 8.0);
+        let _ = a.update(Message::Events(EventsMsg::KnocksNew));
+        assert_eq!(a.studio.knock_tracks(device).len(), n.min(4), "{:?}", a.status);
+        if n == 2 {
+            let _ = a.update(Message::Mix(MixMsg::DuplicateTrack(crate::model::mix::Channel::Roll(t.0))));
+            assert_eq!(a.studio.knock_tracks(device).len(), 3);
+            let _ = a.update(Message::Undo);
+        }
+    }
+    assert_eq!(a.studio.roll_tracks().len(), 4, "nothing is left of the refused one");
+    let first = |a: &Tangents| a.studio.roll_tracks().iter().position(|i| i.track == t).expect("the first loop's track");
     // They are told from played notes, and so are their copies: struck "manually" they still sound.
     let marks = |a: &Tangents| {
-        let clip = a.studio.roll_tracks()[0].clip;
+        let clip = a.studio.roll_tracks()[first(a)].clip;
         let Some((_, c)) = a.studio.engine.session().find_clip(clip) else { panic!("its clip") };
         let soundcraft_engine::model::ClipContent::Midi { sequence } = &c.content else { panic!("notes") };
         sequence.notes.iter().map(|n| soundcraft_mix::variation_of(n.release_velocity)).collect::<Vec<_>>()
@@ -348,7 +364,7 @@ fn knocks_are_kept_and_a_loop_of_them_plays_the_same_contraption() {
     let knock_var = soundcraft_dsp::plugins::contraption::KNOCK;
     assert_eq!(marks(&a), [knock_var; 2]);
     let copy = |start, pitch, vel| (crate::model::notes::NoteKey { pitch, start, length: 120 }, vel);
-    let clip = a.studio.roll_tracks()[0].clip;
+    let clip = a.studio.roll_tracks()[first(&a)].clip;
     a.studio.synth_clip = clip;
     let r = a.studio.action("t", |s, k| s.add_notes_with(k, &[copy(Q, EXCITER_NOTE, 64), copy(3 * Q, 60, 64)]));
     assert!(r.is_ok(), "{r:?}");

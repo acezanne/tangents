@@ -419,6 +419,7 @@ impl Tangents {
         // tg-duck's sources: the brought ones to their new tracks, mine to the replacements.
         let swaps: Vec<(TrackId, TrackId)> = replaced.iter().map(|(old, new, _)| (*old, *new)).collect();
         self.studio.fix_duck_sources(key, &pairs, &swaps)?;
+        self.studio.fix_knock_tracks(key, &pairs, &swaps)?;
         self.bring_chop_samples(key, offer, &pairs)?;
         self.sync_rolls();
         // The shapes: mine where their instrument still is, then the brought ones.

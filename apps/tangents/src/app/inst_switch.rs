@@ -371,6 +371,10 @@ impl Tangents {
                     r = r.push(crate::ui::audio_header::tip(b.into(), "open its window"));
                 }
             }
+            Pos::Off if !self.studio.knocked_by(t).is_empty() => {
+                let on: Vec<String> = self.studio.knocked_by(t).into_iter().map(|d| self.con_place(d)).collect();
+                r = r.push(container(words(format!("its knocks strike {}", on.join(", ")))).padding([0, 6]));
+            }
             Pos::Off => {
                 let out = self.midi_of(t).out;
                 let s = if out { "silent here and in a bounce · its notes go to midi out" } else { "silent here and in a bounce" };

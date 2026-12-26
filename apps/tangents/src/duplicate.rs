@@ -54,6 +54,7 @@ impl Studio {
             // (So are its rows on chain b, see `drum_fx`.)
             self.set_rows_b(key, TrackId(copy), self.rows_b(t))?;
         }
+        self.copy_knocks(key, t, TrackId(copy))?;
         Ok(TrackId(copy))
     }
 }
