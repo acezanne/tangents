@@ -97,7 +97,14 @@ static DESCRIPTORS: [clap_plugin_descriptor; KINDS.len()] = [descriptor(&KINDS[0
 pub static clap_entry: clap_plugin_entry =
     clap_plugin_entry { clap_version: CLAP_VERSION, init: Some(entry_init), deinit: Some(entry_deinit), get_factory: Some(entry_get_factory) };
 
-unsafe extern "C" fn entry_init(_path: *const c_char) -> bool {
+unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
+    if !path.is_null() {
+        // SAFETY: a host gives the plugin's path as a string ended by a zero, alive during the call.
+        let path = unsafe { CStr::from_ptr(path) };
+        if let Ok(path) = path.to_str() {
+            tangents::plugin_window::found_at(std::path::Path::new(path));
+        }
+    }
     true
 }
 

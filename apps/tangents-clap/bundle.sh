@@ -22,6 +22,11 @@ if [ "$(uname -s)" = Darwin ]; then
   for f in LICENSE NOTICE LICENSE-MIT LICENSE-APACHE; do
     cp "$root/$f" "$out/Contents/Resources/$f"
   done
+  # The app's fonts for the window, as the app's own bundle carries them, when the checkout has
+  # them (git-ignored: see apps/tangents/src/ui/fonts.rs); without them it uses the system font.
+  if [ -d "$root/apps/tangents/assets/fonts-trial" ]; then
+    cp -R "$root/apps/tangents/assets/fonts-trial" "$out/Contents/Resources/fonts"
+  fi
   cat > "$out/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
