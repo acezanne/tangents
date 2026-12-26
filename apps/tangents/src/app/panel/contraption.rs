@@ -376,9 +376,15 @@ impl Tangents {
         };
         // (tg-plate's gamepad icon, here too: the panel may be folded away.)
         let pad = self.pad_icon(seat.ch, seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT));
-        let head = row![text(d.info.name).type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint), space().width(Length::Fill), pad, close]
+        // Its snap back switch beside it, or last where the window is too narrow for that.
+        let (beside, below) = if inner < BAR_W { (None, self.con_snap(seat)) } else { (self.con_snap(seat), None) };
+        let mut head = row![text(d.info.name).type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint), space().width(Length::Fill)]
             .spacing(10)
             .align_y(Alignment::Center);
+        if let Some(snap) = beside {
+            head = head.push(snap);
+        }
+        let head = head.push(pad).push(close);
         let mut col = Column::new().spacing(5).push(head);
         if plate {
             col = col.push(bar_line("plate", switch("material")));
@@ -412,8 +418,22 @@ impl Tangents {
         let on = self.contraption.animate;
         let notes = crate::ui::controls::toggle("animate notes", on, Some(Message::Contraption(ConMsg::Animate(!on))));
         let notes = crate::ui::audio_header::tip(notes, "whether the notes that strike it move the exciters here");
-        let last = last.push(bar_line("aura", aura)).push(notes).wrap().vertical_spacing(5);
+        let mut last = last.push(bar_line("aura", aura)).push(notes);
+        if let Some(snap) = below {
+            last = last.push(snap);
+        }
+        let last = last.wrap().vertical_spacing(5);
         container(col.push(last)).id(iced::advanced::widget::Id::new(BAR_ID)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
+    }
+
+    /// tg-plate's snap back switch, while a gamepad plays it or is waited for (see `plate_pad`).
+    fn con_snap(&self, seat: Seat) -> Option<Element<'_, Message>> {
+        let slot = seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT);
+        let device = self.pad_device(seat.ch, slot).filter(|d| d.armed)?;
+        let press = Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(seat.ch, slot));
+        let switch = controls::toggle("snap back", device.snap, Some(press));
+        let why = "gamepad: let go, the sticks and l2 r2 bring the exciters\nand the size back to where they were (or touchpad press)";
+        Some(crate::ui::audio_header::tip(switch, why))
     }
 
     /// The panel of the device at `seat`.
@@ -498,6 +518,9 @@ impl Tangents {
             }
             col =
                 col.push(self.con_choice(d, "material", ids[0])).push(self.con_slider(d, "weight", ids[1])).push(self.con_slider(d, "force", ids[2]));
+        }
+        if let Some(snap) = self.con_snap(d.seat) {
+            col = col.push(snap);
         }
         col.into()
     }

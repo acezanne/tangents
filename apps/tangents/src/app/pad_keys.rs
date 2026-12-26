@@ -28,8 +28,8 @@
 //!
 //! **Not taken from the matrix.** A button an enabled matrix row reads (and that no panel
 //! suspends) is the matrix's: its general control does nothing. While a panel holds the pad,
-//! its rows wait (see `pad_map`), and these controls work; the panel's layout uses neither the
-//! d-pad nor the face buttons. Presses are queued by the hub (`controls::Hub::take_presses`),
+//! its rows wait (see `pad_map`), and these controls work; no panel's layout uses the face buttons,
+//! and only tg-plate's the d-pad (its thickness and material: see `plate_pad`). Presses are queued by the hub (`controls::Hub::take_presses`),
 //! so a quick tap between two ticks is not lost; the window ticks quickly while a pad with
 //! these controls on is connected.
 
@@ -87,7 +87,7 @@ impl Tangents {
         let mut out = Vec::new();
         for c in self.ctl.controls.hub.take_presses() {
             let Control::Pad { pad: Some(pad), input: PadInput::Button { button } } = c else { continue };
-            // A tg-plate's bumpers, while it holds the pad.
+            // A tg-plate's own buttons (the d-pad among them), while it holds the pad.
             if let Some(struck) = self.plate_pad_press(&pad, button) {
                 out.extend(struck);
                 continue;
