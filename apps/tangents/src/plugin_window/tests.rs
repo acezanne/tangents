@@ -131,3 +131,52 @@ fn the_instrument_has_no_transducer_to_drag() {
     assert!(has(&Window::new(fake.clone())));
     assert!(!has(&Window::new(Arc::new(Played(fake)))));
 }
+
+#[test]
+fn a_slider_of_the_panel_is_one_gesture_and_stays_in_its_range() {
+    use crate::ui::range::RangeInput;
+    use panel::PanelMsg;
+    let fake = Fake::new();
+    let mut w = Window::new(fake.clone());
+    let before = fake.value("damping");
+    let _ = w.update(Msg::Panel(PanelMsg::Slide("damping", RangeInput::Begin(0))));
+    let _ = w.update(Msg::Panel(PanelMsg::Slide("damping", RangeInput::Drag(0, 0.2))));
+    let mid = fake.value("damping");
+    let _ = w.update(Msg::Panel(PanelMsg::Slide("damping", RangeInput::Drag(0, 5.0))));
+    let _ = w.update(Msg::Panel(PanelMsg::Slide("damping", RangeInput::End(0))));
+    let p = soundcraft_dsp::plugin_info("tg-plate").unwrap().param("damping").unwrap();
+    assert!(mid > before && fake.value("damping") == p.max, "{before} {mid} {}", fake.value("damping"));
+    let said = fake.said();
+    assert_eq!((said.first().unwrap().as_str(), said.last().unwrap().as_str()), ("hold damping", "free damping"));
+    assert_eq!(said.iter().filter(|s| s.starts_with("hold")).count(), 1);
+    // Back to where it is made: a gesture of its own.
+    let _ = w.update(Msg::Panel(PanelMsg::Slide("damping", RangeInput::Reset(0))));
+    assert_eq!(fake.value("damping"), p.default);
+    assert_eq!(fake.said()[said.len()..], ["hold damping", "set damping", "free damping"]);
+}
+
+#[test]
+fn a_choice_of_the_panel_changes_the_plate_the_window_draws() {
+    use panel::PanelMsg;
+    let fake = Fake::new();
+    let mut w = Window::new(fake.clone());
+    let exciters = |w: &Window| w.marks().iter().filter(|(mark, _, _)| *mark == Mark::Exciter).count();
+    let before = exciters(&w);
+    let _ = w.update(Msg::Panel(PanelMsg::Pick("exciters", 1)));
+    assert!(exciters(&w) > before, "a second exciter stands on the plate");
+    assert_eq!(fake.said(), ["hold exciters", "set exciters", "free exciters"]);
+    // The same again is no gesture.
+    let _ = w.update(Msg::Panel(PanelMsg::Pick("exciters", 1)));
+    assert_eq!(fake.said().len(), 3);
+}
+
+#[test]
+fn two_columns_make_the_panel_wider_and_nothing_else() {
+    use panel::PanelMsg;
+    let mut w = Window::new(Fake::new());
+    let one = w.panel_width();
+    let _ = w.update(Msg::Panel(PanelMsg::Columns(true)));
+    assert!(w.panel_width() > one + panel::COLUMN_W - 1.0);
+    let _ = w.update(Msg::Panel(PanelMsg::Columns(false)));
+    assert_eq!(w.panel_width(), one);
+}

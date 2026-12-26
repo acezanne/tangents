@@ -160,6 +160,8 @@ mod bug_tests;
 pub mod inst_switch;
 pub mod drum_switch;
 mod panel;
+/// A plate parameter's value in words, as its slider in the panel says it (for the plugin's window).
+pub(crate) use panel::contraption::words_of as plate_words;
 mod panel_parts;
 pub mod parts;
 pub mod pattern;

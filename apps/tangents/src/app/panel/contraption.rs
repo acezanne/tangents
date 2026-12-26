@@ -104,7 +104,7 @@ fn part_words(id: &str, v: f32) -> String {
 }
 
 /// `p`'s value in words, as its slider says it.
-fn words_of(p: &ParamInfo, v: f32) -> String {
+pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
     match p.id {
         "level" | "drive" => format!("{v:+.1} db"),
         "mix" => format!("{v:.0}%"),

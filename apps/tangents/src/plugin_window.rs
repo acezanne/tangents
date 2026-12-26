@@ -15,12 +15,13 @@
 //! **Time.** Nothing tells a window in a host that a parameter moved or the plate sounded, so it
 //! looks: [`Window::subscription`] ticks, and each tick reads the link again.
 
+use crate::app::contraption::PlateTab;
 use crate::ui::contraption3d::{self, Hand, Handle};
 use crate::ui::controls;
 use crate::ui::place_pad::Mark;
 use crate::ui::theme;
 use crate::ui::xy::{self, XyInput};
-use iced::widget::{container, stack};
+use iced::widget::{container, row, stack};
 use iced::{Element, Length, Size, Subscription, Task, Theme};
 use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, hand};
 use soundcraft_dsp::plugins::plate;
@@ -32,7 +33,9 @@ use std::time::Duration;
 const LOOK: Duration = Duration::from_millis(33);
 /// The window's first size, and the least it is useful at (points).
 pub const SIZE: (f32, f32) = (1100.0, 680.0);
-pub const LEAST: (f32, f32) = (640.0, 420.0);
+/// The room the bar under the plate takes of the plate's place.
+const BAR_ROOM: f32 = 120.0;
+pub const LEAST: (f32, f32) = (760.0, 480.0);
 
 /// What a window needs of the plugin it is the window of. Called on the window's thread only;
 /// what it reaches is shared with the host's other threads.
@@ -64,6 +67,8 @@ pub enum Msg {
     Hand(Hand),
     /// A drag on what is placed at these two parameters.
     Mark(&'static [&'static str; 2], XyInput),
+    /// A control of the panel or the bar.
+    Panel(panel::PanelMsg),
     /// Nothing to do (a press on what cannot be moved).
     Idle,
 }
@@ -77,12 +82,18 @@ pub struct Window {
     /// How many of the hand's strikes were sent (1 … 127, round and round: the device takes a
     /// changed number as a new strike).
     sent: u8,
+    /// The panel's tab, whether it shows two columns, and whether notes move the exciters.
+    tab: PlateTab,
+    two: bool,
+    animate: bool,
+    /// The window's size (points), as the host last gave it.
+    size: (f32, f32),
 }
 
 impl Window {
     pub fn new(link: Arc<dyn Link>) -> Window {
         let plate = plate_of(link.as_ref());
-        Window { sounds: link.sounds(), link, live: true, plate, sent: 0 }
+        Window { sounds: link.sounds(), link, live: true, plate, sent: 0, tab: PlateTab::default(), two: false, animate: true, size: SIZE }
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
@@ -91,10 +102,15 @@ impl Window {
                 self.plate = plate_of(self.link.as_ref());
                 self.sounds = self.link.sounds();
                 if let Some((w, h)) = self.link.room() {
+                    self.size = (w.max(LEAST.0), h.max(LEAST.1));
                     return iced::window::resize(iced::window::Id::unique(), Size::new(w.max(LEAST.0), h.max(LEAST.1)));
                 }
             }
             Msg::Live(on) => self.live = on,
+            Msg::Panel(m) => {
+                self.panel_update(m);
+                self.plate = plate_of(self.link.as_ref());
+            }
             Msg::Hand(h) => {
                 self.sent = self.sent % 127 + 1;
                 for (controller, value) in hand_controls(h, self.sent) {
@@ -150,11 +166,12 @@ impl Window {
                 dark: theme::is_dark(),
                 handles,
                 sounds: self.sounds,
-                animate: true,
+                animate: self.animate,
                 set_off: Default::default(),
                 // (Nothing round it to dim: the window is its own.)
                 aura: 0.0,
-                room: [0.0; 4],
+                // (The bar lies over its foot.)
+                room: [0.0, 0.0, 0.0, BAR_ROOM],
                 back: theme::background(),
                 on_hand: Msg::Hand,
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
@@ -167,7 +184,14 @@ impl Window {
             ("schematic".to_string(), !self.live, Some(Msg::Live(false))),
         ]);
         let back = |_: &Theme| container::Style { background: Some(theme::background().into()), ..container::Style::default() };
-        stack![container(model).width(Length::Fill).height(Length::Fill).style(back), container(choice).padding(14)].into()
+        let bar = container(self.bar(self.size.0 - self.panel_width()))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .align_bottom(Length::Fill)
+            .padding(16);
+        let plate = stack![container(model).width(Length::Fill).height(Length::Fill).style(back), bar, container(choice).padding(14)];
+        row![plate, self.panel()].into()
     }
 
     pub fn theme(&self) -> Theme {
@@ -220,5 +244,6 @@ fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
     }
 }
 
+mod panel;
 #[cfg(test)]
 mod tests;
