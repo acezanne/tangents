@@ -14,6 +14,8 @@ use soundcraft_playback::Driver;
 
 const PAD: &str = "DualSense Wireless Controller";
 const CH: Channel = Channel::Inst(0);
+/// What the sticks and triggers move, of [`MOVED`].
+const PUSHED: [&str; 5] = [MOVED[0], MOVED[1], MOVED[2], MOVED[3], SIZE];
 
 struct Rig {
     a: Tangents,
@@ -86,14 +88,22 @@ impl Rig {
         self.send([true, false].map(|pressed| PadEvent::Button { pad: PAD.into(), button, pressed }).to_vec());
     }
 
-    /// What is set, of [`MOVED`].
+    fn press(&mut self, button: PadButton, pressed: bool) {
+        self.send(vec![PadEvent::Button { pad: PAD.into(), button, pressed }]);
+    }
+
+    /// What `id` is set to.
+    fn get(&self, id: &str) -> f32 {
+        match self.seat.slot {
+            Some(slot) => self.a.studio.fx_param(CH, slot, id),
+            None => self.a.studio.param_of(self.a.studio.synth, id),
+        }
+        .unwrap()
+    }
+
+    /// What is set, of [`PUSHED`].
     fn now(&self) -> [f32; 5] {
-        MOVED
-            .map(|id| match self.seat.slot {
-                Some(slot) => self.a.studio.fx_param(CH, slot, id),
-                None => self.a.studio.param_of(self.a.studio.synth, id),
-            })
-            .map(Option::unwrap)
+        PUSHED.map(|id| self.get(id))
     }
 
     fn set(&mut self, id: &'static str, v: f32) {
@@ -119,7 +129,7 @@ fn the_sticks_push_the_exciters_and_the_triggers_the_size_and_they_stay() {
     for insert in [false, true] {
         let mut r = rig(insert);
         assert!(r.a.holds_pad(CH, r.seat.slot.unwrap_or(INST_SLOT)), "insert {insert}: the icon holds the pad");
-        for id in MOVED {
+        for id in PUSHED {
             r.set(id, if id == SIZE { 100.0 } else { 0.5 });
         }
         let (was, steps) = (r.now(), r.steps());
@@ -263,5 +273,103 @@ fn they_move_what_is_automated_as_a_hand_on_the_panel_does() {
         r.tap(PadButton::West);
         assert_eq!(r.a.pad_rec(), PadRec::Shown, "insert {insert}: {:?}", r.a.status);
         assert_eq!(r.now(), was, "insert {insert}: a take goes back to where it began");
+    }
+}
+
+/// The touchpad's press switches snap back: a stick then holds its exciter away from where it was, a
+/// trigger the size, and let go they are exactly back, one undo step a push.
+#[test]
+fn with_snap_back_what_is_let_go_is_where_it_was() {
+    for insert in [false, true] {
+        let mut r = rig(insert);
+        for (id, v) in PUSHED.into_iter().zip([0.5, 0.3, 0.6, 0.5, 100.0]) {
+            r.set(id, v);
+        }
+        r.tap(PadButton::Touchpad);
+        assert!(r.a.plate_pad_snaps(r.seat), "insert {insert}");
+        let (was, steps) = (r.now(), r.steps());
+        r.hold([1.0, 0.0], [0.0, -0.6], [0.0, 1.0], 2);
+        let far = r.now();
+        assert_eq!(went(was, far), [1, 0, 0, -1, 1], "insert {insert}: {far:?}");
+        assert!(far[0] > 0.99, "pushed all the way it is at the edge at once");
+        (0..20).for_each(|_| r.tick());
+        assert_eq!(r.now(), far, "held, it is held there");
+        r.hold([0.4, 0.0], [0.0; 2], [0.6, 0.0], 2);
+        let near = r.now();
+        assert!(near[0] < far[0] && near[0] > was[0] && near[3] == was[3] && near[4] < was[4], "{near:?}");
+        r.rest();
+        assert_eq!(r.now(), was, "insert {insert}: back");
+        assert!(!r.a.plate_pad_moving());
+        assert_eq!(r.steps(), steps + 1);
+        // The icon off while it is pushed: back as well.
+        r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 3);
+        r.icon();
+        r.tick();
+        assert_eq!(r.now(), was);
+        r.rest();
+        r.icon();
+        r.tick();
+        // Switched off while it is pushed: it stays, from where it is.
+        r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 2);
+        r.tap(PadButton::Touchpad);
+        r.rest();
+        assert!(!r.a.plate_pad_snaps(r.seat) && r.now()[1] > 0.9, "{:?}", r.now());
+    }
+}
+
+/// The d-pad is the plate's while it holds the pad: a tap a step thicker or thinner, held on and on;
+/// across through the materials, round the end; never to another channel, as without the icon.
+#[test]
+fn the_d_pad_makes_the_plate_thicker_and_changes_its_material() {
+    for insert in [false, true] {
+        let mut r = rig(insert);
+        r.set(THICKNESS, 1.0);
+        let (steps, was) = (r.steps(), r.now());
+        r.tap(PadButton::DPadUp);
+        (0..20).for_each(|_| r.tick());
+        let tapped = r.get(THICKNESS);
+        assert!((1.15..1.4).contains(&tapped), "insert {insert}: {tapped}");
+        assert!(!r.a.plate_pad_moving() && r.steps() == steps + 1 && r.now() == was);
+        r.tap(PadButton::DPadDown);
+        (0..20).for_each(|_| r.tick());
+        assert!((r.get(THICKNESS) - 1.0).abs() < 1e-3, "as far back");
+        r.press(PadButton::DPadUp, true);
+        (0..60).for_each(|_| r.tick());
+        r.press(PadButton::DPadUp, false);
+        let held = r.get(THICKNESS);
+        (0..5).for_each(|_| r.tick());
+        assert!(held > 3.0 * tapped && r.get(THICKNESS) == held, "insert {insert}: {held}");
+        // Its materials.
+        r.set(MATERIAL, 0.0);
+        r.tap(PadButton::DPadRight);
+        assert_eq!(r.get(MATERIAL), 1.0);
+        r.tap(PadButton::DPadLeft);
+        r.tap(PadButton::DPadLeft);
+        let info = r.a.con_info(r.seat).unwrap().param(MATERIAL).unwrap();
+        assert_eq!(r.get(MATERIAL), info.max, "insert {insert}: round the end");
+        assert_eq!(r.a.status.as_ref().unwrap().0, format!("plate: {}", info.choices.last().unwrap()));
+        assert_eq!(r.a.tab(), CH);
+        r.icon();
+        r.tap(PadButton::DPadRight);
+        assert!(r.a.tab() != CH && r.get(MATERIAL) == info.max, "the icon off: the general controls again");
+    }
+}
+
+/// The sticks pressed go through their exciters' heads; the right one brings in the second first.
+#[test]
+fn the_sticks_pressed_change_the_exciters_heads() {
+    for insert in [false, true] {
+        let mut r = rig(insert);
+        r.set(HEADS[0], 0.0);
+        r.set(HEADS[1], 5.0);
+        r.tap(PadButton::LeftThumb);
+        assert_eq!(HEADS.map(|h| r.get(h)), [1.0, 5.0]);
+        r.tap(PadButton::RightThumb);
+        assert_eq!(HEADS.map(|h| r.get(h)), [1.0, 0.0], "insert {insert}: cork is the last");
+        r.set("exciters", 0.0);
+        r.tap(PadButton::RightThumb);
+        assert_eq!((r.get("exciters"), r.get(HEADS[1])), (1.0, 0.0));
+        r.tap(PadButton::RightThumb);
+        assert_eq!(r.get(HEADS[1]), 1.0);
     }
 }

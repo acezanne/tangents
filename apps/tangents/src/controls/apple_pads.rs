@@ -434,7 +434,9 @@ fn read(c: &GCController, motion: bool) -> Option<Reading> {
     let sticks = [pad_xy(&ls), pad_xy(&rs)];
     let triggers = [button(&lt).value, button(&rt).value];
     let motion = if motion { motion_of(c).and_then(|m| motion_reading(&m)) } else { None };
-    Some(Reading { name: name_of(c), sticks, triggers, buttons, motion, touch: touchpad(g) })
+    let (touch, pressed) = touchpad(g).unzip();
+    buttons.extend(pressed.flatten().map(|b| (PadButton::Touchpad, b)));
+    Some(Reading { name: name_of(c), sticks, triggers, buttons, motion, touch })
 }
 
 fn motion_reading(m: &GCMotion) -> Option<([f64; 3], f64)> {
@@ -474,8 +476,8 @@ fn sensors_state(c: &GCController) -> String {
     )
 }
 
-/// The touchpad of a DualSense or a DualShock 4 (two fingers), if `g` is one.
-fn touchpad(g: Retained<GCExtendedGamepad>) -> Option<[FingerReading; 2]> {
+/// The touchpad of a DualSense or a DualShock 4 (two fingers, and its press), if `g` is one.
+fn touchpad(g: Retained<GCExtendedGamepad>) -> Option<([FingerReading; 2], Option<ButtonReading>)> {
     let finger = |d: &GCControllerDirectionPad, b: Option<&GCControllerButtonInput>, first: bool| {
         let (x, y) = pad_xy(d);
         // A finger on the pad: its surface reads as touched (the first finger), or it is off the
@@ -487,13 +489,13 @@ fn touchpad(g: Retained<GCExtendedGamepad>) -> Option<[FingerReading; 2]> {
         Ok(ds) => {
             // SAFETY: read-only getters of a live DualSense profile's touchpad elements.
             let (p, s, b) = unsafe { (ds.touchpadPrimary(), ds.touchpadSecondary(), ds.touchpadButton()) };
-            Some([finger(&p, Some(&b), true), finger(&s, None, false)])
+            Some(([finger(&p, Some(&b), true), finger(&s, None, false)], Some(button(&b))))
         }
         Err(g) => {
             let d4 = g.downcast::<GCDualShockGamepad>().ok()?;
             // SAFETY: read-only getters of a live DualShock 4 profile's touchpad elements.
             let (p, s, b) = unsafe { (d4.touchpadPrimary(), d4.touchpadSecondary(), d4.touchpadButton()) };
-            Some([finger(p.as_deref()?, b.as_deref(), true), finger(s.as_deref()?, None, false)])
+            Some(([finger(p.as_deref()?, b.as_deref(), true), finger(s.as_deref()?, None, false)], b.as_deref().map(button)))
         }
     }
 }

@@ -29,7 +29,7 @@ use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 pub const PLATE_ID: &str = "tg-plate";
 
 /// The sheet's materials, by name (`MATERIALS`' order; a test holds them together).
-pub static STUFFS: [&str; 8] = ["rubber", "plastic", "wood", "glass", "steel", "copper", "aluminum", "gold"];
+pub static STUFFS: [&str; 9] = ["rubber", "plastic", "wood", "glass", "steel", "copper", "aluminum", "gold", "cork"];
 /// One or two of something.
 pub static COUNTS: [&str; 2] = ["one", "two"];
 

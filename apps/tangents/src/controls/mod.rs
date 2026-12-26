@@ -114,10 +114,12 @@ pub enum PadButton {
     DPadDown,
     DPadLeft,
     DPadRight,
+    /// A touchpad pressed until it clicks (read through Apple's GameController only).
+    Touchpad,
 }
 
 impl PadButton {
-    pub const ALL: [PadButton; 15] = [
+    pub const ALL: [PadButton; 16] = [
         PadButton::South,
         PadButton::East,
         PadButton::North,
@@ -133,6 +135,7 @@ impl PadButton {
         PadButton::DPadDown,
         PadButton::DPadLeft,
         PadButton::DPadRight,
+        PadButton::Touchpad,
     ];
 
     pub fn label(self) -> &'static str {
@@ -152,6 +155,7 @@ impl PadButton {
             PadButton::DPadDown => "d-pad down",
             PadButton::DPadLeft => "d-pad left",
             PadButton::DPadRight => "d-pad right",
+            PadButton::Touchpad => "touchpad press",
         }
     }
 }
