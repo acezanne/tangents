@@ -20,6 +20,7 @@
 //! What floats, the tab and the bench's part shown and the name being typed are UI state only (not saved).
 
 use super::mixer::{MixMsg, Target};
+use super::plate_pad::PlatePad;
 use super::{Message, Tangents};
 use crate::contraptions::{self, Saved};
 use crate::model::matrix::Target as Axis;
@@ -148,6 +149,10 @@ pub enum ConMsg {
     Choose(Seat, &'static str, f32),
     /// tg-workshop's body `i` made of `MATERIALS[k]`.
     Material(Seat, usize, usize),
+    /// What a gamepad pushes on a tg-plate goes on, or is let go, and an exciter set off by one (see
+    /// `plate_pad`).
+    PadPush(XyInput),
+    PadStrike(Seat, usize),
     /// Whose notes strike it: another track (and which of its notes), or none, its own.
     Source(Seat, Option<(TrackId, Option<u8>)>),
     /// No notes strike it: only clicks on its model, and those kept.
@@ -189,6 +194,8 @@ pub struct ContraptionState {
     /// The plucks and knocks sent so far (each goes out with a value of its own: a controller
     /// that does not change does nothing).
     pub(super) sent: u8,
+    /// tg-plate's gamepad.
+    pub(super) pad: PlatePad,
 }
 
 impl ContraptionState {
@@ -350,6 +357,8 @@ impl Tangents {
                     let _ = self.hot_msg(super::hotspots::HotMsg::Via(seat.ch, Box::new(seat.pad(ids, input))));
                 }
             }
+            ConMsg::PadPush(input) => self.plate_pad_push(input),
+            ConMsg::PadStrike(seat, e) => self.plate_pad_strike(seat, e),
             ConMsg::Choose(seat, id, v) => self.con_set(seat, "contraption", &[(id, v)]),
             ConMsg::Material(seat, i, k) => {
                 let ids = [
@@ -447,7 +456,7 @@ impl Tangents {
     }
 
     /// What the hand did, to the device in `slot` of track `t` (its instrument: none).
-    fn con_hand(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+    pub(super) fn con_hand(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
         let ch = self.studio.audition_channel(t);
         let device = slot.map_or(hand::INSTRUMENT, |s| u8::try_from(s).unwrap_or(hand::INSTRUMENT - 1).min(hand::INSTRUMENT - 1));
         self.contraption.sent = self.contraption.sent % 127 + 1;
@@ -565,6 +574,7 @@ impl Tangents {
             handles: Self::con_handles(&c, plate, insert),
             sounds: self.con_sounds(track, seat),
             animate: self.contraption.animate,
+            set_off: self.contraption.pad.struck,
             aura: if arranging { self.contraption.aura } else { 0.0 },
             room,
             back: theme::background(),
@@ -585,12 +595,14 @@ impl Tangents {
     /// `workshop` (the first instrument plays tg-workshop), `workshop:<preset>` (so, with one of
     /// its own presets by number), `workshop-<bench>` (so, that part of the bench); each with
     /// `-open` after it: its contraption floating. `plate-manually`, `plate-fx-manually`: struck
-    /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played.
+    /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played;
+    /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held.
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
         let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
         let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));
+        let (what, pad) = what.strip_suffix("-pad").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
         let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
         let t = self.studio.synth;
@@ -620,6 +632,12 @@ impl Tangents {
         if manually {
             self.con_msg(ConMsg::Manually(seat));
             self.con_msg(ConMsg::Tab(PlateTab::Exciters));
+        }
+        if pad {
+            self.con_msg(ConMsg::Choose(seat, "exciters", 1.0));
+            self.con_msg(ConMsg::Tab(PlateTab::Exciters));
+            self.pad_map.shown = Some(super::pad_map::made_up_pad());
+            let _ = self.update(Message::PadMap(super::pad_map::PadMapMsg::Toggle(ch, seat.slot.unwrap_or(super::pad_map::INST_SLOT))));
         }
         if let (true, Some(slot)) = (sounding, seat.slot) {
             let r = ContraptionReading { shake: 0.4, ..ContraptionReading::default() };

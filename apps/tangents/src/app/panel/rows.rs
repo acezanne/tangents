@@ -237,6 +237,11 @@ impl Tangents {
                 let extras = self.pad_icon(s.ch, crate::app::pad_map::INST_SLOT).into_iter().collect();
                 (words(kind.words().to_string()), extras)
             }
+            // Its gamepad icon, as an effect's.
+            RowKind::Plate => {
+                let extras = self.pad_icon(s.ch, crate::app::pad_map::INST_SLOT).into_iter().collect();
+                (words(kind.words().to_string()), extras)
+            }
             RowKind::PopStick => (words(kind.words().to_string()), vec![self.pop_out_button(s.track)]),
             RowKind::DrumPad => {
                 let pad = ROWS.get(self.view.pad).copied().unwrap_or("bd");

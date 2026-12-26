@@ -374,7 +374,9 @@ impl Tangents {
         } else {
             "knock or pull it · drag the marks · scroll to scale it"
         };
-        let head = row![text(d.info.name).type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint), space().width(Length::Fill), close]
+        // (tg-plate's gamepad icon, here too: the panel may be folded away.)
+        let pad = self.pad_icon(seat.ch, seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT));
+        let head = row![text(d.info.name).type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint), space().width(Length::Fill), pad, close]
             .spacing(10)
             .align_y(Alignment::Center);
         let mut col = Column::new().spacing(5).push(head);

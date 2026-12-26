@@ -31,6 +31,10 @@
 //! has it instead of over its whole range, so let go the device sounds as the panel shows it;
 //! the panel's controls go on setting (and storing) the values while the pad plays around them.
 //!
+//! **By hand** (tg-plate): its layout has no bindings. Its sticks and triggers move parameters on from
+//! where they are and leave them there, as a hand on the panel's controls does (see `plate_pad`);
+//! the icon, the hold on the pad and the record button are the same.
+//!
 //! **Gyro → sends** (tg-chop): with its switch on, while the pad is held, the pad's motion moves
 //! this track's two aux sends: rolling it (tilt across) send 1, pitching it (tilt toward) send
 //! 2. Relative: each send starts where it is and moves as the pad tilts from where it was when
@@ -45,6 +49,7 @@ use crate::controls::{Axis, Control, PadButton, PadInput, PadMotion, Side, Stick
 use crate::model::matrix::{Slot, Target, What};
 use crate::model::mix::Channel;
 use serde::{Deserialize, Serialize};
+use soundcraft_dsp::plugins::plate::PLATE_ID;
 use soundcraft_mix::{ModConnection, ModLink};
 use std::sync::Arc;
 
@@ -66,6 +71,15 @@ pub struct Layout {
     /// rather than over its whole range; the panel's own controls keep setting the values
     /// (stored, undoable) while the pad plays around them, and its pads never spring.
     pub relative: bool,
+    /// What the app moves with the pad itself, not by a live connection each (see `plate_pad`).
+    pub by_hand: Option<ByHand>,
+}
+
+/// Parameters the app moves with a pad itself.
+pub struct ByHand {
+    pub params: &'static [&'static str],
+    /// Which input does what, for the icon's tooltip.
+    pub how: &'static str,
 }
 
 const fn stick(side: Side, axis: Axis) -> PadInput {
@@ -91,6 +105,7 @@ pub static CHOP: Layout = Layout {
     gyro: true,
     held: "held by tg-chop",
     relative: false,
+    by_hand: None,
 };
 
 /// tg-sunnnnnnn: its panel's row as the pad's (slider, pad, pad, slider): the left trigger the
@@ -111,6 +126,7 @@ pub static SUNNNNNNN: Layout = Layout {
     gyro: false,
     held: "held by tg-sunnnnnnn",
     relative: true,
+    by_hand: None,
 };
 
 /// tg-noise (an instrument, so its device's slot is [`INST_SLOT`]): its panel's row as the pad's
@@ -136,6 +152,19 @@ pub static NOISE: Layout = Layout {
     gyro: false,
     held: "held by tg-noise",
     relative: false,
+    by_hand: None,
+};
+
+/// tg-plate, an instrument's or an insert's: the sticks push its exciters about, the bumpers set them
+/// off, the triggers change its size. Not live connections: what they move stays where it is left (see
+/// `plate_pad`).
+pub static PLATE: Layout = Layout {
+    plugin: PLATE_ID,
+    bindings: &[],
+    gyro: false,
+    held: "held by tg-plate",
+    relative: true,
+    by_hand: Some(ByHand { params: &super::plate_pad::MOVED, how: "sticks: move exciters 1 and 2 · l1 r1: set them off · l2 r2: smaller, bigger" }),
 };
 
 /// A binding's parameter that is main's aux solo instead (a switch of the matrix's).
@@ -145,11 +174,11 @@ pub const INST_SLOT: usize = 255;
 
 /// The layout a device declares, if any.
 pub fn layout(plugin: &str) -> Option<&'static Layout> {
-    [&CHOP, &SUNNNNNNN, &NOISE].into_iter().find(|l| l.plugin == plugin)
+    [&CHOP, &SUNNNNNNN, &NOISE, &PLATE].into_iter().find(|l| l.plugin == plugin)
 }
 
 /// The matrix slot of a device at `slot` holding `plugin`.
-fn slot_of(slot: u8, plugin: &str) -> Slot {
+pub(super) fn slot_of(slot: u8, plugin: &str) -> Slot {
     if usize::from(slot) == INST_SLOT { Slot::Instrument } else { Slot::Insert { slot, plugin: plugin.to_string() } }
 }
 
@@ -649,7 +678,7 @@ impl Tangents {
         use crate::ui::theme;
         use iced::widget::{button, container, text, tooltip};
         let plugin = self.plugin_at(ch, slot)?;
-        layout(&plugin)?;
+        let how = layout(&plugin)?.by_hand.as_ref().map(|b| b.how);
         let armed = self.pad_device(ch, slot).is_some_and(|d| d.armed);
         let held = self.holds_pad(ch, slot);
         let color = if held {
@@ -670,6 +699,7 @@ impl Tangents {
             (false, _, None) => "no gamepad connected: arm it, and the first one connected drives this panel".into(),
             _ => "map the first gamepad to this panel's controls".into(),
         };
+        let words = how.into_iter().fold(words, |words, how| format!("{words}\n{how}"));
         let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
         Some(tooltip(b, tip, tooltip::Position::Bottom).gap(4).into())
     }

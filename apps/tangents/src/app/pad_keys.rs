@@ -37,7 +37,7 @@ use super::movement::PadRec;
 use super::{Message, Tangents};
 use crate::controls::pads::canonical;
 use crate::controls::{Control, PadButton, PadInput};
-use crate::model::matrix::{Slot, Target, What};
+use crate::model::matrix::{Target, What};
 use crate::model::mix::Channel;
 use iced::Task;
 use std::time::Instant;
@@ -87,6 +87,11 @@ impl Tangents {
         let mut out = Vec::new();
         for c in self.ctl.controls.hub.take_presses() {
             let Control::Pad { pad: Some(pad), input: PadInput::Button { button } } = c else { continue };
+            // A tg-plate's bumpers, while it holds the pad.
+            if let Some(struck) = self.plate_pad_press(&pad, button) {
+                out.extend(struck);
+                continue;
+            }
             if KEYS.contains(&button) && self.pad_keys_on(&pad) && !self.pad_key_claimed(&pad, button) {
                 out.push(Message::PadKey(pad, button));
             }
@@ -189,9 +194,10 @@ impl Tangents {
     pub(super) fn pad_targets(&self, pad: &str) -> Option<Vec<Target>> {
         let h = self.pad_holder().filter(|h| canonical(&h.pad) == canonical(pad))?;
         let l = super::pad_map::layout(h.layout)?;
-        let slot = Slot::Insert { slot: h.slot, plugin: h.layout.to_string() };
+        let slot = super::pad_map::slot_of(h.slot, h.layout);
+        let params = l.bindings.iter().map(|b| b.param).chain(l.by_hand.iter().flat_map(|b| b.params).copied());
         let mut out: Vec<Target> =
-            l.bindings.iter().map(|b| Target { track: h.track, what: What::Param { slot: slot.clone(), param: b.param.to_string() } }).collect();
+            params.map(|p| Target { track: h.track, what: What::Param { slot: slot.clone(), param: p.to_string() } }).collect();
         if h.gyro {
             out.extend(super::pad_map::GYRO.iter().map(|(_, n)| Target { track: h.track, what: What::Send { n: *n } }));
         }
