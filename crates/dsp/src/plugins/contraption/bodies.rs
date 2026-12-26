@@ -25,6 +25,9 @@ const HIGHEST: f64 = TAU * 16_000.0;
 /// The shapes along a side the springs are reckoned into: past these the stiffest are nothing
 /// against the body itself.
 const HELD: usize = 32;
+/// The seats kept empty between a body's low modes and its thinned ones, whose numbers go up and
+/// down with its size: none is handed from one kind to the other while it still sounds.
+pub const GAP: usize = 64;
 /// How far a string is stretched, as a share of its length (what sets its tension).
 const STRETCH: f64 = 0.003;
 /// A microphone's patch: how far from its middle it still hears, as a share of the side.
@@ -32,7 +35,8 @@ pub const PATCH: f64 = 0.18;
 
 /// One mode: the frequency it has of its own (rad/s), its shapes along the two sides, how far
 /// the springs under the body reach into it (the sum over them of its shape squared, over the
-/// mass), and how many modes it stands for.
+/// mass), how many modes it stands for, and its seat: the number it keeps while the body changes a
+/// little at a time (below its body's budget and [`GAP`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mode {
     pub omega: f64,
@@ -40,6 +44,7 @@ pub struct Mode {
     pub j: u16,
     pub held: f64,
     pub stands_for: f32,
+    pub seat: u16,
 }
 
 impl Mode {
@@ -248,7 +253,14 @@ impl Modes {
 
     fn push(&mut self, omega: f64, i: usize, j: usize, stands_for: f32) {
         if self.list.len() < self.list.capacity() && omega.is_finite() {
-            self.list.push(Mode { omega, i: i.min(ALONG - 1) as u16, j: j.min(ALONG - 1) as u16, held: 0.0, stands_for });
+            self.list.push(Mode {
+                omega,
+                i: i.min(ALONG - 1) as u16,
+                j: j.min(ALONG - 1) as u16,
+                held: 0.0,
+                stands_for,
+                seat: self.list.len() as u16,
+            });
         }
     }
 
@@ -285,13 +297,19 @@ impl Modes {
                 }
             }
         }
-        self.list.sort_unstable_by(|a, b| a.omega.total_cmp(&b.omega));
+        // (Those as good as alike, as the motions as a whole or a square's two ways round, always the same way
+        // round: what is computed of them differs by a hair from size to size, and each keeps its seat.)
+        let place = |m: &Mode| ((m.omega / f.low * 1e6).round() as u64, m.i, m.j);
+        self.list.sort_unstable_by_key(place);
         self.list.truncate(budget);
-        let left = budget - self.list.len();
+        self.list.iter_mut().enumerate().for_each(|(i, m)| m.seat = i as u16);
+        // (No more than there are up there.)
+        let left = (budget - self.list.len()).min((dense * (top - knee)) as usize);
         if knee >= top || left == 0 {
             return;
         }
-        // The rest: evenly in pitch from the knee to the top, the direction by the golden ratio.
+        // The rest: evenly in pitch from the knee to the top, the direction by the golden ratio. They sit
+        // from the last seat down: when there is one more or less of them, it is the highest.
         let span = (top / knee).ln();
         for n in 0..left {
             let want = knee * (span * (n as f64 + 0.5) / left as f64).exp();
@@ -302,6 +320,9 @@ impl Modes {
             let omega = f.omega(i, j);
             if omega < top && omega > 0.5 * knee {
                 self.push(omega, i, j, (dense * want * span / left as f64).max(1.0) as f32);
+                if let Some(m) = self.list.last_mut() {
+                    m.seat = (budget + GAP - 1 - n) as u16;
+                }
             }
         }
     }
