@@ -106,11 +106,39 @@ pub struct Run {
     pub steps: Vec<Step>,
     pub beats: f64,
     pub anchor: f64,
+    /// A structure's turns: the song part playing from each beat of the cycle (none: a
+    /// progression row), ascending, the first at 0. Empty: no structure.
+    pub turns: Turns,
 }
+
+/// Which song part plays from which beat (see [`Run::turns`]).
+pub type Turns = Vec<(f64, Option<u64>)>;
 
 impl Run {
     pub fn of(s: &Section, anchor: f64) -> Run {
-        Run { steps: s.steps.clone(), beats: s.beats.max(1e-9), anchor }
+        Run { steps: s.steps.clone(), beats: s.beats.max(1e-9), anchor, turns: Turns::new() }
+    }
+
+    /// The turn at song beat `song`: its place among them, and the beats since it began.
+    fn turn(&self, song: f64) -> Option<(usize, f64)> {
+        let phase = self.phase(song);
+        // (A hair before the cycle's end is its start.)
+        let phase = if self.beats - phase < 1e-9 { 0.0 } else { phase };
+        let i = self.turns.partition_point(|t| t.0 <= phase + 1e-9).checked_sub(1)?;
+        Some((i, (phase - self.turns[i].0).max(0.0)))
+    }
+
+    /// The song part a structure plays at song beat `song`, and the beats since its turn began.
+    pub fn turn_at(&self, song: f64) -> Option<(u64, f64)> {
+        let (i, since) = self.turn(song)?;
+        self.turns[i].1.map(|id| (id, since))
+    }
+
+    /// The song beat a structure's next turn begins at, after `song`.
+    pub fn next_turn(&self, song: f64) -> Option<f64> {
+        let (i, since) = self.turn(song)?;
+        let end = self.turns.get(i + 1).map_or(self.beats, |t| t.0);
+        Some(song + end - self.turns[i].0 - since)
     }
 
     /// Beats into the cycle at song beat `song`.

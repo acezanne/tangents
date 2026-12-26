@@ -4,6 +4,7 @@ use super::*;
 use crate::model::chord_params::ChordParam;
 use crate::model::matrix::{Cycle, Source as RowSource, Target, What};
 use crate::model::movement;
+use crate::model::structures::{Item, PartRef, Structure};
 use soundcraft_mix::ModParam;
 
 /// A curve row on `t` through `pts` (x 0…1 over a cycle of `beats`), tied to `parts`.
@@ -251,4 +252,161 @@ fn alt_digits_play_the_parts_and_alt_backquote_none() {
     assert_eq!(key(&mut r, Some(7)), Some(2), "it plays on");
     assert_eq!(key(&mut r, None), None);
     assert!(!crate::app::keys::passes_text_fields(&Message::Section(SectionMsg::Key(Some(0)))), "typing keeps its keys");
+}
+
+/// Parts A (I V, two bars) and B (V, a bar), and a structure of `items`.
+fn structured(r: &mut Rig, items: &[(PartRef, u32)]) {
+    let step = |at: f64, d: usize| Step { at, sound: sound(Some(d), 0) };
+    let mut row = crate::model::progressions::Progression { id: 1, name: "row 1".into(), blocks: Vec::new() };
+    row.insert(0, abs_sound(5, false).pick.unwrap().abs.unwrap(), 4.0);
+    r.a.projects.set_progressions(vec![row]);
+    r.a.projects.set_sections(vec![
+        Section { id: 1, name: "A".into(), beats: 8.0, steps: vec![step(0.0, 0), step(4.0, 4)] },
+        Section { id: 2, name: "B".into(), beats: 4.0, steps: vec![step(0.0, 4)] },
+    ]);
+    let items = items.iter().map(|&(part, times)| Item { part, times }).collect();
+    r.a.projects.set_structures(vec![Structure { id: 1, name: "structure 1".into(), items }]);
+    let mut field = r.a.projects.meta.chords.clone();
+    field.timing = Timing::Now;
+    r.a.projects.set_chords(field);
+}
+
+fn play_structure(r: &mut Rig) {
+    let _ = r.a.update(Message::Section(SectionMsg::PlayStructure(1)));
+}
+
+/// Longer than A, so a second time round is told from the first.
+const LONG: [(f64, f32); 2] = [(0.0, 0.1), (1.0, 0.7)];
+
+#[test]
+fn a_parts_automation_acts_through_its_turns_in_a_structure_as_when_it_plays_alone() {
+    let mut r = rig(4);
+    let (a, b) = (PartRef::Part(1), PartRef::Part(2));
+    structured(&mut r, &[(a, 2), (PartRef::Row(1), 1), (b, 1), (a, 1)]);
+    let mut alone = rig(4);
+    structured(&mut alone, &[]);
+    for r in [&mut r, &mut alone] {
+        let on_volume = volume(r);
+        curve(&mut r.a, on_volume, &LONG, 16.0, &[1]);
+    }
+    play_structure(&mut r);
+    let _ = alone.a.update(Message::Section(SectionMsg::Play(1)));
+    let level = |r: &Rig, b: f64| moved(r, &ModParam::Volume, b);
+    let near = |a: Option<f32>, b: Option<f32>| (a.unwrap() - b.unwrap()).abs() < 0.05;
+    // A twice: one run of its curve, as alone.
+    for at in [0.5, 7.5, 8.5, 15.5] {
+        run(&mut r, at);
+        run(&mut alone, at);
+        assert!(near(level(&r, at), level(&alone, at)), "at {at}");
+    }
+    assert!(level(&r, 15.9).is_some() && level(&r, 16.0).is_none(), "told ahead: over on the sample the row begins");
+    run(&mut r, 18.0);
+    assert_eq!((level(&r, 18.0), r.a.set_now().part), (None, None), "a row has none");
+    run(&mut r, 21.0);
+    assert_eq!((level(&r, 21.0), r.a.set_now().part.map(|p| p.0)), (None, Some(2)), "nor has B");
+    let selector = Target { track: 0, what: What::Part };
+    let shown = crate::model::matrix::zone_middle(2, r.a.selector_options(&What::Part));
+    assert_eq!(r.a.target_travel(&selector), Some(shown), "the part selector shows B");
+    assert!(level(&r, 23.9).is_none() && level(&r, 24.0).is_some(), "A's turn again");
+    let mut again = rig(4);
+    structured(&mut again, &[]);
+    let on_volume = volume(&again);
+    curve(&mut again.a, on_volume, &LONG, 16.0, &[1]);
+    let _ = again.a.update(Message::Section(SectionMsg::Play(1)));
+    run(&mut again, 3.0);
+    run(&mut r, 27.0);
+    assert!(near(level(&r, 27.0), level(&again, 3.0)), "from the curve's start");
+    // Round again, and stopped.
+    run(&mut r, 33.0);
+    assert_eq!(r.a.set_now().part.map(|p| (p.0, (p.1 * 100.0).round())), Some((1, 100.0)));
+    let _ = r.a.update(Message::Section(SectionMsg::Cancel));
+    r.a.mod_part_tick();
+    assert_eq!(level(&r, 33.5), None);
+}
+
+#[test]
+fn a_chord_setting_tied_to_a_part_steps_with_its_turn_live_as_in_the_mixdown() {
+    let mut r = rig(4);
+    // (A ends on the chord B begins with: only the setting changes there.)
+    structured(&mut r, &[(PartRef::Part(1), 1), (PartRef::Part(2), 1)]);
+    curve(&mut r.a, on(ChordParam::Rule), &[(0.0, 0.5), (1.0, 0.5)], 4.0, &[2]);
+    play_structure(&mut r);
+    let s = r.a.line_section(Line::Structure(1)).unwrap();
+    let (init, _, changes) = r.a.line_plan(Line::Structure(1), &s, 3);
+    let lead = r.lead;
+    let mine: Vec<_> = changes.iter().filter(|c| c.track == lead).collect();
+    let beats: Vec<f64> = mine.iter().map(|c| (c.at as f64 / r.spb()).round()).take(4).collect();
+    assert_eq!(beats, [4.0, 8.0, 12.0, 16.0]);
+    let mut now = init.iter().find(|m| m.0 == lead).map(|m| m.1).unwrap();
+    let mut k = 0;
+    while r.beat < 40.0 {
+        let next = r.beat + 0.05;
+        let to = F0 + (next * r.spb()).round() as i64;
+        while let Some(c) = mine.get(k).filter(|c| F0 + c.at < to) {
+            for p in [48u8, 60, 62, 64, 65, 67, 71] {
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at - 1)), now.strong[usize::from(p)], "before {}", c.at);
+                assert_eq!(r.a.chords.maps.map(lead, p, true, Some(F0 + c.at)), c.maps.strong[usize::from(p)], "on {}", c.at);
+            }
+            now = c.maps;
+            k += 1;
+        }
+        tick(&mut r, next);
+    }
+    assert!(k >= 9, "{k}");
+}
+
+#[test]
+fn a_structures_mixdown_plays_its_parts_rows_in_their_turns_only() {
+    use crate::app::export::{ExportMsg, What as Render};
+    let mut r = rig(1);
+    structured(&mut r, &[(PartRef::Part(1), 1), (PartRef::Part(2), 1)]);
+    let of = |r: &mut Rig, what: Render, line: Line| {
+        let _ = r.a.update(Message::Export(ExportMsg::What(what)));
+        let _ = r.a.update(Message::Export(ExportMsg::Which(line)));
+        mixdown(&mut r.a).swap_remove(0)
+    };
+    let all = |r: &mut Rig| of(r, Render::Structure, Line::Structure(1));
+    let plain = all(&mut r);
+    let on_volume = volume(&r);
+    let row = curve(&mut r.a, on_volume, &LONG, 16.0, &[1]);
+    let tied = all(&mut r);
+    let part = of(&mut r, Render::Part, Line::Part(1));
+    let at = |b: f64| (b * r.spb()) as usize;
+    let far = |a: &[f32], b: &[f32], from: f64, to: f64| a[at(from)..at(to)].iter().zip(&b[at(from)..at(to)]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(far(&tied, &part, 0.0, 7.9) < 1e-6, "A's stretch is A's own mixdown: {}", far(&tied, &part, 0.0, 7.9));
+    assert!(far(&tied, &plain, 0.0, 7.9) > 1e-2, "its curve is heard");
+    assert!(far(&tied, &plain, 8.1, 11.9) < 1e-4, "and not under B: {}", far(&tied, &plain, 8.1, 11.9));
+    // Playing with the song, the arrangement's mixdown holds the same.
+    let r = &mut r;
+    play_structure(r);
+    let _ = r.a.update(Message::Export(ExportMsg::What(Render::Arrangement)));
+    let playing = mixdown(&mut r.a).swap_remove(0);
+    let spb = r.spb();
+    let n = (11.9 * spb) as usize;
+    assert!(playing[..n].iter().zip(&tied[..n]).all(|(a, b)| (a - b).abs() < 1e-6));
+    // Tied to B: the other way round.
+    r.a.tie_row(row, Some(2));
+    r.a.tie_row(row, Some(1));
+    let b = all(r);
+    let differ = |from: f64, to: f64| b[(from * spb) as usize..(to * spb) as usize].iter().zip(&plain[(from * spb) as usize..]).any(|(a, b)| (a - b).abs() > 1e-3);
+    assert!(!differ(0.0, 7.9) && differ(8.1, 11.9));
+}
+
+#[test]
+fn a_structure_stays_chosen_over_a_stop_as_a_part_does() {
+    let mut r = rig(4);
+    structured(&mut r, &[(PartRef::Part(1), 1), (PartRef::Part(2), 1)]);
+    play_structure(&mut r);
+    run(&mut r, 9.0);
+    r.a.sections.fake = None;
+    let _ = r.a.super_follow(Instant::now());
+    r.a.sections_tick();
+    r.a.mod_part_tick();
+    assert_eq!(r.a.row_driving(), Some(Line::Structure(1)));
+    // Again from its start.
+    tick(&mut r, 16.0);
+    tick(&mut r, 17.0);
+    assert_eq!(r.a.set_now().part.map(|p| (p.0, (p.1 * 100.0).round())), Some((1, 100.0)));
+    let _ = r.a.update(Message::Section(SectionMsg::Key(None)));
+    assert_eq!(r.a.row_driving(), None);
 }

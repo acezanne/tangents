@@ -396,7 +396,8 @@ impl Tangents {
                     self.sounding_pick().and_then(|p| p.abs.as_ref()).and_then(|a| pad.iter().position(|c| c == a)).map_or(0, |i| i + 1)
                 }
                 What::Chord => self.sounding_pick().map_or(0, |p| p.degree + 1),
-                _ => self.part_playing().and_then(|id| self.projects.meta.sections.iter().position(|s| s.id == id)).map_or(0, |i| i + 1),
+                // (In a structure, the part whose turn it is.)
+                _ => self.part_playing().or_else(|| self.set_now().part.map(|p| p.0)).and_then(|id| self.projects.meta.sections.iter().position(|s| s.id == id)).map_or(0, |i| i + 1),
             };
             return Some(crate::model::matrix::zone_middle(i, self.selector_options(&t.what)));
         }

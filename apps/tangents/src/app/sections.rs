@@ -41,7 +41,7 @@ use super::chord_auto::SetAt;
 use crate::model::chord_params::{Over, Set};
 use crate::model::chords::{self, Timing};
 use crate::model::structures::{self, Line, PartRef};
-use crate::model::sections::{self as sec, Fit, Run, Section, Sounding, Step};
+use crate::model::sections::{self as sec, Fit, Run, Section, Sounding, Step, Turns};
 use crate::state::Popup;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu;
@@ -136,15 +136,22 @@ pub struct Cued {
 impl Cued {
     /// It is `steps` over `beats` now, if it was not: on at the place in it reached at song beat
     /// `at` (none: it has not begun).
-    fn run_on(&mut self, steps: &[Step], beats: f64, at: Option<f64>) {
+    fn run_on(&mut self, steps: &[Step], beats: f64, turns: &Turns, at: Option<f64>) {
         let r = &mut self.run;
-        if r.steps == steps && (r.beats - beats).abs() <= 1e-9 {
+        if r.steps == steps && (r.beats - beats).abs() <= 1e-9 && r.turns == *turns {
             return;
         }
         if let Some(beat) = at {
             r.anchor = beat - r.phase(beat);
         }
         (r.steps, r.beats) = (steps.to_vec(), beats.max(1e-9));
+        r.turns.clone_from(turns);
+    }
+
+    /// The part playing in it at song beat `song` (a structure's: the one whose turn it is), and
+    /// the beats since that began.
+    pub fn part_at(&self, song: f64) -> Option<(u64, f64)> {
+        self.id.map(|id| (id, song - self.run.anchor)).or_else(|| self.run.turn_at(song))
     }
 }
 
@@ -186,7 +193,17 @@ impl Play {
     /// The part playing at song beat `song`, and the beats since its first cycle began.
     pub fn part_at(&self, song: f64) -> Option<(u64, f64)> {
         let c = self.next.as_ref().filter(|n| song >= n.0 - 1e-9).map_or(&self.now, |n| &n.1);
-        c.id.map(|id| (id, song - c.run.anchor))
+        c.part_at(song)
+    }
+
+    /// The part to come: from which song beat, and what it is cued as there (another chosen, or
+    /// a structure's next turn; the same one may begin again).
+    pub fn part_next(&self) -> Option<(f64, Option<(u64, f64)>)> {
+        let turn = self.now.run.next_turn(self.beat);
+        match &self.next {
+            Some((from, c)) if turn.is_none_or(|t| *from <= t + 1e-9) => Some((*from, c.part_at(*from))),
+            _ => turn.map(|t| (t, self.now.part_at(t))),
+        }
     }
 
     /// The progression row or structure heard (or coming), if any.
@@ -201,11 +218,11 @@ impl Play {
 
     /// Progression row or structure `id` plays on as `steps` over `beats` from now (it was changed), at the
     /// place in it reached.
-    fn row_changed(&mut self, id: Line, steps: &[Step], beats: f64) {
+    fn row_changed(&mut self, id: Line, steps: &[Step], beats: f64, turns: &Turns) {
         let beat = self.beat;
         for (c, coming) in std::iter::once((&mut self.now, false)).chain(self.next.as_mut().map(|n| (&mut n.1, true))) {
             if c.row == Some(id) {
-                c.run_on(steps, beats, (!coming).then_some(beat));
+                c.run_on(steps, beats, turns, (!coming).then_some(beat));
             }
         }
     }
@@ -216,7 +233,7 @@ impl Play {
         let beat = self.beat;
         for (c, coming) in std::iter::once((&mut self.now, false)).chain(self.next.as_mut().map(|n| (&mut n.1, true))) {
             if c.id == Some(s.id) {
-                c.run_on(&s.steps, s.beats, (!coming).then_some(beat));
+                c.run_on(&s.steps, s.beats, &Turns::new(), (!coming).then_some(beat));
             }
         }
     }
@@ -328,8 +345,9 @@ impl Tangents {
 
     /// The row's chords as they are now (it, or the key, changed while it plays).
     pub(super) fn row_play_changed(&mut self, row: Line, s: &Section) {
+        let turns = self.line_turns(row);
         if let Some(p) = &mut self.sections.play {
-            p.row_changed(row, &s.steps, s.beats);
+            p.row_changed(row, &s.steps, s.beats, &turns);
         }
     }
 
@@ -492,7 +510,7 @@ impl Tangents {
         let Some(t) = &mut self.sections.take else { return };
         t.dirty = false;
         let Some(r) = t.region else { return };
-        let run = Run { steps: sec::from_take(&t.steps, r), beats: r.beats().max(1e-9), anchor: t.cap.origin + r.from };
+        let run = Run { steps: sec::from_take(&t.steps, r), beats: r.beats().max(1e-9), anchor: t.cap.origin + r.from, turns: Turns::new() };
         let song = t.song;
         self.sections.play = Some(Play {
             now: Cued { id: None, row: None, run },
@@ -523,7 +541,7 @@ impl Tangents {
             return false;
         };
         let playing = self.sec_playing();
-        let run = Run { steps, beats: beats.max(1e-9), anchor };
+        let run = Run { steps, beats: beats.max(1e-9), anchor, turns: Turns::new() };
         self.sections.play = Some(Play {
             now: Cued { id: None, row: None, run },
             next: None,
@@ -743,7 +761,7 @@ impl Tangents {
         let loop_len = self.lap_beats();
         let mut play = self.sections.play.take().filter(|p| !p.preview).unwrap_or_else(|| {
             // Until it comes in, what the hand chose holds.
-            let hold = Run { steps: vec![Step { at: 0.0, sound: before }], beats: 1e9, anchor: 0.0 };
+            let hold = Run { steps: vec![Step { at: 0.0, sound: before }], beats: 1e9, anchor: 0.0, turns: Turns::new() };
             Play { now: Cued { id: None, row: None, run: hold }, next: None, preview: false, song: Unwrap::new(loop_len), told: None, pending: None, came: 0.0, beat: 0.0, was_playing: playing }
         });
         let song = play.song.beats(pos);
@@ -757,7 +775,8 @@ impl Tangents {
                 Timing::Now => (bar_line, song),
             }
         };
-        let cued = Cued { id: row.is_none().then_some(s.id), row, run: Run::of(s, anchor) };
+        let turns = row.map(|l| self.line_turns(l)).unwrap_or_default();
+        let cued = Cued { id: row.is_none().then_some(s.id), row, run: Run { turns, ..Run::of(s, anchor) } };
         if from <= song + 1e-9 {
             play.now = cued;
             play.next = None;
@@ -944,7 +963,7 @@ impl Tangents {
                     self.part_play(id);
                 }
             }
-            SectionMsg::Key(None) if self.part_playing().is_some() => self.part_cancel(),
+            SectionMsg::Key(None) if self.part_playing().is_some() || matches!(self.row_driving(), Some(Line::Structure(_))) => self.part_cancel(),
             SectionMsg::Key(None) => {}
             SectionMsg::Menu(id) => {
                 self.view.popup = if self.view.popup == Some(Popup::PartMenu(id)) { None } else { Some(Popup::PartMenu(id)) };

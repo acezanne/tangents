@@ -14,7 +14,8 @@
 //! or bar, steps wait with it.
 //!
 //! **Parts.** Rows tied to parts count while their part plays (`model::matrix::Row::parts`);
-//! [`Tangents::mod_part_tick`] tells the mixer which part that is.
+//! [`Tangents::mod_part_tick`] tells the mixer which part that is. In a structure that is the
+//! part whose turn it is, begun anew with each turn (see `model::sections::Run::turns`).
 
 use super::Tangents;
 use crate::model::chord_params::{ChordParam, Over, Set};
@@ -277,8 +278,8 @@ impl Tangents {
         let pass = self.studio.samples_at(self.studio.total_ticks()) as f64;
         let told = self.sections.play.as_ref().filter(|p| !p.preview && self.sec_playing()).map(|p| {
             let at = |song: f64| free + ((song - p.beat) * spb).round() as i64;
-            let now = |c: &super::sections::Cued| c.id.map(|id| PartNow { id, from: at(c.run.anchor), pass });
-            (now(&p.now), p.next.as_ref().map(|(from, c)| (at(*from), now(c))))
+            let part = |song: f64, c: Option<(u64, f64)>| c.map(|(id, since)| PartNow { id, from: at(song - since), pass });
+            (part(p.beat, p.now.part_at(p.beat)), p.part_next().map(|(from, c)| (at(from), part(from, c))))
         });
         let (now, next) = told.unwrap_or((None, None));
         // The clock is read in whole ticks: a hair's difference is the same moment.
@@ -288,6 +289,8 @@ impl Tangents {
             (a, b) => a == b,
         };
         let was = self.matrix.part_told;
+        // What has come goes on from the moment told, not from a new reading.
+        let now = [was.0, was.1.and_then(|n| n.1)].into_iter().flatten().find(|p| same(Some(*p), now)).or(now);
         let kept = same(was.0, now)
             && match (was.1, next) {
                 (Some(a), Some(b)) => near(a.0, b.0) && same(a.1, b.1),

@@ -2817,7 +2817,7 @@ pub struct LeadPhrase {
 /// A mixdown of `phrase` in C major over `passes` loops of it, a bar each of I and V in turn
 /// (the change on every bar line after the first), each change approached by a lead-in
 /// `lead` beats long (0: none; sixteenth steps), held notes moving too with `held`, written to
-/// `path`: as the app's mixdown of a part plays it (see `app::export::part_plan`).
+/// `path`: as the app's mixdown of a part plays it (see `app::export::chord_plan`).
 pub fn lead_demo(path: &std::path::Path, phrase: &LeadPhrase, lead: f64, held: bool, passes: u32) -> Res<()> {
     use crate::model::chords::{self, Kind, Pick, Role, Voicing};
     let q = soundcraft_time::TICKS_PER_QUARTER;

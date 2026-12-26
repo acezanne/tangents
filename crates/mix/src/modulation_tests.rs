@@ -194,3 +194,21 @@ fn a_target_moved_only_in_other_parts_plays_as_without_the_matrix() {
     let m = Modulation::new(0, len_ticks(&s), vec![tied(ramp(1000), fader(t), Some(&[7]), false)]);
     assert_eq!(play(&s, Some(Arc::new(m)), 256, LEN as usize), play(&s, None, 256, LEN as usize));
 }
+
+#[test]
+fn a_renders_parts_take_turns_on_their_samples_each_from_its_start() {
+    use crate::{PartCell, PartNow};
+    let (s, t) = dc_session(LEN);
+    let (turn, pass) = (LEN / 4, LEN as f64);
+    let part = |id: u64, from: i64| (from, Some(PartNow { id, from, pass }));
+    let cell = PartCell::planned(vec![part(7, 0), part(8, turn), (2 * turn, None), part(7, 3 * turn)]);
+    let conns = vec![tied(ramp(1000), fader(t), Some(&[7]), true)];
+    let m = Modulation::new(0, len_ticks(&s), conns).with_part(Arc::new(cell));
+    let at = |clock: i64| {
+        let mut v = Vec::new();
+        m.evaluate(m.time_at(&s, clock % LEN, Some(clock), Some(clock)), &mut v);
+        v[0]
+    };
+    assert!(at(turn - 1) > at(0) && at(turn).is_nan() && at(2 * turn).is_nan() && at(3 * turn - 1).is_nan());
+    assert_eq!((at(3 * turn), at(3 * turn + 100)), (at(0), at(100)), "its turn again: from the curve's start");
+}

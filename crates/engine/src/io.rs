@@ -708,10 +708,23 @@ impl Bounce {
     /// tangents fork: the song part playing all along, from the render's start, for what the
     /// modulation matrix ties to parts (its id, and the samples of one arrangement pass; none:
     /// no part). Call after [`Bounce::with_modulation`].
-    pub fn with_mod_part(mut self, part: Option<(u64, f64)>) -> Bounce {
+    pub fn with_mod_part(self, part: Option<(u64, f64)>) -> Bounce {
+        let (id, pass) = part.map_or((None, 1.0), |(id, pass)| (Some(id), pass));
+        self.with_mod_parts(&[(0, id)], pass)
+    }
+
+    /// tangents fork: [`Bounce::with_mod_part`] with parts taking turns: which plays from which
+    /// sample of the render on (counted straight on over its passes), in order, each begun there;
+    /// `pass`: the samples of one arrangement pass.
+    pub fn with_mod_parts(mut self, turns: &[(i64, Option<u64>)], pass: f64) -> Bounce {
         if let Some(m) = self.modulation.as_ref().filter(|m| m.is_tied()) {
-            let now = part.map(|(id, pass)| soundcraft_mix::PartNow { id, from: self.range.start, pass });
-            self.modulation = Some(Arc::new(m.frozen().with_part(Arc::new(soundcraft_mix::PartCell::fixed(now)))));
+            let start = self.range.start;
+            let part = |(at, id): &(i64, Option<u64>)| {
+                let from = start.saturating_add(*at);
+                (from, id.map(|id| soundcraft_mix::PartNow { id, from, pass }))
+            };
+            let cell = soundcraft_mix::PartCell::planned(turns.iter().map(part).collect());
+            self.modulation = Some(Arc::new(m.frozen().with_part(Arc::new(cell))));
         }
         self.render.set_modulation(self.modulation.clone());
         self

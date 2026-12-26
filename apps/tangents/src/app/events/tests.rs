@@ -574,6 +574,27 @@ fn while_a_part_plays_a_loops_curves_go_to_it_to_a_new_one_or_everywhere() {
 }
 
 #[test]
+fn in_a_structure_a_loops_curves_go_to_the_part_whose_turn_it_was() {
+    use crate::app::sections::SectionMsg;
+    use crate::model::sections::{Section, Step};
+    use crate::model::structures::{Item, PartRef, Structure};
+    let mut a = rig();
+    let sound = a.hand_sounding();
+    let one = |id: u64, name: &str| Section { id, name: name.into(), beats: 8.0, steps: vec![Step { at: 0.0, sound: sound.clone() }] };
+    a.projects.set_sections(vec![one(1, "A"), one(2, "B")]);
+    let items = [1, 2].map(|id| Item { part: PartRef::Part(id), times: 1 }).to_vec();
+    a.projects.set_structures(vec![Structure { id: 1, name: "structure 1".into(), items }]);
+    let _ = a.update(Message::Section(SectionMsg::PlayStructure(1)));
+    move_chord_settings(&mut a);
+    pick_loop(&mut a, 4.0, 8.0);
+    assert_eq!(a.set_now().part.map(|p| p.0), Some(2), "B by now");
+    assert!(a.events_menu_items().iter().any(|i| i.label == "to part A · 2 curves"));
+    let _ = a.update(Message::Events(EventsMsg::Scoped(ApplyTo::Part)));
+    let rows = &a.projects.meta.matrix.rows;
+    assert!(rows.len() == 2 && rows.iter().all(|r| r.parts == [1]), "{rows:?}");
+}
+
+#[test]
 fn a_bound_slider_moved_while_stopped_lies_on_the_tempo_grid() {
     let mut a = rig();
     a.sections.fake = None;

@@ -158,14 +158,15 @@ struct PartSlot {
 pub struct PartCell {
     slots: [PartSlot; 2],
     cur: AtomicU8,
+    /// A render's parts, each from its sample on, ascending (empty: the slots say).
+    plan: Vec<(Samples, Option<PartNow>)>,
 }
 
 impl PartCell {
-    /// A cell where part `p` plays all along (a render).
-    pub fn fixed(p: Option<PartNow>) -> PartCell {
-        let c = PartCell::default();
-        c.set(p, None);
-        c
+    /// A cell where the parts of `plan` play one after the other, each from its free-clock sample
+    /// on (a render of a structure; past its end the last one still does).
+    pub fn planned(plan: Vec<(Samples, Option<PartNow>)>) -> PartCell {
+        PartCell { plan, ..PartCell::default() }
     }
 
     /// `now` plays, and from `next.0` on `next.1` (each none: no part).
@@ -185,6 +186,10 @@ impl PartCell {
 
     /// The part playing at `clock` (none: the one playing now).
     pub fn at(&self, clock: Option<Samples>) -> Option<PartNow> {
+        if let Some(last) = self.plan.last() {
+            let on = clock.map_or(Some(last), |c| self.plan[..self.plan.partition_point(|p| p.0 <= c)].last());
+            return on.and_then(|p| p.1);
+        }
         let s = &self.slots[usize::from(self.cur.load(Ordering::Acquire) & 1)];
         let over = clock.is_some_and(|c| c >= s.at.load(Ordering::Relaxed));
         let (id, from) = if over { (&s.next, &s.next_from) } else { (&s.now, &s.from) };

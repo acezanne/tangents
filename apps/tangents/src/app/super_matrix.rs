@@ -15,8 +15,9 @@
 //! it, through the same machinery as a part (`sections::Tangents::row_play_with`), so a
 //! mixdown made meanwhile has it too. With the song stopped, and in the piano room, its chords
 //! sound on their own, held for their length, sent by a thread that keeps time ([`Solo`]); the
-//! song started under it takes it over. Stopping the song stops the row; so does a chord chosen
-//! by hand, and closing the window.
+//! song started under it takes it over. Stopping the song stops the row (a structure, like a
+//! part, stays chosen and begins again with the song); so does a chord chosen by hand, and
+//! closing the window.
 //!
 //! **The options and the side panel.** The title's inversion, voicing, held notes and play on
 //! hover are the chord panel's own controls on the same settings; in the piano room they set its
@@ -42,7 +43,7 @@ use crate::model::chords::{Abs, Scale};
 use crate::model::note_colour::System;
 use crate::model::progressions::{self, Progression, Snap};
 use crate::model::project::{ProjectFile, WindowPlace};
-use crate::model::sections::{Section, Sounding};
+use crate::model::sections::{Section, Sounding, Turns};
 use crate::model::structures::{self, Line, PartRef, Structure};
 use crate::model::super_chords::{InkMode, Knob, NameWeight, SheetLook};
 use crate::model::{scales, spelling, super_chords};
@@ -495,6 +496,12 @@ impl Tangents {
             }
         };
         (beats > 0.0).then_some(Section { id: super::sections::ROW_PART, name, beats, steps })
+    }
+
+    /// The song parts `line` plays one after the other (a structure's; see `sections::Run::turns`).
+    pub(super) fn line_turns(&self, line: Line) -> Turns {
+        let Line::Structure(id) = line else { return Turns::new() };
+        self.super_structure(id).map(|s| s.song_parts(|p| self.part_beats(p))).unwrap_or_default()
     }
 
     /// `line` as chords held one after the other.
@@ -1284,7 +1291,9 @@ impl Tangents {
 
     fn super_follow_driven(&mut self) {
         let Some(id) = self.row_driving() else { return };
-        match self.line_section(id).filter(|_| self.sec_playing()) {
+        // (A structure stays chosen while the song is stopped, as a part does.)
+        let stays = self.sec_playing() || matches!(id, Line::Structure(_));
+        match self.line_section(id).filter(|_| stays) {
             Some(s) => self.row_play_changed(id, &s),
             None => self.row_play_stop(),
         }

@@ -477,8 +477,9 @@ impl Tangents {
         if timed {
             let at = self.chord_landing();
             // The settings as the rows have them where it comes in (see `chord_auto`).
-            let place = self.set_now();
-            let place = super::chord_auto::SetAt { beat: place.beat + self.beats_until(at), part: place.part.map(|(id, b)| (id, b + self.beats_until(at))) };
+            let wait = self.beats_until(at);
+            let part = self.sections.play.as_ref().and_then(|p| p.part_at(p.beat + wait));
+            let place = super::chord_auto::SetAt { beat: self.set_now().beat + wait, part };
             self.chords.over = self.over_at(place, self.sec_playing());
             // The lead-in: from the change's moment back, never past the chord it leaves.
             let since = self.chord_since(at);

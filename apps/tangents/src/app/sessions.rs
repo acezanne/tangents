@@ -433,7 +433,7 @@ impl Tangents {
     fn part_name_now(&self) -> Option<String> {
         let play = self.sections.play.as_ref().filter(|p| !p.preview)?;
         let named = |id: u64| self.super_meta().sections.iter().find(|s| s.id == id).map(|s| s.name.clone());
-        if let Some((id, _)) = play.part_at(play.beat) {
+        if let Some(id) = play.now.id {
             return named(id);
         }
         play.row_now()?;

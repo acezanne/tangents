@@ -212,15 +212,20 @@ impl Tangents {
         [Cat::Controls, Cat::Controllers].into_iter().flat_map(|c| self.events_loop_takes(r, c).0).collect()
     }
 
-    /// The beats from the start of the part playing to loop `r`'s start.
-    fn events_part_beat(&self, r: Region) -> Option<f64> {
+    /// The part heard as loop `r` began (in a structure, the one whose turn it was), and the
+    /// beats from that part's start.
+    fn events_part_place(&self, r: Region) -> Option<(u64, f64)> {
         let p = self.sections.play.as_ref()?;
-        let (_, now) = p.part_at(p.beat)?;
-        let near = now - (self.events.mem.clock.last() - r.from);
+        let near = p.beat - (self.events.mem.clock.last() - r.from);
         // Where the loop was in the song says it to the sample; the clock which pass it was.
-        let fine = self.events_song_at(r) + now - p.beat;
+        let fine = self.events_song_at(r);
         let lap = self.lap_beats().max(1e-9);
-        Some(fine + ((near - fine) / lap).round() * lap)
+        p.part_at(fine + ((near - fine) / lap).round() * lap)
+    }
+
+    /// The part loop `r`'s curves may be tied to: the one playing, or a structure's.
+    fn events_part(&self, r: Region) -> Option<u64> {
+        self.part_playing().or_else(|| self.sections.play.as_ref().filter(|p| !p.preview).and_then(|_| self.events_part_place(r)).map(|p| p.0))
     }
 
     /// The loop's curves applied while part `id` plays: tied to that part (its chords stay), or
@@ -237,9 +242,9 @@ impl Tangents {
         let on = moved(&takes);
         let (done, part) = match to {
             ApplyTo::Part => {
-                let Some(id) = self.part_playing() else { return };
+                let Some(id) = self.events_part(r) else { return };
                 let name = self.projects.meta.sections.iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
-                let at = self.events_part_beat(r).unwrap_or(0.0);
+                let at = self.events_part_place(r).map_or(0.0, |p| p.1);
                 turned(&mut takes, at);
                 self.put_loop_takes(&format!("events · part {name} · {len}"), takes, &[id]);
                 (format!("{curves} → part {name}"), Some(id))
@@ -271,7 +276,7 @@ impl Tangents {
     pub(super) fn events_scope_items(&self, r: Region) -> Vec<crate::ui::menu::Item> {
         use super::{ApplyTo, EventsMsg};
         use crate::ui::menu::item;
-        let Some(id) = self.part_playing() else { return Vec::new() };
+        let Some(id) = self.events_part(r) else { return Vec::new() };
         let n = self.events_all_takes(r).len();
         if n == 0 {
             return Vec::new();

@@ -19,7 +19,7 @@ use crate::model::chords::{self, Maps};
 use super::chord_auto::SetAt;
 use crate::model::chord_params::Over;
 use crate::model::depth::Voiced;
-use crate::model::sections::{self, Run, Section};
+use crate::model::sections::{self, Run, Section, Turns};
 use crate::model::structures::Line;
 use crate::state::Popup;
 use crate::ui::menu::{self, caption};
@@ -207,17 +207,24 @@ impl Tangents {
             job = job.with_body(samples);
         }
         let part_name = part.as_ref().map(|p| p.0.name.clone());
-        if let Some((s, _, _)) = &part {
-            let (init, notes, changes) = self.part_plan(s, passes);
+        // (What plays: chosen here, or playing with the song.)
+        let line = if chosen.is_some() { self.mixdown_line() } else { self.row_driving() };
+        let run = part.as_ref().map(|(s, _, _)| (self.line_run(line, s), part_id(s)));
+        if let Some((run, id)) = &run {
+            let (init, notes, changes) = self.chord_plan(run, *id, passes);
             job = job.with_pitch_plan(&init, changes).with_pitch_notes(notes);
         } else if self.chord_curves() {
             // The chord chosen by hand, its settings stepping under it (see `chord_auto`).
-            let hold = Run { steps: vec![sections::Step { at: 0.0, sound: self.hand_sounding() }], beats: 1e9, anchor: 0.0 };
+            let hold = Run { steps: vec![sections::Step { at: 0.0, sound: self.hand_sounding() }], beats: 1e9, anchor: 0.0, turns: Turns::new() };
             let (init, notes, changes) = self.chord_plan(&hold, None, passes);
             job = job.with_pitch_plan(&init, changes).with_pitch_notes(notes);
         }
         let pass = self.studio.samples_at(self.studio.total_ticks()) as f64;
-        job = job.with_pitch_depth(self.projects.meta.chords.depth.now()).with_mod_part(part.as_ref().and_then(|p| part_id(&p.0)).map(|id| (id, pass)));
+        job = job.with_pitch_depth(self.projects.meta.chords.depth.now());
+        if let Some((run, id)) = &run {
+            let beats = body.map_or(f64::from(passes) * self.loop_beats(), |n| n as f64 / self.samples_per_beat().max(1.0));
+            job = job.with_mod_parts(&self.parts_plan(run, *id, beats), pass);
+        }
         let (progress, cancel, done) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         let (p, c, d) = (Arc::clone(&progress), Arc::clone(&cancel), Arc::clone(&done));
         std::thread::Builder::new()
@@ -325,17 +332,45 @@ impl Tangents {
         Some((s, loops, whole))
     }
 
-    /// Part `s` over `passes` loops of the arrangement, from its first step at the mixdown's
-    /// start: the maps every instrument track starts from (and its single notes over them, at a
-    /// transposition depth: see `model::depth`), and each change after, on the
-    /// sample the player would be told it (beats from the start times the samples a beat,
-    /// rounded, as `app::sections` tells the live table), counted straight on across the loops.
+    /// [`Self::chord_plan`] of part `s` alone.
+    #[cfg(test)]
     pub(super) fn part_plan(&mut self, s: &Section, passes: u32) -> Plan {
         self.chord_plan(&Run::of(s, 0.0), part_id(s), passes)
     }
 
-    /// [`Self::part_plan`] of any run of chords (of part `part`, if it is one's), with the steps
-    /// of the chord settings that rows move (see `chord_auto`), each a change with no lead-in.
+    /// `s`, which is what `line` plays, from the mixdown's start.
+    fn line_run(&self, line: Option<Line>, s: &Section) -> Run {
+        Run { turns: line.map(|l| self.line_turns(l)).unwrap_or_default(), ..Run::of(s, 0.0) }
+    }
+
+    /// [`Self::chord_plan`] of `line`, laid out as `s`.
+    #[cfg(test)]
+    pub(super) fn line_plan(&mut self, line: Line, s: &Section, passes: u32) -> Plan {
+        let run = self.line_run(Some(line), s);
+        self.chord_plan(&run, part_id(s), passes)
+    }
+
+    /// Which song part plays from which sample over `beats` beats of `run` (part `part`'s own, or
+    /// a structure's with its turns), as `mod_part_tick` tells the live mixer.
+    fn parts_plan(&self, run: &Run, part: Option<u64>, beats: f64) -> Vec<(i64, Option<u64>)> {
+        let spb = self.samples_per_beat().max(1.0);
+        let mut out = vec![(0, part.or_else(|| run.turn_at(0.0).map(|t| t.0)))];
+        let mut b = 0.0;
+        while let Some(next) = run.next_turn(b).filter(|n| *n < beats - 1e-6 && *n > b) {
+            b = next;
+            out.push(((b * spb).round() as i64, run.turn_at(b).map(|t| t.0)));
+        }
+        out
+    }
+
+    /// A run of chords (part `part`'s, a row's, a structure's, or a chord held) over `passes`
+    /// loops of the arrangement, from its first step at the mixdown's start: the maps every
+    /// instrument track starts from (and its single notes over them, at a transposition depth:
+    /// see `model::depth`), and each change after, on the sample the player would be told it
+    /// (beats from the start times the samples a beat, rounded, as `app::sections` tells the
+    /// live table), counted straight on across the loops.
+    /// The steps of the chord settings that rows move (see `chord_auto`) are in it, each a change
+    /// with no lead-in.
     fn chord_plan(&mut self, run: &Run, part: Option<u64>, passes: u32) -> Plan {
         let beats = f64::from(passes.max(1)) * self.loop_beats();
         let spb = self.samples_per_beat().max(1.0);
@@ -346,7 +381,7 @@ impl Tangents {
         let field = self.projects.meta.chords.clone();
         let mut came = 0.0;
         let told = self.chords.over;
-        let moments = self.with_steps(sections::changes(run, beats), part, beats);
+        let moments = self.with_steps(sections::changes(run, beats), (run, part), beats);
         for (i, (b, sound, over, chord)) in moments.into_iter().enumerate() {
             let at = (b * spb).round() as i64;
             self.chords.over = over;
@@ -375,18 +410,35 @@ impl Tangents {
     /// `chords` (beats from the start, what sounds from there) with the chord settings as the
     /// rows have them at each, and the steps between: (beat, what sounds, the settings, whether
     /// the chord changes there).
-    fn with_steps(&self, chords: Vec<(f64, sections::Sounding)>, part: Option<u64>, beats: f64) -> Vec<(f64, sections::Sounding, Over, bool)> {
-        let place = |b: f64| SetAt { beat: b, part: part.map(|id| (id, b)) };
+    fn with_steps(
+        &self,
+        chords: Vec<(f64, sections::Sounding)>,
+        (run, part): (&Run, Option<u64>),
+        beats: f64,
+    ) -> Vec<(f64, sections::Sounding, Over, bool)> {
+        let place = |b: f64| SetAt { beat: b, part: part.map(|id| (id, b)).or_else(|| run.turn_at(b)) };
         let mut out = Vec::new();
         for (i, (b, sound)) in chords.iter().enumerate() {
             let end = chords.get(i + 1).map_or(beats, |c| c.0);
             let mut over = self.over_at(place(*b + 1e-6), true);
             out.push((*b, sound.clone(), over, true));
             let mut at = *b;
-            while let Some((d, next)) = self.next_step(place(at), &over, end - at - 1e-6) {
-                at += d;
-                over = next;
-                out.push((at, sound.clone(), over, false));
+            loop {
+                // As far as this turn goes: the next part has its own rows.
+                let turn = run.next_turn(at).filter(|t| *t < end - 1e-6);
+                let to = turn.unwrap_or(end);
+                while let Some((d, next)) = self.next_step(place(at), &over, to - at - 1e-6) {
+                    at += d;
+                    over = next;
+                    out.push((at, sound.clone(), over, false));
+                }
+                let Some(t) = turn else { break };
+                at = t;
+                let next = self.over_at(place(t + 1e-6), true);
+                if next != over {
+                    over = next;
+                    out.push((at, sound.clone(), over, false));
+                }
             }
         }
         out

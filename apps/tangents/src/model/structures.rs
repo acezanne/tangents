@@ -4,7 +4,9 @@
 //! with the progression rows.
 //!
 //! A structure is no player of its own: [`Structure::steps`] lays its parts' chord changes out
-//! as one long part's, which plays as a row does. An item whose part is gone or empty takes no
+//! as one long part's, which plays as a row does, and [`Structure::song_parts`] says which song
+//! part plays when: all that goes with a part (the automation tied to it) goes with its turn. It
+//! holds nothing of its own but the order. An item whose part is gone or empty takes no
 //! time. (Deleting a part takes its items away with it: see [`forget`].)
 
 use super::sections::Step;
@@ -114,6 +116,16 @@ impl Structure {
             }
         }
         (out, end)
+    }
+
+    /// The song part each item that plays is, from the beat it begins at (its times one after
+    /// the other are the part looping; see `sections::Run::turns`).
+    pub fn song_parts(&self, len: impl Fn(PartRef) -> f64) -> super::sections::Turns {
+        let id = |t: &Turn| match self.items.get(t.item).map(|it| it.part) {
+            Some(PartRef::Part(id)) => Some(id),
+            _ => None,
+        };
+        self.turns(len).iter().filter(|t| t.time == 0).map(|t| (t.start, id(t))).collect()
     }
 
     /// Item `from` to land before place `to` (in the structure as it is).
