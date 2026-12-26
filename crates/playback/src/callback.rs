@@ -1024,7 +1024,13 @@ impl AudioState {
         }
         self.due_midi(n);
         if let Some(feed) = &self.midi {
-            let block = super::repeat::Block { pos: self.pos, frames: n as i64, playing: self.playing };
+            let block = super::repeat::Block {
+                pos: self.pos,
+                free: self.free_pos,
+                clock: if self.playing { 0 } else { feed.clock() },
+                frames: n as i64,
+                playing: self.playing,
+            };
             self.repeater.block(feed.repeat(), &self.session, block, &mut self.mix.midi);
         }
         self.mix.monitor_only = !self.playing;

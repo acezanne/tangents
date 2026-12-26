@@ -1004,6 +1004,11 @@ fn repeated_keys_are_heard_and_recorded_as_separate_notes_on_their_lines() {
     let wrap = rec.iter().position(midi::RecordedMidi::is_wrap).unwrap();
     assert_eq!(rec[..wrap].iter().filter(|e| e.status == 0x90).count(), 3, "the round's mark is in its place");
     assert_eq!(rec.last().map(|e| e.status), Some(0x80), "the last one is let go");
+    // The UI is told of the same strikes, once each, straight through the wrap.
+    let mut told = Vec::new();
+    feed.take_strikes(&mut told);
+    let free: Vec<_> = told.iter().filter(|s| s.on).map(|s| s.when).collect();
+    assert_eq!(free, [6000, 12_000, 18_000, 24_000, 30_000].map(crate::repeat::When::Playing));
     // Stopped: heard at once at the session's tempo, and nothing hangs once let go.
     tx.send(Cmd::Recording(false, 0)).unwrap();
     tx.send(Cmd::Stop).unwrap();

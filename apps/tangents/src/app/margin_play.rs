@@ -20,7 +20,9 @@
 //! **Played elsewhere.** Notes played on the active canvas instrument from a MIDI device or the
 //! computer keyboard join the round as the strip's do (they sound by their own way; see
 //! `live_keys` for how they come here). Several may be held at once: a chord's notes lie on
-//! lines of their own (`mp::lines`).
+//! lines of their own (`mp::lines`). A key held to repeat (see `note_repeat`) is the shape one
+//! would draw with "note per grid step" on the repeat's grid: a note a strike, as the audio
+//! thread struck them.
 //!
 //! **Keeping.** Tab, once nothing is held, makes the ghost shown real: one undo step, the
 //! shapes (several, grouped, where the playing had gaps) on the instrument the round was played
@@ -41,12 +43,14 @@
 use crate::ui::theme::Typeset as _;
 use super::events::tap::Raw;
 use super::{Message, Tangents};
+use crate::model::jam;
 use crate::model::margin_play::{self as mp, Played, Round};
 use crate::model::shapes::Shape;
 use crate::ui::play_strip::StripInput;
 use crate::ui::theme;
 use iced::widget::{button, container, mouse_area, pin, row, text};
 use iced::{Alignment, Element, Length};
+use soundcraft_playback::repeat::{Strike, When};
 use std::time::{Duration, Instant};
 
 /// How long the rounds' tip shows after the last note played or round stepped.
@@ -149,10 +153,14 @@ impl Tangents {
         if open {
             self.strip_note_on(pitch, inst, at);
         }
+        self.strip_touched();
+        open
+    }
+
+    fn strip_touched(&mut self) {
         self.mplay.touched = Some(Instant::now());
         self.mplay.done = false;
         self.mplay.shown = None;
-        open
     }
 
     /// Held note `h` was let go at `at`.
@@ -165,14 +173,18 @@ impl Tangents {
 
     /// A note starts in the round at `at` (a round of another instrument is kept first).
     fn strip_note_on(&mut self, pitch: u8, inst: usize, at: i64) {
+        self.strip_round_on(inst);
+        let from = at.clamp(0, self.studio.total_ticks());
+        self.mplay.round.notes.push(Played { pitch, from, to: None });
+    }
+
+    fn strip_round_on(&mut self, inst: usize) {
         let m = &mut self.mplay;
-        if m.round.inst != inst && !m.round.notes.is_empty() {
+        if m.round.inst != inst && !m.round.is_empty() {
             let done = std::mem::take(&mut m.round);
             mp::keep(&mut m.kept, done);
         }
         m.round.inst = inst;
-        let from = at.clamp(0, self.studio.total_ticks());
-        self.mplay.round.notes.push(Played { pitch, from, to: None });
     }
 
     /// The round's held note of `pitch` ends at `at`.
@@ -198,7 +210,7 @@ impl Tangents {
 
     /// Whether a note is held, on the strip or elsewhere.
     fn strip_holding(&self) -> bool {
-        self.mplay.held.is_some() || !self.mplay.live.is_empty()
+        self.mplay.held.is_some() || !self.mplay.live.is_empty() || self.keys_repeating()
     }
 
     // ---- played elsewhere -------------------------------------------------------------------
@@ -226,6 +238,53 @@ impl Tangents {
             let keys = std::sync::Arc::clone(self.audition.held());
             let gone = |l: &(u8, Held)| !keys.pitches(|p, c| (p, c + 1) == (l.0, l.1.channel)).contains(&l.1.pitch);
             self.live_drop(gone);
+        }
+    }
+
+    /// The strikes of the keys held to repeat that have been heard by now (`heard`: the free clock
+    /// and the place on the timeline heard, samples; none while stopped). `turning`: only those
+    /// from before the loop last went round, for the round they were played in.
+    fn strip_strikes(&mut self, heard: Option<(i64, i64)>, turning: bool) {
+        self.strikes_come();
+        if self.rolls_ui.keys.struck.canvas.is_empty() {
+            return;
+        }
+        let rendered = self.player.free_position();
+        let start = self.studio.looped_region().filter(|_| self.player.region_back() > 0).map_or(0, |r| r.0);
+        let lap = self.studio.loop_range().1 - start;
+        for s in std::mem::take(&mut self.rolls_ui.keys.struck.canvas) {
+            // (What was struck stopped, or before a stop or a jump, is in no round.)
+            let place = heard.and_then(|(free, at)| match s.when {
+                When::Playing(f) if f <= rendered => Some((at - (free - f).max(0), f > free)),
+                _ => None,
+            });
+            match place {
+                Some((at, ahead)) if ahead || (turning && at >= start) => self.rolls_ui.keys.struck.canvas.push(s),
+                Some((at, _)) if at < start => self.strip_strike(&s, self.studio.ticks_at(at + lap)),
+                Some((at, _)) => self.strip_strike(&s, self.studio.ticks_at(at)),
+                None if s.on => {}
+                None => self.live_ended(self.live.port(), s.channel + 1, s.pitch, self.strip_now()),
+            }
+        }
+    }
+
+    /// Strike `s` (or its end: that of a note held before it repeated) at tick `at`.
+    fn strip_strike(&mut self, s: &Strike, at: i64) {
+        let inst = self.studio.active;
+        if !s.on {
+            self.live_ended(self.live.port(), s.channel + 1, s.pitch, at);
+        } else if self.studio.instruments().get(inst).is_some_and(|i| i.track == self.studio.synth) {
+            self.autorepeat_dismiss();
+            self.strip_round_on(inst);
+            match crate::model::grid::Grid::of_bars(s.n, super::note_repeat::BARS, self.grid_of(self.studio.synth)) {
+                Some(grid) => self.mplay.round.strikes.push(mp::Strike { pitch: s.pitch, at, grid }),
+                // Steps no shape can have: a note of its own.
+                None => {
+                    let long = self.studio.ticks_per_bar() * i64::from(super::note_repeat::BARS) / i64::from(s.n.max(1));
+                    self.mplay.round.notes.push(Played { pitch: s.pitch, from: at, to: Some(at + long) });
+                }
+            }
+            self.strip_touched();
         }
     }
 
@@ -300,7 +359,9 @@ impl Tangents {
             self.live_drop(|l| l.1.inst != active);
         }
         let playing = self.playing();
-        let now = self.head_ticks();
+        let heard = self.heard_head();
+        let now = self.shot_play.or_else(|| heard.map(|h| self.studio.ticks_at(h.1))).unwrap_or_else(|| self.head_ticks());
+        self.strip_strikes(heard, true);
         let total = self.studio.total_ticks();
         match (self.mplay.was_playing, playing) {
             (false, true) => self.strip_new_round(),
@@ -320,6 +381,7 @@ impl Tangents {
         self.mplay.was_playing = playing;
         self.mplay.last = playing.then_some(now);
         self.strip_listen();
+        self.strip_strikes(heard, false);
     }
 
     /// The round ends (kept if it has notes) and a new one begins; a held note is in neither.
@@ -343,7 +405,7 @@ impl Tangents {
     /// Whether the rounds' tip shows (see the module notes).
     pub(super) fn strip_tip_shows(&self) -> bool {
         let m = &self.mplay;
-        if m.done || (m.round.notes.is_empty() && m.kept.is_empty()) {
+        if m.done || (m.round.is_empty() && m.kept.is_empty()) {
             return false;
         }
         let now = self.last_tick.unwrap_or_else(Instant::now);
@@ -355,7 +417,7 @@ impl Tangents {
         let tip = self.strip_tip_shows();
         match m.shown {
             Some(i) if tip && i < m.kept.len() => Some(Choice::Kept(i)),
-            _ if !m.round.notes.is_empty() && !m.done => Some(Choice::Current),
+            _ if !m.round.is_empty() && !m.done => Some(Choice::Current),
             _ if tip => m.kept.len().checked_sub(1).map(Choice::Kept),
             _ => None,
         }
@@ -374,8 +436,13 @@ impl Tangents {
         let Some(inst) = self.studio.instruments().get(r.inst).map(|i| i.track) else { return Vec::new() };
         let steps = self.grid_of(inst).steps_in(self.studio.ticks_per_bar());
         let scale = self.inst_scale(r.inst);
-        let shapes = mp::lines(&r.notes).into_iter().flat_map(|l| mp::shapes_of(&mp::placed(&l, steps, self.studio.total_ticks(), now), r.inst, &scale));
-        self.shapes_from_notes(shapes.collect(), &scale, steps)
+        let (total, bar, grid) = (self.studio.total_ticks(), self.studio.ticks_per_bar(), self.grid_of(inst));
+        let (notes, strikes) = mp::repeats_joined(&r.notes, &r.strikes, bar);
+        let shapes = mp::lines(&notes).into_iter().flat_map(|l| mp::shapes_of(&mp::placed(&l, steps, total, now), r.inst, &scale));
+        let mut out = self.shapes_from_notes(shapes.collect(), &scale, steps);
+        let place = jam::Place { inst: r.inst, scale: &scale, from: 0, len: total, total, bar, grids: [grid; 2] };
+        out.extend(jam::repeat_shapes(&strikes, &place, |s, steps| self.shapes_from_notes(s, &scale, steps)));
+        out
     }
 
     /// The ghost for the canvas, and whether it is an earlier round's.
@@ -407,7 +474,7 @@ impl Tangents {
         let Some(r) = self.strip_round(c).cloned() else { return false };
         self.strip_keep(r);
         match c {
-            Choice::Current => self.mplay.round.notes.clear(),
+            Choice::Current => self.mplay.round.clear(),
             Choice::Kept(i) => {
                 self.mplay.kept.remove(i);
             }
@@ -442,7 +509,7 @@ impl Tangents {
     pub(super) fn strip_escape(&mut self) -> bool {
         match self.strip_choice() {
             Some(Choice::Current) => {
-                self.mplay.round.notes.clear();
+                self.mplay.round.clear();
                 self.strip_shut();
                 true
             }
@@ -470,7 +537,7 @@ impl Tangents {
     pub(super) fn strip_step(&mut self, by: i64) {
         let Some(c) = self.strip_choice() else { return };
         let n = self.mplay.kept.len() as i64;
-        let current = !self.mplay.round.notes.is_empty();
+        let current = !self.mplay.round.is_empty();
         let last = if current { n } else { n - 1 };
         let at = match c {
             Choice::Current => n,
@@ -487,7 +554,7 @@ impl Tangents {
             StripMsg::Forward => self.strip_step(1),
             StripMsg::Clear => {
                 self.strip_clear();
-                if self.mplay.round.notes.is_empty() {
+                if self.mplay.round.is_empty() {
                     self.mplay.done = true;
                 }
             }
@@ -508,7 +575,7 @@ impl Tangents {
             Some(Choice::Kept(i)) => i > 0,
             None => false,
         };
-        let can_on = matches!(c, Some(Choice::Kept(i)) if i + 1 < n || !self.mplay.round.notes.is_empty());
+        let can_on = matches!(c, Some(Choice::Kept(i)) if i + 1 < n || !self.mplay.round.is_empty());
         let small = |s: &'static str, on: bool, m: StripMsg| {
             let t = text(s).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_faint() });
             button(t).padding([0, 5]).style(theme::icon_button(false)).on_press_maybe(on.then_some(Message::Strip(m)))
@@ -552,7 +619,7 @@ impl Tangents {
                 let mut notes = phrase;
                 notes.push(Played { pitch: 64, from: 4 * q + s, to: Some(5 * q) });
                 notes.push(Played { pitch: 67, from: 5 * q, to: None });
-                self.mplay.round = Round { inst, notes };
+                self.mplay.round = Round { inst, notes, ..Round::default() };
                 let at = 6 * q + 2 * s;
                 self.shot_play = Some(at);
                 self.mplay.was_playing = true;
@@ -571,7 +638,7 @@ impl Tangents {
             "rounds" => {
                 for k in 0..3u8 {
                     let notes = phrase.iter().map(|p| Played { pitch: p.pitch + [0, 3, 5][usize::from(k)], ..*p }).collect();
-                    self.mplay.kept.push(Round { inst, notes });
+                    self.mplay.kept.push(Round { inst, notes, ..Round::default() });
                 }
                 self.mplay.shown = Some(1);
                 self.mplay.touched = Some(now);
@@ -580,6 +647,11 @@ impl Tangents {
             _ => return false,
         }
         true
+    }
+
+    #[cfg(test)]
+    pub(super) fn strip_kept(&self) -> usize {
+        self.mplay.kept.len()
     }
 
     /// Tests and looks: the strip's state.

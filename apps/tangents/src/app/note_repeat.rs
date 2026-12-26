@@ -11,7 +11,8 @@
 //! A triplet grid is triplets already: shift changes nothing there. The strikes are the audio
 //! thread's (see `soundcraft_playback::repeat`), on their very samples: with the transport
 //! running on the song's lines, from the next one on; stopped, at once and then in the
-//! project's tempo. Here only what is held is told, and the shortcuts kept away meanwhile.
+//! project's tempo. It tells of each strike, for the events lane and the canvas' round (see
+//! `live_keys::Struck`). Here only what is held is told, and the shortcuts kept away meanwhile.
 
 use super::Tangents;
 use super::computer_keys::{KeyAct, act};
@@ -33,12 +34,15 @@ pub fn rate(m: Modifiers) -> Option<Rate> {
     (!m.logo() && (m.alt() || m.control() || m.shift())).then(|| Rate { half: m.control(), triplet: m.shift() })
 }
 
+/// The bars a repeat's lines are counted over.
+pub const BARS: u32 = 4;
+
 /// The lines of `grid` at `rate`, in bars of `bar` ticks. Over four bars, so that half of any
 /// grid's triplets is a whole number.
 pub fn lines(grid: Grid, bar: i64, rate: Rate) -> Option<RepeatGrid> {
     let threes = if grid.triplet || rate.triplet { 3 } else { 2 };
     let n = grid.den.max(1) * threes * if rate.half { 1 } else { 2 };
-    Some(RepeatGrid { n, cycle: u32::try_from(bar.max(1) * 4).ok()? })
+    Some(RepeatGrid { n, cycle: u32::try_from(bar.max(1) * i64::from(BARS)).ok()? })
 }
 
 impl Tangents {

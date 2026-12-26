@@ -2904,6 +2904,8 @@ impl Tangents {
             ("colour panel", self.color_panel.is_some()),
             ("plug-in states", !self.pending_states.is_empty()),
             ("audition", self.audition.busy()),
+            // Its strikes go to the events lane as they fall.
+            ("note repeat", self.keys_repeating()),
             ("key preview", self.preview_live()),
             ("chord panel", self.chord_panel_live()),
             ("chord sheet", self.super_waiting()),

@@ -46,7 +46,7 @@ pub(crate) const INCOMING: usize = 1024;
 const RECORDED: usize = 16_384;
 
 /// A fixed-size queue of stamped events for one reader and one writer at a time. Lock-free.
-struct Ring {
+pub(crate) struct Ring {
     stamps: Vec<AtomicI64>,
     events: Vec<AtomicU32>,
     write: AtomicUsize,
@@ -54,7 +54,7 @@ struct Ring {
 }
 
 impl Ring {
-    fn new(capacity: usize) -> Ring {
+    pub(crate) fn new(capacity: usize) -> Ring {
         let n = capacity.next_power_of_two();
         Ring {
             stamps: (0..n).map(|_| AtomicI64::new(0)).collect(),
@@ -65,7 +65,7 @@ impl Ring {
     }
 
     /// False when full (the event is dropped).
-    fn push(&self, stamp: i64, event: u32) -> bool {
+    pub(crate) fn push(&self, stamp: i64, event: u32) -> bool {
         let n = self.events.len();
         let w = self.write.load(Ordering::Relaxed);
         if w.wrapping_sub(self.read.load(Ordering::Acquire)) >= n {
@@ -78,7 +78,13 @@ impl Ring {
         true
     }
 
-    fn pop(&self) -> Option<(i64, u32)> {
+    /// tangents fork: how many more fit (the writer's: the reader can only make it more).
+    pub(crate) fn room(&self) -> usize {
+        let used = self.write.load(Ordering::Relaxed).wrapping_sub(self.read.load(Ordering::Acquire));
+        self.events.len().saturating_sub(used)
+    }
+
+    pub(crate) fn pop(&self) -> Option<(i64, u32)> {
         let n = self.events.len();
         let r = self.read.load(Ordering::Relaxed);
         if r == self.write.load(Ordering::Acquire) {
@@ -246,6 +252,13 @@ impl MidiFeed {
     /// tangents fork: the keys held to repeat on a grid (see [`crate::repeat`]).
     pub fn repeat(&self) -> &crate::repeat::RepeatKeys {
         &self.repeat
+    }
+
+    /// tangents fork, UI thread: what the repeated keys played since the last call (see
+    /// [`crate::repeat`]), to the end of `out`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_strikes(&self, out: &mut Vec<crate::repeat::Strike>) {
+        self.repeat.take_strikes(self.epoch, out);
     }
 
     /// How many input ports are open.

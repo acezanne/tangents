@@ -182,6 +182,33 @@ fn runs(notes: &[Note], p: &Place<'_>, finish: &impl Fn(Vec<Shape>, Steps) -> Ve
     out
 }
 
+/// Strikes on their grids' lines (see `margin_play::repeats_joined`) as shapes with "note per
+/// grid step", as they would be drawn: one for each run without a gap, a level one two corners.
+/// Of several at once each is on a shape of its own.
+pub fn repeat_shapes(strikes: &[mp::Strike], p: &Place<'_>, finish: impl Fn(Vec<Shape>, Steps) -> Vec<Shape>) -> Vec<Shape> {
+    let mut notes: Vec<Note> = strikes
+        .iter()
+        .filter(|s| s.at >= 0 && s.at < p.total)
+        .map(|s| {
+            let steps = s.grid.steps_in(p.bar);
+            Note { pitch: s.pitch, vel: mp::VELOCITY, from: s.at, to: steps.at(steps.index(s.at) + 1), repeat: Some(s.grid) }
+        })
+        .collect();
+    notes.sort_by_key(|n| (n.from, n.pitch));
+    notes.dedup_by_key(|n| (n.from, n.pitch));
+    let finish = |s: Vec<Shape>, steps: Steps| if s.iter().all(|s| s.anchors.len() <= 2) { s } else { finish(s, steps) };
+    let mut out = Vec::new();
+    for v in voices(&notes) {
+        let mut rest = v.as_slice();
+        while !rest.is_empty() {
+            let (run, more) = rest.split_at(repeated(rest, p.bar).clamp(1, rest.len()));
+            out.extend(repeat_shape(run, p, &finish));
+            rest = more;
+        }
+    }
+    out
+}
+
 /// How many notes from the first are one repeat's, each a step of it, without a gap.
 fn repeated(v: &[Note], bar: i64) -> usize {
     let Some(g) = v.iter().take(2).find_map(|n| n.repeat) else { return 0 };

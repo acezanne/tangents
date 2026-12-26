@@ -16,7 +16,7 @@
 //! every way out: caps lock off, another instrument edited, the transport stopping, the window
 //! losing focus, another project opening.
 
-use super::live_keys::{Done, Table};
+use super::live_keys::{Done, Struck, Table};
 use super::{Message, Tangents};
 use crate::model::scales;
 use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
@@ -171,6 +171,8 @@ pub struct ComputerKeys {
     pub(super) held: Vec<Down>,
     /// What was done already about the key event being handled (see `live_keys`).
     done: Done,
+    /// The repeated keys' strikes, waiting to be kept.
+    pub(super) struck: Struck,
     /// The modifiers held (see `note_repeat`).
     pub(super) mods: keyboard::Modifiers,
     /// The instrument the held notes play on.
@@ -315,7 +317,7 @@ impl Tangents {
             Some(_) => {
                 self.live.lift(code);
                 self.audition.key_repeat(channel, pitch, feel.velocity, false);
-                self.live.hold(code, channel, pitch, feel.velocity);
+                self.live.hold(code, channel, pitch);
             }
             None if struck == Done::Struck(channel, pitch) => {}
             None => self.live.strike(code, channel, pitch, feel.velocity),

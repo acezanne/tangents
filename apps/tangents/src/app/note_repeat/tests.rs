@@ -189,3 +189,139 @@ fn no_shortcut_acts_while_a_note_repeats_and_all_do_without_one() {
     key(&mut a, Code::Digit1, true, Modifiers::SHIFT);
     assert_ne!(shot(&a).2, before.2, "shift 1: the first chord");
 }
+
+// ---- the strikes kept ---------------------------------------------------------------------------
+
+use crate::state::{CanvasTool, Editor};
+use soundcraft_playback::Driver;
+
+/// Device buffers, the app ticking along.
+fn sound(a: &mut Tangents, d: &mut Driver, frames: usize) {
+    for _ in 0..frames.div_ceil(512) {
+        d.render(512);
+        let _ = a.update(Message::Tick(std::time::Instant::now()));
+    }
+}
+
+/// The events lane's notes: start, length (beats; none while held), pitch, velocity.
+fn lane(a: &Tangents) -> Vec<(f64, Option<f64>, u8, u8)> {
+    a.events.mem.notes.ring.iter().map(|s| (s.at, s.v.len, s.v.pitch, s.v.vel)).collect()
+}
+
+/// (The song's place is read in whole ticks, 1/960 beat.)
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 2.5e-3
+}
+
+#[test]
+fn the_events_lane_keeps_each_strike_where_and_as_long_as_it_sounds() {
+    let (mut a, mut d) = crate::app::devices::driven(playing);
+    a.player.play(0, None, None);
+    sound(&mut a, &mut d, 1024);
+    key(&mut a, Code::KeyA, true, Modifiers::ALT);
+    assert!(lane(&a).is_empty(), "the held key is no note itself");
+    // A beat and a bit: five lines, a sixteenth apart, half a step each.
+    sound(&mut a, &mut d, 33_000);
+    key(&mut a, Code::KeyA, false, Modifiers::ALT);
+    sound(&mut a, &mut d, 12_000);
+    let got = lane(&a);
+    assert_eq!(got.len(), 5, "{got:?}");
+    assert!(got.iter().all(|n| (n.2, n.3) == (48, 100) && n.1.is_some_and(|l| near(l, 0.125))), "{got:?}");
+    assert!(got.windows(2).all(|w| near(w[1].0 - w[0].0, 0.25)), "{got:?}");
+    let song: Vec<f64> = a.events.mem.notes.ring.iter().filter_map(|s| s.v.song).collect();
+    assert!(song.iter().enumerate().all(|(i, s)| near(*s, 0.25 * (i + 1) as f64)), "on the song's lines: {song:?}");
+    // Pressed plain, then repeating: the plain note ends at the first strike.
+    a.events.mem.notes.ring.clear();
+    key(&mut a, Code::KeyS, true, Modifiers::empty());
+    sound(&mut a, &mut d, 1024);
+    mods(&mut a, Modifiers::ALT);
+    sound(&mut a, &mut d, 7000);
+    key(&mut a, Code::KeyS, false, Modifiers::ALT);
+    sound(&mut a, &mut d, 1024);
+    let got = lane(&a);
+    assert!(got.len() >= 2 && got.iter().all(|n| n.1.is_some()), "{got:?}");
+    assert!((got[0].0 + got[0].1.unwrap() - got[1].0).abs() < 0.05, "{got:?}");
+}
+
+#[test]
+fn stopped_the_strikes_are_as_far_apart_as_they_sound() {
+    let (mut a, mut d) = crate::app::devices::driven(playing);
+    key(&mut a, Code::KeyA, true, Modifiers::ALT);
+    sound(&mut a, &mut d, 14_000);
+    assert!(lane(&a).len() <= 2, "what is not heard yet waits");
+    assert!(a.busy_reasons().contains(&"note repeat"));
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let _ = a.update(Message::Tick(std::time::Instant::now()));
+    key(&mut a, Code::KeyA, false, Modifiers::ALT);
+    sound(&mut a, &mut d, 512);
+    let got = lane(&a);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.windows(2).all(|w| (w[1].0 - w[0].0 - 0.25).abs() < 0.02), "{got:?}");
+    assert!(!a.busy_reasons().contains(&"note repeat"));
+}
+
+/// The canvas in front (two bars), playing from its start, note input on.
+fn canvas() -> (Tangents, Driver) {
+    let (mut a, d) = crate::app::devices::driven(app);
+    a.studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
+    let _ = a.update(Message::SetEditor(Editor::Canvas));
+    a.press_note_input();
+    a.player.play(0, None, Some(soundcraft_time::Range::new(0, a.studio.loop_range().1)));
+    (a, d)
+}
+
+/// A level line from beat `t0` to `t1` drawn with the line tool, a note per grid step.
+fn drawn(a: &mut Tangents, pitch: u8, t0: f64, t1: f64, grid: Option<&str>) -> crate::model::shapes::Shape {
+    use crate::model::shapes::{Anchor, Pt, Shape};
+    a.view.draw_aids.line.per_step = true;
+    a.view.draw_aids.line.grid = grid.map(Into::into);
+    let tick = |t: f64| (t * 960.0).round() / 960.0;
+    let y = crate::model::margin_play::degree_for(&a.inst_scale(a.studio.active), pitch);
+    a.stamped(Shape::new(a.studio.active, vec![Anchor::corner(Pt::new(tick(t0), y)), Anchor::corner(Pt::new(tick(t1), y))]), CanvasTool::Line)
+}
+
+#[test]
+fn a_repeated_key_is_suggested_on_the_canvas_as_the_line_one_would_draw() {
+    // The track's own grid; triplets of it, which the shape carries.
+    for (m, grid, step) in [(Modifiers::ALT, None, 0.25), (Modifiers::SHIFT, Some("1/16t"), 1.0 / 6.0)] {
+        let (mut a, mut d) = canvas();
+        sound(&mut a, &mut d, 1024);
+        key(&mut a, Code::KeyA, true, m);
+        sound(&mut a, &mut d, 23_000);
+        assert!(a.strip_tab() && a.canvas.shapes.is_empty(), "held: tab waits");
+        key(&mut a, Code::KeyA, false, m);
+        mods(&mut a, Modifiers::empty());
+        sound(&mut a, &mut d, 2048);
+        let strikes = a.events.mem.notes.ring.len() as f64;
+        let want = drawn(&mut a, 48, step, step * (strikes + 1.0), grid);
+        let (ghost, _) = a.strip_ghost();
+        assert_eq!(ghost.len(), 1, "{ghost:?}");
+        assert!(ghost[0].per_step && near(ghost[0].anchors[0].at.t, want.anchors[0].at.t), "{ghost:?} {want:?}");
+        let _ = a.update(Message::AutoTab);
+        assert_eq!(a.canvas.shapes, [want], "as drawn");
+        assert_eq!(a.studio.rendered().len(), strikes as usize, "a note a strike");
+    }
+}
+
+#[test]
+fn a_chord_repeats_on_a_shape_each_and_a_repeat_round_the_loop_is_in_both_rounds() {
+    let (mut a, mut d) = canvas();
+    // Eight beats at 120 bpm.
+    sound(&mut a, &mut d, 192_000 - 13_000);
+    for c in [Code::KeyA, Code::KeyD] {
+        key(&mut a, c, true, Modifiers::ALT);
+    }
+    sound(&mut a, &mut d, 13_000 + 7000);
+    for c in [Code::KeyA, Code::KeyD] {
+        key(&mut a, c, false, Modifiers::ALT);
+    }
+    sound(&mut a, &mut d, 1024);
+    assert_eq!(a.strip_kept(), 1);
+    let ends = |s: &[crate::model::shapes::Shape]| s.iter().map(|s| (s.anchors[0].at.t, s.anchors[1].at.t)).collect::<Vec<_>>();
+    let (ghost, _) = a.strip_ghost();
+    assert_eq!(ends(&ghost), [(0.0, 0.5); 2], "{ghost:?}");
+    a.strip_step(-1);
+    let (ghost, past) = a.strip_ghost();
+    assert!(past);
+    assert_eq!(ends(&ghost), [(7.5, 8.0); 2], "{ghost:?}");
+}

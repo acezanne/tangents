@@ -158,7 +158,8 @@ fn the_events_lane_keeps_the_computer_keyboards_notes_as_a_devices() {
     let m = sent(&a, id, Code::KeyA, false);
     let _ = a.update(m);
     assert_eq!(kept(&mut a), [(48, 100, port, true)], "once, ended");
-    // The app's own way, at another velocity; and repeated by a modifier: one note as long as held.
+    // The app's own way, at another velocity; and a key held to repeat is not a note itself (its
+    // strikes are: see `note_repeat`).
     let plain = |c: Code, down: bool, m: Modifiers| match key(c, down, m, false) {
         iced::Event::Keyboard(k) => Message::Key(k),
         e => panic!("{e:?}"),
@@ -173,7 +174,7 @@ fn the_events_lane_keeps_the_computer_keyboards_notes_as_a_devices() {
         let _ = a.update(plain(c, down, m));
     }
     let got = kept(&mut a);
-    assert_eq!(got.iter().map(|n| (n.1, n.3)).collect::<Vec<_>>(), [(100, true), (92, true), (92, true)]);
+    assert_eq!(got.iter().map(|n| (n.1, n.3)).collect::<Vec<_>>(), [(100, true), (92, true)]);
     // A device's, by the same ear.
     a.live.ear().hear(5, &[0x90, 64, 80]);
     a.live.ear().hear(5, &[0x80, 64, 0]);

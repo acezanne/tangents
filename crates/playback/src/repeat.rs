@@ -9,9 +9,13 @@
 //! on, played in the block they fall in and, while recording, written to the take at the place
 //! they are heard at.
 //!
+//! Every strike and release is told to the UI too, recording or not ([`Strike`]): through a queue
+//! of fixed size that nobody waits for. When it is full a strike is left out, with its release.
+//!
 //! A key let go ends its note at the next block. A key held as the transport stops is silent
 //! from there until it is held anew.
 
+use crate::midi::Ring;
 use soundcraft_mix::LiveMidi;
 use soundcraft_model::Session;
 use soundcraft_time::Samples;
@@ -46,6 +50,48 @@ impl RepeatGrid {
     }
 }
 
+/// Strikes and releases waiting for the UI, which collects them every tick.
+const TOLD: usize = 1024;
+
+/// When a strike fell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// With the transport running: on the free clock ([`crate::Player::free_position`]), to the
+    /// sample.
+    Playing(Samples),
+    /// Stopped: by the machine's clock. The strikes from one key's press on are as far apart as
+    /// they sound; it may lie a buffer ahead.
+    Stopped(std::time::Instant),
+}
+
+/// A note the audio thread struck for a held key, or its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strike {
+    pub when: When,
+    pub on: bool,
+    /// 0..16.
+    pub channel: u8,
+    pub pitch: u8,
+    pub velocity: u8,
+    /// The steps ([`RepeatGrid::n`]) of the grid it was struck on (0: more than fit).
+    pub n: u32,
+}
+
+/// The audio thread's strikes on their way to the UI.
+struct Told(Ring);
+
+impl Default for Told {
+    fn default() -> Self {
+        Told(Ring::new(TOLD))
+    }
+}
+
+/// In a told word: a strike (else a release), with the transport running; then the channel (4
+/// bits at 26), the pitch (at 19), the velocity (at 12) and the grid's steps.
+const ON: u32 = 1 << 31;
+const RUNNING: u32 = 1 << 30;
+const STEPS: u32 = 0xFFF;
+
 /// What the UI holds down: the grid (none: nothing repeats) and the keys.
 #[derive(Default)]
 pub struct RepeatKeys {
@@ -56,6 +102,8 @@ pub struct RepeatKeys {
     /// Goes up with every change: the audio thread reads the rest when it did.
     changes: AtomicU32,
     port: AtomicU32,
+    /// What the audio thread played, for the UI.
+    told: Told,
 }
 
 fn word(channel: u8, pitch: u8, velocity: u8) -> u32 {
@@ -119,6 +167,20 @@ impl RepeatKeys {
         }
     }
 
+    /// UI thread: what was played since the last call, to the end of `out`; `epoch`: where the
+    /// machine clock's stamps count from.
+    pub(crate) fn take_strikes(&self, epoch: std::time::Instant, out: &mut Vec<Strike>) {
+        let part = |w: u32, at: u32| ((w >> at) & 0x7F) as u8;
+        while let Some((at, w)) = self.told.0.pop() {
+            let when = if w & RUNNING != 0 {
+                When::Playing(at)
+            } else {
+                When::Stopped(epoch + std::time::Duration::from_micros(u64::try_from(at).unwrap_or(0)))
+            };
+            out.push(Strike { when, on: w & ON != 0, channel: part(w, 26) & 0x0F, pitch: part(w, 19), velocity: part(w, 12), n: w & STEPS });
+        }
+    }
+
     /// The keys held: (channel 0..16, pitch, velocity).
     pub fn held(&self) -> Vec<(u8, u8, u8)> {
         let words = self.keys.iter().map(|k| k.load(Ordering::Relaxed)).filter(|w| w & HELD != 0);
@@ -141,6 +203,9 @@ struct Voice {
 #[derive(Clone, Copy)]
 pub(crate) struct Block {
     pub pos: Samples,
+    /// The free clock there, and (stopped) the machine's, microseconds on the feed's.
+    pub free: Samples,
+    pub clock: i64,
     pub frames: i64,
     pub playing: bool,
 }
@@ -159,6 +224,12 @@ pub(crate) struct Repeater {
     frames: i64,
     log: Vec<(i64, LiveMidi)>,
     logged: usize,
+    /// What this block played, for the UI: frames into it, a strike or a release, whose.
+    told: Vec<(i64, bool, u32)>,
+    /// The notes the UI was told of that have not ended, a bit per pitch of each channel.
+    open: [u128; 16],
+    /// Stopped with keys held: the machine's clock as the first came, and the frames since.
+    wall: Option<(i64, i64)>,
 }
 
 impl Default for Repeater {
@@ -173,6 +244,9 @@ impl Default for Repeater {
             frames: 0,
             log: Vec::with_capacity(LOG),
             logged: 0,
+            told: Vec::with_capacity(LOG),
+            open: [0; 16],
+            wall: None,
         }
     }
 }
@@ -209,8 +283,31 @@ impl Repeater {
         } else {
             self.free = None;
         }
+        self.tell(&keys.told.0, session.sample_rate.as_f64(), b);
         if b.playing {
             self.frames += b.frames;
+        }
+    }
+
+    /// What the block played goes to the UI. Only as many strikes as leave room for the ends of
+    /// all that sound: a note told of always ends.
+    fn tell(&mut self, to: &Ring, rate: f64, b: Block) {
+        let held = self.voices.iter().any(|v| v.word != 0);
+        let (since, ran) = if b.playing { (0, 0) } else { self.wall.unwrap_or((b.clock, 0)) };
+        self.wall = (!b.playing && held).then_some((since, ran + b.frames));
+        let steps = self.grid.map_or(0, |g| g.n).min(STEPS + 1) & STEPS;
+        for (at, on, word) in self.told.drain(..) {
+            let (channel, pitch) = key_of(word);
+            let bit = 1u128 << (pitch & 0x7F);
+            let Some(open) = self.open.get_mut(usize::from(channel)) else { continue };
+            if if on { to.room() <= KEYS } else { *open & bit == 0 } {
+                continue;
+            }
+            let stamp = if b.playing { b.free + at } else { since + ((ran + at) as f64 * 1e6 / rate.max(1.0)) as i64 };
+            let velocity = if on { u32::from(word.to_be_bytes()[2]) } else { 0 };
+            let w = if on { ON } else { 0 } | if b.playing { RUNNING } else { 0 };
+            to.push(stamp, w | u32::from(channel) << 26 | u32::from(pitch) << 19 | velocity << 12 | steps);
+            *open = if on { *open | bit } else { *open & !bit };
         }
     }
 
@@ -230,6 +327,11 @@ impl Repeater {
                         continue;
                     }
                     *v = Voice { word: w, sounds: w & SOUNDS != 0, left: i64::MAX, dead: false };
+                    // The UI struck that one, and hears of its end.
+                    let (channel, pitch) = key_of(w);
+                    if let Some(open) = self.open.get_mut(usize::from(channel)).filter(|_| v.sounds) {
+                        *open |= 1u128 << (pitch & 0x7F);
+                    }
                 }
             } else if let Some(v) = self.voices.get_mut(i) {
                 v.word = w;
@@ -315,6 +417,9 @@ impl Repeater {
             let when = self.frames + at;
             let i = self.log.partition_point(|x| x.0 <= when);
             self.log.insert(i, (when, e));
+        }
+        if sent && self.told.len() < self.told.capacity() {
+            self.told.push((at, kind == 0x90, word));
         }
         sent
     }

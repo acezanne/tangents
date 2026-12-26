@@ -14,7 +14,7 @@
 //! - a pitch off the scale (played with shift) sits between the lines, where the canvas draws
 //!   it; the renderer rounds it to the nearest line (halves go up), so it is kept in the scale.
 
-use crate::model::grid::Steps;
+use crate::model::grid::{Grid, Steps};
 use crate::model::render::{BASE_PITCH, ScaleMap, line_of};
 use crate::model::shapes::{Anchor, Pt, Shape};
 use soundcraft_time::TICKS_PER_QUARTER;
@@ -37,6 +37,49 @@ pub struct Played {
 pub struct Round {
     pub inst: usize,
     pub notes: Vec<Played>,
+    pub strikes: Vec<Strike>,
+}
+
+/// A strike of a key held to repeat (see `app::note_repeat`): its pitch, its tick, the grid it
+/// is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strike {
+    pub pitch: u8,
+    pub at: i64,
+    pub grid: Grid,
+}
+
+impl Round {
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty() && self.strikes.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.notes.clear();
+        self.strikes.clear();
+    }
+}
+
+/// A key pressed first and then held to repeat: its note, up to the first strike, is the
+/// repeat's step before that when it is about one long, and nothing when it is less; the notes
+/// that stay, and the strikes on their lines.
+pub fn repeats_joined(notes: &[Played], strikes: &[Strike], bar: i64) -> (Vec<Played>, Vec<Strike>) {
+    let mut out: Vec<Strike> = strikes.iter().map(|s| Strike { at: s.grid.steps_in(bar).snap(s.at), ..*s }).collect();
+    let mut stay = Vec::new();
+    for n in notes {
+        let next = strikes.iter().find(|s| s.pitch == n.pitch && n.to.is_some_and(|t| (t - s.at).abs() <= 1));
+        let Some(s) = next else {
+            stay.push(*n);
+            continue;
+        };
+        let steps = s.grid.steps_in(bar);
+        match steps.index(steps.snap(s.at)) - steps.index(steps.snap(n.from)) {
+            ..=0 => {}
+            1 => out.push(Strike { at: steps.snap(n.from), ..*s }),
+            _ => stay.push(*n),
+        }
+    }
+    (stay, out)
 }
 
 /// A note as placed on the grid: pitch, start, end (ticks).
@@ -148,7 +191,7 @@ pub fn shapes_of(notes: &[Placed], inst: usize, scale: &ScaleMap) -> Vec<Shape> 
 /// The rounds kept after `done` ended: it joins them if it has notes, the oldest going past
 /// [`KEEP`].
 pub fn keep(kept: &mut Vec<Round>, done: Round) {
-    if done.notes.is_empty() {
+    if done.is_empty() {
         return;
     }
     kept.push(done);
@@ -234,12 +277,24 @@ mod tests {
     }
 
     #[test]
+    fn a_note_held_before_it_repeats_is_the_step_before_or_stays() {
+        let (st, grid) = (Q / 4, Grid::default());
+        let strikes = [Strike { pitch: 57, at: 4 * st + 1, grid }, Strike { pitch: 57, at: 5 * st, grid }];
+        let at = |s: &[Strike]| s.iter().map(|s| s.at).collect::<Vec<_>>();
+        let of = |from: i64| repeats_joined(&[note(57, from, 4 * st), note(60, 0, 4 * st)], &strikes, 4 * Q);
+        let other = note(60, 0, 4 * st);
+        assert_eq!((of(3 * st + 10).0, at(&of(3 * st + 10).1)), (vec![other], vec![4 * st, 5 * st, 3 * st]));
+        assert_eq!((of(4 * st - 20).0, at(&of(4 * st - 20).1)), (vec![other], vec![4 * st, 5 * st]));
+        assert_eq!((of(10).0, of(10).1.len()), (vec![note(57, 10, 4 * st), other], 2), "held long: a note of its own");
+    }
+
+    #[test]
     fn at_most_eight_rounds_with_notes_are_kept() {
         let mut kept = Vec::new();
         keep(&mut kept, Round::default());
         assert!(kept.is_empty(), "an empty round is not kept");
         for i in 0..10 {
-            keep(&mut kept, Round { inst: i, notes: vec![note(60, 0, Q)] });
+            keep(&mut kept, Round { inst: i, notes: vec![note(60, 0, Q)], ..Round::default() });
         }
         assert_eq!(kept.len(), KEEP);
         assert_eq!(kept[0].inst, 2, "the oldest went");

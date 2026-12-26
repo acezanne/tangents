@@ -58,6 +58,14 @@ impl Grid {
         Steps { n: if self.triplet { n * 3 / 2 } else { n }, cycle: bar.max(1) }
     }
 
+    /// The grid of `n` equal steps in `bars` bars: `like` if it has as many, else a listed one,
+    /// else 1/n. None when a bar has no whole number of them, or more than a grid may.
+    pub fn of_bars(n: u32, bars: u32, like: Grid) -> Option<Grid> {
+        let den = n.checked_div(bars).filter(|d| d * bars == n && *d > 0)?;
+        let same = |g: &Grid| g.steps_in(CYCLE).n == i64::from(den);
+        std::iter::once(like).chain(GRIDS).find(same).or((den <= MAX_STEPS).then_some(Grid { den, triplet: false }))
+    }
+
     /// "1/16", "1/8t", "1/7".
     pub fn label(self) -> String {
         format!("1/{}{}", self.den, if self.triplet { "t" } else { "" })
@@ -166,6 +174,17 @@ mod tests {
         assert_eq!(Grid::default().steps().len(5), 240);
         assert_eq!(Grid::parse("1/7"), Some(Grid { den: 7, triplet: false }));
         assert_eq!(Grid { den: 13, triplet: false }.label(), "1/13");
+    }
+
+    #[test]
+    fn a_count_of_steps_is_the_grid_that_has_them() {
+        let g = |den, triplet| Grid { den, triplet };
+        let like = g(24, false);
+        assert_eq!(Grid::of_bars(64, 4, like), Some(g(16, false)));
+        assert_eq!((Grid::of_bars(96, 4, like), Grid::of_bars(96, 4, g(16, true))), (Some(like), Some(g(16, true))));
+        assert_eq!((Grid::of_bars(48, 4, like), Grid::of_bars(28, 4, like)), (Some(g(8, true)), Some(g(7, false))));
+        assert_eq!((Grid::of_bars(14, 4, like), Grid::of_bars(402, 4, like), Grid::of_bars(0, 4, like)), (None, None, None));
+        assert_eq!(Grid::of_bars(400, 4, like), None, "more than a grid may have");
     }
 
     #[test]

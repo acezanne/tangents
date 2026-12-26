@@ -21,7 +21,7 @@
 //! What the window's thread does before it hands an event out (a frame being drawn) is before
 //! all this, and stays.
 
-use super::Message;
+use super::{Message, Tangents};
 use super::audition::Held;
 use super::events::tap::InLog;
 use super::wake::Waker;
@@ -31,6 +31,7 @@ use iced::futures::stream::{BoxStream, StreamExt};
 use iced::keyboard::{self, key::Code, key::Physical};
 use iced::window;
 use soundcraft_playback::midi::MidiFeed;
+use soundcraft_playback::repeat::Strike;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -51,11 +52,6 @@ impl Ear {
     /// A message played on `port`, now.
     pub fn hear(&self, port: u8, bytes: &[u8]) {
         self.held.hear(port, bytes);
-        self.keep(port, bytes);
-    }
-
-    /// The same for what the live display was told already.
-    fn keep(&self, port: u8, bytes: &[u8]) {
         self.lane.hear(port, bytes);
         self.canvas.hear(port, bytes);
     }
@@ -63,6 +59,29 @@ impl Ear {
     /// The notes waiting for the canvas' round.
     pub fn canvas(&self) -> &InLog {
         &self.canvas
+    }
+}
+
+/// The strikes of the keys held to repeat, as the audio thread played them, on their way to the
+/// events lane and to the canvas' round.
+#[derive(Default)]
+pub struct Struck {
+    pub lane: Vec<Strike>,
+    pub canvas: Vec<Strike>,
+}
+
+impl Tangents {
+    /// What the audio thread struck since the last call.
+    pub(super) fn strikes_come(&mut self) {
+        let s = &mut self.rolls_ui.keys.struck;
+        let from = s.canvas.len();
+        self.audition.feed().take_strikes(&mut s.canvas);
+        s.lane.extend_from_slice(&s.canvas[from..]);
+    }
+
+    /// A note key is down and repeats.
+    pub(super) fn keys_repeating(&self) -> bool {
+        !self.rolls_ui.keys.held.is_empty() && self.audition.repeat().grid().is_some()
     }
 }
 
@@ -158,12 +177,10 @@ impl LiveKeys {
         self.strike_in(&mut self.inner(), code, channel, pitch, velocity);
     }
 
-    /// Key `code` is held and the audio thread strikes its note (see `note_repeat`): kept as one
-    /// note as long as the key is held.
-    pub fn hold(&self, code: Code, channel: u8, pitch: u8, velocity: u8) {
+    /// Key `code` is held and the audio thread strikes its note (see `note_repeat`), which tells
+    /// of each strike itself (see [`Struck`]).
+    pub fn hold(&self, code: Code, channel: u8, pitch: u8) {
         self.inner().down.push((code, channel, pitch));
-        self.ear.keep(self.port, &[status(0x90, channel), pitch & 0x7f, velocity.clamp(1, 127)]);
-        self.waker.ping();
     }
 
     /// Key `code` is let go: its note ends (not while another key holds the same one).

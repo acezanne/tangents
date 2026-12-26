@@ -25,6 +25,7 @@ use crate::model::notes::NoteKey;
 use crate::model::rec_take;
 use crate::model::settings;
 use soundcraft_engine::model::TrackId;
+use soundcraft_playback::repeat::{Strike, When};
 use std::time::Instant;
 
 /// How far back a note may have begun and still reach into the window (beats).
@@ -38,11 +39,33 @@ const KNOCK_LONG: f64 = 0.125;
 type Knocked = (&'static str, Vec<(&'static str, f32)>);
 
 impl Tangents {
-    /// What the devices played since the last tick, kept (nothing to do while nothing came).
+    /// The strikes of the keys held to repeat, as messages of the app's port, and how long ago
+    /// (seconds) each was: those that have come by now.
+    fn events_strikes(&mut self) -> Vec<(super::tap::Raw, f64)> {
+        self.strikes_come();
+        let (wall, free) = (Instant::now(), self.player.free_position());
+        let rate = self.studio.engine.session().sample_rate.as_f64().max(1.0);
+        let port = self.live.port();
+        let come = |s: &mut Strike| !matches!(s.when, When::Stopped(at) if at > wall);
+        let struck = self.rolls_ui.keys.struck.lane.extract_if(.., come);
+        struck
+            .map(|s| {
+                let age = match s.when {
+                    When::Playing(at) => (free - at).max(0) as f64 / rate,
+                    When::Stopped(at) => wall.saturating_duration_since(at).as_secs_f64(),
+                };
+                let kind = if s.on { 0x90 } else { 0x80 };
+                (super::tap::Raw { port, bytes: [kind | s.channel, s.pitch, s.velocity], when: wall }, age)
+            })
+            .collect()
+    }
+
+    /// What was played since the last tick, kept (nothing to do while nothing came).
     pub(in crate::app) fn events_drain(&mut self) {
         let mut raw = std::mem::take(&mut self.events.drained);
         self.events.log.drain(&mut raw);
-        if raw.is_empty() {
+        let struck = self.events_strikes();
+        if raw.is_empty() && struck.is_empty() {
             self.events.drained = raw;
             return;
         }
@@ -52,8 +75,10 @@ impl Tangents {
         let song = self.sec_playing().then(|| (self.sec_beat(), self.loop_beats().max(1e-9)));
         let wall = Instant::now();
         let (notes, controllers) = (self.events.mem.is_on(Cat::Notes), self.events.mem.is_on(Cat::Controllers));
-        for m in &raw {
-            let age = wall.saturating_duration_since(m.when).as_secs_f64();
+        let mut all: Vec<_> = raw.iter().map(|m| (*m, wall.saturating_duration_since(m.when).as_secs_f64())).chain(struck).collect();
+        // The oldest first.
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (m, age) in &all {
             let at = now - age * per;
             let song = song.map(|(b, len)| (b - age * per).rem_euclid(len));
             if super::tap::is_note(m.kind(), m.bytes[1]) {
