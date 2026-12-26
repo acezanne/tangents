@@ -542,12 +542,12 @@ impl Machine {
         i
     }
 
-    /// A note: the exciters it is for, at `velocity` (1 … 127).
-    pub fn note_on(&mut self, note: u8, velocity: u8) {
+    /// A note: the exciters it is for, at `velocity` (1 … 127). Which those are.
+    pub fn note_on(&mut self, note: u8, velocity: u8) -> [bool; EXCITERS] {
         self.build_now();
         let c = self.c;
         if c.notes == Notes::Place && self.placed(note, velocity) {
-            return;
+            return [false; EXCITERS];
         }
         let on = |e: usize| c.exciters[e].way != Way::None && c.there(&c.exciters[e].at);
         let one = |e: usize| if on(e) { [e == 0, e == 1] } else { [on(0), on(1)] };
@@ -562,11 +562,11 @@ impl Machine {
             Notes::Place => [0, 1].map(|e| on(usize::from(e)) && note == EXCITER_NOTE + e),
         };
         self.exciters(strikes, Some(note), velocity);
-        self.see(strikes, velocity);
+        strikes
     }
 
-    /// Notes set off the exciters `strikes` says.
-    fn see(&mut self, strikes: [bool; EXCITERS], velocity: u8) {
+    /// Notes set off the exciters `strikes` says: told in the reading.
+    pub fn see(&mut self, strikes: [bool; EXCITERS], velocity: u8) {
         for ((count, hard), _) in self.seen.exciters.iter_mut().zip(strikes).filter(|(_, on)| *on) {
             *count = count.wrapping_add(1);
             *hard = f32::from(velocity.min(127)) / 127.0;
@@ -714,8 +714,10 @@ impl Machine {
         let Some(b) = h.exciter.at.body else { return 0.0 };
         let at = &self.places[h.source];
         let mut given = 0.0;
-        for (m, (w, _)) in self.modes[b].list.iter().zip(&self.rings[b]) {
+        for (i, (m, (w, _))) in self.modes[b].list.iter().zip(&self.rings[b]).enumerate() {
             let u = at.at(b, m);
+            // (Where a note tunes the body, as that note has it: every note is struck as hard.)
+            let w = if self.c.tuned == Some(b) { self.voices[h.voice].stiffness(b * EACH + i.min(EACH - 1)).sqrt() } else { *w };
             given += u * u * f64::from(m.stands_for) * pulse_share(w * self.dt * f64::from(len) / TAU);
         }
         if given > 0.0 { (2.0 * ENERGY / given).sqrt() } else { 0.0 }

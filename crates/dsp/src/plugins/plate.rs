@@ -7,16 +7,22 @@
 //! instrument the track's notes, as an insert those of the track it is on or of another
 //! (`source`, `note`, as tg-duck's), or none but the hand's kept knocks
 //! ([`super::contraption::MANUALLY`]). Knocks kept on tracks of their own strike it besides
-//! ([`super::contraption::KNOCKS`]). Where everything is on the sheet decides which of its modes
-//! are heard and struck. The springs it floats on are not drawn, but they are there: soft, the
+//! ([`super::contraption::KNOCKS`]). With `pitch` at tuned a note strikes a copy of the sheet as thick
+//! as has its lowest tone at the note's pitch, one for each note that sounds (its size, its own
+//! thickness and its springs make no difference to those); all else goes on with the sheet itself.
+//! Where everything is on the sheet decides which of its modes are heard and struck. The springs it floats on are not drawn, but they are there: soft, the
 //! sheet only sways on them; stiff, they lift its lowest modes into hearing.
 //!
 //! There is no reverb algorithm here: the sheet is a physical model with up to
 //! [`super::contraption::DETAIL_MAX`] modes (see [`super::contraption`]), and this device is that
 //! toolkit's config with a panel's worth of parameters.
 
+use super::contraption::bodies::Form;
 use super::contraption::presets::PLATE;
-use super::contraption::{Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES};
+use super::contraption::{
+    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES,
+    Transducer,
+};
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -27,9 +33,12 @@ pub static STUFFS: [&str; 8] = ["rubber", "plastic", "wood", "glass", "steel", "
 /// One or two of something.
 pub static COUNTS: [&str; 2] = ["one", "two"];
 
+/// What pitch notes have: the sheet's own tones, or each its own.
+pub static PITCHES: [&str; 2] = ["free", "tuned"];
+
 const P: Contraption = PLATE;
 
-static PLATE_PARAMS: [ParamInfo; 38] = [
+static PLATE_PARAMS: [ParamInfo; 39] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -69,6 +78,7 @@ static PLATE_PARAMS: [ParamInfo; 38] = [
     KNOCKED[1],
     KNOCKED[2],
     KNOCKED[3],
+    choice("pitch", "Pitch", &PITCHES, 0),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -87,6 +97,11 @@ const SHAPE: usize = 30;
 const SPRINGS: usize = 31;
 const SOURCE: usize = 32;
 const NOTE: usize = 33;
+const PITCH: usize = 38;
+/// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
+const AMID: f64 = 220.0;
+/// The springs under a copy, N/m for each kilogram: it sways a few times a second.
+const SWAYS: f32 = 30.0;
 
 pub static PLATE_INFO: PluginInfo = PluginInfo {
     id: PLATE_ID,
@@ -144,6 +159,24 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     c
 }
 
+/// The copy of the sheet of `c` that notes tune: its own sizes but for the thickness.
+fn in_tune(mut c: Contraption) -> Contraption {
+    c.tuned = Some(0);
+    c.transducer = Transducer::NONE;
+    c.detail = 0;
+    // (Struck, not held: it rings on as the sheet does.)
+    c.release = 0.0;
+    // (A note cannot be a place and a pitch.)
+    if c.notes == Notes::Place {
+        c.notes = Notes::Both;
+    }
+    let sheet = &mut c.bodies[0];
+    sheet.thickness *= (AMID * std::f64::consts::TAU / Form::of(sheet).low) as f32;
+    // (Its springs only hold it: stiff ones would pull its tones up, off the note.)
+    sheet.springs.stiffness = SWAYS * Form::of(sheet).mass as f32;
+    c
+}
+
 /// The contraption the parameters say (`v`: by their ids; a missing one is at its default).
 pub fn of(v: impl Fn(&str) -> Option<f32>) -> Contraption {
     contraption(|i| PLATE_PARAMS.get(i).map_or(0.0, |p| v(p.id).unwrap_or(p.default)))
@@ -163,13 +196,17 @@ impl Default for Plate {
 
 impl Plate {
     pub fn new() -> Plate {
-        let mut p = Plate { p: Params::new(&PLATE_PARAMS), rig: Rig::new(), dirty: true };
+        let mut p = Plate { p: Params::new(&PLATE_PARAMS), rig: Rig::tunable(), dirty: true };
         p.prepare(48_000.0, 512, 2);
         p
     }
 
     fn update(&mut self) {
         self.dirty = true;
+    }
+
+    fn tuned(&self) -> Option<Contraption> {
+        (self.p.v(PITCH) >= 0.5).then(|| in_tune(contraption(|i| self.p.v(i))))
     }
 
     fn now(&self) -> (Contraption, f32, f32) {
@@ -193,6 +230,7 @@ macro_rules! rigged {
     ($source:expr, $note:expr) => {
         fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
             let (c, level, mix) = self.now();
+            self.rig.set_tuned(self.tuned());
             self.rig.prepare(sample_rate, channels, c, level, mix);
             self.dirty = false;
         }
@@ -257,6 +295,7 @@ macro_rules! rigged {
             if std::mem::take(&mut self.dirty) {
                 let (c, level, mix) = self.now();
                 self.rig.set(c, level, mix);
+                self.rig.set_tuned(self.tuned());
             }
             self.rig.process(io, frames);
         }
@@ -298,7 +337,9 @@ mod tests {
         // (With two of everything, or the second's would rightly change nothing.)
         let two = |i: usize| if PLATE_PARAMS[i].id == "exciters" { 1.0 } else { PLATE_PARAMS[i].default };
         let was = contraption(two);
-        for (i, p) in PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix"].contains(&p.id) && !super::super::contraption::is_link(p.id)) {
+        for (i, p) in
+            PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "pitch"].contains(&p.id) && !super::super::contraption::is_link(p.id))
+        {
             let other = if two(i) == p.min { p.max } else { p.min };
             assert_ne!(contraption(|k| if k == i { other } else { two(k) }), was, "{}", p.id);
         }
@@ -338,6 +379,105 @@ mod tests {
             p.key_reset();
         });
         assert!(early.iter().all(|at| at.is_some_and(|at| (100..2000).contains(&at))), "{early:?}");
+    }
+
+    /// What `p` sounds like once told, `blocks` of 512, with `x` coming in.
+    fn sound(p: &mut Plate, blocks: usize, x: f32) -> Vec<f32> {
+        let mut out = Vec::new();
+        for b in 0..blocks {
+            let input: Vec<f32> = (0..512).map(|i| x * ((b * 512 + i) as f32 * 0.1).sin()).collect();
+            let mut io = vec![input; 2];
+            p.process(&mut io, 512);
+            out.extend_from_slice(&io[0]);
+        }
+        out
+    }
+
+    fn set(values: &[(&str, f32)]) -> Plate {
+        let mut p = Plate::new();
+        for (id, v) in values {
+            p.set_param(id, *v);
+        }
+        p
+    }
+
+    /// How much of `hz` is in `x`.
+    fn tone(x: &[f32], hz: f64) -> f64 {
+        let turn = |i: usize| std::f64::consts::TAU * hz / 48_000.0 * i as f64;
+        let window = |i: usize| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / x.len() as f64).cos();
+        let (re, im) = x.iter().enumerate().fold((0.0, 0.0), |(re, im), (i, v)| {
+            let v = f64::from(*v) * window(i);
+            (re + v * turn(i).cos(), im + v * turn(i).sin())
+        });
+        re.hypot(im)
+    }
+
+    /// In tune a note's lowest tone is at its pitch, whatever the sheet, about as loud all over two
+    /// octaves, and bent as the wheel bends it; free, every note sounds the same.
+    #[test]
+    fn in_tune_a_note_has_its_pitch() {
+        for sheet in
+            [[4.0, 100.0, 0.5, 1.3, 400.0], [3.0, 40.0, 3.0, 1.0, 20.0], [6.0, 200.0, 8.0, 1.6, 200_000.0], [4.0, 100.0, 0.5, 1.3, 200_000.0]]
+        {
+            let heard = |tuned: f32, note: u8, bent: bool| {
+                let [material, size, thickness, shape, springs] = sheet;
+                let mut p = set(&[
+                    ("mix", 100.0),
+                    ("material", material),
+                    ("size", size),
+                    ("thickness", thickness),
+                    ("shape", shape),
+                    ("springs", springs),
+                    ("pitch", tuned),
+                ]);
+                p.set_param("exciter1_x", 0.1);
+                p.set_param("exciter1_y", 0.1);
+                if bent {
+                    p.midi(0, [0xE0, 0x7F, 0x7F]);
+                }
+                p.note_on(0, note, 100);
+                sound(&mut p, 32, 0.0)
+            };
+            assert_eq!(heard(0.0, 48, false), heard(0.0, 65, false), "{sheet:?}: free");
+            let mut loud = Vec::new();
+            for note in [48, 53, 60, 65, 72] {
+                let x = heard(1.0, note, false);
+                let hz = |n: u8| 440.0 * 2f64.powf((f64::from(n) - 69.0) / 12.0);
+                let its = tone(&x[2048..], hz(note));
+                for other in [note - 5, note - 1, note + 1] {
+                    assert!(its > 5.0 * tone(&x[2048..], hz(other)), "{sheet:?}: {note} against {other}");
+                }
+                loud.push(x.iter().map(|v| v * v).sum::<f32>().sqrt());
+                let up = heard(1.0, note, true);
+                assert!(tone(&up[2048..], hz(note + 2)) > 5.0 * tone(&up[2048..], hz(note)), "{sheet:?}: {note} bent");
+            }
+            let (least, most) = loud.iter().fold((f32::MAX, 0.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+            assert!(most < 3.0 * least, "{sheet:?}: {loud:?}");
+        }
+    }
+
+    /// Only what notes strike is tuned: sound coming in, the hand and kept knocks have the sheet itself.
+    #[test]
+    fn in_tune_the_sheet_itself_goes_on_as_it_is() {
+        let tells: [(&dyn Fn(&mut Plate), f32); 2] = [(&|_| {}, 0.3), (&|p| p.knock_on(0, 0, 30, 100), 0.0)];
+        for (tell, x) in tells {
+            let [free, tuned] = [0.0, 1.0].map(|tuned| {
+                let mut p = set(&[("pitch", tuned)]);
+                tell(&mut p);
+                sound(&mut p, 8, x)
+            });
+            assert!(free == tuned && free.iter().any(|v| v.abs() > 1e-4));
+        }
+        // What rang in tune rings on when it is free again; and all comes to rest.
+        let mut p = set(&[("pitch", 1.0), ("mix", 100.0), ("damping", 1.0)]);
+        p.note_on(0, 60, 127);
+        let was = sound(&mut p, 4, 0.0);
+        assert_eq!(p.contraption_reading().unwrap().exciters[0].0, 1, "and is seen");
+        p.set_param("pitch", 0.0);
+        let on = sound(&mut p, 1, 0.0);
+        assert!(was.iter().chain(&on[256..]).any(|v| *v != 0.0) && on[256..].iter().any(|v| v.abs() > 1e-5));
+        let rests = (0..60).position(|_| sound(&mut p, 50, 0.0).iter().all(|v| *v == 0.0));
+        assert!(rests.is_some_and(|half_seconds| half_seconds < 20), "{rests:?}");
     }
 
     /// The picture is told of every strike by a note or a kept knock, each once and when it sounds, not of the

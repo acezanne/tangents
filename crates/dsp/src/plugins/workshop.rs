@@ -309,6 +309,11 @@ impl Workshop {
         self.dirty = true;
     }
 
+    /// (Its notes tune what its own `tuned` says.)
+    fn tuned(&self) -> Option<Contraption> {
+        None
+    }
+
     fn now(&self) -> (Contraption, f32, f32) {
         (by_source(read(|i| self.p.v(i)), self.p.v(SOURCE)), self.p.v(0), self.p.v(1) / 100.0)
     }
