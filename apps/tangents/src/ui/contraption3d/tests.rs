@@ -107,6 +107,7 @@ fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, ()> {
         handles: vec![Handle { mark: Mark::Transducer, body: t.body.unwrap(), at: [t.x, t.y] }],
         sounds: Some(sounds),
         animate,
+        set_off: Default::default(),
         aura: 0.0,
         room: [0.0; 4],
         back: Color::BLACK,
@@ -146,6 +147,19 @@ fn what_notes_strike_is_seen_to_be_struck() {
     assert!(!still.sim.moving(), "left still");
     watched(r, true).redraw(&mut still, now);
     assert!(!still.sim.moving(), "and not made up for later");
+}
+
+/// So is what a gamepad's bumpers set off, whether or not the notes are left still.
+#[test]
+fn what_a_gamepad_sets_off_is_seen_to_be_struck() {
+    let now = Instant::now();
+    let mut state = State::default();
+    let mut frame = |count: u32| {
+        View { set_off: [(0, 0.0), (count, 0.8)], ..watched(ContraptionReading::default(), false) }.redraw(&mut state, now);
+        [0, 1].map(|e| state.sim.dips[e].at > 0.0)
+    };
+    assert_eq!([frame(3), frame(3)], [[false; 2]; 2], "set off before it was looked at");
+    assert_eq!(frame(4), [false, true]);
 }
 
 /// While the transducer plays rings run out from it, the loudest where it was loud; then all is still.

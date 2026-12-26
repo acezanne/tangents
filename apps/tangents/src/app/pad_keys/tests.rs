@@ -4,7 +4,7 @@ use super::*;
 use crate::app::mixer::MixMsg;
 use crate::controls::pads::{FakePads, PadEvent, PadInfo};
 use crate::controls::{Axis, PadMotion, Side, StickMode};
-use crate::model::matrix::{Row, Source};
+use crate::model::matrix::{Row, Slot, Source};
 use soundcraft_dsp::plugins::chop::CHOP_INFO;
 
 const PAD: &str = "DualSense Wireless Controller";

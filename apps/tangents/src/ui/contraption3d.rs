@@ -47,7 +47,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, keyb
 pub use scene::Handle;
 use scene::{Beater, Layout, Moves};
 use sim::{Feel, Sim};
-use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, ContraptionReading, Kind, SEEN};
+use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, ContraptionReading, EXCITERS, Kind, SEEN};
 use std::time::Instant;
 use waves::Waves;
 
@@ -82,6 +82,8 @@ pub struct View<'a, M> {
     /// struck here too, if `animate` says so.
     pub sounds: Option<ContraptionReading>,
     pub animate: bool,
+    /// How often a gamepad has set off each exciter, and how hard the last time: struck here too.
+    pub set_off: [(u32, f32); EXCITERS],
     /// How far the app round it is dimmed (0 … 1), how far in from the window's edges that is kept
     /// (left, top, right, bottom), and what it fades to.
     pub aura: f32,
@@ -129,6 +131,8 @@ pub struct State {
     /// What was last seen of its sound (none yet: whatever was struck before the view came up is not
     /// played back).
     seen: Option<ContraptionReading>,
+    /// As much of [`View::set_off`].
+    set_off: Option<[(u32, f32); EXCITERS]>,
     last: Option<(Instant, Point)>,
     pace: f32,
     alt: bool,
@@ -151,12 +155,18 @@ impl Default for State {
             waves: Waves::default(),
             hold: None,
             seen: None,
+            set_off: None,
             last: None,
             pace: 0.0,
             alt: false,
             bar: Rectangle::with_size(Size::ZERO),
         }
     }
+}
+
+/// How many strikes a count that was `old` has gone on by.
+fn since(now: u32, old: u32) -> u32 {
+    Some(now.wrapping_sub(old)).filter(|n| *n <= MOST_STRUCK).unwrap_or(0)
 }
 
 /// The contraption over all of what it is given.
@@ -356,15 +366,22 @@ impl<M> View<'_, M> {
         Some(Action::publish(done).and_capture())
     }
 
-    /// What notes struck since the last frame is struck here.
-    fn struck(&self, state: &mut State, feel: &[Feel; BODIES], now: &ContraptionReading) {
-        let Some(old) = state.seen.replace(*now).filter(|_| self.animate) else { return };
-        let since = |now: u32, old: u32| Some(now.wrapping_sub(old)).filter(|n| *n <= MOST_STRUCK).unwrap_or(0);
-        for (e, ((count, hard), (before, _))) in now.exciters.into_iter().zip(old.exciters).enumerate() {
+    /// The exciters whose counts went from `old` to `now` are set off here.
+    fn set_off(&self, state: &mut State, feel: &[Feel; BODIES], now: [(u32, f32); EXCITERS], old: [(u32, f32); EXCITERS]) {
+        for (e, ((count, hard), (before, _))) in now.into_iter().zip(old).enumerate() {
             if since(count, before) > 0 {
                 state.sim.trigger(&self.contraption, feel, e, hard);
             }
         }
+    }
+
+    /// What notes and a gamepad struck since the last frame is struck here.
+    fn struck(&self, state: &mut State, feel: &[Feel; BODIES], now: &ContraptionReading) {
+        if let Some(old) = state.set_off.replace(self.set_off) {
+            self.set_off(state, feel, self.set_off, old);
+        }
+        let Some(old) = state.seen.replace(*now).filter(|_| self.animate) else { return };
+        self.set_off(state, feel, now.exciters, old.exciters);
         for back in (1..=since(now.places, old.places).min(SEEN as u32)).rev() {
             let (at, hard) = now.struck[now.places.wrapping_sub(back) as usize % SEEN];
             if let Some(b) = at.body {

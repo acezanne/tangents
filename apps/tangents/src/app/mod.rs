@@ -118,6 +118,7 @@ mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
+mod plate_pad;
 pub mod hotspots;
 pub mod inspector_tabs;
 mod xf_panel;
@@ -2875,6 +2876,7 @@ impl Tangents {
             ("peek slide", self.peek_sliding()),
             ("settings slide", self.settings_side_sliding()),
             ("piano room", self.room_frames()),
+            ("plate pad", self.plate_pad_moving()),
         ]
         .into_iter()
         .chain(self.todo_frames())
@@ -3377,6 +3379,10 @@ impl Tangents {
         // The gamepads' general controls (see `pad_keys`), as if pressed in the window.
         let mut tasks = vec![hover];
         for m in self.pad_keys_tick() {
+            tasks.push(self.update(m));
+        }
+        // And what one pushes about on a tg-plate (see `plate_pad`).
+        for m in self.plate_pad_tick(now) {
             tasks.push(self.update(m));
         }
         let export = self.export_tick();
