@@ -7,14 +7,14 @@ use crate::ui::pop3d::scene::{V3, add, scale, sub, unit};
 use std::f32::consts::TAU;
 
 /// The surfaces (a vertex's `part`): `MATERIALS`' by their numbers, then these.
-pub const FELT: f32 = 8.0;
+pub const FELT: f32 = 9.0;
 /// Brushed steel, polished steel, a matt dark case, the channel's colour under a clear coat, and
 /// the dark of a cone.
-pub const BRUSHED: f32 = 9.0;
-pub const POLISHED: f32 = 10.0;
-pub const CASE: f32 = 11.0;
-pub const TINTED: f32 = 12.0;
-pub const CONE: f32 = 13.0;
+pub const BRUSHED: f32 = 10.0;
+pub const POLISHED: f32 = 11.0;
+pub const CASE: f32 = 12.0;
+pub const TINTED: f32 = 13.0;
+pub const CONE: f32 = 14.0;
 /// Added to the surface of a sheet or a bar: what is placed on it throws its shadow there and is
 /// mirrored in it.
 pub const SHEET: f32 = 32.0;

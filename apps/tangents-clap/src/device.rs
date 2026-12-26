@@ -337,6 +337,7 @@ mod tests {
         assert!(shared.load(b"tangents-clap 1\ntg-plate\nwidth 99\nlevel NaN\nmaterial 1e9\n"));
         assert_eq!(shared.value(shown(&shared, "width")), 1.0);
         assert_eq!(shared.value(shown(&shared, "level")), 0.0);
-        assert_eq!(shared.value(shown(&shared, "material")), 7.0);
+        let material = shown(&shared, "material");
+        assert_eq!(shared.value(material) as usize, material.info.choices.len() - 1);
     }
 }

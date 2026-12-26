@@ -90,7 +90,7 @@ impl Stuff {
 }
 
 /// `MATERIALS`' values where a constant can read them (a test holds the two together).
-const MATERIALS_BY_VALUE: [[f32; 3]; 8] = [
+const MATERIALS_BY_VALUE: [[f32; 3]; 9] = [
     [0.05, 1100.0, 0.15],
     [3.0, 1200.0, 0.02],
     [11.0, 600.0, 0.01],
@@ -99,6 +99,7 @@ const MATERIALS_BY_VALUE: [[f32; 3]; 8] = [
     [120.0, 8960.0, 0.002],
     [69.0, 2700.0, 0.0005],
     [78.0, 19_300.0, 0.003],
+    [0.02, 200.0, 0.12],
 ];
 
 /// The springs under a plate or a bar: each one's stiffness (N/m), how far they are on the way
@@ -236,17 +237,19 @@ pub struct Tip {
     pub chatter: f64,
 }
 
-/// The tips on offer, hard to soft in no order but the one asked for.
-pub static TIPS: [Tip; 5] = [
+/// The tips on offer, hard to soft in no order but the one asked for. A project holds one by its number:
+/// new ones go at the end.
+pub static TIPS: [Tip; 6] = [
     Tip { name: "wood", contact: 0.000_7, give: 0.2, chatter: 0.12 },
     Tip { name: "metal", contact: 0.000_16, give: 0.2, chatter: 0.35 },
     Tip { name: "glass", contact: 0.000_09, give: 0.2, chatter: 0.22 },
     Tip { name: "felt", contact: 0.003_2, give: 0.45, chatter: 0.0 },
     Tip { name: "rubber", contact: 0.005_5, give: 0.12, chatter: 0.0 },
+    Tip { name: "cork", contact: 0.001_6, give: 0.3, chatter: 0.04 },
 ];
 
 /// The tips' names, as a parameter's choices (the same order; a test holds them together).
-pub static TIP_NAMES: [&str; 5] = ["wood", "metal", "glass", "felt", "rubber"];
+pub static TIP_NAMES: [&str; 6] = ["wood", "metal", "glass", "felt", "rubber", "cork"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Exciter {
