@@ -95,10 +95,10 @@ fn what_is_struck_moves_and_comes_to_rest() {
     }
 }
 
-/// An exciter waits over the plate as far as its head is wide, whatever its weight, and comes down
-/// onto it, not through it.
+/// An exciter waits close over the plate, a third of its head's width whatever its weight, and comes
+/// down onto it, not through it.
 #[test]
-fn an_exciter_waits_its_heads_diameter_over_the_plate_and_comes_down_to_it() {
+fn an_exciter_waits_close_over_the_plate_and_comes_down_to_it() {
     let mut c = PRESETS[0].contraption;
     for x in &mut c.exciters {
         *x = soundcraft_dsp::plugins::contraption::Exciter { way: soundcraft_dsp::plugins::contraption::Way::Strike, at: Place::on(0, 0.4, 0.5), ..*x };
@@ -109,7 +109,7 @@ fn an_exciter_waits_its_heads_diameter_over_the_plate_and_comes_down_to_it() {
         let under = |dip: f32| -> Vec<(f32, f32)> { Beater::all(&c, [dip; 2]).map(|b| (b.heights()[0] - b.head, b.head)).collect() };
         assert_eq!(under(0.0).len(), 2);
         for (gap, head) in under(0.0) {
-            assert!((gap - 2.0 * head).abs() < 1e-6, "{weight}: {gap} over the plate, its head {head} round");
+            assert!((gap - 2.0 * head / 3.0).abs() < 1e-6, "{weight}: {gap} over the plate, its head {head} round");
             heads.push(head);
         }
         assert!(under(1.0).iter().all(|(gap, _)| gap.abs() < 1e-6), "{weight}: down it touches the plate");
@@ -117,7 +117,7 @@ fn an_exciter_waits_its_heads_diameter_over_the_plate_and_comes_down_to_it() {
         for dip in [-0.6, 0.0, 1.0] {
             for b in Beater::all(&c, [dip; 2]) {
                 let [head, low, top, end] = b.heights();
-                assert!(head < low && low + 0.1 < top && top < end, "{weight} {dip}: {:?}", b.heights());
+                assert!(head < low && low + 0.05 < top && top < end, "{weight} {dip}: {:?}", b.heights());
             }
         }
     }
