@@ -589,7 +589,7 @@ impl MixEngine {
                 }
             }
             if let Some(b) = &mut s.chain_b {
-                b.clear();
+                b.clear(effects);
             }
             for i in s.instrument.iter_mut().chain(s.chain_b.iter_mut().filter_map(|b| b.instrument.as_mut())) {
                 i.plugin.all_notes_off();

@@ -189,7 +189,50 @@ fn an_auditioned_row_goes_through_its_chain() {
     assert!(hit(&s, SD) < snare * 1.0e-3);
 }
 
-/// Rows moved while it plays: b comes in, and leaves again without a click when its last row does.
+/// The last row moved back to a while an effect on b still sounds: its echoes go on as if the row
+/// had stayed, new hits go through a, and b goes once it is silent.
+#[test]
+fn the_echoes_on_b_ring_out_when_its_last_row_leaves() {
+    let (mut s, t) = drums("drum_sampler", &[(SD, 0)]);
+    fx(&mut s, t, 0, "mod_delay", &[("time", 200.0), ("feedback", 60.0), ("mix", 50.0)], true);
+    put(&mut s, t, ROW_SD);
+    let stayed = play(&mut MixEngine::new(SR, 256), &s, 0, 256, 96_000);
+    let mut eng = MixEngine::new(SR, 256);
+    eng.set_external_instances(true);
+    let mut got = play(&mut eng, &s, 0, 256, 12_800);
+    put(&mut s, t, 0.0);
+    got.extend(play(&mut eng, &s, 12_800, 256, 96_000 - 12_800));
+    assert!(energy(&got[24_000..]) > 1.0e-3, "it echoes on");
+    assert!(near(&got, &stayed, 1.0e-6));
+    // Back on b while it rings: the same instance plays on.
+    put(&mut s, t, ROW_SD);
+    let _ = play(&mut eng, &s, 96_000, 256, 512);
+    assert!(eng.take_retired().is_empty());
+    put(&mut s, t, 0.0);
+    let _ = play(&mut eng, &s, 96_512, 256, 20 * 48_000);
+    assert!(eng.strips[&t].chain_b.is_none() && eng.take_retired().len() == 1, "silent, it goes");
+}
+
+/// A stop that ends the effects' tails leaves nothing to ring out.
+#[test]
+fn a_ringing_chain_goes_with_the_effects_tails() {
+    let (mut s, t) = drums("drum_sampler", &[(SD, 0)]);
+    fx(&mut s, t, 0, "mod_delay", &[], true);
+    put(&mut s, t, ROW_SD);
+    let mut eng = MixEngine::new(SR, 256);
+    let _ = play(&mut eng, &s, 0, 256, 4096);
+    put(&mut s, t, 0.0);
+    let _ = play(&mut eng, &s, 4096, 256, 4096);
+    eng.reset_dry();
+    let _ = play(&mut eng, &s, 8192, 256, 256);
+    assert!(eng.strips[&t].chain_b.is_some());
+    eng.reset();
+    let _ = play(&mut eng, &s, 8448, 256, 256);
+    assert!(eng.strips[&t].chain_b.is_none());
+}
+
+/// Rows moved while it plays: b comes in, and what sounds on it plays to its end when its last row
+/// leaves.
 #[test]
 fn a_chain_comes_and_goes_with_its_rows() {
     let (mut s, t) = drums("drum_sampler", &[(OH, 0), (BD, 8)]);
@@ -199,12 +242,11 @@ fn a_chain_comes_and_goes_with_its_rows() {
     put(&mut s, t, 256.0);
     let mut got = play(&mut eng, &s, 0, 256, 4096);
     assert!(near(&got, &whole[..4096], 1.0e-5));
-    // Back on a: what sounds on b fades within the block.
+    // Back on a: what sounds on b goes on.
     put(&mut s, t, 0.0);
-    got.extend(play(&mut eng, &s, 4096, 256, 4096));
-    let jump = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-    assert!(jump(&got) <= jump(&whole) * 1.05, "no click");
-    assert!(got[4096..4352].iter().any(|x| *x != 0.0) && got[4352..].iter().all(|x| *x == 0.0), "faded, then gone");
+    got.extend(play(&mut eng, &s, 4096, 256, whole.len() - 4096));
+    assert!(near(&got, &whole, 1.0e-5));
+    let _ = play(&mut eng, &s, whole.len(), 256, 20 * 48_000);
     assert!(eng.strips[&t].chain_b.is_none() && eng.take_retired().len() == 1, "its instance is the host's to drop");
 }
 

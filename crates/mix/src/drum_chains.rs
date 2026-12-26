@@ -24,7 +24,10 @@
 //! Only the built-in drum devices can be split ([`splits`]): a hosted plug-in may be anything
 //! inside, so all its rows go through a and the inserts on b rest.
 //!
-//! When the last row leaves b, b plays one more block, faded out, and its instance goes.
+//! When the last row leaves b, what sounds there rings out as it would have, echoes and reverbs
+//! included: new hits go to a, b runs on without any. Once it has been silent for [`QUIET_S`] (or
+//! at a stop or seek that ends the effects' tails) its instance goes. An effect that never falls
+//! silent keeps it.
 
 use super::Plugin;
 use super::strip::{Block, DelayLine, MAX_LATENCY, PluginSlot, SlotCtx, contain_failure};
@@ -82,11 +85,16 @@ pub fn on_b(t: &Track, ins: &Insert) -> bool {
     t.kind == TrackKind::Instrument && marked(ins)
 }
 
-/// A strip's chain b while a row is on it: the second instance and its sound.
+/// Silent this long (longer than the gaps between any echoes), a chain b without rows goes.
+const QUIET_S: f32 = 8.0;
+/// Below this (about -100 dBFS) a sample counts as silent.
+const FLOOR: f32 = 1.0e-5;
+
+/// A strip's chain b while a row is on it, or rings out: the second instance and its sound.
 pub(crate) struct ChainB {
     pub(crate) instrument: Option<PluginSlot>,
     pub(crate) buf: Vec<Vec<f32>>,
-    /// The rows on it in the block being rendered (none: it is fading out).
+    /// The rows on it in the block being rendered (none: it rings out).
     pub(crate) rows: u16,
     /// The latency of its chain, and the first readings of its inserts.
     pub(crate) latency: usize,
@@ -94,13 +102,16 @@ pub(crate) struct ChainB {
     /// What the shorter chain waits: a's, then b's.
     wait: [DelayLine; 2],
     stage: Stage,
+    /// Ringing out: how many samples it has been silent, and after how many it goes.
+    quiet: usize,
+    enough: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Plays,
-    /// No row is on it any more: the next block is its last.
-    Leaves,
+    /// No row is on it any more: what sounded there rings out.
+    Rings,
     Gone,
 }
 
@@ -114,6 +125,8 @@ impl ChainB {
             read: super::meter::Readings::default(),
             wait: Default::default(),
             stage: Stage::Plays,
+            quiet: 0,
+            enough: 0,
         }
     }
 
@@ -122,9 +135,13 @@ impl ChainB {
         self.stage != Stage::Gone
     }
 
-    /// Everything it holds of what sounded is dropped (a stop or seek).
-    pub(crate) fn clear(&mut self) {
+    /// Everything it holds of what sounded is dropped (a stop or seek). `effects`: its effects'
+    /// tails end too, so nothing is left to ring out.
+    pub(crate) fn clear(&mut self, effects: bool) {
         self.wait.iter_mut().for_each(DelayLine::clear);
+        if effects && self.stage == Stage::Rings {
+            self.stage = Stage::Gone;
+        }
     }
 
     /// Its sound into a's, `io`: the one of the two chains with the smaller latency (`a`: chain
@@ -141,43 +158,58 @@ impl ChainB {
             line.set(whole - latency, buf.len());
             line.process(buf, frames);
         }
-        let step = 1.0 / frames.max(1) as f32;
-        let leaves = self.stage == Stage::Leaves;
+        if self.stage == Stage::Rings {
+            self.ring(io, whole > a, frames);
+        }
         for (d, b) in io.iter_mut().zip(&self.buf) {
-            for (n, (x, y)) in d.iter_mut().zip(b).take(frames).enumerate() {
-                *x += if leaves { y * (1.0 - step * (n + 1) as f32) } else { *y };
+            for (x, y) in d.iter_mut().zip(b).take(frames) {
+                *x += *y;
             }
         }
-        if leaves {
+        whole
+    }
+
+    /// Ringing out: gone once it has been silent long enough. When chain a waits for it (`late`),
+    /// a comes forward in time then, so a has to be silent as well.
+    fn ring(&mut self, a: &[Vec<f32>], late: bool, frames: usize) {
+        let sounds = |x: &[Vec<f32>]| x.iter().any(|c| c.iter().take(frames).any(|v| v.abs() > FLOOR));
+        self.quiet = if sounds(&self.buf) || (late && sounds(a)) { 0 } else { self.quiet + frames };
+        if self.quiet >= self.enough {
             self.stage = Stage::Gone;
         }
-        whole
     }
 }
 
 /// Brings `b`, track `t`'s chain b, in line with the session (see [`super::MixEngine::sync`]):
-/// made when a row is on it, told to leave when none is. `ch`: the instance's channels.
+/// made when a row is on it, left to ring out when none is. `ch`: the instance's channels.
 pub(crate) fn sync(b: &mut Option<Box<ChainB>>, s: &Session, t: &Track, (ch, mb): (usize, usize), cx: &mut SlotCtx<'_>) {
-    let ins = t.instrument.as_ref().filter(|_| rows_on_b(s, t) != 0);
-    let Some(ins) = ins else {
-        if let Some(b) = b.as_mut().filter(|b| b.stage == Stage::Plays) {
-            b.stage = Stage::Leaves;
-        }
-        return;
-    };
-    let b = b.get_or_insert_with(|| Box::new(ChainB::new()));
-    b.stage = Stage::Plays;
+    let split = rows_on_b(s, t) != 0;
+    if split && b.is_none() {
+        *b = Some(Box::new(ChainB::new()));
+    }
+    let Some(b) = b else { return };
+    if split {
+        b.stage = Stage::Plays;
+    } else if b.stage == Stage::Plays {
+        b.stage = Stage::Rings;
+        b.quiet = 0;
+        b.enough = (QUIET_S * cx.sr) as usize;
+    }
     if b.buf.len() != ch || b.buf.first().map_or(0, Vec::len) != mb {
         b.buf = vec![vec![0.0; mb]; ch];
     }
-    if b.instrument.as_ref().is_none_or(|p| p.id != ins.plugin || p.ch != ch) {
+    // The kit changed: its hits on b end, as they do on a.
+    let ins = t.instrument.as_ref();
+    if b.instrument.as_ref().is_some_and(|p| p.ch != ch || ins.is_none_or(|i| i.plugin != p.id)) {
         let old = b.instrument.take();
         cx.retire(old);
+    }
+    if let Some(ins) = ins.filter(|_| split && b.instrument.is_none()) {
         b.instrument = cx.make(t.id, INSTRUMENT_B_SLOT, ins, ch);
     }
 }
 
-/// Before a block: the rows on chain b are read, and one that has faded out goes (its instance
+/// Before a block: the rows on chain b are read, and one that has rung out goes (its instance
 /// to `retired`).
 pub(crate) fn begin(b: &mut Option<Box<ChainB>>, rows: u16, retired: &mut Vec<Box<dyn Plugin>>) {
     if b.as_ref().is_some_and(|b| b.stage == Stage::Gone) {
