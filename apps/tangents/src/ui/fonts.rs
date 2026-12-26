@@ -264,13 +264,23 @@ impl Installed {
     }
 }
 
-/// The fonts folder: `../Resources/fonts` beside the executable (in the bundle), else the
-/// checkout's `assets/fonts-trial`; the first that exists.
+/// One more folder the fonts may be in, looked in first (see [`also_in`]).
+static ALSO: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names one more folder the fonts may be in: the plugin's own, where the executable is some
+/// other program (`plugin_window`). The first one named stays; of use before the fonts are
+/// first asked for.
+pub fn also_in(dir: PathBuf) {
+    let _ = ALSO.set(dir);
+}
+
+/// The fonts folder: the one named by [`also_in`], else `../Resources/fonts` beside the
+/// executable (in the bundle), else the checkout's `assets/fonts-trial`; the first that exists.
 pub fn dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     let bundled = exe.as_ref().and_then(|e| Some(e.parent()?.parent()?.join("Resources").join("fonts")));
     let checkout = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("fonts-trial"));
-    [bundled, checkout].into_iter().flatten().find(|d| d.is_dir())
+    [ALSO.get().cloned(), bundled, checkout].into_iter().flatten().find(|d| d.is_dir())
 }
 
 /// The installed families, the fonts loaded the first time it is asked (once a run).

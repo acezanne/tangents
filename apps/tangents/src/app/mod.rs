@@ -119,7 +119,7 @@ mod new_mix;
 mod os_color;
 pub(crate) mod pad_map;
 mod pad_keys;
-mod plate_pad;
+pub(crate) mod plate_pad;
 pub mod hotspots;
 pub mod inspector_tabs;
 mod xf_panel;
@@ -161,6 +161,8 @@ mod bug_tests;
 pub mod inst_switch;
 pub mod drum_switch;
 mod panel;
+/// A plate parameter's value in words, as its slider in the panel says it (for the plugin's window).
+pub(crate) use panel::contraption::words_of as plate_words;
 mod panel_parts;
 pub mod parts;
 pub mod pattern;

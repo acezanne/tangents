@@ -16,9 +16,14 @@
 //! - Its settings, kept and brought back with the host's project or preset ([`state`]).
 //! - How long it rings on after its input stops.
 //!
+//! - A window ([`window`]): the plate itself as the app draws it, live and in 3D, to knock, to
+//!   set its springs off and to drag what is placed on it, or as the still schematic. What is
+//!   dragged there the host hears of as parameter changes (and can record), and what the device
+//!   does is seen there. Embedded in the host's own window (CLAP's `clap.gui`): on macOS, on
+//!   Windows and on X11. The plate's panels, the controls under it and the gamepad are not in
+//!   it yet; the host's own controls for the parameters do for those.
+//!
 //! **What it does not have yet.**
-//! - A window of its own: the host shows its own controls for the parameters. So nothing of the
-//!   3D view is here, nor what goes with it: knocks by hand, the gamepad, what is seen of the sound.
 //! - The parameters that name other tracks of a tangents project (whose notes strike it, its
 //!   knocks tracks): a host has no such tracks to name. They stay at "its own track", which in a
 //!   host is the notes the host sends it. The instrument leaves out the transducer and the mix
@@ -27,8 +32,9 @@
 //!
 //! **How it is put together.** [`device`] is the plugin without CLAP: the values both of a
 //! host's threads see, and the device itself with its buffers, which only the audio thread has.
-//! [`ffi`] is CLAP's C interface over it, and the only module with `unsafe` code. A further
-//! device is a row in [`kinds::KINDS`].
+//! [`window`] is its window: the app's own view (`tangents::plugin_window`, the app as a
+//! library) opened inside the host's by `iced_baseview`. [`ffi`] is CLAP's C interface over
+//! them, and the only module with `unsafe` code. A further device is a row in [`kinds::KINDS`].
 //!
 //! A parameter change takes hold at the start of the block it arrives in, not at its sample.
 //!
@@ -42,5 +48,6 @@ mod ffi;
 pub mod kinds;
 pub mod params;
 pub mod state;
+pub mod window;
 
 pub use ffi::clap_entry;

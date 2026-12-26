@@ -40,38 +40,45 @@ use std::time::{Duration, Instant};
 
 /// What the pad moves: each exciter's place, the plate's size and thickness, then what it goes through
 /// the choices of.
-pub(super) const MOVED: [&str; 9] = ["exciter1_x", "exciter1_y", "exciter2_x", "exciter2_y", SIZE, THICKNESS, HEADS[0], HEADS[1], MATERIAL];
-const SIZE: &str = "size";
-const THICKNESS: &str = "thickness";
-const HEADS: [&str; 2] = ["exciter1_material", "exciter2_material"];
-const MATERIAL: &str = "material";
+pub(crate) const MOVED: [&str; 9] = ["exciter1_x", "exciter1_y", "exciter2_x", "exciter2_y", SIZE, THICKNESS, HEADS[0], HEADS[1], MATERIAL];
+pub(crate) const SIZE: &str = "size";
+pub(crate) const THICKNESS: &str = "thickness";
+pub(crate) const HEADS: [&str; 2] = ["exciter1_material", "exciter2_material"];
+pub(crate) const MATERIAL: &str = "material";
 /// How hard a bumper sets an exciter off (it does not say how hard it was pressed).
-const STRIKE: f32 = 0.8;
+pub(crate) const STRIKE: f32 = 0.8;
 /// From the smallest plate to the largest with a trigger pulled all the way, and from the thinnest to the
 /// thickest with the d-pad held (seconds).
 const SIZE_SECONDS: f32 = 3.0;
 /// How far a tap of the d-pad goes (travel: about a quarter thicker or thinner).
-const TAP: f32 = 0.05;
+pub(crate) const TAP: f32 = 0.05;
 /// How far a trigger pulled all the way takes a size that snaps back (travel: about three times the size,
 /// or a third).
 const BEND: f32 = 0.33;
 /// How far a trigger may be off its rest and do nothing.
-const TRIGGER_REST: f32 = 0.05;
+pub(crate) const TRIGGER_REST: f32 = 0.05;
 /// How far the right stick must be pushed to bring in the second exciter.
-const BRING_IN: f32 = 0.5;
+pub(crate) const BRING_IN: f32 = 0.5;
 /// The most time one tick moves things on by (a tick may come late), and what the first one does.
-const LONGEST: Duration = Duration::from_millis(100);
-const FIRST: Duration = Duration::from_millis(16);
+pub(crate) const LONGEST: Duration = Duration::from_millis(100);
+pub(crate) const FIRST: Duration = Duration::from_millis(16);
+
+/// What a push has moved and where from: the part of a push that knows nothing of the app (the
+/// plugin's window pushes its own plate with it, see `plugin_window`).
+#[derive(Debug, Default)]
+pub(crate) struct Moves {
+    /// What has moved since it began, and where it is (travel).
+    pub at: Vec<(&'static str, f32)>,
+    /// The same, where it was before (travel, and the value itself, which is what it goes back to).
+    pub home: Vec<(&'static str, f32, f32)>,
+}
 
 /// A push under way: one undo step.
 #[derive(Debug)]
 struct Push {
     seat: Seat,
     key: String,
-    /// What has moved since it began, and where it is (travel).
-    at: Vec<(&'static str, f32)>,
-    /// The same, where it was before (travel, and the value itself, which is what it goes back to).
-    home: Vec<(&'static str, f32, f32)>,
+    moves: Moves,
     last: Instant,
     /// Where it was last written (what a lane's points are replaced from while playing).
     written: Option<i64>,
@@ -92,19 +99,19 @@ pub struct PlatePad {
 
 /// What a pad's sticks, triggers and d-pad do just now.
 #[derive(Default)]
-struct Pushed {
+pub(crate) struct Pushed {
     /// What is pushed, how far (−1 … 1).
-    what: Vec<(&'static str, f32)>,
+    pub what: Vec<(&'static str, f32)>,
     /// How far the right stick is.
-    right: f32,
+    pub right: f32,
     /// Whether the d-pad is held up or down.
-    held: bool,
+    pub held: bool,
 }
 
-impl Push {
+impl Moves {
     /// On by `dt` seconds as things are `pushed`, or (`snaps`) as far from home as they are; `tap`: what is
     /// left of a tap of the d-pad, which goes all its way however soon it is let go.
-    fn go(&mut self, dt: f32, pushed: &Pushed, snaps: bool, tap: &mut f32) {
+    pub fn go(&mut self, dt: f32, pushed: &Pushed, snaps: bool, tap: &mut f32) {
         for (id, at) in &mut self.at {
             let v = pushed.what.iter().find(|(i, _)| i == id).map_or(0.0, |(_, v)| *v);
             let mut by = v * speed(id) * dt;
@@ -130,8 +137,31 @@ impl Push {
 }
 
 /// How fast `id` goes, pushed all the way (travel a second).
-fn speed(id: &str) -> f32 {
+pub(crate) fn speed(id: &str) -> f32 {
     if id == SIZE || id == THICKNESS { 1.0 / SIZE_SECONDS } else { 1.0 / NUDGE_SECONDS }
+}
+
+/// How far gamepad `pad` pushes each parameter now, by what `hub` has of it since `since`; `tap`: what is
+/// left of a tap of the d-pad.
+pub(crate) fn pushes(hub: &crate::controls::Hub, pad: &str, since: u64, tap: f32) -> Pushed {
+    let at = |input| {
+        let c = Control::Pad { pad: Some(pad.to_string()), input };
+        hub.latest_since(&c, since).unwrap_or_else(|| c.rest())
+    };
+    let mut what = Vec::new();
+    let mut far = 0.0;
+    for (side, ids) in [(Side::Left, [MOVED[0], MOVED[1]]), (Side::Right, [MOVED[2], MOVED[3]])] {
+        let [x, y] = [Axis::X, Axis::Y].map(|axis| 2.0 * at(PadInput::Stick { side, axis, mode: StickMode::Position }) - 1.0);
+        // Slow near the middle, for placing it finely.
+        far = x.hypot(y).min(1.0);
+        what.extend(ids.into_iter().zip([x, y]).map(|(id, v)| (id, v * far)));
+    }
+    let [smaller, bigger] = [Side::Left, Side::Right].map(|side| dead_zone(at(PadInput::Trigger { side }), TRIGGER_REST).powi(2));
+    what.push((SIZE, bigger - smaller));
+    let [up, down] = [PadButton::DPadUp, PadButton::DPadDown].map(|button| at(PadInput::Button { button }).round());
+    what.push((THICKNESS, if tap == 0.0 { up - down } else { tap.signum() }));
+    what.retain(|(_, v)| *v != 0.0);
+    Pushed { what, right: far, held: up != down }
 }
 
 impl Tangents {
@@ -154,25 +184,7 @@ impl Tangents {
 
     /// How far each parameter is pushed now.
     fn plate_pad_pushes(&self, pad: &str, since: u64) -> Pushed {
-        let at = |input| {
-            let c = Control::Pad { pad: Some(pad.to_string()), input };
-            self.ctl.controls.hub.latest_since(&c, since).unwrap_or_else(|| c.rest())
-        };
-        let mut what = Vec::new();
-        let mut far = 0.0;
-        for (side, ids) in [(Side::Left, [MOVED[0], MOVED[1]]), (Side::Right, [MOVED[2], MOVED[3]])] {
-            let [x, y] = [Axis::X, Axis::Y].map(|axis| 2.0 * at(PadInput::Stick { side, axis, mode: StickMode::Position }) - 1.0);
-            // Slow near the middle, for placing it finely.
-            far = x.hypot(y).min(1.0);
-            what.extend(ids.into_iter().zip([x, y]).map(|(id, v)| (id, v * far)));
-        }
-        let [smaller, bigger] = [Side::Left, Side::Right].map(|side| dead_zone(at(PadInput::Trigger { side }), TRIGGER_REST).powi(2));
-        what.push((SIZE, bigger - smaller));
-        let [up, down] = [PadButton::DPadUp, PadButton::DPadDown].map(|button| at(PadInput::Button { button }).round());
-        let tap = self.contraption.pad.tap;
-        what.push((THICKNESS, if tap == 0.0 { up - down } else { tap.signum() }));
-        what.retain(|(_, v)| *v != 0.0);
-        Pushed { what, right: far, held: up != down }
+        pushes(&self.ctl.controls.hub, pad, since, self.contraption.pad.tap)
     }
 
     /// Whether the plate at `seat` has its second exciter; `wanted` and there is only one: what brings
@@ -273,10 +285,10 @@ impl Tangents {
         if let Some(mut p) = self.contraption.pad.push.take_if(|p| Some(p.seat) != seat) {
             self.contraption.pad.tap = 0.0;
             if self.plate_pad_snaps(p.seat) {
-                p.go(0.0, &Pushed::default(), true, &mut 0.0);
-                out.push(self.plate_pad_msg(p.seat, &p.at, XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }));
+                p.moves.go(0.0, &Pushed::default(), true, &mut 0.0);
+                out.push(self.plate_pad_msg(p.seat, &p.moves.at, XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }));
             }
-            out.push(self.plate_pad_msg(p.seat, &p.at, XyInput::End));
+            out.push(self.plate_pad_msg(p.seat, &p.moves.at, XyInput::End));
             self.contraption.pad.push = Some(p);
             return out;
         }
@@ -286,39 +298,38 @@ impl Tangents {
             None => Push {
                 seat,
                 key: self.studio.gesture("gamepad"),
-                at: Vec::new(),
-                home: Vec::new(),
+                moves: Moves::default(),
                 last: now.checked_sub(FIRST).unwrap_or(now),
                 written: None,
             },
         };
         // Its step was closed under it (an undo, another control's edit): on from what is there now.
-        let begun = p.at.len();
+        let begun = p.moves.at.len();
         if p.written.is_some() && !self.movement.taking() && self.studio.engine.merge_key() != Some(p.key.as_str()) {
-            p.at.clear();
+            p.moves.at.clear();
         }
         for (id, _) in &pushed.what {
-            if !p.at.iter().any(|(i, _)| i == id)
+            if !p.moves.at.iter().any(|(i, _)| i == id)
                 && let Some(param) = info.param(id)
             {
                 let v = self.con_value(seat, info, id);
                 let at = param.to_normalized(v);
-                p.at.push((*id, at));
-                if !p.home.iter().any(|h| h.0 == *id) {
-                    p.home.push((*id, at, v));
+                p.moves.at.push((*id, at));
+                if !p.moves.home.iter().any(|h| h.0 == *id) {
+                    p.moves.home.push((*id, at, v));
                 }
             }
         }
         // What joins in is pressed: the hand is on it from here (see `movement`).
-        if p.at.len() != begun {
+        if p.moves.at.len() != begun {
             p.written = None;
-            out.push(self.plate_pad_msg(seat, &p.at, XyInput::Begin(None)));
+            out.push(self.plate_pad_msg(seat, &p.moves.at, XyInput::Begin(None)));
         }
         let dt = now.saturating_duration_since(p.last).min(LONGEST).as_secs_f32();
         p.last = now;
         let snaps = self.plate_pad_snaps(seat);
-        p.go(dt, &pushed, snaps, &mut self.contraption.pad.tap);
-        out.push(self.plate_pad_msg(seat, &p.at, XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }));
+        p.moves.go(dt, &pushed, snaps, &mut self.contraption.pad.tap);
+        out.push(self.plate_pad_msg(seat, &p.moves.at, XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }));
         self.contraption.pad.push = Some(p);
         out
     }
@@ -353,8 +364,8 @@ impl Tangents {
         let at = self.write_at();
         let from = p.written.filter(|_| self.player.is_playing());
         let (key, ch) = (p.key.as_str(), p.seat.ch);
-        let r = p.at.iter().try_for_each(|(id, n)| {
-            let home = p.home.iter().find(|h| h.0 == *id && h.1 == *n).map(|h| h.2);
+        let r = p.moves.at.iter().try_for_each(|(id, n)| {
+            let home = p.moves.home.iter().find(|h| h.0 == *id && h.1 == *n).map(|h| h.2);
             let Some(v) = home.or_else(|| info.param(id).map(|param| param.from_normalized(*n))) else { return Ok(()) };
             let lane = self.con_automated(p.seat, id) && !self.movement.taking();
             match (p.seat.slot, lane) {

@@ -104,7 +104,7 @@ fn part_words(id: &str, v: f32) -> String {
 }
 
 /// `p`'s value in words, as its slider says it.
-fn words_of(p: &ParamInfo, v: f32) -> String {
+pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
     match p.id {
         "level" | "drive" => format!("{v:+.1} db"),
         "mix" => format!("{v:.0}%"),
@@ -132,7 +132,7 @@ fn quiet<'a>(words: &str) -> iced::widget::Text<'a> {
 
 /// A control under the floating model, behind its label.
 fn bar_line<'a>(label: &str, e: Element<'a, Message>) -> Element<'a, Message> {
-    row![container(quiet(label)).width(BAR_LABEL_W), e].align_y(Alignment::Center).into()
+    row![quiet(label), e].spacing(7).align_y(Alignment::Center).into()
 }
 
 impl Tangents {
@@ -179,8 +179,9 @@ impl Tangents {
         self.con_switch_if(true, d, id, room)
     }
 
-    /// [`Self::con_switch`], disabled unless `on`.
-    fn con_switch_if(&self, on: bool, d: &Desk, id: &str, room: f32) -> Element<'_, Message> {
+    /// A choice of materials as swatches (the bar under the model), bound as [`Self::con_switch`] is.
+    fn con_swatches(&self, d: &Desk, id: &str) -> Element<'_, Message> {
+        use crate::ui::swatches::{self, Ring};
         let Some(p) = d.param(id) else { return space().into() };
         let (names, own) = (p.choices, self.con_value(d.seat, d.info, p.id).round().max(0.0) as usize);
         let (seat, id) = (d.seat, p.id);
@@ -188,9 +189,31 @@ impl Tangents {
             self.con_axes(seat, &[id]),
             None,
             move |driven, pick| {
+                let ring = |i: usize| match driven {
+                    Some(k) if k == i => Ring::Chosen,
+                    Some(_) if i == own => Ring::Own,
+                    None if i == own => Ring::Chosen,
+                    _ => Ring::None,
+                };
+                swatches::view(names.iter().enumerate().map(|(i, n)| (*n, ring(i), Some(pick(i)))).collect())
+            },
+            move |i| seat.pick(id, i),
+        )
+    }
+
+    /// [`Self::con_switch`], disabled unless `on`.
+    fn con_switch_if(&self, on: bool, d: &Desk, id: &str, room: f32) -> Element<'_, Message> {
+        let Some(p) = d.param(id) else { return space().into() };
+        let own = self.con_value(d.seat, d.info, p.id).round().max(0.0) as usize;
+        let names: Vec<&str> = p.choices.iter().map(|n| controls::short(n)).collect();
+        let (seat, id) = (d.seat, p.id);
+        self.bound_segments(
+            self.con_axes(seat, &[id]),
+            None,
+            move |driven, pick| {
                 let mut col = Column::new().spacing(3);
                 let mut at = 0;
-                for n in controls::group_rows(names, 8.0, room) {
+                for n in controls::group_rows(&names, 8.0, room) {
                     let shown = at..(at + n).min(names.len());
                     let options = shown.clone().map(|i| (names[i].to_string(), i == driven.unwrap_or(own), on.then(|| pick(i)))).collect();
                     let marks: Vec<controls::Mark> = shown
@@ -369,25 +392,17 @@ impl Tangents {
             .padding([0, 7])
             .style(theme::menu_item(false))
             .on_press(Message::Contraption(ConMsg::Close));
-        let hint = if plate {
-            "knock it · click a spring · drag the marks · scroll to scale it"
-        } else {
-            "knock or pull it · drag the marks · scroll to scale it"
-        };
+        let hint = if plate { "knock · click a spring · drag · scroll" } else { "knock or pull · drag · scroll" };
         // (tg-plate's gamepad icon, here too: the panel may be folded away.)
         let pad = self.pad_icon(seat.ch, seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT));
         // Its snap back switch beside it, or last where the window is too narrow for that.
         let (beside, below) = if inner < BAR_W { (None, self.con_snap(seat)) } else { (self.con_snap(seat), None) };
-        let mut head = row![text(d.info.name).type_size(theme::CAPTION).color(theme::text_dim()), quiet(hint), space().width(Length::Fill)]
-            .spacing(10)
-            .align_y(Alignment::Center);
-        if let Some(snap) = beside {
-            head = head.push(snap);
-        }
-        let head = head.push(pad).push(close);
-        let mut col = Column::new().spacing(5).push(head);
+        let mut col = Column::new().spacing(6);
+        // What it is made of: the plate and its exciters' heads as swatches, in one line where
+        // there is the room, then what closes the bar.
+        let mut r = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
         if plate {
-            col = col.push(bar_line("plate", switch("material")));
+            r = r.push(bar_line("plate", self.con_swatches(&d, "material")));
         } else {
             for (i, _) in d.c.bodies.iter().enumerate().filter(|(_, b)| b.kind != Kind::None) {
                 col = col.push(bar_line(&format!("body {}", i + 1), self.bench_materials(&d, i, inner - BAR_LABEL_W)));
@@ -398,13 +413,19 @@ impl Tangents {
             .into_iter()
             .zip(&d.c.exciters)
             .filter(|(_, e)| e.way != Way::None)
-            .map(|((name, id), _)| bar_line(name, switch(id)))
+            .map(|((name, id), _)| bar_line(name, self.con_swatches(&d, id)))
             .collect();
-        let mut r = Row::new().spacing(BAR_GAP);
         for tip in tips {
             r = r.push(tip);
         }
-        col = col.push(r.wrap().vertical_spacing(5));
+        let mut ends = Row::new().spacing(6).align_y(Alignment::Center);
+        if let Some(snap) = beside {
+            ends = ends.push(snap);
+        }
+        // (What the pointer does on the model: said by a small mark, not a line of its own.)
+        let how = crate::ui::audio_header::tip(container(quiet("?")).padding([0, 4]).into(), hint);
+        let ends = ends.push(how).push(pad).push(close);
+        col = col.push(row![container(r.wrap().vertical_spacing(5)).width(Length::Fill), ends].spacing(10).align_y(Alignment::Start));
         let aura = iced::widget::slider(0.0..=1.0, self.contraption.aura, |v| Message::Contraption(ConMsg::Aura(v)))
             .step(0.01_f32)
             .width(AURA_W)
