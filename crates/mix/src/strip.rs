@@ -42,6 +42,8 @@ pub(crate) struct PluginSlot {
     /// Modulated parameters missing from the stored map: the values last sent, in the order the
     /// slot's targets come (tangents fork, see `modulation`).
     pub(crate) modded: Vec<f32>,
+    /// A contraption's shadows of the tracks its knocks are on (tangents fork, see `strikes`).
+    pub(crate) knocks: Vec<super::duck::Feed>,
     pub(crate) failed: bool,
     /// A failed plugin is retried once on the next reset; a second failure keeps it out for the
     /// rest of the session, so a plugin that always fails stops oscillating the track's latency
@@ -52,7 +54,7 @@ pub(crate) struct PluginSlot {
 impl PluginSlot {
     /// `plugin`, prepared for `ch` channels, nothing sent to it yet.
     pub(crate) fn holding(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
-        Self { id, ch, plugin, applied: Vec::new(), keys: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
+        Self { id, ch, knocks: super::strikes::feeds_for(plugin.as_ref()), plugin, applied: Vec::new(), keys: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
     }
 }
 
@@ -624,6 +626,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         inst.plugin.set_transport(transport);
         // An instrument keyed by another track's hits (tg-noise's pump) hears of them first.
         super::duck::feed_key(s, t, INSTRUMENT_SLOT, inst, &mut strip.key_feed, live, blk);
+        super::strikes::knocks(s, t, inst, live, blk);
         // Split over two chains, the kit's two instances are played as one.
         let mut pair;
         let played: &mut dyn Plugin = match strip.chain_b.as_deref_mut() {
@@ -1211,6 +1214,7 @@ mod apply_params_tests {
                 lanes: Vec::new(),
                 unmapped: Vec::new(),
                 modded: Vec::new(),
+                knocks: Vec::new(),
                 failed: false,
                 retried: false,
             },

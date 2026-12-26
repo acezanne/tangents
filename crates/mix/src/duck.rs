@@ -20,13 +20,52 @@ use super::live_targets::Listen;
 use super::midi::{Sounding, schedule_notes};
 use super::stops::Phase;
 use super::strip::{Block, LiveInput, Notes, PluginSlot};
+use soundcraft_dsp::plugins::contraption::KNOCKS;
 use soundcraft_dsp::plugins::duck::{DUCK_INFO, LOOKAHEAD_MS};
 use soundcraft_dsp::{Plugin, PluginInfo};
-use soundcraft_model::{Session, Track, TrackKind};
+use soundcraft_model::{AutoParam, AutomationLane, Session, Track, TrackKind};
 use soundcraft_time::Samples;
 
 /// tg-duck inserts fed per strip.
 pub(crate) const FEEDS: usize = soundcraft_dsp::plugins::duck::FED_PER_CHANNEL;
+
+/// How a device is told of its source's hits, and by which of its parameters it names the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum To {
+    /// As notes (tg-duck).
+    Notes,
+    /// As key hits (tg-noise, and a contraption struck by another track): never to be taken for
+    /// the notes the device is played itself.
+    Key,
+    /// As the kept knocks of a contraption's knocks track `k` (see `strikes`).
+    Knock(usize),
+}
+
+impl To {
+    fn param(self) -> &'static str {
+        match self {
+            To::Notes | To::Key => "source",
+            To::Knock(k) => KNOCKS[k.min(KNOCKS.len() - 1)],
+        }
+    }
+
+    fn hit(self, p: &mut dyn Plugin, at: usize, note: u8, velocity: u8) {
+        match self {
+            To::Notes => p.note_on(at, note, velocity),
+            To::Key => p.key_on(at, note, velocity),
+            To::Knock(k) => p.knock_on(at, k, note, velocity),
+        }
+    }
+
+    /// What was told and is not yet due is void.
+    fn forget(self, p: &mut dyn Plugin) {
+        match self {
+            To::Notes => p.all_notes_off(),
+            To::Key => p.key_reset(),
+            To::Knock(k) => p.knock_reset(k),
+        }
+    }
+}
 
 /// One tg-duck insert's shadow of its source: where the schedule has reached, and the notes'
 /// bookkeeping (allocated once, with the strip).
@@ -71,9 +110,10 @@ impl Feed {
 struct Fwd<'a> {
     inner: &'a mut dyn Plugin,
     shift: usize,
-    /// The insert is an instrument keyed by the source (tg-noise): hits go to `key_on`, never to
-    /// `note_on` (its own played notes).
-    key: bool,
+    to: To,
+    /// The lane of the source's mute and where on the timeline the piece begins: what it mutes is
+    /// not told of (none: a muted source strikes on, see the module text).
+    mutes: Option<(&'a AutomationLane, Samples)>,
 }
 
 impl Plugin for Fwd<'_> {
@@ -90,11 +130,9 @@ impl Plugin for Fwd<'_> {
     }
     fn process(&mut self, _io: &mut [Vec<f32>], _frames: usize) {}
     fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
-        let at = offset.saturating_add(self.shift);
-        if self.key {
-            self.inner.key_on(at, note, velocity);
-        } else {
-            self.inner.note_on(at, note, velocity);
+        let muted = self.mutes.is_some_and(|(lane, from)| lane.value_at(from.saturating_add(offset as i64), 0.0) >= 0.5);
+        if !muted {
+            self.to.hit(self.inner, offset.saturating_add(self.shift), note, velocity);
         }
     }
     fn note_on_variant(&mut self, offset: usize, note: u8, velocity: u8, _variant: u8) {
@@ -131,7 +169,7 @@ pub(crate) fn release(feeds: &mut [Feed; FEEDS], plugins: &[Option<PluginSlot>])
 /// processes; `slot` is the instrument's, `i` its slot number.
 pub(crate) fn feed_key(s: &Session, t: &Track, i: usize, slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
     if slot.plugin.wants_key() {
-        feed(s, t, (i, 0, true), slot, feeds, live, blk);
+        feed(s, t, (i, 0, To::Key), slot, feeds, live, blk);
     }
 }
 
@@ -149,31 +187,40 @@ pub(crate) fn feed_one(
     live: &LiveInput<'_>,
     blk: Block,
 ) {
-    feed(s, t, (i, rank, false), slot, feeds, live, blk);
+    feed(s, t, (i, rank, To::Notes), slot, feeds, live, blk);
 }
 
-pub(crate) fn feed(s: &Session, t: &Track, (i, rank, key): (usize, usize, bool), slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
-    let reset = |p: &mut dyn Plugin| if key { p.key_reset() } else { p.all_notes_off() };
+pub(crate) fn feed(s: &Session, t: &Track, (i, rank, to): (usize, usize, To), slot: &mut PluginSlot, feeds: &mut [Feed; FEEDS], live: &LiveInput<'_>, blk: Block) {
     let Some(f) = feeds.get_mut(rank) else { return };
     if f.slot != i {
         // Another insert now (inserts moved, one went or came): start afresh.
         f.slot = i;
         f.source = u64::MAX;
     }
-    let id = slot.plugin.param("source").unwrap_or(0.0).round().max(0.0) as u64;
+    follow(s, t, f, to, slot.plugin.as_mut(), live, blk);
+}
+
+/// Tells `plugin`, a device of track `t`, of the hits of the source it names, `f` its shadow of it.
+pub(crate) fn follow(s: &Session, t: &Track, f: &mut Feed, to: To, plugin: &mut dyn Plugin, live: &LiveInput<'_>, blk: Block) {
+    let id = plugin.param(to.param()).unwrap_or(0.0).round().max(0.0) as u64;
     let src = (id != 0 && id != t.id.0)
         .then(|| s.tracks.iter().find(|x| x.id.0 == id && matches!(x.kind, TrackKind::Instrument | TrackKind::Midi) && !x.inactive))
         .flatten();
     if id != f.source {
         f.source = id;
         f.restart();
-        reset(slot.plugin.as_mut());
+        to.forget(plugin);
     }
     let Some(src) = src else { return };
+    // Knocks are heard through the device alone: their track's mute is what silences them.
+    if matches!(to, To::Knock(_)) && src.mixer.mute {
+        f.next = None;
+        return;
+    }
     if live.monitor_only {
         f.next = None;
     } else {
-        shadow(s, src, slot.plugin.as_mut(), f, live, blk, key);
+        shadow(s, src, plugin, f, live, blk, to);
     }
     // Live input the source plays: when it arrives.
     if midi_thru(src) {
@@ -181,11 +228,7 @@ pub(crate) fn feed(s: &Session, t: &Track, (i, rank, key): (usize, usize, bool),
         for e in live.midi {
             if e.status & 0xF0 == 0x90 && e.data2 & 0x7F > 0 && input.accepts(live.ports.and_then(|p| p.name(e.port)), e.channel()) {
                 let at = usize::try_from(e.offset).unwrap_or(0).min(blk.frames.saturating_sub(1));
-                if key {
-                    slot.plugin.key_on(at, e.data1 & 0x7F, e.data2 & 0x7F);
-                } else {
-                    slot.plugin.note_on(at, e.data1 & 0x7F, e.data2 & 0x7F);
-                }
+                to.hit(plugin, at, e.data1 & 0x7F, e.data2 & 0x7F);
             }
         }
     }
@@ -229,30 +272,26 @@ fn window(next: Option<Samples>, blk: Block, ahead: Samples, looped: Option<(Sam
     (out, k)
 }
 
-fn shadow(s: &Session, src: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, blk: Block, key: bool) {
+fn shadow(s: &Session, src: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, blk: Block, to: To) {
     let ahead = (f64::from(LOOKAHEAD_MS) * s.sample_rate.as_f64() / 1000.0).round() as i64;
     let looped = live.looped.filter(|(a, b)| b > a && blk.pos >= *a && blk.pos < *b);
     let (pieces, n) = window(f.next, blk, ahead, looped);
     if n == 0 || pieces[0].2 == 0 {
         // A start or a jump: what the insert was told no longer holds.
         f.restart();
-        if key {
-            plugin.key_reset();
-        } else {
-            plugin.all_notes_off();
-        }
+        to.forget(plugin);
     }
     for &(at, len, d) in pieces.iter().take(n) {
         if len == 0 {
             continue;
         }
-        piece(s, src, plugin, f, live, (at, len, d), blk.pos, key);
+        piece(s, src, plugin, f, live, (at, len, d), blk.pos, to);
         f.next = Some(at.saturating_add(len as i64));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, (pos, frames, d): (Samples, usize, Samples), at_block: Samples, key: bool) {
+fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &LiveInput<'_>, (pos, frames, d): (Samples, usize, Samples), at_block: Samples, to: To) {
     // The source's gate, without its side effects: a stopped or armed track strikes nothing.
     // (An armed track's first hits on the bar it comes in on are not anticipated.)
     let running = live.free_clock.is_some();
@@ -274,13 +313,29 @@ fn piece(s: &Session, t: &Track, plugin: &mut dyn Plugin, f: &mut Feed, live: &L
         let k = k - origin.map_or(0, |(_, ahead)| super::free_run::pass_at(ahead, 0, len));
         (k.rem_euclid(i64::from(n.max(1))), ticks)
     });
-    let mut fwd = Fwd { inner: plugin, shift: usize::try_from(d).unwrap_or(0), key };
+    // (Its lane, as the strip reads it.)
+    let lane = t.lane(&AutoParam::Mute).filter(|l| matches!(to, To::Knock(_)) && t.mixer.automation_mode.reads() && !l.points.is_empty());
+    let mut fwd = Fwd { inner: plugin, shift: usize::try_from(d).unwrap_or(0), to, mutes: lane.map(|l| (l, pos)) };
     let var = live.variance.and_then(|v| v.get(t.id));
     let mut state = super::variance::State { held: &mut f.held, sounding: &mut f.sounding, offs: &mut f.offs, src: &mut f.src };
     super::variance::switch(&mut state, (&mut f.var_on, var.is_some()), false, &f.live, &mut fwd);
     if let Some(kit) = var {
         let notes = Notes { muted, groove, from: 0, passes };
         super::variance::schedule(s, t, (pos, frames), &mut fwd, state, &at, kit, (notes, origin));
+    } else if let (To::Knock(_), Some(w)) = (to, live.free_run.and_then(|fr| fr.part(t.id))) {
+        // A loop of knocks longer or shorter than the arrangement: its window, as its own track
+        // plays it.
+        super::midi::schedule_part(
+            s,
+            t,
+            (pos, clock, frames),
+            w,
+            &mut fwd,
+            (&mut f.held, &mut f.sounding),
+            &mut f.live,
+            (false, muted, groove, None, 0),
+            (live.mods.track(t.id), live.note_index),
+        );
     } else {
         schedule_notes(
             s,

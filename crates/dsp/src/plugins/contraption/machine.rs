@@ -535,9 +535,7 @@ impl Machine {
     pub fn note_on(&mut self, note: u8, velocity: u8) {
         self.build_now();
         let c = self.c;
-        if let (Notes::Place, Some([x, y])) = (c.notes, place_of(note)) {
-            let body = c.exciters[0].at.body.or_else(|| c.bodies.iter().position(|b| b.kind != Kind::None));
-            self.by_hand(Way::Strike, Spot { body, x, y }, c.exciters[0].tip, f32::from(velocity.min(127)) / 127.0);
+        if c.notes == Notes::Place && self.placed(note, velocity) {
             return;
         }
         let on = |e: usize| c.exciters[e].way != Way::None && c.there(&c.exciters[e].at);
@@ -553,6 +551,24 @@ impl Machine {
             Notes::Place => [0, 1].map(|e| on(usize::from(e)) && note == EXCITER_NOTE + e),
         };
         self.exciters(strikes, Some(note), velocity);
+    }
+
+    /// Struck at the place `note` has, as the hand knocks there; false for a note that has none.
+    fn placed(&mut self, note: u8, velocity: u8) -> bool {
+        let Some([x, y]) = place_of(note) else { return false };
+        let c = &self.c;
+        let (body, tip) = (c.exciters[0].at.body.or_else(|| c.bodies.iter().position(|b| b.kind != Kind::None)), c.exciters[0].tip);
+        self.by_hand(Way::Strike, Spot { body, x, y }, tip, f32::from(velocity.min(127)) / 127.0);
+        true
+    }
+
+    /// A kept knock: struck at the place its note has or, by an exciter's own note, that exciter set
+    /// off, whatever the notes do otherwise.
+    pub fn knocked(&mut self, note: u8, velocity: u8) {
+        self.build_now();
+        if !self.placed(note, velocity) {
+            self.trigger(usize::from(note.saturating_sub(EXCITER_NOTE)), velocity);
+        }
     }
 
     /// Exciter `e` set off by hand, as a note of `velocity` (1 … 127) would.

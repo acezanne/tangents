@@ -320,6 +320,17 @@ pub const MANUALLY: f32 = 16_777_215.0;
 /// a note played: the last there is. Only a device struck by hand only asks.
 pub const KNOCK: u8 = 63;
 
+/// The devices' parameters that name the tracks whose notes are their kept knocks (0: none). Those
+/// notes strike the device itself, as it is set now, each at the place it has (see [`note_at`]) and
+/// besides whatever `source` says.
+pub const KNOCKS: [&str; 4] = ["knocks1", "knocks2", "knocks3", "knocks4"];
+
+/// Whether the devices' parameter `id` says whose notes strike them: a track or a pitch, no
+/// setting of the contraption.
+pub fn is_link(id: &str) -> bool {
+    id == "source" || id == "note" || KNOCKS.contains(&id)
+}
+
 /// Which exciters a note strikes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Notes {

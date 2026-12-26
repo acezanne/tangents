@@ -6,7 +6,8 @@
 //! `width` says. Notes strike the sheet with one or two exciters, each of its own material: as an
 //! instrument the track's notes, as an insert those of the track it is on or of another
 //! (`source`, `note`, as tg-duck's), or none but the hand's kept knocks
-//! ([`super::contraption::MANUALLY`]). Where everything is on the sheet decides which of its modes
+//! ([`super::contraption::MANUALLY`]). Knocks kept on tracks of their own strike it besides
+//! ([`super::contraption::KNOCKS`]). Where everything is on the sheet decides which of its modes
 //! are heard and struck. The springs it floats on are not drawn, but they are there: soft, the
 //! sheet only sways on them; stiff, they lift its lowest modes into hearing.
 //!
@@ -15,7 +16,7 @@
 //! toolkit's config with a panel's worth of parameters.
 
 use super::contraption::presets::PLATE;
-use super::contraption::{Contraption, DETAIL_MAX, Exciter, KNOCK, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES};
+use super::contraption::{Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES};
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -28,7 +29,7 @@ pub static COUNTS: [&str; 2] = ["one", "two"];
 
 const P: Contraption = PLATE;
 
-static PLATE_PARAMS: [ParamInfo; 34] = [
+static PLATE_PARAMS: [ParamInfo; 38] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -64,6 +65,17 @@ static PLATE_PARAMS: [ParamInfo; 34] = [
     log("springs", "Spring Stiffness", 20.0, 200_000.0, P.bodies[0].springs.stiffness, Unit::None),
     lin("source", "Source", 0.0, MANUALLY, 0.0, Unit::None),
     lin("note", "Note", -1.0, 127.0, -1.0, Unit::None),
+    KNOCKED[0],
+    KNOCKED[1],
+    KNOCKED[2],
+    KNOCKED[3],
+];
+/// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
+pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
+    lin(KNOCKS[0], "Knocks 1", 0.0, MANUALLY, 0.0, Unit::None),
+    lin(KNOCKS[1], "Knocks 2", 0.0, MANUALLY, 0.0, Unit::None),
+    lin(KNOCKS[2], "Knocks 3", 0.0, MANUALLY, 0.0, Unit::None),
+    lin(KNOCKS[3], "Knocks 4", 0.0, MANUALLY, 0.0, Unit::None),
 ];
 const MATERIAL: usize = 2;
 const DAMPING: usize = 5;
@@ -223,12 +235,22 @@ macro_rules! rigged {
         fn key_on(&mut self, offset: usize, note: u8, velocity: u8) {
             let want = self.p.v($note);
             if velocity > 0 && self.p.v($source) != MANUALLY && (want < 0.0 || want.round() as i32 == i32::from(note)) {
-                self.rig.note_on(offset, note, velocity);
+                self.rig.key_on(offset, note, velocity);
             }
         }
 
         fn key_reset(&mut self) {
-            self.rig.forget();
+            self.rig.forget(None);
+        }
+
+        fn knock_on(&mut self, offset: usize, from: usize, note: u8, velocity: u8) {
+            if velocity > 0 {
+                self.rig.knock_on(offset, from, note, velocity);
+            }
+        }
+
+        fn knock_reset(&mut self, from: usize) {
+            self.rig.forget(Some(from));
         }
 
         fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
@@ -272,10 +294,46 @@ mod tests {
         // (With two of everything, or the second's would rightly change nothing.)
         let two = |i: usize| if PLATE_PARAMS[i].id == "exciters" { 1.0 } else { PLATE_PARAMS[i].default };
         let was = contraption(two);
-        for (i, p) in PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "source", "note"].contains(&p.id)) {
+        for (i, p) in PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix"].contains(&p.id) && !super::super::contraption::is_link(p.id)) {
             let other = if two(i) == p.min { p.max } else { p.min };
             assert_ne!(contraption(|k| if k == i { other } else { two(k) }), was, "{}", p.id);
         }
+    }
+
+    /// Kept knocks strike either device by place whatever `notes` and `source` say, and a jump of one
+    /// of their tracks leaves the others' knocks and the notes told of alone.
+    #[test]
+    fn kept_knocks_strike_by_place_and_are_void_track_by_track() {
+        use super::super::contraption::EXCITER_NOTE;
+        use super::super::workshop::Workshop;
+        let heard = |source: f32, tell: &dyn Fn(&mut dyn Plugin)| {
+            let devices: [Box<dyn Plugin>; 2] = [Box::new(Plate::new()), Box::new(Workshop::new())];
+            devices.map(|mut p| {
+                p.set_param("source", source);
+                let mut io = vec![vec![0.0f32; 4800]; 2];
+                tell(&mut *p);
+                p.process(&mut io, 4800);
+                io[0].iter().position(|x| x.abs() > 1e-5)
+            })
+        };
+        for source in [0.0, 7.0, MANUALLY] {
+            for note in [30, EXCITER_NOTE] {
+                assert!(heard(source, &|p| p.knock_on(100, 0, note, 127)).iter().all(|at| at.is_some_and(|at| at >= 100)), "{source}, {note}");
+            }
+            assert_eq!(heard(source, &|p| p.knock_on(0, 0, 127, 127)), [None; 2], "a note that is no place");
+        }
+        let two = |p: &mut dyn Plugin| (0..2).for_each(|k| p.knock_on(100 + 2000 * k, k, 30, 127));
+        let late = heard(0.0, &|p| {
+            two(p);
+            p.knock_reset(0);
+        });
+        assert!(late.iter().all(|at| at.is_some_and(|at| at >= 2100)), "{late:?}");
+        let early = heard(0.0, &|p| {
+            two(p);
+            p.key_on(3000, 60, 127);
+            p.key_reset();
+        });
+        assert!(early.iter().all(|at| at.is_some_and(|at| (100..2000).contains(&at))), "{early:?}");
     }
 
     /// Struck "manually" neither device takes a note, its own or another track's; a kept knock and the

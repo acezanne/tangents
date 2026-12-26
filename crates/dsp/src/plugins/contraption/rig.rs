@@ -4,7 +4,9 @@
 //! It is the same rig as an instrument (its notes strike the exciters; nothing comes in) and as an
 //! insert (the track's sound goes to the transducer; notes the host hands it as
 //! [`crate::Plugin::key_on`] strike the exciters). A note may be told of early, up to the host's
-//! lookahead: it waits until it is due.
+//! lookahead: it waits until it is due. So do the knocks kept on tracks of their own
+//! ([`crate::Plugin::knock_on`]), which strike it whether it is an instrument or an insert; the
+//! strikes each of these tells of are void apart from the others' ([`Rig::forget`]).
 //!
 //! **By hand** (the 3D view, or any controller), as control changes: [`hand::X`] and [`hand::Y`]
 //! say where (64 the middle), [`hand::BODY`] on which body, [`hand::HARD`] how hard a knock is or
@@ -48,6 +50,9 @@ const RUMBLE: f64 = 25.0;
 #[derive(Clone, Copy)]
 enum Ev {
     On(u8, u8),
+    /// Another track's note, and a kept knock (of which of the device's knocks tracks).
+    Key(u8, u8),
+    Knock(u8, u8, u8),
     Off(u8),
     Cc(u8, u8),
     Bend(f32),
@@ -184,9 +189,32 @@ impl Rig {
         self.wait(0, Ev::AllOff);
     }
 
-    /// Strikes told of and not yet due are void.
-    pub fn forget(&mut self) {
-        self.waiting = 0;
+    /// Another track's note, a little early maybe.
+    pub fn key_on(&mut self, offset: usize, note: u8, velocity: u8) {
+        self.wait(offset, Ev::Key(note, velocity));
+    }
+
+    /// A kept knock of the device's knocks track `from`, a little early maybe.
+    pub fn knock_on(&mut self, offset: usize, from: usize, note: u8, velocity: u8) {
+        self.wait(offset, Ev::Knock(from as u8, note, velocity));
+    }
+
+    /// The strikes told of and not yet due are void: another track's notes (`from` none), or the
+    /// kept knocks of the device's knocks track `from`.
+    pub fn forget(&mut self, from: Option<usize>) {
+        let mut kept = 0;
+        for i in 0..self.waiting {
+            let void = match self.events[i].1 {
+                Ev::Key(..) => from.is_none(),
+                Ev::Knock(k, ..) => from == Some(usize::from(k)),
+                _ => false,
+            };
+            if !void {
+                self.events[kept] = self.events[i];
+                kept += 1;
+            }
+        }
+        self.waiting = kept;
     }
 
     fn wait(&mut self, offset: usize, ev: Ev) {
@@ -209,7 +237,8 @@ impl Rig {
 
     fn apply(&mut self, ev: Ev) {
         match ev {
-            Ev::On(note, velocity) => self.machine.note_on(note, velocity),
+            Ev::On(note, velocity) | Ev::Key(note, velocity) => self.machine.note_on(note, velocity),
+            Ev::Knock(_, note, velocity) => self.machine.knocked(note, velocity),
             Ev::Off(note) => self.machine.note_off(note),
             Ev::Cc(cc, value) => self.control(cc, value),
             Ev::Bend(semitones) => self.machine.bend(semitones),
