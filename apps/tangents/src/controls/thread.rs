@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 /// How often the MIDI inputs are looked at again.
 pub const MIDI_SCAN: Duration = Duration::from_secs(2);
-/// The poll while no row is on a controller and nothing is being learnt: the gamepads are only
+/// The poll while no row is on a controller, the hub is not watched and nothing is being learnt: the gamepads are only
 /// watched coming and going then.
 const IDLE_TICK: Duration = Duration::from_millis(50);
 
@@ -207,7 +207,7 @@ fn run(hub: &Arc<Hub>, shared: &Shared) {
         if !feeds.is_empty() {
             hub.with_raw(|r| processor.step(dt, r, &feeds));
         }
-        std::thread::sleep(wait(!feeds.is_empty(), hub.learning().is_some()));
+        std::thread::sleep(wait(!feeds.is_empty() || hub.watched(), hub.learning().is_some()));
     }
 }
 

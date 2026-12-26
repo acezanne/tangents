@@ -240,3 +240,25 @@ fn the_thread_polls_slowly_when_nothing_is_served() {
     assert_eq!(wait(false, true), TICK);
     assert!(wait(false, false) >= TICK * 10);
 }
+
+/// A stick leaving its rest wakes the app only while the app moves something with it itself; what was
+/// sent before that is told apart.
+#[test]
+fn a_watched_stick_wakes_the_app() {
+    let hub = Hub::default();
+    let woken = std::sync::Arc::new(AtomicU32::new(0));
+    let w = std::sync::Arc::clone(&woken);
+    hub.set_wake(Some(std::sync::Arc::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    })));
+    let stick = Control::Pad { pad: Some("p".into()), input: PadInput::Stick { side: Side::Left, axis: Axis::X, mode: StickMode::Position } };
+    hub.set_from_device(stick.clone(), 0.9);
+    assert_eq!(woken.load(Ordering::Relaxed), 0);
+    hub.watch(true);
+    let since = hub.with_raw(|r| r.count);
+    assert_eq!(hub.latest_since(&stick, since), None, "sent before");
+    hub.set_from_device(stick.clone(), 0.8);
+    assert_eq!((woken.load(Ordering::Relaxed), hub.latest_since(&stick, since)), (1, Some(0.8)));
+    hub.set_from_device(stick, 0.5);
+    assert_eq!(woken.load(Ordering::Relaxed), 1, "back at rest");
+}
