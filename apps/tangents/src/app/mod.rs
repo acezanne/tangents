@@ -1831,7 +1831,9 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // tg-stack on main (its panel in view at any size), open; busy: pushed hard,
         // scooped, on the 2×15 ribbon, well worn, the input +12 db, the room feedback on at 8;
         // tuner: its tuner open, reading a made-up e2 4 cents sharp (`-tuned`: an a2 in tune).
-        "stack" | "stack-busy" | "stack-tuner" | "stack-tuned" => {
+        // `stack-wah`, `stack-fuzz`: that pedal on, its pads moved (the fuzz starved into its
+        // danger zone); `stack-floor`: both, the fuzz first, the gain at 9.
+        "stack" | "stack-busy" | "stack-tuner" | "stack-tuned" | "stack-wah" | "stack-fuzz" | "stack-floor" => {
             let ch = Channel::Main;
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
             let id = soundcraft_dsp::plugins::stack::STACK_INFO.id;
@@ -1848,6 +1850,18 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                     }
                     Ok(())
                 });
+                app.report(r);
+            }
+            if let "stack-wah" | "stack-fuzz" | "stack-floor" = name {
+                let wah = [("wah", 1.0), ("wah_sens", 0.7), ("wah_peak", 0.75), ("wah_decay", 0.55), ("wah_start", 0.35), ("wah_mode", 3.0), ("wah_boost", 1.0)];
+                let fuzz = [("fuzz", 1.0), ("fuzz_drive", 0.8), ("fuzz_gate", 0.45), ("fuzz_comp", 0.7), ("fuzz_stab", 0.35), ("fuzz_level", 0.4)];
+                let both = [("gain", 9.0), ("order", 1.0)];
+                let set: Vec<(&str, f32)> = match name {
+                    "stack-wah" => wah.to_vec(),
+                    "stack-fuzz" => fuzz.to_vec(),
+                    _ => wah.into_iter().chain(fuzz).chain(both).collect(),
+                };
+                let r = app.studio.action("look", |s, k| set.iter().try_for_each(|(id, v)| s.set_fx_param(k, ch, slot, id, *v)));
                 app.report(r);
             }
             if let ("stack-tuner" | "stack-tuned", Some(t)) = (name, app.studio.channel_track(ch)) {

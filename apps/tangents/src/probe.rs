@@ -1091,6 +1091,17 @@ fn smoke_stack() -> Res<String> {
     let trash = run(&[("condition", 1.0), ("normal", 0.8)], 6.0, 0.5)?;
     let tail = trash[5 * 48_000..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
     check(&format!("tg-stack at trash goes quiet after a note ({tail:e} at 5 s)"), tail == 0.0 && trash.iter().all(|v| v.is_finite()))?;
+    // The floor flat out: the gain at 11 into a starved fuzz and a peaky wah, the amp roaring.
+    // Bounded while the note plays, and silent again once the amp has gone to sleep.
+    let floor = [("gain", 11.0), ("fuzz", 1.0), ("fuzz_stab", 0.1), ("fuzz_drive", 1.0), ("wah", 1.0), ("wah_peak", 1.0), ("wah_boost", 1.0)];
+    let wild: Vec<(&str, f32)> = [base[0], base[1], ("normal", 1.0), ("brite", 1.0), ("master", 0.7)].into_iter().chain(floor).collect();
+    let wild = run(&wild, 6.0, 0.5)?;
+    let (top, tail) = (wild.iter().fold(0.0f32, |m, v| m.max(v.abs())), wild[5 * 48_000..].iter().fold(0.0f32, |m, v| m.max(v.abs())));
+    let roar_top = roar.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    check(
+        &format!("tg-stack's floor flat out stays bounded ({top:.2}, the amp alone {roar_top:.2}) and goes quiet ({tail:e} at 5 s)"),
+        top < 4.0 && top < 1.5 * roar_top && tail == 0.0 && wild.iter().all(|v| v.is_finite()),
+    )?;
     let mut s = Studio::new()?;
     crate::demo::fill(&mut s)?;
     s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-stack"))?;

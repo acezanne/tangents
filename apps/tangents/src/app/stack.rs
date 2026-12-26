@@ -89,6 +89,74 @@ mod tests {
     }
 
     #[test]
+    fn a_project_from_before_the_rename_opens_with_its_amp_and_is_not_changed_by_it() {
+        let mut a = crate::app::roll::tests_support::app();
+        let ch = Channel::Inst(0);
+        let slot = add_amp(&mut a, ch);
+        a.studio.action("amp", |s, k| s.set_fx_param(k, ch, slot, "normal", 0.8)).unwrap();
+        let dir = crate::tempdir::TempDir::new("tangents-amp-former");
+        let path = dir.join("session.scraft");
+        a.studio.save(&path).unwrap();
+        // The file as it was written when the effect had its former name.
+        let former = soundcraft_dsp::plugins::stack::FORMER_ID;
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains(&format!("\"{AMP}\"")), "the amp is saved by its id");
+        std::fs::write(&path, saved.replace(&format!("\"{AMP}\""), &format!("\"{former}\""))).unwrap();
+        let o = crate::studio::Studio::open(&path).unwrap();
+        assert!(o.effects(ch).iter().any(|f| f.slot == slot && f.plugin == AMP), "{:?}", o.effects(ch));
+        assert_eq!(o.fx_param(ch, slot, "normal"), Some(0.8));
+        assert_eq!((o.fx_param(ch, slot, "gain"), o.fx_param(ch, slot, "wah"), o.fx_param(ch, slot, "fuzz")), (Some(0.0), Some(0.0), Some(0.0)));
+        assert!(!o.engine.is_dirty(), "opening it is no change");
+    }
+
+    #[test]
+    fn the_floor_is_pads_switches_and_a_dial_each_an_undo_step_in_both_modes() {
+        let mut a = crate::app::roll::tests_support::app();
+        let ch = Channel::Inst(0);
+        let slot = add_amp(&mut a, ch);
+        a.view.fx_open = Some(slot);
+        let v = |a: &crate::app::Tangents, id: &str| a.studio.fx_param(ch, slot, id).unwrap();
+        let look = |a: &mut crate::app::Tangents| {
+            for p in [Palette::DARK, Palette::LIGHT] {
+                theme::install(p);
+                let _ = a.view();
+            }
+            theme::install(Palette::DARK);
+        };
+        // Each pedal's switch, its pads (two knobs a step) and the order.
+        let steps = a.studio.engine.undo_history().len();
+        let _ = a.update(Message::Mix(MixMsg::StackSet(ch, slot, "wah", 1.0)));
+        let _ = a.update(Message::Mix(MixMsg::StackSet(ch, slot, "fuzz", 1.0)));
+        let _ = a.update(Message::Mix(MixMsg::StackSet(ch, slot, "order", 1.0)));
+        assert_eq!(a.studio.engine.undo_history().len(), steps + 3);
+        look(&mut a);
+        for (which, ids) in [
+            (Which::Sweep, ["wah_sens", "wah_peak"]),
+            (Which::Motion, ["wah_decay", "wah_start"]),
+            (Which::Bite, ["fuzz_drive", "fuzz_gate"]),
+            (Which::Nerve, ["fuzz_comp", "fuzz_stab"]),
+        ] {
+            let steps = a.studio.engine.undo_history().len();
+            let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, which, XyInput::Begin(Some((0.8, 0.2))))));
+            let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, which, XyInput::End)));
+            assert!((v(&a, ids[0]) - 0.8).abs() < 1e-5 && (v(&a, ids[1]) - 0.2).abs() < 1e-5, "{ids:?}");
+            assert_eq!(a.studio.engine.undo_history().len(), steps + 1, "{ids:?}: one step");
+            let _ = a.update(Message::Mix(MixMsg::Stack(ch, slot, which, XyInput::Reset)));
+            assert_eq!((v(&a, ids[0]), v(&a, ids[1])), which.reset(), "{ids:?}");
+        }
+        // The gain dial: dragged up from 0, back to 0 with a double-click.
+        let target = Target::Fx(ch, slot);
+        for i in [KnobInput::Begin, KnobInput::Drag { dy: -60.0, fine: false }, KnobInput::End] {
+            let _ = a.update(Message::Mix(MixMsg::Param(target, "gain", i)));
+        }
+        let up = v(&a, "gain");
+        assert!(up > 0.0 && up <= 11.0, "{up}");
+        look(&mut a);
+        let _ = a.update(Message::Mix(MixMsg::Param(target, "gain", KnobInput::Reset)));
+        assert_eq!(v(&a, "gain"), 0.0);
+    }
+
+    #[test]
     fn it_is_saved_with_the_project() {
         let mut a = crate::app::roll::tests_support::app();
         let ch = Channel::Inst(0);

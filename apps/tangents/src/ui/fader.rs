@@ -69,6 +69,8 @@ pub struct Fader {
     /// Lying down: the track runs left to right (drag right or up to raise it), the level and
     /// its peak along it; no label or readout (the caller shows the value beside it).
     pub horizontal: bool,
+    /// Lying down: from this travel to the top is a danger zone, hatched (see `ui::danger`).
+    pub danger: Option<f32>,
     /// The main output's: its left and right meters as segmented LED columns beside the track
     /// (`meter` is then not drawn).
     pub stereo: Option<[Meter; 2]>,
@@ -101,6 +103,7 @@ impl Fader {
             top_readout: false,
             sturdy: false,
             horizontal: false,
+            danger: None,
             stereo: None,
             set_mark: None,
             fill: false,
@@ -311,6 +314,10 @@ impl Fader {
         let y = (self.height / 2.0).round() + 0.5;
         let x_of = |n: f32| left + n.clamp(0.0, 1.0) * (right - left);
         let line = |w: f32, c: Color| Stroke { line_cap: LineCap::Round, ..Stroke::default().with_width(w).with_color(c) };
+        if let Some(from) = self.danger {
+            let zone = Rectangle::new(Point::new(x_of(from), y - 6.0), iced::Size::new(right - x_of(from), 12.0));
+            crate::ui::danger::hatch(f, zone, crate::ui::danger::zone(), |_| true);
+        }
         f.stroke(&Path::line(Point::new(left, y), Point::new(right, y)), line(2.0, ink(if hot { 46 } else { 30 })));
         let (x0, x1) = (x_of(self.origin), x_of(self.value));
         if (x0 - x1).abs() > 0.5 {

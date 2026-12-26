@@ -1,6 +1,9 @@
 //! tg-stack: a 150-watt all-tube guitar head of the late sixties, modelled stage by stage
 //! from its topology (our own circuit-inspired model, not a copy of any measured amp or any other
-//! program), with a speaker and microphone after it and a condition from mint to trash.
+//! program), with a speaker and microphone after it and a condition from mint to trash; and on
+//! the floor before it (see `pedals`) a gain stage from -11 to 11, an auto-wah and a fuzz, each
+//! with its switch, in either order. With the gain at 0 and both pedals off the floor is out of
+//! circuit and the amp plays as it did before it had one.
 //!
 //! **The signal path**, every nonlinear stage at four times the host rate (see `os`):
 //!
@@ -68,6 +71,7 @@
 mod cab;
 pub mod howl;
 pub(crate) mod os;
+pub mod pedals;
 pub mod pitch;
 pub mod tone;
 mod wear;
@@ -79,6 +83,7 @@ use crate::params::{Params, choice, lin, param_plumbing, toggle};
 use crate::util::{Smoother, flush, frames_in, sane_channels, sane_sr, time_coef};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Transport, Unit};
 use os::{FACTOR, Oversampler};
+use pedals::{Floor, ORDERS, Ramp, Step, Tuned, WAH_MODES, WAH_RANGES, WAH_SWEEPS};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tone::{Knobs, ToneStack};
 use wear::{Ring, Wear};
@@ -97,8 +102,28 @@ const SERIAL: usize = 9;
 const INPUT: usize = 10;
 const FEEDBACK: usize = 11;
 const FEEDBACK_AMOUNT: usize = 12;
+const GAIN: usize = 13;
+const WAH: usize = 14;
+const WAH_SENS: usize = 15;
+const WAH_PEAK: usize = 16;
+const WAH_START: usize = 17;
+const WAH_DECAY: usize = 18;
+const WAH_MODE: usize = 19;
+const WAH_RANGE: usize = 20;
+const WAH_SWEEP: usize = 21;
+const WAH_BOOST: usize = 22;
+const FUZZ: usize = 23;
+const FUZZ_DRIVE: usize = 24;
+const FUZZ_GATE: usize = 25;
+const FUZZ_COMP: usize = 26;
+const FUZZ_STAB: usize = 27;
+const FUZZ_LEVEL: usize = 28;
+const ORDER: usize = 29;
 
-static PARAMS: [ParamInfo; 13] = [
+/// The pedals' knobs that glide, in `Stack::knobs`' order.
+const GLIDING: [usize; 9] = [WAH_SENS, WAH_PEAK, WAH_START, WAH_DECAY, FUZZ_DRIVE, FUZZ_GATE, FUZZ_COMP, FUZZ_STAB, FUZZ_LEVEL];
+
+static PARAMS: [ParamInfo; 30] = [
     lin("master", "Master", 0.0, 1.0, 0.6, Unit::None),
     lin("normal", "Normal", 0.0, 1.0, 0.5, Unit::None),
     lin("brite", "Brite", 0.0, 1.0, 0.25, Unit::None),
@@ -113,6 +138,24 @@ static PARAMS: [ParamInfo; 13] = [
     lin("input", "Input", INPUT_MIN_DB, INPUT_MAX_DB, 0.0, Unit::Db),
     toggle("feedback", "Room Feedback", false),
     lin("feedback_amount", "Feedback Intensity", 1.0, 11.0, 5.0, Unit::None),
+    // The floor (see `pedals`).
+    lin("gain", "Gain", -pedals::GAIN_MAX, pedals::GAIN_MAX, 0.0, Unit::None),
+    toggle("wah", "Auto-Wah", false),
+    lin("wah_sens", "Wah Sensitivity", 0.0, 1.0, 0.5, Unit::None),
+    lin("wah_peak", "Wah Peak", 0.0, 1.0, 0.5, Unit::None),
+    lin("wah_start", "Wah Start", 0.0, 1.0, 0.5, Unit::None),
+    lin("wah_decay", "Wah Decay", 0.0, 1.0, 0.4, Unit::None),
+    choice("wah_mode", "Wah Mode", &WAH_MODES, 1),
+    choice("wah_range", "Wah Range", &WAH_RANGES, 0),
+    choice("wah_sweep", "Wah Sweep", &WAH_SWEEPS, 0),
+    toggle("wah_boost", "Wah Boost", false),
+    toggle("fuzz", "Fuzz", false),
+    lin("fuzz_drive", "Fuzz Drive", 0.0, 1.0, 0.6, Unit::None),
+    lin("fuzz_gate", "Fuzz Gate", 0.0, 1.0, 0.1, Unit::None),
+    lin("fuzz_comp", "Fuzz Comp", 0.0, 1.0, 0.3, Unit::None),
+    lin("fuzz_stab", "Fuzz Stability", 0.0, 1.0, 1.0, Unit::None),
+    lin("fuzz_level", "Fuzz Level", 0.0, 1.0, 0.5, Unit::None),
+    choice("order", "Pedal Order", &ORDERS, 0),
 ];
 
 /// Whether a tuner is open on a panel (the app sets it): the pitch tracker runs then.
@@ -220,6 +263,11 @@ const FOLLOW: f32 = 0.85;
 const DRIFT_MS: f32 = 0.04;
 const DRIFT_WORN_MS: f32 = 0.2;
 const FEEDBACK_TAIL_S: f32 = 3.0;
+/// The floor's glides (ms): the gain dial end to end, a pedal's switch, the dip while the
+/// pedals trade places (each way).
+const GAIN_GLIDE_MS: f32 = 120.0;
+const SWITCH_MS: f32 = 12.0;
+const DIP_MS: f32 = 6.0;
 
 /// The output level for `master` travel.
 pub fn master_gain(t: f32) -> f32 {
@@ -543,6 +591,20 @@ pub struct Stack {
     tracking: bool,
     /// Whether the loop ran last sub-block (it starts clean).
     fed: bool,
+    /// The floor (see `pedals`): each lane's, the gain dial, the pedals' switches as
+    /// crossfades, their order (as it sounds now) and the dip while it changes, their knobs
+    /// gliding and what those come to, the gain the dial stands for, and whether the floor ran
+    /// last sample (it starts clean).
+    floors: [Floor; 2],
+    gain: Ramp,
+    wah_on: Ramp,
+    fuzz_on: Ramp,
+    fuzz_first: bool,
+    dip: Ramp,
+    knobs: [Smoother; 9],
+    tuned: Tuned,
+    boost: (f32, f32),
+    floored: bool,
 }
 
 impl Default for Stack {
@@ -599,6 +661,16 @@ impl Stack {
             tracker: pitch::Tracker::default(),
             tracking: false,
             fed: false,
+            floors: [Floor::default(), Floor::default()],
+            gain: Ramp::new(0.0),
+            wah_on: Ramp::new(0.0),
+            fuzz_on: Ramp::new(0.0),
+            fuzz_first: false,
+            dip: Ramp::new(1.0),
+            knobs: GLIDING.map(|i| Smoother::new(PARAMS[i].default)),
+            tuned: Tuned::default(),
+            boost: (0.0, 1.0),
+            floored: false,
         };
         s.update();
         s.snap();
@@ -627,6 +699,14 @@ impl Stack {
         self.fb_on = self.p.v(FEEDBACK) >= 0.5;
         self.fb_gate.set(if self.fb_on { 1.0 } else { 0.0 });
         self.fb_couple.set(howl::coupling(self.p.v(FEEDBACK_AMOUNT)));
+        let dial = self.p.v(GAIN);
+        self.gain.set(if dial.is_finite() { dial.clamp(-pedals::GAIN_MAX, pedals::GAIN_MAX) } else { 0.0 });
+        self.wah_on.set(if self.p.on(WAH) { 1.0 } else { 0.0 });
+        self.fuzz_on.set(if self.p.on(FUZZ) { 1.0 } else { 0.0 });
+        for (s, i) in self.knobs.iter_mut().zip(GLIDING) {
+            let v = self.p.v(i);
+            s.set(if v.is_finite() { v.clamp(0.0, 1.0) } else { PARAMS[i].default });
+        }
         if cab != self.room {
             self.room = cab;
             for l in &mut self.loops {
@@ -660,6 +740,97 @@ impl Stack {
         ] {
             s.snap();
         }
+        self.knobs.iter_mut().for_each(Smoother::snap);
+        for r in [&mut self.gain, &mut self.wah_on, &mut self.fuzz_on] {
+            r.snap();
+        }
+        self.fuzz_first = self.p.choice(ORDER) == 1;
+        self.dip.set(1.0);
+        self.dip.snap();
+    }
+
+    /// Whether the floor is in circuit: the gain off 0, a pedal on (or fading), the dip.
+    fn floor_in(&self) -> bool {
+        self.gain.value() != 0.0
+            || !self.gain.settled()
+            || self.wah_on.value() > 0.0
+            || self.fuzz_on.value() > 0.0
+            || self.p.on(WAH)
+            || self.p.on(FUZZ)
+            || self.dip.value() < 1.0
+    }
+
+    /// Once per sub-block (`steps` samples): the pedals' knobs glide, and while the floor is in
+    /// circuit they are worked out.
+    fn floor_refresh(&mut self, steps: usize) {
+        let mut v = [0.0f32; 9];
+        for (o, s) in v.iter_mut().zip(&mut self.knobs) {
+            *o = s.advance(steps);
+        }
+        if !self.floor_in() {
+            return;
+        }
+        let k = pedals::Knobs {
+            sens: v[0],
+            peak: v[1],
+            start: v[2],
+            decay: v[3],
+            mode: self.p.choice(WAH_MODE),
+            range: self.p.choice(WAH_RANGE),
+            down: self.p.choice(WAH_SWEEP) == 1,
+            boost: self.p.on(WAH_BOOST),
+            drive: v[4],
+            gate: v[5],
+            comp: v[6],
+            stab: v[7],
+            level: v[8],
+        };
+        let fs = self.sr * FACTOR as f32;
+        self.tuned.set(&k, fs);
+        let gain = pedals::boost_gain(self.gain.value());
+        for f in &mut self.floors {
+            f.tune(gain, fs);
+        }
+    }
+
+    /// The floor this host sample: nothing while it is out of circuit.
+    fn floor_step(&mut self) -> Option<Step> {
+        let dial = self.gain.next();
+        let (wah, fuzz) = (self.wah_on.next(), self.fuzz_on.next());
+        // The order: with both pedals sounding, a dip to nothing, the change, and back.
+        let first = self.p.choice(ORDER) == 1;
+        if first != self.fuzz_first {
+            if wah > 0.0 && fuzz > 0.0 && self.dip.value() > 0.0 {
+                self.dip.set(0.0);
+            } else {
+                self.fuzz_first = first;
+                self.dip.set(1.0);
+            }
+        } else {
+            self.dip.set(1.0);
+        }
+        let dip = self.dip.next();
+        let boosted = dial != 0.0 || !self.gain.settled();
+        if !(boosted || wah > 0.0 || fuzz > 0.0 || dip < 1.0) {
+            self.floored = false;
+            return None;
+        }
+        if !self.floored {
+            self.floored = true;
+            self.floors.iter_mut().for_each(Floor::reset);
+        }
+        if dial != self.boost.0 {
+            self.boost = (dial, pedals::boost_gain(dial));
+        }
+        let gain = self.boost.1;
+        // The gain stage's hiss and the fuzz's seed: only while the amp is awake.
+        let hiss = if boosted && gain > 1.0 && self.wake > 0.0 {
+            self.wake * pedals::BOOST_HISS * (gain - 1.0) * wear::white(self.pos, self.wear.seed ^ 0xB0)
+        } else {
+            0.0
+        };
+        let seed = if fuzz > 0.0 && self.wake > 0.0 { self.wake * pedals::FUZZ_SEED * wear::white(self.pos, self.wear.seed ^ 0xF2) } else { 0.0 };
+        Some(Step { boosted, gain, hiss, wah, fuzz, fuzz_first: self.fuzz_first, dip, seed, wake: self.wake })
     }
 
     /// The knobs (and the slow wear) into the filters that follow them.
@@ -808,12 +979,23 @@ impl Stack {
         1.0 - self.crackle.1 * scratch
     }
 
-    /// One host sample of lane `i` (grid volts in); the supply's draw added to `draw`.
+    /// One host sample of lane `i`: the guitar `x`, scaled to `volts` at the first grid with
+    /// the wear's `grid` noise there; through the floor first while it is in circuit (`step`).
+    /// The supply's draw is added to `draw`.
     #[inline]
-    fn lane(&mut self, i: usize, x: f32, now: &Now, ripple: f32, draw: &mut f32) -> f32 {
+    fn lane(&mut self, i: usize, (x, volts, grid): (f32, f32, f32), step: Option<&Step>, now: &Now, ripple: f32, draw: &mut f32) -> f32 {
         let a = &mut self.amps[i];
         let mut up = [0.0f32; FACTOR];
-        a.os.up(x, &mut up);
+        match step {
+            None => a.os.up(x * volts + grid, &mut up),
+            Some(s) => {
+                a.os.up(x, &mut up);
+                let floor = &mut self.floors[i];
+                for u in &mut up {
+                    *u = floor.run(*u, s, &self.tuned) * volts + grid;
+                }
+            }
+        }
         for u in &mut up {
             let v = a.preamp(*u, now);
             let (y, d) = a.power(v, now);
@@ -854,6 +1036,7 @@ impl Stack {
                 a.shift = 0.0;
             }
             self.loops.iter_mut().for_each(howl::Loop::reset);
+            self.floors.iter_mut().for_each(Floor::reset);
         }
         true
     }
@@ -884,13 +1067,14 @@ impl Stack {
             let volts = IN_VOLTS * self.input.next();
             // The room feedback's coupling now: faded in and out, asleep with the amp.
             let couple = if feeding { self.fb_gate.next() * self.fb_couple.next() * self.wake } else { 0.0 };
+            let step = self.floor_step();
             let mut draw = 0.0;
             let mut out = [0.0f32; 2];
             for (i, o) in out.iter_mut().enumerate().take(lanes) {
                 let x = ins[i] * contact;
                 // The strings' sound joins the guitar's at the pickup.
                 let x = if feeding { x + self.loops[i].out } else { x };
-                let y = self.lane(i, x * volts + grid, &now, ripple * load, &mut draw);
+                let y = self.lane(i, (x, volts, grid), step.as_ref(), &now, ripple * load, &mut draw);
                 if feeding {
                     let room = &howl::ROOMS[self.room.min(howl::ROOMS.len() - 1)];
                     self.loops[i].run(y, room, self.delays, couple, self.note > 0.0);
@@ -927,6 +1111,16 @@ impl Plugin for Stack {
             l.prepare(sr, cab);
         }
         self.tracker.prepare(sr);
+        for f in &mut self.floors {
+            f.prepare(sr * FACTOR as f32);
+        }
+        self.gain.set_time(2.0 * pedals::GAIN_MAX, GAIN_GLIDE_MS, sr);
+        self.wah_on.set_time(1.0, SWITCH_MS, sr);
+        self.fuzz_on.set_time(1.0, SWITCH_MS, sr);
+        self.dip.set_time(1.0, DIP_MS, sr);
+        for s in &mut self.knobs {
+            s.set_time(40.0, sr);
+        }
         for s in [&mut self.master, &mut self.input, &mut self.normal, &mut self.presence, &mut self.condition, &mut self.fb_gate] {
             s.set_time(25.0, sr);
         }
@@ -945,6 +1139,8 @@ impl Plugin for Stack {
 
     fn reset(&mut self) {
         self.amps.iter_mut().for_each(Amp::reset);
+        self.floors.iter_mut().for_each(Floor::reset);
+        self.floored = false;
         self.ring.reset();
         self.supply.level = 1.0;
         (self.env_fast, self.env_slow) = (0.0, 0.0);
@@ -998,6 +1194,7 @@ impl Plugin for Stack {
                 self.slow_now();
             }
             self.refresh(len);
+            self.floor_refresh(len);
             self.steer(len);
             self.block(io, ch, at, at + len, lanes);
             at += len;
@@ -1006,7 +1203,8 @@ impl Plugin for Stack {
 
     fn tail_samples(&self) -> usize {
         // With the room feedback on: the wake's two seconds, its fade and the strings' ring.
-        let secs = if self.fb_on { FEEDBACK_TAIL_S } else { 0.3 };
+        // With the fuzz on: its squeal lives as long as the wake.
+        let secs = if self.fb_on || self.p.on(FUZZ) { FEEDBACK_TAIL_S } else { 0.3 };
         (secs * self.sr) as usize
     }
 
