@@ -31,7 +31,7 @@ use super::physics::{PhysMsg, tangent_color};
 use crate::model::bend::{self, Curve, Space};
 use crate::model::canvas::{GRIP_TOL, HIT_TOL};
 use crate::model::notes::DRAG_THRESHOLD;
-use crate::model::physics::{self as phys, Settings};
+use crate::model::physics as phys;
 use crate::model::shapes::{self, Pt, Shape, Side};
 use crate::model::transform::Mods;
 use crate::ui::canvas::{BADGE_R, BendMarks, badge_spot};
@@ -65,9 +65,11 @@ pub type FitCache = std::sync::Mutex<Option<(u64, Curve)>>;
 
 impl Tangents {
     /// The tangent's path fitted, made again only when its shape or settings changed.
-    fn solved_fit(&self, s: &Shape, set: &Settings) -> Option<Curve> {
+    fn solved_fit(&self, s: &Shape, t: &phys::Tangent) -> Option<Curve> {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         crate::ui::canvas::hash_shapes(std::slice::from_ref(s), &mut h);
+        let set = &t.settings;
+        t.math.hash(&mut h);
         [set.gravity, set.inertia, set.friction, set.attraction].map(f32::to_bits).hash(&mut h);
         let key = h.finish();
         if let Ok(c) = self.phys.fits.lock()
@@ -76,7 +78,7 @@ impl Tangents {
         {
             return Some(c.clone());
         }
-        let c = phys::solved_curve(s, set)?;
+        let c = phys::solved_curve(s, t)?;
         if let Ok(mut cache) = self.phys.fits.lock() {
             *cache = Some((key, c.clone()));
         }
@@ -101,7 +103,7 @@ impl Tangents {
         }
         let curve = match &t.curve {
             Some(c) => c.clone(),
-            None => self.solved_fit(&s, &t.settings)?,
+            None => self.solved_fit(&s, t)?,
         };
         (curve.len() >= 2).then_some(Open { id, k, space, curve })
     }

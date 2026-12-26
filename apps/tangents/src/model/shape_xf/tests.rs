@@ -186,7 +186,7 @@ fn the_shape_fields_travel_name_and_save_by_name() {
     use super::{Moving, base_time, shape_value, shape_with};
     // Names in the file: the old four as before, the new five by name.
     let names: Vec<String> = Field::ALL.iter().map(|f| serde_json::to_string(f).unwrap()).collect();
-    assert_eq!(names, ["\"dx\"", "\"dy\"", "\"sx\"", "\"sy\"", "\"velocity\"", "\"smooth\"", "\"simplify\"", "\"steps\"", "\"roll\""]);
+    assert_eq!(names, ["\"dx\"", "\"dy\"", "\"sx\"", "\"sy\"", "\"velocity\"", "\"smooth\"", "\"simplify\"", "\"steps\"", "\"roll\"", "\"notes\""]);
     for f in Field::ALL {
         let (lo, hi, n) = f.range();
         assert!(lo <= n && n <= hi, "{f:?}");

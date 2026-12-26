@@ -23,6 +23,8 @@
 //!    Notes end at the arrangement's end; cells outside `0..total` are never played. A shape
 //!    drawn with "note per grid step" (`Shape::per_step`) holds nothing: every played cell is a
 //!    note of its own. A shape drawn on a grid of its own (`Shape::grid`) has that grid's cells.
+//!    A shape on a euclidean pulse (`Shape::euclid`) has a bar's `n` steps as its cells: a note
+//!    of its own on each the pattern has, counted from the bar line, a rest on the others.
 //!
 //! Different shapes may overlap in time (on one instrument or several); exact duplicates are
 //! dropped.
@@ -300,6 +302,9 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
 /// The steps `shape`'s notes are on: its own grid's (drawn with a tool that had one, see
 /// `model::draw_aids`), in bars as long as `steps`' cycle; else `steps`.
 pub fn shape_steps(shape: &Shape, steps: Steps) -> Steps {
+    if let Some(e) = shape.euclid {
+        return e.steps_in(steps.cycle);
+    }
     shape.grid.as_deref().and_then(Grid::parse).map_or(steps, |g| g.steps_in(steps.cycle))
 }
 
@@ -388,8 +393,12 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
             }
         }
     };
+    let euclid = shape.euclid.map(crate::model::pulse::Euclid::pattern);
     for (k, d) in cells_at(path, step, cells) {
         let gate = match mask.gate(si, shape.inst, k) {
+            // (Counted from the bar line, as the cells are.)
+            Gate::Hold if euclid.as_ref().is_some_and(|p| !p[k.rem_euclid(p.len() as i64) as usize]) => Gate::Rest,
+            Gate::Hold if euclid.is_some() => Gate::Retrigger,
             Gate::Hold if shape.per_step => Gate::Retrigger,
             g => g,
         };

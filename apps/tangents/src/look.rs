@@ -180,11 +180,15 @@
 //!   none, one undo step), `msg=timing-marks:<all|manual|off>` (which marks show),
 //!   `msg=timing-demo` (off-beat snare ghosts the shuffle moves, chords around a3 for
 //!   tg-piano's autotouch: `msg=piano` first);
+//! - the shape panel's pulse (see `app::shape_panel`): `msg=pulse-open` (opened or folded),
+//!   `msg=pulse:<k>,<n>` (the selected shapes on a euclidean pulse); its transform: `msg=xf-fold`;
 //! - physics tangents (see `app::physics`): `msg=physics-shape` (a zig-zag curve melody over two
 //!   bars, selected), `msg=tangent:<target>:<gravity>,<inertia>,<friction>,<attraction>` (a
 //!   tangent on the lone selected shape with those settings; target `notes`, `none`, or picked
 //!   through pick mode: `cutoff`, `volume`, `pan`, `aux-solo`), `msg=physics-open:<n>` (the
-//!   selected shape's nth tangent open in its popup; 0: none), `msg=row-physics:<g>,<i>,<f>,<a>`
+//!   selected shape's nth tangent open in its panel; 0: none), `msg=derivative-math:<0…3>` (the
+//!   open one based on that derivative), `msg=derivative-target` (its first control's range and
+//!   gain open), `msg=row-physics:<g>,<i>,<f>,<a>`
 //!   (the first matrix row given a physics transformer);
 //! - creating a to-do (see `app::todo_pick`): `msg=todo-start` (the window captured, pick mode;
 //!   then `drag=` or `click=` picks, `type=` names it, `key=enter` creates it),

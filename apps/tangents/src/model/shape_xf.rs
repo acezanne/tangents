@@ -48,13 +48,16 @@ pub enum Field {
     Simplify,
     Steps,
     Roll,
+    /// Whether its notes play on its own instrument (0 or 1; see `Shape::silent`).
+    Notes,
 }
 
 impl Field {
     /// The transform's four.
     pub const XF: [Field; 4] = [Field::Dx, Field::Dy, Field::Sx, Field::Sy];
     /// Every one, in the order [`Moving::fields`] has them.
-    pub const ALL: [Field; 9] = [Field::Dx, Field::Dy, Field::Sx, Field::Sy, Field::Velocity, Field::Smooth, Field::Simplify, Field::Steps, Field::Roll];
+    pub const ALL: [Field; 10] =
+        [Field::Dx, Field::Dy, Field::Sx, Field::Sy, Field::Velocity, Field::Smooth, Field::Simplify, Field::Steps, Field::Roll, Field::Notes];
 
     /// Whether it is one of the transform's (applied as a map of the drawing; the others are
     /// baked into the notes, see [`baked_at`]).
@@ -73,6 +76,7 @@ impl Field {
         match self {
             Field::Smooth | Field::Simplify => !s.is_made(),
             Field::Steps | Field::Roll => s.block.is_some(),
+            Field::Notes => !s.mod_curve,
             _ => true,
         }
     }
@@ -89,6 +93,7 @@ impl Field {
             Field::Simplify => "simplify",
             Field::Steps => "steps",
             Field::Roll => "roll",
+            Field::Notes => "notes on",
         }
     }
 
@@ -102,12 +107,13 @@ impl Field {
             Field::Smooth | Field::Simplify => (0.0, 1.0, 0.0),
             Field::Steps => (0.0, f64::from(crate::model::block::STEPS_MAX), f64::from(crate::model::block::STEPS_DEFAULT)),
             Field::Roll => (-f64::from(crate::model::block::ROLL_MAX), f64::from(crate::model::block::ROLL_MAX), 0.0),
+            Field::Notes => (0.0, 1.0, 1.0),
         }
     }
 
     /// Whether its values are whole steps (the matrix moves it in zones, as `ModRange::Steps`).
     pub fn stepped(self) -> bool {
-        matches!(self, Field::Steps)
+        matches!(self, Field::Steps | Field::Notes)
     }
 
     /// Value `v` as a share of the travel (0 … 1). Scales go by ratio (a log taper: 10 % …
@@ -117,7 +123,7 @@ impl Field {
         match self {
             Field::Sx | Field::Sy => ((v.clamp(lo, hi) / lo).ln() / (hi / lo).ln()).clamp(0.0, 1.0),
             // The middle of its zone.
-            Field::Steps => {
+            Field::Steps | Field::Notes => {
                 let n = hi - lo + 1.0;
                 ((v.round().clamp(lo, hi) - lo + 0.5) / n).clamp(0.0, 1.0)
             }
@@ -132,7 +138,7 @@ impl Field {
         let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
         match self {
             Field::Sx | Field::Sy => lo * (hi / lo).powf(u),
-            Field::Steps => lo + (u * (hi - lo + 1.0)).floor().min(hi - lo),
+            Field::Steps | Field::Notes => lo + (u * (hi - lo + 1.0)).floor().min(hi - lo),
             Field::Velocity => (lo + u * (hi - lo)).round(),
             _ => lo + u * (hi - lo),
         }
@@ -156,6 +162,7 @@ impl Field {
             Field::Smooth | Field::Simplify => {
                 if v <= 0.0 { "off".into() } else { format!("{:.0} %", v * 100.0) }
             }
+            Field::Notes => if v >= 0.5 { "on" } else { "off" }.into(),
             Field::Roll => {
                 if v.abs() < 0.025 { "off".into() } else { format!("{}{:.0}%", if v > 0.0 { "↑" } else { "↓" }, v.abs() * 100.0) }
             }
@@ -175,6 +182,7 @@ pub fn shape_value(s: &Shape, f: Field) -> Option<f64> {
         Field::Simplify => f64::from(crate::model::tidy::Tidy::of(s).simplify),
         Field::Steps => f64::from(s.block.as_ref()?.steps),
         Field::Roll => f64::from(s.block.as_ref()?.roll),
+        Field::Notes => f64::from(u8::from(!s.silent)),
     })
 }
 
@@ -190,6 +198,7 @@ pub fn shape_with(s: &Shape, f: Field, v: f64) -> Shape {
         }
         Field::Smooth => crate::model::tidy::tidy(s, Some(v as f32), None),
         Field::Simplify => crate::model::tidy::tidy(s, None, Some(v as f32)),
+        Field::Notes => Shape { silent: v < 0.5, ..s.clone() },
         Field::Steps => match s.block.as_deref() {
             Some(b) => {
                 let n = v.round() as u8;
@@ -377,7 +386,7 @@ pub const MOVING_STEP: f64 = 1.0 / 48.0;
 
 /// Per field (in the order of [`Field::ALL`]), its value at `n` even points over one pass of the
 /// arrangement (None: the shape's own value, as set; one point: the same all along).
-pub type Fields = [Option<std::sync::Arc<[f64]>>; 9];
+pub type Fields = [Option<std::sync::Arc<[f64]>>; 10];
 
 /// A shape's values over the arrangement, as the matrix drives them: per field (in the order of
 /// [`Field::ALL`]), its value at `n` even points over one pass of `beats` (None: the shape's own
@@ -440,7 +449,8 @@ impl Moving {
     }
 
     /// Whether a field that changes the shape's notes as drawn is driven: smooth, simplify,
-    /// steps or roll (rendered per version, see [`versions`]; the velocity is set per note).
+    /// steps or roll, or its notes on or off (rendered per version, see [`versions`]; the velocity
+    /// is set per note).
     pub fn reshapes(&self) -> bool {
         RESHAPING.iter().any(|f| self.drives(*f))
     }
@@ -457,14 +467,14 @@ impl Moving {
 /// A version's level for a field at the shape's own value (see [`Moving::version_at`]).
 const OWN: i64 = i64::MIN;
 
-/// The fields that change a shape's notes as drawn.
-const RESHAPING: [Field; 4] = [Field::Smooth, Field::Simplify, Field::Steps, Field::Roll];
+/// The fields that change a shape's notes as drawn (or whether they play).
+const RESHAPING: [Field; 5] = [Field::Smooth, Field::Simplify, Field::Steps, Field::Roll, Field::Notes];
 
 /// How finely a reshaping field's moving value is taken (one version of the shape a level):
 /// a fiftieth of smooth's and simplify's travel, a twentieth of a step of roll, whole steps.
 fn level(f: Field, v: f64) -> i64 {
     match f {
-        Field::Steps => v.round() as i64,
+        Field::Steps | Field::Notes => v.round() as i64,
         Field::Roll => (v * 20.0).round() as i64,
         _ => (v * 50.0).round() as i64,
     }
@@ -472,7 +482,7 @@ fn level(f: Field, v: f64) -> i64 {
 
 fn unlevel(f: Field, l: i64) -> f64 {
     match f {
-        Field::Steps => l as f64,
+        Field::Steps | Field::Notes => l as f64,
         Field::Roll => l as f64 / 20.0,
         _ => l as f64 / 50.0,
     }

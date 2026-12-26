@@ -11,7 +11,7 @@
 //! events lane, never over the canvas, see [`pinned_spot`]): a velocity slider for all of it, moving every velocity by the same
 //! amount, so their differences stay (mixed values show as their range); for drum hits all on
 //! one sound with several variations, the variations to pick; for shapes, the velocity of the
-//! notes they render, "smooth" and "simplify" (see `model::tidy`) and, in the title line, "steps" (see `stairs`); for brush strokes their
+//! notes they render, "smooth" and "simplify" (see `model::tidy`), in its transform section "as steps" (see `stairs`); for brush strokes their
 //! "expression" and tip (see `model::ink`). Each slider drag is one
 //! undo step. The panel stays while the selection does (escape or a click elsewhere drops it),
 //! hides while the selection is dragged, and takes no press outside its own controls.
@@ -87,10 +87,13 @@ pub enum TipMsg {
     XfFold,
     /// The selected shapes into steps or back (see `stairs`).
     Steps(bool),
-    /// The selected shapes' "note per grid step" and their own grid (none: follow the
-    /// track's; see `draw_aids`).
-    PerStep(bool),
-    ShapeGrid(Option<crate::model::grid::Grid>),
+    /// The selected shapes' pulse (see `model::pulse`).
+    Pulse(crate::model::pulse::Pulse),
+    /// Whether the selected shapes' notes play on their own instrument (a bound control's edit).
+    Notes(bool),
+    /// The panel's header: the selected shapes duplicated, deleted.
+    Duplicate,
+    Delete,
 }
 
 /// The tooltip's item and since when; a panel slider's drag: its gesture, the canvas mark, the
@@ -463,7 +466,14 @@ impl Tangents {
     pub(super) fn shape_margin_layer(&self) -> Element<'_, Message> {
         let Some((p, panel)) = self.margin_panel() else { return iced::widget::Space::new().into() };
         let (ox, oy) = self.canvas_origin();
-        iced::widget::pin(iced::widget::opaque(panel)).x(ox + p.x).y(oy + p.y).width(Length::Fill).height(Length::Fill).into()
+        let panel = iced::widget::pin(iced::widget::opaque(panel)).x(ox + p.x).y(oy + p.y).width(Length::Fill).height(Length::Fill);
+        // The pulse open: a press anywhere else folds it, as any dropdown.
+        let away: Element<'_, Message> = if self.pulse_open() {
+            iced::widget::mouse_area(iced::widget::Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::Dismiss).into()
+        } else {
+            iced::widget::Space::new().into()
+        };
+        stack![away, panel].width(Length::Fill).height(Length::Fill).into()
     }
 
     pub(super) fn tip_msg(&mut self, m: TipMsg) {
@@ -507,11 +517,11 @@ impl Tangents {
                 let sel = self.view.shape_sel.clone();
                 self.set_steps(&sel, on);
             }
-            TipMsg::PerStep(on) => self.set_shape_aid(|s| s.per_step = on, "shape-per-step"),
-            TipMsg::ShapeGrid(g) => {
-                self.view.popup = None;
-                self.set_shape_aid(|s| s.grid = g.map(crate::model::grid::Grid::label), "shape-grid");
-            }
+            TipMsg::Pulse(p) => self.set_shape_pulse(p),
+            TipMsg::Notes(on) => self.set_shape_notes(on),
+            // (Whatever has the keys: these are the shapes'.)
+            TipMsg::Duplicate => self.duplicate(),
+            TipMsg::Delete => self.delete_shapes(),
             TipMsg::XfAnchor(a) => self.xf_anchor(a),
             TipMsg::XfFold => self.xf_fold(),
             TipMsg::Nib(n) => {
@@ -531,7 +541,7 @@ impl Tangents {
     /// The panel's rows for the brush strokes among `shapes`: their expression and tip (the
     /// first one's); none without brush strokes. Each with its name and height.
     pub(super) fn ink_rows(&self, shapes: &[&Shape]) -> Vec<Row<'_>> {
-        use super::shape_panel::{HEAD_H, STACK_H, stack_row};
+        use super::shape_panel::{STACK_H, line_row, stack_row};
         let Some(ink) = shapes.iter().find_map(|s| s.ink.as_deref()) else { return Vec::new() };
         let v = ink.amount;
         let s = slider(0.0..=1.0, v, |v| Message::Tip(TipMsg::Expression(v)))
@@ -540,8 +550,7 @@ impl Tangents {
             .width(Length::Fill)
             .style(theme::thin_slider);
         let tip = crate::ui::nib::picker(&crate::model::ink::NIBS, ink.nib, v <= 0.0, false, |n| Message::Tip(TipMsg::Nib(n)));
-        let tip_h = HEAD_H + ROW_H;
-        vec![("expression", stack_row("expression", s.into(), Some(percent(v)), STACK_H), STACK_H), ("tip", stack_row("tip", tip, None, tip_h), tip_h)]
+        vec![("expression", stack_row("expression", s.into(), Some(percent(v)), STACK_H), STACK_H), ("tip", line_row("tip", tip, ROW_H), ROW_H)]
     }
 
     /// The panel's rows for the block chords among `shapes` (see `model::block`): their steps

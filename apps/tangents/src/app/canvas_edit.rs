@@ -485,6 +485,12 @@ impl Tangents {
             self.edit_shapes("delete-anchor", all);
             return;
         }
+        self.delete_shapes();
+    }
+
+    /// The selected shapes deleted, whatever of them is picked: one undo step.
+    pub(super) fn delete_shapes(&mut self) {
+        let mut all = self.canvas.shapes.clone();
         let sel = self.selected();
         if sel.is_empty() {
             return;
@@ -493,6 +499,7 @@ impl Tangents {
             all.remove(*i);
         }
         self.view.shape_sel.clear();
+        self.view.anchor_sel = None;
         self.edit_shapes("delete-shape", all);
     }
 

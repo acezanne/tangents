@@ -1,9 +1,9 @@
 //! The "transform" section of a canvas selection's panel (see `tips`): x offset, y offset,
 //! x scale and y scale sliders and the scale's anchor (see `model::shape_xf`).
 //!
-//! - Folded (one quiet line, "transform") while every selected shape is as drawn; open while
-//!   one is moved or scaled; a click on the line folds or opens it by hand (kept while the
-//!   selection is the same).
+//! - Folded (its button on the mirrors' line) while every selected shape is as drawn; open while
+//!   one is moved or scaled and no derivative is open; a click on the button folds or opens it
+//!   by hand (kept while the selection is the same).
 //! - Bound sliders as the panel's others (see `bind`): a drag is one undo step; shift is finer;
 //!   a double-click on the slider, its name or its value puts it back (no offset, 100 %), one
 //!   undo step. A drag sets every selected shape to the value; while they differ the readout
@@ -12,7 +12,7 @@
 //!   centre (the chosen one filled); the scales work about it. A click is one undo step.
 
 use crate::ui::theme::Typeset as _;
-use super::tips::{ROW_H, TipMsg};
+use super::tips::TipMsg;
 use super::{Message, Tangents};
 use crate::model::shape_xf::{Field, Xf};
 use crate::model::shapes::Shape;
@@ -44,26 +44,26 @@ impl Tangents {
         match &self.tips.xf_fold.on {
             Some((on, open)) if *on == ids => *open,
             // Open while one is moved, scaled or driven by rows (its values show at the playhead).
+            _ if self.open_derivative().is_some() => false,
             _ => shapes.iter().any(|s| !s.xf.is_neutral() || self.shown_auto().get(&s.id).is_some_and(|m| !m.xf_still())),
         }
     }
 
-    /// The section's rows (none while folded): its line, the two offsets, the scale's anchor,
+    /// Whether the section shows: open, and the pulse folded (one part of the panel is open at a
+    /// time, see `shape_panel`).
+    pub(super) fn xf_shown(&self) -> bool {
+        self.xf_open() && !self.pulse_open()
+    }
+
+    /// The section's rows (none while it does not show): the two offsets, the scale's anchor,
     /// the two scales. Each with its name and height (see `shape_panel`).
     pub(super) fn xf_rows(&self) -> Vec<super::tips::Row<'_>> {
         use super::shape_panel::{STACK_H, line_row, stacked};
         let shapes = self.xf_selected();
         let Some(first) = shapes.first() else { return Vec::new() };
-        if !self.xf_open() {
+        if !self.xf_shown() {
             return Vec::new();
         }
-        let chevron = icon(Icon::ChevronDown, 10.0, theme::text_faint());
-        let head = row![chevron, text("transform").type_size(theme::CAPTION).color(theme::text_dim())].spacing(3).align_y(Alignment::Center);
-        let head = button(head).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Tip(TipMsg::XfFold));
-        let head: Element<'_, Message> = container(crate::ui::audio_header::tip(head.into(), "fold: offset and scale stay as they are"))
-            .height(ROW_H)
-            .align_y(Alignment::Center)
-            .into();
         // Each a bound slider on the selected shapes (see `bind`): its name and readout, under
         // them the app's lying fader; the panel's auto-automate lane under the panel.
         let ids: Vec<u64> = shapes.iter().map(|s| s.id).collect();
@@ -78,24 +78,22 @@ impl Tangents {
         // The scales' anchor on a line of its own, above them.
         let picker = self.anchor_picker(first.xf.anchor, shapes.iter().all(|s| s.xf.anchor == first.xf.anchor));
         let anchor_h = anchor_w() + 4.0;
-        vec![("transform", head, ROW_H), line(Field::Dx), line(Field::Dy), ("anchor", line_row("scale from", picker, anchor_h), anchor_h), line(Field::Sx), line(Field::Sy)]
+        vec![line(Field::Dx), line(Field::Dy), ("anchor", line_row("scale from", picker, anchor_h), anchor_h), line(Field::Sx), line(Field::Sy)]
     }
 
-    /// The section folded: "transform" and a chevron, quiet, for the panel's title line (a
-    /// dot after it while a selected shape is moved or scaled). None while it is open.
-    pub(super) fn xf_title_chip(&self) -> Option<Element<'_, Message>> {
-        let shapes = self.xf_selected();
-        if shapes.is_empty() || self.xf_open() {
-            return None;
-        }
-        let moved = shapes.iter().any(|s| !s.xf.is_neutral());
-        let mut body = row![text("transform").type_size(theme::CAPTION).color(theme::text_faint())].spacing(3).align_y(Alignment::Center);
+    /// The section's button on the mirrors' line: "transform" (bright with a dot while a selected
+    /// shape is moved or scaled) and its chevron.
+    pub(super) fn xf_button(&self) -> Element<'_, Message> {
+        let open = self.xf_shown();
+        let moved = self.xf_selected().iter().any(|s| !s.xf.is_neutral());
+        let ink = if open || moved { theme::text() } else { theme::text_dim() };
+        let mut body = row![].spacing(4).align_y(Alignment::Center);
         if moved {
-            body = body.push(text("·").type_size(theme::CAPTION).color(theme::text()));
+            body = body.push(theme::dot(theme::accent(), 4.0));
         }
-        body = body.push(icon(Icon::ChevronRight, 10.0, theme::text_faint()));
-        let b = button(body).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Tip(TipMsg::XfFold));
-        Some(crate::ui::audio_header::tip(b.into(), "offset and scale: laid over the shape as drawn"))
+        let body = body.push(text("transform").type_size(theme::CAPTION).color(ink)).push(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint()));
+        let b = button(body).padding([4, 6]).style(theme::trigger(open)).on_press(Message::Tip(TipMsg::XfFold));
+        crate::ui::audio_header::tip(b.into(), "offset and scale, laid over the shape as drawn; the shape as steps")
     }
 
     /// The anchor picker: nine dots, `on` filled (none while the selection's differ: `same`).
@@ -135,9 +133,18 @@ impl Tangents {
 
     /// Folds or opens the section by hand.
     pub(super) fn xf_fold(&mut self) {
-        let open = self.xf_open();
+        let open = !self.xf_shown();
+        self.xf_set_open(open);
+        if open {
+            self.phys.open = None;
+            self.pulse_fold();
+        }
+    }
+
+    /// The section opened or folded for this selection.
+    pub(super) fn xf_set_open(&mut self, open: bool) {
         let ids: Vec<u64> = self.xf_selected().iter().map(|s| s.id).collect();
-        self.tips.xf_fold.on = Some((ids, !open));
+        self.tips.xf_fold.on = Some((ids, open));
     }
 }
 

@@ -12,7 +12,8 @@
 //!
 //! - A shape does not send to its own instrument (its notes play there already): such a row does
 //!   nothing and says so.
-//! - A modulation curve, which plays nothing itself, plays its notes where it is sent.
+//! - A modulation curve, which plays nothing itself, plays its notes where it is sent; so does a
+//!   shape whose own notes are off (`Shape::silent`, set or moved by the matrix).
 //! - A physics tangent as the source sends its ball's path.
 //! - Only canvas shapes have notes: a row from a matrix curve or a controller does nothing.
 //! - The row's switch and its removal count; its transformer, range and parts do not.
@@ -100,6 +101,7 @@ fn sender(source: &Source, shapes: &[Shape]) -> Option<Shape> {
         Source::Curve { .. } | Source::Control { .. } => return None,
     };
     s.mod_curve = false;
+    s.silent = false;
     Some(s)
 }
 
@@ -129,7 +131,12 @@ impl Sends {
                 }
             }
         }
-        let auto = if list.is_empty() { Automation::new() } else { auto.clone() };
+        let mut auto = if list.is_empty() { Automation::new() } else { auto.clone() };
+        // Its own instrument's notes on or off is not the sends'.
+        let own = shape_xf::Field::Notes.index();
+        for m in auto.values_mut() {
+            std::iter::once(&mut m.fields).chain(m.later.iter_mut().map(|(_, f)| f)).for_each(|f| f[own] = None);
+        }
         Sends { list, auto }
     }
 
@@ -245,10 +252,10 @@ impl Tangents {
     }
 
     /// What pick mode would send the notes of: the shape picked for, or the physics tangent; a
-    /// tangent the shape's notes follow is the shape itself.
+    /// tangent the shape's notes follow, with no targets of its own yet, is the shape itself.
     fn pick_sender(&self) -> Option<Source> {
         let index = self.ctx.picking?;
-        let apart = self.phys.picking.filter(|id| crate::model::physics::find(&self.canvas.shapes, *id).is_some_and(|(_, t)| !t.notes));
+        let apart = self.phys.picking.filter(|id| crate::model::physics::find(&self.canvas.shapes, *id).is_some_and(|(_, t)| !t.notes || self.derivative_targets(t.id).next().is_some()));
         Some(apart.map_or(Source::Shape { index }, |id| Source::Tangent { id }))
     }
 

@@ -100,7 +100,7 @@ fn an_unedited_tangent_is_read_drawn_and_played_exactly_as_solved() {
     // Drawn as solved, point for point; its anchors are the fit of that path, close to it.
     let paths = a.ball_paths();
     assert_eq!(paths.len(), 1);
-    assert_eq!(Some(paths[0].pts.clone()), phys::ball_points(s, &t.settings));
+    assert_eq!(Some(paths[0].pts.clone()), phys::path_points(s, &phys::Tangent { curve: None, ..t.clone() }));
     assert!(!paths[0].edited);
     let m = marks(&a);
     assert!(m.len() >= 3 && m.len() < 60, "{} anchors", m.len());
@@ -119,7 +119,7 @@ fn a_notes_tangent_unedited_plays_the_ball_and_edited_plays_its_curve() {
     let _ = a.update(Message::Phys(PhysMsg::Notes(id)));
     let ball = a.studio.rendered();
     let s = a.canvas.shapes[0].clone();
-    let pts = phys::ball_points(&s, &tangent(&a, id).settings).unwrap();
+    let pts = phys::path_points(&s, &phys::Tangent { curve: None, ..tangent(&a, id).clone() }).unwrap();
     assert_eq!(phys::played(&s).anchors.iter().map(|x| x.at).collect::<Vec<_>>(), pts, "the solved path, exactly");
     let m = marks(&a);
     drag(&mut a, m[m.len() / 2].at, (0.0, 80.0), alt(), |_| {});
@@ -348,7 +348,7 @@ fn copies_moves_and_transforms_carry_the_curve() {
 fn a_curve_signal_turns_with_its_shape() {
     // Held from its end round to its start: a shape moved whole turns its signal with it.
     let s = zigzag(0);
-    let c = phys::solved_curve(&s, &phys::Settings { inertia: 0.5, friction: 0.2, ..Default::default() }).unwrap();
+    let c = phys::solved_curve(&s, &phys::Tangent { settings: phys::Settings { inertia: 0.5, friction: 0.2, ..Default::default() }, ..phys::Tangent::new(0, false) }).unwrap();
     let (beats, n) = (16.0, 256usize);
     let sig = phys::curve_signal(&s, &c, beats, n);
     let shift = 40usize;

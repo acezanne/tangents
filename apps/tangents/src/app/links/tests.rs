@@ -163,7 +163,7 @@ fn points_mirrors_settings_and_removed_notes_reach_every_copy() {
         a.tip_msg(TipMsg::Done);
     });
     assert!(a.canvas.shapes[0].velocity.is_some() && in_step(&a, 4.0));
-    one_step(&mut a, |a| a.tip_msg(TipMsg::PerStep(true)));
+    one_step(&mut a, |a| a.tip_msg(TipMsg::Pulse(crate::model::pulse::Pulse::Fixed(None))));
     one_step(&mut a, |a| assert!(a.remove_note(2, 1)));
     assert!(a.canvas.shapes[0].anchors.iter().any(|x| x.note.is_some_and(|n| n.removed)));
     assert!(in_step(&a, 4.0));
@@ -287,7 +287,7 @@ fn a_paste_after_an_edit_is_what_the_original_is_now() {
     let mut a = app(vec![curve()]);
     a.view.shape_sel = vec![0];
     let _ = a.update(Message::Copy);
-    a.tip_msg(TipMsg::PerStep(true));
+    a.tip_msg(TipMsg::Pulse(crate::model::pulse::Pulse::Fixed(None)));
     paste_in_bar(&mut a, 1);
     assert!(a.canvas.shapes[1].per_step && in_step(&a, 4.0));
 }

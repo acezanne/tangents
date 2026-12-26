@@ -276,8 +276,13 @@ fn in_the_window_the_canvas_stays_put_and_the_panel_takes_the_presses_over_the_m
         }
         assert!(!hits.is_empty(), "{size}: margin controls under the panel's place");
         // The panel back: the same presses reach none of them.
-        let _ = select(&mut look);
         for (at, was) in &hits {
+            // (The panel's own buttons are among them: the shape and the panel as they were for each.)
+            if look.app.canvas.shapes.len() != 1 {
+                look.app.edit_shapes("setup", vec![curve()]);
+            }
+            look.app.view.popup = None;
+            let _ = select(&mut look);
             let now: Vec<String> = look.press_messages(*at).iter().filter(|m| under(m)).map(|m| format!("{m:?}")).collect();
             look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
             assert!(now.is_empty(), "{size}: a press at {at:?} on the panel reached {now:?} (without it: {was:?})");

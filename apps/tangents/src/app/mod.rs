@@ -1134,7 +1134,7 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`).
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 16] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 17] = [
         watchdog::look_step,
         hotspots::look_step,
         slides::look_step,
@@ -1150,6 +1150,7 @@ fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         todo_pick::look_step,
         inst_switch::look_step,
         xf_panel::look_step,
+        shape_panel::pulse::look_step,
         setup_view::look_step,
     ];
     steps.into_iter().find_map(|step| step(app, name))

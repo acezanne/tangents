@@ -1,5 +1,5 @@
 //! Shapes made from notes as curves or steps (settings › look & feel › drawing, see
-//! `model::fit_curve`), and the selection panel's (in its title line) and the context menu's "steps" toggle on a
+//! `model::fit_curve`), and the selection panel's (in its transform section) and the context menu's "steps" toggle on a
 //! shape: on, its path becomes the staircase of the notes it plays now (the shape as it was kept
 //! on it, through a save); off, the kept shape comes back exactly (one made as steps gets the
 //! curve that plays its notes). Each toggle is one undo step. Editing a shape in steps keeps
@@ -12,8 +12,8 @@ use crate::model::render::ScaleMap;
 use crate::model::shapes::Shape;
 use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
-use iced::widget::{button, row, text};
-use iced::{Alignment, Element};
+use iced::Element;
+use iced::widget::{button, text};
 
 /// The toggle's tip.
 pub const TIP: &str = "steps: the notes it plays now, as steps. again: back to the curve it was";
@@ -54,20 +54,15 @@ impl Tangents {
         }
     }
 
-    /// The selection panel's steps toggle, quiet in its title line (bright with a dot when
-    /// on), for shapes that play notes.
-    pub(super) fn steps_chip(&self) -> Option<Element<'_, Message>> {
+    /// The selection panel's steps toggle (in its transform section), for shapes that play notes.
+    pub(super) fn steps_toggle(&self) -> Option<Element<'_, Message>> {
         let shapes: Vec<&Shape> = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).filter(|s| steppable(s)).collect();
         if shapes.is_empty() {
             return None;
         }
         let on = shapes.iter().all(|s| s.stairs.is_some());
-        let ink = if on { theme::text() } else { theme::text_faint() };
-        let mut body = row![text("steps").type_size(theme::CAPTION).color(ink)].spacing(3).align_y(Alignment::Center);
-        if on {
-            body = body.push(text("·").type_size(theme::CAPTION).color(theme::text()));
-        }
-        let b = button(body).padding([0, 2]).style(theme::icon_button(false)).on_press(Message::Tip(super::tips::TipMsg::Steps(!on)));
+        let word = text(if on { "on" } else { "off" }).type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() });
+        let b = button(word).padding([2, 7]).style(crate::ui::controls::option_style(on)).on_press(Message::Tip(super::tips::TipMsg::Steps(!on)));
         Some(crate::ui::audio_header::tip(b.into(), TIP))
     }
 }

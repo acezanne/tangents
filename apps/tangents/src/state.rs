@@ -155,7 +155,7 @@ pub enum Popup {
     ToolGrid,
     WavePeriod,
     /// The selected shapes' own grid (the canvas selection's panel, see `app::draw_aids`).
-    ShapeGrid,
+    Pulse,
     /// tg-mid's sound picker (the inspected tg-mid's).
     MidSound,
     /// tg-tune's own key and scale menus (its override).

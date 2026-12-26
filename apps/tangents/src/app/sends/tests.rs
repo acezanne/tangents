@@ -401,7 +401,7 @@ fn a_tangents_ball_can_be_sent_and_the_target_button_ends_what_it_began() {
     let _ = a.update(Message::Phys(crate::app::physics::PhysMsg::Add));
     let id = a.canvas.shapes[0].tangents[0].id;
     a.physics_edit("free", |_, shapes| shapes[0].tangents[0].notes = false);
-    let _ = a.update(Message::Phys(crate::app::physics::PhysMsg::Pick(id)));
+    let _ = a.update(Message::Phys(crate::app::physics::PhysMsg::Pick(id, None)));
     let t = roll(&a);
     assert!(a.pick_sends_to(t));
     let _ = a.update(Message::Ctx(CtxMsg::SendNotes(t.0)));

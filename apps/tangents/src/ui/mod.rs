@@ -90,6 +90,7 @@ pub mod rolling;
 pub mod scope_lane;
 pub mod scrollbar;
 pub mod section_tabs;
+pub mod shape_glyph;
 pub mod shift;
 pub mod shot_view;
 pub mod squiggle;

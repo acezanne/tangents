@@ -421,7 +421,7 @@ pub fn hash_shapes(shapes: &[Shape], h: &mut impl Hasher) {
             i.speed.iter().for_each(|v| v.to_bits().hash(h));
         }
         s.nudge_ms.map(f32::to_bits).hash(h);
-        (s.mod_curve, s.wrap, &s.group, s.per_step, &s.grid).hash(h);
+        (s.mod_curve, s.wrap, &s.group, s.per_step, &s.grid, s.euclid, s.silent).hash(h);
         if let Some(b) = &s.block {
             (b.steps, b.skew.to_bits(), b.roll.to_bits()).hash(h);
             b.chord.as_ref().map(|c| (&c.pitches, c.at.to_bits())).hash(h);

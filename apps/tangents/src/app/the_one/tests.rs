@@ -413,7 +413,7 @@ fn with_curve(across: bool) -> (Tangents, crate::tempdir::TempFile) {
     let (mut a, wav, id) = with_physics(true);
     let mut shapes = a.canvas.shapes.clone();
     let i = shapes.iter().position(|s| s.tangents.iter().any(|t| t.id == id)).unwrap();
-    let c = crate::model::physics::solved_curve(&shapes[i], &shapes[i].tangents[0].settings).unwrap();
+    let c = crate::model::physics::solved_curve(&shapes[i], &shapes[i].tangents[0]).unwrap();
     shapes[i].tangents[0].curve = Some(c);
     if !across {
         let (t0, ..) = shapes[i].bounds().unwrap();

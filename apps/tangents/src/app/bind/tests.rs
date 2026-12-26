@@ -242,8 +242,8 @@ fn the_new_targets_are_offered_by_name_and_work_as_rows() {
     let id = [of(false), of(true)];
     let offers = a.matrix_offers();
     let params = |s: u64| offers.iter().filter(|o| matches!(o.target.what, What::ShapeXf { shape, .. } if shape == s)).map(|o| o.param.clone()).collect::<Vec<_>>();
-    assert_eq!(params(id[0]), ["x offset", "y offset", "x scale", "y scale", "velocity", "smooth", "simplify"]);
-    assert_eq!(params(id[1]), ["x offset", "y offset", "x scale", "y scale", "velocity", "steps", "roll"]);
+    assert_eq!(params(id[0]), ["x offset", "y offset", "x scale", "y scale", "velocity", "smooth", "simplify", "notes on"]);
+    assert_eq!(params(id[1]), ["x offset", "y offset", "x scale", "y scale", "velocity", "steps", "roll", "notes on"]);
     assert!(a.target_label(&target(id[1], Field::Roll)).ends_with(" · roll") && a.target_label(&target(id[1], Field::Roll)).contains("shape "), "{}", a.target_label(&target(id[1], Field::Roll)));
     assert_eq!(a.target_status(&target(id[0], Field::Steps)), Some("not on this shape"));
     let before = rendered(&a);

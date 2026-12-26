@@ -89,7 +89,7 @@ fn place(s: &Shape) -> Pt {
 fn same(a: &Shape, b: &Shape) -> bool {
     #[rustfmt::skip]
     let Shape {
-        anchors, wave, env, velocity, tidy, ink, nudge_ms, tangents, block, xf, stairs, per_step, grid,
+        anchors, wave, env, velocity, tidy, ink, nudge_ms, tangents, block, xf, stairs, per_step, grid, euclid, silent,
         // Each member's own.
         inst: _, mod_curve: _, group: _, id: _, link: _, wrap: _,
     } = a;
@@ -106,6 +106,8 @@ fn same(a: &Shape, b: &Shape) -> bool {
         && stairs == &b.stairs
         && per_step == &b.per_step
         && grid == &b.grid
+        && euclid == &b.euclid
+        && silent == &b.silent
 }
 
 /// Whether two shapes show and play the same but for rounding.
@@ -118,12 +120,12 @@ pub fn near(a: &Shape, b: &Shape) -> bool {
     let anchor = |x: &Anchor, y: &Anchor| pt(x.at, y.at) && handle(x.h_in, y.h_in) && handle(x.h_out, y.h_out) && x.note == y.note;
     a.anchors.len() == b.anchors.len()
         && a.anchors.iter().zip(&b.anchors).all(|(x, y)| anchor(x, y))
-        && (a.velocity, &a.ink, a.nudge_ms, a.xf, a.per_step, &a.grid) == (b.velocity, &b.ink, b.nudge_ms, b.xf, b.per_step, &b.grid)
+        && (a.velocity, &a.ink, a.nudge_ms, a.xf, a.per_step, &a.grid, a.euclid, a.silent) == (b.velocity, &b.ink, b.nudge_ms, b.xf, b.per_step, &b.grid, b.euclid, b.silent)
         && (a.wave.is_some(), a.env.is_some(), a.tidy.is_some(), a.stairs.is_some())
             == (b.wave.is_some(), b.env.is_some(), b.tidy.is_some(), b.stairs.is_some())
         && a.block.as_ref().map(|b| (b.steps, b.roll)) == b.block.as_ref().map(|b| (b.steps, b.roll))
         && a.tangents.len() == b.tangents.len()
-        && a.tangents.iter().zip(&b.tangents).all(|(x, y)| (&x.settings, x.notes, &x.curve) == (&y.settings, y.notes, &y.curve))
+        && a.tangents.iter().zip(&b.tangents).all(|(x, y)| (&x.settings, x.math, x.notes, &x.curve) == (&y.settings, y.math, y.notes, &y.curve))
 }
 
 /// What `lead` is, `off` from it, as shape `own`: with what is its own (see the module notes; the

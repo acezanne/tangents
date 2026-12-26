@@ -197,15 +197,8 @@ impl Tangents {
             "the source's slope instead of the source: rising above the middle, falling below",
             Position::Bottom,
         );
-        let gain = slider(0.0..=1.0, matrix::gain_pos(r.st.gain), move |p| msg(MatrixMsg::Gain(id, p)))
-            .step(0.001_f32)
-            .on_release(msg(MatrixMsg::Done))
-            .width(64)
-            .style(theme::thin_slider);
         let gain = tip(
-            row![small("gain", theme::text_faint()), gain, small(matrix::gain_text(r.st.gain), theme::text_dim())]
-                .spacing(4)
-                .align_y(Alignment::Center),
+            gain_row(id, r.st.gain, 64.0),
             "gain around the middle, clipped at the rails: cranked up it squares the curve off",
             Position::Bottom,
         );
@@ -274,14 +267,7 @@ double-click: as it comes",
             "glides to where the controller is, taking about this long",
             Position::Bottom,
         );
-        let gain = slider(0.0..=1.0, matrix::gain_pos(r.st.gain), move |p| msg(MatrixMsg::Gain(id, p)))
-            .step(0.001_f32)
-            .on_release(msg(MatrixMsg::Done))
-            .width(64)
-            .style(theme::thin_slider);
-        let gain = row![small("gain", theme::text_faint()), gain, small(matrix::gain_text(r.st.gain), theme::text_dim())]
-            .spacing(4)
-            .align_y(Alignment::Center);
+        let gain = gain_row(id, r.st.gain, 64.0);
         let mut side = column![small(format!("depth {:+.2}", r.st.depth), theme::text()), rate, slew, gain].spacing(2);
         if let Control::Pad { input: PadInput::Stick { mode, .. }, .. } = c {
             let pick = |label: &str, m: StickMode| (label.to_string(), *mode == m, Some(msg(MatrixMsg::StickMode(id, m))));
@@ -325,7 +311,7 @@ nudge: pushing moves the value along, let go it stays",
         let id = r.id;
         let mut col = Column::new().spacing(4).width(TARGET_W);
         for (i, l) in r.targets.iter().enumerate() {
-            col = col.push(target_box(id, i, l, color, dim));
+            col = col.push(target_box((id, i), l, color, dim, TARGET_W, true));
         }
         if r.targets.is_empty() {
             col = col.push(small("no target yet", theme::text_faint()));
@@ -579,8 +565,21 @@ fn choice<'a>(label: String, on: bool, ink: Color, press: Message) -> Element<'a
     .into()
 }
 
-/// A target: its label, remove, its range on a bar with the value now; a tooltip with the rest.
-fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) -> Element<'a, Message> {
+/// Row `id`'s gain: its name, a slider `w` wide, its readout (the shape panel's derivatives have
+/// it too).
+pub(super) fn gain_row<'a>(id: u64, gain: f32, w: f32) -> Element<'a, Message> {
+    let bar = slider(0.0..=1.0, matrix::gain_pos(gain), move |p| msg(MatrixMsg::Gain(id, p)))
+        .step(0.001_f32)
+        .on_release(msg(MatrixMsg::Done))
+        .width(w)
+        .style(theme::thin_slider);
+    row![small("gain", theme::text_faint()), bar, small(matrix::gain_text(gain), theme::text_dim())].spacing(4).align_y(Alignment::Center).into()
+}
+
+/// A target, link `i` of row `row_id`, `w` wide: its label, remove (`x`), its range on a bar with
+/// the value now; a tooltip with the rest (the shape panel's derivatives have it too).
+pub(super) fn target_box<'a>((row_id, i): (u64, usize), l: &LinkView, color: Color, dim: bool, w: f32, x: bool) -> Element<'a, Message> {
+    let removable = x;
     let ink = if l.missing.is_some() { theme::error() } else { theme::text_dim() };
     let x = button(icon(Icon::Reset, 10.0, theme::text_faint()))
         .padding(2)
@@ -590,13 +589,15 @@ fn target_box<'a>(row_id: u64, i: usize, l: &LinkView, color: Color, dim: bool) 
     if l.shared {
         head = head.push(small("+", theme::accent()));
     }
-    head = head.push(x);
+    if removable {
+        head = head.push(x);
+    }
     let bar: Element<'a, Message> = match l.missing {
         Some(m) => container(small(m, theme::error())).height(20).center_y(20).into(),
         None if l.notes => container(small("the shape's notes play here too", theme::text_faint())).height(20).center_y(20).into(),
-        None => RangeBar { min: l.min, max: l.max, value: l.value, color, dim }.view(TARGET_W, 20.0, move |r| msg(MatrixMsg::Range(row_id, i, r))),
+        None => RangeBar { min: l.min, max: l.max, value: l.value, color, dim }.view(w, 20.0, move |r| msg(MatrixMsg::Range(row_id, i, r))),
     };
-    tip(column![head, bar].spacing(1).width(TARGET_W), target_tip(l), Position::Left)
+    tip(column![head, bar].spacing(1).width(w), target_tip(l), Position::Left)
 }
 
 /// A box saying what is missing.

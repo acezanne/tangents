@@ -636,6 +636,13 @@ impl Tangents {
         pass as f64 + at
     }
 
+    /// Link `l` of row `r`, called `label`, as a target box shows it, without its value now.
+    pub(super) fn link_view(&self, r: &matrix::Row, l: &matrix::Link, label: String) -> LinkView {
+        let missing = self.link_status(r, &l.target);
+        let shared = self.projects.meta.matrix.rows.iter().filter(|o| o.targets.iter().any(|x| x.target == l.target)).count() > 1;
+        LinkView { label, missing, min: l.min, max: l.max, value: None, shared, notes: l.target.what == matrix::What::Notes }
+    }
+
     /// The rows as the window shows them, at `passes`.
     pub fn matrix_rows(&self, passes: f64) -> Vec<RowView> {
         let m = &self.projects.meta.matrix;
@@ -666,10 +673,9 @@ impl Tangents {
                     .targets
                     .iter()
                     .map(|l| {
-                        let missing = self.link_status(r, &l.target);
-                        let shared = m.rows.iter().filter(|o| o.targets.iter().any(|x| x.target == l.target)).count() > 1;
-                        let value = out.filter(|_| r.enabled && active && missing.is_none()).map(|o| l.map(o));
-                        LinkView { label: label(&l.target), missing, min: l.min, max: l.max, value, shared, notes: l.target.what == matrix::What::Notes }
+                        let v = self.link_view(r, l, label(&l.target));
+                        let value = out.filter(|_| r.enabled && active && v.missing.is_none()).map(|o| l.map(o));
+                        LinkView { value, ..v }
                     })
                     .collect();
                 RowView {

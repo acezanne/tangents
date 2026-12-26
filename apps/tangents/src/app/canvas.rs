@@ -261,7 +261,8 @@ pub fn render_moving(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, 
     let mut out = Vec::new();
     for (i, inst) in studio.instruments().iter().enumerate() {
         // A shape with a notes tangent plays its ball (see `model::physics`).
-        // Modulation curves play no notes (they are the matrix's sources).
+        // Modulation curves play no notes (they are the matrix's sources), nor do shapes whose
+        // notes are off (`Shape::silent`; where they are sent they play, see `sends`).
         // Shapes a code pattern samples (`x`) are curves only: they render no notes themselves.
         if !shapes.iter().any(|s| s.inst == i && !s.mod_curve) || super::pattern::follows_shapes(tracks, inst.track) {
             continue;
@@ -276,7 +277,7 @@ pub fn render_moving(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, 
         let reshaped = |s: &&Shape| auto.get(&s.id).is_some_and(shape_xf::Moving::reshapes);
         let mine: Vec<Shape> = shapes
             .iter()
-            .filter(|s| s.inst == i && !s.mod_curve && !reshaped(s))
+            .filter(|s| s.inst == i && !s.mod_curve && !s.silent && !reshaped(s))
             .map(|s| crate::model::physics::played(&shape_xf::applied_moving(s, auto.get(&s.id), k)).into_owned())
             .collect();
         let to: HashMap<NoteKey, NoteKey> = own.detail.iter().flat_map(|d| d.0.iter().map(|x| (x.at(), x.key()))).collect();
@@ -316,7 +317,7 @@ pub fn render_moving(studio: &crate::studio::Studio, shapes: &[Shape], g: Grid, 
 fn reshaped_notes(s: &Shape, m: &shape_xf::Moving, scale: &ScaleMap, steps: crate::model::grid::Steps, total: i64, k: f64) -> Vec<NoteKey> {
     let q = soundcraft_time::TICKS_PER_QUARTER as f64;
     let mut out = Vec::new();
-    for (key, v) in m.versions(s) {
+    for (key, v) in m.versions(s).into_iter().filter(|(_, v)| !v.silent) {
         let p = crate::model::physics::played(&shape_xf::applied_moving(&v, Some(m), k)).into_owned();
         let notes = match &p.block {
             Some(b) => b.notes(scale, steps, total),
