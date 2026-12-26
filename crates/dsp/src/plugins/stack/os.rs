@@ -1,4 +1,4 @@
-//! tg-sunnnnnnn's 4× oversampler: zero-stuffing up, a steep low-pass on both sides, every
+//! tg-stack's 4× oversampler: zero-stuffing up, a steep low-pass on both sides, every
 //! fourth sample kept on the way down.
 //!
 //! The low-pass is a 12th-order Chebyshev type I (0.1 dB ripple), designed here from its

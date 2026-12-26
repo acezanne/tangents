@@ -48,7 +48,7 @@ use soundcraft_dsp::plugins::chop::CHOP_INFO;
 use soundcraft_dsp::plugins::dub::{DUB_INFO, MODES};
 use soundcraft_dsp::plugins::duck::DUCK_INFO;
 use soundcraft_dsp::plugins::space::SPACE_INFO;
-use soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO;
+use soundcraft_dsp::plugins::stack::STACK_INFO;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
 /// A mixer strip's width, and the least it narrows to when the window leaves the panel no more
@@ -1287,7 +1287,7 @@ impl Tangents {
             Some(info) if info.id == DUCK_INFO.id => self.duck(ch, slot),
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, slot),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, slot),
-            Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, slot),
+            Some(info) if info.id == STACK_INFO.id => self.stack(ch, slot),
             Some(info) if crate::mixer::BOTH.contains(&info.id) => self.contraption(crate::app::contraption::Seat { ch, slot: Some(slot) }),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch),
             // (On a mixdown's page it is said: the export goes through the chain, too.)
@@ -1900,16 +1900,16 @@ impl Tangents {
         row![tap, container(level).width(Length::Fill)].spacing(8).align_y(Alignment::Center).into()
     }
 
-    /// tg-sunnnnnnn: the gamepad's row as the pad has it (the master fader, the "volume" pad,
+    /// tg-stack: the gamepad's row as the pad has it (the master fader, the "volume" pad,
     /// the "tone" pad, the presence fader), the input gain under the volume pad and mid under the
     /// tone pad (both outside the gamepad's row); the speaker's switch; and set
     /// apart under them, the condition from mint to trash.
-    fn sunnnnnnn(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
-        use crate::ui::sunnnnnnn::{self as amp_ui, Which};
-        use soundcraft_dsp::plugins::sunnnnnnn::CABS;
+    fn stack(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::stack::{self as amp_ui, Which};
+        use soundcraft_dsp::plugins::stack::CABS;
         let target = Target::Fx(ch, slot);
         let ink = self.channel_color(ch);
-        let default = |id: &str| SUNNNNNNN_INFO.param(id).map_or(0.0, |p| p.default);
+        let default = |id: &str| STACK_INFO.param(id).map_or(0.0, |p| p.default);
         // A control's travel as it sounds: the gamepad's (held), the rows', the stored value.
         let travel = |id: &'static str| {
             let stored = self.studio.fx_param(ch, slot, id).unwrap_or_else(|| default(id));
@@ -1937,7 +1937,7 @@ impl Tangents {
                 route: self.pad_glide(&pad_press(self.fx_axes(ch, slot, &which.ids())), (x, y)),
             };
             let values = p.values();
-            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| amp_ui::view(p, on), move |i| mix(MixMsg::Sunnnnnnn(ch, slot, which, i))), values, side)
+            pads::cell(Some(which.name()), self.bound_pad(self.fx_axes(ch, slot, &which.ids()), None, |on| amp_ui::view(p, on), move |i| mix(MixMsg::Stack(ch, slot, which, i))), values, side)
         };
         let master = travel("master");
         let presence = travel("presence");
@@ -1966,7 +1966,7 @@ impl Tangents {
             self.moved_or(&self.param_press(target, "input", ch), 0, stored)
         };
         let input = {
-            let travel = SUNNNNNNN_INFO.param("input").map_or(0.0, |p| p.to_normalized(input_db));
+            let travel = STACK_INFO.param("input").map_or(0.0, |p| p.to_normalized(input_db));
             let mut f = Fader::new(travel, String::new());
             f.horizontal = true;
             // Narrower than mid's: its readout is longer and the pad's half is all it has.
@@ -2003,11 +2003,11 @@ impl Tangents {
                 let cabs = CABS.iter().enumerate().map(|(k, name)| ((*name).to_string(), k == shown, Some(pick(k)))).collect();
                 controls::group_marked(cabs, [2.0, 7.0], &marks)
             },
-            move |k| mix(MixMsg::SunnnnnnnSet(ch, slot, "cab", k as f32)),
+            move |k| mix(MixMsg::StackSet(ch, slot, "cab", k as f32)),
         );
         let speaker = row![caption("speaker"), space().width(Length::Fill), cabs].spacing(6).align_y(Alignment::Center);
-        let feedback = self.sunnnnnnn_feedback(ch, slot);
-        let tuner = self.sunnnnnnn_tuner(ch, slot);
+        let feedback = self.stack_feedback(ch, slot);
+        let tuner = self.stack_tuner(ch, slot);
         // The condition, its own: mint … trash.
         let c = travel("condition");
         let (_, fader, _) = small("condition", "condition", 132.0, String::new());
@@ -2026,10 +2026,10 @@ impl Tangents {
         column![tuner, body].into()
     }
 
-    /// tg-sunnnnnnn's tuner row, under its header: the note in its colour, the cents meter, the
+    /// tg-stack's tuner row, under its header: the note in its colour, the cents meter, the
     /// cents. Closed, the same row with no height (the tree keeps its shape).
-    fn sunnnnnnn_tuner(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
-        use crate::ui::sunnnnnnn::{self as amp_ui, IN_TUNE};
+    fn stack_tuner(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::stack::{self as amp_ui, IN_TUNE};
         let open = self.view.tuners.contains(&(ch, slot));
         let shown = self.studio.channel_track(ch).and_then(|t| self.displays(ch, slot).amps.get(&t)).filter(|t| t.slot == slot).and_then(|t| t.shown);
         let (note, cents) = amp_ui::tuner_words(shown);
@@ -2050,12 +2050,12 @@ impl Tangents {
         container(line).height(if open { Length::Shrink } else { Length::Fixed(0.0) }).padding(pad).clip(true).into()
     }
 
-    /// tg-sunnnnnnn's room feedback: its switch, and the intensity (1 … 11, dimmed while off).
-    fn sunnnnnnn_feedback(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
-        use crate::ui::sunnnnnnn as amp_ui;
+    /// tg-stack's room feedback: its switch, and the intensity (1 … 11, dimmed while off).
+    fn stack_feedback(&self, ch: Channel, slot: usize) -> Element<'_, Message> {
+        use crate::ui::stack as amp_ui;
         let target = Target::Fx(ch, slot);
         let on = self.studio.fx_param(ch, slot, "feedback").unwrap_or(0.0) >= 0.5;
-        let info = SUNNNNNNN_INFO.param("feedback_amount");
+        let info = STACK_INFO.param("feedback_amount");
         let stored = self.studio.fx_param(ch, slot, "feedback_amount").or(info.map(|p| p.default)).unwrap_or(5.0);
         let v = self.moved_or(&self.param_press(target, "feedback_amount", ch), 0, stored);
         let mut f = Fader::new(info.map_or(0.4, |p| p.to_normalized(v)), String::new());
@@ -2075,7 +2075,7 @@ impl Tangents {
             None,
             on,
             |on, mark, press| controls::toggle_marked("room feedback", on, Some(press), mark),
-            move |i| mix(MixMsg::SunnnnnnnSet(ch, slot, "feedback", i as f32)),
+            move |i| mix(MixMsg::StackSet(ch, slot, "feedback", i as f32)),
         );
         let switch = tip(switch, "the speaker's sound coming back through the\nstrings: a held note blooms into feedback.\nthe speaker setting shapes the room.");
         let dim = if on { theme::text_dim() } else { theme::text_faint() };
@@ -2357,7 +2357,7 @@ impl Tangents {
             Some(info) if info.id == DUCK_INFO.id => self.duck(ch, 0),
             Some(info) if info.id == CHOP_INFO.id => self.chop(ch, 0),
             Some(info) if info.id == BASICS_INFO.id => self.basics(ch, 0),
-            Some(info) if info.id == SUNNNNNNN_INFO.id => self.sunnnnnnn(ch, 0),
+            Some(info) if info.id == STACK_INFO.id => self.stack(ch, 0),
             Some(info) if crate::mixer::BOTH.contains(&info.id) => self.contraption(crate::app::contraption::Seat { ch, slot: Some(0) }),
             Some(info) => self.generic(info, |p| self.studio.fx_param(ch, 0, p.id), Target::Fx(ch, 0), ch),
             None => {

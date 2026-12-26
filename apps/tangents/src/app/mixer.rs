@@ -133,12 +133,12 @@ pub enum MixMsg {
     BasicsPath(Channel, usize, super::basics::Path),
     /// A tg-basics' send side back to its defaults (its bin): one undo step.
     BasicsResetSend(Channel, usize),
-    /// One of tg-sunnnnnnn's pads in insert `slot` of a channel: the channels (across normal,
+    /// One of tg-stack's pads in insert `slot` of a channel: the channels (across normal,
     /// up brite) or the tone (across bass, up treble).
-    Sunnnnnnn(Channel, usize, crate::ui::sunnnnnnn::Which, XyInput),
-    /// tg-sunnnnnnn's speaker switch set: one undo step.
-    SunnnnnnnSet(Channel, usize, &'static str, f32),
-    /// tg-sunnnnnnn's tuner row opened or closed (the view's: no undo step).
+    Stack(Channel, usize, crate::ui::stack::Which, XyInput),
+    /// tg-stack's speaker switch set: one undo step.
+    StackSet(Channel, usize, &'static str, f32),
+    /// tg-stack's tuner row opened or closed (the view's: no undo step).
     Tuner(Channel, usize),
     /// tg-duck's source chosen ("ducked by"): a track and its note (none: every note), or
     /// nothing. One undo step.
@@ -181,8 +181,8 @@ pub struct Displays {
     pub chops: HashMap<TrackId, (usize, soundcraft_dsp::ChopReading)>,
     /// The tg-basics compressors: slot and reading.
     pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
-    /// The tg-sunnnnnnn tuners (the first tracking one).
-    pub amps: HashMap<TrackId, crate::ui::sunnnnnnn::Tuner>,
+    /// The tg-stack tuners (the first tracking one).
+    pub amps: HashMap<TrackId, crate::ui::stack::Tuner>,
     /// What the contraptions do as they sound (see `Tangents::con_sounds`).
     pub contraptions: HashMap<TrackId, soundcraft_mix::Contraptions>,
 }
@@ -467,9 +467,9 @@ impl Tangents {
                 self.report(r);
                 self.show_basics_path(ch, slot, super::basics::Path::Channel);
             }
-            MixMsg::Sunnnnnnn(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
-            MixMsg::SunnnnnnnSet(ch, slot, id, v) => {
-                let r = self.studio.action("tg-sunnnnnnn", |s, k| s.set_fx_param(k, ch, slot, id, v));
+            MixMsg::Stack(ch, slot, which, input) => self.pad_input_on(ch, slot, which.ids(), which.reset(), input),
+            MixMsg::StackSet(ch, slot, id, v) => {
+                let r = self.studio.action("tg-stack", |s, k| s.set_fx_param(k, ch, slot, id, v));
                 self.report(r);
             }
             MixMsg::Tuner(ch, slot) => {
@@ -479,7 +479,7 @@ impl Tangents {
                 } else {
                     t.push((ch, slot));
                 }
-                soundcraft_dsp::plugins::sunnnnnnn::set_tuner_open(!t.is_empty());
+                soundcraft_dsp::plugins::stack::set_tuner_open(!t.is_empty());
             }
             MixMsg::BasicsSet(ch, slot, id, v) => {
                 let r = self.studio.action("tg-basics", |s, k| s.set_fx_param(k, ch, slot, id, v));
@@ -584,9 +584,9 @@ impl Tangents {
         let missing: Vec<usize> = track.filter(|_| chop).map_or_else(Vec::new, |t| (0..2).filter(|n| !self.has_send(t, *n)).collect());
         let added = self.add_fx(ch, plugin, second, |s, k, slot| {
             s.store_defaults(k, ch, slot)?;
-            // tg-sunnnnnnn's serial number: its wear's own (see `app::sunnnnnnn`).
-            if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
-                let serial = super::sunnnnnnn::serial_for(s, ch, slot);
+            // tg-stack's serial number: its wear's own (see `app::stack`).
+            if plugin == soundcraft_dsp::plugins::stack::STACK_INFO.id {
+                let serial = super::stack::serial_for(s, ch, slot);
                 s.set_fx_param(k, ch, slot, "serial", serial)?;
             }
             missing.iter().try_for_each(|n| s.set_send(k, ch, *n, crate::model::mix::send_db(0.0)))

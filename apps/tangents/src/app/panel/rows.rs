@@ -209,8 +209,8 @@ impl Tangents {
                 if sends {
                     extras.push(self.basics_sides(s.ch, slot));
                 }
-                // tg-sunnnnnnn's tuner: its row opens under the header.
-                if plugin == soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id {
+                // tg-stack's tuner: its row opens under the header.
+                if plugin == soundcraft_dsp::plugins::stack::STACK_INFO.id {
                     let open = self.view.tuners.contains(&(s.ch, slot));
                     let fork = icon(Icon::Fork, HEAD_GLYPH, if open { theme::text() } else { theme::text_faint() });
                     let b = button(container(fork).center(HEAD_GLYPH))

@@ -1,4 +1,4 @@
-//! tg-sunnnnnnn's speaker and microphone: three cabinets drawn with filters (no impulse
+//! tg-stack's speaker and microphone: three cabinets drawn with filters (no impulse
 //! responses), and "off".
 //!
 //! Each is a chain of second-order sections at the host rate: the cabinet's resonance (a bump

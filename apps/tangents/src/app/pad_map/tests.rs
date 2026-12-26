@@ -265,17 +265,17 @@ fn the_right_sticks_last_fifth_cranks_the_sends_and_lifts_the_gyros() {
     assert_eq!(a.studio.engine.undo_history().len(), steps, "no steps (the gyro's sends existed)");
 }
 
-/// tg-sunnnnnnn's relative layout: let go, every control is where the panel has it; the sticks
+/// tg-stack's relative layout: let go, every control is where the panel has it; the sticks
 /// and triggers move them from there; the panel still stores; its pads never spring back.
 #[test]
 fn the_amp_plays_around_its_panel_and_its_pads_stay_put() {
-    use soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO;
+    use soundcraft_dsp::plugins::stack::STACK_INFO;
     let mut a = crate::app::roll::tests_support::app();
     let _ = a.update(Message::Mix(MixMsg::Tab(BASS)));
-    let _ = a.update(Message::Mix(MixMsg::AddFx(SUNNNNNNN_INFO.id.into())));
-    let slot = a.studio.effects(BASS).iter().find(|f| f.plugin == SUNNNNNNN_INFO.id).unwrap().slot;
+    let _ = a.update(Message::Mix(MixMsg::AddFx(STACK_INFO.id.into())));
+    let slot = a.studio.effects(BASS).iter().find(|f| f.plugin == STACK_INFO.id).unwrap().slot;
     let amp = |a: &Tangents, id: &str| {
-        let plugin = SUNNNNNNN_INFO.id.to_string();
+        let plugin = STACK_INFO.id.to_string();
         sounding(a, slot, What::Param { slot: Slot::Insert { slot: u8::try_from(slot).unwrap(), plugin }, param: id.into() })
     };
     let trigger = |side, value| PadEvent::Trigger { pad: PAD.into(), side, value };
@@ -287,8 +287,8 @@ fn the_amp_plays_around_its_panel_and_its_pads_stay_put() {
     assert!((amp(&a, "normal") - 0.5).abs() < 1e-3 && (amp(&a, "master") - 0.6).abs() < 1e-3, "{} {}", amp(&a, "normal"), amp(&a, "master"));
     // The panel's pad stores (an undo step) and stays where left.
     let steps = a.studio.engine.undo_history().len();
-    let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(BASS, slot, crate::ui::sunnnnnnn::Which::Volume, XyInput::Begin(Some((0.2, 0.4))))));
-    let _ = a.update(Message::Mix(MixMsg::Sunnnnnnn(BASS, slot, crate::ui::sunnnnnnn::Which::Volume, XyInput::End)));
+    let _ = a.update(Message::Mix(MixMsg::Stack(BASS, slot, crate::ui::stack::Which::Volume, XyInput::Begin(Some((0.2, 0.4))))));
+    let _ = a.update(Message::Mix(MixMsg::Stack(BASS, slot, crate::ui::stack::Which::Volume, XyInput::End)));
     assert_eq!(a.studio.engine.undo_history().len(), steps + 1);
     assert!((a.studio.fx_param(BASS, slot, "normal").unwrap() - 0.2).abs() < 1e-5);
     send(&mut a, vec![stick(Side::Left, Axis::X, 0.01)]);

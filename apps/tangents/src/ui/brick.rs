@@ -430,7 +430,7 @@ mod tests {
             ("space", include_str!("space.rs")),
             ("synth_pads", include_str!("synth_pads.rs")),
             ("tune", include_str!("tune.rs")),
-            ("sunnnnnnn", include_str!("sunnnnnnn.rs")),
+            ("stack", include_str!("stack.rs")),
             ("variance", include_str!("variance.rs")),
             ("xy", include_str!("xy.rs")),
             ("perf", include_str!("perf.rs")),

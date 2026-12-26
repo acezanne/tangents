@@ -173,13 +173,13 @@ pub fn response_db(k: &Knobs, hz: f64) -> f64 {
 
 /// The stack at sample rate `fs`: a third-order filter, direct form (transposed), f64.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Stack {
+pub struct ToneStack {
     b: [f64; 4],
     a: [f64; 4],
     z: [f64; 3],
 }
 
-impl Stack {
+impl ToneStack {
     /// New coefficients for `k` at `fs` (the state is kept: small steps glide).
     pub fn set(&mut self, k: &Knobs, fs: f64) {
         let (n, d) = analog(k);

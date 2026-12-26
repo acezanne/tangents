@@ -217,7 +217,7 @@ mod settings_view;
 mod shots;
 mod space;
 mod spectrum;
-mod sunnnnnnn;
+mod stack;
 mod time_warp;
 mod timing;
 mod tips;
@@ -1828,19 +1828,19 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             }
             return true;
         }
-        // tg-sunnnnnnn on main (its panel in view at any size), open; busy: pushed hard,
+        // tg-stack on main (its panel in view at any size), open; busy: pushed hard,
         // scooped, on the 2×15 ribbon, well worn, the input +12 db, the room feedback on at 8;
         // tuner: its tuner open, reading a made-up e2 4 cents sharp (`-tuned`: an a2 in tune).
-        "sunnnnnnn" | "sunnnnnnn-busy" | "sunnnnnnn-tuner" | "sunnnnnnn-tuned" => {
+        "stack" | "stack-busy" | "stack-tuner" | "stack-tuned" => {
             let ch = Channel::Main;
             let _ = app.update(Message::Mix(mixer::MixMsg::Tab(ch)));
-            let id = soundcraft_dsp::plugins::sunnnnnnn::SUNNNNNNN_INFO.id;
+            let id = soundcraft_dsp::plugins::stack::STACK_INFO.id;
             if !app.studio.effects(ch).iter().any(|f| f.plugin == id) {
                 let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
             }
             let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == id).map(|f| f.slot) else { return false };
             app.view.fx_open = Some(slot);
-            if name == "sunnnnnnn-busy" {
+            if name == "stack-busy" {
                 let r = app.studio.action("look", |s, k| {
                     let set = [("master", 0.45), ("normal", 0.85), ("brite", 0.6), ("bass", 0.7), ("mid", 0.25), ("treble", 0.75), ("presence", 0.8)];
                     for (id, v) in set.into_iter().chain([("condition", 0.78), ("cab", 1.0), ("input", 12.0), ("feedback", 1.0), ("feedback_amount", 8.0)]) {
@@ -1850,10 +1850,10 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 });
                 app.report(r);
             }
-            if let ("sunnnnnnn-tuner" | "sunnnnnnn-tuned", Some(t)) = (name, app.studio.channel_track(ch)) {
+            if let ("stack-tuner" | "stack-tuned", Some(t)) = (name, app.studio.channel_track(ch)) {
                 let _ = app.update(Message::Mix(mixer::MixMsg::Tuner(ch, slot)));
-                let shown = if name == "sunnnnnnn-tuner" { (40, 4.0) } else { (45, -1.0) };
-                let mut tuner = crate::ui::sunnnnnnn::Tuner::default();
+                let shown = if name == "stack-tuner" { (40, 4.0) } else { (45, -1.0) };
+                let mut tuner = crate::ui::stack::Tuner::default();
                 (tuner.slot, tuner.shown) = (slot, Some(shown));
                 app.meters.fx.amps.insert(t, tuner);
                 app.meters.frozen = true;

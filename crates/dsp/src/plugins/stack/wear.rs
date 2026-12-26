@@ -1,4 +1,4 @@
-//! tg-sunnnnnnn's condition: the analog wear of the amp, from mint (0) to trash (1), every
+//! tg-stack's condition: the analog wear of the amp, from mint (0) to trash (1), every
 //! part of it a function of the instance's serial number (its seed) and the timeline position,
 //! so a bounce wears exactly as the live transport does.
 //!

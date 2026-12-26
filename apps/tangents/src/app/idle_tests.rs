@@ -401,13 +401,13 @@ fn the_add_menu_opened_by_hover_and_left_rests() {
 }
 
 #[test]
-fn a_sunnnnnnn_hearing_silence_rests() {
-    rests_driven("tg-sunnnnnnn", |l, d| {
-        msg(l, "sunnnnnnn");
+fn a_stack_hearing_silence_rests() {
+    rests_driven("tg-stack", |l, d| {
+        msg(l, "stack");
         sound(l, d, 0.5);
     });
-    rests_driven("tg-sunnnnnnn tuner", |l, d| {
-        msg(l, "sunnnnnnn-tuner");
+    rests_driven("tg-stack tuner", |l, d| {
+        msg(l, "stack-tuner");
         sound(l, d, 0.5);
     });
 }
@@ -670,7 +670,7 @@ fn a_typography_change_rests() {
 
 #[test]
 fn each_effect_after_playback_rests() {
-    for fx in ["tg-space", "tg-dub", "tg-chop", "tg-duck", "tg-brick", "tg-tune", "tg-basics", "tg-sunnnnnnn", "tg-plate", "tg-workshop"] {
+    for fx in ["tg-space", "tg-dub", "tg-chop", "tg-duck", "tg-brick", "tg-tune", "tg-basics", "tg-stack", "tg-plate", "tg-workshop"] {
         rests_driven(fx, |l, d| {
             msg(l, "roll-chords");
             msg(l, &format!("add-fx:main:{fx}"));

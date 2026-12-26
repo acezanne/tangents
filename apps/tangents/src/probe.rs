@@ -1033,13 +1033,13 @@ fn smoke_send_fx() -> Res<String> {
     ))
 }
 
-/// tg-sunnnnnnn: a 220 Hz sine through the amp (speaker off) stays near clean with the normal
+/// tg-stack: a 220 Hz sine through the amp (speaker off) stays near clean with the normal
 /// volume low and squares up with both channels full; the input gain pushes it; at trash, a silent input is silent again
 /// soon after a note; on main of the demo, with a speaker, it stays finite.
-fn smoke_sunnnnnnn() -> Res<String> {
+fn smoke_stack() -> Res<String> {
     use crate::model::mix::Channel;
     let run = |params: &[(&str, f32)], secs: f32, tone_secs: f32| -> Res<Vec<f32>> {
-        let mut fx = soundcraft_dsp::create("tg-sunnnnnnn").ok_or("no tg-sunnnnnnn")?;
+        let mut fx = soundcraft_dsp::create("tg-stack").ok_or("no tg-stack")?;
         for (id, v) in params {
             fx.set_param(id, *v);
         }
@@ -1082,22 +1082,22 @@ fn smoke_sunnnnnnn() -> Res<String> {
     let (c, r) = (rough(&clean), rough(&roar));
     let peak = roar.iter().chain(&clean).fold(0.0f32, |m, v| m.max(v.abs()));
     check(
-        &format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, bounded ({peak:.2})", c * 100.0, r * 100.0),
+        &format!("tg-stack: clean {:.1}% thd, roaring {:.0}%, bounded ({peak:.2})", c * 100.0, r * 100.0),
         c < 0.03 && r > 0.1 && peak < 4.0 && roar.iter().chain(&clean).all(|v| v.is_finite()),
     )?;
     // The input gain pushes the clean setting (master untouched) into breakup.
     let pushed = rough(&run(&[base[0], base[1], ("normal", 0.3), ("brite", 0.0), ("master", 0.9), ("input", 24.0)], 1.0, 2.0)?);
-    check(&format!("tg-sunnnnnnn: input +24 db pushes the clean setting to {:.0}% thd", pushed * 100.0), pushed > 4.0 * c && pushed > 0.05)?;
+    check(&format!("tg-stack: input +24 db pushes the clean setting to {:.0}% thd", pushed * 100.0), pushed > 4.0 * c && pushed > 0.05)?;
     let trash = run(&[("condition", 1.0), ("normal", 0.8)], 6.0, 0.5)?;
     let tail = trash[5 * 48_000..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
-    check(&format!("tg-sunnnnnnn at trash goes quiet after a note ({tail:e} at 5 s)"), tail == 0.0 && trash.iter().all(|v| v.is_finite()))?;
+    check(&format!("tg-stack at trash goes quiet after a note ({tail:e} at 5 s)"), tail == 0.0 && trash.iter().all(|v| v.is_finite()))?;
     let mut s = Studio::new()?;
     crate::demo::fill(&mut s)?;
-    s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-sunnnnnnn"))?;
+    s.action("fx", |s, k| s.add_effect(k, Channel::Main, "tg-stack"))?;
     let (a, b) = s.loop_range();
     let x = soundcraft_mix::render_range(s.engine.session(), soundcraft_time::Range::new(a, b), 1024);
-    check("tg-sunnnnnnn on main is finite", x.iter().flatten().all(|v| v.is_finite()))?;
-    Ok(format!("tg-sunnnnnnn: clean {:.1}% thd, roaring {:.0}%, input +24 db {:.0}%, quiet at trash after the note", c * 100.0, r * 100.0, pushed * 100.0))
+    check("tg-stack on main is finite", x.iter().flatten().all(|v| v.is_finite()))?;
+    Ok(format!("tg-stack: clean {:.1}% thd, roaring {:.0}%, input +24 db {:.0}%, quiet at trash after the note", c * 100.0, r * 100.0, pushed * 100.0))
 }
 
 /// tg-tune: a saw sung 40 cents sharp of E3 comes out on E3 (in C major, at the centre), and on
@@ -2239,7 +2239,7 @@ pub fn smoke() -> ExitCode {
         .and_then(|a| smoke_tune().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_space().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_dub().map(|b| format!("{a}; {b}")))
-        .and_then(|a| smoke_sunnnnnnn().map(|b| format!("{a}; {b}")))
+        .and_then(|a| smoke_stack().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_saturation().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_send_fx().map(|b| format!("{a}; {b}")))
         .and_then(|a| smoke_duck().map(|b| format!("{a}; {b}")))

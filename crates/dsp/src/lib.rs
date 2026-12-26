@@ -34,7 +34,7 @@ pub use plugins::contraption::ContraptionReading;
 pub use plugins::dub::DubReading;
 pub use plugins::duck::DuckReading;
 pub use plugins::eq::{eq1_response, eq7_response};
-pub use plugins::sunnnnnnn::AmpReading;
+pub use plugins::stack::AmpReading;
 pub use plugins::tune::TuneReading;
 
 use std::sync::Arc;
@@ -269,7 +269,7 @@ pub trait Plugin: Send {
     /// tg-basics' send instance on a copy of the channel's signal that feeds its sends (tangents
     /// fork; nothing for every other plugin). Zero latency, as the channel instance.
     fn process_send(&mut self, _io: &mut [Vec<f32>], _frames: usize) {}
-    /// tg-sunnnnnnn's tuner (none for every other plugin, and none while it does not track),
+    /// tg-stack's tuner (none for every other plugin, and none while it does not track),
     /// read like [`Plugin::brick_reading`].
     fn amp_reading(&self) -> Option<AmpReading> {
         None

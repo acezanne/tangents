@@ -27,7 +27,7 @@
 //! trigger or button let go), and takes the parameter back as soon as the input moves: the hand
 //! wins, as on the screen. While a take records, the bindings never let go.
 //!
-//! **Relative layouts** (tg-sunnnnnnn): each input moves its parameter from where the panel
+//! **Relative layouts** (tg-stack): each input moves its parameter from where the panel
 //! has it instead of over its whole range, so let go the device sounds as the panel shows it;
 //! the panel's controls go on setting (and storing) the values while the pad plays around them.
 //!
@@ -109,13 +109,13 @@ pub static CHOP: Layout = Layout {
     by_hand: None,
 };
 
-/// tg-sunnnnnnn: its panel's row as the pad's (slider, pad, pad, slider): the left trigger the
+/// tg-stack: its panel's row as the pad's (slider, pad, pad, slider): the left trigger the
 /// master, the left stick the two channels (across normal, up brite), the right stick the tone
 /// (across bass, up treble), the right trigger presence. Relative (see [`Layout::relative`]):
 /// let go, every control is where the panel set it; a trigger pulled pushes its control up from
 /// there, a stick moves its two either way.
-pub static SUNNNNNNN: Layout = Layout {
-    plugin: "tg-sunnnnnnn",
+pub static STACK: Layout = Layout {
+    plugin: "tg-stack",
     bindings: &[
         Binding { input: PadInput::Trigger { side: Side::Left }, param: "master" },
         Binding { input: stick(Side::Left, Axis::X), param: "normal" },
@@ -125,7 +125,7 @@ pub static SUNNNNNNN: Layout = Layout {
         Binding { input: PadInput::Trigger { side: Side::Right }, param: "presence" },
     ],
     gyro: false,
-    held: "held by tg-sunnnnnnn",
+    held: "held by tg-stack",
     relative: true,
     by_hand: None,
 };
@@ -180,7 +180,7 @@ pub const INST_SLOT: usize = 255;
 
 /// The layout a device declares, if any.
 pub fn layout(plugin: &str) -> Option<&'static Layout> {
-    [&CHOP, &SUNNNNNNN, &NOISE, &PLATE].into_iter().find(|l| l.plugin == plugin)
+    [&CHOP, &STACK, &NOISE, &PLATE].into_iter().find(|l| l.plugin == plugin)
 }
 
 /// The matrix slot of a device at `slot` holding `plugin`.
