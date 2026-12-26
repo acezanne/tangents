@@ -333,6 +333,9 @@ impl Tangents {
                     if let Some(&pitch) = map.notes.get(r) {
                         push(row, "velocity", Kind::DrumRow, What::Velocity { pitch });
                     }
+                    if let Ok(row_i) = u8::try_from(r) {
+                        push(row, "mute", Kind::DrumRow, What::RowMute { row: row_i });
+                    }
                 }
             }
             let rowed = |p: &&&ParamInfo| drums && crate::model::drums::ROWS.iter().any(|row| p.id.starts_with(&format!("{row}_")));
@@ -439,6 +442,13 @@ impl Tangents {
                 }
                 (ModParam::Variance((*which).min(1)), ModRange::Linear { min: 0.0, max: 1.0 })
             }
+            What::RowMute { row } => {
+                if !self.studio.is_drum_track(t.id) {
+                    return Err("not a drum track");
+                }
+                let pitch = *self.studio.drum_map_of(t.id).notes.get(usize::from(*row)).ok_or("no such row")?;
+                (ModParam::RowMute(pitch), ModRange::Steps { min: 0.0, max: 1.0 })
+            }
             What::Perf { .. } => return Err(PERF_TARGET),
             What::Physics { .. } => return Err(PHYSICS_TARGET),
             What::ShapeXf { .. } => return Err(super::shape_targets::SHAPE_TARGET),
@@ -492,6 +502,7 @@ impl Tangents {
             What::Send { n } => format!("send {}", n + 1),
             What::Param { param, .. } => param.clone(),
             What::Velocity { pitch } => format!("velocity {pitch}"),
+            What::RowMute { row } => super::row_mutes::name(*row),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.to_string(),
             What::AuxSolo => "aux solo".to_string(),
             What::BendRange => "bend range".to_string(),
@@ -694,6 +705,7 @@ impl Tangents {
             What::Pan => "pan".into(),
             What::Send { n } => format!("send {}", n + 1),
             What::Velocity { pitch } => format!("velocity {pitch}"),
+            What::RowMute { row } => super::row_mutes::name(*row),
             What::Variance { which } => if *which == 0 { "intensity" } else { "predictability" }.into(),
             What::AuxSolo => "aux solo".into(),
             What::BendRange => "bend range".into(),
@@ -831,6 +843,12 @@ impl Tangents {
     /// when no part of theirs plays.
     fn rest_values(&self, conns: &mut [ModConnection]) {
         for l in conns.iter_mut().filter(|c| c.scope.parts.is_some()).flat_map(|c| &mut c.targets) {
+            // (A drum row's mute is not in the document at all: its own setting.)
+            if let ModParam::RowMute(pitch) = l.target.param {
+                let own = soundcraft_mix::NoteMutes::muted(self.studio.muted_pitches_of(l.target.track), pitch);
+                l.target.rest = Some(f32::from(u8::from(own)));
+                continue;
+            }
             let ModParam::Plugin { slot, param } = &l.target.param else { continue };
             let Some(t) = self.studio.engine.session().track(l.target.track) else { continue };
             let (plugin, params, lane) = if *slot == INSTRUMENT_SLOT {

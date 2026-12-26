@@ -80,7 +80,7 @@ impl Tangents {
         if !self.heard_track(t) {
             return Vec::new();
         }
-        let (map, mutes, groove) = (self.studio.drum_map_of(t), self.studio.row_mutes_of(t), self.studio.groove(t));
+        let (map, mutes, groove) = (self.studio.drum_map_of(t), self.row_mutes_heard(t), self.studio.groove(t));
         let sounds = |row: usize| map.sounds(row) && !mutes.get(row).copied().unwrap_or(false);
         // With variance on: the variation, as the grid shows it for the pass heard.
         let hits: Vec<(usize, i64, i64)> = match self.variation_marks(t) {

@@ -282,9 +282,7 @@ impl Tangents {
                 // A performance toggle, like a fader move on a desk: kept in the tangents file,
                 // not in the session's undo history, and heard from the next audio block. The
                 // keys always mean the default drum track's pads.
-                let base = self.studio.base_drums;
-                self.studio.toggle_row_mute_of(base, row);
-                self.projects.note_row_mutes(&self.studio);
+                return self.update(self.row_mute_press(self.studio.base_drums, row));
             }
             Message::AddDrumTrack => {
                 self.view.popup = None;

@@ -29,6 +29,7 @@ pub mod audio;
 mod audio_view;
 mod audition;
 mod aux_solo;
+mod row_mutes;
 mod bars;
 mod basics;
 mod bend;

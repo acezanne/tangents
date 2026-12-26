@@ -1,6 +1,7 @@
 //! What pointer input on the drum grid does: a press on a cell toggles its hit, and dragging
 //! along the row does the same to every cell crossed (all on, or all off, as the first). A press
-//! on a row's name mutes or unmutes it (not an undo step); one on the speaker at the gutter's
+//! on a row's name mutes or unmutes it (not an undo step; its right click: automate it, see
+//! `row_mutes`); one on the speaker at the gutter's
 //! right edge plays it, muted or not. The grid is the piano roll's grid step. One drag, one undo
 //! step. Each drum track has its grid; its input arrives through `Message::OnDrums`, which makes
 //! it the edited drum track first. Adding and removing drum tracks is here too.
@@ -67,6 +68,7 @@ impl Tangents {
                     self.open_context(window, None, self.under(Some(self.studio.drums.0), at));
                 }
             }
+            DrumInput::NameMenu { row, window } => drop(self.update(self.row_mute_menu(self.studio.drums, row, window))),
             DrumInput::Drag { .. } if self.carried_away() => {}
             DrumInput::Drag { at } if self.drum_drag.is_some() => self.drum_select_drag(at),
             DrumInput::CarryOver { .. } | DrumInput::CarryDrop { .. } => {}
@@ -147,8 +149,7 @@ impl Tangents {
                 return;
             }
             Some(GutterZone::Name) => {
-                self.studio.toggle_row_mute(row);
-                self.projects.note_row_mutes(&self.studio);
+                drop(self.update(self.row_mute_press(self.studio.drums, row)));
                 return;
             }
             None => {}

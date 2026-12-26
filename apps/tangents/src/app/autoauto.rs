@@ -721,8 +721,10 @@ impl Tangents {
         let Some(r) = l.region.filter(|_| !l.capturing()) else { return };
         let lp = aa::as_loop(&l.cap, r);
         let (links, names, history) = (l.links.clone(), l.names.clone(), l.history);
+        let (targets, rest) = (l.targets.clone(), l.cap.rest);
         self.auto_unpreview();
         self.auto_take_back(history);
+        self.row_mutes_back(&targets, &rest);
         let title = if names.len() > 1 { super::movement::common_prefix(&names) } else { names[0].clone() };
         let what = format!("auto-automate · {}", title.trim());
         let takes = links.into_iter().zip(names).enumerate().map(|(k, (a, n))| LoopTake { links: a, name: n, curve: lp.curves.get(k).cloned(), cycle: Cycle { beats: lp.beats, at: lp.at } }).collect();
@@ -780,9 +782,10 @@ impl Tangents {
         if l.capturing() {
             return;
         }
-        let history = l.history;
+        let (targets, rest, history) = (l.targets.clone(), l.cap.rest, l.history);
         self.auto_unpreview();
         self.auto_take_back(history);
+        self.row_mutes_back(&targets, &rest);
         self.auto_close(false);
     }
 

@@ -465,7 +465,7 @@ impl Tangents {
     /// The drum sampler's levels: a level fader per pad under its mute.
     fn drum_levels(&self, s: &Scope) -> Element<'_, Message> {
         let Some(info) = soundcraft_dsp::plugin_info(DRUM_SAMPLER) else { return space().into() };
-        let mutes = self.studio.row_mutes_of(s.track);
+        let (mutes, own) = (self.row_mutes_heard(s.track), self.studio.row_mutes_of(s.track));
         let pink = theme::track_ink(self.drum_color(s.track));
         // Each pad's hit mark: its track lit up to its level as it sounds (see `pad_glow`).
         let glow = self.pad_glow(s.track, ROWS.len());
@@ -493,12 +493,22 @@ impl Tangents {
             let id = p.id;
             let fader = self.bound_fader(self.inst_axes(s.ch, &[id]), None, f, move |i| Message::Mix(MixMsg::Param(Target::Drums, id, i)));
             // The pad's toggle: lit while it plays, hollow when muted.
-            let dot = button(container(controls::led(!muted, pink, true)).center(Length::Fill))
-                .width(PAD_W)
-                .height(14)
-                .padding(0)
-                .style(controls::toggle_style(!muted))
-                .on_press(Message::Mix(MixMsg::PadMute(row_i)));
+            let t = s.track;
+            let dot = self.bound_toggle(
+                vec![vec![Self::row_mute_target(t, row_i)]],
+                None,
+                own.get(row_i).copied().unwrap_or(false),
+                move |muted, _, press| {
+                    button(container(controls::led(!muted, pink, true)).center(Length::Fill))
+                        .width(PAD_W)
+                        .height(14)
+                        .padding(0)
+                        .style(controls::toggle_style(!muted))
+                        .on_press(press)
+                        .into()
+                },
+                move |i| Message::Mix(MixMsg::RowMute(t.0, row_i, i == 1)),
+            );
             // Each pad an equal share of the width, its fader centred in it: the pads span the
             // inspector at any width. 14 pads at their 18 points fit the narrowest inspector.
             r = r.push(container(column![dot, fader].align_x(Alignment::Center)).width(Length::Fill).center_x(Length::Fill));

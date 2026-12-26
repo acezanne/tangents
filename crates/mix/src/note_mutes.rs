@@ -3,7 +3,8 @@
 //! A runtime filter, not part of the session or its undo history: notes of a track's MIDI clips
 //! whose pitch is muted here are not struck (their note-offs still go out, so a note muted while
 //! it sounds ends as usual). Live MIDI input is not filtered, so a muted pitch can still be
-//! played by hand. tangents uses it to mute drum rows while playing.
+//! played by hand. tangents uses it to mute drum rows while playing. A pitch whose mute the
+//! modulation matrix drives (`ModParam::RowMute`) follows the matrix instead.
 //!
 //! The host keeps an `Arc` and changes it from any thread; the audio thread only loads atomics,
 //! so a change is heard from the next block on without a new session or a restart.

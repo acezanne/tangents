@@ -720,6 +720,55 @@ fn muted_pitches_are_not_struck_and_unmuting_brings_them_back() {
     assert_eq!(heard.lock().unwrap().iter().map(|h| h.0).collect::<Vec<_>>(), vec![38, 36]);
 }
 
+/// tangents fork: a pitch whose mute the matrix drives follows the matrix, not the host's own
+/// mute; a hit inside the 128-sample cell the mute steps in is played as after the step.
+#[test]
+fn a_driven_mute_wins_over_the_hosts_own() {
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    s.track_mut(t).unwrap().instrument = Some(Insert::new("clap:test.keys"));
+    let mut seq = soundcraft_midi::Sequence::default();
+    // A beat at 120 bpm is 24 000 samples: inside a cell (187.5 of them).
+    for beat in 0..4 {
+        for pitch in [36, 38] {
+            seq.notes.push(soundcraft_midi::Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start: beat * 960, length: 240 });
+        }
+    }
+    let cid = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::midi(cid, "m", 0, 48_000 * 8, seq));
+    // 36: struck on beats 0 and 3, muted from beat 1 to 3.
+    let target = crate::ModTarget { track: t, param: crate::ModParam::RowMute(36), range: crate::ModRange::Steps { min: 0.0, max: 1.0 }, rest: None };
+    let conn = crate::ModConnection {
+        signal: (0..4000).map(|i| f32::from(u8::from((1000..3000).contains(&i)))).collect(),
+        ratio: 1.0,
+        depth: 1.0,
+        gain: 1.0,
+        targets: vec![crate::ModLink::full(target)],
+        live: None,
+        driven: None,
+        scope: crate::ModScope::default(),
+    };
+    let table = Arc::new(crate::Modulation::new(0, 4 * 960, vec![conn]));
+    assert_eq!((table.mutes_on(t), table.mutes_on(TrackId(t.0 + 1))), (1u128 << 36, 0));
+    for own in [0, 1u128 << 36, 1u128 << 38] {
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keys = Keys { inner: soundcraft_dsp::create("gain").unwrap(), heard: Arc::clone(&heard) };
+        let mutes = Arc::new(NoteMutes::new());
+        mutes.set(t, own);
+        let mut eng = MixEngine::new(48_000.0, 512);
+        eng.set_external_instances(true);
+        eng.note_mutes = Some(mutes);
+        eng.modulation = Some(Arc::clone(&table));
+        eng.adopt(vec![PreparedInstance { track: t, slot: INSTRUMENT_SLOT, id: "clap:test.keys".into(), ch: 2, plugin: Box::new(keys) }]);
+        let mut struck = Vec::new();
+        for block in 0..180 {
+            render_block(&mut eng, &s, block * 512);
+            struck.extend(heard.lock().unwrap().drain(..).filter(|h| h.0 == 36 || own == 1u128 << 38).map(|h| (h.0, block * 512 / 23_552)));
+        }
+        assert_eq!(struck, [(36, 0), (36, 3)], "its own mutes {own:b}");
+    }
+}
+
 fn render_block(eng: &mut MixEngine, s: &Session, pos: i64) -> f32 {
     let mut out = vec![vec![0.0f32; 512]; 2];
     eng.render(s, pos, 512, &mut out);

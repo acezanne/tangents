@@ -29,7 +29,7 @@ use super::{Message, Tangents};
 use crate::model::chords;
 use crate::model::structures::{Line, PartRef};
 use crate::controls::Control;
-use crate::model::matrix::Target;
+use crate::model::matrix::{Target, What};
 use crate::model::sessions::{self as ss, Log, SessionMeta, Summary};
 use crate::model::strips::{Across, Strip, VZoom};
 use crate::model::unroll::Sounded;
@@ -516,8 +516,9 @@ impl Tangents {
         self.begin_log(from);
     }
 
+    /// (A drum row's mute is logged as one: see [`Self::log_mutes`].)
     fn log_moves(&mut self, m: &Message) {
-        let values: Vec<(Target, f32)> = self.touched_targets(m).into_iter().filter_map(|t| Some((t.clone(), self.target_travel(&t)?))).collect();
+        let values: Vec<(Target, f32)> = self.touched_targets(m).into_iter().filter(|t| !matches!(t.what, What::RowMute { .. })).filter_map(|t| Some((t.clone(), self.target_travel(&t)?))).collect();
         let Some(live) = self.sess.live.as_mut() else { return };
         for (t, v) in values {
             if live.last.targets.get(&t).is_some_and(|x| (x - v).abs() < EPS) {

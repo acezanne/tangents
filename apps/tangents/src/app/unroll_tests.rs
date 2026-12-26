@@ -410,3 +410,39 @@ fn a_time_warp_is_baked_as_the_shuffle_is() {
         assert!((end - g.onset(None, 440.0).round() as i64).abs() <= 1, "ends too: {end}");
     }
 }
+
+/// A drum row's mute driven by the matrix: its hits left out of the clips where it was on, the
+/// other rows' all there.
+#[test]
+fn an_automated_row_mute_leaves_its_hits_out_of_the_clips() {
+    use crate::model::matrix::{Cycle, Source};
+    let (mut a, _d) = super::super::sessions::tests::stored_app();
+    let drums = a.studio.base_drums;
+    a.studio
+        .action("setup", |s, k| {
+            s.set_bars(k, 2)?;
+            (0..8).try_for_each(|b| [0, 1].into_iter().try_for_each(|row| s.set_drum_hit(k, row, b * 960, 240, true).map(drop)))
+        })
+        .unwrap();
+    // Row 0 muted in the second half of each bar, row 1 not at all.
+    a.edit_matrix("mute", |m| {
+        let id = m.add_curve();
+        let at = [(0.0, 0.0), (0.5, 0.0), (0.5001, 1.0), (1.0, 1.0)];
+        m.curve_mut(id).unwrap().strokes = vec![crate::model::movement::stroke(&at).unwrap()];
+        let row = m.add_row(Source::Curve { id }, vec![Tangents::row_mute_target(drums, 0)]).unwrap();
+        m.row_mut(row).unwrap().cycle = Some(Cycle { beats: 4.0, at: 0.0 });
+    });
+    let (store, project, id, _) = quiet_session(&mut a, 2);
+    super::super::arrangement::make(&store, &project, &id, &mut |_, _| true).unwrap();
+    let (arr, _) = super::super::arrangement::load(&super::super::arrangement::session_dir(&store, &project, &id)).unwrap();
+    let map = a.studio.drum_map_of(drums);
+    let clips = arr.track(drums).unwrap().clips();
+    assert_eq!(clips.len(), 2);
+    for c in clips {
+        let ClipContent::Midi { sequence } = &c.content else { panic!("a MIDI clip") };
+        let mut kick: Vec<i64> = sequence.notes.iter().filter(|n| n.pitch == map.note(0)).map(|n| n.start / 960).collect();
+        kick.sort_unstable();
+        assert_eq!(kick, [0, 1, 4, 5]);
+        assert_eq!(sequence.notes.iter().filter(|n| n.pitch == map.note(1)).count(), 8);
+    }
+}

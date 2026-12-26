@@ -48,8 +48,8 @@ pub enum MixMsg {
     Param(Target, &'static str, KnobInput),
     /// Main's aux solo switch, and its hold key (see `aux_solo`).
     AuxSolo(crate::ui::switch::SwitchInput),
-    /// A drum pad's mute (its row's).
-    PadMute(usize),
+    /// Drum track (id)'s row muted or not (see `row_mutes`).
+    RowMute(u64, usize, bool),
     /// A one-row list in the inspector unfolded or folded again (its key).
     ToggleList(String),
     /// A drum pad chosen (its dot under the pads' levels): its panel shows.
@@ -382,10 +382,7 @@ impl Tangents {
                     self.view.lists_open.insert(key);
                 }
             }
-            MixMsg::PadMute(row) => {
-                self.studio.toggle_row_mute(row);
-                self.projects.note_row_mutes(&self.studio);
-            }
+            MixMsg::RowMute(t, row, on) => self.set_row_mute(TrackId(t), row, on),
             MixMsg::AddFx(plugin) => self.add_fx_msg(&plugin, self.shows_chain_b(self.tab())),
             MixMsg::ShowChain(ch, b) => self.show_chain(ch, b),
             MixMsg::PadChain(t, row, b) => self.set_row_chain(TrackId(t), row, b),

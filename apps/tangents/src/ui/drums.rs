@@ -61,6 +61,11 @@ pub enum DrumInput {
         at: Point,
         window: Point,
     },
+    /// A right click on a row's name (its mute's menu): the row, and where in the window.
+    NameMenu {
+        row: usize,
+        window: Point,
+    },
     Drag {
         at: Point,
     },
@@ -222,6 +227,11 @@ impl DrumGrid<'_> {
     /// The part of row `row`'s gutter cell at `x`.
     fn zone(&self, x: f32, row: usize) -> Option<GutterZone> {
         gutter_zone(x, self.chain_mark(row).is_some())
+    }
+
+    /// The row whose name `p` is on.
+    fn name_at(&self, p: Point) -> Option<usize> {
+        row_at_in(&self.rows, p.y, self.row_h).filter(|r| self.zone(p.x, *r) == Some(GutterZone::Name))
     }
 
     /// Whether row `row` is on chain b (None: it has no mark; a row with no sound has none).
@@ -617,6 +627,10 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 };
                 state.pressed = true;
                 Some(Action::publish(DrumInput::Press { at, shift: state.shift }).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !self.collapsed && at.is_some_and(|p| self.name_at(p).is_some()) => {
+                let row = self.name_at(at?)?;
+                Some(Action::publish(DrumInput::NameMenu { row, window: cursor.position()? }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !self.collapsed && self.custom.is_some() => {
                 let at = at.filter(|p| p.x > GUTTER && p.x <= timeline::right(size.width))?;

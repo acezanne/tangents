@@ -1007,9 +1007,9 @@ pub(super) mod tests {
         let hits: Vec<_> = (0..a.studio.bars()).flat_map(|b| (0..4).map(move |q| (0, b * bar + q * 960, 240, 100, 2))).collect();
         a.studio.action("h", |s, k| s.add_drum_hits(k, t, &hits)).unwrap();
         assert!(bounced_peak(&mut a) > 0.05, "the custom kick sounds");
-        let _ = a.update(Message::Mix(super::super::mixer::MixMsg::PadMute(0)));
+        let _ = a.update(Message::Mix(super::super::mixer::MixMsg::RowMute(t.0, 0, true)));
         assert!(bounced_peak(&mut a) < 1.0e-3, "and its row mutes");
-        let _ = a.update(Message::Mix(super::super::mixer::MixMsg::PadMute(0)));
+        let _ = a.update(Message::Mix(super::super::mixer::MixMsg::RowMute(t.0, 0, false)));
         let _ = a.update(Message::Variance(super::super::variance::VarianceMsg::On(t.0)));
         assert!(bounced_peak(&mut a) > 0.05, "variance plays the custom kit too");
     }

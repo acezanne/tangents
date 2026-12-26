@@ -95,7 +95,7 @@ impl Tangents {
     pub(super) fn route_drum_pads(&mut self) {
         let want = self.drum_armed().map(|t| {
             let map = self.studio.drum_map_of(t);
-            let mutes = self.studio.row_mutes_of(t);
+            let mutes = self.row_mutes_heard(t);
             let vars: Vec<u8> = (0..crate::model::drums::ROWS.len()).map(|r| self.active_variation(t, r)).collect();
             (0..128u8)
                 .map(|n| dt::row_for_note(map, n).filter(|r| !mutes[*r]).map(|r| (map.note(r), vars.get(r).copied().unwrap_or(0))))
@@ -124,7 +124,7 @@ impl Tangents {
                     return None;
                 }
                 let row = dt::key_row(*code)?;
-                if *repeat || self.studio.row_mutes_of(t)[row] {
+                if *repeat || self.row_mutes_heard(t)[row] {
                     return Some(());
                 }
                 self.drum_strike(t, *code, row, if modifiers.shift() { dt::ACCENT } else { dt::KEY_VELOCITY });
@@ -189,7 +189,8 @@ impl Tangents {
         let t = take.track;
         let (played, gaps) = self.take_played(take, events, now);
         let map = self.studio.drum_map_of(t);
-        let mutes = self.studio.row_mutes_of(t);
+        // (A row whose mute is automated: what was struck, as the automation plays it.)
+        let mutes = self.row_mutes_fixed(t);
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
         let spb = self.samples_per_beat().max(1.0);
         let t0 = self.studio.ticks_at(take.start) as f64;

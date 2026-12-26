@@ -15,36 +15,36 @@ use soundcraft_playback::Player;
 use soundcraft_time::Range;
 use std::time::{Duration, Instant};
 
-pub(super) fn spot() -> Spot {
+pub(in crate::app) fn spot() -> Spot {
     Spot { at: iced::Point::new(300.0, 120.0), bounds: iced::Rectangle::new(iced::Point::new(290.0, 110.0), iced::Size::new(30.0, 20.0)) }
 }
 
 /// Time passes by `secs` (the lane's clock), then a tick.
-pub(super) fn later(a: &mut Tangents, secs: f64) {
+pub(in crate::app) fn later(a: &mut Tangents, secs: f64) {
     a.auto.skew += Duration::from_secs_f64(secs);
     let _ = a.update(Message::Tick(Instant::now()));
 }
 
 /// The song playing over its loop (a silent clock).
-pub(super) fn play(a: &mut Tangents) {
+pub(in crate::app) fn play(a: &mut Tangents) {
     let (player, _driver) = Player::driven(a.studio.engine.session_arc());
     crate::app::scoped::Scoped::set_main(&mut a.player, player);
     let (s, e) = a.studio.loop_range();
     a.player.play(s, None, Some(Range::new(s, e)));
 }
 
-pub(super) fn send(a: &mut Tangents, m: Message) {
+pub(in crate::app) fn send(a: &mut Tangents, m: Message) {
     let _ = a.update(m);
 }
 
-pub(super) fn pick_and(a: &mut Tangents, keep: bool) {
+pub(in crate::app) fn pick_and(a: &mut Tangents, keep: bool) {
     send(a, Message::Auto(AutoMsg::Lane(LaneInput::Pick { a: 0.0, b: 4.0, bars: false })));
     later(a, 0.1);
     send(a, Message::Auto(if keep { AutoMsg::Keep } else { AutoMsg::Discard }));
 }
 
 /// The auto-automate curve kept last: its strokes' values.
-pub(super) fn kept_values(a: &Tangents) -> Vec<f64> {
+pub(in crate::app) fn kept_values(a: &Tangents) -> Vec<f64> {
     let m = &a.projects.meta.matrix;
     let c = m.curves.iter().rev().find(|c| c.name.starts_with(crate::app::autoauto::CURVE_PREFIX)).expect("a kept curve");
     c.strokes.iter().flat_map(|s| s.anchors.iter().map(|x| x.at.d)).collect()

@@ -56,7 +56,7 @@ impl Tangents {
     /// Per row of drum track `t`: how bright its pad's mark is now, 0 to 1.
     pub(super) fn pad_glow(&self, t: TrackId, rows: usize) -> Vec<f32> {
         let mut glow = vec![0.0_f32; rows];
-        let mutes = self.studio.row_mutes_of(t);
+        let mutes = self.row_mutes_heard(t);
         let map = self.studio.drum_map_of(t);
         let mut lift = |row: usize, g: f32| {
             if !mutes.get(row).copied().unwrap_or(false)

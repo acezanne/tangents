@@ -709,7 +709,8 @@ impl Tangents {
             _ => return Task::none(),
         }
         // (The mixer's part of the loop: a track stopped, removed or doubled, a drum row muted.)
-        if matches!(m, Message::Mix(MixMsg::PlayStop(_) | MixMsg::RemoveTrack(_) | MixMsg::DuplicateTrack(_) | MixMsg::PadMute(_))) {
+        let edit = super::bind::bound_in(&m).and_then(|e| e.apply.as_deref()).unwrap_or(&m);
+        if matches!(edit, Message::Mix(MixMsg::PlayStop(_) | MixMsg::RemoveTrack(_) | MixMsg::DuplicateTrack(_) | MixMsg::RowMute(..))) {
             return Task::none();
         }
         let structural =

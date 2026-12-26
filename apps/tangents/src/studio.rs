@@ -1510,6 +1510,12 @@ impl Studio {
         drums::muted_pitches(self.drum_map_of(t), &self.row_mutes_of(t))
     }
 
+    /// The pitches of drum track `t` whose mute the modulation matrix drives: the mixer plays
+    /// those as it says, a bounce too.
+    pub fn driven_mutes(&self, t: TrackId) -> u128 {
+        self.engine.modulation.as_ref().map_or(0, |m| m.mutes_on(t))
+    }
+
     /// Hands the filter every drum track's muted pitches in its current map (after a mute, an
     /// instrument switch, an undo of one). Lock-free; the player hears it from its next block.
     pub fn apply_row_mutes(&self) {
@@ -2326,7 +2332,7 @@ impl Studio {
             .collect();
         let p = json!({"path": path, "start": start, "end": end, "swing": f64::from(self.swing()), "swing_tracks": tracks, "grains": grains, "cut_seams": cut_seams, "locked": locked, "silent": silent, "pitch_maps": pitch_maps, "pitch_notes": pitch_notes, "pitch_depth": [self.chord_depth.percent, self.chord_depth.dim], "evolve": evolve, "parts": parts});
         let muted: Vec<(ClipId, u128)> =
-            self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track))).filter(|(_, m)| *m != 0).collect();
+            self.drum_tracks().iter().map(|d| (d.clip, self.muted_pitches_of(d.track) & !self.driven_mutes(d.track))).filter(|(_, m)| *m != 0).collect();
         if muted.is_empty() && self.stopped.is_empty() {
             return (p, None);
         }

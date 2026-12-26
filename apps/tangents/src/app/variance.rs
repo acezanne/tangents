@@ -152,7 +152,7 @@ impl Tangents {
     fn kit_of(&self, t: TrackId, seed: u64) -> Kit {
         let bar_ticks = self.studio.ticks_per_bar().max(1);
         let map = self.studio.drum_map_of(t);
-        let mutes = self.studio.row_mutes_of(t);
+        let mutes = self.row_mutes_fixed(t);
         let usable = (0..ROWS.len()).filter(|r| map.sounds(*r) && !mutes.get(*r).copied().unwrap_or(false)).fold(0u16, |acc, r| acc | (1 << r));
         Kit {
             bar_ticks,

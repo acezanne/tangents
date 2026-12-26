@@ -701,7 +701,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             // Coming in (on the bar): notes already under way there are not struck.
             let came_in = std::mem::replace(&mut strip.stopped, false);
             let chase = chase && from == 0 && !came_in;
-            let muted = live.note_mutes.map_or(0, |m| m.get(t.id));
+            // (The rows' mutes the matrix drives win over the host's own.)
+            let muted = live.mods.track(t.id).muted(live.note_mutes.map_or(0, |m| m.get(t.id)));
             let groove = live.groove(t.id);
             let pitch = live.pitch_maps.map(|m| (m, live.straight_clock()));
             // A code pattern's passes (tangents fork, see `free_run`): the one this pass plays.

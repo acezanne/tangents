@@ -98,6 +98,9 @@ pub enum ModParam {
     ChordDim,
     /// An audio track's gain, linear (0 silence, 1 as it is, 2 twice; see `gain`).
     Gain,
+    /// The mute of a pitch (a drum row): on from a half, its clip notes are not struck, whatever
+    /// the host's own mute of it says (see [`Mods::muted`] and `NoteMutes`).
+    RowMute(u8),
 }
 
 /// The parts a connection or driver is tied to (none: any part or none, always).
@@ -540,6 +543,12 @@ impl Modulation {
         &self.targets
     }
 
+    /// The pitches of track `track` whose mute the table drives (bit `n`: pitch `n`).
+    pub fn mutes_on(&self, track: TrackId) -> u128 {
+        let on = self.targets.iter().filter(|t| t.track == track);
+        on.fold(0, |set, t| if let ModParam::RowMute(pitch @ 0..128) = t.param { set | 1u128 << pitch } else { set })
+    }
+
     /// Whether a connection reads a live value.
     pub fn is_live(&self) -> bool {
         self.conns.iter().any(|c| c.live.is_some())
@@ -674,6 +683,7 @@ fn kind(p: &ModParam) -> u8 {
         ModParam::ChordDepth => 8,
         ModParam::ChordDim => 9,
         ModParam::Gain => 10,
+        ModParam::RowMute(_) => 11,
     }
 }
 
@@ -751,6 +761,21 @@ impl<'a> Mods<'a> {
         self.targets.iter().enumerate().filter_map(move |(i, t)| match &t.param {
             ModParam::Plugin { param, .. } => Some((param.as_str(), at[i])),
             _ => None,
+        })
+    }
+
+    /// The track's muted pitches: the host's own (`own`), but where the matrix drives a pitch's
+    /// mute, as it says at the cell's end, so a hit right where a mute steps (inside a cell) is
+    /// played as from that step on.
+    pub(crate) fn muted(&self, own: u128) -> u128 {
+        self.targets.iter().zip(self.at.iter().zip(self.end)).fold(own, |set, (t, (at, end))| {
+            let ModParam::RowMute(pitch @ 0..128) = t.param else { return set };
+            let bit = 1u128 << pitch;
+            match if end.is_nan() { *at } else { *end } {
+                v if v.is_nan() => set,
+                v if v >= 0.5 => set | bit,
+                _ => set & !bit,
+            }
         })
     }
 

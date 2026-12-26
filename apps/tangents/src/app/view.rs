@@ -889,7 +889,7 @@ impl Tangents {
             collapsed: folded,
             muted: self.studio.muted(t),
             sounding: self.held_row.filter(|_| mine),
-            row_mutes: self.studio.row_mutes_of(t),
+            row_mutes: self.row_mutes_heard(t),
             fake_hover: self.shot_hover.filter(|_| t == self.studio.base_drums),
             fake_point: self.shot_point.filter(|(st, _)| *st == t).map(|(_, p)| p),
             caches: self.drum_caches.get(&t),

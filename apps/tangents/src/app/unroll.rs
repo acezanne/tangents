@@ -396,7 +396,7 @@ fn audio_clips(l: &Loop, arr: &mut Session, t: &Track, p: &Piece, name: &str) ->
 }
 
 /// Lane points `(param, value)` for a matrix target at `v` (its units); none for what has no
-/// lane (a drum row's velocity).
+/// lane (a drum row's velocity; its mute is in the clips' notes, see [`Played::row_mutes`]).
 fn lane_values(t: &Track, p: &ModParam, v: f32) -> Vec<(AutoParam, f32)> {
     match p {
         ModParam::Volume => vec![(AutoParam::Volume, v)],
@@ -416,7 +416,7 @@ fn lane_values(t: &Track, p: &ModParam, v: f32) -> Vec<(AutoParam, f32)> {
         }
         ModParam::AuxSolo => vec![(soundcraft_mix::aux_solo_param(), v)],
         ModParam::Gain => vec![(soundcraft_mix::gain_param(), v)],
-        ModParam::Velocity(_) | ModParam::BendRange | ModParam::ChordDepth | ModParam::ChordDim => Vec::new(),
+        ModParam::Velocity(_) | ModParam::RowMute(_) | ModParam::BendRange | ModParam::ChordDepth | ModParam::ChordDim => Vec::new(),
     }
 }
 
@@ -456,10 +456,75 @@ fn tile_lanes(l: &Loop, pieces: &[Piece], lanes: &mut Lanes) {
     }
 }
 
+/// The matrix as it played into its targets' lanes. Returns what it could not carry.
+fn matrix_lanes(l: &Loop, played: Played, lanes: &mut Lanes) -> Vec<String> {
+    for (target, s) in played.targets.iter().zip(played.series) {
+        let Some(t) = l.s.track(target.track) else { continue };
+        for (at, v) in un::thin(&s, 1e-3 * (1.0 + s.iter().map(|x| x.1.abs()).fold(0.0, f32::max))) {
+            for (param, x) in lane_values(t, &target.param, v) {
+                lanes.push(t.id.0, &param, at, x);
+            }
+        }
+    }
+    played.lost
+}
+
+/// The matrix's targets as they played: each one's values over the arrangement, and what could
+/// not be carried.
+#[derive(Default)]
+struct Played {
+    targets: Vec<ModTarget>,
+    series: Vec<Vec<(i64, f32)>>,
+    lost: Vec<String>,
+}
+
+/// The mixer's modulation cell, in samples: a hit plays by the mute's value at its end.
+const CELL: i64 = 128;
+
+impl Played {
+    /// Track `track`'s muted rows over time (`own`, their own mutes): a row whose mute the matrix
+    /// drives as it had it (a hit in a cell plays as at the cell's end, see `Mods::muted`).
+    fn row_mutes(&self, track: soundcraft_engine::model::TrackId, map: Option<&DrumMap>, own: Vec<(u64, Vec<bool>)>) -> Vec<(u64, Vec<bool>)> {
+        let Some(map) = map else { return own };
+        let mut driven: Vec<(usize, Vec<(u64, bool)>)> = Vec::new();
+        for (t, s) in self.targets.iter().zip(&self.series).filter(|(t, _)| t.track == track) {
+            let ModParam::RowMute(pitch) = t.param else { continue };
+            let Some(row) = map.row_of(pitch) else { continue };
+            let mut line: Vec<(u64, bool)> = Vec::new();
+            let mut from = 0;
+            for (at, v) in s {
+                if line.last().is_none_or(|x| x.1 != (*v >= 0.5)) {
+                    line.push((from, *v >= 0.5));
+                }
+                from = u64::try_from(at + 1 - (CELL - 1)).unwrap_or(0);
+            }
+            driven.push((row, line));
+        }
+        if driven.is_empty() {
+            return own;
+        }
+        let mut marks: Vec<u64> = own.iter().map(|x| x.0).chain(driven.iter().flat_map(|d| d.1.iter().map(|x| x.0))).collect();
+        marks.sort_unstable();
+        marks.dedup();
+        marks
+            .into_iter()
+            .map(|f| {
+                let mut now = un::at(&own, f).cloned().unwrap_or_default();
+                now.resize(crate::model::drums::ROWS.len(), false);
+                for (row, line) in &driven {
+                    if let (Some(m), Some(on)) = (now.get_mut(*row), un::at(line, f)) {
+                        *m = *on;
+                    }
+                }
+                (f, now)
+            })
+            .collect()
+    }
+}
+
 /// The modulation matrix as it played: its curve rows and its controller rows (fed the logged
-/// values), evaluated every [`MOD_STEP`] while playing, into its targets' lanes. Returns what
-/// it could not carry.
-fn matrix_lanes(a: &Tangents, l: &Loop, pieces: &[Piece], events: &[Event], lanes: &mut Lanes) -> Vec<String> {
+/// values), evaluated every [`MOD_STEP`] while playing.
+fn matrix_played(a: &Tangents, l: &Loop, pieces: &[Piece], events: &[Event]) -> Played {
     let mut lost = Vec::new();
     let mut conns: Vec<ModConnection> = a.matrix_built().conns.into_iter().filter(|c| c.live.is_none() && c.scope.parts.is_none()).collect();
     let mut cells: Vec<(Arc<AtomicU32>, Vec<(u64, f32)>)> = Vec::new();
@@ -497,7 +562,7 @@ fn matrix_lanes(a: &Tangents, l: &Loop, pieces: &[Piece], events: &[Event], lane
     }
     let table = Modulation::new(0, l.pass_ticks, conns);
     if table.is_empty() {
-        return lost;
+        return Played { lost, ..Played::default() };
     }
     let targets: Vec<ModTarget> = table.targets().to_vec();
     if targets.iter().any(|t| matches!(t.param, ModParam::Velocity(_))) {
@@ -522,15 +587,7 @@ fn matrix_lanes(a: &Tangents, l: &Loop, pieces: &[Piece], events: &[Event], lane
             d += MOD_STEP;
         }
     }
-    for (target, s) in targets.iter().zip(series) {
-        let Some(t) = l.s.track(target.track) else { continue };
-        for (at, v) in un::thin(&s, 1e-3 * (1.0 + s.iter().map(|x| x.1.abs()).fold(0.0, f32::max))) {
-            for (param, x) in lane_values(t, &target.param, v) {
-                lanes.push(t.id.0, &param, at, x);
-            }
-        }
-    }
-    lost
+    Played { targets, series, lost }
 }
 
 /// The pointer's moves (and device bindings), each target's lane: where it was, then each move,
@@ -596,13 +653,13 @@ fn uses_free_clock(l: &Loop, a: &Tangents) -> bool {
 }
 
 /// The tracks' clips for every piece.
-fn lay_clips(l: &Loop, arr: &mut Session, pieces: &[Piece], events: &[Event]) {
+fn lay_clips(l: &Loop, arr: &mut Session, pieces: &[Piece], events: &[Event], played: &Played) {
     let tracks = l.s.tracks.clone();
     for t in &tracks {
         if t.kind == TrackKind::Master || t.clips().is_empty() {
             continue;
         }
-        let rows = un::row_mutes(events, t.id.0);
+        let rows = played.row_mutes(t.id, l.drums.get(&t.id.0).copied(), un::row_mutes(events, t.id.0));
         let mut clips = Vec::new();
         if !l.stopped.contains(&t.id.0) {
             for (i, p) in pieces.iter().enumerate() {
@@ -638,10 +695,11 @@ pub fn unroll(a: &Tangents, meta: &SessionMeta, events: &[Event]) -> (Session, A
     let pieces = un::pieces(&segs, l.start, l.end);
     let mut arr = l.s.clone();
     arr.name = format!("{} · {}", a.projects.meta.name.trim(), meta.name.trim());
-    lay_clips(&l, &mut arr, &pieces, events);
+    let played = matrix_played(a, &l, &pieces, events);
+    lay_clips(&l, &mut arr, &pieces, events, &played);
     let mut lanes = Lanes::default();
     tile_lanes(&l, &pieces, &mut lanes);
-    let mut not_carried = matrix_lanes(a, &l, &pieces, events, &mut lanes);
+    let mut not_carried = matrix_lanes(&l, played, &mut lanes);
     not_carried.extend(move_lanes(a, &l, events, &mut lanes));
     mute_lanes(&l, events, &mut lanes);
     for t in &mut arr.tracks {

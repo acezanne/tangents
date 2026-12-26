@@ -434,6 +434,7 @@ impl Tangents {
             What::Velocity { .. } => return Some(1.0),
             What::Perf { .. } | What::Physics { .. } | What::Chord | What::Part | What::ShapeXf { .. } | What::ChordSet { .. } | What::TimeWarp { .. } | What::Notes => return None,
             What::AuxSolo => return Some(if self.aux_solo_rest() { 1.0 } else { 0.0 }),
+            What::RowMute { row } => return self.studio.row_mutes_of(track).get(usize::from(*row)).map(|m| f32::from(u8::from(*m))),
             What::BendRange => self.studio.bend_range(track) as f32,
             What::Gain => self.studio.gain(track) as f32,
         };
@@ -458,7 +459,7 @@ impl Tangents {
         match &t.what {
             What::Volume | What::Send { .. } => crate::model::mix::db_text(v),
             What::Pan => crate::model::mix::pan_text(v),
-            What::AuxSolo => if v >= 0.5 { "on" } else { "off" }.to_string(),
+            What::AuxSolo | What::RowMute { .. } => if v >= 0.5 { "on" } else { "off" }.to_string(),
             What::BendRange => format!("±{v:.0} st"),
             What::Gain => crate::model::mix::gain_text(v),
             What::Param { slot, param } => {
@@ -782,6 +783,7 @@ impl Tangents {
             self.history(false);
             self.drop_redo();
         }
+        self.row_mutes_back(&panel.targets, &r.rest);
         self.matrix.hand.clear();
         self.hold_perf(&panel.targets, false);
         self.apply_matrix();

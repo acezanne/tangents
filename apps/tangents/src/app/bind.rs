@@ -250,12 +250,12 @@ impl Tangents {
                 Some(Spec::of_range(param.range(), f64::from(param.of(&crate::model::chords::Field::default())), 0, unit))
             }
             What::Gain => self.resolve_target(t).ok().map(|_| Spec::of_gain()),
-            What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo | What::BendRange => {
+            What::Volume | What::Send { .. } | What::Pan | What::Velocity { .. } | What::Variance { .. } | What::AuxSolo | What::RowMute { .. } | What::BendRange => {
                 let range = self.resolve_target(t).ok()?.range;
                 let (default, decimals, unit) = match t.what {
                     What::Volume | What::Send { .. } => (0.0, 1, "db"),
                     What::Pan => (0.0, 2, ""),
-                    What::AuxSolo => (0.0, 0, ""),
+                    What::AuxSolo | What::RowMute { .. } => (0.0, 0, ""),
                     What::BendRange => (f64::from(soundcraft_mix::BEND_RANGE_DEFAULT), 0, "st"),
                     _ => (1.0, 2, ""),
                 };
@@ -1014,6 +1014,6 @@ mod pad_target_tests;
 #[cfg(test)]
 mod strip_tests;
 #[cfg(test)]
-mod step_tests;
+pub(super) mod step_tests;
 #[cfg(test)]
 mod tests;

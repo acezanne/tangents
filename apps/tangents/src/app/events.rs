@@ -1102,3 +1102,5 @@ pub(super) fn pill_size(words: &str, room: f32) -> iced::Size {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod switch_tests;

@@ -7,7 +7,7 @@ const F0: i64 = 1_000_000;
 
 /// An app in C major, 8 bars, auto-automate off (no chord take: the events lane alone), the
 /// song shown playing from its start on a made-up clock.
-fn rig() -> Tangents {
+pub(super) fn rig() -> Tangents {
     let mut a = app();
     a.look.prefs.auto_automate_off = true;
     let _ = a.update(Message::SetRoot(0));
@@ -26,7 +26,7 @@ fn rig() -> Tangents {
 }
 
 /// The made-up clock at song beat `b` (counted straight on), a tick.
-fn at(a: &mut Tangents, b: f64) {
+pub(super) fn at(a: &mut Tangents, b: f64) {
     let free = F0 + (b * a.samples_per_beat()).round() as i64;
     let len = a.loop_beats();
     let pos = a.studio.samples_at((b.rem_euclid(len) * soundcraft_time::TICKS_PER_QUARTER as f64).round() as i64);
@@ -216,7 +216,7 @@ fn play_three(a: &mut Tangents) {
 }
 
 /// A loop of beats `s` … `e` (capture beats) picked on the lane.
-fn pick_loop(a: &mut Tangents, s: f64, e: f64) {
+pub(super) fn pick_loop(a: &mut Tangents, s: f64, e: f64) {
     let o = a.events.cap.origin;
     lane(a, LaneInput::Pick { a: s - o + 0.1, b: e - o - 0.1, bars: false });
     lane(a, LaneInput::Release);
@@ -464,7 +464,7 @@ fn knob(a: &mut Tangents, input: KnobInput) {
 }
 
 /// The rows with a cycle (auto-automate's and the events lane's takes): (beats, targets).
-fn takes(a: &Tangents) -> Vec<(f64, Vec<Target>)> {
+pub(super) fn takes(a: &Tangents) -> Vec<(f64, Vec<Target>)> {
     a.projects.meta.matrix.rows.iter().filter_map(|r| r.cycle.map(|c| (c.beats, r.targets.iter().map(|l| l.target.clone()).collect()))).collect()
 }
 
