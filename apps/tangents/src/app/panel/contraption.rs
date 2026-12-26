@@ -313,6 +313,17 @@ impl Tangents {
         self.con_line_if(on, "notes strike", self.con_switch_if(on, d, "notes", self.con_room_for_switch()))
     }
 
+    /// Whether notes sound the plate as it is or each a copy of it in tune: disabled as [`Self::con_notes`].
+    fn con_pitch(&self, d: &Desk) -> Element<'_, Message> {
+        let on = !self.con_manually(d.seat);
+        let line = self.con_line_if(on, "pitch", self.con_switch_if(on, d, "pitch", self.con_room_for_switch()));
+        let value = |id: &'static str| self.con_value(d.seat, d.info, id);
+        if on && value("pitch") >= 0.5 && value("notes") == crate::app::contraption::BY_PLACE {
+            return column![line, faint("a tuned note has no place: it strikes both".into())].spacing(3).into();
+        }
+        line
+    }
+
     /// The model's row: over a wire drawing of it while it floats (a press hides it), over a small
     /// picture of it while it does not (a press shows it).
     fn con_model(&self, d: &Desk) -> Element<'_, Message> {
@@ -467,7 +478,7 @@ impl Tangents {
     fn plate_exciters(&self, d: &Desk) -> Element<'_, Message> {
         let two = d.c.exciters[1].way != Way::None;
         let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "how many", "exciters"));
-        col = col.push(self.con_source(d)).push(self.con_notes(d));
+        col = col.push(self.con_source(d)).push(self.con_notes(d)).push(self.con_pitch(d));
         if let Some(knocks) = self.con_knocks(d) {
             col = col.push(knocks);
         }
