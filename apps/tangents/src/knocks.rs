@@ -30,7 +30,9 @@ impl Studio {
 
     /// Every contraption of the session.
     fn contraptions(&self) -> Vec<Device> {
-        let slots = |t: &soundcraft_engine::model::Track| std::iter::once(None).chain((0..t.mixer.inserts.len()).map(Some)).map(|s| (t.id, s)).collect::<Vec<_>>();
+        let slots = |t: &soundcraft_engine::model::Track| {
+            std::iter::once(None).chain((0..t.mixer.inserts.len()).map(Some)).map(|s| (t.id, s)).collect::<Vec<_>>()
+        };
         self.engine.session().tracks.iter().flat_map(slots).filter(|d| self.device(*d).is_some()).collect()
     }
 

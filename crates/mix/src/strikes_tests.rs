@@ -183,7 +183,11 @@ fn knocks_on_a_silent_track_strike_the_device_that_names_them() {
         let mut device = plate(source);
         device.params.insert("knocks2".into(), knocks.0 as f32);
         let t = s.track_mut(on).unwrap();
-        if which == 0 { t.instrument = Some(device) } else { t.mixer.inserts[0] = Some(device) }
+        if which == 0 {
+            t.instrument = Some(device)
+        } else {
+            t.mixer.inserts[0] = Some(device)
+        }
         let was = play(&s, 512, two);
         let at = starts(&was).expect("struck");
         assert!((BEAT as usize..BEAT as usize + 48).contains(&at), "{which}, {source}: at {at}");

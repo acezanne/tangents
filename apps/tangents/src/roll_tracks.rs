@@ -24,10 +24,8 @@ impl Studio {
     pub fn add_roll_track_named(&mut self, key: &str, name: &str, instrument: Option<&str>) -> Res<TrackId> {
         self.room_for_a_track()?;
         let names: Vec<String> = self.engine.session().tracks.iter().map(|t| t.name.clone()).collect();
-        let name = std::iter::once(name.to_string())
-            .chain((2..).map(|k| format!("{name} {k}")))
-            .find(|n| !names.contains(n))
-            .unwrap_or_else(|| name.into());
+        let name =
+            std::iter::once(name.to_string()).chain((2..).map(|k| format!("{name} {k}"))).find(|n| !names.contains(n)).unwrap_or_else(|| name.into());
         let p = json!({"kind": "instrument", "format": "stereo", "name": name, "instrument": instrument.unwrap_or(SYNTH)});
         let t = self.merged(key, "track.new", &p)?;
         let track = TrackId(t["tracks"][0].as_u64().ok_or("track.new returned no track")?);
