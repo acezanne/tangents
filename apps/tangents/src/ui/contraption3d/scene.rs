@@ -462,8 +462,27 @@ fn size(mark: Mark) -> [f32; 2] {
     }
 }
 
-/// What is placed at `h` (an exciter: `beater`).
-fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater: Option<Beater>) {
+/// What of what is placed moves by itself: how far down each exciter is, and how far out the
+/// transducer's cone (−1 … 1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moves {
+    pub dips: [f32; 2],
+    pub cone: f32,
+}
+
+/// How far the transducer's cone goes each way.
+const CONE_FAR: f32 = 0.006;
+
+/// Where on the contraption's sheets the transducer among `handles` sits, and how far round.
+pub fn transducer(l: &Layout, poses: &[Motion; BODIES], handles: &[Handle]) -> Option<(V3, f32)> {
+    let h = handles.iter().find(|h| h.mark == Mark::Transducer)?;
+    let s = l.shapes.get(h.body).copied().flatten()?;
+    let at = matches!(s.kind, Kind::Plate | Kind::Bar).then(|| l.over(poses, h.body, h.at, 0.0)).flatten()?;
+    Some((scale(at, l.scale), size(Mark::Transducer)[0] * l.scale))
+}
+
+/// What is placed at `h` (an exciter: `beater`; a transducer, its cone that far out).
+fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater: Option<Beater>, cone: f32) {
     let Some(s) = l.shapes.get(h.body).copied().flatten() else { return };
     let aside = [0.0, 0.0, 1.0];
     if s.kind == Kind::Stick {
@@ -489,11 +508,12 @@ fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater
             turned(&[[r + 0.012, 0.0], [r + 0.012, 0.007], [r + 0.008, 0.011], [r - 0.004, 0.011]], BRUSHED);
             turned(&[[r - 0.004, 0.011], [r - 0.004, high - 0.012]], CASE);
             turned(&[[r, high - 0.012], [r, high - 0.003], [r - 0.004, high], [r - 0.018, high], [r - 0.021, high - 0.003]], BRUSHED);
-            turned(&[[r - 0.021, high - 0.003], [0.5 * r, high - 0.014], [0.3 * r, high - 0.020]], CONE);
+            let out = high + CONE_FAR * cone;
+            turned(&[[r - 0.021, high - 0.003], [0.5 * r, out - 0.014], [0.3 * r, out - 0.020]], CONE);
             m.turned(
                 foot,
                 axis,
-                &[[0.34 * r, high - 0.021], [0.30 * r, high - 0.011], [0.2 * r, high - 0.004], [0.0, high - 0.001]],
+                &[[0.34 * r, out - 0.021], [0.30 * r, out - 0.011], [0.2 * r, out - 0.004], [0.0, out - 0.001]],
                 ROUND,
                 TINTED,
                 true,
@@ -563,9 +583,9 @@ fn with_beaters<'a>(c: &Contraption, handles: &'a [Handle], dips: [f32; 2]) -> i
     handles.iter().map(move |h| (h, if h.mark == Mark::Exciter { beaters.next() } else { None }))
 }
 
-/// The contraption as `poses` have it, with what is placed on it. `dips`: the exciters', each how
-/// far down it is; `springs`: whether what holds its bodies up is drawn.
-pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[Handle], dips: [f32; 2], springs: bool) -> Mesh {
+/// The contraption as `poses` have it, with what is placed on it. `moves`: what of
+/// that moves; `springs`: whether what holds its bodies up is drawn.
+pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[Handle], moves: Moves, springs: bool) -> Mesh {
     let mut m = Mesh { vertices: Vec::with_capacity(12_000), indices: Vec::with_capacity(60_000) };
     for (b, s) in l.shapes.iter().enumerate() {
         let Some(s) = s else { continue };
@@ -600,8 +620,8 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
             None => foot(&mut m, add(s.at, add(s.local(at[0], at[1]), [0.0, under, 0.0])), top),
         }
     }
-    for (h, beater) in with_beaters(c, handles, dips) {
-        placed(&mut m, l, poses, h, beater);
+    for (h, beater) in with_beaters(c, handles, moves.dips) {
+        placed(&mut m, l, poses, h, beater, moves.cone);
     }
     for v in &mut m.vertices {
         v.pos = scale(v.pos, l.scale);

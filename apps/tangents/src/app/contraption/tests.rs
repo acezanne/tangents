@@ -11,6 +11,7 @@ use crate::look::Look;
 use crate::model::project::Store;
 use crate::ui::theme::Palette;
 use iced::{Point, Rectangle, Size};
+use soundcraft_dsp::plugins::contraption::is_link;
 use soundcraft_dsp::plugins::plate::PLATE_INFO;
 use soundcraft_dsp::plugins::workshop::WORKSHOP_INFO;
 use soundcraft_playback::Driver;
@@ -85,7 +86,7 @@ fn every_parameter_is_a_lane_a_matrix_target_and_a_bound_control() {
     let panel = include_str!("../panel/contraption.rs");
     for info in [&PLATE_INFO, &WORKSHOP_INFO] {
         let lane = crate::app::lane::LaneParams::for_instrument(Some(info.id));
-        let controls = || info.params.iter().filter(|p| !["source", "note"].contains(&p.id));
+        let controls = || info.params.iter().filter(|p| !is_link(p.id));
         assert_eq!(lane.all().iter().map(|p| p.id).collect::<Vec<_>>(), controls().map(|p| p.id).collect::<Vec<_>>());
         let on = [app(info.id, false), app(info.id, true)];
         for p in controls() {
@@ -393,16 +394,19 @@ fn bar_of(l: &mut Look) -> Rectangle {
     b.0.expect("the controls")
 }
 
-/// How far it dims is kept for the next start.
+/// How far it dims, and that notes are not to move it, is kept for the next start.
 #[test]
-fn the_aura_is_kept_in_the_prefs() {
+fn the_view_is_kept_in_the_prefs() {
     let dir = crate::tempdir::TempDir::new("tangents-contraption-aura");
     let (mut a, _) = app(PLATE_ID, true);
     assert_eq!(a.contraption.aura, AURA);
     a.projects.store = Some(Store::new(dir.to_path_buf()));
     let _ = a.update(Message::Contraption(ConMsg::Aura(0.8)));
     let _ = a.update(Message::Contraption(ConMsg::AuraDone));
-    assert_eq!(Store::new(dir.to_path_buf()).prefs().contraption_aura, Some(0.8));
+    let _ = a.update(Message::Contraption(ConMsg::Animate(false)));
+    let kept = ContraptionState::new(None, Some(&Store::new(dir.to_path_buf()).prefs()));
+    assert_eq!((kept.aura, kept.animate), (0.8, false));
+    assert!(ContraptionState::new(None, None).animate);
 }
 
 /// The controls lie under the sheet, wherever it is moved to, and never past the arrangement.
@@ -533,25 +537,68 @@ fn beside_it_the_app_goes_on_as_ever() {
     assert!(l.app.contraption.open.is_some());
 }
 
-/// It moves when struck and rests when still: no frames asked for then.
+/// A frame of the app as it sounds: what was played, the meters, the window.
+fn frame(l: &mut Look, d: &mut Driver, now: &mut Instant) -> bool {
+    *now += Duration::from_millis(16);
+    (0..2).for_each(|_| drop(d.render(512)));
+    l.app.meters.tick(&l.app.player, *now);
+    l.after_redraw(*now).0.is_some()
+}
+
+/// It moves when a note strikes it and rests when still: no frames asked for then. Nor at all when notes
+/// are not to be seen.
 #[test]
-fn it_comes_to_rest() {
-    let Some((mut l, _d)) = look("workshop:4-open") else { return };
-    let t0 = Instant::now();
-    let (wanted, sent) = l.after_redraw(t0);
-    assert!(wanted.is_none() && sent == 0, "at rest it asks for nothing: {wanted:?}");
-    let ch = l.app.studio.audition_channel(l.app.studio.synth);
-    l.app.audition.key_down(ch, 60, 100);
-    let (mut now, mut frames) = (t0, 0);
-    loop {
-        now += Duration::from_millis(16);
-        frames += 1;
-        if l.after_redraw(now).0.is_none() || frames > 60 * 60 {
-            break;
-        }
+fn a_note_moves_it_and_it_comes_to_rest() {
+    for step in ["workshop:4-open", "plate-open"] {
+        let Some((mut l, mut d)) = look(step) else { return };
+        let mut now = Instant::now();
+        frame(&mut l, &mut d, &mut now);
+        assert!(!frame(&mut l, &mut d, &mut now), "{step}: at rest it asks for nothing");
+        let ch = l.app.studio.audition_channel(l.app.studio.synth);
+        let mut moved = |l: &mut Look| {
+            l.app.audition.key_down(ch, 60, 100);
+            // (The key is on its way for a few frames.)
+            let begun = (0..20).position(|_| frame(l, &mut d, &mut now));
+            let frames = begun.map_or(0, |_| (0..60 * 60).take_while(|_| frame(l, &mut d, &mut now)).count());
+            l.app.audition.key_up(ch, 60);
+            frame(l, &mut d, &mut now);
+            frames
+        };
+        let frames = moved(&mut l);
+        assert!(frames > 20 && frames < 60 * 60, "{step}: a note moved it, and it settled: {frames} frames");
+        let _ = l.app.update(Message::Contraption(ConMsg::Animate(false)));
+        assert_eq!(moved(&mut l), 0, "{step}: left still");
     }
-    l.app.audition.key_up(ch, 60);
-    assert!(frames > 20 && frames < 60 * 60, "a note moved it, and it settled: {frames} frames");
+}
+
+/// An insert's transducer is seen to play what its channel does, wherever the insert is; and to stop.
+#[test]
+fn the_transducer_is_seen_to_play() {
+    for main in [false, true] {
+        let Some((mut l, mut d)) = look("plate-fx-open") else { return };
+        if main {
+            // On main, which is mixed on a path of its own.
+            let _ = l.app.update(Message::Mix(MixMsg::Tab(Channel::Main)));
+            let _ = l.app.update(Message::Mix(MixMsg::AddFx(PLATE_ID.into())));
+            let slot = l.app.studio.effects(Channel::Main).last().map(|f| f.slot);
+            l.app.con_show(Seat { ch: Channel::Main, slot });
+        }
+        let key = l.app.studio.gesture("t");
+        l.app.studio.add_note(&key, &crate::model::notes::NoteKey { pitch: 48, start: 0, length: 960 }).unwrap();
+        l.app.studio.end_gesture();
+        l.app.sync();
+        l.app.player.update_session(l.app.studio.engine.session_arc());
+        let mut now = Instant::now();
+        l.app.player.play(0, None, None);
+        let seat = l.app.con_seat().unwrap();
+        let track = l.app.studio.channel_track(seat.ch).unwrap();
+        let shake = |l: &Look| l.app.con_sounds(track, seat).map_or(0.0, |r| r.shake);
+        let loud = (0..200).any(|_| frame(&mut l, &mut d, &mut now) && shake(&l) > 0.01);
+        assert!(loud, "{:?}: it plays", seat.ch);
+        l.app.player.stop();
+        let frames = (0..60 * 60).take_while(|_| frame(&mut l, &mut d, &mut now) || shake(&l) > 0.0).count();
+        assert!(frames < 60 * 60, "{:?}: and it is quiet again", seat.ch);
+    }
 }
 
 /// Through the app's own player: a loop of kept knocks strikes the plate that was knocked, an
@@ -576,11 +623,16 @@ fn looped_knocks_follow_the_plates_settings() {
         a.midi_step(t, "t", |m| m.internal = false);
         a.sync();
         a.player.update_session(a.studio.engine.session_arc());
+        // (A new project's kick is not the plate's.)
+        let _ = a.update(Message::Mix(MixMsg::Mute(Channel::Drums)));
+        a.player.update_session(a.studio.engine.session_arc());
         let mut heard = |a: &mut Tangents| {
             a.player.play(0, None, None);
             let out: Vec<f32> = (0..40).flat_map(|_| d.render(512)).collect();
             a.player.stop();
-            (0..200).for_each(|_| drop(d.render(512)));
+            // (Until it has rung out.)
+            let quiet = (0..5000).any(|_| d.render(512).iter().all(|x| x.abs() < 1e-5));
+            assert!(quiet, "insert {insert}: it rings out");
             out
         };
         let was = heard(&mut a);
@@ -591,7 +643,7 @@ fn looped_knocks_follow_the_plates_settings() {
         let now = heard(&mut a);
         let apart = was.iter().zip(&now).fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
         assert!(apart > 0.2 * peak(&was), "insert {insert}: {apart}");
-        let _ = a.update(Message::Mix(MixMsg::Mute(Channel::Roll(t.0))));
+        a.studio.action("t", |s, k| s.set_mute(k, t, true)).unwrap();
         a.player.update_session(a.studio.engine.session_arc());
         assert!(peak(&heard(&mut a)) < 1e-4, "insert {insert}: muted");
     }

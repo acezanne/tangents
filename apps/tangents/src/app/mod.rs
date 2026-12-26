@@ -2285,7 +2285,7 @@ impl Tangents {
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
             pop: pop::PopState::default(),
-            contraption: contraption::ContraptionState::new(projects_data.as_deref(), prefs.as_ref().and_then(|p| p.contraption_aura)),
+            contraption: contraption::ContraptionState::new(projects_data.as_deref(), prefs.as_ref()),
             bug: bug::BugState::new(prefs.as_ref()),
             room: piano_room::RoomState::new(prefs.as_ref(), room_link),
             phone: phone::PhoneState::default(),

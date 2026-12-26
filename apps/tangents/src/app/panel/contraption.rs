@@ -61,7 +61,7 @@ const BAR_W: f32 = 560.0;
 pub(in crate::app) const BAR_ID: &str = "contraption.bar";
 const BAR_LABEL_W: f32 = 52.0;
 const BAR_GAP: f32 = 18.0;
-const AURA_W: f32 = 110.0;
+const AURA_W: f32 = 84.0;
 
 /// A device and where it stands, with the contraption it says just now: what the panel is built from.
 struct Desk {
@@ -396,7 +396,10 @@ impl Tangents {
         if plate {
             last = last.push(bar_line("pickups", switch("pickups"))).push(bar_line("exciters", switch("exciters")));
         }
-        let last = last.push(bar_line("aura", aura));
+        let on = self.contraption.animate;
+        let notes = crate::ui::controls::toggle("animate notes", on, Some(Message::Contraption(ConMsg::Animate(!on))));
+        let notes = crate::ui::audio_header::tip(notes, "whether the notes that strike it move the exciters here");
+        let last = last.push(bar_line("aura", aura)).push(notes).wrap().vertical_spacing(5);
         container(col.push(last)).id(iced::advanced::widget::Id::new(BAR_ID)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
     }
 

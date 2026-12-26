@@ -183,6 +183,8 @@ pub struct Displays {
     pub basics: HashMap<TrackId, (usize, soundcraft_dsp::BasicsReading)>,
     /// The tg-sunnnnnnn tuners (the first tracking one).
     pub amps: HashMap<TrackId, crate::ui::sunnnnnnn::Tuner>,
+    /// What the contraptions do as they sound (see `Tangents::con_sounds`).
+    pub contraptions: HashMap<TrackId, soundcraft_mix::Contraptions>,
 }
 
 /// `map`'s entry for `id` is `v`, or gone with it.
@@ -220,18 +222,26 @@ impl Displays {
         }
         keep(&mut self.basics, id, r.basics);
         keep(&mut self.chops, id, r.chop);
+        keep(&mut self.contraptions, id, Some(r.contraptions).filter(|c| c[0].is_some()));
     }
 
     fn step(&mut self, dt: f32) {
+        // (Fed again while it plays; what stopped falls silent.)
+        self.shaking().for_each(|r| r.shake = if r.shake > 1.0e-4 { r.shake * (-8.0 * dt).exp() } else { 0.0 });
         self.dubs.values_mut().for_each(|d| d.step(dt));
         self.ducks.values_mut().for_each(|d| d.step(dt));
         self.bricks.values_mut().for_each(|d| d.step(dt));
         self.tunes.values_mut().for_each(|d| d.step(dt));
     }
 
+    fn shaking(&mut self) -> impl Iterator<Item = &mut soundcraft_dsp::ContraptionReading> {
+        self.contraptions.values_mut().flatten().flatten().map(|(_, r)| r)
+    }
+
     /// Anything still moving.
     fn live(&self) -> bool {
-        self.bricks.values().any(crate::ui::brick::Display::live)
+        self.contraptions.values().flatten().flatten().any(|(_, r)| r.shake > 0.003)
+            || self.bricks.values().any(crate::ui::brick::Display::live)
             || self.tunes.values().any(crate::ui::tune::Trace::live)
             || self.dubs.values().any(crate::ui::dub::Display::live)
             || self.ducks.values().any(crate::ui::duck::Trace::live)

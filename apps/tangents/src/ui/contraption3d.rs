@@ -18,7 +18,7 @@
 //! [`wire`] one in lines.
 //!
 //! - [`scene`]: the shape as it stands, and what the pointer is on;
-//! - [`sim`]: what it is seen to do;
+//! - [`sim`]: what it is seen to do, and [`waves`]: the rings running out from its transducer;
 //! - [`mesh`] and [`gpu`]: how it is drawn, and `contraption.wgsl`, its surfaces and their light.
 //!
 //! Frames are asked for only while something moves.
@@ -30,6 +30,7 @@ pub mod scene;
 pub mod sim;
 #[cfg(test)]
 mod tests;
+pub mod waves;
 
 use crate::ui::knob::Spot;
 use crate::ui::object3d::camera::{self, Camera, FOV_Y};
@@ -44,10 +45,11 @@ use iced::widget::canvas;
 use iced::widget::shader::{self, Action};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse, window};
 pub use scene::Handle;
-use scene::{Beater, Layout};
+use scene::{Beater, Layout, Moves};
 use sim::{Feel, Sim};
-use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, Kind};
+use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, ContraptionReading, Kind, SEEN};
 use std::time::Instant;
+use waves::Waves;
 
 /// What the hand did.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,14 +69,6 @@ pub enum Hand {
     Trigger { exciter: usize, strength: f32 },
 }
 
-/// A note as it was struck: when, which, and its velocity (0 … 1).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Kick {
-    pub at: Instant,
-    pub note: u8,
-    pub velocity: f32,
-}
-
 /// The widget: the contraption, what is placed on it, and what to say when the hand does something.
 pub struct View<'a, M> {
     pub contraption: Contraption,
@@ -84,10 +78,10 @@ pub struct View<'a, M> {
     pub inlay: Color,
     pub dark: bool,
     pub handles: Vec<Handle>,
-    /// The newest note.
-    pub kick: Option<Kick>,
-    /// How loud the sound shaking it is (0 … 1).
-    pub shake: f32,
+    /// What it did as it sounded, if it has yet: its transducer shakes it, and what notes struck is
+    /// struck here too, if `animate` says so.
+    pub sounds: Option<ContraptionReading>,
+    pub animate: bool,
     /// How far the app round it is dimmed (0 … 1), how far in from the window's edges that is kept
     /// (left, top, right, bottom), and what it fades to.
     pub aura: f32,
@@ -111,8 +105,10 @@ const LEAST_PULL: f32 = 0.03;
 /// How far round the contraption is still its own: a share of its size, and points.
 const ROUND: f32 = 1.2;
 const ROUND_PX: f32 = 28.0;
-/// Quieter than this the sound does not shake it.
+/// Quieter than this the sound does not shake it (see [`loudness`]).
 const LEAST_SHAKE: f32 = 0.02;
+/// More strikes than this between two frames are another device's count, or one begun again.
+const MOST_STRUCK: u32 = 64;
 /// The floating view's key among the drawn ones (the small pictures have others).
 const FLOATING: u64 = 0;
 
@@ -129,9 +125,10 @@ pub struct State {
     pub view: object3d::State,
     pub sim: Sim,
     hold: Option<Hold>,
-    /// The last note seen (none yet: whatever was struck before the view came up is not played
-    /// back).
-    seen: Option<Option<Instant>>,
+    pub waves: Waves,
+    /// What was last seen of its sound (none yet: whatever was struck before the view came up is not
+    /// played back).
+    seen: Option<ContraptionReading>,
     last: Option<(Instant, Point)>,
     pace: f32,
     alt: bool,
@@ -148,7 +145,17 @@ fn first() -> Camera {
 
 impl Default for State {
     fn default() -> Self {
-        State { view: object3d::State::new(first()), sim: Sim::default(), hold: None, seen: None, last: None, pace: 0.0, alt: false, bar: Rectangle::with_size(Size::ZERO) }
+        State {
+            view: object3d::State::new(first()),
+            sim: Sim::default(),
+            waves: Waves::default(),
+            hold: None,
+            seen: None,
+            last: None,
+            pace: 0.0,
+            alt: false,
+            bar: Rectangle::with_size(Size::ZERO),
+        }
     }
 }
 
@@ -193,6 +200,11 @@ fn sight(cam: &Camera, bounds: Rectangle, p: Point) -> Sight {
     let dir = camera::apply(&back, [x, y, -1.0]);
     let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-9);
     Sight { from, dir: dir.map(|v| v / l) }
+}
+
+/// How far a sound of that peak moves what is seen (0 … 1): a quiet one more than its share.
+fn loudness(peak: f32) -> f32 {
+    peak / (peak + 0.25)
 }
 
 /// The corners of a contraption's box at rest.
@@ -344,20 +356,33 @@ impl<M> View<'_, M> {
         Some(Action::publish(done).and_capture())
     }
 
-    /// A frame: a note is taken up, the sound shakes it, and whatever moves goes on.
+    /// What notes struck since the last frame is struck here.
+    fn struck(&self, state: &mut State, feel: &[Feel; BODIES], now: &ContraptionReading) {
+        let Some(old) = state.seen.replace(*now).filter(|_| self.animate) else { return };
+        let since = |now: u32, old: u32| Some(now.wrapping_sub(old)).filter(|n| *n <= MOST_STRUCK).unwrap_or(0);
+        for (e, ((count, hard), (before, _))) in now.exciters.into_iter().zip(old.exciters).enumerate() {
+            if since(count, before) > 0 {
+                state.sim.trigger(&self.contraption, feel, e, hard);
+            }
+        }
+        for back in (1..=since(now.places, old.places).min(SEEN as u32)).rev() {
+            let (at, hard) = now.struck[now.places.wrapping_sub(back) as usize % SEEN];
+            if let Some(b) = at.body {
+                state.sim.knock(feel, b, [at.x, at.y], hard);
+            }
+        }
+    }
+
+    /// A frame: what notes struck is taken up, the sound shakes it, and whatever moves goes on.
     fn redraw(&self, state: &mut State, now: Instant) -> Option<Action<M>> {
         let feel = Feel::of(&self.contraption);
-        let when = self.kick.map(|k| k.at);
-        if state.seen != Some(when) {
-            if let (Some(_), Some(k)) = (state.seen, self.kick) {
-                state.sim.note(&self.contraption, &feel, k.note, k.velocity);
-            }
-            state.seen = Some(when);
+        let sounds = self.sounds.unwrap_or_default();
+        self.struck(state, &feel, &sounds);
+        let (t, shake) = (&self.contraption.transducer.at, loudness(sounds.shake));
+        if let (true, Some(b)) = (shake > LEAST_SHAKE, t.body) {
+            state.sim.shake(&feel, b, [t.x, t.y], shake);
         }
-        let t = &self.contraption.transducer.at;
-        if let (true, Some(b)) = (self.shake > LEAST_SHAKE, t.body) {
-            state.sim.shake(&feel, b, [t.x, t.y], self.shake);
-        }
+        state.waves.step(now, shake);
         let (camera, sim) = (state.view.camera.moving(), state.sim.moving());
         if camera {
             state.view.camera.step(now);
@@ -365,7 +390,7 @@ impl<M> View<'_, M> {
         if sim {
             state.sim.step(now, &feel);
         }
-        (camera || sim).then(Action::request_redraw)
+        (camera || sim || state.waves.moving()).then(Action::request_redraw)
     }
 
     fn mouse(&self, state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
@@ -430,8 +455,11 @@ impl<M> shader::Program<M> for View<'_, M> {
         let room = Rectangle { x: left, y: top, width: (bounds.width - left - right).max(0.0), height: (bounds.height - top - bottom).max(0.0) };
         let back = [self.back.r, self.back.g, self.back.b];
         let aura = Aura { amount: self.aura, about: seen_box(&l, cam, inside), bar: state.bar, room, back };
-        let dips = state.sim.dips.map(|d| d.at);
-        let shape = Shape { c: &self.contraption, l: &l, poses: &state.sim.bodies, handles: &self.handles, dips, springs: self.springs };
+        let (poses, handles) = (&state.sim.bodies, &self.handles);
+        let from = scene::transducer(&l, poses, handles).filter(|_| state.waves.moving());
+        let moves = Moves { dips: state.sim.dips.map(|d| d.at), cone: state.waves.cone() };
+        let waves = from.map(|(at, r)| state.waves.floats(at, r)).unwrap_or_default();
+        let shape = Shape { c: &self.contraption, l: &l, poses, handles, moves, waves, springs: self.springs };
         shape.draw(FLOATING, frame(cam, bounds.size(), [self.body, self.inlay], self.dark), aura)
     }
 
@@ -462,14 +490,16 @@ struct Shape<'a> {
     l: &'a Layout,
     poses: &'a [sim::Motion; BODIES],
     handles: &'a [Handle],
-    dips: [f32; 2],
+    moves: Moves,
+    waves: [f32; gpu::WAVE_FLOATS],
     springs: bool,
 }
 
 impl Shape<'_> {
     fn draw(&self, key: u64, frame: Frame, aura: Aura) -> Draw {
-        let mesh = scene::build(self.c, self.l, self.poses, self.handles, self.dips, self.springs);
-        let scene = Scene { aura, ..scene::lights(self.c, self.l, self.poses, self.handles, self.dips, self.springs) };
+        let mesh = scene::build(self.c, self.l, self.poses, self.handles, self.moves, self.springs);
+        let lights = scene::lights(self.c, self.l, self.poses, self.handles, self.moves.dips, self.springs);
+        let scene = Scene { aura, waves: self.waves, ..lights };
         Draw::new(key, frame, scene, &mesh)
     }
 }
@@ -494,7 +524,7 @@ fn portrait(l: &Layout, size: Size) -> Camera {
     for _ in 0..4 {
         let b = seen_box(l, &cam, bounds);
         // The beaters stand over the box: room for them.
-        let k = (b.width / (0.90 * size.width.max(1.0))).max((b.height + 0.24 * b.width) / (0.90 * size.height.max(1.0)));
+        let k = (b.width / (0.90 * size.width.max(1.0))).max((b.height + 0.16 * b.width) / (0.90 * size.height.max(1.0)));
         cam = cam.at_distance((cam.distance() * k).clamp(0.5, 60.0));
         // It stands at the bottom, in the middle.
         let b = seen_box(l, &cam, bounds);
@@ -517,7 +547,15 @@ impl<M> shader::Program<M> for Still {
     fn draw(&self, _state: &(), _cursor: mouse::Cursor, bounds: Rectangle) -> Draw {
         let l = Layout::of(&self.contraption);
         let still = [sim::Motion::default(); BODIES];
-        let shape = Shape { c: &self.contraption, l: &l, poses: &still, handles: &self.handles, dips: [0.0; 2], springs: self.springs };
+        let shape = Shape {
+            c: &self.contraption,
+            l: &l,
+            poses: &still,
+            handles: &self.handles,
+            moves: Moves::default(),
+            waves: Default::default(),
+            springs: self.springs,
+        };
         shape.draw(self.key, frame(&portrait(&l, bounds.size()), bounds.size(), [self.body, self.inlay], self.dark), Aura::default())
     }
 }
