@@ -32,8 +32,9 @@
 //! the panel's controls go on setting (and storing) the values while the pad plays around them.
 //!
 //! **By hand** (tg-plate): its layout has no bindings. Its sticks and triggers move parameters on from
-//! where they are and leave them there, as a hand on the panel's controls does (see `plate_pad`);
-//! the icon, the hold on the pad and the record button are the same.
+//! where they are and leave them there (or bring them back: [`PadDevice::snap`]), as a hand on the
+//! panel's controls does (see `plate_pad`); it takes the d-pad from its general controls. The icon,
+//! the hold on the pad and the record button are the same.
 //!
 //! **Gyro → sends** (tg-chop): with its switch on, while the pad is held, the pad's motion moves
 //! this track's two aux sends: rolling it (tilt across) send 1, pitching it (tilt toward) send
@@ -156,15 +157,20 @@ pub static NOISE: Layout = Layout {
 };
 
 /// tg-plate, an instrument's or an insert's: the sticks push its exciters about, the bumpers set them
-/// off, the triggers change its size. Not live connections: what they move stays where it is left (see
-/// `plate_pad`).
+/// off, the triggers change its size, the d-pad its thickness and material. Not live connections: what
+/// they move stays where it is left, unless it is to snap back (see `plate_pad`).
 pub static PLATE: Layout = Layout {
     plugin: PLATE_ID,
     bindings: &[],
     gyro: false,
     held: "held by tg-plate",
     relative: true,
-    by_hand: Some(ByHand { params: &super::plate_pad::MOVED, how: "sticks: move exciters 1 and 2 · l1 r1: set them off · l2 r2: smaller, bigger" }),
+    by_hand: Some(ByHand {
+        params: &super::plate_pad::MOVED,
+        how: "sticks: move exciters 1 and 2 · l1 r1: set them off · l3 r3: their materials\n\
+              l2 r2: smaller, bigger · d-pad: up down thicker, thinner, left right its material\n\
+              touchpad press: what sticks, l2 and r2 move snaps back when let go, or stays",
+    }),
 };
 
 /// A binding's parameter that is main's aux solo instead (a switch of the matrix's).
@@ -206,6 +212,9 @@ pub struct PadDevice {
     /// spring back to their centre, as the sticks do).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sticky: bool,
+    /// What a layout by hand moves goes back where it was when it is let go (it stays by default).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap: bool,
 }
 
 #[derive(Default)]
@@ -253,7 +262,7 @@ pub enum PadMapMsg {
     Toggle(Channel, usize),
     /// Its gyro switch.
     Gyro(Channel, usize),
-    /// Its pads' spring switch.
+    /// Its pads' spring switch (a layout by hand: whether what the gamepad moves snaps back).
     Spring(Channel, usize),
 }
 
@@ -296,7 +305,7 @@ impl Tangents {
         let mut d = self.projects.meta.pad_devices.clone();
         f(&mut d);
         // Nothing worth keeping: gone.
-        d.retain(|x| x.armed || x.gyro || x.sticky);
+        d.retain(|x| x.armed || x.gyro || x.sticky || x.snap);
         self.projects.set_pad_devices(d);
         self.apply_matrix();
     }
@@ -309,7 +318,7 @@ impl Tangents {
             d.iter_mut().for_each(|x| x.armed = false);
             match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
                 Some(x) => x.armed = on,
-                None => d.push(PadDevice { track, slot: s, plugin, armed: on, gyro: false, sticky: false }),
+                None => d.push(PadDevice { track, slot: s, plugin, armed: on, gyro: false, sticky: false, snap: false }),
             }
         });
     }
@@ -333,16 +342,24 @@ impl Tangents {
         self.pad_map.gyro = None;
         self.edit_devices(|d| match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
             Some(x) => x.gyro = on,
-            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: on, sticky: false }),
+            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: on, sticky: false, snap: false }),
         });
     }
 
     fn toggle_spring(&mut self, ch: Channel, slot: usize) {
         let Some((track, s, plugin)) = self.device_key(ch, slot) else { return };
-        let sticky = !self.pad_device(ch, slot).is_some_and(|d| d.sticky);
-        self.edit_devices(|d| match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == plugin) {
-            Some(x) => x.sticky = sticky,
-            None => d.push(PadDevice { track, slot: s, plugin, armed: false, gyro: false, sticky }),
+        let mut to =
+            self.pad_device(ch, slot).cloned().unwrap_or(PadDevice { track, slot: s, plugin, armed: false, gyro: false, sticky: false, snap: false });
+        if layout(&to.plugin).is_some_and(|l| l.by_hand.is_some()) {
+            to.snap = !to.snap;
+            let words = if to.snap { "let go, exciters and size snap back" } else { "let go, exciters and size stay" };
+            self.status = Some((words.into(), std::time::Instant::now()));
+        } else {
+            to.sticky = !to.sticky;
+        }
+        self.edit_devices(|d| match d.iter_mut().find(|x| x.track == track && x.slot == s && x.plugin == to.plugin) {
+            Some(x) => *x = to,
+            None => d.push(to),
         });
     }
 

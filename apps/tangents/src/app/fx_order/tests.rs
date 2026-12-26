@@ -134,7 +134,8 @@ fn the_matrix_the_folds_the_hotspots_and_the_gamepad_follow_the_effect() {
     let key = row_key(&a.chan_key(CH), &RowKind::Fx(sat, "saturator".into()));
     let _ = a.update(Message::Hot(HotMsg::Flame(key.clone())));
     assert!(a.projects.meta.hotspots.contains(&key));
-    let pad = crate::app::pad_map::PadDevice { track: t.0, slot: dub as u8, plugin: "tg-dub".into(), armed: true, gyro: false, sticky: false };
+    let pad =
+        crate::app::pad_map::PadDevice { track: t.0, slot: dub as u8, plugin: "tg-dub".into(), armed: true, gyro: false, sticky: false, snap: false };
     a.projects.set_pad_devices(vec![pad]);
     // tg-basics folded (it shows open until folded).
     if let Some(b) = basics {

@@ -153,6 +153,8 @@ pub enum ConMsg {
     /// `plate_pad`).
     PadPush(XyInput),
     PadStrike(Seat, usize),
+    /// A gamepad goes to the next material of the plate or an exciter's head, or (false) the last.
+    PadNext(Seat, &'static str, bool),
     /// Whose notes strike it: another track (and which of its notes), or none, its own.
     Source(Seat, Option<(TrackId, Option<u8>)>),
     /// No notes strike it: only clicks on its model, and those kept.
@@ -359,6 +361,7 @@ impl Tangents {
             }
             ConMsg::PadPush(input) => self.plate_pad_push(input),
             ConMsg::PadStrike(seat, e) => self.plate_pad_strike(seat, e),
+            ConMsg::PadNext(seat, id, on) => drop(self.plate_pad_next(seat, id, on)),
             ConMsg::Choose(seat, id, v) => self.con_set(seat, "contraption", &[(id, v)]),
             ConMsg::Material(seat, i, k) => {
                 let ids = [
@@ -596,12 +599,14 @@ impl Tangents {
     /// its own presets by number), `workshop-<bench>` (so, that part of the bench); each with
     /// `-open` after it: its contraption floating. `plate-manually`, `plate-fx-manually`: struck
     /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played;
-    /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held.
+    /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held;
+    /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork.
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
         let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
         let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));
+        let (what, cork) = what.strip_suffix("-cork").map_or((what, false), |w| (w, true));
         let (what, pad) = what.strip_suffix("-pad").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
         let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
@@ -638,6 +643,14 @@ impl Tangents {
             self.con_msg(ConMsg::Tab(PlateTab::Exciters));
             self.pad_map.shown = Some(super::pad_map::made_up_pad());
             let _ = self.update(Message::PadMap(super::pad_map::PadMapMsg::Toggle(ch, seat.slot.unwrap_or(super::pad_map::INST_SLOT))));
+        }
+        if cork {
+            for id in ["material", "exciter1_material"] {
+                let choices = self.con_info(seat).and_then(|info| info.param(id)).map_or(&[][..], |p| p.choices);
+                if let Some(i) = choices.iter().position(|c| *c == "cork") {
+                    self.con_msg(ConMsg::Choose(seat, id, i as f32));
+                }
+            }
         }
         if let (true, Some(slot)) = (sounding, seat.slot) {
             let r = ContraptionReading { shake: 0.4, ..ContraptionReading::default() };
