@@ -13,7 +13,10 @@
 //! of that is the plugin's to carry between the host's threads.
 //!
 //! **Time.** Nothing tells a window in a host that a parameter moved or the plate sounded, so it
-//! looks: [`Window::subscription`] ticks, and each tick reads the link again.
+//! looks: [`Window::subscription`] ticks, and each tick reads the link again and has the window
+//! drawn. A window that cannot be seen is not ticked ([`Link::shown`]), and one whose ticks are
+//! long in being taken (the host's main thread, which draws it, has its hands full) is ticked
+//! less often: the window is never what keeps its host from its own work.
 
 use crate::app::contraption::PlateTab;
 use crate::ui::contraption3d::{self, Hand, Handle};
@@ -26,12 +29,20 @@ use iced::{Element, Length, Size, Subscription, Task, Theme};
 use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, hand};
 use soundcraft_dsp::plugins::plate;
 use soundcraft_dsp::plugins::pop::aim_value;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// How often the window looks at the link.
 const LOOK: Duration = Duration::from_millis(33);
 const LOOK_PAD: Duration = Duration::from_millis(16);
+/// And while the plate is in its eco mode.
+const LOOK_ECO: Duration = Duration::from_millis(66);
+/// A look taken later than this was kept waiting: the thread that draws the window is busy.
+const LATE: Duration = Duration::from_millis(50);
+/// The longest the window rests between two looks for that.
+const REST_MOST: Duration = Duration::from_millis(1000);
 /// The window's first size, and the least it is useful at (points).
 pub const SIZE: (f32, f32) = (1100.0, 680.0);
 /// The room the bar under the plate takes of the plate's place.
@@ -57,6 +68,11 @@ pub trait Link: Send + Sync + 'static {
     /// The last of what the device played, oldest first, for the line under the wordmark
     /// (left empty: none is drawn).
     fn wave(&self, into: &mut Vec<f32>);
+    /// Whether anything of the window can be seen now (asked from any thread). A window that
+    /// cannot be is neither looked at nor drawn.
+    fn shown(&self) -> bool {
+        true
+    }
     /// The room the host has given the window since this was last asked (points; none: the same
     /// as before). The window makes itself that large.
     fn room(&self) -> Option<(f32, f32)>;
@@ -64,8 +80,8 @@ pub trait Link: Send + Sync + 'static {
 
 #[derive(Clone, Debug)]
 pub enum Msg {
-    /// Time to look at the link again.
-    Look,
+    /// Time to look at the link again (and when that was said).
+    Look(Instant),
     /// The live model (`true`) or the schematic.
     Live(bool),
     Hand(Hand),
@@ -102,6 +118,8 @@ pub struct Window {
     display_open: bool,
     /// The last of what the device played, for the line under the wordmark.
     wave: Vec<f32>,
+    /// How long the looks rest beyond their pace (milliseconds), for the thread that sends them.
+    rest: Arc<AtomicU64>,
 }
 
 impl Window {
@@ -122,12 +140,14 @@ impl Window {
             pad: gamepad::Pad::default(),
             display_open: false,
             wave: Vec::new(),
+            rest: Arc::new(AtomicU64::new(0)),
         }
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
-            Msg::Look => {
+            Msg::Look(said) => {
+                self.rest.store(rest_after(said.elapsed()).as_millis() as u64, Ordering::Relaxed);
                 display::dress();
                 self.link.wave(&mut self.wave);
                 self.pad_tick(Instant::now());
@@ -243,8 +263,56 @@ impl Window {
 
     pub fn subscription(&self) -> Subscription<Msg> {
         // (Oftener while a gamepad pushes things along.)
-        iced::time::every(if self.pad.on() { LOOK_PAD } else { LOOK }).map(|_| Msg::Look)
+        let every = if self.pad.on() {
+            LOOK_PAD
+        } else if self.link.value("eco") >= 0.5 {
+            LOOK_ECO
+        } else {
+            LOOK
+        };
+        Subscription::run_with(Looks { link: Arc::clone(&self.link), every, rest: Arc::clone(&self.rest) }, looks)
     }
+}
+
+/// How long the looks rest after one that was taken `late`: none while the window is drawn as
+/// soon as it asks, else four times as long as it was kept waiting (so that at least that share
+/// of the thread's time is not the window's), a second at most.
+fn rest_after(late: Duration) -> Duration {
+    if late < LATE { Duration::ZERO } else { (late * 4).min(REST_MOST) }
+}
+
+/// What the looks are sent by: a thread of their own that sleeps between them.
+struct Looks {
+    link: Arc<dyn Link>,
+    every: Duration,
+    rest: Arc<AtomicU64>,
+}
+
+impl Hash for Looks {
+    /// (One window has one link: only the pace tells two of its subscriptions apart.)
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.every.hash(state);
+    }
+}
+
+/// The looks as a stream: one each `every`, later by the rest asked for, and none while the
+/// window cannot be seen. The thread ends with the stream.
+fn looks(l: &Looks) -> iced::futures::channel::mpsc::UnboundedReceiver<Msg> {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    let (link, every, rest) = (Arc::clone(&l.link), l.every, Arc::clone(&l.rest));
+    let sent = std::thread::Builder::new().name("tg-plate looks".into()).spawn(move || {
+        while !tx.is_closed() {
+            std::thread::sleep(every + Duration::from_millis(rest.load(Ordering::Relaxed)));
+            if link.shown() && tx.unbounded_send(Msg::Look(Instant::now())).is_err() {
+                break;
+            }
+        }
+    });
+    if sent.is_err() {
+        // (No thread to be had: the window stays as it was first drawn.)
+        crate::applog::line("tg-plate's window: no thread for its looks");
+    }
+    rx
 }
 
 /// The plate the link's parameters say.

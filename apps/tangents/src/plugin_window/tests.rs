@@ -341,3 +341,52 @@ mod look {
         }
     }
 }
+
+/// A window whose looks are taken at once is looked at at its pace; one kept waiting rests,
+/// longer the longer it waited, and never without end.
+#[test]
+fn a_window_kept_waiting_asks_for_less() {
+    assert_eq!(rest_after(Duration::ZERO), Duration::ZERO);
+    let (some, more, most) = (rest_after(LATE), rest_after(LATE * 3), rest_after(Duration::from_secs(60)));
+    assert!(some > LATE, "most of the thread's time is left to its host: {some:?}");
+    assert!(more > some && most >= more && most <= REST_MOST, "{some:?} {more:?} {most:?}");
+}
+
+/// A window nothing of can be seen is sent no looks (each would have it drawn, and a hidden
+/// window's frame holds its host up); shown again, they come again.
+#[test]
+fn a_window_that_cannot_be_seen_is_not_looked_at() {
+    struct Hidden(std::sync::atomic::AtomicBool);
+    impl Link for Hidden {
+        fn instrument(&self) -> bool {
+            true
+        }
+        fn value(&self, _id: &str) -> f32 {
+            0.0
+        }
+        fn hold(&self, _id: &str, _held: bool) {}
+        fn set(&self, _id: &str, _value: f32) {}
+        fn control(&self, _controller: u8, _value: u8) {}
+        fn sounds(&self) -> Option<ContraptionReading> {
+            None
+        }
+        fn wave(&self, _into: &mut Vec<f32>) {}
+        fn shown(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+        fn room(&self) -> Option<(f32, f32)> {
+            None
+        }
+    }
+    let link = Arc::new(Hidden(false.into()));
+    let every = Duration::from_millis(2);
+    let mut sent = looks(&Looks { link: link.clone(), every, rest: Arc::new(AtomicU64::new(0)) });
+    std::thread::sleep(every * 25);
+    assert!(sent.try_recv().is_err(), "nothing is sent while it is hidden");
+    link.0.store(true, Ordering::Relaxed);
+    let came = (0..500).any(|_| {
+        std::thread::sleep(every);
+        matches!(sent.try_recv(), Ok(Msg::Look(_)))
+    });
+    assert!(came, "shown again, it is looked at again");
+}
