@@ -31,6 +31,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod copying;
+pub mod plugins;
 use copying::{FAT32_MAX, Fs, Size, Watch, clear_partial};
 
 /// The pointer to a data folder of the owner's choosing, in the system's data folder.
@@ -160,6 +161,8 @@ pub enum What {
     Data,
     /// Something that was there, moved aside to make room (kept).
     MovedAside,
+    /// One of tangents' plugins in a plugin folder (see [`plugins`]; the folder is never removed).
+    Plugin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,11 +201,14 @@ impl Remembered {
     }
 
     /// The local install's things, newest install first (what "remove" would delete: the
-    /// program, its folder, shortcuts and the pointer; never data, nor what was moved aside).
+    /// program, its folder, shortcuts, the pointer and its plugins; never data, nor what was
+    /// moved aside).
     pub fn local_made(&self) -> Vec<Made> {
         let mut all: Vec<Made> = Vec::new();
         for i in self.installs.iter().rev().filter(|i| i.kind == "local") {
-            all.extend(i.made.iter().filter(|m| matches!(m.what, What::Program | What::Folder | What::Shortcut | What::Pointer)).cloned());
+            all.extend(
+                i.made.iter().filter(|m| matches!(m.what, What::Program | What::Folder | What::Shortcut | What::Pointer | What::Plugin)).cloned(),
+            );
         }
         all
     }
@@ -252,6 +258,8 @@ pub struct Places {
     pub fs: fn(&Path) -> Option<Fs>,
     /// Paths are shown relative to this (the look-only instance's made-up places).
     pub shown_root: Option<PathBuf>,
+    /// Where each plugin format's hosts look, preferred first (see [`plugins::folders`]).
+    pub plugin_folders: Vec<(plugins::Format, PathBuf)>,
 }
 
 impl Places {
@@ -272,6 +280,7 @@ impl Places {
             free: free_space,
             fs: copying::fs_of,
             shown_root: None,
+            plugin_folders: plugins::folders(os, home.as_deref(), var),
         };
         match os {
             Os::Mac => {
@@ -460,6 +469,8 @@ pub struct Portable {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     pub local: Option<Local>,
+    /// The plugins placed with a local install (none without one).
+    pub plugins: Vec<plugins::PluginAt>,
     pub portable: Option<Portable>,
     /// Used when neither is asked.
     pub here: Here,
@@ -663,15 +674,21 @@ pub fn plan_here(h: &Here, p: &Places) -> Result<Plan, String> {
     Ok(Plan { steps, program: None })
 }
 
-/// The whole request's work, part by part: local and portable as asked, else running from here.
+/// The whole request's work, part by part: local (its plugins a part of their own, [`PLUGINS`])
+/// and portable as asked, else running from here.
 pub fn plans(r: &Request, p: &Places) -> Result<Vec<(&'static str, Plan)>, String> {
     if r.local.is_none() && r.portable.is_none() {
         return Ok(vec![("here", plan_here(&r.here, p)?)]);
     }
     let local = r.local.as_ref().map(|l| plan_local(l, p).map(|x| ("local", x)));
+    let with = r.local.as_ref().filter(|_| !r.plugins.is_empty()).map(|_| plugins::plan_plugins(&r.plugins, p).map(|x| (PLUGINS, x)));
     let portable = r.portable.as_ref().map(|pt| plan_portable(pt, p).map(|x| ("portable", x)));
-    local.into_iter().chain(portable).collect()
+    local.into_iter().chain(with).chain(portable).collect()
 }
+
+/// The part of a request that places a local install's plugins (recorded with the local
+/// install: removing that removes them).
+pub const PLUGINS: &str = "plugins";
 
 // ---- checks -------------------------------------------------------------------------------
 
@@ -915,6 +932,7 @@ impl Step {
         match self {
             Step::Dir { .. } => "making folders",
             Step::Copy { how: How::Data, .. } => "copying projects",
+            Step::Copy { what: What::Plugin, .. } => "copying plugins",
             Step::Copy { to, .. } if to.file_name().is_some_and(|n| n == PACKED[0]) => "copying sounds",
             Step::Copy { .. } => "copying the app",
             Step::File { .. } | Step::Shortcut { .. } => "making shortcuts",
@@ -981,7 +999,11 @@ fn make_room(to: &Path, made: &mut Vec<Made>) -> Result<(), String> {
         return Ok(());
     }
     let stem = to.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = to.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut ext = to.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    // (A plugin moved aside keeps no ending a host would take for a second copy of it.)
+    if plugins::Format::names(to) {
+        ext += "-old";
+    }
     let when = chrono::Local::now().format("%Y-%m-%d %H%M%S");
     let new = to.with_file_name(format!("{stem} (old {when}){ext}"));
     std::fs::rename(to, &new).map_err(|e| format!("could not move {} aside: {e}", to.display()))?;
@@ -1122,11 +1144,11 @@ fn windows_shortcut(at: &Path, target: &Path) -> Result<(), String> {
 }
 
 /// Deletes the things listed (a local install's, see [`Remembered::local_made`]): the program,
-/// shortcuts, the pointer file, then folders made for them if empty. Data and what was moved
+/// its plugins, shortcuts, the pointer file, then folders made for them if empty. Data and what was moved
 /// aside are never touched. Returns what could not be removed.
 pub fn remove(items: &[Made]) -> Vec<String> {
     let mut left = Vec::new();
-    let order = [What::Program, What::Shortcut, What::Pointer, What::Folder];
+    let order = [What::Program, What::Plugin, What::Shortcut, What::Pointer, What::Folder];
     for what in order {
         let mut of: Vec<&Made> = items.iter().filter(|m| m.what == what).collect();
         // A folder inside another goes first, so the outer one is empty when its turn comes.
@@ -1155,6 +1177,13 @@ fn remove_one(m: &Made) -> Result<(), String> {
     match m.what {
         // Only what is named as tangents names it.
         What::Program if name.starts_with("tangents") || packed => {
+            if p.is_dir() {
+                std::fs::remove_dir_all(p).map_err(err)
+            } else {
+                std::fs::remove_file(p).map_err(err)
+            }
+        }
+        What::Plugin if plugins::Format::names(p) => {
             if p.is_dir() {
                 std::fs::remove_dir_all(p).map_err(err)
             } else {
