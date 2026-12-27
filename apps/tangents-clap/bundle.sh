@@ -7,9 +7,12 @@
 # hosts find them at their next scan (~/Library/Audio/Plug-Ins/{CLAP,VST3,Components} on macOS,
 # ~/.clap and ~/.vst3 elsewhere).
 # TANGENTS_CLAP_LIB names another library to pack (a universal one, say) and TANGENTS_CLAP_OUT
-# where the CLAP plugin goes (the others go beside it). On Windows there is nothing to pack for
-# CLAP: copy target\release\tangents_clap.dll to %COMMONPROGRAMFILES%\CLAP\tangents.clap, and for
-# VST3 to %COMMONPROGRAMFILES%\VST3\tangents.vst3\Contents\x86_64-win\tangents.vst3.
+# where the CLAP plugin goes (the others go beside it). On Windows (run from a POSIX shell, as
+# git's) the library is tangents.clap as it is, and for VST3 it stands in a folder; hosts look
+# in %COMMONPROGRAMFILES%\CLAP and \VST3.
+# The app offers what is packed here in its setup screen when it carries it: in tangents.app by
+# apps/tangents/bundle-macos.sh, elsewhere in Resources/plugins/ beside the app's bin/ (see
+# apps/tangents/src/setup/plugins.rs).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -94,6 +97,20 @@ $(unit aumu tgPi "tg-plate (instrument)" 1)
   pack "$component" component "$units"
   made="$out $vst3 $component"
   folders="$HOME/Library/Audio/Plug-Ins/CLAP $HOME/Library/Audio/Plug-Ins/VST3 $HOME/Library/Audio/Plug-Ins/Components"
+elif case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) true ;; *) false ;; esac; then
+  lib="${TANGENTS_CLAP_LIB:-$root/target/release/tangents_clap.dll}"
+  [ -f "$lib" ] || { echo "no release build at $lib" >&2; exit 1; }
+  rm -rf "$out"
+  cp "$lib" "$out"
+  # As VST3: a folder, the library in it under the machine's name, named as the folder is.
+  vst3="$(dirname "$out")/tangents.vst3"
+  rm -rf "$vst3"
+  mkdir -p "$vst3/Contents/x86_64-win"
+  cp "$lib" "$vst3/Contents/x86_64-win/tangents.vst3"
+  made="$out $vst3"
+  # (`--install` places nothing here: those folders are the administrator's. The app's setup
+  # screen places them.)
+  folders=""
 else
   lib="${TANGENTS_CLAP_LIB:-$root/target/release/libtangents_clap.so}"
   [ -f "$lib" ] || { echo "no release build at $lib" >&2; exit 1; }
@@ -109,6 +126,10 @@ else
 fi
 for m in $made; do echo "$m"; done
 
+if [ "${1:-}" = --install ] && [ -z "$folders" ]; then
+  echo "not installed: use the app's setup screen, or copy them by hand" >&2
+  exit 1
+fi
 if [ "${1:-}" = --install ]; then
   set -- $folders
   for m in $made; do
