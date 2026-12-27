@@ -426,7 +426,11 @@ impl Tangents {
             for (i, _) in d.c.bodies.iter().enumerate().filter(|(_, b)| b.kind != Kind::None) {
                 col = col.push(bar_line(&format!("body {}", i + 1), self.bench_materials(&d, i, inner - BAR_LABEL_W)));
             }
-            for ((name, id), _) in [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")].into_iter().zip(&d.c.exciters).filter(|(_, e)| e.way != Way::None) {
+            for ((name, id), _) in [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")]
+                .into_iter()
+                .zip(&d.c.exciters)
+                .filter(|(_, e)| e.way != Way::None)
+            {
                 col = col.push(bar_line(name, switch(id)));
             }
             return container(col.push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(theme::popover).into();

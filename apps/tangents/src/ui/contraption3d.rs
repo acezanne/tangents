@@ -602,12 +602,17 @@ impl<M> canvas::Program<M> for Wire {
         let own = Rectangle::with_size(bounds.size());
         let cam = portrait(&l, bounds.size());
         let mut f = canvas::Frame::new(renderer, bounds.size());
-        let wires: Vec<Vec<Point>> = scene::wires(&self.contraption, &l, &self.handles).iter().map(|line| line.iter().map(|q| seen(&cam, own, *q)).collect()).collect();
+        let wires: Vec<Vec<Point>> =
+            scene::wires(&self.contraption, &l, &self.handles).iter().map(|line| line.iter().map(|q| seen(&cam, own, *q)).collect()).collect();
         // In the middle of its place, whatever the view makes of it: by what is drawn.
         let all = || wires.iter().flatten();
         let span = |of: fn(&Point) -> f32| all().map(of).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
         let ((left, right), (top, bottom)) = (span(|p| p.x), span(|p| p.y));
-        let shift = if left <= right { iced::Vector::new((bounds.width - left - right) * 0.5, (bounds.height - top - bottom) * 0.5) } else { iced::Vector::ZERO };
+        let shift = if left <= right {
+            iced::Vector::new((bounds.width - left - right) * 0.5, (bounds.height - top - bottom) * 0.5)
+        } else {
+            iced::Vector::ZERO
+        };
         let lines = canvas::Path::new(|p| {
             for line in &wires {
                 for (i, q) in line.iter().map(|q| *q + shift).enumerate() {
