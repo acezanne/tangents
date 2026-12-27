@@ -1,0 +1,17 @@
+= plug-ins | Plug-ins
+tangents can use instruments and effects from other makers. The formats are VST3, CLAP and, on Apple computers, Audio Units.
+
+== plugin-instrument | Instruments
+1. Select [plug-in] in the switch [sound] of a canvas or piano roll track.
+2. Choose the instrument from the list. The built-in [sampler] is listed there too.
+3. Click [open its window] to edit it.
+
+On a drum track, [plug-in] offers the built-in drum synth and the hosted instruments.
+
+== plugin-effect | Effects
+Plug-in effects are in the list of [add fx]. A plug-in in the effect list has the button [open editor]. A plug-in without a window plays with its own default sound.
+
+== plugin-settings | Saving and automation
+The settings of a plug-in are saved with the project. Its parameters can be automated and can be targets of the matrix. If a plug-in is not installed on a computer, it is marked [(missing)].
+
+[bend range] in the inspector should match the pitch bend range set in the plug-in. Slides use it (see <#handles-slides:Slides>).

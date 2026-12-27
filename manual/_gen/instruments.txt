@@ -1,0 +1,149 @@
+= instruments | Instruments
+Canvas and piano roll tracks have the switch [sound] in the tab [SOUND]. It selects the instrument of the track.
+
+|| Position | Sound
+| [tg-synth] | Synthesizer with two oscillators and a filter
+| [tg-mid] | The General MIDI sounds
+| [tg-piano] | A sampled piano
+| [tg-noise] | Noise, rain and wind
+| [tg-plate] | A physical model of a plate
+| [plug-in] | A hosted instrument. See <#plug-ins:Plug-ins>.
+| [off] | No sound. Notes are still sent to MIDI out.
+
+Each position keeps its settings when another one is selected. Switching is one undo step. During playback, the new instrument sounds from the next note.
+
+== tg-synth | tg-synth
+tg-synth plays up to 16 notes at once. Two oscillators are mixed and go through a low-pass filter.
+
+|| Control | Function
+| Pad [filter] | Cutoff frequency across, resonance upwards
+| Pad [filter env] | Across: how far the envelope closes or opens the filter. Upwards: its attack time.
+| [glide] | Each note slides from the pitch before it
+| [vel] | The effect of the velocity
+| [poly], [mono] | Chords, or one note at a time. In mono, a note played while another is held slides to it without a new attack.
+| [1], [2] | The waveforms of the oscillators: saw, square, sine or triangle
+| [pitch], [detune] | The pitch of oscillator 2 in semitones and in cents
+| [mix] | The balance of the oscillators
+| [level] | The output level
+| [filter env], [amp env] | Attack, decay, sustain and release for the filter and the volume
+
+== tg-mid | tg-mid
+tg-mid plays the 128 sounds of the General MIDI standard and several drum kits.
+
+|| Control | Function
+| Name of the sound | Opens the list of families and sounds, with a search field
+| Arrows beside the name, [patch] | Step through all sounds
+| Pad [filter] | Cutoff across, resonance upwards. Open at first.
+| Pad [space] | Chorus across, reverb upwards
+| [envelope] | Changes the envelope of the sound. The middle leaves it as designed.
+| [oct], [fine] | Pitch in octaves and in cents
+| [vel], [level] | The effect of the velocity, and the output level
+
+In the open list, {↑} and {↓} select a sound, with {shift} a family. If playback is stopped, a selected sound is played at once.
+
+== tg-piano | tg-piano
+tg-piano plays recordings of an upright piano.
+
+|| Control | Function
+| Pad [filter] | Cutoff across, resonance upwards
+| Pad [dynamics] | Across, a noise gate; upwards, compression
+| [dynamic range] | The lowest and the highest velocity that is played
+| [autotouch] | Small automatic variations of velocity and timing, from 0 to 200 %. Notes with a timing set by hand are described in <#handles-timing:Micro-timing>.
+| [hd samples] | Uses recordings of higher resolution, if they are installed
+
+== tg-noise | tg-noise
+tg-noise makes a continuous noise that is shaped with two pads. It is silent until [level] is raised.
+
+|| Control | Function
+| Pad [colour · focus] | Across: from dark to bright. Upwards: a narrow band up to a whistle; downwards: a gap in the middle.
+| Pad [grain · drop] | Across: from a slow swell to single drops like rain. Upwards: larger drops.
+| [level] | The output level
+| [pump] | How much the notes chosen as [pump key] lower the noise
+| [lift] | Moves a high-pass filter upwards. [hold] does so while it is pressed.
+| [gate] | [free]: sounds all the time. [notes]: sounds while notes play; their pitch sets the centre of the band.
+| [width] | The stereo width
+
+The gamepad button in the header connects a gamepad: the sticks move the pads, the triggers [level] and [pump], the left bumper [lift]. In the outermost range of a stick, the aux sends of the track are raised: the left stick raises the first, the right stick the second.
+
+== tg-plate | tg-plate
+tg-plate is a physical model of a plate that rests on springs. As an instrument, its notes strike the plate with one or two exciters. As an effect, the sound of the track shakes the plate, as in a plate reverb, and notes can strike it as well.
+
+FIG plate | The model of tg-plate with its controls | A steel plate floating over the main window with one exciter and two pickups, and a small panel below it
+
+=== The model
+The model floats over the window when tg-plate is selected or added. [show model] and [hide model] in the inspector switch it, {esc} closes it.
+
+|| Action | Result
+| Click the plate | Strikes it. A faster approach of the pointer strikes harder; {alt} strikes softly.
+| Click the spring of an exciter | Sets the exciter off
+| Drag an exciter, a pickup or the transducer | Moves it on the plate
+| Wheel | Changes the size of the view
+| Drag beside the plate | Turns the view; with {shift}, moves it. Double-click resets it.
+
+The bar below the model has the most important settings:
+
+|| Element | Function
+| Row of plate samples | The material of the plate, along the upper edge of the bar. Click one, or drag along the row.
+| Row of balls | The material of the head of each exciter
+| [on] | Adds or removes exciter 2
+| [pickups] | One or two pickups
+| [aura] | How far the window around the model is dimmed
+| [animate notes] | Whether the exciters move when notes strike
+| [reduce motion] | Shows the plate moving less
+| [snap back] | For a gamepad, see below. Only shown while a gamepad is switched on.
+
+[aura], [animate notes] and [reduce motion] do not affect the sound. If an enlarged plate reaches the bar, it pushes the bar down; the bar then stays there until the view is changed.
+
+=== Plate
+The tab [PLATE] is called [PLATE & TRANSDUCER] in the effect.
+
+|| Control | Function
+| [material] | Rubber, plastic, wood, glass, steel, copper, aluminum, gold or cork
+| [size], [thickness], [shape] | The dimensions. The shape is the ratio of the sides.
+| [damping] | How fast the sound decays
+| [springs] | The stiffness of the springs. Stiff springs make the lowest tones audible.
+| [eco] | Calculates a third of the tones of the plate and needs about a third of the computing power. The high range becomes slightly less dense.
+| Transducer | Effect only: its place, [level], [highpass] and [lowpass]
+
+A line below shows how long the plate rings and how fast it sways.
+
+=== Exciters
+|| Control | Function
+| [struck by] | [this track's notes], the notes of another track, or [manually]. With [manually], only clicks on the model and kept knocks strike it.
+| [notes strike] | Which exciter a note uses: [both], [in turn], [split at c4], [first] or [by place]. With [by place], each pitch strikes its own place on the plate.
+| [pitch] | [free]: the plate sounds as it is. [tuned]: each note strikes a copy of the plate whose lowest tone has the pitch of the note, up to six at once.
+| [how many] | One or two exciters
+| [material], [weight], [force] | The properties of each exciter, and its place
+
+=== Pickups and output
+|| Control | Function
+| [how many] | One or two pickups. Two are the left and the right channel.
+| [they read] | [position], [velocity] or [air]
+| [width] | The stereo width of two pickups
+| [left], [right] | The places of the pickups
+| [level], [mix] | The output level. [mix] is present in the effect only.
+
+=== Knocks
+Clicks on the plate and on the exciters are kept in the <#events-lane:events lane>. A section of them can be repeated.
+
+1. Play on the model.
+2. Select a section in the events lane and click [apply].
+3. Select [knocks → new track], or [knocks → replace in] and a track.
+
+The result is a piano roll track without a sound of its own, whose notes strike this plate at the same places. Up to four such tracks can strike one plate. They are listed under [knocks]. The knocks use the current settings of the plate.
+
+=== Gamepad
+The gamepad button connects the first gamepad to the plate.
+
+|| Input | Function
+| Left and right stick | Move exciter 1 and exciter 2
+| Left and right stick, pressed | Next material for the head of exciter 1 or exciter 2
+| Left and right bumper | Set exciter 1 and exciter 2 off
+| Left and right trigger | Make the plate smaller or larger
+| Directional pad, up and down | Makes the plate thicker or thinner
+| Directional pad, left and right | Previous or next material of the plate
+| Touchpad, pressed | Switches [snap back]
+
+Exciters and size stay where they are when the stick or trigger is released. With [snap back] on, they return to where they were. If there is only one exciter, the right bumper or the right stick adds the second.
+
+! Note. tg-plate is also available as an experimental plug-in for other programs, in the formats CLAP, VST3 and, on Apple computers, Audio Units. A local install can place it in the folders of the system (see <#install-plugins:tg-plate as a plug-in>). It has a window of its own with the model and its controls. With [animate notes] on, the exciters in it show which notes strike.

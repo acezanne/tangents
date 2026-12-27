@@ -1,0 +1,52 @@
+= mixer | Mixer and inspector
+The panel at the right has the mixer at the top and the inspector of one channel below it. Its parts are introduced in <#main-window:The main window>.
+
+== mixer-strips | Channel strips
+Each track has a strip. Canvas instruments come first, then audio, piano roll and drum tracks, then [main].
+
+|| Element | Function
+| Circle on the line [mute] | Silences the track
+| Circle on the line [solo] | Only soloed tracks are heard
+| Mark on the line [pan] | Position between left and right. Drag it, or click it for a larger control.
+| Fader | Level. Its track shows the current signal.
+| Square or triangle | Stops the track, or starts it at the next bar
+| Coloured dot | Shows the channel in the inspector
+
+{ctrl tab} shows the next channel in the inspector, {ctrl shift tab} the previous one. A project can have 16 tracks.
+
+== inspector-head | The head of the inspector
+^ Elements at the top of the inspector
+|| Element | Function
+| Name | A click makes it editable. {return} or a click elsewhere keeps the new name, {esc} the old one. [main] and the aux channels cannot be renamed.
+| Colour | The colour of the track
+| Matrix mark | Shown if the matrix moves something on this track. Opens the matrix window.
+| Duplicate | Copies the track with its content, effects and settings
+| [mute], [solo] | As in the mixer
+| [midi out] | Sends the notes to a MIDI device. See <#midi-out:MIDI out and external devices>.
+| Pad [aux] | The levels of the two aux sends: across for [aux 1], upwards for [aux 2]
+| [overrides], [variance], [code pattern] | Settings of this track. Only one of them is open at a time.
+
+Below are the tabs [SOUND] and [FX]. Dragging the left edge of the panel outwards shows both side by side.
+
+== mixer-sends | Aux channels
+Two effects can be shared by all tracks: [aux 1], a room at first, and [aux 2], an echo at first. Each track sends a part of its signal to them with its pad [aux].
+
+The returns are shown in the inspector of [main] under [aux sends]. A click on the name selects another effect. [returns only] removes the direct sound of the tracks, so that only the aux channels are heard. The key at the left of {1} does this while it is held.
+
+== mixer-main | The main channel
+The effects of [main] are in two groups.
+
+|| Group | Heard in playback | Recorded in a session
+| [inserts] | Yes | Yes, as part of the sound
+| [mastering preview] | Yes | Not in the sound. It is copied to the session as its own mastering.
+
+A new project has a <#tg-brick:tg-brick> in the mastering preview.
+
+== mixer-fx | The effect list
+- [add fx] opens the list of effects. It contains the built-in effects and the plug-ins found.
+- The light at a name switches the effect off and on.
+- Drag an effect at its header to move it. {alt ↑} and {alt ↓} do the same while the pointer is on the header.
+- The arrow folds the controls. The flame adds them to the <#hotspots:hotspots>.
+- The bin removes the effect.
+
+Automation stays with an effect when it is moved. Removing the effect removes its automation in the same undo step.

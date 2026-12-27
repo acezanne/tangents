@@ -1,0 +1,15 @@
+= export | Export
+[export audio…] on the page of a session writes it as an audio file, including its mastering.
+
+|| Format | Quality
+| WAV | 32-bit float
+| AIFF | 24 bit
+| MP3 high, MP3 low | 320 or 160 kbit/s
+| AAC high, AAC low | 256 or 128 kbit/s. Available on Apple computers only.
+
+The sample rate is that of the recording. MP3 and AAC use 44.1 or 48 kHz if the format does not support it. The export runs in the background and can be cancelled. The file is listed with the mixdowns of the project.
+
+|| Aim | Command
+| The arrangement, a part or a structure as WAV | [create mixdown…] in the toolbar, see <#mixdown-create:Creating a mixdown>
+| A recorded performance | [export audio…] on the page of the session
+| An edited arrangement | [create mixdown…] in the <#arrangement:arrangement view>

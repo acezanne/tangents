@@ -1,0 +1,21 @@
+= history-timeline | Project history and forks
+tangents saves every undo step with the project. Undo therefore also works after a project was closed and opened again.
+
+== history-open | The history
+The clock in the toolbar opens the history at the left of the editors. {esc} closes it.
+
+FIG history | The history of a project | The history as a vertical line of steps with their names and times, one fork, and two mixdowns
+
+- The newest step is at the top. Each step has a name, a time and a dot in the colour of the track it changed.
+- Drag the clock, click a step, or press {↑} and {↓} to go to a step. The project changes at once.
+- Mixdowns are shown between the steps. A click shows the file.
+
+== history-forks | Forks
+If an earlier step is changed, the later steps are not lost. They stay as a second line beside the step at which it began. A click on this line returns to it.
+
+The version button at a step makes a new project from it (see <#versions:Versions>). The open project stays as it is.
+
+== history-trim | Trimming
+The history can be shortened to save space, with [trim…] in the section [history] of the <#project-panel:project panel>. The last days, the last steps or only the current state are kept. The panel shows how much space is freed.
+
+! Note. Trimming cannot be undone.

@@ -1,0 +1,35 @@
+= events-lane | Events lane
+The events lane keeps what was recently played or changed, without a recording being started. It is the thin line above the chord row. A section of it can be used in the arrangement.
+
+FIG events | The opened events lane | The events lane opened above the chord row, with one lane each for chords, controls, controllers, notes and audio
+
+== events-kept | What is kept
+The arrow at the right end of the lane shows one lane for each category. At the left end are the word [capturing] and a small dot for each category. When the pointer is there, the dots become larger. A click on a dot switches its category off or on. Switching one off deletes what it had kept.
+
+Beside the dots, a navigator with two arrows moves between the passages that were kept.
+
+|| Category | Content
+| [chords] | Chosen chords and changes of key and scale
+| [controls] | Movements of controls and switches, including the mutes of drum rows
+| [controllers] | Data from MIDI controllers
+| [notes in] | Notes from MIDI devices, from the computer keyboard and from knocks on a plate (see <#tg-plate:tg-plate>)
+| [audio in] | Sound at the chosen input, above a threshold. Off by default.
+
+The lane keeps the last 10 minutes and shows up to 16 bars. The wheel scrolls back; a click on [now] returns. When playback is stopped, time continues in the tempo of the project. Nothing is saved with the project.
+
+== events-apply | Using a section
+1. Drag over a section of the lane. The upper half selects beats, the lower half bars. Chords and movements in it are heard at once.
+2. Adjust the ends or drag the section as a whole.
+3. Click [apply], or [cancel] to let it go.
+4. If the section contains more than chords, select what to use.
+
+|| Entry | Result
+| [chords → part A] | A new song part
+| [notes → new track] | A new piano roll track with the notes
+| [notes → replace in] and a name | Replaces the notes of this track
+| [controls → automation] | Curves that repeat with the length of the section
+| [controllers → automation] | The same for controllers that are connected in the matrix
+
+If a song part plays, the menu for curves offers to tie them to this part, to a new part, or to use them in the whole project. Each entry is one undo step.
+
+Notes played live on a canvas instrument also appear on the canvas as a suggestion. See <#computer-keyboard:Computer keyboard>.

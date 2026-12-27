@@ -1,0 +1,37 @@
+= piano-room | Piano room
+The piano room is a separate screen with a piano. It is independent of the open project. It opens from the welcome screen or with {cmd 2}.
+
+FIG piano-room | The piano room | A piano drawn in white lines on a dark floor with two candles and a metronome, and a panel at the right
+
+== room-play | Playing
+The piano is played with the mouse, the computer keyboard (without caps lock), a MIDI device, a MIDI file or a code pattern. The keys work as described in <#computer-keyboard:Computer keyboard>, in the key of the room.
+
+|| Element of the panel | Function
+| Name of the instrument | Opens the sound settings
+| [level] | The volume
+| Keyboard, root and scale | The key of the room
+| Magnet | Played notes go to the nearest note of the key
+| Tempo, metre, pendulum | The metronome
+| [midi in] | The MIDI devices that play the piano
+| [file] | A MIDI file, or the library of classical pieces
+| [code] | A pattern as described in <#code-patterns:Code patterns>
+| [captures] | Everything played here, sorted by visit
+
+The arrow opens the tabs [SOUND] and [LOOK & FEEL]. The sound can be another instrument, with effects. Both sides have presets.
+
+== room-roll | The note display
+Played notes move along the bottom of the room. It can be dragged to go back in time, and notes crossing the line in the middle sound. {cmd} and the wheel zoom it.
+
+|| Key | Function
+| {space} | Plays or pauses the file or what was played
+| {esc} | Stops a file, or leaves the room
+| {cmd u} | Searches the library, if it is installed: by words, or by notes played on the piano
+
+== room-project | Making a project
+Everything played is kept automatically. A section can become a project.
+
+1. Play. If the metronome is on, the bars follow it. If it is off, tangents looks for bars in the playing.
+2. Drag in the strip above the notes to select bars. They repeat.
+3. Click [make project].
+
+The new project has the tempo, key and length of the section and a piano roll track with the instrument of the room. It starts playing in time at the end of the loop.

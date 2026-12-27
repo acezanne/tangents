@@ -1,0 +1,48 @@
+= physics | Derivatives and physics
+A derivative is a curve calculated from a canvas shape. It can play the notes of the shape, move controls, or both. It is based either on math or on physics.
+
+FIG derivatives | A derivative that moves the cutoff | The shape panel with an open derivative: math selected with the first derivative, the shape's notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line
+
+== physics-add | Adding a derivative
+1. Select a single shape on the canvas.
+2. Click the plus beside [derivatives] in the shape panel. A line appears for the new derivative, and its settings open below.
+3. At [based on], select [math] or [physics].
+4. Add targets.
+
+Each line shows the curve, its kind and its target. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.
+
+== derivatives-math | Math
+|| Choice | Curve
+| [same] | The curve of the shape itself
+| [1st] | How steeply the curve rises or falls
+| [2nd] | How the curve bends
+| [3rd] | How its bend changes
+
+Except for [same], the middle means no change. Each curve is scaled so that it uses the full height of the shape.
+
+== derivatives-physics | Physics
+With [physics], a ball follows the shape. The curve is the path of the ball.
+
+|| Setting | Effect
+| [gravity] | Pulls the ball down or up. Off in the middle.
+| [inertia] | How far the ball overshoots changes of direction
+| [friction] | How fast its movement dies down
+| [attraction] | How strongly it is drawn to the shape
+
+== derivatives-targets | Targets
+- [the shape's notes]: the shape plays the calculated curve instead of the drawn line. Only one derivative of a shape can do this. The first one is set to it when it is added.
+- Controls: click the target button beside [targets], then a control in the window. A click on the header of a track sends the notes there.
+
+A derivative can have several targets. Each has a light that switches it off and on, a target button that assigns it to another control, and a bin.
+
+A click on the name of a target opens two settings:
+
+|| Setting | Function
+| Range | The part of the control's range that is used
+| [gain] | From ×−8 to ×8. Negative values turn the movement upside down. Double-click for ×1.
+
+== physics-view | Display on the canvas
+Derivatives are shown on the canvas as dashed lines in their colours. The points of an open derivative can be dragged. Its curve is then fixed and marked [edited by hand]. The button beside this text returns to the calculated curve.
+
+== physics-matrix | In the matrix
+Each target on a control is a row in the matrix, with the same range and gain. Removing the last of these rows in the matrix also removes the derivative, unless the notes of the shape follow it. Every other row can also have [physics], which then acts on its source.

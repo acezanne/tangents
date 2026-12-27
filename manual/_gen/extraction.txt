@@ -1,0 +1,24 @@
+= extraction | Extracting notes from audio
+Notes can be derived from the sound of an audio track. The result is a new track. The audio track stays as it is.
+
+== extract-steps | Extracting
+1. Click [notes from this audio] in the header of the audio track.
+2. Set the options under [snap to] and [octave].
+3. Select one of the three commands.
+
+|| Command | Finds | Result
+| [extract melody to shape] | A single melody line | Shapes on a new canvas instrument
+| [extract bass to canvas] | A sung or played bass line | Shapes on a new canvas instrument
+| [extract drums] | Drum hits | A new drum track with bass drum, snare and hi-hat
+
+The analysis runs in the background. The status line shows [extracting…]. The result is one undo step.
+
+== extract-options | Options
+|| Option | Function
+| [grid] | Places the starts and ends on the grid
+| [scale] | Moves the pitches to the scale. Off: to the nearest semitone.
+| [octave] | Moves the line by whole octaves. [auto] places a bass line between c2 and b2 and leaves a melody where it was sung.
+
+[scale] and [octave] have no effect on drums. If the whole line is slightly out of tune, this common offset is removed first.
+
+Only one note at a time can be found. Hits other than bass drum, snare and hi-hat are assigned to one of these.

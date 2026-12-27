@@ -1,0 +1,62 @@
+= shortcuts | Shortcuts
+On Windows and Linux, {ctrl} takes the place of {cmd}. The keys apply to the editor clicked last. While a text field is in use, single letters are entered as text.
+
+== keys-general | General
+|| Key | Function
+| {space} | Play and pause
+| {home}, {cmd ←} | Playhead to the start
+| {cmd l} | Loop on and off
+| {cmd z}, {shift cmd z} | Undo, redo
+| {cmd c}, {cmd x}, {cmd v} | Copy, cut, paste
+| {cmd a}, {cmd d} | Select all, duplicate
+| {delete} | Delete
+| {a} | Add menu
+| {n} | Track or note colours
+| {s} | Snap on and off
+| {h} | Hotspots
+| {cmd +}, {cmd -} | Zoom
+| {ctrl tab}, {ctrl shift tab} | Next or previous channel
+| {shift cmd t} | Create a to-do
+| {cmd ,} | Settings
+| {cmd 1}, {cmd 2}, {cmd 3} | Welcome screen, piano room, main window
+| {cmd delete}, {shift cmd delete} | Back towards the welcome screen, forward again
+| Key at the left of {1}, held | Only the aux returns
+| {esc} | Closes a panel or clears the selection
+
+== keys-tools | Tools
+|| Key | Function
+| {d}, {v} | Draw, select
+| {b}, {l}, {c}, {w} | Brush, line, curve, wave
+| {w} again, {shift w} | Next or previous kind of wave
+| {r}, {k} | Block chord, knife
+| {q} | Tap: select and last tool. Held: choose a tool with the pointer.
+| Left and right mouse button | The same as {q}
+
+== keys-edit | Selected notes, hits and shapes
+|| Key | Function
+| {←}, {→} | One grid step; with {shift}, one beat
+| {↑}, {↓} | One semitone, drum row or scale degree; with {shift}, one octave
+| {shift h}, {shift v} | Mirror a shape in time or in pitch
+| {cmd g}, {shift cmd g} | Group, ungroup
+| {return}, {esc} | Finish or cancel a curve
+| {tab} | Fills in suggested repeats or keeps played notes; otherwise switches between piano roll and canvas
+
+== keys-chords | Chords, parts and drums
+|| Key | Function
+| {shift 1} to {shift 9} | Chord of this degree
+| {shift} and the key at the left of {1} | Chords off
+| {alt 1} to {alt 9} | Song part
+| {alt} and the key at the left of {1} | Stops the part
+| {1} to {9}, {0} | Mute a drum row, from the bottom
+
+== keys-pointer | Pointer and modifiers
+|| Action | Function
+| {cmd} and wheel | Zoom
+| {shift} and wheel | Scroll sideways
+| {alt} while dragging | Without the grid in automation, audio and loop ranges; changes the velocity of notes in a piano roll
+| {alt} and wheel | Micro-timing in milliseconds; with {shift}, in grid steps
+| {alt} double-click | Removes micro-timing
+| Right-click on a control | Automation menu
+| Double-click on a control | Default value
+
+The keys for the canvas tools are listed in detail in <#canvas-drawing-tools:Canvas drawing tools>, those for playing notes in <#computer-keyboard:Computer keyboard>.

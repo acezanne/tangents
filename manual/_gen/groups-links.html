@@ -1,0 +1,48 @@
+<section class="chapter written" id="groups-links">
+<h3>Groups and linked copies</h3>
+<p>A group joins shapes so that they are selected and moved together. Linked copies are separate shapes that share their form: a change to one changes all. Making a group or a linked copy does not change how a shape sounds.</p>
+
+<section id="groups-make">
+<h4>Making and dissolving groups</h4>
+<p>Select two or more shapes and press <kbd>cmd</kbd> <kbd>g</kbd>. <kbd>shift</kbd> <kbd>cmd</kbd> <kbd>g</kbd> dissolves the group. Both commands are also in the menu opened by a right-click on a shape.</p>
+<p>A group can contain shapes of different instruments, modulation curves, block chords and other groups. Each shape keeps its instrument.</p>
+FIG group | Two strokes in one group. The canvas list has a row for the group above the row of the instrument. | Two strokes in one dotted selection box, the shape panel at the left, and the rows group 1 and synth in the canvas list.
+<p>Each group has a row in the canvas list with mute, solo, the eye and the lock. A click on its name selects the group.</p>
+</section>
+
+<section id="groups-edit">
+<h4>Working inside a group</h4>
+<table>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Click a member</td><td>Selects the whole group</td></tr>
+<tr><td>Double-click a member</td><td>Enters the group. All other shapes are dimmed.</td></tr>
+<tr><td><kbd>esc</kbd>, or click outside the group</td><td>Leaves the group</td></tr>
+<tr><td><kbd>cmd</kbd> click a member</td><td>Selects this member without entering the group</td></tr>
+<tr><td><b class="ui">remove from group</b> in the menu of a member</td><td>Takes the member out</td></tr>
+</tbody></table>
+<p>A group with only one member left is dissolved.</p>
+</section>
+
+<section id="links-make">
+<h4>Making linked copies</h4>
+<p>The following commands create linked copies:</p>
+<ul>
+<li>duplicating with <kbd>cmd</kbd> <kbd>d</kbd></li>
+<li>copying and pasting</li>
+<li>filling a bar or the arrangement with <a href="#drawing-autorepeat">autorepeat</a></li>
+<li>adding or doubling bars (see <a href="#transport-length">Length of the arrangement</a>)</li>
+<li>duplicating a track</li>
+</ul>
+<p>A duplicated or pasted shape that starts in the same bar as its original is not linked. It is an independent copy.</p>
+<p>When one of the copies is selected, a dotted line below the shapes connects all of them.</p>
+FIG links | Three linked copies of a curve. The third is selected. The dotted line connects the copies, with scissors under each. | Three equal curves in three bars, joined by a dotted line below them that carries a pair of scissors under each curve.
+</section>
+
+<section id="links-edit">
+<h4>Editing and unlinking</h4>
+<p>A change to the form of one copy applies to all, relative to the position of each. This includes cuts with the knife. The instrument, the group and the connections in the modulation matrix are separate for each copy.</p>
+<p>To separate a copy from the others, click the scissors below it, or right-click it and select <b class="ui">unlink</b> under <b class="ui">linked copy</b>. Its form stays as it is. Later changes to the other copies no longer affect it.</p>
+<p>Copies of drum hits and piano roll notes are linked as well. Here too, copies within a bar are independent. They are described in <a href="#drums">Drum tracks and kits</a> and <a href="#piano-roll">Piano roll tracks</a>.</p>
+</section>
+</section>

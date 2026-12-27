@@ -1,0 +1,16 @@
+= versions | Versions
+A version is a copy of a project that remembers its origin. It is used to try another direction without changing the original.
+
+== version-make | Making a version
+A version is made from a step in the <#history-timeline:history>, or from the menu of a project in the projects list. It has its own name, history and files. Sessions are not copied. Notes, tags and open to-dos are.
+
+In the projects list, the versions of a project are shown as a stack. [versions] shows them together with their relation to each other.
+
+== version-bring | Bringing tracks from another project
+1. Open the add menu ({a}) and select [from another version…] or [from another project…].
+2. Select the project.
+3. Tick the tracks.
+4. If a track exists in both projects, select [as new] or [replace mine].
+5. Click the button at the bottom, for example [bring 2 tracks].
+
+The tracks come with their settings, effects and shapes. Tempo, key, length and the effects of the main and aux channels stay as they are. Rows of the matrix that do not fit are listed. The other project is only read. Bringing tracks is one undo step.

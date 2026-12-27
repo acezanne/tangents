@@ -1,0 +1,71 @@
+# getting-started | Getting started | what tangents is, how it is installed and how its window is organised.
+@about.html
+@installation.html
+@welcome.html
+@project-panel.html
+@main-window.html
+@transport.html
+
+# canvas | The canvas | drawing notes as shapes, from the first stroke to detailed editing.
+@canvas-instruments.html
+@example.html
+@note-handles.html
+@groups-links.html
+
+# tracks | Tracks | the track types beside the canvas, and recording into them.
+@piano-roll.txt
+@drums.txt
+@variance.txt
+@audio-tracks.txt
+@recording-audio.txt
+@extraction.txt
+
+# harmony | Keys, scales and chords | the harmonic settings that decide which pitches shapes and tracks play.
+@keys-scales.txt
+@chord-row.txt
+@chord-sheet.txt
+@song-parts.txt
+
+# movement | Automation and modulation | changing parameters and note timing over time.
+@automation.txt
+@time-warp.txt
+@matrix.txt
+@physics.txt
+@events-lane.txt
+
+# sound | Sound | mixing, the built-in instruments and effects, and hosted plug-ins.
+@mixer.txt
+@instruments.txt
+@effects.txt
+@plug-ins.txt
+@midi-out.txt
+
+# finishing | Sessions, mixdowns and export | recording a performance, arranging it, mastering it and writing files.
+@sessions.txt
+@mixdown-page.txt
+@arrangement.txt
+@mastering.txt
+@export.txt
+
+# history | History and versions | returning to earlier states and keeping several lines of work.
+@history-timeline.txt
+@versions.txt
+@todos.txt
+
+# performance | Performing and controlling | playing tangents live and from other devices.
+@performance-panel.txt
+@controllers.txt
+@gamepads.txt
+@computer-keyboard.txt
+@phone.txt
+@piano-room.txt
+@code-patterns.txt
+
+# reference | Reference | settings, commands and lists for looking things up.
+@settings.txt
+@display.txt
+@command-line.txt
+@shortcuts.txt
+@troubleshooting.txt
+@glossary.txt
+@licences.txt

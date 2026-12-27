@@ -1,0 +1,28 @@
+= troubleshooting | Troubleshooting
+This chapter lists common problems and the places where their cause is shown.
+
+== trouble-sound | No sound
+- [connected gear] at the top of the mixer shows the audio device. If it says [no output], select an [output] in the settings under [AUDIO & MIDI].
+- A track is silent if it is muted or stopped, if another track is soloed, or if its [sound] is [off].
+- If only echoes and reverb are heard, [returns only] is on in the inspector of [main].
+- A drum track is silent if its custom kit is missing. An audio track is silent if its file is missing; [locate file…] in its header assigns it again.
+- tg-noise is silent until its [level] is raised.
+
+== trouble-overload | Dropouts and overload
+While the audio load is heavy, a dog face appears in the toolbar before the record button. If the computer cannot keep up, tangents leaves out notes of the busiest tracks, but never of drum tracks or notes played live. The dog face then pulses in red. It disappears some seconds after the load has fallen.
+
+1. Click the dog face, or [performance monitor] in the settings.
+2. Click [longer buffer], if it is offered.
+3. Look at [busiest tracks]. Remove effects from these tracks or stop them.
+
+== trouble-devices | Devices and plug-ins
+|| Problem | Cause and remedy
+| A MIDI device does not play | It is switched off under [midi inputs], or the track has another input
+| A letter plays a note instead of a shortcut | Caps lock is on
+| A gamepad row has no effect | A device holds the gamepad. Switch off its gamepad button.
+| A gamepad is read incorrectly | Switch off [apple game controller support]
+| A plug-in is marked [(missing)] | It is not installed on this computer
+| A recording stays silent | Check the [input], and the permission for the microphone in the system settings
+
+== trouble-log | Log files
+Errors are written to `logs/tangents.log` in the data folder. When the file becomes large, it is renamed to `tangents.1.log` and a new one is started. [open log folder] in the settings under [HELP & CREDITS] shows the folder. The log can contain the names of folders and files.

@@ -1,0 +1,24 @@
+= midi-out | MIDI out and external devices
+Instrument and drum tracks can send their notes to MIDI devices, in addition to or instead of their own sound.
+
+== midi-send | Sending notes
+1. Allow the output in the settings under [AUDIO & MIDI], section [midi].
+2. Switch on [midi out] at the top of the inspector.
+3. Select the channel and the port.
+4. To hear only the device, set [sound] to [off].
+
+A drum track sends the General MIDI drum notes. Several tracks can use the same port. If a port is missing, the track keeps it, marks it as unavailable and sends nothing until it returns. A mixdown contains only the internal sound of tangents.
+
+== midi-devices | Parameters of a device
+With [midi out] on, the inspector shows the line [device]. A device chosen there offers its parameters by name.
+
+- Move a slider to send a value. Parameters that were not moved are [unset], and nothing is sent for them.
+- [send all] sends all set values. With [on open], this happens whenever the project is opened.
+- [filter parameters] searches the list.
+- The parameters can be automated and moved by the matrix.
+- [use the device's drum notes] assigns the drum rows to the sounds of a drum machine by their names.
+
+The names come from bundled device files. Own files can be added with [new device from template].
+
+== midi-gear | Connected gear
+[connected gear] at the top of the mixer lists the audio device, MIDI ports, gamepads and the phone link. Lights show activity. Under a port, [+ device] adds the device connected to it, with a name and a channel. It can then be selected as the destination of a track.

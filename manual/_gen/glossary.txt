@@ -1,0 +1,35 @@
+= glossary | Glossary
+|| Term | Meaning
+| Arrangement | The bars of a project that repeat. Also the result of unrolling a session.
+| Autorepeat | The suggestion of repeats after something was drawn
+| Aux | A channel with an effect that several tracks share
+| Canvas | The area in which shapes are drawn
+| Canvas instrument | An instrument whose notes come from shapes
+| Channel | A track, an aux or [main] in the mixer
+| Chord row | The row of chords above the editors
+| Degree | The position of a note in the scale
+| Derivative | A curve calculated from a shape, by math or physics
+| Events lane | The record of what was recently played or changed
+| Exciter | The part of tg-plate that strikes the plate
+| Grid | The steps to which notes and shapes snap
+| Hotspot | A group of controls collected from the inspector
+| Insert | An effect in the path of a channel
+| Linked copy | A copy whose changes can be applied to the other copies
+| Loop | An audio file that repeats with the arrangement
+| Matrix | The list of all connections between sources and controls
+| Mixdown | An audio file calculated from the project
+| One-shot | An audio file that plays once
+| Part | A chord progression that can be played as a unit
+| Pass | One run through the arrangement
+| Pickup | The part of tg-plate that listens to the plate
+| Progression row | A series of chords in the chord sheet or chord panel
+| Scratchpad | A list of chords kept for later
+| Pulse | The setting that decides where the notes of a shape begin
+| Session | The recording of a performance
+| Shape | A line, curve, wave or brush stroke on the canvas
+| Shuffle | A regular delay of every second step
+| Structure | Song parts and rows in a sequence
+| Take | One recording, before or after it is kept
+| Transducer | The part of tg-plate that transfers sound to the plate
+| Variance | Automatic changes of a drum pattern
+| Version | A copy of a project that remembers its origin

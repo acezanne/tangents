@@ -1,0 +1,74 @@
+<section class="chapter written" id="welcome">
+<h3>Welcome screen and projects</h3>
+<p>The welcome screen appears at every start. It lists all projects and opens them. A project contains the arrangement, its sounds, its mix and its history.</p>
+
+<section id="welcome-overview">
+<h4>Overview</h4>
+<p>The first column leads to the <a href="#piano-room">piano room</a>. Its tiles marked <b class="ui">soon</b> have no function yet. To the right, under <b class="ui">your projects</b>, are the tile <b class="ui">new project</b> and one tile for each project, the most recently changed first.</p>
+<p>The buttons at the top right switch between light and dark, switch full screen on and off, and open the settings.</p>
+FIG welcome | The welcome screen with example projects. The selected project has a frame. | A grid of tiles: piano room and tutorial at the left, then new project and seven projects with small pictures of their arrangements.
+<p>From the main window, the dot at the top left returns to the welcome screen.</p>
+<table>
+<caption>Keys for changing screens</caption>
+<thead><tr><th>Key</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><kbd>cmd</kbd> <kbd>1</kbd></td><td>Welcome screen</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>2</kbd></td><td>Piano room</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>3</kbd></td><td>Main window</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>backspace</kbd></td><td>Back</td></tr>
+<tr><td><kbd>shift</kbd> <kbd>cmd</kbd> <kbd>backspace</kbd></td><td>Forward</td></tr>
+</tbody></table>
+</section>
+
+<section id="welcome-tiles">
+<h4>Project tiles</h4>
+<p>A tile shows a picture of the arrangement, the time of the last change, the name, the tempo, the key, the number of bars and the number of tracks of each kind. Its ground has the colour of the key. The tooltip adds the length, the size on disk and the size of the history.</p>
+<p>A tile states when audio files of the project are missing. A project that cannot be read is shown as <b class="ui">unreadable project</b> and cannot be opened.</p>
+<p>Versions of a project share one tile. The most recently changed version is in front. The button with the number of versions, or <kbd>e</kbd>, shows and folds them. See <a href="#versions">Versions</a>.</p>
+</section>
+
+<section id="welcome-new">
+<h4>Creating a project</h4>
+<p>Click <b class="ui">new project</b> or press <kbd>n</kbd>. The new project opens in the main window.</p>
+<table>
+<caption>Contents of a new project</caption>
+<thead><tr><th>Item</th><th>Setting</th></tr></thead>
+<tbody>
+<tr><td>Tempo</td><td>120 bpm</td></tr>
+<tr><td>Key and scale</td><td><span class="name">A</span> minor</td></tr>
+<tr><td>Length</td><td>1 bar</td></tr>
+<tr><td>Grid</td><td>1/16, shuffle 7 %</td></tr>
+<tr><td>Canvas instrument</td><td>One, named “synth”, with tg-synth and no shapes</td></tr>
+<tr><td>Drum track</td><td>One, with the kit tg-808 and a bass drum on every beat</td></tr>
+<tr><td>Effects</td><td>tg-basics on both tracks, tg-space and tg-dub on the aux returns, tg-brick on the main channel</td></tr>
+</tbody></table>
+</section>
+
+<section id="welcome-manage">
+<h4>Opening and managing projects</h4>
+<p>Click a tile to open the project. A right-click on a tile, or its <b class="ui">…</b> button, opens a menu.</p>
+<table>
+<caption>Tile menu</caption>
+<thead><tr><th>Command</th><th>Key</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">open</b></td><td><kbd>return</kbd></td><td>Opens the project</td></tr>
+<tr><td><b class="ui">new version</b></td><td><kbd>cmd</kbd> <kbd>d</kbd></td><td>Creates a version of the project</td></tr>
+<tr><td><b class="ui">show versions</b>, <b class="ui">fold versions</b></td><td><kbd>e</kbd></td><td>Shows or folds the versions</td></tr>
+<tr><td><b class="ui">bring tracks into the open project…</b></td><td></td><td>Copies tracks. Available for versions of the open project.</td></tr>
+<tr><td><b class="ui">rename</b></td><td><kbd>r</kbd></td><td>Changes the name</td></tr>
+<tr><td><b class="ui">delete</b></td><td><kbd>backspace</kbd></td><td>Deletes the project after a second click on <b class="ui">delete: sure?</b></td></tr>
+</tbody></table>
+<p class="note"><strong>Caution.</strong> A deleted project is not moved to the trash. It cannot be restored. The open project cannot be deleted.</p>
+<p>The arrow keys move the selection from tile to tile.</p>
+</section>
+
+<section id="welcome-filter">
+<h4>Filtering</h4>
+<p>Press <kbd>/</kbd> or <kbd>cmd</kbd> <kbd>f</kbd>, or click the magnifying glass, and type. Only projects whose name, key or tags contain the text are shown. <kbd>esc</kbd> closes the filter.</p>
+</section>
+
+<section id="welcome-saving">
+<h4>Saving</h4>
+<p>There is no save command. A project is saved 1.5 seconds after the last change, when another project is opened and when tangents is quit. Each project is a folder in the folder <code>projects</code> of the <a href="#install-data">data folder</a>.</p>
+</section>
+</section>

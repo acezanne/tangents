@@ -1,0 +1,14 @@
+= time-warp | Time warp and shuffle
+Shuffle delays every second grid step by the same amount. Time warp is a curve that moves notes earlier or later along the arrangement.
+
+== shuffle | Shuffle
+The slider in the toolbar sets the shuffle of the project. It applies to the grid and steps as described in <#transport:Playback, tempo and grid>. A track can have its own amount and its own grid in its [overrides].
+
+== warp | Time warp
+1. Open the automation strip of a track.
+2. Click the plus and select [time warp].
+3. Draw the curve. Above the middle, notes sound later, below it earlier. The limit is half a grid step in each direction.
+
+The strip also has a setting [shuffle], which draws a regular shuffle over the whole curve. It can then be changed in single places.
+
+Time warp is available for canvas instruments, piano roll tracks and drum tracks, not for audio tracks. A single drum row can have its own curve, which replaces that of the track. The written notes are not changed. Playback, mixdowns and exported MIDI use the shifted times.

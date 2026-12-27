@@ -1,0 +1,16 @@
+= licences | Licences and credits
+tangents is free software under the GNU General Public License, version 3 or later. The licence allows the program to be used, changed and passed on under the same terms. The text of the licence is included with the program.
+
+[credits] in the settings under [HELP & CREDITS] shows the authors, the source code address, the included material and the libraries.
+
+^ Included material
+|| Material | Used by | Licence
+| Recordings of an upright piano | tg-piano | CC0 1.0
+| General MIDI sounds | tg-mid | A licence of its own
+| Recordings of drum machines | tg-808, tg-909, tg-707, tg-606 | CC0 1.0
+| Recordings of acoustic drums | tg-live | CC0 1.0
+| Siren and air horn | tg-chop | CC0 1.0
+| Device data | MIDI out | CC BY-SA 4.0
+| Scores | Library of the piano room | Public domain or Creative Commons, noted for each piece
+
+The names of the authors are listed in [credits]. Music made with tangents belongs to the person who makes it and does not fall under the licence of the program.

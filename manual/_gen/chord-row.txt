@@ -1,0 +1,72 @@
+= chord-row | Chord row and chord panel
+The chord row above the editors changes the pitches of the instruments while they play, so that they fit a chosen chord. The written notes and shapes are not changed.
+
+== chord-choose | Choosing a chord
+The row has [off] and one chord for each degree of the scale, as roman numerals. A click selects a chord. It is also heard for one beat on the inspected instrument.
+
+|| Key | Function
+| {shift 1} to {shift 9} | Selects the chord of this degree
+| {shift} and the key at the left of {1} | Switches the chord row off
+
+During playback, the change waits for the next beat or bar, depending on the setting [timing]. The block pulses until then. A sounding note keeps its pitch until it ends, unless [held notes] is on. Choosing a chord is not an undo step, but the choice is saved with the project.
+
+The chosen chords are kept in the <#events-lane:events lane>. A song part can be made from them (see <#parts-record:Making a part>).
+
+== chord-panel | The chord panel
+The arrow at the right end of the row opens the chord panel. {esc} closes it.
+
+FIG chord-panel | The chord panel with the fifth degree chosen | The chord panel: the matrix of chords at the left, scratchpad, chord information and transition settings at the right
+
+The matrix has a column for each degree and a row for each kind of chord.
+
+|| Row | Content
+| [triad] | Three notes of the scale
+| [7th], [9th], [11th], [13th] | Further notes of the scale added
+| [sus2], [sus4] | The second or fourth in place of the third
+| [borrowed], [leading], [opposite] | Chords from outside the scale
+
+Rows that would repeat another row in the chosen scale are left out.
+
+^ Settings under the matrix
+|| Setting | Function
+| [inversion] | Which chord note is the lowest
+| [voicing] | [shell] leaves out notes of large chords, [full] uses all
+| [held notes] | Notes already sounding move through a lead-in too
+| [play on hover] | A chord sounds when the pointer rests on it
+
+The right side has two tabs. [CHORD INFO] shows the chord under the pointer, or else the chosen one, with its name, notes, staff, fingering and keyboard. [PARTS & STRUCTURES] is described in <#parts-tab:Parts and structures>.
+
+== scratchpad | The scratchpad
+The scratchpad is a list of chords kept with the project. Its chords keep their root when the key changes.
+
+- Drag a chord from the matrix to add it.
+- Drag it inside the scratchpad to move it. A right-click offers [move left], [move right] and [remove].
+- The button beside the arrow at the right end of the chord row shows the chords of the scratchpad in the row, in place of those of the key. The keys then select these chords.
+
+== chord-transition | Transitions
+The block [transition] sets how a chord takes effect.
+
+|| Setting | Function
+| [depth] | How many of the affected notes move. At low values, only those that land on the root; then the fifth, the third and the rest.
+| [velocity dimming] | A note about to move plays more quietly until it has moved
+| [rule] | How a note finds its new pitch, see below
+| [pin lowest to root] | The lowest instrument plays the root
+| [timing] | The change comes in [now], at the [next beat] or at the [next bar]
+| [lead-in] | Before the change, notes walk to the new chord through the scale: [off], 1/8, 1/4 or a [custom] length
+
+|| Rule | Effect
+| [snap] | Moves each note to the nearest note of the chord
+| [shift] | Moves each note along the scale by the degree of the chord
+| [shift + snap strong] | Shifts all notes; those on a beat or at least one beat long also snap
+
+The settings apply to the whole project. Each chord of a part or row can have its own instead: open [PARTS & STRUCTURES], click the chord and change the block. The cross in the block returns to the settings of the project. While [apply globally] is on, the project settings are used for every chord. The chords keep their own settings, which apply again when it is switched off.
+
+These settings can be automated (see <#automation:Automation lanes>).
+
+== chord-role | The role of an instrument
+Each instrument has a chord role. It is set in the [overrides] of its inspector, in the row [chords].
+
+|| Role | Effect
+| [follow] | Plays the chord as described above
+| [root only] | Plays the bass note of the chord
+| [ignore] | Stays as written

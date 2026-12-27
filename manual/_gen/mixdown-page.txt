@@ -1,0 +1,36 @@
+= mixdown-page | Mixdowns and the session page
+A mixdown is an audio file calculated from the project. A session has a page of its own on which it can be played, viewed and exported.
+
+== mixdown-create | Creating a mixdown
+1. Click the export button in the toolbar. The panel [create mixdown] opens.
+2. Select [arrangement], [part] or [structure]. For a part or structure, also select which one.
+3. Set the [repeats], from 1 to 64.
+4. Click [create mixdown…] and choose a place for the file.
+
+FIG mixdown | Creating a mixdown of a part | The panel create mixdown with part selected, below it the parts, the repeats and the length
+
+- The file is a WAV file with 24 bits. The sound rings out for up to 10 seconds after the end.
+- A mixdown of a part or structure plays it from its start, with the arrangement repeating below it. It ends with the last repeat.
+- If [arrangement] is selected while a part plays, the part is included.
+- Stopped tracks are left out. Controllers keep the position they have at the start.
+- The mastering of the main channel is included.
+
+The mixdowns of a project are listed in the <#project-panel:project panel> and in the <#history-timeline:history>.
+
+== session-page | The page of a session
+FIG session | The page of a session with the mastering panel | A session page with name, date, three pictures of the recording, buttons for export and unrolling, and the mastering panel at the right
+
+|| Element | Function
+| Name | Can be edited
+| Upper strip | The sound, coloured by frequency bands
+| Middle strip | [spectrum], [notes] or [loudness]
+| Lower strip | Notes and hits of the tracks, with the chords and parts
+| [add a to-do] | Notes a task, optionally at the current time
+| [export audio…] | See <#export:Export>
+| [unroll into an arrangement] | See <#arrangement:Arrangement view>
+| [delete] | Deletes the session, after a second click
+
+A click in a strip moves the playhead. The slider beside a strip zooms it vertically; {cmd} and the wheel zoom all strips in time.
+
+== session-loop | Playback and loop
+The transport in the toolbar plays the session. A drag in the ruler above the strips sets a loop area. Its ends resize it, its middle moves it, a double-click removes it. With the loop button on, playback repeats the area. With it off, playback ends at its end. An export ignores the loop area.

@@ -1,0 +1,156 @@
+= effects | Effects
+Effects are added in the tab [FX] of the inspector with [add fx]. The signal goes through them from top to bottom. Every control can be automated. tg-plate can be used as an effect too (see <#tg-plate:tg-plate>).
+
+Most effects have one or two pads. Drag the dot; with {shift}, it moves more finely. A double-click returns it to its default.
+
+== tg-basics | tg-basics
+tg-basics is a channel strip. Every new track has one. At its defaults it does not change the sound.
+
+|| Control | Function
+| [eq] | Equalizer with three to five bands
+| [hp], [lp] | High-pass and low-pass filter
+| Pad [compress] | From gentle to hard across, amount upwards
+| [auto makeup] | Compensates the level lost by the compressor. Off: [mkup] sets a fixed amount.
+| Pad [modulate] | Rate across, depth upwards, for [phaser], [flanger] or [chorus]
+| [sat] | Saturation, from warmth to distortion
+
+^ Working in the equalizer
+|| Action | Result
+| Drag a band | Changes frequency and gain
+| Wheel or {alt} drag on a band | Changes its width
+| Click an empty place | Adds a band
+| Right-click a band, or drag it out | Removes it
+| Double-click a band | Sets its gain to 0 dB
+
+The switch [channel], [send] selects what is edited: the sound of the channel, or only the signal it sends to the aux channels. For the send, [pre] and [post] set whether the signal is taken before or after the fader.
+
+== tg-brick | tg-brick
+tg-brick makes a mix louder without exceeding −1 dBTP. It is a mastering effect for the main channel.
+
+|| Control | Function
+| Pad, upwards | How much louder, up to 24 dB. At the bottom, the sound is unchanged.
+| Pad, across | From clean to hard
+| [lufs] | Shows the loudness
+| [premium] | Adds a chain in front of the limiter
+
+[premium] adds an equalizer, compression in three bands, [tape], [width] and [mono <], below which the bass is mono. Switching it interrupts the sound for a moment.
+
+== tg-chop | tg-chop
+tg-chop repeats and changes slices of the sound that was just played. While its controls are at rest, the sound passes unchanged.
+
+|| Control | Function
+| Pad [pitch · move] | Upwards and downwards: pitch, up to one octave. Across: moves the slice back or forward in quarter notes.
+| Pad [repeat · shape], across | Repeats a slice, in even steps at the left (1/4 to 1/64) and in triplets at the right (1/4 to 1/32)
+| Pad [repeat · shape], upwards | A gate that leaves only the loud parts
+| Pad [repeat · shape], downwards | A phaser. At the very bottom, the aux sends are raised as well.
+| [lp], [hp] | Filters
+| [l1], [r1] | Play a sample while held. The folder button loads another file.
+| [spring] | On: the dots return to the middle when released
+| [gyro → sends] | Tilting a gamepad that supports it moves the aux sends
+
+With the gamepad button, the sticks move the pads, the triggers the filters, and the bumpers play the samples.
+
+== tg-dub | tg-dub
+tg-dub is a tape echo with a spring reverb.
+
+|| Control | Function
+| Pad, across | Speed of the tape. With [sync], a note value.
+| Pad, upwards | How often the echo repeats. Near the top it goes on by itself.
+| [heads] | Which playback heads sound, with or without the spring
+| [hold] | Repeats what is on the tape and records nothing new
+| [spring], [drive], [tone] | Amount of reverb, saturation and brightness
+| [wow], [noise] | Variations of the speed, and tape noise
+| [width], [mix] | Stereo width, up to alternating echoes, and the share of the effect
+
+== tg-duck | tg-duck
+tg-duck lowers the level whenever a selected track plays a note, for example a bass under each hit of the bass drum. It reacts to the notes, not to the sound. A muted track therefore still works as the source.
+
+|| Control | Function
+| [ducked by] | The track, and the drum row or note
+| Pad [duck] | Length of the return across, depth upwards. With [sync], the length is a note value.
+| Pad [shape] | Across: starts before, on or after the hit. Upwards: from a quick to a slow return.
+| [hold] | How long the level stays down
+| [velocity] | Soft hits lower the level less
+| [low] | Only frequencies below this value are lowered
+| [mix] | The share of the effect
+
+== tg-match | tg-match
+tg-match brings the tonal balance, loudness and stereo width of a mix closer to those of a reference file. It is a mastering effect and is placed before tg-brick.
+
+1. Click [choose…] and select the reference file. It is analysed as a whole.
+2. In a project, play the arrangement and click [listen 20 s]. On the page of a session, click [analyse].
+3. Adjust the settings.
+
+|| Control | Function
+| [amount] | The share of the correction
+| [smooth] | How closely the correction follows the difference
+| [limit] | The largest boost or cut
+| [width] | How much of the stereo width is matched
+| [low], [high] | The range that is corrected
+| [level] | Whether the loudness is matched
+
+The picture shows the spectrum of the mix and of the reference, and the correction. The analysis is saved with the project. The reference file is not needed afterwards.
+
+== tg-space | tg-space
+tg-space is a reverb that uses recorded or generated rooms.
+
+|| Control | Function
+| Name of the room | Selects a room. [custom… (or drop a file)] loads an impulse response from an audio file.
+| Pad | Size across, decay upwards
+| [length] | Cuts the room off
+| [pre-delay] | The time before the reverb starts
+| [low cut], [high cut] | Filters of the reverb
+| [width], [mix] | Stereo width and share of the effect
+
+[credits] shows the origin of the room.
+
+== tg-stack | tg-stack
+tg-stack models a tube guitar amplifier with a speaker. A gain stage and two pedals are placed before the amplifier.
+
+FIG stack | tg-stack with both pedals on | The panel of tg-stack: a warning line, the gain slider, switches for auto-wah and fuzz, the pads bite, nerve, sweep and motion, and below them the pads and sliders of the amplifier
+
+! Note. High settings can be very loud. The hatched red parts of the controls mark them.
+
+^ Before the amplifier
+|| Control | Function
+| [gain] | A gain stage from −11 to 11, 4 dB for each step. High values distort. At 0 it has no effect.
+| [auto-wah], [fuzz] | Switch the pedals on. Their controls are only shown while they are on.
+| [wah first], [fuzz first] | The order of the pedals
+
+^ Auto-wah: a filter that follows the loudness
+|| Control | Function
+| Pad [sweep] | Sensitivity across, resonance upwards
+| Pad [motion] | Across: how slowly the filter returns. Upwards: where it starts.
+| [mode] | The kind of filter: [low], [band], [high], or [mix] with the unfiltered sound
+| [lo], [hi] | A low or a high range
+| [up], [down] | The direction of the movement
+| [boost] | Also raises the level of the sound with the sensitivity
+
+^ Fuzz: strong distortion
+|| Control | Function
+| Pad [bite] | Drive across. Upwards, a gate that cuts notes off as they fade.
+| Pad [nerve] | Across: how much the attack is held back. Upwards: from a starved to a steady supply. In the hatched area, the pedal squeals by itself.
+| [level] | The output level of the pedal
+
+^ Amplifier
+|| Control | Function
+| Pad [volume] | The volumes of the normal channel across and of the bright channel upwards
+| Pad [tone] | Bass across, treble upwards
+| [mid], [pres] | Middle and presence
+| [input] | Level before the first tube, from −12 to 24 dB
+| [mstr] | Output level. It does not change the distortion.
+| [speaker] | The speaker and microphone, or [off]
+| [room feedback] | Held notes turn into feedback; [intensity] sets how easily
+| [condition] | The age of the amplifier, from [mint] to [trash]
+
+The tuning fork in the header opens a tuner. With the gamepad button, a gamepad moves the controls of the amplifier around their current position. Projects that used this effect under its former name still open with it.
+
+== tg-tune | tg-tune
+tg-tune corrects the pitch of a voice.
+
+|| Control | Function
+| Pad [pitch] | Speed of the correction across, strength upwards
+| Pad [voice] | Across: from a natural to a synthetic voice. Upwards: from clean to audible steps.
+| [override] | Uses a key and scale of its own instead of those of the project
+
+The pad [pitch] shows the sung line and the corrected line.

@@ -1,0 +1,42 @@
+= song-parts | Song parts
+A song part is a chord progression with a length of its own. While it plays, the arrangement repeats and follows its chords, keys and scales. Parts are named A, B, C and so on.
+
+== parts-record | Making a part
+A part is made from chords that were played, or from a progression row.
+
+1. Start playback and select chords in the chord row. The <#events-lane:events lane> keeps them, and changes of key and scale too.
+2. Drag over these chords in the events lane. The upper half selects beats, the lower half bars. The section repeats.
+3. Click [apply]. If the section contains only chords, they become the next part. Otherwise, select [chords → part A]; the entry has the letter of the next part.
+
+Making the part is one undo step. The arrow at a progression row makes a part as well.
+
+== parts-play | Playing parts
+The parts and structures are at the right of the chord row. A click plays one. The keys {alt 1} to {alt 9} do the same for the first nine parts.
+
+- During playback, the part starts at the next bar, or as set by [timing].
+- When stopped, playback starts at once.
+- The cross beside the parts, or {alt} and the key at the left of {1}, stops the part. The arrangement continues without chords.
+- Choosing a chord by hand also stops the part.
+
+A right-click offers [rename] and [delete].
+
+== parts-tab | Parts and structures
+The tab [PARTS & STRUCTURES] in the chord panel shows the parts, progression rows and structures of the project.
+
+FIG parts-tab | Parts, rows and structures in the chord panel | The chord panel with the parts and structures tab open: parts A and B, two rows, and the automation of part A listed
+
+- Drag chords from the matrix or the scratchpad into a part or row, or from one to another. Length and transition are kept.
+- Click a chord to hear it and to give it its own transition (see <#chord-transition:Transitions>).
+- [+ row] and [+ structure] add an element. The arrow at a row makes it a part.
+- The small curve at a part shows how many automations are tied to it. A click lists them.
+
+== parts-automation | Automation tied to parts
+An automation can be limited to certain parts. It then acts only while one of these parts plays, also inside a structure. Otherwise the control follows its other automation or keeps its own value.
+
+1. Open the matrix window.
+2. Click [parts: all] in a row.
+3. Select the parts.
+
+When a recorded movement is applied from the events lane while a part plays, the menu offers to tie it to this part.
+
+A part or structure can also be exported by itself (see <#mixdown-page:Mixdowns>).

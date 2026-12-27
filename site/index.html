@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tangents</title>
+<meta name="description" content="tangents: a delightful and unique neodaw. try an early alpha build for macos, windows and linux.">
+<meta name="color-scheme" content="dark">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1,2&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<canvas id="line" aria-hidden="true"></canvas>
+<div class="fade" aria-hidden="true"></div>
+<canvas id="logo" aria-hidden="true"></canvas>
+<a class="homeward" href="#home" aria-label="tangents, home"></a>
+
+<main>
+  <section class="home wrap" id="home">
+  <h1 id="mark">tangents</h1>
+
+  <blockquote class="quote">
+    <p>“If the tools do not exist, you are spiritually obliged to create them”</p>
+    <cite>lorde</cite>
+  </blockquote>
+
+  <!-- The download links: set each href to the build's address when there is one. -->
+  <ul class="downloads">
+    <li><a href="#" data-platform="macos" aria-disabled="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
+      <span>macos<small>apple silicon + intel</small></span></a></li>
+    <li><a href="#" data-platform="windows" aria-disabled="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
+      <span>windows<small>x86_64</small></span></a></li>
+    <li><a href="#" data-platform="linux" aria-disabled="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
+      <span>linux<small>x86_64</small></span></a></li>
+  </ul>
+  <p class="note" id="soon" hidden>downloads open soon</p>
+
+  <div class="about">
+    <figure class="glamour">
+      <div class="split">
+        <img src="shots/tangents-dark.png" width="2880" height="1800" draggable="false" alt="tangents in its dark look: curves in note colours on the canvas, an audio track and a piano roll track folded to a line each, a drum beat at the bottom, and tg-plate's controls in the inspector">
+        <img class="light" src="shots/tangents-light.png" width="2880" height="1800" draggable="false" alt="the same project in the light look">
+        <div class="bar" role="slider" tabindex="0" aria-label="dark and light look" aria-valuemin="0" aria-valuemax="100" aria-valuenow="66" aria-valuetext="66% dark"></div>
+      </div>
+    </figure>
+    <p class="info">try an early alpha build of tangents, a delightful and unique neodaw for the ascension era (now).</p>
+    <a class="enter" href="#tour/canvas"><i class="dot" aria-hidden="true"></i><span>take a feature tour</span></a>
+  </div>
+  </section>
+
+  <div class="tour" id="tour" role="group" aria-label="feature tour">
+  <section class="stop" id="tour/canvas" aria-labelledby="t-canvas">
+    <div class="words">
+      <h2 id="t-canvas"><span class="count">1 / 14</span>canvas for drawing and transforming musical shapes</h2>
+      <p>lorem ipsum aux sends sit amet, consectetur oscillator elit. vivamus in glissando curvam, sed do eiusmod portamento ut labore et sidechain magna. nulla facilisi quantize; donec wavetable non tempus, praesent legato in lacus. ut enim ad minim velocity, quis nostrud crescendo ullamco nisi ut aliquip ex bezier commodo resonat.</p>
+    </div>
+    <figure><img class="shot" src="shots/canvas.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the canvas with six shapes in note colours selected at once, their points and transform box showing, above a drum grid"></figure>
+  </section>
+  <section class="stop" id="tour/tracks" aria-labelledby="t-tracks">
+    <div class="words">
+      <h2 id="t-tracks"><span class="count">2 / 14</span>midi and audio tracks with plugin support</h2>
+      <p>dolor sit bus compressor, consectetur headroom elit. fusce sub mixum in fader pretium, nec latency compensata sed vehicula. integer waveform ligula, a transient posuere dither. pellentesque gain staging ante ipsum primis, et in faucibus plugin scan perpetuum. aenean crossfade non clicka, non popa, amen.</p>
+    </div>
+    <figure><img class="shot" src="shots/tracks.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="drawn curves on top, two audio tracks with their waveforms and a piano roll with coloured notes beneath them"></figure>
+  </section>
+  <section class="stop" id="tour/arrangement" aria-labelledby="t-arrangement">
+    <div class="words">
+      <h2 id="t-arrangement"><span class="count">3 / 14</span>streamlined interface for developing ideas into dynamic, evolving arrangements</h2>
+      <p>in principio erat loop, et loop erat octo barrum. sed ut perspiciatis breakdown, unde omnis riser natus error sit. nemo enim ipsam dropum quia voluptas; neque porro filter sweep est, qui dolorem outro quia dolor. temporibus autem snare roll, itaque earum rerum hic tenetur una barra plus.</p>
+    </div>
+    <figure><img class="shot" src="shots/arrangement.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="an arrangement of twenty-four bars: four tracks of blocks, a volume curve drawn under the first and a loop area over bars five to eight"></figure>
+  </section>
+  <section class="stop" id="tour/chords" aria-labelledby="t-chords">
+    <div class="words">
+      <h2 id="t-chords"><span class="count">4 / 14</span>intuitively experiment with different scales and chords</h2>
+      <p>quis custodiet ipsos chordas? cras dapibus suspended fourth, vivamus elementum semper tritonus. aenean vulputate dorian eleifend tellus, sed inversio prima leo ligula. maecenas voicing nec odio et ante tincidunt tempus; donec vitae modal interchange. si dubitas, adde nonam. si etiam dubitas, voca id jazz.</p>
+    </div>
+    <figure><img class="shot" src="shots/chords.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the chord panel: a table of coloured chords beside a staff, a fretboard and a keyboard showing e minor seventh"></figure>
+  </section>
+  <section class="stop" id="tour/history" aria-labelledby="t-history">
+    <div class="words">
+      <h2 id="t-history"><span class="count">5 / 14</span>unlimited undo, advanced project relations and versioning</h2>
+      <p>errare humanum est, undo divinum. nam libero tempore, cum soluta nobis est revisio finalis, finalis duo, finalis vere finalis. ut wet signal ad dryum revertitur, sic omnia snapshot in saecula. quidquid bounce in furcam, manet in memoria; nihil deletum, nihil clippatum, et mixdown prior semper melior erat.</p>
+    </div>
+    <figure><img class="shot" src="shots/history.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the project's history as a line of steps with a fork and two mixdowns on it, beside the canvas it leads to"></figure>
+  </section>
+  <section class="stop" id="tour/modulation" aria-labelledby="t-modulation">
+    <div class="words">
+      <h2 id="t-modulation"><span class="count">6 / 14</span>flexible modulation and automation</h2>
+      <p>omnia moventur, LFO movet omnia. sed envelope sequitur attackum, decay, sustain, et tandem release in pace. curabitur cutoff sinusoidalis ad resonantiam, phasellus phaser in phase inversa. etiam sample and hold rhoncus, maecenas depth centum percentum nimis est. nunc macro unum, mox macros octo, denique matrix tota tremolat.</p>
+    </div>
+    <figure><img class="shot" src="shots/modulation.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="five automation curves woven across a lane, and a filter pad covered by the figure its two curves draw"></figure>
+  </section>
+  <section class="stop" id="tour/controllers" aria-labelledby="t-controllers">
+    <div class="words">
+      <h2 id="t-controllers"><span class="count">7 / 14</span>built-in support for gamepads and remote control web interface</h2>
+      <p>veni, vidi, vibravi. pollex sinister cutoffum tenet, pollex dexter grain density regit. lorem trigger ipsum aftertouch, consectetur dead zone adipiscing. telephonum in manu, filter in caelo; per wifi ad astra, cum jitter minimo. nunc est ludendum, nunc pede libero sustain pedal pulsanda, et feedback hapticum in palma.</p>
+    </div>
+    <figure><img class="shot" src="shots/controllers.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the performance panel with a pad, a slider and a code to scan with a phone, and a noise synth whose sticks and triggers are held by a gamepad"></figure>
+  </section>
+  <section class="stop" id="tour/instruments" aria-labelledby="t-instruments">
+    <div class="words">
+      <h2 id="t-instruments"><span class="count">8 / 14</span>custom fx and instruments</h2>
+      <p>faber est suae quisque distortionis. proin saturator ligula, in tape hiss aliquam wow et flutter. suspendisse plate reverb potenti, sed predelay viginti millisecondarum. quisque ring modulator non harmonicus, vestibulum bitcrusher ante octo bittorum. additur spring, additur malleus, additur lignum: fiat sonus, et neighborus queritur.</p>
+    </div>
+    <figure><img class="shot" src="shots/instruments.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="tg-workshop: a wooden board on springs with a steel rod, two mallets and two pickups, built from parts"></figure>
+  </section>
+  <section class="stop" id="tour/livecoding" aria-labelledby="t-livecoding">
+    <div class="words">
+      <h2 id="t-livecoding"><span class="count">9 / 14</span>livecoding patterns integration</h2>
+      <p>cogito, ergo eval. lorem cyclus ipsum euclidean, tres pulsus in octo gradibus sit amet. parenthesis aperta, parenthesis clausa, parenthesis oblita: silentium. donec polymeter fast duo, slow quattuor, reverse quisque quarta barra. in vivo codice nemo semicolon audit, sed omnes hihat audiunt. saltate ad syntaxin.</p>
+    </div>
+    <figure><img class="shot" src="shots/livecoding.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="a line of pattern code in the inspector and its notes shown dotted among the canvas's shapes"></figure>
+  </section>
+  <section class="stop" id="tour/cli" aria-labelledby="t-cli">
+    <div class="words">
+      <h2 id="t-cli"><span class="count">10 / 14</span>rich cli interface for humans and/or agents</h2>
+      <p>lorem stdin ipsum stdout, dolor sit pipe. homo sapiens et machina loquens eundem bounce petunt: exit codex nullus, omnia bene. sed flag brevis, flag longa, nec mouse nec fenestra. praesent batch render nocturnus, dum producer dormit, loudness integrata metitur. agens probus interrogat tempo prius quam mutat snare.</p>
+    </div>
+    <figure class="shot term" tabindex="0" aria-label="the command line's help, shortened, and a drum pattern checked"><pre><b>$</b> <em>tangents --help</em>
+tangents: make and edit music sketches from the command line
+
+Usage: tangents [OPTIONS] &lt;COMMAND&gt;
+
+Commands:
+  <i>project</i>     List, make, version and describe projects
+  <i>state</i>       Everything about a project in one dump
+  <i>tempo</i>       Print or set the tempo in bpm (40 to 240)
+  <i>track</i>       Add or list tracks
+  <i>undo</i>        Undo the project's last step
+  <i>bounce</i>      Render the arrangement offline to a WAV file and measure it
+  <i>render</i>      What plays, as text: each track's notes and drum hits, bar by bar
+  <i>screenshot</i>  A picture of the project as the app shows it (drawn offscreen)
+  <i>guide</i>       A one-page guide for agents
+  ...
+
+<b>$</b> <em>tangents pattern check 'bd(3,8), ~ cp, hh*8' --kind drums</em>
+ok: 12 event(s) in the first bar, repeats every 1 bar(s)
+  bd@0 hh@0 hh@0.125 hh@0.25 bd@0.375 hh@0.375 cp@0.5 hh@0.5 ...</pre></figure>
+  </section>
+  <section class="stop" id="tour/open" aria-labelledby="t-open">
+    <div class="words">
+      <h2 id="t-open"><span class="count">11 / 14</span>cross-platform, free and open source</h2>
+      <p>libera me, dongle, de licentia aeterna. omnia platformae in partes tres divisa est, et sample rate una. duis aute kernel dolor in buffer velit esse, sexaginta quattuor samples sine crackle. fork licet, patch licet, commit messagium honestum laudatur. gratis ut in cervisia, gratis ut in oratione, gratis ut in feedback.</p>
+    </div>
+    <figure class="shot open"><strong>macos</strong><strong>windows</strong><strong>linux</strong><small>free and open source, gpl 3.0 or later</small></figure>
+  </section>
+  <section class="stop" id="tour/physical-modeling" aria-labelledby="t-physical-modeling">
+    <div class="words">
+      <h2 id="t-physical-modeling"><span class="count">12 / 14</span>physical modeling</h2>
+      <p>lorem lamina cuprea, dolor sit exciter. malleus cadit, modes resonant, partialia inharmonica per metallum currunt. sed damping parvum, sustain magnum; vestibulum pickup prope marginem clarius sonat. quid est aurum? quid est vitrum? muta materiam, muta mundum. nulla samples hic, tantum physica, eigenvalues, et unus vicinus perterritus.</p>
+    </div>
+    <figure><img class="shot" src="shots/physical-modeling.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="tg-plate: a sheet of brushed copper floating over the canvas, a spring mallet above it and two pickups on it, its materials listed below"></figure>
+  </section>
+  <section class="stop" id="tour/mastering" aria-labelledby="t-mastering">
+    <div class="words">
+      <h2 id="t-mastering"><span class="count">13 / 14</span>integrated mastering</h2>
+      <p>fortius, altius, limitius. integer true peak minus unum decibelum, nec plus ultra. lorem loudness ipsum integrata, sed dynamica in pace requiescat. donec multiband glue leniter, praesent stereo width non ad infinitum. ceiling tenet, dither cadit sicut nix. auditor in curru dicit: sonat bene. auditor in telephono: ubi est bassus?</p>
+    </div>
+    <figure><img class="shot" src="shots/mastering.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="a recorded session's page: its waveform and spectrum with the playhead part way, the mastering chain in a panel on the right"></figure>
+  </section>
+  <section class="stop" id="tour/piano-room" aria-labelledby="t-piano-room">
+    <div class="words">
+      <h2 id="t-piano-room"><span class="count">14 / 14</span>piano room</h2>
+      <p>in camera obscura clavichordium sedet. lorem candela ipsum, dolor sit una corda. nulla notificatio, nullus grid, tantum hammer noise et reverberatio longa. sed sustain pedal quassat aerem, metronomus tacet modeste. nocturne in si vel in dubio; claude ianuam, aperi velocity curve, et mane usque ad ultimum decay.</p>
+      <div class="steps"><a href="#home">back to the start</a></div>
+    </div>
+    <figure><img class="shot" src="shots/piano-room.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the piano room: an upright piano drawn in white lines on a dark floor between two candles, the notes just played trailing below"></figure>
+  </section>
+  </div>
+</main>
+
+<nav class="rail" aria-label="feature tour">
+  <button class="prev" type="button" aria-label="previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 8 12l6.5 7"/></svg></button>
+  <a class="bead" href="#tour/canvas"><span>canvas</span></a>
+  <a class="bead" href="#tour/tracks"><span>tracks</span></a>
+  <a class="bead" href="#tour/arrangement"><span>arrangements</span></a>
+  <a class="bead" href="#tour/chords"><span>scales and chords</span></a>
+  <a class="bead" href="#tour/history"><span>undo and versions</span></a>
+  <a class="bead" href="#tour/modulation"><span>modulation</span></a>
+  <a class="bead" href="#tour/controllers"><span>gamepads and remote</span></a>
+  <a class="bead" href="#tour/instruments"><span>fx and instruments</span></a>
+  <a class="bead" href="#tour/livecoding"><span>livecoding</span></a>
+  <a class="bead" href="#tour/cli"><span>cli</span></a>
+  <a class="bead" href="#tour/open"><span>open source</span></a>
+  <a class="bead" href="#tour/physical-modeling"><span>physical modeling</span></a>
+  <a class="bead" href="#tour/mastering"><span>mastering</span></a>
+  <a class="bead" href="#tour/piano-room"><span>piano room</span></a>
+  <button class="next" type="button" aria-label="next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5 16 12l-6.5 7"/></svg></button>
+</nav>
+
+<script src="site.js"></script>
+</body>
+</html>

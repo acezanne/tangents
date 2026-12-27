@@ -1,0 +1,96 @@
+<section class="chapter written" id="transport">
+<h3>Transport, tempo and grid</h3>
+<p>The controls for playback, tempo and grid are in the toolbar. The loop region is set in the ruler, and the length of the arrangement at the right of the canvas.</p>
+
+<section id="transport-play">
+<h4>Playback</h4>
+<table>
+<thead><tr><th>Control</th><th>Key</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td>Play button</td><td><kbd>space</kbd></td><td>Starts and pauses playback</td></tr>
+<tr><td><b class="ui">to the start</b></td><td><kbd>home</kbd> or <kbd>cmd</kbd> <kbd>←</kbd></td><td>Moves the playhead to the start</td></tr>
+<tr><td><b class="ui">loop on</b>, <b class="ui">loop off</b></td><td><kbd>cmd</kbd> <kbd>l</kbd></td><td>Repeats the arrangement (default), or stops at its end</td></tr>
+<tr><td><b class="ui">follow playhead</b></td><td></td><td>On (default): the view moves on when the playhead leaves it</td></tr>
+</tbody></table>
+<p>A click in the ruler moves the playhead. With the loop off, playback stops at the end of the arrangement and begins again at the start.</p>
+<p>The loop switch is saved with the project. The follow switch applies to all projects. Neither is an undo step.</p>
+</section>
+
+<section id="transport-region">
+<h4>Loop region</h4>
+<p>A loop region limits playback to a part of the arrangement. Drag in the ruler to create one. Everything outside it is dimmed in all editors and can still be edited.</p>
+FIG loop | A loop region over the two middle beats of the first bar. The parts outside it are dimmed. | A bar with two end handles in the ruler above the canvas; the strokes to the left and right of it are darker.
+<table>
+<caption>Changing the loop region</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Drag an end</td><td>Changes the start or the end</td></tr>
+<tr><td>Drag the bar between the ends</td><td>Moves the region</td></tr>
+<tr><td>Double-click the bar</td><td>Removes the region</td></tr>
+</tbody></table>
+<p>The region snaps to the grid. With snap off or <kbd>alt</kbd> held, it can be placed freely.</p>
+<p>If playback is started before the region, it runs into the region and then repeats it. If it is started after the region, it begins at the start of the region. A mixdown contains the whole arrangement, a song part or a structure, regardless of the loop switch and the loop region.</p>
+</section>
+
+<section id="transport-tempo">
+<h4>Tempo</h4>
+<p>The tempo ranges from 40 to 240 bpm. It applies to the whole project.</p>
+<table>
+<caption>Changing the tempo</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Click the number and type</td><td>Sets the value</td></tr>
+<tr><td>Click an arrow, or turn the wheel over the number</td><td>Changes it by 1 bpm</td></tr>
+<tr><td>Drag the number up or down</td><td>Changes it by 1 bpm for every 4 points; with <kbd>shift</kbd>, by 0.1 bpm for every 2 points</td></tr>
+</tbody></table>
+<p>The lock beside the tempo marks a tempo as decided. It does not prevent changes. While it is on, any other tempo counts as temporary: the lock is shown open in the accent colour, and a click on it returns to the locked tempo. The lock is saved with the project.</p>
+</section>
+
+<section id="transport-grid">
+<h4>Grid and snap</h4>
+<p>The grid sets the length of one step in all editors. A bar always has four beats. There is no control for the time signature.</p>
+FIG transport | The right part of the toolbar with the grid menu open. | Record, play, start, loop and follow buttons, key, scale, tempo and grid; below the grid value a menu from 1/1 to 1/16t with a field for 1 to 67 steps.
+<table>
+<caption>Grid values</caption>
+<thead><tr><th>Value</th><th>Steps per bar</th></tr></thead>
+<tbody>
+<tr><td>1/1, 1/2, 1/4, 1/8, 1/16 (default), 1/32</td><td>1, 2, 4, 8, 16, 32</td></tr>
+<tr><td>1/8t, 1/16t</td><td>12, 24 (triplets)</td></tr>
+<tr><td><b class="ui">steps a cycle</b></td><td>A typed number from 1 to 67</td></tr>
+</tbody></table>
+<p>The magnet button or <kbd>s</kbd> switches snap on and off. When snap is on, shapes, notes and regions are placed on the grid.</p>
+</section>
+
+<section id="transport-shuffle">
+<h4>Shuffle</h4>
+<p>The shuffle slider ranges from 0 to 100 %. A new project has 7 %. Shuffle delays every second sixteenth note during playback. At 100 %, the delay is half a sixteenth. At about two thirds, the result is a triplet feel. The notes stay where they are written.</p>
+<p>Shuffle is not an undo step.</p>
+<p>A track can have its own key, scale, grid and shuffle, a drum track its own grid and shuffle. These are set under <b class="ui">overrides</b> in the inspector. See <a href="#time-warp">Time warp and shuffle</a>.</p>
+</section>
+
+<section id="transport-length">
+<h4>Length of the arrangement</h4>
+<p>The arrangement is 1 to 999 bars long. The button <b class="ui">+/-</b> at the right of the canvas opens six commands.</p>
+<table>
+<thead><tr><th>Command</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">+1</b></td><td>Adds a copy of the last bar</td></tr>
+<tr><td><b class="ui">+4</b></td><td>Adds four copies of the last bar</td></tr>
+<tr><td><b class="ui">×2</b></td><td>Repeats the whole arrangement</td></tr>
+<tr><td><b class="ui">/2</b></td><td>Keeps the first half. Not available for an odd number of bars.</td></tr>
+<tr><td><b class="ui">−1</b>, <b class="ui">−4</b></td><td>Removes one or four bars at the end</td></tr>
+</tbody></table>
+<p>Each command is one undo step. Playback continues. Copies are linked to their originals. See <a href="#groups-links">Groups and linked copies</a>.</p>
+</section>
+
+<section id="transport-one">
+<h4>Moving the start</h4>
+<p>The first beat of the arrangement can be moved to another place. The material before that place continues at the end.</p>
+<ol>
+<li>Move the playhead to the new start.</li>
+<li>Right-click the handle of the playhead in the ruler.</li>
+<li>Select <b class="ui">make this the 1</b>, or <b class="ui">set the 1 to the nearest bar</b>.</li>
+</ol>
+<p>The change is one undo step. In some cases it is not possible, for example while a song part plays or when a track has a code pattern. A message then gives the reason.</p>
+</section>
+</section>

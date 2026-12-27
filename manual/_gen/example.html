@@ -1,0 +1,264 @@
+<section class="chapter written" id="canvas-drawing-tools">
+<h3>Canvas drawing tools</h3>
+<p>The canvas is the editor on which notes are drawn as shapes. Time runs from left to right. The vertical position is a degree of the current scale. A shape is kept as a curve, and the notes it plays are derived from that curve. This chapter describes the tools that create, select and cut shapes.</p>
+
+<section id="drawing-overview">
+<h4>Overview of the tools</h4>
+<p>The tools are in the tool rail at the left of the window, below the toolbar. One tool is active at a time. The active tool is lit. The brush is active when tangents is first started.</p>
+<table>
+<caption>Tools in the tool rail, from top to bottom</caption>
+<thead><tr><th>Tool</th><th>Key</th><th>Function</th><th>Pointer action</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">select · move</b></td><td><kbd>v</kbd></td><td>Selects, moves and transforms shapes</td><td>Click or drag</td></tr>
+<tr><td><b class="ui">brush</b></td><td><kbd>b</kbd> or <kbd>d</kbd></td><td>Draws a freehand stroke</td><td>Drag</td></tr>
+<tr><td><b class="ui">line</b></td><td><kbd>l</kbd></td><td>Draws a straight line</td><td>Drag</td></tr>
+<tr><td><b class="ui">curve</b></td><td><kbd>c</kbd></td><td>Places a curve point by point</td><td>Click or drag for each point</td></tr>
+<tr><td><b class="ui">wave</b></td><td><kbd>w</kbd></td><td>Draws a periodic or random wave</td><td>Drag a box</td></tr>
+<tr><td><b class="ui">block chord</b></td><td><kbd>r</kbd></td><td>Draws several held notes at once</td><td>Drag a box</td></tr>
+<tr><td><b class="ui">knife · cut</b></td><td><kbd>k</kbd></td><td>Cuts shapes</td><td>Click or drag across a shape</td></tr>
+</tbody></table>
+<p>A new shape belongs to the active canvas instrument (see <a href="#canvas-instruments">Canvas instruments</a>). It is selected as soon as it is finished, and the tool stays active.</p>
+FIG brush | The tool rail with the brush active and, beside it, the option strip of the brush. Expression is set to 80 %. Two strokes are on the canvas. The faint bars are the notes they play. | The tangents canvas with two brush strokes in note colours, the tool rail at the left and the brush options beside it.
+</section>
+
+<section id="drawing-select-tool">
+<h4>Selecting a tool</h4>
+<p>A tool is selected by clicking it in the tool rail or by pressing its key. Two further methods switch tools without moving the pointer to the rail:</p>
+<ul>
+<li><strong>Toggle.</strong> Hold the left mouse button over the editor and click the right button, or tap <kbd>q</kbd>. This switches between the select tool and the tool used last.</li>
+<li><strong>Pick.</strong> Hold the left mouse button and then hold the right button, or hold <kbd>q</kbd>. A strip of tools appears. Move the pointer left or right to light a tool, then release. <kbd>esc</kbd> closes the strip without a change.</li>
+</ul>
+<p>The brush, line, curve and wave tools have an option strip beside the rail. The select, block chord and knife tools have none.</p>
+<p>While shapes are selected with the select tool, the shape panel is shown (see <a href="#drawing-panel">Shape panel</a>). If the window has no room for both, the rail is replaced by a row with <b class="ui">select</b>, <b class="ui">brush</b>, <b class="ui">wave</b>, <b class="ui">block chord</b> and <b class="ui">knife</b>. The line and curve tools are then selected with their keys.</p>
+<p class="note"><strong>Note.</strong> Tool keys act on the editor that was clicked last. If a key has no effect, click the canvas first.</p>
+</section>
+
+<section id="drawing-grid">
+<h4>Grid, snap and drawing options</h4>
+<p>Two settings in the toolbar affect all drawing tools. They are described in <a href="#transport-grid">Grid and snap</a>.</p>
+<dl>
+<dt>Grid</dt><dd>The length of one step: 1/1, 1/2, 1/4, 1/8, 1/16 (default), 1/32, 1/8t or 1/16t. The grid menu also accepts a typed number of 1 to 67 steps per bar. An instrument with its own grid setting uses that grid.</dd>
+<dt>Snap</dt><dd>The magnet button, or <kbd>s</kbd>. When snap is on (default), drawn points are placed on the nearest grid line and the nearest scale degree. When snap is off, points stay where they are drawn. Notes are quantised to the grid and the scale in both cases.</dd>
+</dl>
+<p>The brush, line, curve and wave tools each have two further options, at the bottom of the option strip. Each tool keeps its own values. They apply to shapes drawn afterwards. For existing shapes, use the <a href="#shape-pulse">pulse</a> in the shape panel.</p>
+<table>
+<caption>Drawing options common to brush, line, curve and wave</caption>
+<thead><tr><th>Option</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td>Note per grid step</td><td>off, on</td><td>off</td><td>On: every grid step plays its own note, and held pitches are repeated. Off: equal pitches in succession form one held note.</td></tr>
+<tr><td>Grid</td><td><b class="ui">follow</b>, or a grid value from 1/1 to 1/16t</td><td><b class="ui">follow</b></td><td>The grid used while drawing and for the notes of the shape. <b class="ui">follow</b> uses the grid of the toolbar or the instrument.</td></tr>
+</tbody></table>
+</section>
+
+<section id="drawing-brush">
+<h4>Brush</h4>
+<p>The brush draws a freehand stroke.</p>
+<ol>
+<li>Press the mouse button at the start of the stroke.</li>
+<li>Drag along the intended path.</li>
+<li>Release the button. The path becomes a smooth curve.</li>
+</ol>
+<p>With snap on, only the two ends of the stroke are placed on the grid. Pressing and releasing without dragging creates a dot, which plays one note.</p>
+<table>
+<caption>Brush options</caption>
+<thead><tr><th>Option</th><th>Range</th><th>Default</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">smooth</b></td><td>0–100 %</td><td>10 %</td><td>Evens out the stroke. Up to 80 %, peaks and troughs keep their position. Above 80 %, the curve is also flattened. The two ends do not move.</td></tr>
+<tr><td><b class="ui">expression</b></td><td>0–100 %</td><td>off</td><td>Converts pointer speed to thickness. Slow movement gives a thick line, fast movement a thin one.</td></tr>
+<tr><td><b class="ui">tip</b></td><td>round, or flat at 0°, 45°, 90° or 135°</td><td>round</td><td>With a flat tip, thickness also depends on the direction of the stroke. The tip has no effect while <b class="ui">expression</b> is off.</td></tr>
+</tbody></table>
+<p>While <b class="ui">expression</b> is on, thickness sets note length: from 35 % of the normal length at the thinnest point to 175 % at the thickest. A lengthened note ends at the latest where the next note of the same pitch begins.</p>
+<p>The stroke is stored as it was drawn. <b class="ui">smooth</b>, <b class="ui">expression</b> and <b class="ui">tip</b> can be changed later in the shape panel.</p>
+</section>
+
+<section id="drawing-line">
+<h4>Line</h4>
+<p>The line tool draws a straight line between two points. Press at the start, drag to the end and release. With snap on, both ends are placed on the grid. A drag shorter than 3 points on the screen creates no line.</p>
+<p>A level line plays one held note. A sloping line plays a run of scale degrees.</p>
+FIG notes | Three lines and the notes they play, on a 1/16 grid. Left: a sloping line plays a run. Centre: a level line plays one held note. Right: a level line drawn with “note per grid step” on plays one note on each step. | A sloping line with five rising note bars, a level line with one long note bar, and a level line with four short note bars.
+</section>
+
+<section id="drawing-curve">
+<h4>Curve</h4>
+<p>The curve tool places a curve point by point.</p>
+<ol>
+<li>Click to place a point, or press and drag to place a point and pull its two handles. The handles set the direction and strength of the bend.</li>
+<li>Repeat for each further point.</li>
+<li>Press <kbd>return</kbd> or double-click to finish.</li>
+</ol>
+<p><kbd>esc</kbd> discards the curve being placed. Selecting another tool finishes it. A curve needs at least two points.</p>
+FIG curve | A curve being placed. Three points are set. The notes appear when the curve is finished. | An unfinished curve with three round points, rising from the first to the second and falling to the third.
+</section>
+
+<section id="drawing-wave">
+<h4>Wave</h4>
+<p>The wave tool draws a repeating or random wave inside a box.</p>
+<ol>
+<li>Select the kind of wave in the option strip. Pressing <kbd>w</kbd> while the wave tool is active selects the next kind, <kbd>shift</kbd> <kbd>w</kbd> the previous one.</li>
+<li>Press and drag a box on the canvas. Its width is the length of the wave, its height the pitch range.</li>
+<li>While dragging, turn the wheel to change the number of cycles. A readout beside the pointer shows the frequency and the number of cycles.</li>
+<li>Release the button to create the wave. A right-click before the release cancels it.</li>
+</ol>
+<p>A box without height gives a wave that reaches two scale degrees above and below the pointer.</p>
+<table>
+<caption>Wave options</caption>
+<thead><tr><th>Option</th><th>Values</th><th>Default</th></tr></thead>
+<tbody>
+<tr><td>Kind</td><td>sine, cosine, triangle, inverted triangle, saw, inverted saw, pulse, random, perlin</td><td>sine</td></tr>
+<tr><td>Period</td><td><b class="ui">free</b>, 4 bars, 2 bars, 1 bar, or 1/2, 1/4, 1/8 or 1/16 of a bar</td><td><b class="ui">free</b></td></tr>
+</tbody></table>
+<p>With <b class="ui">free</b>, one cycle fills the box. With any other value, the period is fixed and the width of the box sets the number of cycles. The wheel changes the period in steps by a factor of two, from one cycle in 8 bars to 32 cycles per bar.</p>
+<p>When a single wave is selected with the select tool, it has a handle for its frequency. With <kbd>shift</kbd> held, the frequency changes without steps. A pulse wave has a second handle for the pulse width, from 2 to 98 % (default 50 %). <kbd>alt</kbd> and the wheel over the selected wave also change its frequency.</p>
+<p>The menu opened by a right-click on a wave contains <b class="ui">make plain shape</b>, which converts it to an ordinary curve. For random and perlin waves it also contains <b class="ui">new variation</b>.</p>
+FIG wave | A sine wave being drawn. The option strip lists the nine kinds of wave. The readout beside the pointer gives the frequency and the number of cycles. | A sine wave of almost three cycles on the canvas with the readout “4 per bar · 2.75 cycles”.
+</section>
+
+<section id="drawing-block">
+<h4>Block chord</h4>
+<p>The block chord tool draws a group of held notes. Drag a box: the left and right edges are the start and end of the chord, the bottom edge is its lowest note and the top edge its highest. The notes between are spaced evenly on scale degrees.</p>
+<p>The options are in the shape panel and apply to the selected chords.</p>
+<table>
+<caption>Block chord options in the shape panel</caption>
+<thead><tr><th>Option</th><th>Range</th><th>Default</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">steps</b></td><td>0–8</td><td>2</td><td>The number of notes between the lowest and the highest.</td></tr>
+<tr><td><b class="ui">roll</b></td><td>−1 to 1 grid step per note</td><td>off</td><td>Delays each note after the one before. Positive values start with the lowest note, negative values with the highest.</td></tr>
+</tbody></table>
+<p>The round handle above a selected chord leans it by up to 70° to either side, so that its notes start one after another. Leaning to the right plays the lowest note first. The length of each note does not change.</p>
+<p>With the select tool, an inner note can be dragged to another scale degree, or with <kbd>shift</kbd> to any semitone. A double-click on the note returns it to its even spacing.</p>
+<p>A chord dragged from the chord panel onto the canvas becomes a block chord with the pitches of that chord.</p>
+FIG blocks | Four block chords: upright (selected), leaning, rolled, and made from a chord of the chord panel. The shape panel at the left shows the options of the selected chord. | Four stacks of horizontal note bars on the canvas, the first in a dotted selection box, with the shape panel at the left.
+</section>
+
+<section id="drawing-knife">
+<h4>Knife</h4>
+<p>The knife has two actions.</p>
+<dl>
+<dt>Click on a shape</dt><dd>Cuts the topmost shape under the pointer in two. With snap on, the cut is made at the nearest grid line.</dd>
+<dt>Drag across shapes</dt><dd>Draws a dashed line. Each shape it crosses loses the stretch between the two notes on either side of the crossing. With <kbd>ctrl</kbd> held at the release, the stretch between the two nearest curve points is removed instead. Waves are always cut at curve points.</dd>
+</dl>
+FIG knife | The knife being dragged across two strokes. The dashed line is the path of the knife. The dots mark the notes of the strokes. | A dashed line crossing two strokes on the canvas, with round marks on both strokes and the knife lit in the tool rail.
+<p>Block chords, and shapes of locked or hidden instruments, are not cut. A cut through a linked copy applies to all its copies. On a drum grid the knife halves a hit. In a piano roll lane it halves a note.</p>
+</section>
+
+<section id="drawing-notes">
+<h4>From shape to notes</h4>
+<p>tangents reads each shape on the grid. Block chords are the exception: their notes are set directly by the box.</p>
+<ul>
+<li>A grid step plays a note if the shape covers at least half of the step, or if the shape begins in it.</li>
+<li>The pitch is the position of the shape at the start of the step, rounded to the nearest scale degree.</li>
+<li>A shape plays one note at a time. Where a stroke passes the same moment more than once, the part drawn last is used. Different shapes can overlap.</li>
+<li>Successive steps with the same pitch form one held note, unless the <a href="#shape-pulse">pulse</a> of the shape is changed.</li>
+<li>The velocity is 100 unless it is changed in the shape panel.</li>
+</ul>
+<p>When the key, the scale or the grid changes, the notes are derived again from the same shape. The shape itself does not change.</p>
+<p>The notes are shown as faint bars behind the shape. Their opacity is set with <b class="ui">ghost note opacity</b> in the settings.</p>
+<p>Shapes are shown in the colour of their instrument or in note colours. <kbd>n</kbd> switches between the two. In note colours, the colour along a shape indicates the pitch, and a pitch has the same colour in every octave.</p>
+<h5>Shapes that pass the end</h5>
+<p>If <b class="ui">wrap round</b> is on in the settings (default), a shape can be drawn past the end of the arrangement. The part after the end is moved to the start when the shape is finished.</p>
+<h5 id="drawing-autorepeat">Autorepeat</h5>
+<p>If <b class="ui">autorepeat</b> is on in the settings (default), dashed outlines suggest repeats of a new shape. They are not played. <kbd>tab</kbd> creates the repeats within the bar, and pressed again the repeats in the following bars. A short shape in the second half of a bar is repeated in every bar at once. <kbd>esc</kbd> dismisses them.</p>
+</section>
+
+<section id="drawing-selection">
+<h4>Selecting and transforming shapes</h4>
+<p>The select tool selects shapes and changes their position and form.</p>
+<table>
+<caption>Selecting</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Click a shape</td><td>Selects it</td></tr>
+<tr><td><kbd>shift</kbd> click</td><td>Adds the shape to the selection or removes it</td></tr>
+<tr><td>Drag on the empty canvas</td><td>Selects with a rectangle; with <kbd>shift</kbd>, adds to the selection</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>a</kbd></td><td>Selects all shapes</td></tr>
+<tr><td><kbd>esc</kbd></td><td>Clears the selection, one level at a time</td></tr>
+</tbody></table>
+<p>Drag a selected shape to move it. With snap on, it moves in grid steps and scale degrees. <kbd>←</kbd> and <kbd>→</kbd> move the selection by one grid step, with <kbd>shift</kbd> by one beat. <kbd>↑</kbd> and <kbd>↓</kbd> move it by one scale degree, with <kbd>shift</kbd> by one octave.</p>
+<table>
+<caption>The selection box</caption>
+<thead><tr><th>Handle</th><th>Drag</th><th>With a modifier</th></tr></thead>
+<tbody>
+<tr><td>Corner</td><td>Scales time and pitch</td><td><kbd>shift</kbd> keeps the proportions; <kbd>alt</kbd> scales about the centre; <kbd>cmd</kbd> distorts a single shape</td></tr>
+<tr><td>Edge</td><td>Stretches time or pitch</td><td><kbd>alt</kbd> stretches about the centre; <kbd>cmd</kbd> skews</td></tr>
+<tr><td>Round handle</td><td>Rotates</td><td><kbd>shift</kbd> rotates in steps of 15°</td></tr>
+</tbody></table>
+<p>A single selected shape shows a ring at each note. Drag a ring to move the note; the curve near it follows. With <kbd>ctrl</kbd> held, the shape shows its curve points instead, which can be dragged individually. A double-click on the path adds a point. Note handles are described in <a href="#note-handles">Note handles and micro-timing</a>.</p>
+FIG selection | A selected curve with its selection box, round handle and note rings. The shape panel is at the left. | A curve in a dotted box with square handles, eight rings on the curve and the shape panel at the left.
+</section>
+
+<section id="drawing-panel">
+<h4>Shape panel</h4>
+<p>The shape panel is shown at the left of the canvas while shapes are selected. Its header shows a small picture of the selection, the instrument, the position and the length. Two buttons duplicate the selection (<kbd>cmd</kbd> <kbd>d</kbd>) and delete it (<kbd>delete</kbd>).</p>
+<table>
+<caption>Rows of the shape panel</caption>
+<thead><tr><th>Row</th><th>Range</th><th>Default</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">pulse</b></td><td>see <a href="#shape-pulse">Pulse</a></td><td><b class="ui">on note change</b></td><td>Where the notes of the shape begin</td></tr>
+<tr><td><b class="ui">velocity</b></td><td>1–127</td><td>100</td><td>The velocity of all notes of the shape</td></tr>
+<tr><td>Two mirror buttons</td><td></td><td></td><td>Mirror the shape in time (<kbd>shift</kbd> <kbd>h</kbd>) or in pitch (<kbd>shift</kbd> <kbd>v</kbd>)</td></tr>
+<tr><td><b class="ui">transform</b></td><td>see <a href="#shape-transform">Transform</a></td><td></td><td>Moves and scales the shape. The original drawing is kept.</td></tr>
+<tr><td><b class="ui">expression</b>, <b class="ui">tip</b></td><td>as in <a href="#drawing-brush">Brush</a></td><td></td><td>Brush strokes only</td></tr>
+<tr><td><b class="ui">smooth</b></td><td>0–100 %</td><td>off</td><td>Evens out the curve. For brush strokes, the value set while drawing is shown. Not available for waves.</td></tr>
+<tr><td><b class="ui">simplify</b></td><td>0–100 %</td><td>off</td><td>Reduces the number of curve points. Not available for waves.</td></tr>
+<tr><td><b class="ui">notes</b></td><td>off, on</td><td>on</td><td>Whether the instrument plays the shape. See <a href="#shape-notes">Notes and targets</a>.</td></tr>
+<tr><td><b class="ui">derivatives</b></td><td>up to eight</td><td>none</td><td>Curves calculated from the shape. See <a href="#physics">Derivatives and physics</a>. Only for a single shape.</td></tr>
+</tbody></table>
+<p>A double-click on a slider returns it to its default. A right-click opens its automation menu (see <a href="#automation">Automation lanes</a>). If several shapes are selected, a change applies to all of them.</p>
+<p>Only one part of the panel is open at a time. If there is not enough room, the other rows are hidden until this part is closed.</p>
+</section>
+
+<section id="shape-pulse">
+<h4>Pulse</h4>
+<p>The pulse sets where a new note begins. Click the row <b class="ui">pulse</b> to open the choices. <kbd>esc</kbd> closes them.</p>
+FIG pulse | The pulse of a shape, set to five notes on eight steps | The shape panel with the pulse open: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.
+<table>
+<thead><tr><th>Choice</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">on note change</b></td><td>A new note begins where the pitch changes. A held pitch is one held note.</td></tr>
+<tr><td><b class="ui">fixed</b></td><td>A note on every step. <b class="ui">grid</b> uses the grid of the track; the values from 1/1 to 1/16t are a grid of the shape itself.</td></tr>
+<tr><td><b class="ui">euclidean</b></td><td>A number of notes, spread as evenly as possible over the steps of a bar. The steps between are rests.</td></tr>
+</tbody></table>
+<p>Six euclidean patterns are offered, from <b class="ui">(3,8)</b> to <b class="ui">(5,16)</b>. The first number is the number of notes, the second the number of steps. Any other pattern with up to 32 steps can be set at <b class="ui">notes, steps</b>. The bar below shows the pattern. It always starts at the bar line, wherever the shape begins.</p>
+<p>Waves, block chords and modulation curves have no pulse. The pulse cannot be automated.</p>
+</section>
+
+<section id="shape-transform">
+<h4>Transform</h4>
+<p><b class="ui">transform</b> opens the following settings below the mirror buttons.</p>
+<table>
+<thead><tr><th>Setting</th><th>Range</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">as steps</b></td><td>off, on</td><td>Replaces the curve with the staircase of the notes it plays. Off restores the curve.</td></tr>
+<tr><td><b class="ui">x offset</b>, <b class="ui">y offset</b></td><td>±16 beats, ±24 semitones</td><td>Move the shape in time and in pitch</td></tr>
+<tr><td><b class="ui">x scale</b>, <b class="ui">y scale</b></td><td>10–400 %</td><td>Stretch the shape in time and in pitch</td></tr>
+<tr><td><b class="ui">scale from</b></td><td>nine points</td><td>The point of the shape that stays in place when it is scaled</td></tr>
+</tbody></table>
+</section>
+
+<section id="shape-notes">
+<h4>Notes and targets</h4>
+<p>The row <b class="ui">notes</b> names the instrument that plays the shape. The switch turns its notes on this instrument off and on. It can be automated. Notes sent to other tracks are not affected by it.</p>
+<p>The target button beside it is available for a single shape:</p>
+<ol>
+<li>Click the target button. Possible places in the window are outlined.</li>
+<li>Click a control to let the shape move it, or the header of a track to send the notes there as well.</li>
+</ol>
+<p>If the notes are sent to other tracks, their number is shown after the name of the instrument. Each target is a row in the matrix. See <a href="#matrix-notes">Sending notes to another track</a>.</p>
+<p>For a modulation curve, the row is called <b class="ui">moves →</b> and has only the target button.</p>
+</section>
+
+<section id="drawing-undo">
+<h4>Copying, deleting and undo</h4>
+<table>
+<thead><tr><th>Key</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><kbd>cmd</kbd> <kbd>c</kbd>, <kbd>cmd</kbd> <kbd>x</kbd>, <kbd>cmd</kbd> <kbd>v</kbd></td><td>Copy, cut, paste</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>d</kbd></td><td>Duplicates the selection one bar later, or one grid step later if a bar does not fit</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>g</kbd>, <kbd>shift</kbd> <kbd>cmd</kbd> <kbd>g</kbd></td><td>Group, ungroup</td></tr>
+<tr><td><kbd>delete</kbd> or <kbd>backspace</kbd></td><td>Deletes the selected curve point, or the selected shapes if no point is selected</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>z</kbd>, <kbd>shift</kbd> <kbd>cmd</kbd> <kbd>z</kbd></td><td>Undo, redo</td></tr>
+</tbody></table>
+<p>Duplicates in another bar are linked: a change to one changes all. Duplicates within the same bar are independent. <b class="ui">unlink</b> separates them. See <a href="#groups-links">Groups and linked copies</a>.</p>
+<p>Each finished shape, drag, slider movement and cut is one undo step. Selecting a tool or changing its option strip is not an undo step.</p>
+</section>
+</section>

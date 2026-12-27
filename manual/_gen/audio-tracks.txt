@@ -1,0 +1,49 @@
+= audio-tracks | Audio tracks
+An audio track plays a recording or an audio file. It has its own lane, mixer strip and effects.
+
+== audio-add | Adding audio
+Drop an audio file on the window, or select [audio] in the add menu and then [choose] in the header. The file is copied into the folder `Audio Files` of the project, unless [copy dropped audio into the project] is switched off in the <#settings:settings>.
+
+A file whose length is close to half a bar or to 1 to 8 whole bars becomes a loop. Other files become one-shots. A file longer than four bars at the tempo of the project opens the loop dialog first.
+
+If a file is no longer found, the header shows [file missing] and [locate file…].
+
+== audio-loop | Loops
+A loop is fitted to whole bars and repeats to the end of the arrangement. It follows the tempo. Its settings are in the section [playback] of the inspector.
+
+|| Setting | Function
+| [plays as] | [loop] or [one-shot]
+| [length] | ½, 1, 2, 4, 8 bars or another length up to 64 bars
+| [start] | Where in the loop playback begins
+| [crossfade] | A short crossfade at the seam that avoids clicks
+| [keep pitch] | On: fitted by time stretch, the pitch stays. Off: fitted by speed, the pitch follows the tempo.
+| [follow key] | Transposes the loop with the key of the project. Needs [keep pitch].
+| [follow chords] | Transposes the loop with the root of the current chord. Needs [keep pitch].
+| [pitch] | −12 to +12 semitones. Needs [keep pitch].
+
+A change between major and minor does not transpose a loop. The picture above the settings shows the whole file with the window that plays. It works as described in <#roll-part:Parts longer than the arrangement>.
+
+== audio-dialog | The loop dialog
+The loop dialog picks a loop from a long file. The button [pick a loop from this file] in the header opens it for an existing track.
+
+1. Check the tempo that was found. It can be halved, doubled or typed.
+2. Select one of the suggested loops of 1, 2, 4 or 8 bars, or drag the two handles. They snap to the beats in the recording; with {alt} held they do not.
+3. Click the play button to listen.
+4. Click [use loop], [use whole file] or [cancel].
+
+The wheel scrolls the picture, {cmd} and the wheel zoom it.
+
+== audio-oneshot | One-shots
+A one-shot plays once at its own speed. Drag it in the lane to move it. With {alt} held, it can be placed off the grid.
+
+|| Setting | Function
+| [pitch] | −24 to +24 semitones. Higher is also shorter, unless [stretch] is used.
+| [stretch] | Changes the length from 25 to 800 % without changing the pitch. The sound is cut into grains, as in early samplers. Double-click for the plain speed.
+| [grain] | The length of a grain, 5 to 120 ms
+| [keep playing] | Continues when the arrangement repeats, instead of starting again
+| [repeat] | Starts again at its own end. Off: plays once and is then silent until playback starts again.
+
+== audio-gain | Gain and stopping
+The slider beside the icons under the name sets the gain before the effects. Double-click returns it to its default.
+
+The play button under the fader in the mixer stops a single track and starts it again at the next bar. This works for every kind of track. It is not an undo step. Stopped tracks are not part of a mixdown.

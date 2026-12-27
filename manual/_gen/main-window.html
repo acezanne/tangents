@@ -1,0 +1,120 @@
+<section class="chapter written" id="main-window">
+<h3>Main window</h3>
+<p>The main window shows one project. It contains the editors, the transport and the mixer. This chapter names its regions and describes how they are folded, resized and zoomed.</p>
+
+<section id="window-regions">
+<h4>Regions</h4>
+FIG window | The main window with a canvas instrument, a drum track and the inspector of the canvas instrument. | The whole tangents window: toolbar at the top, tool rail at the left, canvas in the middle with the drum grid below it, mixer and inspector at the right.
+<table>
+<caption>Regions of the main window</caption>
+<thead><tr><th>Region</th><th>Position</th><th>Contents</th></tr></thead>
+<tbody>
+<tr><td>Toolbar</td><td>Top</td><td>Project, history, adding tracks, transport, key, tempo, grid, settings</td></tr>
+<tr><td>Tool rail</td><td>Left</td><td>The drawing tools and, beside them, the option strip of the active tool. See <a href="#canvas-drawing-tools">Canvas drawing tools</a>.</td></tr>
+<tr><td>Events lane</td><td>Below the toolbar</td><td>A line that records what was played and changed. The button that opens it is at its right end. Messages of the program also appear here. See <a href="#events-lane">Events lane</a>.</td></tr>
+<tr><td>Chord row</td><td>Above the ruler</td><td>The chords of the scale, and at the right the song parts and structures. The button at its left switches between track colours and note colours; it is drawn in the colours that it switches to. The thin line above it is the <a href="#events-lane">events lane</a>. See <a href="#chord-row">Chord row and chord panel</a>.</td></tr>
+<tr><td>Ruler</td><td>Above the canvas</td><td>Bar numbers, playhead and loop region</td></tr>
+<tr><td>Canvas</td><td>Centre</td><td>The shapes of all canvas instruments</td></tr>
+<tr><td>Canvas list</td><td>Lower left of the canvas</td><td>The canvas instruments. See <a href="#canvas-instruments">Canvas instruments</a>.</td></tr>
+<tr><td>Track lanes</td><td>Below the canvas</td><td>Drum, piano roll and audio tracks</td></tr>
+<tr><td>Bar controls</td><td>Right of the canvas</td><td>The length of the arrangement</td></tr>
+<tr><td>Zoom controls</td><td>Bottom left</td><td>Zoom sliders, <b class="ui">fit</b> and the background visual</td></tr>
+<tr><td>Mixer</td><td>Top right</td><td>One strip per track and the main channel. See <a href="#mixer">Mixer and inspector</a>.</td></tr>
+<tr><td>Inspector</td><td>Right, below the mixer</td><td>The settings, instrument and effects of the selected channel</td></tr>
+</tbody></table>
+</section>
+
+<section id="window-toolbar">
+<h4>Toolbar</h4>
+<table>
+<caption>The toolbar from left to right</caption>
+<thead><tr><th>Group</th><th>Elements</th></tr></thead>
+<tbody>
+<tr><td>Project</td><td>The dot that returns to the welcome screen, the project name (opens the <a href="#project-panel">project panel</a>), new project, <b class="ui">create mixdown</b> (see <a href="#mixdown-create">Creating a mixdown</a>)</td></tr>
+<tr><td>History</td><td>Undo, redo, <b class="ui">history: go back to any step</b></td></tr>
+<tr><td>Add and open</td><td>The add button, the modulation matrix, the chord sheet</td></tr>
+<tr><td>Transport</td><td><b class="ui">record a session</b>, play, to the start, loop, follow playhead</td></tr>
+<tr><td>Music</td><td>Key, scale, tempo and tempo lock, grid, snap, shuffle</td></tr>
+<tr><td>Program</td><td>Light or dark, full screen, settings</td></tr>
+</tbody></table>
+<p>Some elements appear only when they are needed: a counter of recorded sessions once there is one, a button for the performance panel once the project has one, and a dog face before the record button while the audio load is heavy (see <a href="#trouble-overload">Dropouts and overload</a>). In a narrow window, some elements at the right are hidden.</p>
+</section>
+
+<section id="window-add">
+<h4>Adding tracks</h4>
+<p>The add button or <kbd>a</kbd> opens a menu with the kinds of track.</p>
+<table>
+<thead><tr><th>Command</th><th>Adds</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">canvas shape instrument</b></td><td>An instrument whose notes are drawn as shapes on the canvas</td></tr>
+<tr><td><b class="ui">piano roll instrument</b></td><td>An instrument with a piano roll in its own lane</td></tr>
+<tr><td><b class="ui">drums</b></td><td>A drum track with its own grid</td></tr>
+<tr><td><b class="ui">audio</b></td><td>A track for recordings, loops and samples</td></tr>
+<tr><td><b class="ui">from another version…</b>, <b class="ui">from another project…</b></td><td>Copies of existing tracks. Shown when there are other versions or projects.</td></tr>
+</tbody></table>
+<p>A project can have up to 16 tracks.</p>
+</section>
+
+<section id="window-lanes">
+<h4>Track lanes</h4>
+<p>Each lane has a header with a chevron, a colour dot and the name of the track.</p>
+<table>
+<caption>Actions on the chevron, dot or name of a lane</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Click</td><td>Folds or unfolds the lane</td></tr>
+<tr><td>Drag up or down</td><td>Changes its height</td></tr>
+<tr><td>Double-click</td><td>Restores the default height</td></tr>
+<tr><td><kbd>alt</kbd> click</td><td>Unfolds this lane and folds all others</td></tr>
+</tbody></table>
+<p>When the window has too little height for all lanes, the canvas becomes smaller first. Then automation strips and the lanes that were not used for the longest time are folded. If this is not enough, the area scrolls.</p>
+</section>
+
+<section id="window-panel">
+<h4>Mixer and inspector</h4>
+<p>The panel at the right shows the mixer at the top and the inspector below it. A click on the dot under a mixer strip selects the channel for the inspector. <kbd>ctrl</kbd> <kbd>tab</kbd> selects the next channel, <kbd>shift</kbd> <kbd>ctrl</kbd> <kbd>tab</kbd> the previous one.</p>
+<p>The tabs <b class="ui">SOUND</b> and <b class="ui">FX</b> switch between the instrument and the effects of the channel.</p>
+<p>The chevron at the right edge of the window folds the panel. Dragging the left edge of the panel changes its width. When it is wide enough, the inspector has two columns.</p>
+<p>When a folded section of a panel is opened, the panel scrolls until the section can be seen.</p>
+</section>
+
+<section id="window-zoom">
+<h4>Zooming and scrolling</h4>
+<table>
+<thead><tr><th>Control</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td>Horizontal slider, or <kbd>cmd</kbd> <kbd>+</kbd> and <kbd>cmd</kbd> <kbd>−</kbd></td><td>Zooms in time</td></tr>
+<tr><td>Vertical slider</td><td>Zooms the canvas in pitch</td></tr>
+<tr><td><b class="ui">fit</b></td><td>Shows the whole arrangement and all pitches in use</td></tr>
+<tr><td><kbd>cmd</kbd> and wheel</td><td>Zooms</td></tr>
+<tr><td>Wheel</td><td>Scrolls the canvas up and down</td></tr>
+<tr><td>Sideways wheel</td><td>Scrolls in time</td></tr>
+<tr><td>Upright double line at each side of the editors</td><td>Drag: zooms in time. Double-click: fits the arrangement to the width.</td></tr>
+<tr><td>Level double line left of the canvas</td><td>Drag: zooms the canvas in pitch. Double-click: resets it.</td></tr>
+</tbody></table>
+<p>Where there is little room at the bottom left, the zoom controls move closer together and the horizontal slider becomes shorter.</p>
+<p>Zoom and lane heights are saved with the project. They are not undo steps.</p>
+<p>The round button beside the zoom slider selects the visual behind the editors: spectrum, waveform, drift or off.</p>
+</section>
+
+<section id="window-settings">
+<h4>Settings</h4>
+<p>The gear button or <kbd>cmd</kbd> <kbd>,</kbd> opens the settings at the right of the window. They have the tabs <b class="ui">AUDIO &amp; MIDI</b>, <b class="ui">LOOK &amp; FEEL</b> and <b class="ui">HELP &amp; CREDITS</b>. See <a href="#settings">Settings</a>.</p>
+</section>
+
+<section id="window-keys">
+<h4>Keyboard focus</h4>
+<p>Keys that edit act on the editor that was clicked last: the canvas, a drum grid, a piano roll or an audio track. Keys of the transport act everywhere.</p>
+<table>
+<caption>General keys</caption>
+<thead><tr><th>Key</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><kbd>a</kbd></td><td>Opens the add menu</td></tr>
+<tr><td><kbd>n</kbd></td><td>Switches between track colours and note colours</td></tr>
+<tr><td><kbd>h</kbd></td><td>Hotspots. See <a href="#performance-panel">Performance panel and hotspots</a>.</td></tr>
+<tr><td><kbd>shift</kbd> <kbd>cmd</kbd> <kbd>t</kbd></td><td>Creates a to-do</td></tr>
+<tr><td><kbd>cmd</kbd> <kbd>z</kbd>, <kbd>shift</kbd> <kbd>cmd</kbd> <kbd>z</kbd></td><td>Undo, redo</td></tr>
+</tbody></table>
+<p>The complete list is in <a href="#shortcuts">Shortcuts</a>.</p>
+</section>
+</section>

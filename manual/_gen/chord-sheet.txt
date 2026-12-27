@@ -1,0 +1,54 @@
+= chord-sheet | Chord sheet
+The chord sheet is a separate window with a large table of chords. The button with coloured dots in the toolbar opens it. The piano room can also have one, with its own content.
+
+FIG chord-sheet | The chord sheet with its side panel. The advanced display settings are open. | The chord sheet window: a table of chords by root and quality, below it the rows played, scratchpad, progressions and structures, at the right the side panel
+
+== sheet-table | The table
+Each column is a root, each row a kind of chord. A click selects a chord as in the chord row.
+
+|| Control | Function
+| [fifths], [chromatic] | The order of the columns: by fifths or by semitones
+| [dim off-scale] | Makes chords fainter the fewer of their notes are in the scale. Off by default.
+| [bright] | Fills chords with the colours of their notes. On by default.
+| [midi in] | Marks the chords that contain the notes held on a MIDI device
+| [inversion], [voicing], [held notes], [play on hover] | As in the chord panel
+| Key button | Opens the side panel with key, chord information, transition and display settings
+
+== sheet-display | Display settings
+The block [display] of the side panel sets the look of the table.
+
+|| Setting | Function
+| [start] | The first column: [relative] is the root of the key, [absolute] is always C
+| [colours] | The colour system of the notes, as in the settings
+| [advanced] | Opens the settings below
+
+^ Settings under advanced
+|| Setting | Function
+| [horizontal lines], [vertical lines] | The thickness of the lines between the chords, from 0 to 12. The default is 1.
+| [dim strength], [global dim] | How faint chords outside the scale are, and how much all chords are dimmed
+| [root shade], [mix shade] | How much more complex chords are darkened: the part with the root, and the mixed colour
+| [font size], [root weight], [name weight], [font colour] | The lettering
+
+Except for the lines, these settings apply only while [bright] is on. A double-click on a slider's name or value restores its default.
+
+== sheet-rows | Played chords, scratchpad and progressions
+- [played] collects the chords played in this window, the newest at the right. It is not saved.
+- [scratchpad] is the scratchpad of the chord panel.
+- [progressions] holds rows of chords. [+ row] adds one.
+
+1. Drag chords from the table, the played chords or the scratchpad into a row.
+2. Drag the right edge of a chord to change its length.
+3. Click the play button of the row. It repeats, and while the arrangement plays, the tracks follow it.
+4. Click [→ part] to make a song part of the row.
+
+Only one row plays at a time. If playback is stopped, the chords of the row sound by themselves.
+
+== sheet-structures | Structures
+A structure is a sequence of song parts and progression rows.
+
+1. Click [+ structure].
+2. Click the plus and choose a part or row. Repeat this for each element.
+3. Point at an element and use plus and minus to set how often it plays.
+4. Drag elements to change the order. A right-click removes one.
+
+A structure plays its elements in turn and then repeats. If a part is deleted, it also disappears from the structures.

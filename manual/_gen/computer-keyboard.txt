@@ -1,0 +1,34 @@
+= computer-keyboard | Computer keyboard
+With caps lock on, the letter keys play notes on the active canvas or piano roll instrument. The shortcuts on these keys do not work meanwhile. With {cmd} they do.
+
+== keys-play | Playing
+The keys play the notes of the scale of the project. Their position counts, not the letter printed on them.
+
+|| Keys | Function
+| Middle row, from {a} | The scale upwards from the root near c3
+| Upper row, from {q} | The same one octave higher
+| Lower row, from {z} | The same one octave lower
+| {↑}, {↓} | One octave up or down
+| {←}, {→} | Changes the velocity by 8
+
+{space}, {esc}, {delete} and the digits keep their functions. While a text field is in use, no notes are played.
+
+== keys-repeat | Note repeat
+A modifier held together with a note key repeats the note on the grid of the instrument.
+
+|| Held | On a 1/16 grid
+| {alt} | Sixteenths
+| {ctrl} | Eighths
+| {shift} | Sixteenth triplets
+| {ctrl shift} | Eighth triplets
+
+During playback, the repeats follow the grid of the arrangement. When stopped, they begin at once in the tempo of the project.
+
+== keys-capture | Keeping what was played
+Notes from the computer keyboard are treated like notes from a MIDI device.
+
+- They are kept in the <#events-lane:events lane>, including each repeated note.
+- A piano roll track can record them.
+- If a canvas instrument is active and the arrangement plays, the notes also appear on the canvas as a dashed suggestion.
+
+{tab} turns the suggestion into shapes. {esc} discards it. Each pass of the arrangement is a round of its own. The last eight rounds are kept, and the arrows in the small panel above the canvas select one. The notes of the shapes are placed on the grid. The same applies to notes played in the left margin of the canvas (see <#canvas-instruments:Canvas instruments>).

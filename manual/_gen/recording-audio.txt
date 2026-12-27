@@ -1,0 +1,29 @@
+= recording-audio | Recording audio
+Audio is recorded into an audio track, against the running arrangement. The part to keep is selected afterwards.
+
+== record-single | Recording a take
+1. Add an audio track with [audio] in the add menu.
+2. Click the record button in its header. Recording starts at once, and playback starts if it was stopped. The system may ask for permission to use the microphone.
+3. Set the input in the helper below the header. A change of the input starts the take again.
+4. Play or sing. The recording appears in the lane of the helper. The existing audio of the track is muted meanwhile.
+5. Press {space}, click the record button or click in the lane to stop.
+6. Select the piece to keep. The whole bars recorded are selected first. The upper half of the lane selects beats, the lower half bars. With {alt} held, the ends move freely.
+7. Press {return} to keep the piece as a loop, or {esc} to discard the take.
+
+The selected piece is heard at once with the arrangement. Keeping it is one undo step.
+
+^ Settings of the helper
+|| Setting | Function
+| Input | The input channel of the audio device
+| [mono], [stereo] | One channel or a pair
+| Gain and meter | The level of the recording
+| [monitor] | Makes the input audible
+| [multi] | Records several channels at once
+
+== record-multi | Recording several channels
+1. Click [multi] in the helper and select the input channels.
+2. Record and keep a piece as described above.
+
+The track becomes a group. Its lane shows the channels one above the other. The fader, the pan and the effects of the track act on the sum. All settings of <#audio-tracks:Audio tracks> apply to all channels together.
+
+The section [submix] of the inspector has a fader, a pan, mute and solo for each channel. The solo of a channel silences only the other channels of the group. All groups of a project can have 48 channels together.

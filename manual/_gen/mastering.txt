@@ -1,0 +1,14 @@
+= mastering | Mastering
+Mastering is the last processing of a finished mix. In tangents, it can be tried in the project and set separately for each session.
+
+== mastering-preview | In the project
+Effects under [mastering preview] of the main channel are heard during playback and are part of a mixdown. Suitable effects are <#tg-match:tg-match> and <#tg-brick:tg-brick>. They stay in this group; other effects can be dragged between [inserts] and [mastering preview].
+
+== mastering-session | In a session
+A session is recorded before the mastering. It gets a copy of the mastering preview, which is shown in the panel [mastering] on its page.
+
+- The effects are added, moved and set as in the inspector. They do not change the project.
+- Playback and [export audio…] use them.
+- [copy from project] takes over the current mastering of the project.
+
+Controls in this panel cannot be automated. For older sessions, the page says [its mastering is recorded in]. They have no mastering panel.

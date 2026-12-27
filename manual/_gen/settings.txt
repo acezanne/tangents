@@ -1,0 +1,31 @@
+= settings | Settings
+The gear in the toolbar or {cmd ,} opens the settings. {esc} closes them. They apply to all projects. The settings have three tabs.
+
+== settings-audio | Audio & MIDI
+|| Setting | Function
+| [output], [input] | The audio devices
+| [device rate] | [follow project] sets the device to the sample rate of the project. This affects all programs that use the device. [leave as is] converts instead.
+| [rate], [buffer] | Sample rate and buffer size. A longer buffer prevents dropouts but increases the delay.
+| [performance monitor] | Shows the load. See <#troubleshooting:Troubleshooting>.
+| [copy dropped audio into the project] | Copies dropped files into the folder of the project. On by default.
+| [collect files into project] | Copies all audio files used by the project into its folder
+| [midi], [midi inputs] | The MIDI outputs and inputs that are used
+| [gamepads] | Gamepads, their general functions and the [dead zone]
+| [phone / browser remote] | See <#phone:Phone remote>
+
+== settings-look | Look & feel
+Colours, note colours, transitions and typography are described in <#display:Display and themes>. The other settings are:
+
+|| Setting | Function
+| [autorepeat] | Suggests repeats of drawn hits and shapes
+| [wrap round] | Shapes drawn beyond the end continue at the start
+| [shapes from notes] | Whether extracted and played notes become a smooth [curve] or [steps]
+| [selection colour], [ghost note opacity] | The display of the selection and of the notes of a shape
+| [events lane] | Shows or hides the <#events-lane:events lane>
+| [audio in], [threshold], [hold] | The input for the events lane, the level at which it starts, and how long it waits after the sound
+| [curve colour] | The colour of modulation curves on the canvas
+| [marks], [scroll] | The marks for micro-timing, and the direction of the wheel
+| [ripples], [sound] | The effects when a to-do is done
+
+== settings-help | Help & credits
+This tab lists the most important keys, the version and the licence. [open data folder] and [open log folder] show the folders. [setup…] opens the page described in <#installation:Installation and setup>.

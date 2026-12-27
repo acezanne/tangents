@@ -1,0 +1,19 @@
+= phone | Phone remote
+A phone or tablet in the same network can control the performance panel and play notes. No app is needed; the page opens in the browser.
+
+== phone-connect | Connecting
+1. Switch on [phone] in the performance panel, or in the settings under [phone / browser remote].
+2. Scan the code shown, or enter the address in the browser of the phone.
+
+The link is off at every start of tangents. Each time it is switched on, the address changes. Only devices in the local network can connect, up to eight at once. The page has no access to files.
+
+== phone-page | The page
+|| Section | Function
+| Controls | The pads and sliders of the performance panel
+| Canvas | Lines of the scale to play with several fingers. Instrument, octave, [repeat] and [quantise] can be set.
+| Recording helper | Starts and stops a recording, if a helper of an audio track is open in tangents
+
+Played notes are written down on the page. [pick loop] selects bars, which are heard at once. [apply] adds them to the instrument in one undo step, [discard] removes them.
+
+== phone-motion | Motion sensors
+Browsers give access to the motion sensors only over a secure connection. The page leads through the steps: get the certificate, install it on the phone, and open the secure link. Tilting can then be used for playing. [calibrate] adapts the page to the phone.

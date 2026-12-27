@@ -1,0 +1,69 @@
+<section class="chapter written" id="note-handles">
+<h3>Note handles and micro-timing</h3>
+<p>A shape can be edited note by note. Each note of a selected shape has a handle for its pitch, its start and its length. Further settings give a note an accidental, a slide or a time off the grid.</p>
+
+<section id="handles-show">
+<h4>Showing the handles</h4>
+<p>Handles are shown for selected strokes, lines, curves and dots, for up to 16 shapes at once. They are available with every tool except the knife. Waves, distorted shapes, block chords, modulation curves and shapes played by physics have none.</p>
+<p>A handle consists of a ring at the start of the note and a small grip at its end, joined by a line. While <kbd>ctrl</kbd> is held, the curve points of the shape are shown instead.</p>
+</section>
+
+<section id="handles-move">
+<h4>Moving a note</h4>
+<p>Drag the ring. The note moves by scale degrees and grid steps, and the curve near it follows. With <kbd>alt</kbd> held, only this note moves and its neighbours stay.</p>
+<table>
+<caption>Actions on note handles</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Drag the ring</td><td>Moves the note</td></tr>
+<tr><td>Drag the end grip</td><td>Changes the length on the grid; with <kbd>shift</kbd>, freely</td></tr>
+<tr><td>Double-click the ring</td><td>Removes the note and leaves a rest. A hollow ring stays, and a double-click on it restores the note.</td></tr>
+<tr><td>Double-click the path between two rings</td><td>Begins a new note there</td></tr>
+<tr><td>Right-click the ring or the grip</td><td>Opens the note length slider</td></tr>
+</tbody></table>
+</section>
+
+<section id="handles-length">
+<h4>Note length</h4>
+<p>When a note is made longer or shorter with its grip, the notes after it are squeezed or stretched. The end of the shape stays in place. With <kbd>alt</kbd> held, only the length of this note changes.</p>
+<p>The slider <b class="ui">note length</b> sets a fixed value: whole, half, quarter, eighth, 16th or 32nd, with dotted values from half to 16th and triplet values from half to 16th. At its left end, the length follows from the curve.</p>
+FIG length | The note length slider of one note, set to a dotted quarter. | A curve with note handles and a small panel headed note length with a slider over a row of note symbols.
+</section>
+
+<section id="handles-accidentals">
+<h4>Accidentals</h4>
+<p>The notes of a shape are notes of the scale. An accidental moves one note to a pitch outside it.</p>
+<p>Hold <kbd>shift</kbd> and turn the wheel over a ring, or hold <kbd>shift</kbd> and drag the ring up or down. Each step selects the next pitch outside the scale. The handle then has a second, coloured ring, and its dot becomes a triangle that points in the direction of the change. When the note returns to its line, the accidental is removed. A scale with twelve notes has no accidentals.</p>
+FIG accidentals | Notes with accidentals (double rings) and notes with their own timing (dots beside the centre of the ring). | A curve with note handles, some with a second green ring and a triangle, some with a dot left or right of the centre.
+</section>
+
+<section id="handles-slides">
+<h4>Slides</h4>
+<p>A slide lets the pitch follow the curve instead of moving in steps. Under each ring are two small arcs. The left arc makes a slide into the note, the right arc a slide out of it.</p>
+<ol>
+<li>Drag an arc along the curve. The stretch that slides is marked on the curve.</li>
+<li>Release at the intended length, up to 8 beats. Lengths snap to the grid, with <kbd>shift</kbd> held they do not.</li>
+</ol>
+<p>A slide uses the pitch bend of the track. Other notes of the same track that sound at the same time are bent as well. Such a stretch is shown in a warning colour. Built-in instruments bend by up to 12 semitones. For plug-ins and MIDI out, the bend range set for the track applies.</p>
+FIG slides | A slide into the fourth note and a slide out of a later one. The parts of the curve that slide are drawn thicker. | A curve with note handles; two stretches of the curve are drawn as thick light blue lines.
+</section>
+
+<section id="handles-timing">
+<h4>Micro-timing</h4>
+<p>Micro-timing moves a note off the grid by up to 100 milliseconds in either direction. It applies to notes and whole shapes on the canvas, and also to drum hits, piano roll notes and audio tracks.</p>
+<table>
+<thead><tr><th>Action over a note or shape</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><kbd>alt</kbd> and wheel</td><td>Moves it by 1 ms per step. Up is later. The direction can be reversed in the settings.</td></tr>
+<tr><td><kbd>alt</kbd> <kbd>shift</kbd> and wheel</td><td>Moves it by grid steps</td></tr>
+<tr><td><kbd>alt</kbd> double-click</td><td>Removes the offset</td></tr>
+</tbody></table>
+<p>The dot in the ring shows the offset: left of the centre is early, right is late. A note with its own offset is not affected by shuffle. The offset is limited to slightly less than half the distance to the neighbouring notes of the same pitch.</p>
+<p>Several steps of the wheel in quick succession are one undo step.</p>
+</section>
+
+<section id="handles-points">
+<h4>Selecting several points</h4>
+<p>While a shape is selected, a rectangle dragged over part of it selects the points inside. They can then be dragged together or moved with the arrow keys. <kbd>esc</kbd> clears the selection of points.</p>
+</section>
+</section>

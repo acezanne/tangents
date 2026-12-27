@@ -1,0 +1,50 @@
+= automation | Automation lanes
+Automation moves a control over the length of the arrangement. The curves of a track are shown in a strip below it. All canvas instruments share one strip along the bottom of the canvas.
+
+== auto-strip | The automation strip
+A small arrow at the lower left of a lane opens and closes the strip.
+
+FIG automation | The strip of the canvas with two curves | The automation strip below the canvas with the tabs all, cutoff and resonance, and the curve of the resonance
+
+|| Element | Function
+| [all] | Shows all curves of the track over each other
+| Tab | Shows the curve of one parameter
+| Small curve in a tab | Switches this curve off and on. A curve that is off is kept.
+| Cross in a tab | Removes the curve
+| Plus | Adds a parameter of the track
+
+A control with a curve follows it. The value set by hand applies again when the last curve on the control is removed. While a control is held with the mouse, the hand takes precedence.
+
+== auto-draw | Drawing curves
+The strip has its own tools: select, brush, line, curve and wave. They work as on the canvas (see <#canvas-drawing-tools:Canvas drawing tools>). Points snap to the grid; with {alt} held they do not.
+
+- A brushed line gets a few handles. A dragged handle also moves its neighbours; with {alt} it moves alone.
+- A double-click adds or removes a handle.
+- Dragging over an empty area with the select tool selects a span of time. {cmd c}, {cmd x}, {cmd v}, {cmd d} and {delete} apply to it.
+
+Copies of notes, hits and shapes in time take the automation of that time with them. These copies are not linked.
+
+== auto-menu | The menu of a control
+A right-click on a slider, fader or pad opens its automation menu. It names the control and its value and lists under [modulation] what already moves it.
+
+|| Entry | Function
+| [record movement] | Records the movement of the control
+| [draw a shape] | Opens a curve editor beside the control
+
+== auto-record | Recording a movement
+A movement that was made without a recording can be taken from the <#events-lane:events lane>.
+
+1. Right-click the control and select [record movement].
+2. Set [wait]: the first movement, a count-in of one or two bars, or the next bar.
+3. Set [length]: the arrangement, a number of bars, or until stopped.
+4. Click [start] and move the control.
+5. Press {space} to stop, or {esc} to cancel.
+
+The movement becomes a curve, and its editor opens. If the arrangement repeats during recording, the last complete pass is kept. On a pad, both axes are recorded.
+
+|| Control | Function
+| [replace], [add] | Replaces the curves already on this control or adds to them
+| Fine, medium, coarse | How many points are kept
+| [discard & try again] | Removes the curve and returns to the recording settings
+| [open in matrix] | Shows the curve in the matrix window
+| [done] | Closes the editor

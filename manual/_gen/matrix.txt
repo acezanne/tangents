@@ -1,0 +1,65 @@
+= matrix | Modulation matrix
+The matrix connects sources, such as curves, shapes and controllers, to the controls they move. All automation of a project is listed here. The button with a dotted circle in the toolbar opens its window.
+
+FIG matrix | Rows of the matrix window | The matrix window with four rows, each with a curve, speed and depth, the output and a target with its range
+
+== matrix-rows | Rows
+Each row is one connection and is read from left to right.
+
+|| Element | Function
+| Light | Switches the row on or off
+| Source | What gives the movement. The pen opens a curve for drawing.
+| Pad, across | Speed, from ×16 at the left to ÷16 at the right
+| Pad, upwards | Depth: as drawn at the bottom, flat in the middle, upside down at the top
+| [tangent] | Uses the slope of the source instead of its value
+| [gain] | Amplifies the movement around the middle, from ×−8 to ×8. Values beyond the limits are cut off. Negative values turn the movement upside down. Double-click for ×1.
+| [physics] | Lets a ball follow the source (see <#physics:Derivatives and physics>)
+| [parts: all] | Limits the row to certain song parts
+| [out] | Shows the result
+| Targets | The controls moved, each with its range. Dragging the start beyond the end reverses the direction.
+| [+ target] | Adds a target
+
+If several rows move the same control, the first one sets the value within its range. Each further row adds its distance from the middle of its own range. A project can have up to 64 rows.
+
+For a controller, the speed is replaced by a glide time, and the tangent by [rate], the speed of the movement.
+
+== matrix-connect | Making a connection
+1. Click [+ connect].
+2. Select one or more sources. [new: automation curve] creates a curve.
+3. Select one or more targets. The search field and the filters for track and kind shorten the list.
+4. Click [connect]. Each source gets one row with all selected targets.
+
+^ Sources
+|| Source | Description
+| Curves | Drawn in the matrix, in an automation strip or recorded. One curve can be used in several rows.
+| Shapes | A canvas shape. It gives its height over time and still plays its notes.
+| Controllers | MIDI, gamepads, the performance panel and motion sensors, where present
+| Derivatives | Calculated from a shape. See <#physics:Derivatives and physics>.
+
+^ Targets
+|| Target | Effect
+| Controls of tracks and effects | Volume, pan, sends and the parameters of instruments and effects
+| Position and size of a shape | Moves or scales the shape and thus its notes
+| Drum row mutes | Mute single rows of a drum track
+| Notes of a shape on or off | The switch [notes] in the shape panel
+| Chord and part | Selects a chord or a song part
+| Chord settings | Depth, rule, timing and the other settings of the chord panel
+| Notes | Sends the notes of a shape to another track, see below
+
+If a target or source no longer exists, the row says so and has no effect.
+
+The matrix window has its own keys: {space} plays and stops, {home} goes to the start, and {esc} closes the selection.
+
+== matrix-mark | The mark in the inspector
+A track moved by the matrix has a small matrix mark beside its colour in the inspector. A click on it opens the matrix window.
+
+== matrix-notes | Sending notes to another track
+The notes of a canvas shape can also be played by another instrument or by a drum track.
+
+1. Select the shape.
+2. Click the target button in the row [notes] of the shape panel.
+3. Click the header of a track or the name of a canvas instrument. Possible places are outlined and marked [send notes].
+
+The notes keep their length, velocity and timing. The original instrument continues to play them, unless [notes] is switched off in the shape panel. In the receiving track they are shown like notes of a code pattern and cannot be edited there. The settings of the receiving track apply, such as shuffle, chord role, mute and solo.
+
+On a drum track, a note is assigned to a row by its pitch, as when it is played on a MIDI keyboard. Notes without a row are not played. In the matrix, this connection is a row with the target [notes]. Its speed, depth, gain and range have no effect.

@@ -1,0 +1,100 @@
+<section class="chapter written" id="installation">
+<h3>Installation and setup</h3>
+<p>tangents has no separate installer. The program is started from the place where its package was unpacked, and its setup page copies it to where it should stay. It can also run without being installed.</p>
+
+<section id="install-packages">
+<h4>Packages</h4>
+<table>
+<thead><tr><th>System</th><th>Contents</th><th>Processor</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td><code>tangents.app</code></td><td>Apple silicon and Intel<span class="remark">macOS 14.2 or later</span></td></tr>
+<tr><td>Windows</td><td>A folder with <code>bin/tangents.exe</code> and <code>Resources</code></td><td>x86_64</td></tr>
+<tr><td>Linux</td><td>A folder <code>tangents</code> with <code>bin/tangents</code> and <code>Resources</code></td><td>x86_64</td></tr>
+</tbody></table>
+<p>There are two packages for Windows, one of them with ASIO support. On Windows and Linux, the program needs the <code>Resources</code> folder and must stay together with it.</p>
+</section>
+
+<section id="install-setup">
+<h4>Setup page</h4>
+<p>The setup page fills the window and has one card for each option. It appears when tangents is started for the first time. It does not appear if projects or settings of tangents already exist on the computer. Later, <b class="ui">setup…</b> in the tab <b class="ui">HELP &amp; CREDITS</b> of the settings opens it.</p>
+<ol>
+<li>Select <b class="ui">install on this computer</b>, <b class="ui">make a portable copy</b> or both. If neither is selected, <b class="ui">just run from here</b> applies.</li>
+<li>Check the places shown in the card. <b class="ui">change…</b> selects another one.</li>
+<li>Click <b class="ui">set up</b>. A bar shows the progress. <b class="ui">cancel</b> stops, and what is half made is removed.</li>
+<li>Read the list of what was made. After a local install, <b class="ui">open the installed copy</b> quits the running program and starts the installed one.</li>
+</ol>
+<p><b class="ui">not now</b> or <kbd>esc</kbd> closes the page without changes. At the first start, tangents then runs from its current place and keeps its files in the usual folder of the system.</p>
+<p>An option that is not available is grey, with the reason below it. If tangents is closed while files are being copied, it asks whether to stop.</p>
+FIG setup | The setup page with a local install and a portable copy selected. The places are examples. | The setup page: the tangents wordmark at the top, below it the cards install on this computer, make a portable copy and just run from here, and the buttons set up and not now.
+</section>
+
+<section id="install-local">
+<h4>Local install</h4>
+<p>The program is copied to the place in the row <b class="ui">program</b>. Its data folder is set in the row <b class="ui">app data</b>.</p>
+<table>
+<caption>Default places of the program</caption>
+<thead><tr><th>System</th><th>Place</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td><code>/Applications/tangents.app</code><span class="remark">If the shared folder cannot be written to: <code>~/Applications</code></span></td></tr>
+<tr><td>Windows</td><td><code>%LOCALAPPDATA%\Programs\tangents\tangents.exe</code></td></tr>
+<tr><td>Linux</td><td><code>~/.local/opt/tangents/tangents</code></td></tr>
+</tbody></table>
+<p>On Windows, a <b class="ui">desktop shortcut</b> and a <b class="ui">start menu entry</b> can be added. On Linux, an <b class="ui">application menu entry</b> and a <b class="ui">desktop icon</b> can be added. macOS may ask for confirmation when the installed program is opened for the first time.</p>
+<p>If something different is already at the place, the page offers <b class="ui">move aside and set up</b>. The existing files are renamed and kept.</p>
+<p><b class="ui">remove local install…</b> lists what the setup made and deletes it after a confirmation. Projects and settings stay.</p>
+</section>
+
+<section id="install-plugins">
+<h4>tg-plate as a plug-in</h4>
+<p>A local install can also place <a href="#tg-plate">tg-plate</a> as a plug-in for other music programs. The card has a switch and a folder for each format of the system.</p>
+<table>
+<caption>Preset folders</caption>
+<thead><tr><th>System</th><th>Format</th><th>Folder</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td><b class="ui">clap</b></td><td><code>~/Library/Audio/Plug-Ins/CLAP</code></td></tr>
+<tr><td>macOS</td><td><b class="ui">vst3</b></td><td><code>~/Library/Audio/Plug-Ins/VST3</code></td></tr>
+<tr><td>macOS</td><td><b class="ui">au</b><span class="remark">Audio Units</span></td><td><code>~/Library/Audio/Plug-Ins/Components</code></td></tr>
+<tr><td>Windows</td><td><b class="ui">clap</b></td><td><code>%COMMONPROGRAMFILES%\CLAP</code></td></tr>
+<tr><td>Windows</td><td><b class="ui">vst3</b></td><td><code>%COMMONPROGRAMFILES%\VST3</code></td></tr>
+<tr><td>Linux</td><td><b class="ui">clap</b></td><td><code>~/.clap</code></td></tr>
+<tr><td>Linux</td><td><b class="ui">vst3</b></td><td><code>~/.vst3</code></td></tr>
+</tbody></table>
+<p>If the preset folder cannot be written to, another usual folder of the system is preset where there is one. <b class="ui">change…</b> selects a different folder. The other programs find the plug-in when they next scan for plug-ins. If the copy of tangents does not contain the plug-ins, the switches are grey.</p>
+</section>
+
+<section id="install-portable">
+<h4>Portable copy</h4>
+<p>A portable copy is a folder <code>tangents</code> on a drive. It holds the program and a folder <code>tangents-data</code> with the projects and settings. When the program is started from there, it uses that folder and not the data folder of the computer.</p>
+<ol>
+<li>Select <b class="ui">make a portable copy</b>.</li>
+<li>Select one of the drives listed, or click <b class="ui">any folder…</b> to select another place.</li>
+<li>Select <b class="ui">copy my projects and settings there</b> if the copy should not start empty.</li>
+<li>Click <b class="ui">set up</b>.</li>
+</ol>
+<p>The copy contains the program for the current system only. The choice of audio devices, MIDI devices, gamepads and the export folder is kept separately for each computer on which the copy is used. All other settings are shared.</p>
+</section>
+
+<section id="install-run">
+<h4>Running without an install</h4>
+<p>With <b class="ui">just run from here</b>, nothing is installed and the program stays where it is. The files can be kept in the folder of the program, in the usual folder of the system (default) or in another folder. The choice applies from the next start.</p>
+</section>
+
+<section id="install-data">
+<h4>Data folder</h4>
+<p>The data folder holds the projects and settings. The tab <b class="ui">HELP &amp; CREDITS</b> of the settings opens it with <b class="ui">open data folder</b>.</p>
+<table>
+<caption>Default data folder</caption>
+<thead><tr><th>System</th><th>Folder</th></tr></thead>
+<tbody>
+<tr><td>macOS</td><td><code>~/Library/Application Support/tangents</code></td></tr>
+<tr><td>Windows</td><td><code>%APPDATA%\tangents</code></td></tr>
+<tr><td>Linux</td><td><code>$XDG_DATA_HOME/tangents</code><span class="remark">If the variable is not set: <code>~/.local/share/tangents</code></span></td></tr>
+</tbody></table>
+<p>At each start, tangents uses the first of these that applies:</p>
+<ol>
+<li>A folder <code>tangents-data</code> beside the program.</li>
+<li>The folder selected on the setup page.</li>
+<li>The default data folder. If a selected folder is missing or cannot be written to, this one is used and a message is shown.</li>
+</ol>
+</section>
+</section>

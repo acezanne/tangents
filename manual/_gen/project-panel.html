@@ -1,0 +1,68 @@
+<section class="chapter written" id="project-panel">
+<h3>Project panel</h3>
+<p>The project panel holds the information about the open project that is not part of the music: its name, tags, notes and to-dos, its files and its relation to other projects. A click on the project name in the toolbar opens it.</p>
+FIG project | The project panel of an example project: the project at the left, its mixdowns and recorded sessions in the middle, related projects at the right. | A panel in three columns with a name field, tags, notes, a to-do list, facts, history, two mixdowns, one session and one related project.
+
+<section id="panel-describe">
+<h4>Name, tags and notes</h4>
+<table>
+<thead><tr><th>Field</th><th>Use</th></tr></thead>
+<tbody>
+<tr><td>Name</td><td>Click and type. A project without a name is shown as “untitled”.</td></tr>
+<tr><td>Tags</td><td>Type a tag in <b class="ui">add a tag</b> and press <kbd>return</kbd>. <b class="ui">×</b> removes a tag. <kbd>backspace</kbd> in the empty field removes the last one.</td></tr>
+<tr><td>Notes</td><td>Free text.</td></tr>
+</tbody></table>
+<p>Tags, notes and to-dos are not undo steps. A new version of the project takes over the tags, the notes and the open to-dos.</p>
+</section>
+
+<section id="panel-todos">
+<h4>To-dos</h4>
+<p>Type in <b class="ui">add a to-do</b> and press <kbd>return</kbd> to add an item to the list <b class="ui">to do</b>.</p>
+<ul>
+<li>The box in front of an item marks it as done. Done items are struck through and moved below the open ones.</li>
+<li>A click on the text edits it. <kbd>return</kbd> keeps the change, <kbd>esc</kbd> discards it. An item whose text is emptied is removed.</li>
+<li><b class="ui">×</b> deletes the item.</li>
+</ul>
+<p>To-dos can also be created elsewhere in the program. Such an item can carry a picture, or a time in a recorded session. See <a href="#todos">To-dos</a>.</p>
+</section>
+
+<section id="panel-facts">
+<h4>Facts and history</h4>
+<p><b class="ui">facts</b> lists the tempo, key, metre and length, the numbers of tracks and audio files, the dates of creation and last change, and the size on disk. For a version, it names the project it was made from.</p>
+<p><b class="ui">history</b> shows the number of steps in the history and their size. <b class="ui">trim…</b> removes older steps:</p>
+<ul>
+<li><b class="ui">keep the last 7 days</b></li>
+<li><b class="ui">keep the last 100 steps</b></li>
+<li><b class="ui">keep only the project as it is</b></li>
+</ul>
+<p>A confirmation states how much space is freed. Trimming cannot be undone. Audio files that are no longer used are moved to the trash of the system. Where the system has none, they are kept for 30 days in a separate folder. See <a href="#history-timeline">Project history and forks</a>.</p>
+</section>
+
+<section id="panel-actions">
+<h4>Actions</h4>
+<table>
+<thead><tr><th>Button</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">new project</b></td><td>Creates a project and opens it</td></tr>
+<tr><td><b class="ui">new version</b></td><td>Creates a version of the open project</td></tr>
+<tr><td><b class="ui">show in finder</b></td><td>Shows the folder of the project in the file manager</td></tr>
+<tr><td><b class="ui">all projects…</b></td><td>Opens the welcome screen</td></tr>
+</tbody></table>
+</section>
+
+<section id="panel-files">
+<h4>Mixdowns and recorded sessions</h4>
+<p>A mixdown is an audio file exported from the project. A recorded session is a recorded performance. The two are listed separately.</p>
+<ul>
+<li><b class="ui">mixdowns</b> gives the name, time and length of each file, and the song part or structure if only one was exported. A click shows the file in the file manager. A file that was moved or deleted is marked <b class="ui">file missing</b>.</li>
+<li><b class="ui">recorded sessions</b> gives the name, date and length. A click opens the page of the session. See <a href="#sessions">Recording a session</a>.</li>
+</ul>
+</section>
+
+<section id="panel-related">
+<h4>Search and related projects</h4>
+<p><b class="ui">search all projects</b> searches the names, tags, notes, tempos, keys, instruments, effects and audio files of all projects. The results are shown as tiles with the reason for the match.</p>
+<p>While the search field is empty, the column shows up to 12 related projects, the most closely related first. The reason is given under each tile, for example “shares tag bright”. Projects are related by versions, tags, audio files, key and tempo, and instruments and effects.</p>
+<p>A click on a tile opens the project.</p>
+</section>
+</section>

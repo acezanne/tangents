@@ -1,0 +1,8 @@
+# The tangents web site (site/) with the manual under /manual/ (manual/), as Netlify publishes
+# them. Nothing is compiled: the two folders are copied side by side. The manual's sources
+# (manual/_gen) stay out of what is published.
+[build]
+  command = "rm -rf _web && mkdir -p _web/manual && cp -R site/. _web/ && cp -R manual/. _web/manual/ && rm -rf _web/manual/_gen"
+  publish = "_web"
+  # A push that changes neither folder (nor this file) does not publish again.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- site manual netlify.toml"

@@ -1,0 +1,19 @@
+= display | Display and themes
+The appearance is set under [LOOK & FEEL] in the settings. It is saved for the program, not for the project.
+
+== display-theme | Theme and colours
+[mode] switches between [dark] and [light]. The button in the toolbar does the same. For each mode, four colours can be changed: [main background], [panel background], [secondary background] and [accent]. Colours that would make text hard to read cannot be selected. A button below them restores the defaults.
+
+== display-notes | Note colours
+Notes can have the colour of their track or a colour for each pitch. The key {n} and the button at the left of the chord row switch between them. The button is drawn in the colours that it switches to.
+
+|| Setting | Function
+| Colour systems | [chromatic], [fifths], [scriabin], [newton], [rimsky] and [castel]
+| [depth] | How strongly the colours are shown
+| [colour by] | [track] or [note]
+
+== display-type | Transitions and typography
+[speed] and [easing] change the movement between screens. Under [typography], the typeface, size, weight and spacing of all text can be changed. A large size can make text in narrow places too long.
+
+== display-background | Background
+The button at the lower left of the main window changes the picture behind the editors: spectrum, waveform, drift or none. The button with the beetle places a dancing figure over the window. The slider below it sets how much it moves. Neither affects the sound.

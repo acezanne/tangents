@@ -1,0 +1,22 @@
+= keys-scales | Keys and scales
+A project has one key, consisting of a root and a scale. Canvas shapes render their notes in it, and the chord row takes its chords from it.
+
+== key-panel | The key panel
+A click on the key or the scale in the toolbar opens the key panel above the editors. A second click, the close button or {esc} closes it.
+
+FIG key-panel | The key panel | The key panel over the editors, with the roots at the left, the list of scales beside them, and the scale as notes, tablature and keyboard at the right
+
+- The left column has the twelve roots.
+- The list beside it has the scales. Common scales come first, the others follow alphabetically.
+- The right side describes the chosen scale: its notes, a staff, a tablature and a keyboard. The tablature can be shown for guitar, bass, ukulele or banjo.
+- The play button plays the scale upwards on the inspected instrument.
+
+|| Key | Function while the panel is open
+| {↑}, {↓} | Previous or next scale
+| {shift ↑}, {shift ↓} | Previous or next root
+| {esc} | Closes the panel
+
+Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless snap to scale is on. While the panel is open, drum and audio tracks are shown folded.
+
+== key-override | A key for one instrument
+The switch [overrides] below the name of a track in the inspector opens settings that replace those of the project for this track only: key, scale, grid, shuffle and chord role. Its light is on while at least one of them is set. Drum tracks have only grid and shuffle.

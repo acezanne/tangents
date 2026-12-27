@@ -1,0 +1,36 @@
+= arrangement | Arrangement view
+A session can be unrolled into an arrangement. It then consists of blocks on a time axis that can be edited, without repeating.
+
+== arr-unroll | Unrolling
+1. Open the page of a session.
+2. Click [unroll into an arrangement]. The calculation runs in the background and can be cancelled.
+3. Click [open arrangement].
+
+Every track gets one block for each pass, with the notes and sounds it played. Movements, mutes and the matrix become automation. The arrangement is calculated from the state of the project at the start of the recording. The page shows how closely the result matches the recording.
+
+Not carried over are drum variance, the time stretch of loops with [keep pitch], the performance panel and MIDI out. The page lists what applies.
+
+! Note. [unroll again] replaces the arrangement and all edits made in it.
+
+== arr-edit | Editing
+|| Action | Result
+| Drag a block | Moves it
+| Drag an edge of a block | Changes its length
+| {cmd} click, or [split] | Cuts a block. [split] cuts at the playhead.
+| {delete} | Removes the selected block
+| {←}, {→} | Move the selected block, or the playhead if none is selected
+| {↑}, {↓} | Select the track
+| Arrow at a track name | Opens the automation. A click on the parameter name shows the next one.
+| Drag a point of the curve | Moves it. A click adds a point, a right-click removes one.
+| [pencil] | Draws the curve freely
+| {cmd} and wheel | Zooms at the pointer
+
+Positions snap to the visible grid; with {shift} they do not. Undo and redo apply to the arrangement while it is open. The history does not continue after the view was closed.
+
+== arr-play | Playing and comparing
+[master] plays the recording, [arrangement] the arrangement from the same place. The loop area works as on the session page.
+
+The arrangement has a tempo of its own. Changing it in the toolbar moves all blocks and automation with it. An arrangement with audio blocks cannot change its tempo.
+
+== arr-export | Files
+[create mixdown…] calculates the arrangement as an audio file. [export zip…] writes a compressed folder with the arrangement. The arrangement is saved in the folder of the session. The project is not changed by it.

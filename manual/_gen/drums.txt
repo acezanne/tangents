@@ -1,0 +1,88 @@
+= drums | Drum tracks and kits
+A drum track plays 14 sounds on a grid. A new project has one drum track. Further ones are added with [drums] in the add menu. The first drum track cannot be removed.
+
+== drum-grid | The drum grid
+Each row is one sound, with the bass drum at the bottom. A column is one grid step.
+
+^ Rows from bottom to top
+|| Name | Sound
+| bd | Bass drum
+| sd | Snare
+| rim | Rim
+| cp | Clap
+| lt, mt, ht | Low, middle and high tom
+| hh, oh | Closed and open hi-hat
+| rd, cr | Ride and crash cymbal
+| tb, sh, cb | Tambourine, shaker, cowbell
+
+With the draw tool, a click sets or removes a hit. Dragging along a row does the same on every step crossed. With the select tool, hits are selected, moved and copied as notes are in a piano roll (see <#roll-edit:Editing notes>). A drag moves them in steps and across rows.
+
+- A click on the name of a row mutes it. The keys {1} to {9} and {0} do the same for the first ten rows from the bottom. This is not an undo step.
+- A right-click on the name opens the automation menu of the mute. Mutes are also kept in the <#events-lane:events lane> and can be used from there as automation.
+- The loudspeaker beside the name plays the sound.
+- [hide unused rows] in the header leaves only the rows in use.
+- {tab} fills in the dashed repeats that autorepeat suggests after a hit was drawn.
+
+Copies of hits in other bars are linked, copies within a bar are not. See <#roll-links:Linked copies>.
+
+== drum-sound | Choosing the sound
+The tab [SOUND] of the inspector has the switch [sound].
+
+|| Position | Meaning
+| [internal] | The built-in drum sampler with one of its kits
+| [plug-in] | The built-in drum synth or a hosted instrument
+| [off] | No sound. The notes are still sent to MIDI out.
+
+The drum sampler has these kits:
+
+|| Kit | Character
+| [tg-808], [tg-909], [tg-707], [tg-606] | Drum machines
+| [tg-live] | An acoustic drum kit
+| [custom] | A kit made from own samples
+
+The kit can also be chosen in the header of the track. A click on a sound in the inspector shows its [lp], [tune], [attack], [decay], [pan], [level] and [hp]. Some kits offer several recordings of a sound, which are selected there too.
+
+== drum-chains | Effect chains a and b
+A drum track with a built-in kit has two effect chains. Every row goes through one of them. All rows are on chain a at first.
+
+1. Open the tab [FX] of the drum track.
+2. Click the mark {a} or {b} at the left of a row name in the grid to move the row to the other chain. The inspector of the sound has the same choice.
+3. Select [a] or [b] in the [FX] tab. The effects below belong to this chain. A line says which rows it carries.
+
+Moving a row is one undo step. While a plug-in plays the drums, all rows use chain a.
+
+== drum-custom | Custom kits
+A custom kit is made from audio files. Kits are kept in the data folder, together with copies of their samples, and are available in all projects.
+
+1. Select [custom], then [create/edit…] in the chooser beside it.
+2. Click [choose folder…] or [zip…], or drop files on the window. The files are sorted to the instruments by their names.
+3. Check the result. Files that could not be placed are listed under [not placed yet] and have [assign to…].
+4. Enter a name and click [save].
+
+^ Limits
+|| Item | Limit
+| File types | WAV, AIFF, FLAC, MP3, OGG
+| One sound | 32 MB and 20 seconds
+| Samples of a kit | 256 MB
+| Instruments | 14, one for each row
+| Sounds per instrument | 64
+
+Several files of one instrument are its variations. Their order in the dialog gives their numbers. A right-click on a hit sets the variation it plays. In the inspector, [variation] sets the one for the whole row. Each variation has its own level, tune, decay and pan.
+
+=== Moving samples
+- Drag a sample to another place in its instrument to change its number. A thin line shows where it will be placed.
+- Drag it to another instrument to assign it there. Dropped on the name of the instrument, it becomes the last one.
+- Release it anywhere else or press {esc} to leave it where it was.
+- Near the upper or lower edge, the list scrolls.
+
+A click on a sample still plays it.
+
+Changing a kit changes it in every project that uses it. If a kit is missing, the track is silent and its header says so.
+
+== drum-record | Recording hits
+The record button in the header works as in a piano roll track (see <#roll-record:Recording MIDI>). While its helper is open, the sounds can be played in two ways:
+
+- from a MIDI input, with the General MIDI drum notes
+- with the keys {a} {s} {d} {f} {g} {h} {j} {k} {l} and the two keys after them; {shift} accents
+
+[played] keeps the timing of each hit as micro-timing. [grid] places the hits exactly on the steps. Earlier passes are heard while the take continues.

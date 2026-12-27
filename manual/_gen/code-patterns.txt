@@ -1,0 +1,52 @@
+= code-patterns | Code patterns
+Canvas instruments and drum tracks can play a pattern written as text, in addition to their other notes. One cycle of the pattern is one bar.
+
+== code-write | Writing a pattern
+1. Open [code pattern] below the name of the track in the inspector.
+2. Enter a pattern. Errors are shown below the field.
+3. Click [apply] or press {cmd return}.
+
+The notes are shown in the editor of the track but cannot be edited there. Applying is one undo step. If a pattern is longer than the arrangement, it continues in the next pass. An empty pattern removes the notes.
+
+== code-notation | Notation
+|| Text | Meaning
+| `a b c d` | Steps spread evenly over the bar
+| `~` | Rest
+| `[a b]` | Several steps in the time of one
+| `a*2`, `a/2` | Twice as fast, half as fast
+| `a, b` | Both at once
+| `<a b c>` | One per bar, in turn
+| `a!3`, `a@3` | Three times, three steps long
+| `a(3,8)` | Three hits spread over eight steps
+| `a?` | Left out at random
+| `[a|b]` | One of them at random
+
+^ Values
+|| Track | Value | Meaning
+| Instrument | `0`, `1`, `2` | Degrees of the scale, beginning with the root
+| Instrument | `c3`, `eb4` | Notes, played as written
+| Instrument | `x` | The pitch of the drawn shape at this place
+| Drums | `bd`, `sd`, `hh` | The names of the rows
+
+== code-functions | Functions
+Patterns can also be written as calls, for example `n("0 2 4 7").fast(2)`. The notation follows that of Strudel.
+
+|| Function | Effect
+| `fast(2)`, `slow(2)` | Changes the speed
+| `rev()` | Reverses each bar
+| `add(2)`, `sub(2)` | Adds or subtracts scale degrees
+| `ply(2)` | Repeats each step
+| `every(4, fast(2))` | Applies a function every fourth bar
+| `degradeBy(0.3)` | Leaves out 30 % of the steps at random
+| `struct()`, `mask()`, `euclid(3,8)` | Sets the rhythm
+| `gain(0.7)`, `legato(0.5)` | Changes the loudness or the length
+| `stack()`, `cat()` | Combines patterns at once or one after another
+
+Unknown functions are reported as errors.
+
+^ Examples
+|| Pattern | Result
+| `bd*4, ~ sd ~ sd, hh*8` | Bass drum on every beat, snare on 2 and 4, eighths on the hi-hat
+| `s("hh*8").degradeBy(0.3)` | Hi-hat with gaps
+| `<0 3 4 2>` | One note per bar
+| `x(3,8)` | Three notes per bar that follow the drawn line

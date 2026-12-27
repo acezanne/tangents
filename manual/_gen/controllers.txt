@@ -1,0 +1,22 @@
+= controllers | MIDI controllers
+MIDI devices can play instruments and move controls.
+
+== midi-in | Inputs
+All connected inputs are used. Single ones can be switched off in the settings under [AUDIO & MIDI], section [midi inputs]. Devices can be connected while tangents is running.
+
+Notes go to the active instrument. A piano roll track has an input chooser in its header with [all inputs], single inputs and [none]. Played notes are kept in the <#events-lane:events lane>.
+
+== midi-learn | Connecting a controller
+1. Open the matrix window and click [+ connect].
+2. Click [learn…] under [controllers · midi].
+3. Move the control on the device. It is selected as the source.
+4. Select one or more targets and click [connect].
+
+Controllers, pitch bend, pressure, note number and velocity can be used as sources.
+
+== midi-behaviour | Behaviour
+- The row has a glide time, which smooths the movement, and [rate], which uses the speed of the movement instead of the position.
+- While a control on the screen is held with the mouse, the mouse takes precedence.
+- A control assigned to a chord or song part selects one of them by its position.
+- Movements of a controller are not undo steps. They can be kept from the events lane.
+- A mixdown uses the position the controller has at the start.

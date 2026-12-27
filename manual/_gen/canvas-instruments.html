@@ -1,0 +1,54 @@
+<section class="chapter written" id="canvas-instruments">
+<h3>Canvas instruments</h3>
+<p>All canvas instruments share one canvas. Each shape belongs to one instrument, which plays its notes. The instruments are tracks: each has its own sound, effects and mixer strip.</p>
+
+<section id="instruments-list">
+<h4>Canvas list</h4>
+<p>The canvas list is at the lower left of the canvas. It has one row for each instrument. The active instrument is bright. New shapes belong to it.</p>
+FIG instruments | The canvas list with two instruments. “synth 2” is active, and the line on the canvas belongs to it. | Two strokes and one line on the canvas; at the lower left two rows with circles, a dot, an eye, a lock and the names synth and synth 2.
+<table>
+<caption>Elements of a row, from left to right</caption>
+<thead><tr><th>Element</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td>Two rings</td><td>Mute and solo, the same as in the mixer</td></tr>
+<tr><td>Dot</td><td>The colour of the instrument</td></tr>
+<tr><td>Eye</td><td><b class="ui">hide shapes</b>, <b class="ui">show shapes</b>. Hidden shapes are still played.</td></tr>
+<tr><td>Lock</td><td><b class="ui">lock shapes</b>, <b class="ui">unlock shapes</b>. Locked shapes are visible but cannot be edited.</td></tr>
+<tr><td>Name and number</td><td>The name of the instrument and the number of its shapes</td></tr>
+</tbody></table>
+<p>A click on the dot or the name makes the instrument active, selects its shapes and fits the canvas to them. This is not an undo step.</p>
+<p>If there are more rows than fit, the last line gives the number of the others. Groups have their own rows at the top of the list (see <a href="#groups-links">Groups and linked copies</a>). Modulation curves share one row, <b class="ui">curves</b>, which has only the eye and the lock.</p>
+</section>
+
+<section id="instruments-add">
+<h4>Adding, duplicating and deleting</h4>
+<ul>
+<li><strong>Add.</strong> Select <b class="ui">canvas shape instrument</b> in the add menu (<kbd>a</kbd>), or right-click the empty canvas.</li>
+<li><strong>Duplicate.</strong> Click <b class="ui">duplicate track</b> under the name in the inspector. The shapes of the copy are linked to the originals.</li>
+<li><strong>Delete.</strong> Click the bin under the name in the inspector. The button is absent while the project has only one canvas instrument.</li>
+</ul>
+<p>Each of these is one undo step. The coloured square under the name in the inspector changes the colour of the instrument. A click on the name in the inspector makes it editable; <kbd>return</kbd> keeps the new name.</p>
+<p>If the matrix controls something on this instrument, a small matrix mark appears beside the coloured square. See <a href="#matrix-mark">The mark in the inspector</a>.</p>
+</section>
+
+<section id="instruments-move">
+<h4>Moving shapes between instruments</h4>
+<p>Right-click a selected shape to open its menu.</p>
+<table>
+<thead><tr><th>Command</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui">move to</b></td><td>Gives the selected shapes to another instrument</td></tr>
+<tr><td><b class="ui">split off to a new track</b></td><td>Moves them to a new instrument. All must belong to the same instrument.</td></tr>
+<tr><td><b class="ui">make modulation curve</b></td><td>Turns the shape into a curve that controls a parameter and plays no notes. See <a href="#matrix">Modulation matrix</a>.</td></tr>
+<tr><td><b class="ui">make notes again on</b></td><td>Turns a modulation curve back into a shape of an instrument</td></tr>
+</tbody></table>
+<p>A shape can also stay on its instrument and send its notes to another track, or be switched off on its instrument. See <a href="#matrix-notes">Sending notes to another track</a>.</p>
+</section>
+
+<section id="instruments-play">
+<h4>Playing notes in the margin</h4>
+<p>The right half of the margin at the left of the canvas plays the active instrument. Press the mouse button beside a line to play its note. Dragging glides to other notes. With <kbd>shift</kbd> held, the nearest semitone is played instead of the nearest scale degree. The velocity is 100.</p>
+<p>During playback, the notes played in this way are shown on the canvas as dashed outlines. Each pass of the arrangement is one round, and the last eight rounds are kept. <b class="ui">‹</b> and <b class="ui">›</b> in the line under the ruler select a round. <kbd>tab</kbd> turns the round shown into shapes, <kbd>esc</kbd> discards it.</p>
+<p>Notes played on the active instrument from a MIDI device or the computer keyboard are shown in the same way. See <a href="#computer-keyboard">Computer keyboard</a>.</p>
+</section>
+</section>

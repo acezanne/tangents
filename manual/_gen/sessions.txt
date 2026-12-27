@@ -1,0 +1,21 @@
+= sessions | Recording a session
+A session is the recording of a performance: the sound of the main channel, and a list of what was moved, muted and played. The arrangement can run in a loop while tracks, controls and song parts are changed.
+
+== session-start | Recording
+1. Click the red record button in the toolbar. The session is armed.
+2. If playback is stopped, recording starts with the first movement of a control or with playback. If it is running, recording starts when the arrangement next begins again.
+3. Perform. The toolbar shows the time, the bar and the pass.
+4. Click the record button again. The page of the session opens.
+
+The cancel button beside the time discards the recording. During recording, it must be clicked twice.
+
+== session-content | What is recorded
+|| Recorded | Not recorded
+| The sound after the [inserts] of the main channel | The metronome click
+| Movements of all controls, mutes and solos | The [mastering preview], which is kept as settings
+| Controllers, gamepads and the phone | Undo steps
+| Chords and song parts | 
+
+The arrangement can be edited meanwhile. The session is then marked, because only its sound is exact. Leaving the project ends the recording and keeps it.
+
+The red dot with a number in the toolbar lists the sessions of the project. They are kept in the folder `Sessions` of the project.

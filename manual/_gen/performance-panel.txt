@@ -1,0 +1,25 @@
+= performance-panel | Performance panel and hotspots
+Two panels collect controls for playing: the performance panel has free pads and sliders, the hotspots have copies of controls from the inspector.
+
+== perf-panel | The performance panel
+The performance panel floats over the window. Its pads and sliders have no effect until they are connected in the matrix.
+
+FIG performance | The performance panel with a pad and a slider | A floating panel with one pad and one slider, both not yet connected
+
+1. Open the matrix window and click [+ connect].
+2. Under [controllers · performance], select [new: perf ctrl · xy pad] or [new: perf ctrl · slider].
+3. Select the targets and click [connect]. The panel opens.
+
+|| Element | Function
+| [+ pad], [+ slider] | Adds a control
+| Name | Can be edited
+| Bin | Removes the control
+| [phone] | Shows the panel on a phone. See <#phone:Phone remote>.
+| Header, corner | Move the panel and change its size
+
+A double-click on a pad or slider returns it to the middle. Once a control exists, a button in the toolbar opens and closes the panel. The controls can be automated.
+
+== hotspots | Hotspots
+Each group of controls in the inspector has a small flame in its header. A click adds the group to the hotspots.
+
+The flame at the left of the channel dots, or the key {h}, shows all hotspots in place of the inspector, sorted by channel. The controls are the same as in the inspector and act on their own channel. Another click on the flame of a group removes it.

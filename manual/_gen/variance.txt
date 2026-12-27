@@ -1,0 +1,22 @@
+= variance | Drum variance
+Variance changes the pattern of a drum track while it plays. It adds, moves and leaves out hits step by step. The written hits stay as they are.
+
+== variance-panel | The variance panel
+Select the drum track, then [variance] in the row below its name in the inspector.
+
+|| Control | Function
+| Light | Switches variance on and off
+| Pad, upwards | Intensity, from [plain] to [busy]
+| Pad, across | Predictability, from [ruled] to [random]
+| [new] | Another variation with the same settings
+| [lane] | Opens the automation lane for the intensity
+
+Two faint lines on the pad mark where fills begin (30 % intensity) and where the main hits may be left out (80 %). A change is heard from the next step that has not been prepared yet.
+
+== variance-grid | Display in the grid
+While variance is on, the grid shows what is played, with a small mark in the corner of each hit. Hits that were added or moved are lighter. The written pattern is shown as outlines and can be edited as usual.
+
+== variance-lanes | Automating variance
+The automation lane of a drum track offers [variance · intensity] and [variance · predictability]. Where a lane has points, it sets the value and the pad follows. Moving the pad then writes points at the playhead.
+
+A mixdown plays the same variation each time, with the lanes and the resting position of the pad. Movements made by hand without a lane are not included.

@@ -1,0 +1,72 @@
+= command-line | Command line
+The program `tangents` can also be used without a window, for example by scripts or software agents. Without a command it opens the window.
+
+== cli-basic | Use
+`tangents --data-dir <folder> <command>` works in the given data folder. With `--real`, it uses the normal data folder. One of the two is required for commands that use a project.
+
+The installation does not add `tangents` to the search path of the terminal. If the terminal does not find the program, enter its full path in place of `tangents`. On macOS, this is `/Applications/tangents.app/Contents/MacOS/tangents`.
+
+|| Command | Function
+| `project` | Lists, creates and describes projects and versions
+| `state` | Shows everything about a project
+| `track` | Lists or adds tracks
+| `pattern` | Sets, shows or checks a code pattern
+| `tempo`, `key`, `bars`, `swing` | Shows or sets these values
+| `undo`, `redo`, `history` | Undo steps
+| `render` | Shows as text what is played
+| `bounce` | Writes a WAV file and measures it
+| `screenshot` | Writes a picture of the project
+| `session` | Lists, unrolls, compares and exports sessions
+| `guide` | A short guide to the commands
+| `commands` | All commands
+| `mcp` | Offers the commands to software agents, see below
+
+`tangents <command> --help` shows the help for a command.
+
+== cli-options | Options
+|| Option | Function
+| `--in-place` | Changes the project itself instead of a new version
+| `--dry-run` | Shows what would happen without writing
+| `--json`, `--compact` | Results as JSON, or JSON in one line
+| `--version` | Shows the version
+
+A change normally goes into a new version of the project. Each change is one undo step. A project that is open in tangents is not changed. The exit code is 0 for success, 1 for an error and 2 for incorrect use.
+
+== cli-mcp | MCP server for software agents
+`tangents mcp` offers the commands as tools for software agents. It uses the Model Context Protocol (MCP) over standard input and output. The program that runs the agent, the MCP host, starts the server and ends it. No window opens, and tangents itself makes no calls to a language model.
+
+=== Registering the server
+Enter these two values in the MCP host:
+
+|| Field | Value
+| Command | The full path of the program. On macOS, this is `/Applications/tangents.app/Contents/MacOS/tangents`.
+| Arguments | `mcp`, `--data-dir`, and the path of a folder
+
+Many hosts read them from a file in this form:
+
+`{"mcpServers": {"tangents": {"command": "/Applications/tangents.app/Contents/MacOS/tangents", "args": ["mcp", "--data-dir", "/path/to/folder"]}}}`
+
+The data folder is set when the server starts. A tool cannot change it.
+
+|| Argument | Function
+| `--data-dir <folder>` | The agent works in this folder. It is created if it does not exist. The projects in the normal data folder are not reached.
+| `--real` | The agent works in the normal data folder, with the projects shown on the welcome screen
+| `--in-place` | Changes projects themselves. Without it, a change to a project that the agent did not create goes into a new version.
+
+One of `--data-dir` and `--real` is required.
+
+=== Tools
+There are 26 tools. Each corresponds to a command, with an underscore in place of the space.
+
+|| Group | Tools
+| Guide | `guide`
+| Projects | `project_list`, `project_new`, `project_version`, `project_info`, `project_recover`, `state`
+| Tracks and patterns | `track_add`, `track_list`, `pattern_set`, `pattern_get`, `pattern_check`
+| Values | `tempo`, `key`, `bars`, `swing`
+| History | `undo`, `redo`, `history`
+| Output | `render`, `bounce`, `screenshot`
+| Sessions | `session_list`, `session_unroll`, `session_compare`, `session_export`
+
+Tools that only read are marked as such for the host. Tools that can write or replace files are marked too: `project_recover`, `bounce`, `screenshot`, `session_unroll` and `session_export`. A host can use these marks to ask before it runs a tool. The paths of files must be complete paths. Most tools that change a project accept `dry_run`, which shows the result without writing.
+
+A change to a project that is open in tangents is refused. Close it there first, or let the agent work on a version.

@@ -1,0 +1,103 @@
+= piano-roll | Piano roll tracks
+A piano roll track is an instrument whose notes are placed on a grid of pitches and steps. Each piano roll track has its own lane below the canvas. The notes belong to the track and do not appear on the canvas.
+
+== roll-lane | The lane
+Add a track with [piano roll instrument] in the add menu ({a}). Its lane shows the pitches from bottom to top and the time from left to right. By default it shows one octave of the key of the track, from its root in octave 2, with three rows above and below.
+
+^ Buttons at the left of the lane
+|| Button | Function
+| [taller rows], [shorter rows] | Changes the height of the rows
+| [an octave up], [an octave down] | Moves the visible range
+| [fit to the notes] | Shows all notes of the track
+
+In a low lane, some of these buttons are behind [zoom and fit]. The view is saved with the project and is not an undo step.
+
+== roll-edit | Editing notes
+The draw tool ({d}) and the select tool ({v}) work in the lane.
+
+^ Pointer actions in a piano roll lane
+|| Action | Tool | Result
+| Drag over empty steps | Draw | Paints a note on every grid step crossed
+| Click a note | Draw | Removes the note
+| Drag on empty space | Select | Selects with a rectangle
+| Click a note | Select | Selects it; with {shift}, adds it or takes it away
+| Drag a note | Both | Moves the selection
+| Drag the right end of a note | Both | Changes the length
+| {alt} drag up or down | Both | Changes the velocity, shown as brightness
+| Click a key at the left | Both | Plays the note
+
+^ Keys for selected notes
+|| Key | Function
+| {←}, {→} | Moves by one grid step; with {shift}, by one beat
+| {↑}, {↓} | Moves by one semitone; with {shift}, by one octave
+| {cmd d} | Duplicates one bar later
+| {delete} | Deletes
+| {cmd a} | Selects all notes of the track
+| {cmd c}, {cmd x}, {cmd v} | Copy, cut, paste
+
+While notes are selected, a small panel above them has a slider for the velocity. It changes all velocities by the same amount. Each drag is one undo step.
+
+The knife ({k}) halves a note. Micro-timing works as on the canvas (see <#handles-timing:Micro-timing>).
+
+== roll-header | The header
+^ Controls of a piano roll track
+|| Control | Function
+| Scale chooser | The key and scale of this track. By default they follow the project.
+| Snap to scale | On: notes and live input sound at the nearest pitch of the scale. The notes stay as written.
+| Autorepeat | Off by default. On: a note just drawn shows dashed repeats up to the end of the bar. {tab} fills them in, and pressed again fills every bar after it.
+| Caps lock mark | Shows that the computer keyboard plays notes. See <#computer-keyboard:Computer keyboard>.
+| [extract to shapes] | Creates a canvas instrument with these notes as shapes. The track itself stays.
+| Record | Records from the MIDI inputs and the computer keyboard
+
+== roll-paste | Copying between editors
+Notes can be pasted into another kind of editor and are converted. A paste goes into the bar that contains the playhead, at the same place in the bar.
+
+|| From | To | Conversion
+| Notes | Drum track | A pitch on the General MIDI drum map takes the row of that sound. Other pitches are folded onto the rows. Lengths are dropped.
+| Drum hits | Piano roll | Each row becomes its General MIDI note, one grid step long
+| Drum hits | Another drum track | The sound variation is kept if the kit has it
+| Notes or hits | Canvas | Become placed notes of the active instrument, not shapes
+
+A selection can also be dragged from one piano roll or drum lane to another. {alt} or {shift} copies it instead of moving it. The canvas takes no dragged notes.
+
+== roll-links | Linked copies
+Copies of notes in another bar are linked: a change in one copy can be applied to all. Copies that start in the same bar as the original are plain notes without a link. Links are made by duplicating, by copy and paste, by autorepeat over whole bars, by added bars and by duplicating the track.
+
+Each linked copy has a faint outline and a pen at its top right. The pens belong to all copies together.
+
+|| Pen | Effect of an edit
+| On | Applies to every copy
+| Off | Applies to this copy only. Added and changed notes are marked with a ring, deleted ones are shown as hollow outlines. A click on such an outline restores the note.
+
+While a linked copy is selected, dotted lines connect the copies. The scissors on a line separate that copy.
+
+== roll-record | Recording MIDI
+1. Click the record button in the header. Recording starts at once, and playback starts if it was stopped. A helper opens below the header.
+2. Select the input and [add] or [replace]. With [add], the existing notes keep playing. With [replace], they are muted while recording.
+3. Play. Notes appear in the lane of the helper. The take runs on while the arrangement repeats.
+4. Press {space} or click the record button to stop.
+5. Select the piece to keep. The whole bars played are selected first. A drag in the upper half of the lane selects beats, in the lower half bars. The piece is heard at once with the arrangement.
+6. Press {return} to keep it, or {esc} to discard the take.
+
+The notes keep the timing with which they were played. The sustain pedal lengthens notes. Other controllers are not recorded. With [add], [repeat] repeats a short piece across the part.
+
+== roll-part | Parts longer than the arrangement
+A take can be longer than the arrangement. It is kept whole, and a window selects what plays. The section [part] of the inspector shows the whole part with this window.
+
+- Drag an end of the window to set the start or end of the loop. Drag the window to move it. {alt} switches the snapping off.
+- [snap] sets the steps of these drags.
+- [start] sets where in the loop playback begins when the arrangement plays from its start. The flag in the picture does the same.
+- [fit arrangement] sets the arrangement to the length of the loop, rounded up to whole bars.
+
+== roll-midi-file | Importing a MIDI file
+A MIDI file (`.mid`, `.midi` or `.smf`) is imported by dropping it on the main window. If several files are dropped, only the first is used.
+
+A new project that was not changed takes the file at once if it has at most 12 channels and 64 bars. The arrangement takes over its metre, first tempo, length and key. Otherwise a dialog opens.
+
+1. For each channel, select an existing track, a new track or [skip].
+2. Select [replace] or [add] for existing tracks.
+3. If the file is longer than the arrangement, expand the arrangement or drag the window to pick a section. A shorter file repeats.
+4. Keep the tempo or take over the first tempo of the file. Later tempo changes are not followed.
+5. Click [preview] to listen, then [import].
+
+Melodies can go to a [new canvas shape instrument (shapes)] or a [new piano roll instrument (notes)]. Channel 10 goes to a drum track. The import is one undo step.

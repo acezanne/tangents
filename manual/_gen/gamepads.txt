@@ -1,0 +1,21 @@
+= gamepads | Gamepads
+Gamepads can operate the window, drive a single device or serve as sources in the matrix. They are listed in the settings under [AUDIO & MIDI]. In this chapter, buttons are named by their symbol and position. On gamepads with other symbols, the position counts.
+
+== pad-general | General functions
+|| Input | Function
+| Directional pad, left and right | Previous or next channel
+| Directional pad, up and down | Previous or next track
+| ✕ (bottom) | Mutes the channel
+| △ (top) | Solos the channel
+| □ (left) | Plays, pauses or ends a recording
+| ○ (right) | Arms and starts a session recording. If the gamepad drives a device, it records the movements of this device instead.
+
+These functions can be switched off for each gamepad in the settings. A button used in the matrix has only the function it has there. [dead zone] sets how far a stick must be moved before it has an effect.
+
+== pad-device | Driving a device
+tg-chop, tg-noise, tg-plate and tg-stack have a gamepad button in their header. When it is lit, the first gamepad drives this device. Only one device can use a gamepad at a time. Meanwhile, its rows in the matrix have no effect and are marked, for example [held by tg-chop].
+
+The assignments are described with each device in <#instruments:Instruments> and <#effects:Effects>. The directional pad and the buttons keep their general functions. Only tg-plate uses the directional pad itself. If a control already has automation, the automation plays while the stick is at rest.
+
+== pad-matrix | Gamepads in the matrix
+Sticks, triggers and buttons are listed under [controllers · gamepad]. Motion and the touchpad of some gamepads are available on Apple computers. A pressed button gives the upper end of the range of its target, a released one the lower end.
