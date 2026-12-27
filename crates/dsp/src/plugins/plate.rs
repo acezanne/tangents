@@ -36,9 +36,15 @@ pub static COUNTS: [&str; 2] = ["one", "two"];
 /// What pitch notes have: the sheet's own tones, or each its own.
 pub static PITCHES: [&str; 2] = ["free", "tuned"];
 
+/// Whether the sheet is sounded with a third of its modes, for a third of the work (its high
+/// ones thinned: a little less dense up there, the same below).
+pub static ECOS: [&str; 2] = ["off", "on"];
+/// The share of its modes an eco sheet keeps.
+const ECO_SHARE: usize = 3;
+
 const P: Contraption = PLATE;
 
-static PLATE_PARAMS: [ParamInfo; 39] = [
+static PLATE_PARAMS: [ParamInfo; 40] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -79,6 +85,7 @@ static PLATE_PARAMS: [ParamInfo; 39] = [
     KNOCKED[2],
     KNOCKED[3],
     choice("pitch", "Pitch", &PITCHES, 0),
+    choice("eco", "Eco", &ECOS, 0),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -98,6 +105,7 @@ const SPRINGS: usize = 31;
 const SOURCE: usize = 32;
 const NOTE: usize = 33;
 const PITCH: usize = 38;
+const ECO: usize = 39;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -135,7 +143,7 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     (sheet.size, sheet.thickness, sheet.shape) = (v(MATERIAL + 1), v(MATERIAL + 2), v(SHAPE));
     sheet.springs.stiffness = v(SPRINGS);
     c.air = air_of(v(DAMPING));
-    c.detail = DETAIL_MAX;
+    c.detail = if v(ECO) >= 0.5 { DETAIL_MAX / ECO_SHARE } else { DETAIL_MAX };
     let t = &mut c.transducer;
     (t.level, t.low_cut, t.high_cut) = (v(DRIVE), v(DRIVE + 1), v(DRIVE + 2));
     t.at = Spot::on(0, v(DRIVE + 3), v(DRIVE + 4));
