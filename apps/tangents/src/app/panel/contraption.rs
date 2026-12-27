@@ -508,7 +508,9 @@ impl Tangents {
         let rings = plate::rings_for(v("material").round().max(0.0) as usize, v("damping"), 500.0);
         let b = &d.c.bodies[0];
         let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
-        col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways)))).into()
+        let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways))));
+        // (A third of the sheet's modes for a third of the work: see the device.)
+        col.push(self.con_choice(d, "eco", "eco")).into()
     }
 
     fn plate_transducer(&self, d: &Desk) -> Element<'_, Message> {
