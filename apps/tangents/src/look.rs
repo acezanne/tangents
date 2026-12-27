@@ -195,6 +195,7 @@
 //!   then `drag=` or `click=` picks, `type=` names it, `key=enter` creates it),
 //!   `msg=todo-ripple:<x>,<y>[:grand]` (a set of ripples from there), `msg=todo-freeze:<s>`
 //!   (every set held at that age);
+//! - `msg=kit-edit`: the kit editor on a made-up kit (`hold=` from a chip: a sound dragged);
 //! - `wait=<ms>`: time passing (a tooltip's delay), then frames;
 //! - `shot=<file.png>`: a picture now (the last one is `<out.png>`).
 //!

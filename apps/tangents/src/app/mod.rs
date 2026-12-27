@@ -1134,9 +1134,9 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// handles, inspector tabs, block chords (a chord dragged onto the canvas, a shape's menu,
 /// modulation curves), groups, a physics tangent's curve edited by hand (`bend`), creating a
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
-/// scale (`xf_panel`).
+/// scale (`xf_panel`), the kit editor.
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 17] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 18] = [
         watchdog::look_step,
         hotspots::look_step,
         slides::look_step,
@@ -1154,6 +1154,7 @@ fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         xf_panel::look_step,
         shape_panel::pulse::look_step,
         setup_view::look_step,
+        kits_view::look_step,
     ];
     steps.into_iter().find_map(|step| step(app, name))
 }

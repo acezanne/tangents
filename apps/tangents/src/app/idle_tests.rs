@@ -465,6 +465,17 @@ fn the_phone_link_on_loopback_rests() {
 fn dialogs_open_rest() {
     rests("settings", |l| msg(l, "settings"));
     rests("credits", |l| msg(l, "credits"));
+    // The kit editor, which needs a data folder; and a sound held over another instrument.
+    let dir = crate::tempdir::TempDir::new("tangents-idle-kits");
+    let kits = |l: &mut Look| {
+        l.app.kits = crate::app::kits::KitsState::new(Some(&dir));
+        msg(l, "kit-edit");
+    };
+    rests("the kit editor", kits);
+    rests("a kit's sound held", |l| {
+        kits(l);
+        step(l, "hold=435,270,474,372");
+    });
 }
 
 #[test]

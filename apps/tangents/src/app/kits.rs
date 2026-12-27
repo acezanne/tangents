@@ -8,7 +8,8 @@
 //!
 //! **The editor** is a large panel over the window: the kit's name, its instruments (name,
 //! pattern name, role, variations as chips: a click plays one through the track, ‹ moves it
-//! earlier, × takes it away), a tray of files not placed yet (each with "assign to…"), and
+//! earlier, × takes it away; dragged, it moves along its instrument or to another one: see
+//! `ui::kit_drag`), a tray of files not placed yet (each with "assign to…"), and
 //! "choose folder…", "zip…", per instrument "…" for files. Files dropped on the window go to the
 //! instrument armed as the drop target (iced reports where nothing was dropped, only what), else
 //! through the importer (`kits::import`): its proposal fills the editor for review (sets to
@@ -156,6 +157,10 @@ pub enum KitMsg {
     Audition(usize, usize),
     RemoveVar(usize, usize),
     Earlier(usize, usize),
+    /// A sound dragged from (instrument, place) to (instrument, gap): before the sound now there.
+    MoveVar((usize, usize), (usize, usize)),
+    /// The list scrolls by this many points under a drag held at its edge.
+    DragScroll(f32),
     AddInstrument,
     RemoveInstrument(usize),
     PickFiles(usize),
@@ -230,6 +235,25 @@ impl KitEditor {
                 self.tray.push(s);
             }
         }
+    }
+
+    /// Moves the sound at `from` (instrument, place) to `to` (instrument, gap: before the sound
+    /// now there, or after the last). The order is the variations' numbers. A full instrument
+    /// takes no more: the sound stays, and the notes say why.
+    fn move_sound(&mut self, from: (usize, usize), to: (usize, usize)) {
+        if self.instruments.get(from.0).is_none_or(|x| from.1 >= x.samples.len()) {
+            return;
+        }
+        let Some(target) = self.instruments.get(to.0) else { return };
+        if from.0 != to.0 && target.samples.len() >= MAX_VARIATIONS {
+            self.notes = vec![format!("{}: {}", target.name, Why::Full.text())];
+            return;
+        }
+        let s = self.instruments[from.0].samples.remove(from.1);
+        // The gap, once the sound is out of its own place.
+        let at = if from.0 == to.0 && to.1 > from.1 { to.1 - 1 } else { to.1 };
+        let list = &mut self.instruments[to.0].samples;
+        list.insert(at.min(list.len()), s);
     }
 
     /// Shows import proposal for set `set` over the editor as it was before the import.
@@ -643,6 +667,9 @@ impl Tangents {
                 kits::withdraw(soundcraft_dsp::plugins::drum_sampler::PREVIEW_KIT);
             }
             KitMsg::Delete => self.delete_kit(),
+            KitMsg::DragScroll(y) => {
+                return iced::widget::operation::scroll_by(super::kits_view::LIST, iced::widget::operation::AbsoluteOffset { x: 0.0, y });
+            }
             KitMsg::PickFiles(i) => return self.kit_dialog(Some(i), false, false),
             KitMsg::ChooseFolder => return self.kit_dialog(None, true, false),
             KitMsg::ChooseZip => return self.kit_dialog(None, false, true),
@@ -721,6 +748,7 @@ fn edit_editor(ed: &mut KitEditor, m: KitMsg) {
                 x.samples.swap(j - 1, j);
             }
         }
+        KitMsg::MoveVar(from, to) => ed.move_sound(from, to),
         KitMsg::AddInstrument => match ed.free_row() {
             Some(row) => {
                 ed.instruments.push(EdInst { name: ROLES[row].into(), alias: ROWS[row].into(), row, samples: Vec::new() });
@@ -901,6 +929,137 @@ pub(super) mod tests {
         a.kits_tick(Instant::now() + Duration::from_secs(1));
         assert_eq!(a.kits.editor.as_ref().unwrap().instruments[0].samples.len(), 5, "both, on the kick");
         assert!(a.studio.audio_tracks().is_empty(), "not audio tracks while the editor is open");
+    }
+
+    /// The sounds of the editor's instrument `i`.
+    fn sounds(a: &crate::app::Tangents, i: usize) -> Vec<String> {
+        a.kits.editor.as_ref().map(|e| e.instruments[i].samples.iter().map(|s| s.label.clone()).collect()).unwrap_or_default()
+    }
+
+    /// The app on the sample kit (kick k1 k2 k3, snare), its editor open.
+    fn editing() -> (crate::app::Tangents, TempDir, Kit) {
+        let (mut a, dir, kit) = app_with_kit();
+        let _ = a.update(Message::Kits(KitMsg::Use(kit.id.clone())));
+        let _ = a.update(Message::Kits(KitMsg::Edit));
+        (a, dir, kit)
+    }
+
+    #[test]
+    fn a_sound_moves_along_its_instrument_and_to_another() {
+        let (mut a, _dir, _) = editing();
+        let mv = |a: &mut crate::app::Tangents, from, to| drop(a.update(Message::Kits(KitMsg::MoveVar(from, to))));
+        mv(&mut a, (0, 0), (0, 3));
+        assert_eq!(sounds(&a, 0), ["k2", "k3", "k1"], "to the end");
+        mv(&mut a, (0, 2), (0, 1));
+        assert_eq!(sounds(&a, 0), ["k2", "k1", "k3"], "back between");
+        mv(&mut a, (0, 1), (0, 2));
+        assert_eq!(sounds(&a, 0), ["k2", "k1", "k3"], "beside itself: as it was");
+        mv(&mut a, (0, 0), (1, 1));
+        assert_eq!((sounds(&a, 0), sounds(&a, 1)), (vec!["k1".into(), "k3".into()], vec!["snare".into(), "k2".into()]), "after the last");
+        mv(&mut a, (0, 1), (1, 1));
+        assert_eq!(sounds(&a, 1), ["snare", "k3", "k2"], "in between");
+        mv(&mut a, (0, 0), (2, 0));
+        assert!(sounds(&a, 0).is_empty(), "the kick is silent, and still there");
+        assert_eq!(sounds(&a, 2), ["k1"]);
+        // Places that are not there change nothing.
+        mv(&mut a, (0, 0), (1, 0));
+        mv(&mut a, (1, 0), (99, 0));
+        assert_eq!(sounds(&a, 1), ["snare", "k3", "k2"]);
+        // A full instrument takes no more, and says so.
+        let ed = a.kits.editor.as_mut().unwrap();
+        ed.instruments[2].samples = vec![ed.instruments[2].samples[0].clone(); MAX_VARIATIONS];
+        mv(&mut a, (1, 0), (2, 0));
+        assert_eq!((sounds(&a, 1).len(), sounds(&a, 2).len()), (3, MAX_VARIATIONS));
+        assert!(a.kits.editor.as_ref().unwrap().notes[0].contains("at most"));
+    }
+
+    #[test]
+    fn the_order_is_saved_and_heard_and_a_kit_left_alone_stays_the_same() {
+        let (mut a, dir, kit) = editing();
+        let store = Store::new(&dir);
+        let _ = a.update(Message::Kits(KitMsg::Save));
+        assert_eq!(store.load(&kit.id).unwrap(), kit, "opened and saved: the same kit");
+        let bytes = |f: &str| std::fs::read(store.sample_path(&kit.id, f).unwrap()).unwrap();
+        let k3 = bytes("k3.wav");
+        // One hit of the kick's first sound, then the same hit after k3 is put first.
+        let t = a.studio.drums;
+        a.use_kits(true);
+        let old: Vec<(usize, i64)> = a.studio.drum_hits_full(t).iter().map(|h| (h.0, h.1)).collect();
+        a.studio.action("clear", |s, k| s.delete_drum_hits(k, t, &old)).unwrap();
+        a.studio.action("h", |s, k| s.add_drum_hits(k, t, &[(0, 0, 960, 100, 2)])).unwrap();
+        let third = render_drums(&mut a);
+        a.studio.action("v", |s, k| s.set_drum_variation(k, t, &[(0, 0)], 0)).unwrap();
+        let first = render_drums(&mut a);
+        let differ = |x: &[f32], y: &[f32]| x.iter().zip(y).fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+        assert!(differ(&first, &third) > 1.0e-2);
+        let _ = a.update(Message::Kits(KitMsg::Edit));
+        let _ = a.update(Message::Kits(KitMsg::MoveVar((0, 2), (0, 0))));
+        let _ = a.update(Message::Kits(KitMsg::MoveVar((0, 1), (1, 0))));
+        let _ = a.update(Message::Kits(KitMsg::Save));
+        let saved = store.load(&kit.id).unwrap();
+        assert_eq!((saved.variation_names(0), saved.variation_names(1)), (vec!["k3".into(), "k2".into()], vec!["k1".into(), "snare".into()]));
+        assert_eq!(bytes("k3.wav"), k3, "each file its own sound");
+        assert!(differ(&render_drums(&mut a), &third) < 1.0e-4, "the kick's first sound is now what its third was");
+    }
+
+    /// The middle of the button that says `label` (a chip's name).
+    fn chip_at(l: &mut crate::look::Look, label: &str) -> Point {
+        struct Texts(Vec<(String, iced::Rectangle)>);
+        impl iced::advanced::widget::Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, text: &str) {
+                self.0.push((text.to_string(), bounds));
+            }
+        }
+        let mut t = Texts(Vec::new());
+        l.operate(&mut t);
+        t.0.iter().find(|(s, _)| s == label).map(|(_, r)| r.center()).expect(label)
+    }
+
+    #[test]
+    fn a_chip_dragged_moves_a_click_plays_and_escape_or_outside_cancels() {
+        let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot(None)) else { return };
+        let dir = TempDir::new("tangents-kit-drag");
+        l.app.kits = KitsState::new(Some(&dir));
+        l.step("msg=kit-edit").unwrap();
+        let drag = |l: &mut crate::look::Look, how: &str, from: Point, to: Point| l.step(&format!("{how}={},{},{},{}", from.x, from.y, to.x, to.y)).unwrap();
+        let (tight, loose, hall) = (chip_at(&mut l, "tight"), chip_at(&mut l, "loose"), chip_at(&mut l, "hall"));
+        // A click plays it, also when the pointer slips a little.
+        let clicked = l.click_messages(tight);
+        assert!(clicked.iter().any(|m| matches!(m, Message::Kits(KitMsg::Audition(1, 0)))), "{clicked:?}");
+        drag(&mut l, "drag", tight, Point::new(tight.x + 2.0, tight.y + 1.0));
+        assert_eq!(sounds(&l.app, 1), ["tight", "rimmy", "loose"]);
+        // Escape, then outside the list.
+        drag(&mut l, "hold", tight, hall);
+        l.step("key=escape").unwrap();
+        l.step("release").unwrap();
+        drag(&mut l, "drag", tight, Point::new(4.0, tight.y));
+        assert_eq!((sounds(&l.app, 1).len(), sounds(&l.app, 3).len()), (3, 2), "cancelled");
+        assert!(l.app.kits.editor.is_some());
+        // Along its instrument, then into another's.
+        drag(&mut l, "drag", tight, Point::new(loose.x + 60.0, loose.y));
+        assert_eq!(sounds(&l.app, 1), ["rimmy", "loose", "tight"]);
+        let rimmy = chip_at(&mut l, "rimmy");
+        drag(&mut l, "drag", rimmy, Point::new(hall.x - 30.0, hall.y));
+        assert_eq!((sounds(&l.app, 1), sounds(&l.app, 3)), (vec!["loose".into(), "tight".into()], vec!["rimmy".into(), "hall".into(), "dry".into()]));
+        // On the clap's head line: after its last.
+        let (loose, rimmy) = (chip_at(&mut l, "loose"), chip_at(&mut l, "rimmy"));
+        drag(&mut l, "drag", loose, Point::new(rimmy.x, rimmy.y - 28.0));
+        assert_eq!(sounds(&l.app, 3), ["rimmy", "hall", "dry", "loose"]);
+        // Held at the list's foot, it scrolls there.
+        l.step("size=960x640").unwrap();
+        let tight = chip_at(&mut l, "tight");
+        let before = chip_at(&mut l, "shaker");
+        drag(&mut l, "hold", tight, Point::new(tight.x, 640.0 - 48.0 - 66.0));
+        for _ in 0..60 {
+            l.step("wait=30").unwrap();
+        }
+        l.step("release").unwrap();
+        assert!(sounds(&l.app, 1).is_empty(), "taken to a row that was out of sight ({before:?})");
+        let to = l.app.kits.editor.as_ref().unwrap().instruments.iter().position(|x| x.samples.iter().any(|s| s.label == "tight")).unwrap();
+        assert!(to >= 11, "{to}");
     }
 
     /// The selection panel on hits of one sound: its variations to pick, and the velocity.

@@ -49,6 +49,7 @@ pub mod chord_block;
 pub mod chord_roll;
 pub mod chord_sheet;
 pub mod key_panel;
+pub mod kit_drag;
 pub mod knob;
 pub mod load_chart;
 pub mod loop_wave;

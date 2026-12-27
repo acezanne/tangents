@@ -5,6 +5,7 @@ use super::kits::{EdPopup, KitEditor, KitMsg};
 use super::{Message, Tangents};
 use crate::kits::{MAX_INSTRUMENTS, MAX_VARIATIONS, ROLES};
 use crate::model::drums::ROWS;
+use crate::ui::kit_drag;
 use crate::ui::menu::{self, caption, item};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, TEXT_SM};
@@ -15,6 +16,8 @@ const W: f32 = 900.0;
 const NAME_W: f32 = 150.0;
 const ALIAS_W: f32 = 76.0;
 const ROLE_W: f32 = 112.0;
+/// The instruments' scrollable.
+pub(super) const LIST: &str = "tangents-kit";
 
 fn k(m: KitMsg) -> Message {
     Message::Kits(m)
@@ -28,7 +31,8 @@ fn field<'a>(placeholder: &'a str, value: &str, w: f32, on: impl Fn(String) -> M
     text_input(placeholder, value).on_input(on).ruled(TEXT_SM, [4.0, 8.0]).width(w).into()
 }
 
-/// A variation's chip: a click plays it; ‹ moves it earlier; × takes it away.
+/// A variation's chip: a click plays it; ‹ moves it earlier; × takes it away; a drag moves it
+/// (see `ui::kit_drag`).
 fn chip<'a>(i: usize, j: usize, label: &str) -> Element<'a, Message> {
     let name: String = label.chars().take(22).collect();
     let play = button(row![text(j.to_string()).type_size(theme::CAPTION).color(theme::text_faint()), text(name).type_size(theme::CAPTION)].spacing(5))
@@ -41,6 +45,29 @@ fn chip<'a>(i: usize, j: usize, label: &str) -> Element<'a, Message> {
     }
     r = r.push(button(text("×").type_size(theme::CAPTION).color(theme::text_dim())).padding([3, 6]).style(theme::trigger(false)).on_press(k(KitMsg::RemoveVar(i, j))));
     container(r).style(theme::card).into()
+}
+
+/// The look step `kit-edit`: the kit editor on a made-up kit, its sounds only names (`hold=` a
+/// chip shows it dragged). `None` if `name` is another.
+pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
+    use super::kits::EdSample;
+    if name != "kit-edit" {
+        return None;
+    }
+    let _ = app.update(k(KitMsg::New));
+    let Some(ed) = app.kits.editor.as_mut() else { return Some(false) };
+    let sounds: [&[&str]; 5] = [
+        &["deep", "round", "short click", "long tail", "warm", "boxy", "sub", "soft", "hard", "dusty"],
+        &["tight", "rimmy", "loose"],
+        &[],
+        &["hall", "dry"],
+        &["floor"],
+    ];
+    for (inst, names) in ed.instruments.iter_mut().zip(sounds) {
+        let sound = |n: &&str| EdSample { label: (*n).into(), file: format!("{n}.wav"), source: crate::kits::Source::Bytes(std::sync::Arc::default()), why: None };
+        inst.samples = names.iter().map(sound).collect();
+    }
+    Some(true)
 }
 
 impl Tangents {
@@ -69,7 +96,7 @@ impl Tangents {
             body = body.push(caption(n.clone()));
         }
 
-        let mut list = Column::new().spacing(8);
+        let mut list = Column::new().spacing(kit_drag::ROW_GAP);
         for (i, inst) in ed.instruments.iter().enumerate() {
             list = list.push(self.instrument_row(ed, i, inst));
         }
@@ -101,7 +128,14 @@ impl Tangents {
                 list = list.push(line);
             }
         }
-        body = body.push(theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Fill));
+        let list = kit_drag::list(
+            list,
+            ed.instruments.len(),
+            MAX_VARIATIONS,
+            |from, to| k(KitMsg::MoveVar(from, to)),
+            |by| k(KitMsg::DragScroll(by)),
+        );
+        body = body.push(theme::scroll(container(list).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).id(LIST).height(Length::Fill));
 
         let mut foot = row![].spacing(10).align_y(Alignment::Center);
         if ed.existing {
@@ -167,7 +201,7 @@ impl Tangents {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        let chips = Row::with_children(inst.samples.iter().enumerate().map(|(j, s)| chip(i, j, &s.label))).spacing(6).wrap().vertical_spacing(6);
+        let chips = Row::with_children(inst.samples.iter().enumerate().map(|(j, s)| chip(i, j, &s.label))).spacing(kit_drag::GAP).wrap().vertical_spacing(kit_drag::GAP);
         column![head, container(chips).padding(Padding { left: ROLE_W + 8.0, ..Padding::ZERO })].spacing(6).into()
     }
 }
