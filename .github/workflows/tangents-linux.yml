@@ -73,6 +73,12 @@ jobs:
         run: cargo build --release --locked -p tangents
       - name: Self-check
         run: ./target/release/tangents --smoke
+      # The plugins' library (apps/tangents-clap), after the app so that the app is built exactly
+      # as it was without them; packed as tangents.clap and tangents.vst3 beside it.
+      - name: Build the plugins
+        run: |
+          cargo build --release --locked -p tangents-clap
+          sh apps/tangents-clap/bundle.sh
       - name: Pack
         run: |
           d=dist/tangents
@@ -88,6 +94,11 @@ jobs:
           # The interface fonts (fetched above), where the app looks for them.
           cp -R apps/tangents/assets/fonts-trial "$d/Resources/fonts"
           test -f "$d/Resources/fonts/satoshi/Satoshi-Regular.otf"
+          # The plugins, where the app's setup screen finds them to place with a local install.
+          mkdir -p "$d/Resources/plugins"
+          cp -R target/release/tangents.clap target/release/tangents.vst3 "$d/Resources/plugins/"
+          test -f "$d/Resources/plugins/tangents.clap"
+          test -f "$d/Resources/plugins/tangents.vst3/Contents/x86_64-linux/tangents.so"
           # The licence, its notice, upstream SoundCraft's licences and the attributions.
           cp LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "$d/"
           ldd "$d/bin/tangents" | sort

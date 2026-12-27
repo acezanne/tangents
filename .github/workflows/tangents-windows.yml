@@ -115,6 +115,16 @@ jobs:
           Get-Content smoke.txt, smoke-err.txt
           if ($p.ExitCode -ne 0) { Write-Output "::error::tangents --smoke exited with '$($p.ExitCode)'"; exit 1 }
           if (-not (Select-String -Path smoke.txt -SimpleMatch -Quiet 'tangents --smoke: ok:')) { Write-Output '::error::tangents --smoke printed no ok line'; exit 1 }
+      # The plugins' library (apps/tangents-clap), after the app so that the app is built exactly
+      # as it was without them; packed as tangents.clap and tangents.vst3 beside it.
+      - name: Build the plugins
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: cargo build --release --locked -p tangents-clap
+      - name: Pack the plugins
+        shell: bash
+        run: sh apps/tangents-clap/bundle.sh
       - name: Pack
         shell: pwsh
         run: |
@@ -130,6 +140,11 @@ jobs:
           # The interface fonts (fetched above), where the app looks for them.
           Copy-Item -Recurse apps/tangents/assets/fonts-trial "$d/Resources/fonts"
           if (-not (Test-Path "$d/Resources/fonts/satoshi/Satoshi-Regular.otf")) { throw 'the fonts are not in the package' }
+          # The plugins, where the app's setup screen finds them to place with a local install.
+          New-Item -ItemType Directory -Force "$d/Resources/plugins" | Out-Null
+          Copy-Item target/release/tangents.clap "$d/Resources/plugins/tangents.clap"
+          Copy-Item -Recurse target/release/tangents.vst3 "$d/Resources/plugins/tangents.vst3"
+          if (-not (Test-Path "$d/Resources/plugins/tangents.vst3/Contents/x86_64-win/tangents.vst3")) { throw 'the plugins are not in the package' }
           # The licence, its notice, upstream SoundCraft's licences and the attributions.
           Copy-Item LICENSE, NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md "$d/"
           Get-ChildItem -Recurse $d | Measure-Object -Property Length -Sum | Select-Object Count, Sum
