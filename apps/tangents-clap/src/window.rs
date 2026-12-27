@@ -14,6 +14,7 @@ use iced_baseview::shell::{PollSubNotifier, open_parented};
 use raw_window_handle::HasWindowHandle;
 use soundcraft_dsp::ContraptionReading;
 use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tangents::plugin_window::{Link, Window};
 
@@ -24,11 +25,13 @@ pub struct Hands {
     nudge: Box<dyn Fn() + Send + Sync>,
     /// The room the host gave the window that the window has not taken yet (points).
     room: Mutex<Option<(f32, f32)>>,
+    /// Whether anything of the window can be seen (kept by `ffi`; it is, until told otherwise).
+    seen: Arc<AtomicBool>,
 }
 
 impl Hands {
     pub fn new(shared: Arc<Shared>, nudge: Box<dyn Fn() + Send + Sync>) -> Hands {
-        Hands { shared, nudge, room: Mutex::new(None) }
+        Hands { shared, nudge, room: Mutex::new(None), seen: Arc::new(AtomicBool::new(true)) }
     }
 
     /// The host gave the window this much room (points): the window takes it when it next looks.
@@ -36,6 +39,11 @@ impl Hands {
         if let Ok(mut held) = self.room.lock() {
             *held = Some(room);
         }
+    }
+
+    /// Where whoever watches the window says whether it can be seen.
+    pub fn seen(&self) -> &Arc<AtomicBool> {
+        &self.seen
     }
 }
 
@@ -70,6 +78,10 @@ impl Link for Hands {
         self.shared.seen()
     }
 
+    fn shown(&self) -> bool {
+        self.seen.load(Ordering::Relaxed)
+    }
+
     fn room(&self) -> Option<(f32, f32)> {
         self.room.lock().ok().and_then(|mut held| held.take())
     }
@@ -96,8 +108,9 @@ pub fn open(parent: &impl HasWindowHandle, link: Arc<Hands>, size: (f32, f32), s
         .with_scale_policy(scale.map_or(WindowScalePolicy::SystemScaleFactor, WindowScalePolicy::ScaleFactor))
         // The host keeps its keys (its space bar still plays): the window types nothing yet.
         .with_ignore_non_modifier_keys(true)
-        // Drawn with the host's every frame: the plate moves by what it sounds, which no event says.
-        .with_always_redraw(true);
+        // Drawn when the window says so (it looks at its plugin at its own pace, and not at all
+        // while it cannot be seen), not with every frame of the host's.
+        .with_always_redraw(false);
     let link: Arc<dyn Link> = link;
     let window = open_parented(parent, settings, PollSubNotifier::new(), move || {
         iced_baseview::application(move || Window::new(Arc::clone(&link)), Window::update, Window::view)

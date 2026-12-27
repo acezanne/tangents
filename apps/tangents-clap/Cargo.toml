@@ -44,6 +44,13 @@ raw-window-handle = "0.6"
 # formats' SDKs come in the crate and are compiled by it; the exports are in `src/ffi/wrapped.rs`).
 clap-wrapper = "0.18"
 
+# Whether the window can be seen (`src/ffi/seen.rs`): the system's own interfaces, as the app has
+# them (already in the tree, at the app's versions).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSView", "NSWindow"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop", "CFDate"] }
+
 [dev-dependencies]
 # The tests load the built plugin as a host does.
 soundcraft-clap-host.workspace = true

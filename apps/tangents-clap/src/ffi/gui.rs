@@ -8,6 +8,7 @@
 //! **Sizes.** The window counts in points. A host on macOS does too; on Windows and X11 it
 //! counts in pixels and says how many a point is (`set_scale`; one, until it does).
 
+use super::seen::Watch;
 use super::{Instance, instance, named};
 use crate::window::{self, Open};
 use clap_sys::ext::gui::{CLAP_WINDOW_API_COCOA, CLAP_WINDOW_API_WIN32, CLAP_WINDOW_API_X11, clap_gui_resize_hints, clap_plugin_gui, clap_window};
@@ -16,6 +17,7 @@ use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHan
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tangents::plugin_window::{LEAST, SIZE};
 
 /// The kind of window this system's hosts embed a plugin's in (none: no window here).
@@ -41,15 +43,18 @@ pub(super) struct Gui {
     /// The window's size in points.
     size: (f32, f32),
     open: Option<Open>,
+    /// Looks whether the open window can be seen.
+    watch: Option<Watch>,
 }
 
 impl Gui {
     pub(super) fn new() -> Gui {
-        Gui { made: false, scale: 1.0, size: SIZE, open: None }
+        Gui { made: false, scale: 1.0, size: SIZE, open: None, watch: None }
     }
 
     /// Closes the window, if it is open.
     pub(super) fn close(&mut self) {
+        self.watch = None;
         self.open = None;
         self.made = false;
     }
@@ -263,12 +268,33 @@ unsafe extern "C" fn set_parent(plugin: *const clap_plugin, window: *const clap_
     if !gui.made {
         return false;
     }
+    gui.watch = None;
     gui.open = None;
+    it.hands.seen().store(true, Ordering::Relaxed);
     let (link, size, scale) = (Arc::clone(&it.hands), gui.size, IN_PIXELS.then_some(gui.scale));
     // (A window that cannot be made panics inside the libraries that make it; the host must
     // not be taken down with it, so it is caught here and the host told there is none.)
     gui.open = catch_unwind(AssertUnwindSafe(|| window::open(&parent, link, size, scale))).ok();
+    if gui.open.is_some() {
+        // SAFETY: on macOS the window's api was checked to be cocoa above, so the union holds the
+        // host's `NSView` (or null), valid for this call, which is on the main thread.
+        gui.watch = unsafe { Watch::new(seen_in(window), Arc::clone(it.hands.seen())) };
+    }
     gui.open.is_some()
+}
+
+/// What [`Watch`] looks at: the host's view on macOS, nothing elsewhere.
+///
+/// SAFETY contract for callers: on macOS the window's api was checked to be cocoa.
+unsafe fn seen_in(window: &clap_window) -> *mut std::ffi::c_void {
+    #[cfg(target_os = "macos")]
+    // SAFETY: the api is cocoa, so the union holds an `NSView` (or null).
+    return unsafe { window.specific.cocoa };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        std::ptr::null_mut()
+    }
 }
 
 unsafe extern "C" fn set_transient(_plugin: *const clap_plugin, _window: *const clap_window) -> bool {
@@ -277,10 +303,19 @@ unsafe extern "C" fn set_transient(_plugin: *const clap_plugin, _window: *const 
 
 unsafe extern "C" fn suggest_title(_plugin: *const clap_plugin, _title: *const c_char) {}
 
-unsafe extern "C" fn show(_plugin: *const clap_plugin) -> bool {
+unsafe extern "C" fn show(plugin: *const clap_plugin) -> bool {
+    // SAFETY: a live plugin of ours, in a call of `clap.gui`.
+    if let Some((it, _)) = unsafe { gui(plugin) } {
+        it.hands.seen().store(true, Ordering::Relaxed);
+    }
     true
 }
 
-unsafe extern "C" fn hide(_plugin: *const clap_plugin) -> bool {
+/// (A hidden window is not drawn. On macOS [`Watch`] sees for itself whether it is.)
+unsafe extern "C" fn hide(plugin: *const clap_plugin) -> bool {
+    // SAFETY: a live plugin of ours, in a call of `clap.gui`.
+    if let Some((it, _)) = unsafe { gui(plugin) } {
+        it.hands.seen().store(false, Ordering::Relaxed);
+    }
     true
 }
