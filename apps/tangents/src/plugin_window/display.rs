@@ -118,6 +118,48 @@ pub fn dress() {
     theme::install(palette(chosen()));
 }
 
+/// The side of the display button's icon.
+const ICON: f32 = 16.0;
+/// How many slices a quarter's run of colours is drawn in.
+const SLICES: usize = 6;
+
+/// The display button's icon: a circle in quarters, black and white at the left (dark or
+/// light), the two fields' runs of colour at the right (the accent's over the ground's).
+struct Quartered {
+    mode: Mode,
+    ring: Color,
+}
+
+impl<M> canvas::Program<M> for Quartered {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = Frame::new(renderer, bounds.size());
+        let (c, r) = (Point::new(bounds.width / 2.0, bounds.height / 2.0), bounds.width.min(bounds.height) / 2.0 - 1.0);
+        // (Angles run clockwise from the right, as the screen's y runs down.)
+        let mut wedge = |from: f32, to: f32, ink: Color| {
+            let on = |deg: f32| Point::new(c.x + r * deg.to_radians().cos(), c.y + r * deg.to_radians().sin());
+            let steps = ((to - from) / 7.5).ceil().max(1.0) as usize;
+            let slice = Path::new(|p| {
+                p.move_to(c);
+                (0..=steps).for_each(|i| p.line_to(on(from + (to - from) * i as f32 / steps as f32)));
+                p.close();
+            });
+            f.fill(&slice, ink);
+        };
+        wedge(180.0, 270.0, Color::BLACK);
+        wedge(90.0, 180.0, Color::WHITE);
+        for i in 0..SLICES {
+            let (a, b) = (90.0 * i as f32 / SLICES as f32, 90.0 * (i + 1) as f32 / SLICES as f32 + 0.5);
+            let x = (i as f32 + 0.5) / SLICES as f32;
+            wedge(270.0 + a, 270.0 + b, wanted(self.mode, Which::Accent, x, 0.5).fitted());
+            wedge(a, (a + 90.0 / SLICES as f32 + 0.5).min(90.0), wanted(self.mode, Which::Ground, x, 1.0).fitted());
+        }
+        f.stroke(&Path::circle(c, r), Stroke::default().with_width(1.0).with_color(self.ring));
+        vec![f.into_geometry()]
+    }
+}
+
 /// A field: its colours, and a ring where the choice is.
 struct Field {
     which: Which,
@@ -186,11 +228,9 @@ impl Window {
 
     /// The button at the panel's top right that unfolds the section.
     pub(super) fn display_button(&self) -> Element<'_, Msg> {
-        button(text("display").type_size(theme::CAPTION))
-            .padding([2, 8])
-            .style(theme::icon_button(self.display_open))
-            .on_press(Msg::Display(DisplayMsg::Open(!self.display_open)))
-            .into()
+        let mode = if chosen().light { Mode::Light } else { Mode::Dark };
+        let icon = canvas::Canvas::new(Quartered { mode, ring: theme::text_dim() }).width(ICON).height(ICON);
+        button(icon).padding(4).style(theme::icon_button(self.display_open)).on_press(Msg::Display(DisplayMsg::Open(!self.display_open))).into()
     }
 
     /// The section: light or dark, the accent's field and the ground's.

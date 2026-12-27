@@ -358,7 +358,9 @@ fn the_aura_goes_round_the_controls_too() {
             let round = |a: &[u8], b: &[u8]| -> u32 {
                 let line = |y: f32| (bar.x as u32..(bar.x + bar.width) as u32).map(move |x| (x, y as u32));
                 let side = |x: f32| ((bar.y + 4.0) as u32..(bar.y + bar.height - 4.0) as u32).map(move |y| (x as u32, y));
-                let near = line(bar.y - 5.0).chain(line(bar.y + bar.height + 5.0)).chain(side(bar.x - 5.0)).chain(side(bar.x + bar.width + 5.0));
+                // (Two rows over it: one alone can lie between two of the arrangement's lanes, where nothing changes.)
+                let over = line(bar.y - 5.0).chain(line(bar.y - 12.0));
+                let near = over.chain(line(bar.y + bar.height + 5.0)).chain(side(bar.x - 5.0)).chain(side(bar.x + bar.width + 5.0));
                 near.map(|(x, y)| ((y * w + x) * 4) as usize).map(|i| (0..3).map(|k| u32::from(a[i + k].abs_diff(b[i + k]))).sum::<u32>()).sum()
             };
             let (bare, dimmed) = (round(&off, &off_full), round(&on, &on_full));
