@@ -553,7 +553,7 @@ fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater
                 axis,
                 &[[0.0, 0.0], [c - 0.004, 0.0], [c, 0.004], [c, COLLAR_H - 0.004], [c - 0.004, COLLAR_H], [0.0, COLLAR_H]],
                 ROUND,
-                TINTED,
+                FELT,
                 false,
             );
         }

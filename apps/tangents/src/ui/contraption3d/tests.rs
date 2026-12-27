@@ -107,6 +107,7 @@ fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, ()> {
         handles: vec![Handle { mark: Mark::Transducer, body: t.body.unwrap(), at: [t.x, t.y] }],
         sounds: Some(sounds),
         animate,
+        calm: false,
         set_off: Default::default(),
         aura: 0.0,
         room: [0.0; 4],

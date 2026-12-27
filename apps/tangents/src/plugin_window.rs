@@ -35,7 +35,7 @@ const LOOK_PAD: Duration = Duration::from_millis(16);
 /// The window's first size, and the least it is useful at (points).
 pub const SIZE: (f32, f32) = (1100.0, 680.0);
 /// The room the bar under the plate takes of the plate's place.
-const BAR_ROOM: f32 = 120.0;
+const BAR_ROOM: f32 = 150.0;
 pub const LEAST: (f32, f32) = (760.0, 480.0);
 
 /// What a window needs of the plugin it is the window of. Called on the window's thread only;
@@ -94,6 +94,8 @@ pub struct Window {
     tab: PlateTab,
     two: bool,
     animate: bool,
+    /// The plate's wobble is shown tamer.
+    calm: bool,
     /// The window's size (points), as the host last gave it.
     size: (f32, f32),
     pad: gamepad::Pad,
@@ -115,6 +117,7 @@ impl Window {
             tab: PlateTab::default(),
             two: false,
             animate: true,
+            calm: false,
             size: SIZE,
             pad: gamepad::Pad::default(),
             display_open: false,
@@ -204,6 +207,7 @@ impl Window {
                 handles,
                 sounds: self.sounds,
                 animate: self.animate,
+                calm: self.calm,
                 set_off: self.pad.struck,
                 // (Nothing round it to dim: the window is its own.)
                 aura: 0.0,
@@ -214,7 +218,9 @@ impl Window {
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
             })
         } else {
-            container(contraption3d::wire(self.plate, handles, theme::text_dim())).padding(48).into()
+            container(contraption3d::wire(self.plate, handles, theme::text_dim()))
+                .padding(iced::Padding { top: 48.0, right: 48.0, bottom: BAR_ROOM, left: 48.0 })
+                .into()
         };
         let choice = controls::group(vec![
             ("live 3d".to_string(), self.live, Some(Msg::Live(true))),

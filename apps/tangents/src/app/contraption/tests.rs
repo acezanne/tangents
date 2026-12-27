@@ -363,10 +363,12 @@ fn the_aura_goes_round_the_controls_too() {
             };
             let (bare, dimmed) = (round(&off, &off_full), round(&on, &on_full));
             assert!(bare > 10_000 && dimmed * 5 < bare, "{mode}: round the controls {bar:?}: {bare} → {dimmed}");
-            // (The head's line, clear of the slider.)
+            // (The bar's foot, clear of the slider: its top is the materials' previews, which
+            // stand over its edge with the arrangement between them.)
             let head = |img: &[u8]| -> Vec<u8> {
                 let row = |y: u32| ((y * w + bar.x as u32 + 12) * 4) as usize..((y * w + (bar.x + bar.width) as u32 - 12) * 4) as usize;
-                (bar.y as u32 + 10..bar.y as u32 + 22).flat_map(|y| img[row(y)].to_vec()).collect()
+                let foot = (bar.y + bar.height) as u32;
+                (foot - 9..foot - 3).flat_map(|y| img[row(y)].to_vec()).collect()
             };
             let changed = head(&off).iter().zip(head(&on)).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
             assert!(changed <= 12, "{mode}: the controls are not dimmed: {changed}");

@@ -167,6 +167,8 @@ pub enum ConMsg {
     AuraDone,
     /// Whether the notes that strike it are seen to.
     Animate(bool),
+    /// Its motion drawn tamer (reduce motion).
+    Calm(bool),
     Load(Seat, Preset),
     /// The name to save under, as it is typed.
     Name(String),
@@ -190,6 +192,8 @@ pub struct ContraptionState {
     pub aura: f32,
     /// Whether the notes that strike it are seen to.
     pub animate: bool,
+    /// Its motion is drawn tamer; what it does and how it sounds are the same.
+    pub calm: bool,
     pub name: String,
     /// The user's contraptions, as last read.
     pub mine: Vec<Saved>,
@@ -204,8 +208,9 @@ impl ContraptionState {
     /// The aura and whether notes are seen: as the prefs have them.
     pub fn new(data: Option<&Path>, prefs: Option<&Prefs>) -> ContraptionState {
         let animate = prefs.is_none_or(|p| !p.contraption_notes_still);
+        let calm = prefs.is_some_and(|p| p.contraption_calm);
         let aura = prefs.and_then(|p| p.contraption_aura).filter(|a| a.is_finite()).unwrap_or(AURA).clamp(0.0, 1.0);
-        ContraptionState { mine: data.map(contraptions::list).unwrap_or_default(), aura, animate, ..ContraptionState::default() }
+        ContraptionState { mine: data.map(contraptions::list).unwrap_or_default(), aura, animate, calm, ..ContraptionState::default() }
     }
 }
 
@@ -391,6 +396,10 @@ impl Tangents {
                 self.contraption.animate = on;
                 self.con_keep_view();
             }
+            ConMsg::Calm(on) => {
+                self.contraption.calm = on;
+                self.con_keep_view();
+            }
             ConMsg::Load(seat, preset) => {
                 let values = match &preset {
                     Preset::Own(i) => PRESETS.get(*i).map(|p| workshop::write(&p.contraption)),
@@ -546,7 +555,7 @@ impl Tangents {
     fn con_keep_view(&mut self) {
         if let Some(store) = &self.projects.store {
             let c = &self.contraption;
-            let prefs = Prefs { contraption_aura: Some(c.aura), contraption_notes_still: !c.animate, ..store.prefs() };
+            let prefs = Prefs { contraption_aura: Some(c.aura), contraption_notes_still: !c.animate, contraption_calm: c.calm, ..store.prefs() };
             let r = store.write_prefs(&prefs);
             self.report(r);
         }
@@ -577,6 +586,7 @@ impl Tangents {
             handles: Self::con_handles(&c, plate, insert),
             sounds: self.con_sounds(track, seat),
             animate: self.contraption.animate,
+            calm: self.contraption.calm,
             set_off: self.contraption.pad.struck,
             aura: if arranging { self.contraption.aura } else { 0.0 },
             room,

@@ -95,7 +95,7 @@ pub mod shape_glyph;
 pub mod shift;
 pub mod shot_view;
 pub mod squiggle;
-pub mod swatches;
+pub mod plate_bar;
 #[cfg(any(test, feature = "dev-tools"))]
 pub mod staff;
 pub mod space;

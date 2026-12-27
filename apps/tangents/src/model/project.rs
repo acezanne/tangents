@@ -87,6 +87,9 @@ pub struct Prefs {
     /// Notes do not move the exciters of a floating contraption.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub contraption_notes_still: bool,
+    /// A floating contraption's motion is drawn tamer (reduce motion).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contraption_calm: bool,
     /// The piano room's candles pad and floating roll (None: their defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piano_room: Option<PianoRoomPrefs>,
@@ -472,6 +475,7 @@ impl Default for Prefs {
             brick_lufs: false,
             contraption_aura: None,
             contraption_notes_still: false,
+            contraption_calm: false,
             piano_room: None,
             matrix_window: None,
             super_window: None,

@@ -42,6 +42,15 @@ impl Motion {
         pose_of(self.tilt.map(|t| t.at), self.lift.at)
     }
 
+    /// The same motion, drawn a share `k` as far (a held stick stays where the hand has it).
+    pub fn tamed(mut self, k: f32) -> Motion {
+        self.lift.at *= k;
+        for s in self.tilt.iter_mut().chain(&mut self.bumps).chain(&mut self.tip) {
+            s.at *= k;
+        }
+        self
+    }
+
     fn swings(&self) -> impl Iterator<Item = &Swing> {
         [&self.lift].into_iter().chain(&self.tilt).chain(&self.bumps).chain(&self.tip)
     }

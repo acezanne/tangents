@@ -17,8 +17,8 @@ use crate::ui::knob::{self, KnobInput};
 use crate::ui::pads;
 use crate::ui::part_tabs;
 use crate::ui::place_pad::{self, Mark};
+use crate::ui::plate_bar;
 use crate::ui::range::{self, Range, RangeInput};
-use crate::ui::swatches::{self, Ring};
 use crate::ui::theme::{self, Typeset as _};
 use crate::ui::wordmark;
 use crate::ui::xy::XyInput;
@@ -43,7 +43,6 @@ const FADER_W: f32 = 48.0;
 const LOGO_H: f32 = 34.0;
 /// The bar under the plate: its most width, a label's, between two groups.
 const BAR_W: f32 = 560.0;
-const BAR_LABEL_W: f32 = 52.0;
 const BAR_GAP: f32 = 18.0;
 
 /// What a control of the panel did.
@@ -60,6 +59,8 @@ pub enum PanelMsg {
     Pick(&'static str, usize),
     /// Whether notes move the exciters in the picture.
     Animate(bool),
+    /// The plate's wobble shown tamer (the sound is the same).
+    Calm(bool),
 }
 
 fn info() -> Option<&'static PluginInfo> {
@@ -95,6 +96,7 @@ impl Window {
             PanelMsg::Tab(tab) => self.tab = tab,
             PanelMsg::Columns(two) => self.two = two,
             PanelMsg::Animate(on) => self.animate = on,
+            PanelMsg::Calm(calm) => self.calm = calm,
             PanelMsg::Pick(id, i) => {
                 if let Some(p) = param(id) {
                     set_once(link, p, i as f32);
@@ -298,36 +300,37 @@ impl Window {
         container(row![edge, column![logo].push(display).push(pad).push(body)]).width(self.panel_width()).height(Length::Fill).style(fill).into()
     }
 
-    /// The controls under the plate, as the app has them there.
+    /// The controls under the plate, as the app has them there: what the plate is made of, the
+    /// exciters and their heads, and under those the rest.
     pub(super) fn bar(&self, room: f32) -> Element<'_, Msg> {
-        let inner = (room - 40.0).clamp(260.0, BAR_W);
-        let switch = |id: &str| self.switch(id, inner - BAR_LABEL_W);
-        let chips = |id: &'static str| -> Element<'_, Msg> {
-            let Some(p) = param(id) else { return space().into() };
-            let own = self.value(id).round().max(0.0) as usize;
-            let ring = |i| if i == own { Ring::Chosen } else { Ring::None };
-            swatches::view(p.choices.iter().enumerate().map(|(i, n)| (*n, ring(i), Some(Msg::Panel(PanelMsg::Pick(id, i))))).collect())
+        let inner = (room - 40.0).clamp(300.0, BAR_W);
+        let picks = |id: &'static str| -> (Vec<(&'static str, Msg)>, usize) {
+            let options = param(id).map_or(&[][..], |p| p.choices).iter().enumerate().map(|(i, n)| (*n, Msg::Panel(PanelMsg::Pick(id, i)))).collect();
+            (options, self.value(id).round().max(0.0) as usize)
         };
-        let mut tips = Row::new().spacing(BAR_GAP).align_y(Alignment::Center).push(bar_line("plate", chips("material")));
-        for ((name, id), _) in [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")]
-            .into_iter()
-            .zip(&self.plate.exciters)
-            .filter(|(_, e)| e.way != Way::None)
-        {
-            tips = tips.push(bar_line(name, chips(id)));
+        let (materials, material) = picks("material");
+        let top = plate_bar::tiles("plate", materials, material, None);
+        let two = self.value("exciters") >= 0.5;
+        let mut heads = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
+        for (e, (name, id), there) in [(0, ("exciter 1", "exciter1_material"), true), (1, ("exciter 2", "exciter2_material"), two)] {
+            // (The first is always there; the second is the plate's "exciters: 2".)
+            let on = controls::toggle("on", there, (e == 1).then(|| Msg::Panel(PanelMsg::Pick("exciters", usize::from(!two)))));
+            let (options, chosen) = picks(id);
+            heads = heads.push(plate_bar::exciter(name, on, plate_bar::balls(options, chosen, None, there)));
         }
-        let col = Column::new().spacing(6).push(tips.wrap().vertical_spacing(5));
         let notes = controls::toggle("animate notes", self.animate, Some(Msg::Panel(PanelMsg::Animate(!self.animate))));
+        let calm = controls::toggle("reduce motion", self.calm, Some(Msg::Panel(PanelMsg::Calm(!self.calm))));
         let last = Row::new()
             .spacing(BAR_GAP)
             .align_y(Alignment::Center)
-            .push(bar_line("pickups", switch("pickups")))
-            .push(bar_line("exciters", switch("exciters")))
+            .push(bar_line("pickups", self.switch("pickups", 120.0)))
             .push(notes)
+            .push(calm)
             .push(quiet("knock · click a spring · drag · scroll"))
             .wrap()
-            .vertical_spacing(5);
-        container(col.push(last)).max_width(inner + 24.0).padding([7, 12]).style(theme::popover).into()
+            .vertical_spacing(6);
+        let rest = Column::new().spacing(10).push(heads.wrap().vertical_spacing(8)).push(last);
+        plate_bar::frame(top, rest.into(), inner + 24.0)
     }
 }
 
