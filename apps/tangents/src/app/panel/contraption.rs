@@ -399,7 +399,6 @@ impl Tangents {
         if let Some(snap) = self.con_snap(seat) {
             ends = ends.push(snap);
         }
-        let ends = ends.push(how).push(pad).push(close);
         let aura = iced::widget::slider(0.0..=1.0, self.contraption.aura, |v| Message::Contraption(ConMsg::Aura(v)))
             .step(0.01_f32)
             .width(AURA_W)
@@ -412,12 +411,11 @@ impl Tangents {
         let calm = self.contraption.calm;
         let calm = crate::ui::controls::toggle("reduce motion", calm, Some(Message::Contraption(ConMsg::Calm(!calm))));
         let calm = crate::ui::audio_header::tip(calm, "the plate is shown moving less; it sounds the same");
-        let mut last = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
+        let mut last = Row::new().spacing(if plate { 12.0 } else { BAR_GAP }).align_y(Alignment::Center);
         if plate {
             last = last.push(bar_line("pickups", self.con_switch(&d, "pickups", 120.0)));
         }
-        let last = last.push(bar_line("aura", aura)).push(notes).push(calm).wrap().vertical_spacing(6);
-        let last = row![container(last).width(Length::Fill), ends].spacing(10).align_y(Alignment::End);
+        let last = last.push(bar_line("aura", aura)).push(notes).push(calm);
         let id = iced::advanced::widget::Id::new(BAR_ID);
         if !plate {
             // The workshop's bodies and heads keep their word switches.
@@ -433,11 +431,17 @@ impl Tangents {
             {
                 col = col.push(bar_line(name, switch(id)));
             }
+            let ends = ends.push(how).push(pad).push(close);
+            let last = row![container(last.wrap().vertical_spacing(6)).width(Length::Fill), ends].spacing(10).align_y(Alignment::End);
             return container(col.push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(plate_bar::plain).into();
         }
         // What the plate is made of, standing over the bar's edge; then its exciters, each with
         // its switch and its head's materials.
         let top = self.con_picked(&d, "material", |options, chosen, own| plate_bar::tiles("plate", options, chosen, own));
+        // (The close at the bar's top right, beside the previews; the pointer's hint and the
+        // gamepad at the end of the last line.)
+        let top = iced::widget::stack![top, container(close).align_right(Length::Fill).padding([3, 4])];
+        let last = last.push(ends.push(how).push(pad)).wrap().vertical_spacing(4);
         let two = d.c.exciters.get(1).is_some_and(|e| e.way != Way::None);
         let mut heads = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
         for (e, (name, id), there) in [(0, ("exciter 1", "exciter1_material"), true), (1, ("exciter 2", "exciter2_material"), two)] {
@@ -453,8 +457,8 @@ impl Tangents {
             let balls = self.con_picked(&d, id, move |options, chosen, own| plate_bar::balls(options, chosen, own, there));
             heads = heads.push(plate_bar::exciter(name, on, balls));
         }
-        let rest = Column::new().spacing(10).push(heads.wrap().vertical_spacing(8)).push(last);
-        container(plate_bar::frame(top, rest.into(), inner + 24.0)).id(id).into()
+        let rest = Column::new().spacing(4).push(heads.wrap().vertical_spacing(4)).push(last);
+        container(plate_bar::frame(top.into(), rest.into(), inner + 24.0)).id(id).into()
     }
 
     /// tg-plate's snap back switch, while a gamepad plays it or is waited for (see `plate_pad`).

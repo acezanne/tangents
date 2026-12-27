@@ -306,7 +306,7 @@ pub fn frame<'a, M: 'a>(top: Element<'a, M>, rest: Element<'a, M>, width: f32) -
         border: iced::Border { radius: CORNER.into(), width: 1.0, color: line() },
         ..container::Style::default()
     };
-    let rest = container(rest).padding(iced::Padding { top: 6.0, right: 15.0, bottom: 12.0, left: 15.0 }).width(Length::Fill);
+    let rest = container(rest).padding(iced::Padding { top: 2.0, right: 15.0, bottom: 8.0, left: 15.0 }).width(Length::Fill);
     container(Column::new().push(top).push(rest)).padding(1).width(width).style(look).clip(true).into()
 }
 

@@ -46,7 +46,7 @@ const REST_MOST: Duration = Duration::from_millis(1000);
 /// The window's first size, and the least it is useful at (points).
 pub const SIZE: (f32, f32) = (1100.0, 680.0);
 /// The room the bar under the plate takes of the plate's place.
-const BAR_ROOM: f32 = 136.0;
+const BAR_ROOM: f32 = 124.0;
 pub const LEAST: (f32, f32) = (760.0, 480.0);
 
 /// What a window needs of the plugin it is the window of. Called on the window's thread only;
