@@ -107,7 +107,7 @@ fn the_settings_show_three_tabs_no_instruments_and_the_code_only_while_the_remot
     let _ = l.app.update(Message::Toggle(Popup::Settings));
     l.settle(&[]);
     let texts = l.texts();
-    for t in ["audio & midi", "look & feel", "help & credits", "audio", "midi inputs", "gamepads", "phone / browser remote"] {
+    for t in ["AUDIO & MIDI", "LOOK & FEEL", "HELP & CREDITS", "audio", "midi inputs", "gamepads", "phone / browser remote"] {
         assert!(texts.iter().any(|x| x == t), "{t} in {texts:?}");
     }
     let has = |texts: &[String], s: &str| texts.iter().any(|x| x.contains(s));
@@ -152,7 +152,7 @@ fn the_settings_show_three_tabs_no_instruments_and_the_code_only_while_the_remot
         at("midi guide device data"),
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    assert!(!texts.iter().any(|x| x == "help & credits"), "the settings made way");
+    assert!(!texts.iter().any(|x| x == "HELP & CREDITS"), "the settings made way");
 }
 
 #[test]

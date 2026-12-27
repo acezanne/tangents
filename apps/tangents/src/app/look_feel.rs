@@ -41,16 +41,6 @@ impl SettingsTab {
             SettingsTab::HelpCredits => "help & credits",
         }
     }
-
-    /// The tab's small line icon, before its label.
-    pub fn icon(self) -> crate::ui::icons::Icon {
-        use crate::ui::icons::Icon;
-        match self {
-            SettingsTab::AudioMidi => Icon::Wave,
-            SettingsTab::LookFeel => Icon::Eye,
-            SettingsTab::HelpCredits => Icon::Help,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

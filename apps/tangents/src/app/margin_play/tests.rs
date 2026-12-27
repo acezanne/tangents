@@ -380,9 +380,10 @@ mod window {
     fn the_edge_handle_wins_in_its_area_and_grid_presses_stay_the_grids() {
         let Some((mut look, off)) = window() else { return };
         let h = look.app.view.roll_size.height;
-        // The = lies half way down the canvas, on the chevrons' axis (its right end over the
+        // The = lies just over the canvas' list, on the chevrons' axis (its right end over the
         // strip's left edge).
-        let on_handle = Point::new(off.x + crate::ui::theme::CHEVRON_X, off.y + h / 2.0);
+        let list = look.app.canvas_list_h();
+        let on_handle = Point::new(off.x + crate::ui::theme::CHEVRON_X, off.y + h - list - 4.0 - crate::ui::edge_handle::HIT_W / 2.0);
         let m = look.press_messages(on_handle);
         look.settle(&[RELEASE]);
         assert!(strip_press(&m).is_none(), "{m:?}");

@@ -2,8 +2,8 @@
 //! `ui::edge_handle`), view settings like the zoom corner's sliders (kept with the zoom in the
 //! tangents file, never undo steps; look controls, not bound ones).
 //!
-//! - **‖ left and right of the grid** (near the canvas' top; the right one again lower, beside
-//!   the lanes under the canvas, for reach): dragging one moves that edge of the arrangement
+//! - **‖ left and right of the grid** (level with each other, low on the canvas; the right one
+//!   again lower, beside the lanes under the canvas, for reach): dragging one moves that edge of the arrangement
 //!   across the screen while the other edge stays where it is: a zoom in time, one to one with
 //!   the pointer, anchored at the far edge (see `model::edge_zoom`; every lane follows, they share
 //!   the zoom). While held, an arrangement that fits keeps its left edge where the drag put it
@@ -12,7 +12,9 @@
 //!   The left one, like the = below, sits on the track headers' fold chevrons' axis
 //!   (`theme::CHEVRON_X` from the canvas' left), as the roll's buttons and the canvas list's
 //!   mute do.
-//! - **= left of the canvas, half way down**: dragging it up zooms the canvas in (taller line
+//! - **= left of the canvas**, under the ‖, both a little above the instruments' list's mute and
+//!   solo (see `canvas_list`; where a short canvas has no room over it for both the ‖ gives way,
+//!   the right one doing the same; then the =): dragging it up zooms the canvas in (taller line
 //!   spacing), down out, as the vertical slider in the corner does, but for the canvas alone: its
 //!   own factor on top of the slider's (`View::canvas_v`), the drums' and piano roll lanes' rows
 //!   untouched. The degree at the canvas' vertical middle stays there. Double-click: back to 1.
@@ -39,8 +41,12 @@ pub const CANVAS_V_MAX: f32 = 4.0;
 const CANVAS_V_PX: f32 = 160.0;
 /// The left handles (the ‖ and the =): centred, lines and hit areas, on the chevrons' axis.
 const LEFT_X: f32 = theme::CHEVRON_X;
-/// How far down the canvas the upper ones sit.
-const HIGH: f32 = 0.24;
+/// Between the left handles, and between them and the list under them.
+const LEFT_GAP: f32 = 4.0;
+/// The room the bar buttons keep over their label's middle, and under their toggle's (its half
+/// and a little).
+const LABEL_CLEAR: f32 = 9.0;
+const TOGGLE_CLEAR: f32 = 17.0;
 /// How far round an edge handle's hit area a selected shape's box handle sends it aside.
 const BOX_CLEAR: f32 = 10.0;
 
@@ -87,31 +93,48 @@ pub fn settled(since: Duration) -> f32 {
 }
 
 /// Where the handles go in the editors' column (its own coordinates, `w` wide): their centres;
-/// none for a handle with no place (the low one with no lanes under the canvas).
+/// none for a handle with no place (the low one with no lanes under the canvas, a left one with no
+/// room over the list).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spots {
-    pub left: (f32, f32),
+    pub left: Option<(f32, f32)>,
     pub right: (f32, f32),
     pub right_low: Option<(f32, f32)>,
-    pub canvas: (f32, f32),
+    pub canvas: Option<(f32, f32)>,
 }
 
 /// The handles' centres for a canvas from `top` `h` tall in a block `block`, the lanes under it
-/// `lanes_h` tall: the ‖s a quarter down the canvas in the margins either side of the grid (the
-/// right one above the bar buttons, or under them where they are at the top), the = half way
-/// down on the left, the low ‖ beside the middle of the lanes.
-pub fn spots(block: Block, top: f32, h: f32, lanes_h: f32) -> Spots {
+/// `lanes_h` tall, the instruments' list reaching `list_h` up from its lower edge: on the left the
+/// = just over the list and the ‖ over it; the right ‖ level with the left one (clear of the bar
+/// buttons, which stay), the low one beside the middle of the lanes.
+pub fn spots(block: Block, top: f32, h: f32, lanes_h: f32, list_h: f32) -> Spots {
     let half = edge_handle::HIT_H / 2.0;
     let right_x = block.unit() + TAIL / 2.0;
-    let mid = top + (h / 2.0).max(RULER_H + edge_handle::HIT_W / 2.0);
-    let high = (top + (h * HIGH).max(RULER_H + half)).min(mid - half - edge_handle::HIT_W / 2.0 - 4.0).max(top + half);
-    // Above the bar buttons' label.
+    // The left ones, from the list up.
+    let low = top + h - list_h - LEFT_GAP - edge_handle::HIT_W / 2.0;
+    let upright = low - edge_handle::HIT_W / 2.0 - LEFT_GAP - half;
+    let canvas = (low - edge_handle::HIT_W / 2.0 >= top).then_some((LEFT_X, low));
+    let left = (upright - half >= top).then_some((LEFT_X, upright));
     let (label, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h));
-    let room = top + label.y - 7.0 - half;
-    // (In a short canvas they stand at its top: under their label.)
-    let right_y = if toggle.y < label.y { top + label.y + 9.0 + half } else { high.min(room).max(top + half) };
+    // (In a short canvas the toggle is over its label.)
+    let over = top + (label.y - LABEL_CLEAR).min(toggle.y - TOGGLE_CLEAR) - half;
+    let under = top + (label.y + LABEL_CLEAR).max(toggle.y + TOGGLE_CLEAR) + half;
+    let right_y = beside(upright.max(top + half), (over, under), (top + half, top + h - half));
     let right_low = (lanes_h >= edge_handle::HIT_H + 12.0).then(|| (right_x, top + h + lanes_h / 2.0));
-    Spots { left: (LEFT_X, high), right: (right_x, right_y), right_low, canvas: (LEFT_X, mid) }
+    Spots { left, right: (right_x, right_y), right_low, canvas }
+}
+
+/// `y`, or where that is between `over` and `under` the nearer of the two that is within `room`
+/// (neither: `under`, kept in it).
+fn beside(y: f32, (over, under): (f32, f32), room: (f32, f32)) -> f32 {
+    if y <= over || y >= under {
+        return y;
+    }
+    match (over >= room.0, under <= room.1) {
+        (true, false) => over,
+        (true, true) if y - over < under - y => over,
+        _ => under.min(room.1),
+    }
 }
 
 impl Tangents {
@@ -232,7 +255,7 @@ impl Tangents {
     }
 
     pub(super) fn edge_layer(&self, block: Block, top: f32, h: f32, lanes_h: f32) -> Element<'_, Message> {
-        let mut s = spots(block, top, h, lanes_h);
+        let mut s = spots(block, top, h, lanes_h, self.canvas_list_h());
         // (The canvas' automation lane is between it and the tracks.)
         s.right_low = s.right_low.map(|p| (p.0, p.1 + self.canvas_lane_h()));
         // A selected shape's box handles drawn where an edge handle is (over the gutter or the
@@ -242,10 +265,12 @@ impl Tangents {
             let (hw, hh) = lie.size();
             boxes.iter().all(|p| (p.0 - at.0).abs() > hw / 2.0 + BOX_CLEAR || (p.1 - at.1).abs() > hh / 2.0 + BOX_CLEAR)
         };
-        let left = clear(s.left, Lie::Upright).then_some(s.left);
-        let canvas = clear(s.canvas, Lie::Lying).then_some(s.canvas);
-        // (The bar buttons, shown over it in a short canvas, too.)
-        let covered = self.view.bars_open && s.right.1 > top + crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h)).0.y;
+        let left = s.left.filter(|at| clear(*at, Lie::Upright));
+        let canvas = s.canvas.filter(|at| clear(*at, Lie::Lying));
+        // (The bar buttons, shown over it, too.)
+        let six = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h)).2;
+        let reach = edge_handle::HIT_H / 2.0 + TOGGLE_CLEAR;
+        let covered = self.view.bars_open && six.iter().any(|(_, c)| (top + c.y - s.right.1).abs() < reach);
         let right = (clear(s.right, Lie::Upright) && !covered).then_some(s.right);
         s.right_low = s.right_low.filter(|at| clear(*at, Lie::Upright));
         let held = |w: Which| match (self.view.edge_drag, w) {

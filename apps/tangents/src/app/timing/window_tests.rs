@@ -45,7 +45,7 @@ fn alt_scroll_over_a_drum_hit_reaches_its_timing_and_a_plain_wheel_does_not() {
     let x = 500.0;
     // Down the window until alt + scroll gives a hit an offset.
     let mut found = None;
-    for y in (40..640).step_by(8) {
+    for y in (40..look.app.view.window_h as i32).step_by(8) {
         let p = Point::new(x, y as f32);
         look.settle(&[mods(true)]);
         notch(&mut look, p);

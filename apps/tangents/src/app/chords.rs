@@ -967,13 +967,22 @@ pub(super) fn block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: 
 /// The same block as a plain container, for a `mouse_area` to drive (the chord panel's, which
 /// can be dragged): `hot` the pointer on it.
 pub(super) fn plain_block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, inks: Vec<iced::Color>, size: (f32, f32), hot: bool) -> Element<'a, Message> {
+    block_frame(block_body(label, on, glow, tint, inks), (on, glow, hot), tint, size, theme::BLOCK_RADIUS)
+}
+
+/// [`plain_block`]'s ground and edge round `body`, its corners `round`: squarer than the app's
+/// blocks it stands close to its neighbours, and its quiet edge thins with the corners (none
+/// where they touch).
+pub(super) fn block_frame<'a>(body: Element<'a, Message>, (on, glow, hot): (bool, f32, bool), tint: Option<iced::Color>, size: (f32, f32), round: f32) -> Element<'a, Message> {
     let status = if hot { button::Status::Hovered } else { button::Status::Active };
-    container(block_body(label, on, glow, tint, inks))
+    let edge = if on || hot { 1.0 } else { (round / theme::BLOCK_RADIUS).min(1.0) };
+    container(body)
         .width(size.0)
         .height(size.1)
         .style(move |t| {
             let st = theme::chord_block(on, glow, tint)(t, status);
-            container::Style { background: st.background, border: st.border, shadow: st.shadow, text_color: Some(st.text_color), ..container::Style::default() }
+            let border = iced::Border { width: st.border.width * edge, radius: round.into(), ..st.border };
+            container::Style { background: st.background, border, shadow: st.shadow, text_color: Some(st.text_color), ..container::Style::default() }
         })
         .into()
 }

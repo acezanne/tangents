@@ -49,7 +49,7 @@ fn texts(l: &mut Look) -> Vec<(String, Rectangle)> {
 /// main screen's right (see `settings_side`; the layers over the window come after it).
 fn panel(l: &mut Look) -> Vec<(String, Rectangle)> {
     let all = texts(l);
-    let at = all.iter().position(|(t, _)| t == SettingsTab::AudioMidi.label()).unwrap_or_else(|| panic!("the tabs in {all:?}"));
+    let at = all.iter().position(|(t, _)| *t == SettingsTab::AudioMidi.label().to_uppercase()).unwrap_or_else(|| panic!("the tabs in {all:?}"));
     let left = l.app.view.window_size().width - crate::app::settings_side::ROOM_W;
     all[at..].iter().filter(|(_, b)| b.x >= left).cloned().collect()
 }
@@ -189,5 +189,21 @@ fn the_rows_share_one_label_column_and_sub_options_sit_one_step_in() {
     let all = panel(&mut l);
     for s in ["output", "input", "rate", "buffer", "dead zone", "remote", "out"] {
         assert!((find(&all, s).x - x).abs() < 0.5, "{s}: {} vs {x}", find(&all, s).x);
+    }
+}
+
+/// The tabs' words at both ends of the panel, inside it and apart; a press shows a tab.
+#[test]
+fn the_three_tabs_fit_and_choose() {
+    let Some(mut l) = open(SettingsTab::AudioMidi) else { return };
+    l.step("size=960x640").unwrap();
+    for t in SettingsTab::ALL {
+        let all = panel(&mut l);
+        let at = SettingsTab::ALL.map(|t| find(&all, &t.label().to_uppercase()));
+        assert!(at.windows(2).all(|w| w[0].x + w[0].width + 16.0 <= w[1].x), "{at:?}");
+        assert!(at[0].x >= 960.0 - super::PANEL_W - theme::OUTER && at[2].x + at[2].width <= 960.0, "{at:?}");
+        let c = find(&all, &t.label().to_uppercase()).center();
+        l.step(&format!("click={},{}", c.x, c.y)).unwrap();
+        assert_eq!(l.app.look.tab, t);
     }
 }

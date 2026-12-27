@@ -72,7 +72,7 @@ impl Tangents {
         let editors = iced::widget::responsive(move |size| self.editors(size.height)).width(block.width());
         let left = if self.view.avail_w > 0.0 { block.left } else { 0.0 };
         let placed = container(editors).padding(Padding { left, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
-        let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::OUTER - theme::SCROLLBAR_H)];
+        let editors = column![placed, self.scrollbar(), space().height(theme::BOTTOM_SPACE - theme::SCROLLBAR_H)];
         // A right click on the arrangement (that nothing in it took): the context menu.
         // A left press there that nothing took: a marquee on the nearest editor (see `margin`).
         let editors = crate::ui::context_area::context_area(editors, |p| Message::Ctx(super::context::CtxMsg::Open(p)))
@@ -87,9 +87,11 @@ impl Tangents {
             (None, None) => {
                 // The history's timeline, while open, where the rail was (and wider).
                 let side = if self.hist.rewind.is_some() { self.rewind_view() } else { self.rail() };
-                let main = row![side, editors, self.pane_with_edge()].spacing(theme::GAP).height(Length::Fill);
+                // (The editors go further down than the rail and the panel: see `BOTTOM_SPACE`.)
+                let above = |e| container(e).padding(Padding::ZERO.bottom(theme::OUTER)).height(Length::Fill);
+                let main = row![above(side), editors, above(self.pane_with_edge())].spacing(theme::GAP).height(Length::Fill);
                 // The window's right margin is the panel's fold (see `pane_with_edge`).
-                container(main).padding(Padding { top: 0.0, right: 0.0, ..Padding::new(theme::OUTER) }).into()
+                container(main).padding(Padding::ZERO.left(theme::OUTER)).into()
             }
         };
         // The settings, while open, at the right (see `settings_side`), the rest squeezed.
@@ -100,8 +102,7 @@ impl Tangents {
         // control is falls through to it (`stack` hands on what the layer above ignores).
         let strip = window_drag(Length::Fill, theme::TOOLBAR_TOP + theme::TOOLBAR_H);
         // The output's picture over the backdrop, under everything else; its button in the
-        // bottom-left corner (in the space under the rail), with the zoom: the vertical slider
-        // over "fit", the horizontal one and the button beside it.
+        // bottom-left corner (in the space under the rail), with the zoom (see `zoom_corner`).
         // (A session's page has its own zooms and no arrangement to zoom, and its arrangement
         // view its own zoom buttons: nothing over either.)
         let on_page = self.sess.page.is_some() || self.sess.arr.is_some();

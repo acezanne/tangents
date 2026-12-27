@@ -74,6 +74,13 @@ pub fn group_track(g: u64) -> soundcraft_engine::model::TrackId {
 /// row that opens them.
 const GROUPS_SHOWN: usize = 3;
 
+/// The rows' text: the drum kits' names' in the drum tracks' headers (see `controls::group_padded`).
+const NAME_SIZE: f32 = theme::CAPTION;
+/// A line of it (iced's line height), and the room over and under a name in its button.
+const LINE: f32 = 1.3;
+const NAME_PAD: f32 = 2.0;
+/// The room under the list.
+const FOOT: f32 = 6.0;
 /// A row's toggles' side, and the glyph in it.
 const TOGGLE: f32 = 20.0;
 const GLYPH: f32 = 15.0;
@@ -268,11 +275,11 @@ impl Tangents {
                 border: iced::Border { radius: 3.5.into(), ..iced::Border::default() },
                 ..container::Style::default()
             });
-            let name = text(self.channel_name(Channel::Inst(i))).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
-            let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
-            let send = self.pick_sends_to(inst.track).then(|| text(super::sends::SEND_NOTES).type_size(theme::TEXT_SM).color(theme::accent()));
+            let name = text(self.channel_name(Channel::Inst(i))).type_size(NAME_SIZE).color(ink).wrapping(text::Wrapping::None);
+            let count = text(n.to_string()).type_size(NAME_SIZE).color(theme::text_faint());
+            let send = self.pick_sends_to(inst.track).then(|| text(super::sends::SEND_NOTES).type_size(NAME_SIZE).color(theme::accent()));
             let line = row![name, count].push(send).spacing(6).align_y(Alignment::Center);
-            let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
+            let pick = button(line).padding([NAME_PAD, 5.0]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let hover = self.view.list_hover == Some(i);
             let (muted, soloed) = (self.studio.muted(inst.track), self.studio.soloed(inst.track));
             let lead = cell(dot.into(), Message::CanvasInst(i), "its shapes selected, the canvas fitted to them", TOGGLE);
@@ -288,7 +295,7 @@ impl Tangents {
         }
         if insts.len() > most {
             col = col.push(
-                container(text(format!("+{} more", insts.len() - most)).type_size(theme::TEXT_SM).color(theme::text_faint()))
+                container(text(format!("+{} more", insts.len() - most)).type_size(NAME_SIZE).color(theme::text_faint()))
                     .padding(Padding { left: INSIDE_X - MARGIN_X + 18.0, ..Padding::ZERO }),
             );
         }
@@ -296,8 +303,29 @@ impl Tangents {
             col = col.push(r);
         }
         // From the margin's columns on (see the module notes).
-        let pad = Padding { left: MARGIN_X, bottom: 6.0 + self.canvas_grip_h(), ..Padding::ZERO };
+        let pad = Padding { left: MARGIN_X, bottom: FOOT + self.canvas_grip_h(), ..Padding::ZERO };
         Some(container(super::context::object(col)).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
+    }
+
+    /// How far up from the canvas' lower edge the list reaches (none: nothing listed), as
+    /// [`Tangents::canvas_list`] lays it out.
+    pub(super) fn canvas_list_h(&self) -> f32 {
+        let insts = self.studio.instruments();
+        if self.view.editor != crate::state::Editor::Canvas || insts.is_empty() {
+            return self.canvas_grip_h();
+        }
+        let line = theme::sz(NAME_SIZE) * LINE;
+        let folder = line + 2.0 * NAME_PAD;
+        let row = folder.max(TOGGLE);
+        let rows = |n: usize, most: usize| n.min(most) as f32 * row + if n > most { line } else { 0.0 };
+        let groups = match crate::model::group::ids(&self.canvas.shapes).len() {
+            n if n <= GROUPS_SHOWN => rows(n, n),
+            _ if !self.view.groups_open => folder,
+            n => folder + rows(n, MOST),
+        };
+        let picking = insts.iter().any(|x| self.pick_sends_to(x.track));
+        let curves = if self.curve_count() > 0 { row } else { 0.0 };
+        groups + rows(insts.len(), if picking { insts.len() } else { MOST }) + curves + FOOT + self.canvas_grip_h()
     }
 
     /// The modulation curves' row (none while there are none): a dotted wave in the curve
@@ -312,10 +340,10 @@ impl Tangents {
         let c = theme::curve_ink(self.look.prefs.curve_colour);
         let glyph = icon(Icon::ModCurve, 12.0, if hidden { theme::fade(c, 0.4) } else { c });
         let ink = if hidden { theme::text_faint() } else { theme::text_dim() };
-        let name = text("curves").type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
-        let count = text(n.to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
+        let name = text("curves").type_size(NAME_SIZE).color(ink).wrapping(text::Wrapping::None);
+        let count = text(n.to_string()).type_size(NAME_SIZE).color(theme::text_faint());
         let line = row![name, count].spacing(6).align_y(Alignment::Center);
-        let pick = button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
+        let pick = button(line).padding([NAME_PAD, 5.0]).style(theme::icon_button(false)).on_press(Message::CanvasInst(CURVES));
         // Their wave in the dot's column; they play nothing: no mute nor solo.
         let lead = cell(glyph, Message::CanvasInst(CURVES), "the curves selected, the canvas fitted to them", TOGGLE);
         let toggles = [
@@ -344,12 +372,12 @@ impl Tangents {
             let open = self.view.groups_open;
             let line = row![
                 icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint()),
-                text("groups").type_size(theme::TEXT_MD).color(theme::text_dim()).wrapping(text::Wrapping::None),
-                text(ids.len().to_string()).type_size(theme::TEXT_SM).color(theme::text_faint()),
+                text("groups").type_size(NAME_SIZE).color(theme::text_dim()).wrapping(text::Wrapping::None),
+                text(ids.len().to_string()).type_size(NAME_SIZE).color(theme::text_faint()),
             ]
             .spacing(5)
             .align_y(Alignment::Center);
-            let fold = button(line).padding([2, 5]).style(theme::icon_button(false)).on_press(Message::GroupsOpen(!open));
+            let fold = button(line).padding([NAME_PAD, 5.0]).style(theme::icon_button(false)).on_press(Message::GroupsOpen(!open));
             out.push(container(fold).padding(Padding { left: INSIDE_X - MARGIN_X, ..Padding::ZERO }).into());
             if !open {
                 return out;
@@ -379,8 +407,8 @@ impl Tangents {
                 hint = hint.push(icon(Icon::ModCurve, 10.0, theme::curve_ink(self.look.prefs.curve_colour)));
             }
             let ink = if on { theme::text() } else if hidden || muted { theme::text_faint() } else { theme::text_dim() };
-            let name = text(format!("group {g}")).type_size(theme::TEXT_MD).color(ink).wrapping(text::Wrapping::None);
-            let count = text(members.len().to_string()).type_size(theme::TEXT_SM).color(theme::text_faint());
+            let name = text(format!("group {g}")).type_size(NAME_SIZE).color(ink).wrapping(text::Wrapping::None);
+            let count = text(members.len().to_string()).type_size(NAME_SIZE).color(theme::text_faint());
             let i = group_row(g);
             let hover = self.view.list_hover == Some(i);
             // Its instruments' dots stay by its name (several: no one colour for the column),
@@ -388,7 +416,7 @@ impl Tangents {
             let small = compact && !hover;
             let (lead, by) = if small { (container(hint).center_x(TOGGLE).center_y(TOGGLE).into(), None) } else { (iced::widget::space().width(TOGGLE).height(TOGGLE).into(), Some(hint)) };
             let line = row![].push(by).push(name).push(count).spacing(6).align_y(Alignment::Center);
-            let pick = button(line).padding([2, 5]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
+            let pick = button(line).padding([NAME_PAD, 5.0]).style(theme::icon_button(on)).on_press(Message::CanvasInst(i));
             let toggles = [
                 Some((Flag::Mute, muted, "mute group")),
                 Some((Flag::Solo, soloed, "solo group")),
@@ -399,7 +427,7 @@ impl Tangents {
             out.push(mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i)).into());
         }
         if more > 0 {
-            out.push(container(text(format!("+{more} more")).type_size(theme::TEXT_SM).color(theme::text_faint())).padding(Padding { left: INSIDE_X - MARGIN_X + 28.0, ..Padding::ZERO }).into());
+            out.push(container(text(format!("+{more} more")).type_size(NAME_SIZE).color(theme::text_faint())).padding(Padding { left: INSIDE_X - MARGIN_X + 28.0, ..Padding::ZERO }).into());
         }
         out
     }

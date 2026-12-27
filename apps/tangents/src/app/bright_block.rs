@@ -107,11 +107,13 @@ pub struct BrightLook {
     pub mix_shade: f32,
     /// How far everything is blended towards the ground, 0 … 1.
     pub dim: f32,
+    /// The corners' radius.
+    pub round: f32,
 }
 
 impl Default for BrightLook {
     fn default() -> BrightLook {
-        BrightLook { font: 1.0, root_weight: None, name_weight: None, ink: Ink::Tinted { tint: 0.4, flip: 0.62 }, root_shade: 1.0, mix_shade: 0.0, dim: 0.0 }
+        BrightLook { font: 1.0, root_weight: None, name_weight: None, ink: Ink::Tinted { tint: 0.4, flip: 0.62 }, root_shade: 1.0, mix_shade: 0.0, dim: 0.0, round: theme::BLOCK_RADIUS }
     }
 }
 
@@ -252,7 +254,7 @@ pub fn bright_block<'a>(
     size: (f32, f32),
     look: &BrightLook,
 ) -> Element<'a, Message> {
-    let r = theme::BLOCK_RADIUS;
+    let r = look.round;
     let (left, pad) = (root_w(size), name_pad(size.0));
     let fill = row![filled(colours.root, border::left(r)).width(left), filled(colours.mix, border::right(r))];
     let names = if on || hot { 1.0 } else { 1.0 - DIM_NAMES * look.dim };

@@ -137,6 +137,8 @@ pub enum SuperMsg {
     /// the names' ink's kind, the fixed one's picker opened or closed, a colour picked.
     Knob(Knob, f32),
     KnobDone,
+    /// "Advanced" unfolded or folded.
+    Advanced,
     KnobReset(Knob),
     Chromatic(bool),
     Absolute(bool),
@@ -245,6 +247,8 @@ pub struct SuperUi {
     /// The cells filled with their notes' colours (kept in the prefs too).
     pub bright: bool,
     pub schemes_open: bool,
+    /// The display options under "advanced" are unfolded.
+    pub advanced: bool,
     /// The display options (kept in the prefs), the names' ink's picker open, its hue.
     pub look: SheetLook,
     pub ink_open: bool,
@@ -674,6 +678,7 @@ impl Tangents {
                 self.super_ui.look.midi_in = !self.super_ui.look.midi_in;
                 self.keep_super_look();
             }
+            SuperMsg::Advanced => self.super_ui.advanced = !self.super_ui.advanced,
             SuperMsg::Schemes => self.super_ui.schemes_open = !self.super_ui.schemes_open,
             SuperMsg::SchemesClose => self.super_ui.schemes_open = false,
             SuperMsg::Scheme(s) => {
@@ -816,12 +821,17 @@ impl Tangents {
         Task::none()
     }
 
-    /// A display option changed; all but the columns' order are the bright cells' (left alone
-    /// while the cells are dark).
+    /// A display option changed; all but the columns' order and the lines between the cells are
+    /// the bright cells' (left alone while the cells are dark).
     fn super_display(&mut self, m: SuperMsg) {
         let ink = self.super_ink();
         let u = &mut self.super_ui;
-        if !u.bright && !matches!(m, SuperMsg::Chromatic(_) | SuperMsg::Absolute(_)) {
+        let both = match &m {
+            SuperMsg::Chromatic(_) | SuperMsg::Absolute(_) | SuperMsg::KnobDone => true,
+            SuperMsg::Knob(k, _) | SuperMsg::KnobReset(k) => k.is_line(),
+            _ => false,
+        };
+        if !u.bright && !both {
             return;
         }
         match m {
@@ -1338,7 +1348,7 @@ impl Tangents {
     /// them, after `demo`: its list open, the pointer on an item, or played from there), `played=<n>` (that many chords played), `held=<pitch+pitch…>` ("midi in" on, those
     /// keys down), `panel` (the side panel opened or closed), `tab`,
     /// `keyboard` (its key's notes shown so), `chromatic`, `absolute`, `ink=<auto|contrast|hex>` (the names' colour), `dim-by=`, `global=`,
-    /// `font=`, `root-shade=`, `mix-shade=`, `dark-tint=`, `flip=<value>` (the display sliders),
+    /// `font=`, `root-shade=`, `mix-shade=`, `dark-tint=`, `flip=`, `line-h=`, `line-v=<value>` (the display sliders), `advanced` (these unfolded or folded),
     /// `root-weight=`, `name-weight=<light|…|bold>`,
     /// `rename` (the first row's name being typed), `dim` (the dimming switched), `schemes` (the note colours' list open),
     /// `hover=<quality>` (the pointer on that chord of the third column), `drag` (a chord over
@@ -1381,6 +1391,7 @@ impl Tangents {
                 }
                 "dim" => self.super_dim(),
                 "bright" => self.super_bright(),
+                "advanced" => self.super_ui.advanced = !self.super_ui.advanced,
                 "schemes" => {
                     let _ = self.super_msg(SuperMsg::Schemes);
                 }
@@ -1461,6 +1472,8 @@ impl Tangents {
             "mix-shade" => Knob::MixShade,
             "dark-tint" => Knob::DarkTint,
             "flip" => Knob::Flip,
+            "line-h" => Knob::LineH,
+            "line-v" => Knob::LineV,
             _ => return false,
         };
         let Ok(v) = v.parse() else { return false };

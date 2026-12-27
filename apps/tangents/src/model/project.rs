@@ -100,10 +100,11 @@ pub struct Prefs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub super_window: Option<WindowPlace>,
     /// Its chords from outside the scale are drawn like the others, not dimmed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// (The default, as the bright cells below.)
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub super_dim_off: bool,
     /// Its cells are filled with their notes' colours (see `app::bright_block`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub super_bright: bool,
     /// Its display options and its side panel.
     #[serde(default, skip_serializing_if = "crate::model::super_chords::SheetLook::is_default")]
@@ -459,6 +460,12 @@ fn yes() -> bool {
     true
 }
 
+/// A setting on by default is left out of the file while it is on.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_yes(on: &bool) -> bool {
+    *on
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
@@ -479,8 +486,8 @@ impl Default for Prefs {
             piano_room: None,
             matrix_window: None,
             super_window: None,
-            super_dim_off: false,
-            super_bright: false,
+            super_dim_off: true,
+            super_bright: true,
             super_look: Default::default(),
             loop_dialog: None,
             copy_audio_off: false,

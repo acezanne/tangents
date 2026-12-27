@@ -146,8 +146,6 @@ pub enum Icon {
     ModCurve,
     /// A tuner: a tuning fork, its two tines over a short stem.
     Fork,
-    /// Help: a question mark in a ring.
-    Help,
     /// Search: a magnifier, its lens a ring, its handle down to the right.
     Search,
     /// Close: a thin cross.
@@ -629,14 +627,6 @@ fn shape(icon: Icon) -> (Path, bool) {
         Icon::Close => {
             poly(b, &[(7.0, 7.0), (17.0, 17.0)]);
             poly(b, &[(17.0, 7.0), (7.0, 17.0)]);
-        }
-        Icon::Help => {
-            b.circle(p(12.0, 12.0), 8.5);
-            // The question mark: a hook over a short stem, a dot under it.
-            arc(b, (12.0, 9.8), 2.6, 190.0, 395.0);
-            b.quadratic_curve_to(p(12.0, 12.4), p(12.0, 14.0));
-            b.move_to(p(12.6, 16.8));
-            b.circle(p(12.0, 16.8), 0.6);
         }
         Icon::Fork => {
             // The tines meet in a rounded yoke; the stem stands under it.

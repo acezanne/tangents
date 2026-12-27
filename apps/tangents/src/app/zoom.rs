@@ -4,8 +4,12 @@
 //! factor (`View::v_zoom`) for the canvas' line spacing, the piano roll's rows and the drum
 //! rows. Both are view settings: kept in the tangents file, never undo steps.
 //!
-//! In the bottom-left corner: the bug's button (see `bug`; its slider over it while the bug is out), a vertical slider (vertical zoom) over "fit", and beside "fit" a
-//! horizontal slider (horizontal zoom), then the button of the picture behind the window. The sliders run on a log
+//! In the bottom-left corner: the bug's button (see `bug`; its slider over it while the bug is
+//! out), a vertical slider (vertical zoom) over "fit", and beside "fit" a horizontal slider
+//! (horizontal zoom), then the button of the picture behind the window. Where the arrangement's
+//! left margin (its tracks' names, their automation's chevrons) would run into that row the corner
+//! is compact: the horizontal slider shorter and in the corner itself, "fit" and the picture's
+//! button one over the other beside the vertical slider (see [`corner_spots`], [`compact`]). The sliders run on a log
 //! scale, so each step looks alike. Horizontal zoom keeps the playhead where it is when it is in
 //! view, else the middle of the view; vertical zoom keeps the middle of the canvas or piano roll.
 //! The gestures (cmd/ctrl + scroll, cmd + / −) change the same values, so the sliders follow
@@ -26,12 +30,36 @@ use crate::state::Editor;
 use crate::ui::icons::Icon;
 use crate::ui::menu;
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, slider, space, text, vertical_slider};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, pin, slider, space, stack, text, vertical_slider};
+use iced::{Alignment, Element, Length, Rectangle};
 use std::time::Instant;
 
-/// The picture's button: this much further from the horizontal slider than the slider's gaps.
-const SWITCH_GAP: f32 = 6.0;
+/// The corner's gaps, and the picture's button's from the horizontal slider.
+const CORNER_GAP: f32 = 10.0;
+const SWITCH_GAP: f32 = 26.0;
+/// The corner's left edge in the window (the rail's buttons').
+const CORNER_X: f32 = theme::OUTER + 6.0;
+/// The upright slider's width, and the flat one's height.
+const V_SLIDER_W: f32 = 12.0;
+const H_SLIDER_H: f32 = 16.0;
+/// The corner's row's width with room for it.
+const ROOMY_W: f32 = theme::RAIL_BUTTON + CORNER_GAP + H_SLIDER_W + SWITCH_GAP + theme::ZOOM_ROW_H;
+/// Compact: the flat slider's length at the least and at the most, and the middle of the two
+/// buttons at the most.
+const SHORT_LEAST: f32 = 40.0;
+const SHORT_MOST: f32 = 82.0;
+const STACK_X: f32 = 61.0;
+/// In a window less high than this the strips beside the tools reach down to the buttons (see
+/// `tools`; the wave's the furthest): these are side by side then, low over the flat slider.
+const SHORT_WINDOW: f32 = 700.0;
+/// There "fit"'s width, and its left edge.
+const LOW_FIT: (f32, f32) = (26.0, 27.0);
+/// Where the margin's first things (a drum row's mute) are, from the editors' left edge; how clear
+/// of them the corner stays; and how much more room it takes to spread out again (so it does not
+/// flicker where the room is just enough).
+const MARGIN_IN: f32 = 5.0;
+const CORNER_CLEAR: f32 = 4.0;
+const SPREAD: f32 = 12.0;
 
 /// The vertical factor's range.
 pub const V_MIN: f32 = 0.5;
@@ -41,6 +69,58 @@ pub const ROLL_ROW_H: f32 = 18.0;
 /// The sliders' travel.
 const H_SLIDER_W: f32 = 88.0;
 pub(super) const V_SLIDER_H: f32 = 72.0;
+/// The corner's controls' ids (what the window's geometry tests measure).
+const UP_ID: &str = "corner.up";
+const FIT_ID: &str = "corner.fit";
+const ACROSS_ID: &str = "corner.across";
+const PICTURE_ID: &str = "corner.picture";
+
+/// The corner's controls' places (from its left edge and the upright slider's top).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerSpots {
+    pub up: Rectangle,
+    pub fit: Rectangle,
+    pub across: Rectangle,
+    pub picture: Rectangle,
+}
+
+/// Where the corner's controls go: with room, or (`right`: how far right they may reach) compact;
+/// `low`: the buttons side by side, if they fit so.
+pub fn corner_spots(right: Option<f32>, low: bool) -> CornerSpots {
+    let at = |x: f32, y: f32, width: f32, height: f32| Rectangle { x, y, width, height };
+    let side = theme::ZOOM_ROW_H;
+    let row = V_SLIDER_H + CORNER_GAP;
+    let across_y = row + (side - H_SLIDER_H) / 2.0;
+    let up = at((theme::RAIL_BUTTON - V_SLIDER_W) / 2.0, 0.0, V_SLIDER_W, V_SLIDER_H);
+    let Some(right) = right else {
+        let x = theme::RAIL_BUTTON + CORNER_GAP;
+        return CornerSpots {
+            up,
+            fit: at(0.0, row, theme::RAIL_BUTTON, side),
+            across: at(x, across_y, H_SLIDER_W, H_SLIDER_H),
+            picture: at(x + H_SLIDER_W + SWITCH_GAP, row, side, side),
+        };
+    };
+    let short = at(up.x, across_y, (right - up.x).clamp(SHORT_LEAST, SHORT_MOST), H_SLIDER_H);
+    let (w, x) = LOW_FIT;
+    if low && x + w + 2.0 + side <= right {
+        let y = across_y - side - 2.0;
+        return CornerSpots { up, fit: at(x, y, w, side), across: short, picture: at(x + w + 2.0, y, side, side) };
+    }
+    let x = (right - side / 2.0).min(STACK_X) - side / 2.0;
+    CornerSpots {
+        up,
+        fit: at(x + (side - theme::RAIL_BUTTON) / 2.0, 0.0, theme::RAIL_BUTTON, side),
+        across: short,
+        picture: at(x, V_SLIDER_H - side, side, side),
+    }
+}
+
+/// Whether the corner is compact, the editors' left edge at `editors` in the window: where the
+/// margin's things would run into its row; `was` compact it spreads out with a little more room.
+pub fn compact(editors: f32, was: bool) -> bool {
+    editors + MARGIN_IN < CORNER_X + ROOMY_W + CORNER_CLEAR + if was { SPREAD } else { 0.0 }
+}
 
 /// `h` and `v` within their ranges (how far out `h` goes depends on the arrangement and the room:
 /// see [`Tangents::h_floor`]).
@@ -337,8 +417,23 @@ impl Tangents {
         self.view.scroll_y = self.view.roll().centred_on(lo, hi, h);
     }
 
-    /// The bottom-left corner: the vertical zoom over "fit", the horizontal zoom beside it, then
-    /// the picture's button.
+    /// After a message (`zoomed`: the horizontal slider's): the corner's layout for where the
+    /// editors are now. Not while that slider is held: it would go from under the pointer.
+    pub(super) fn corner_follow(&mut self, zoomed: bool) {
+        self.view.corner_held = zoomed || (self.view.corner_held && self.nav.held);
+        if !self.view.corner_held && self.view.avail_w > 0.0 {
+            self.view.corner_compact = compact(self.canvas_origin().0, self.view.corner_compact);
+        }
+    }
+
+    /// The corner's controls' places now. Compact they are laid out for the furthest left the
+    /// editors go in this window, so they stay put while the arrangement is zoomed.
+    pub(super) fn corner_now(&self) -> CornerSpots {
+        let editors = theme::OUTER + theme::RAIL_W + theme::GAP + self.view.reserve();
+        corner_spots(self.view.corner_compact.then_some(editors + MARGIN_IN - CORNER_CLEAR - CORNER_X), self.view.window_h < SHORT_WINDOW)
+    }
+
+    /// The bottom-left corner: the zooms, "fit" and the picture's button (see the module notes).
     pub(super) fn zoom_corner(&self) -> Element<'_, Message> {
         let tip = |e: Element<'static, Message>, t: &'static str| -> Element<'static, Message> {
             iced::widget::tooltip(
@@ -352,15 +447,15 @@ impl Tangents {
         let v = vertical_slider(0.0..=1.0, pos(self.view.v_zoom, V_MIN, V_MAX), Message::ZoomV)
             .step(0.001_f32)
             .height(V_SLIDER_H)
-            .width(12)
+            .width(V_SLIDER_W)
             .style(theme::zoom_slider);
+        let at = self.corner_now();
         let h = slider(0.0..=1.0, pos(self.view.vp.px_per_beat, self.h_floor(), MAX_PX_PER_BEAT), Message::ZoomH)
             .step(0.001_f32)
-            .width(H_SLIDER_W)
+            .width(at.across.width)
+            .height(H_SLIDER_H)
             .style(theme::zoom_slider);
         let fit = button(text("fit").type_size(theme::CAPTION)).padding([2, 8]).style(theme::pill).on_press(Message::ZoomFit);
-        // "fit" in the corner, under the vertical slider; the picture's button after the
-        // horizontal one.
         let style = self.spectrum.style;
         let glyph = match style {
             Visual::Spectrum | Visual::Off => Icon::Spectrum,
@@ -378,9 +473,16 @@ impl Tangents {
             iced::widget::tooltip::Position::Top,
         )
         .gap(4);
-        let up = container(tip(v.into(), "zoom up and down")).center_x(theme::RAIL_BUTTON);
-        let corner = container(tip(fit.into(), "fit the arrangement")).center_x(theme::RAIL_BUTTON);
-        let across = row![corner, tip(h.into(), "zoom across  ⌘ + / −"), space().width(SWITCH_GAP), switch].spacing(10).align_y(Alignment::Center);
+        // The same layers in both layouts (the tree keeps its shape).
+        let put = |e: Element<'static, Message>, r: Rectangle, id: &'static str| pin(container(e).center_x(r.width).center_y(r.height).id(id)).x(r.x).y(r.y);
+        let zooms = stack![
+            put(tip(v.into(), "zoom up and down"), at.up, UP_ID),
+            put(tip(fit.into(), "fit the arrangement"), at.fit, FIT_ID),
+            put(tip(h.into(), "zoom across  ⌘ + / −"), at.across, ACROSS_ID),
+            put(switch.into(), at.picture, PICTURE_ID),
+        ]
+        .width(ROOMY_W)
+        .height(V_SLIDER_H + CORNER_GAP + theme::ZOOM_ROW_H);
         let bug = container(tip(self.bug_button(), if self.bug.out { "put the bug away" } else { "the bug" })).center_x(theme::RAIL_BUTTON);
         // The slot is always there (the tree keeps its shape), empty while the bug is away.
         let dance: Element<'_, Message> = match self.bug_slider() {
@@ -388,7 +490,7 @@ impl Tangents {
             None => space().width(0).height(0).into(),
         };
         let bug = column![dance, bug];
-        column![bug, up, across].spacing(10).align_x(Alignment::Start).width(Length::Shrink).into()
+        column![bug, zooms].spacing(CORNER_GAP).align_x(Alignment::Start).width(Length::Shrink).into()
     }
 }
 
@@ -634,5 +736,118 @@ mod tests {
         notch(&mut a, 600.0, 3.0, true);
         let _ = a.update(Message::ZoomH(0.5));
         assert!(!a.zoom_gliding());
+    }
+
+    #[test]
+    fn the_corner_makes_way_where_the_margin_would_run_into_it_and_does_not_flicker() {
+        use super::{CORNER_X, MARGIN_IN, ROOMY_W, compact, corner_spots};
+        // Swept in and out: one change each way, apart.
+        let turn = |xs: Vec<f32>, mut was: bool| {
+            let mut at = Vec::new();
+            for x in xs {
+                let now = compact(x, was);
+                if now != was {
+                    at.push(x);
+                }
+                was = now;
+            }
+            at
+        };
+        let xs: Vec<f32> = (76..400).map(|x| x as f32).collect();
+        let (out, back) = (turn(xs.clone(), true), turn(xs.into_iter().rev().collect(), false));
+        assert!(out.len() == 1 && back.len() == 1 && out[0] - back[0] > 8.0, "{out:?}, {back:?}");
+        assert!(out[0] + MARGIN_IN > CORNER_X + ROOMY_W && back[0] + 1.0 + MARGIN_IN > CORNER_X + ROOMY_W, "roomy only clear of the margin");
+        // No control on another, none past where it may reach.
+        for (right, low) in [(None, false), (Some(93.0), false), (Some(93.0), true), (Some(53.0), false), (Some(53.0), true)] {
+            let s = corner_spots(right, low);
+            let all = [s.up, s.fit, s.across, s.picture];
+            for (i, a) in all.iter().enumerate() {
+                // ("fit" is a pill narrower than its box.)
+                assert!(a.x + a.width <= right.unwrap_or(ROOMY_W) + 3.0, "{right:?}: {a:?}");
+                for b in &all[i + 1..] {
+                    assert!(a.intersection(b).is_none_or(|r| r.width < 6.0), "{right:?}, {low}: {a:?} on {b:?}");
+                }
+            }
+            assert_eq!(s.across.width < corner_spots(None, false).across.width, right.is_some(), "shorter when compact");
+        }
+    }
+
+    /// The boxes of what has these ids.
+    fn boxes(look: &mut crate::look::Look, ids: &[&'static str]) -> Vec<Option<iced::Rectangle>> {
+        use iced::advanced::widget::{Id, Operation};
+        struct Seen(Vec<(Id, Option<iced::Rectangle>)>);
+        impl Operation for Seen {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+                for (i, r) in &mut self.0 {
+                    if id == Some(i) {
+                        // (The lowest: the last lane's.)
+                        *r = Some(r.filter(|r: &iced::Rectangle| r.y > bounds.y).unwrap_or(bounds));
+                    }
+                }
+            }
+        }
+        let mut s = Seen(ids.iter().map(|i| (Id::new(i), None)).collect());
+        look.operate(&mut s);
+        s.0.into_iter().map(|x| x.1).collect()
+    }
+
+    const CORNER: [&str; 4] = [super::UP_ID, super::FIT_ID, super::ACROSS_ID, super::PICTURE_ID];
+
+    #[test]
+    fn in_the_window_the_drums_chevron_is_level_with_the_slider_and_every_control_works() {
+        use crate::app::auto_strip::GRIP_ID;
+        use crate::state::CanvasTool;
+        for (size, bars) in [("1440x900", 1), ("1440x900", 8), ("960x640", 1), ("960x640", 8)] {
+            let Ok(mut look) = crate::look::Look::new(crate::app::Tangents::boot(None)) else { return };
+            look.step(&format!("size={size}")).unwrap();
+            look.step(&format!("msg=bars={bars}")).unwrap();
+            let b = boxes(&mut look, &[GRIP_ID, super::ACROSS_ID]);
+            let (grip, across) = (b[0].unwrap(), b[1].unwrap());
+            assert!((grip.center_y() - across.center_y()).abs() <= 0.5, "{size}, {bars}: {grip:?}, {across:?}");
+            assert!(across.x + across.width < grip.x, "{size}, {bars}: apart");
+            assert_eq!(look.app.view.corner_compact, size == "960x640" || bars == 8, "{size}, {bars}");
+            // Clear of every tool's strip and of the drums' names.
+            for t in [CanvasTool::Brush, CanvasTool::Line, CanvasTool::Curve, CanvasTool::Wave] {
+                let _ = look.app.update(Message::SetCanvasTool(t));
+                look.settle(&[]);
+                let strip = boxes(&mut look, &[crate::app::tools::STRIP_ID])[0];
+                for c in boxes(&mut look, &CORNER).into_iter().flatten() {
+                    assert!(strip.is_none_or(|s| s.intersection(&c).is_none()), "{size}, {t:?}: {c:?} under {strip:?}");
+                    assert!(c.x + c.width <= look.app.canvas_origin().0 + super::MARGIN_IN, "{size}: {c:?}");
+                }
+            }
+            let at = boxes(&mut look, &CORNER);
+            let (fit, picture) = (at[1], at[3]);
+            let press = |look: &mut crate::look::Look, r: iced::Rectangle| look.step(&format!("click={},{}", r.center_x(), r.center_y())).unwrap();
+            let style = look.app.spectrum.style;
+            press(&mut look, picture.unwrap());
+            assert_ne!(look.app.spectrum.style, style, "{size}, {bars}: the picture");
+            let _ = look.app.update(Message::ZoomV(0.9));
+            let v = look.app.view.v_zoom;
+            press(&mut look, fit.unwrap());
+            assert_ne!(look.app.view.v_zoom, v, "{size}, {bars}: fit");
+        }
+    }
+
+    #[test]
+    fn held_the_flat_slider_stays_where_it_is_and_the_corner_follows_once_let_go() {
+        let Ok(mut look) = crate::look::Look::new(crate::app::Tangents::boot(None)) else { return };
+        look.step("size=1440x900").unwrap();
+        assert!(!look.app.view.corner_compact);
+        let at = boxes(&mut look, &[super::ACROSS_ID])[0].unwrap();
+        // Zoomed in across: the arrangement fills the room, and would run into the corner.
+        look.step(&format!("hold={},{y},{},{y}", at.center_x(), at.x + at.width - 2.0, y = at.center_y())).unwrap();
+        assert!(super::compact(look.app.canvas_origin().0, false), "the editors reach the corner");
+        assert_eq!(boxes(&mut look, &[super::ACROSS_ID])[0], Some(at), "held: where it was");
+        look.step("release").unwrap();
+        assert!(look.app.view.corner_compact);
+        let short = boxes(&mut look, &[super::ACROSS_ID])[0].unwrap();
+        assert!(short.width < at.width && short.x < at.x);
+        // Dragged back there: out again.
+        look.step(&format!("drag={},{y},{},{y}", short.x + short.width - 4.0, short.x + 1.0, y = short.center_y())).unwrap();
+        assert!(!look.app.view.corner_compact);
     }
 }

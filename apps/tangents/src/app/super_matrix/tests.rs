@@ -14,9 +14,33 @@ pub(crate) fn send(a: &mut Tangents, m: SuperMsg) {
     let _ = a.update(Message::Super(m));
 }
 
+/// The display options as they once were by default: dark cells by fifths, the side panel closed.
+/// The tests begin there, to switch each thing on themselves.
+pub(crate) fn plain() -> SheetLook {
+    SheetLook {
+        panel: false,
+        chromatic: false,
+        global_dim: 0.0,
+        font: 1.0,
+        root_weight: None,
+        name_weight: None,
+        root_shade: 0.2,
+        mix_shade: 0.0,
+        midi_in: false,
+        dark_tint: 0.4,
+        flip: 0.62,
+        ..SheetLook::default()
+    }
+}
+
+fn plainly(a: &mut Tangents) {
+    (a.super_ui.look, a.super_ui.bright, a.super_ui.dim_off) = (plain(), false, false);
+}
+
 /// The window open (its id only: none is made in tests) on a project in C major.
 pub(crate) fn open() -> Tangents {
     let mut a = app();
+    plainly(&mut a);
     let _ = a.update(Message::SetRoot(0));
     let _ = a.update(Message::SetMode("major".into()));
     send(&mut a, SuperMsg::Open);
@@ -28,6 +52,7 @@ pub(crate) fn open_in_room(store: Option<Store>) -> Tangents {
     crate::piano_samples::ensure(true);
     let (studio, projects, _) = Projects::boot(store);
     let mut a = Tangents::with(studio, projects);
+    plainly(&mut a);
     a.dialogs = false;
     let _ = a.update(Message::Room(RoomMsg::Enter));
     a.finish_slide();
@@ -338,13 +363,13 @@ fn a_chord_is_the_same_cell_as_in_the_chord_panel() {
 fn the_rows_fill_the_room_and_scroll_below_the_least() {
     use crate::app::super_view::row_heights;
     let n = super_chords::QUALITIES.len();
-    let total = |h: f32| row_heights(h, n).sum::<f32>() + 3.0 * (n - 1) as f32;
+    let total = |h: f32| row_heights(h, n, 3.0).sum::<f32>() + 3.0 * (n - 1) as f32;
     for h in [560.0, 701.0, 1200.0] {
         assert_eq!(total(h), h);
-        let (least, most) = row_heights(h, n).fold((f32::MAX, 0.0_f32), |(a, b), r| (a.min(r), b.max(r)));
+        let (least, most) = row_heights(h, n, 3.0).fold((f32::MAX, 0.0_f32), |(a, b), r| (a.min(r), b.max(r)));
         assert!(least >= 20.0 && most - least <= 1.0, "{h}: {least} to {most}");
     }
-    assert!(row_heights(200.0, n).all(|r| r == 20.0) && row_heights(0.0, n).all(|r| r == 20.0));
+    assert!(row_heights(200.0, n, 3.0).all(|r| r == 20.0) && row_heights(0.0, n, 3.0).all(|r| r == 20.0));
 }
 
 #[test]
@@ -358,9 +383,9 @@ fn the_dimming_is_kept_and_the_scheme_is_the_looks() {
         a
     };
     let mut a = boot();
-    assert!(!a.super_ui.dim_off, "dimmed at first");
+    assert!(a.super_ui.dim_off, "not dimmed at first");
     send(&mut a, SuperMsg::Open);
-    assert!(!a.super_ui.bright, "dark at first");
+    assert!(a.super_ui.bright, "bright at first");
     send(&mut a, SuperMsg::Dim);
     send(&mut a, SuperMsg::Bright);
     send(&mut a, SuperMsg::Schemes);
@@ -369,10 +394,10 @@ fn the_dimming_is_kept_and_the_scheme_is_the_looks() {
     assert_eq!(a.look.prefs.note_colours.system, System::Castel);
     let id = a.super_window().unwrap();
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
-    assert!(a.super_ui.dim_off && a.super_ui.bright, "closed: kept");
+    assert!(!a.super_ui.dim_off && !a.super_ui.bright, "closed: kept");
     drop(a);
     let b = boot();
-    assert!(b.super_ui.dim_off && b.super_ui.bright && b.look.prefs.note_colours.system == System::Castel, "after a restart");
+    assert!(!b.super_ui.dim_off && !b.super_ui.bright && b.look.prefs.note_colours.system == System::Castel, "after a restart");
 }
 
 // ---- the title's options, the side panel --------------------------------------------------------
@@ -402,7 +427,9 @@ fn press(l: &mut crate::look::Look, button: &str, words: &str) {
 
 /// The sheet of a new project in C major, offscreen (none without a GPU).
 fn sheet(steps: &[&str]) -> Option<crate::look::Look> {
-    let mut l = crate::look::Look::new(Tangents::boot(None)).ok()?;
+    let mut a = Tangents::boot(None);
+    plainly(&mut a);
+    let mut l = crate::look::Look::new(a).ok()?;
     let _ = l.app.update(Message::SetRoot(0));
     let _ = l.app.update(Message::SetMode("major".into()));
     for s in ["size=1440x1000", "window=super"].iter().chain(steps) {
@@ -499,11 +526,11 @@ fn the_dark_cells_take_none_of_the_bright_ones_options() {
         name_weight: Some(NameWeight::Light),
         root_shade: 1.0,
         mix_shade: 1.0,
-        ..SheetLook::default()
+        ..plain()
     };
     let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
     let both = |l: &mut crate::look::Look| {
-        l.app.super_ui.look = SheetLook::default();
+        l.app.super_ui.look = plain();
         let plain = l.pixels();
         l.app.super_ui.look = most.clone();
         (plain, l.pixels())
@@ -517,16 +544,16 @@ fn the_dark_cells_take_none_of_the_bright_ones_options() {
     let mut a = open();
     send(&mut a, SuperMsg::Knob(Knob::Font, 2.0));
     send(&mut a, SuperMsg::InkMode(InkMode::Fixed));
-    assert_eq!(a.super_ui.look, SheetLook::default());
+    assert_eq!(a.super_ui.look, plain());
     send(&mut a, SuperMsg::Chromatic(true));
     assert!(a.super_ui.look.chromatic);
 }
 
 #[test]
-fn the_default_options_are_the_plain_bright_look() {
+fn the_plain_options_are_the_plain_bright_look() {
     use crate::app::bright_block::BrightLook;
     use crate::app::super_view::{bright_look, nearness, nearness_by};
-    assert_eq!(bright_look(&SheetLook::default(), iced::Color::WHITE), BrightLook::default());
+    assert_eq!(bright_look(&plain(), iced::Color::WHITE), BrightLook::default());
     for share in [0.0, 1.0 / 3.0, 0.75, 1.0] {
         assert_eq!(nearness_by(share, 0.5), nearness(share));
         assert_eq!(nearness_by(share, 0.0), 1.0, "no dimming");
@@ -573,7 +600,9 @@ fn the_display_options_survive_closing_and_a_restart() {
         a.dialogs = false;
         a
     };
+    const KNOBS: [f32; 9] = [0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45, 0.0, 7.0];
     let mut a = boot();
+    plainly(&mut a);
     send(&mut a, SuperMsg::Open);
     send(&mut a, SuperMsg::Key(KeyMsg::Toggle));
     send(&mut a, SuperMsg::Key(KeyMsg::Part(Part::Tab)));
@@ -582,7 +611,7 @@ fn the_display_options_survive_closing_and_a_restart() {
     let shows = (a.super_ui.bright, a.super_ui.dim_off);
     send(&mut a, SuperMsg::Chromatic(true));
     send(&mut a, SuperMsg::Absolute(true));
-    for (k, v) in Knob::ALL.into_iter().zip([0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45]) {
+    for (k, v) in Knob::ALL.into_iter().zip(KNOBS) {
         send(&mut a, SuperMsg::Knob(k, v));
     }
     send(&mut a, SuperMsg::KnobDone);
@@ -594,7 +623,7 @@ fn the_display_options_survive_closing_and_a_restart() {
     send(&mut a, SuperMsg::Ink(PickerInput::Release));
     let want = a.super_ui.look.clone();
     assert!(want.midi_in && want.panel && want.key_view == Part::Tab && want.chromatic && want.absolute && (want.root_weight, want.name_weight) == (Some(NameWeight::Bold), Some(NameWeight::Light)) && want.ink_mode == InkMode::Fixed && want.ink != "#ffffff");
-    assert_eq!(Knob::ALL.map(|k| want.get(k)), [0.8, 0.6, 1.4, 0.9, 0.3, 0.7, 0.45]);
+    assert_eq!(Knob::ALL.map(|k| want.get(k)), KNOBS);
     let id = a.super_window().unwrap();
     let _ = a.update(Message::In(id, Box::new(Message::CloseRequested)));
     assert_eq!(a.super_ui.look, want, "closed: kept");
@@ -677,7 +706,7 @@ fn every_weight_offered_is_a_face_of_its_own_and_only_the_bright_names_take_it()
     // Dark cells: not taken.
     let mut a = open();
     send(&mut a, SuperMsg::Weight(true, Some(NameWeight::Bold)));
-    assert_eq!(a.super_ui.look, SheetLook::default());
+    assert_eq!(a.super_ui.look, plain());
     let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
     send(&mut l.app, SuperMsg::Bright);
     let plain = l.pixels();
@@ -820,4 +849,105 @@ fn midi_in_changes_the_picture_only_while_on_and_notes_are_held() {
         l.app.super_ui.look.midi_in = false;
         assert!(l.pixels() == plain);
     }
+}
+
+// ---- the defaults, "advanced", the lines ----------------------------------------------------------
+
+#[test]
+fn a_fresh_sheet_is_bright_chromatic_undimmed_its_panel_open_and_older_settings_keep() {
+    use crate::model::project::Prefs;
+    let u = SuperUi::new(&Prefs::default());
+    assert!(u.bright && u.dim_off && u.look.panel && u.look.chromatic && u.look.midi_in && !u.advanced);
+    // A file without the keys: the same; one that has them keeps its own.
+    let read = |s: &str| SuperUi::new(&serde_json::from_str::<Prefs>(s).unwrap());
+    let none = read("{}");
+    assert_eq!((none.bright, none.dim_off, &none.look), (true, true, &SheetLook::default()));
+    let old = read(r#"{"super_dim_off":false,"super_bright":false,"super_look":{"panel":false,"chromatic":false,"global_dim":0.0,"font":1.3,"root_shade":0.2}}"#);
+    assert!(!old.bright && !old.dim_off && !old.look.panel && !old.look.chromatic);
+    assert_eq!((old.look.global_dim, old.look.font, old.look.root_shade), (0.0, 1.3, 0.2));
+    assert_eq!((old.look.line_h, old.look.line_v), (3.0, 3.0), "from before the lines: as they were");
+    // Switched off they stay off (written), on by default they are left out.
+    let kept = |p: &Prefs| serde_json::to_string(p).unwrap();
+    assert!(!kept(&Prefs::default()).contains("super_"));
+    let off = Prefs { super_bright: false, super_dim_off: false, super_look: plain(), ..Prefs::default() };
+    let back = read(&kept(&off));
+    assert_eq!((back.bright, back.dim_off, back.look), (false, false, plain()), "the labels' own weights too");
+}
+
+#[test]
+fn the_lines_go_to_nothing_and_by_default_are_the_panels_gaps() {
+    use crate::app::super_view::{cell_w, row_heights};
+    let d = SheetLook::default();
+    assert_eq!((d.line_h, d.line_v, d.round()), (crate::app::chord_panel::ROW_GAP, crate::app::chord_panel::ROW_GAP, crate::ui::theme::BLOCK_RADIUS));
+    assert_eq!(cell_w(970.0, 3.0), 73.0);
+    // At nothing the rows fill the room by themselves, the columns all but a point each.
+    assert_eq!(row_heights(700.0, 21, 0.0).sum::<f32>(), 700.0);
+    assert_eq!(cell_w(970.0, 0.0), 76.0);
+    // Moved with the cells dark too, kept within their range.
+    let mut a = open();
+    for (k, v, is) in [(Knob::LineH, 0.0, 0.0), (Knob::LineV, 99.0, super_chords::LINE_MOST)] {
+        send(&mut a, SuperMsg::Knob(k, v));
+        assert_eq!(a.super_ui.look.get(k), is);
+    }
+    assert_eq!(a.super_ui.look.round(), 0.0);
+    send(&mut a, SuperMsg::KnobReset(Knob::LineH));
+    assert_eq!(a.super_ui.look.line_h, 3.0);
+}
+
+/// Touching, nothing of the ground shows between two cells of either look; apart, it does.
+#[test]
+fn at_nothing_the_cells_touch_in_both_looks() {
+    let Some(mut l) = sheet(&["msg=colour-by:note"]) else { return };
+    for bright in [false, true] {
+        l.app.super_ui.bright = bright;
+        // Down the middle of a cell's left end: how many rows of pixels are the ground's.
+        let ground = |l: &mut crate::look::Look, line: f32| {
+            (l.app.super_ui.look.line_h, l.app.super_ui.look.line_v) = (line, line);
+            // (The rows' labels: the title's line above may say "major" too.)
+            let mut row = |w: &str| place_of(l, w).into_iter().filter(|p| p.x < 74.0).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            let (from, to) = (row("major"), row("minor"));
+            let (w, _, rgba) = l.pixels();
+            let scale = w as f32 / 1440.0;
+            let px = |x: f32, y: f32| {
+                let i = ((y * scale) as usize * w as usize + (x * scale) as usize) * 4;
+                [rgba[i], rgba[i + 1], rgba[i + 2]]
+            };
+            let bare = px(20.0, from.y);
+            (0..((to.y - from.y) * scale) as usize).filter(|k| px(90.0, from.y + *k as f32 / scale) == bare).count()
+        };
+        assert_eq!(ground(&mut l, 0.0), 0, "bright {bright}: touching");
+        assert!(ground(&mut l, 6.0) > 4, "bright {bright}: apart");
+    }
+}
+
+#[test]
+fn advanced_is_folded_at_first_and_scrolls_into_view_as_it_opens() {
+    let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
+    for s in ["size=1440x900", "window=super"] {
+        l.step(s).unwrap();
+    }
+    let inside = ["horizontal lines", "vertical lines", "dim strength", "global dim", "root shade", "mix shade", "font size", "root weight", "name weight", "font colour", "dark tint", "flip threshold"];
+    for w in inside {
+        assert!(place_of(&mut l, w).is_empty(), "{w}: folded");
+    }
+    for w in ["start", "colours", "advanced"] {
+        assert_eq!(place_of(&mut l, w).len(), 1, "{w}: always there");
+    }
+    struct Down(f32);
+    impl iced::advanced::widget::Operation for Down {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn scrollable(&mut self, _: Option<&iced::advanced::widget::Id>, _: iced::Rectangle, _: iced::Rectangle, by: iced::Vector, _: &mut dyn iced::advanced::widget::operation::Scrollable) {
+            self.0 = self.0.max(by.y);
+        }
+    }
+    send(&mut l.app, SuperMsg::Advanced);
+    l.settle(&[]);
+    let mut d = Down(0.0);
+    l.operate(&mut d);
+    assert!(d.0 > 0.0, "scrolled to show it");
+    let last = place_of(&mut l, "flip threshold")[0].y;
+    assert!(last - d.0 < 900.0, "its last row in the window: {last} less {}", d.0);
+    assert!(inside.iter().all(|w| place_of(&mut l, w).len() == 1));
 }

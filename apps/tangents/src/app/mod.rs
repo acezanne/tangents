@@ -2160,7 +2160,7 @@ impl Tangents {
         let events_state = events::EventsState::with(event_prefs);
         let matrix_place = projects.store.as_ref().and_then(|s| s.prefs().matrix_window);
         let super_prefs = projects.store.as_ref().map(|s| s.prefs());
-        let super_ui = super_prefs.map_or_else(super_matrix::SuperUi::default, |p| super_matrix::SuperUi::new(&p));
+        let super_ui = super_matrix::SuperUi::new(&super_prefs.unwrap_or_default());
         let loop_place = projects.store.as_ref().and_then(|s| s.prefs().loop_dialog);
         let ctl = controllers::CtlState::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
         let ar = autorepeat::AutoRepeat::new(projects.store.as_ref().map(|s| s.prefs()).as_ref());
@@ -2452,6 +2452,7 @@ impl Tangents {
         }
         self.note_links_base();
         let length = self.length_now();
+        let zoomed = matches!(message, Message::ZoomH(_));
         let task = self.dispatch(message);
         self.slide_follow(welcomed, roomed);
         self.settings_side_follow();
@@ -2488,6 +2489,7 @@ impl Tangents {
         self.autos_follow();
         self.lane_fit_follow();
         self.length_follow(&length);
+        self.corner_follow(zoomed);
         // Where the controls just applied to are (see `lit`).
         let task = match self.lit_look() {
             Some(look) => Task::batch([task, look]),

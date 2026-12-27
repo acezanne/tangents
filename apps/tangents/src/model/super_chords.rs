@@ -166,10 +166,8 @@ pub struct SheetLook {
     pub global_dim: f32,
     /// The names' size, a factor.
     pub font: f32,
-    /// The root's name's weight, and the chord's (none: the app's labels').
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The root's name's weight, and the chord's (none, written as such: the app's labels').
     pub root_weight: Option<NameWeight>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub name_weight: Option<NameWeight>,
     /// The names' colour; `ink` ("#rrggbb"): the fixed one.
     pub ink_mode: InkMode,
@@ -187,29 +185,39 @@ pub struct SheetLook {
     /// and how bright a ground takes them (its lightness).
     pub dark_tint: f32,
     pub flip: f32,
+    /// The lines between the chords (the ground showing through), in points: the horizontal
+    /// ones' thickness and the vertical ones'; 0: the cells touch. Both looks'.
+    pub line_h: f32,
+    pub line_v: f32,
 }
+
+/// The lines' thickness unless set (the chord panel's gaps), and at the most.
+pub const LINE: f32 = 3.0;
+pub const LINE_MOST: f32 = 12.0;
 
 impl Default for SheetLook {
     fn default() -> SheetLook {
         SheetLook {
-            panel: false,
+            panel: true,
             key_view: Part::Staff,
             tab: false,
-            chromatic: false,
+            chromatic: true,
             absolute: false,
             dim_by: 0.5,
-            global_dim: 0.0,
-            font: 1.0,
-            root_weight: None,
-            name_weight: None,
+            global_dim: 0.22,
+            font: 0.9,
+            root_weight: Some(NameWeight::Bold),
+            name_weight: Some(NameWeight::Medium),
             ink_mode: InkMode::Auto,
             ink_fixed: false,
             ink: "#ffffff".into(),
-            root_shade: 0.2,
-            mix_shade: 0.0,
-            midi_in: false,
-            dark_tint: 0.4,
-            flip: 0.62,
+            root_shade: 0.82,
+            mix_shade: 0.91,
+            midi_in: true,
+            dark_tint: 0.73,
+            flip: 0.91,
+            line_h: LINE,
+            line_v: LINE,
         }
     }
 }
@@ -224,19 +232,37 @@ pub enum Knob {
     MixShade,
     DarkTint,
     Flip,
+    LineH,
+    LineV,
 }
 
 impl Knob {
-    pub const ALL: [Knob; 7] = [Knob::DimBy, Knob::GlobalDim, Knob::Font, Knob::RootShade, Knob::MixShade, Knob::DarkTint, Knob::Flip];
+    pub const ALL: [Knob; 9] =
+        [Knob::DimBy, Knob::GlobalDim, Knob::Font, Knob::RootShade, Knob::MixShade, Knob::DarkTint, Knob::Flip, Knob::LineH, Knob::LineV];
 
     pub fn range(self) -> (f32, f32) {
-        if self == Knob::Font { (0.7, 2.0) } else { (0.0, 1.0) }
+        match self {
+            Knob::Font => (0.7, 2.0),
+            _ if self.is_line() => (0.0, LINE_MOST),
+            _ => (0.0, 1.0),
+        }
+    }
+
+    /// Whether it is a thickness in points, of the lines between the chords (the dark cells' too).
+    pub fn is_line(self) -> bool {
+        matches!(self, Knob::LineH | Knob::LineV)
     }
 }
 
 impl SheetLook {
     pub fn is_default(&self) -> bool {
         *self == SheetLook::default()
+    }
+
+    /// The cells' corners' radius: the app's blocks', squarer the closer they stand (touching,
+    /// nothing of the ground shows between them).
+    pub fn round(&self) -> f32 {
+        LINE.min(self.line_h).min(self.line_v)
     }
 
     pub fn get(&self, k: Knob) -> f32 {
@@ -248,6 +274,8 @@ impl SheetLook {
             Knob::MixShade => self.mix_shade,
             Knob::DarkTint => self.dark_tint,
             Knob::Flip => self.flip,
+            Knob::LineH => self.line_h,
+            Knob::LineV => self.line_v,
         }
     }
 
@@ -263,6 +291,8 @@ impl SheetLook {
             Knob::MixShade => &mut self.mix_shade,
             Knob::DarkTint => &mut self.dark_tint,
             Knob::Flip => &mut self.flip,
+            Knob::LineH => &mut self.line_h,
+            Knob::LineV => &mut self.line_v,
         } = v;
     }
 

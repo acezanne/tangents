@@ -17,6 +17,8 @@ use iced::widget::tooltip::Position;
 use iced::widget::{Column, button, container, opaque, pin, space, text};
 use iced::{Alignment, Element, Length};
 
+/// The id of the strip beside the rail (what the window's geometry tests measure).
+pub(super) const STRIP_ID: &str = "tools.strip";
 /// A button's step along the switcher (its side and the spacing).
 const STEP: f32 = theme::RAIL_BUTTON + 4.0;
 
@@ -115,7 +117,7 @@ impl Tangents {
             return space().into();
         }
         let Some(menu) = self.submenu() else { return space().into() };
-        let strip = container(menu).width(theme::RAIL_W).padding([8, 0]).style(theme::secondary_strip);
+        let strip = container(menu).id(STRIP_ID).width(theme::RAIL_W).padding([8, 0]).style(theme::secondary_strip);
         let (x, y) = self.submenu_at();
         // Opaque: a press on the strip is its own, never the canvas' under it.
         pin(opaque(strip)).x(x).y(y).width(Length::Fill).height(Length::Fill).into()

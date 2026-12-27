@@ -57,7 +57,7 @@ pub const CANVAS: u64 = u64::MAX;
 /// A strip's header; folded, a thin handle: a drum track's in a row under its grid, the others'
 /// in the margin of their lane or the canvas (see [`Tangents::with_auto_strip`]).
 pub const HEAD_H: f32 = 22.0;
-pub const FOLD_H: f32 = 15.0;
+pub const FOLD_H: f32 = theme::STRIP_FOLD_H;
 /// How far a folded handle over a lane is above its lower edge.
 const OVER_PAD: f32 = 5.0;
 /// A handle's chevron, the room round its words, and where it starts: its chevron's middle on the
@@ -1360,7 +1360,7 @@ impl Tangents {
 }
 
 /// Every handle's id, for where it stands.
-const GRIP_ID: &str = "automation.handle";
+pub(super) const GRIP_ID: &str = "automation.handle";
 /// The handle's word.
 const WORD: &str = "automation";
 /// How tall an open header's words and buttons are.

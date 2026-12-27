@@ -287,6 +287,10 @@ pub struct View {
     /// Where the piano roll's rows begin (see `RollView::top`): under the ruler, or 0 while a
     /// piano roll instrument's lane is being handled (see `app::roll_tracks`).
     pub roll_top: f32,
+    /// The zoom corner is in its compact layout; its horizontal slider is held, so it stays as it
+    /// is (see `app::zoom`).
+    pub corner_compact: bool,
+    pub corner_held: bool,
     /// The width the editor block is laid out in (between the tool rail and the synth pane);
     /// 0 until the first layout.
     pub avail_w: f32,
@@ -446,6 +450,8 @@ impl Default for View {
             edge_settle: None,
             roll_size: Size::ZERO,
             roll_top: crate::model::notes::RULER_H,
+            corner_compact: false,
+            corner_held: false,
             avail_w: 0.0,
             window_w: 0.0,
             window_h: 0.0,

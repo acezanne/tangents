@@ -45,7 +45,7 @@
 
 use crate::ui::theme::Typeset as _;
 use super::bright_block::{self, BrightLook, Colours};
-use super::chords::{ChordMsg, plain_block, root_ink};
+use super::chords::{ChordMsg, block_body, block_frame, plain_block, root_ink};
 use super::{Message, Tangents};
 use crate::model::chord_params::ChordParam;
 use crate::model::chords::off::Off;
@@ -89,11 +89,13 @@ pub(super) const OFF_NEAR: f32 = 0.45;
 pub(super) struct CellLook {
     pub near: f32,
     pub bright: Option<BrightLook>,
+    /// Its corners' radius.
+    pub round: f32,
 }
 
 impl Default for CellLook {
     fn default() -> CellLook {
-        CellLook { near: 1.0, bright: None }
+        CellLook { near: 1.0, bright: None, round: theme::BLOCK_RADIUS }
     }
 }
 /// What the hairline between the scale's rows and the off-scale ones takes, besides a row's gap.
@@ -1023,7 +1025,7 @@ impl Tangents {
     /// Its words are the block's own: dim, white only lit or under the pointer. `bright`: filled
     /// with its colours instead, its name without the root (see `bright_block`; `tones` are all of
     /// its notes then).
-    pub(super) fn matrix_block(&self, name: Option<&str>, root: u8, tones: &[u8], CellLook { near, bright }: CellLook, (on, glow, hot): (bool, f32, bool), size: (f32, f32)) -> Element<'static, Message> {
+    pub(super) fn matrix_block(&self, name: Option<&str>, root: u8, tones: &[u8], CellLook { near, bright, round }: CellLook, (on, glow, hot): (bool, f32, bool), size: (f32, f32)) -> Element<'static, Message> {
         if let Some(look) = bright {
             let by_note = self.look.prefs.note_colours.by_note();
             let notes: Vec<_> = tones.iter().filter(|_| by_note).map(|pc| root_ink(*pc)).collect();
@@ -1040,7 +1042,8 @@ impl Tangents {
         let quiet = |c: iced::Color| if on || hot || near >= 1.0 { c } else { theme::fade(c, near) };
         let inks = if self.look.prefs.note_colours.by_note() { tones.iter().map(|pc| quiet(root_ink(*pc))).collect() } else { Vec::new() };
         let tint = Some(quiet(self.chord_tint(root).unwrap_or_else(theme::accent)));
-        plain_block(label, on, if on { glow } else { 1.0 }, tint, inks, size, hot)
+        let glow = if on { glow } else { 1.0 };
+        block_frame(block_body(label, on, glow, tint, inks), (on, glow, hot), tint, size, round)
     }
 
     /// The matrix: a row per kind, its label in the column under the lane's "off", then a block

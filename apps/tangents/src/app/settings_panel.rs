@@ -27,7 +27,7 @@ use crate::ui::theme::{self, Typeset as _};
 use iced::advanced::text::Paragraph as _;
 use iced::alignment::Vertical;
 use iced::widget::canvas::{self, Cache, Frame, Geometry, Text};
-use iced::widget::{Column, Row, button, column, container, row, space, text};
+use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::cell::Cell;
 
@@ -41,9 +41,9 @@ const PAD: f32 = 16.0;
 pub const SMALL: f32 = theme::TEXT_SM;
 pub const BODY: f32 = theme::TEXT_MD;
 pub const TLDR: f32 = 14.0;
-pub const TAB: f32 = 15.0;
-pub const HEADER: f32 = 24.0;
-const _: () = assert!(SMALL >= 12.0 && BODY > SMALL && TLDR > BODY && TAB > TLDR);
+pub const TAB: f32 = SMALL;
+pub const HEADER: f32 = 18.0;
+const _: () = assert!(SMALL >= 12.0 && BODY > SMALL && TLDR > BODY && HEADER > TLDR);
 
 /// The grid: every row's inset at both sides, the label column, the value column, the space
 /// between columns; one indent step for sub-options; the space between rows and between groups.
@@ -61,7 +61,7 @@ const ROW_H: f32 = 28.0;
 /// The `tldr;` label's column.
 const TLDR_W: f32 = 46.0;
 /// The header's height.
-const HEADER_H: f32 = 40.0;
+const HEADER_H: f32 = 36.0;
 
 // ---- the grid's pieces --------------------------------------------------------------------
 
@@ -269,13 +269,12 @@ impl Tangents {
         row![mark, crate::ui::audio_header::tip(close.into(), "close · esc")].align_y(Alignment::Center).into()
     }
 
-    /// The tabs: across the whole width, each a third, an icon and its words over the rule.
+    /// The tabs: the inspector's (words in capitals, one line sweeping over the shown one), a
+    /// third of the width each.
     fn settings_tabs(&self) -> Element<'_, Message> {
-        let mut r = Row::new().width(Length::Fill);
-        for t in SettingsTab::ALL {
-            r = r.push(tab(t, self.look.tab == t));
-        }
-        r.into()
+        let words = SettingsTab::ALL.map(SettingsTab::label);
+        let at = SettingsTab::ALL.iter().position(|t| *t == self.look.tab).unwrap_or(0);
+        crate::ui::section_tabs::many(&words, at, TAB, theme::light(), |i| Message::Look(LookMsg::Tab(SettingsTab::ALL[i])))
     }
 
     /// Help & credits: the keys, about (and the credits), the log.
@@ -408,52 +407,9 @@ pub const TLDRS: [&str; 5] = ["colours", "note-colours", "autorepeat", "auto-aut
 /// The settings' shortcut as the keys list writes it.
 const SETTINGS_KEY: &str = if cfg!(target_os = "macos") { "⌘ ," } else { "⌃ ," };
 
-/// A tab: its icon and words, centred, over its third of the rule (lit in the accent while
-/// shown); the words brighten under the pointer.
-fn tab<'a>(t: SettingsTab, on: bool) -> Element<'a, Message> {
-    let ink = if on { theme::text() } else { theme::text_dim() };
-    let words = row![icon(t.icon(), sz_icon(), ink), text(t.label()).type_size(TAB).wrapping(text::Wrapping::None)].spacing(7).align_y(Alignment::Center);
-    word_tab(words.into(), on, Some(Message::Look(LookMsg::Tab(t))))
-}
-
-/// A tab in the settings' style (the inspector's sound and fx share it): `words` centred over
-/// its stretch of one thin rule, lit in the accent while `on`; the words brighten under the
-/// pointer. No `press`: a heading only (as the inspector's two columns have them).
-pub(super) fn word_tab<'a>(words: Element<'a, Message>, on: bool, press: Option<Message>) -> Element<'a, Message> {
-    let rule: Element<'a, Message> = if on {
-        container(space().height(2)).width(Length::Fill).height(2).style(|_: &Theme| container::Style {
-            background: Some(Background::Color(theme::accent())),
-            border: Border { radius: 1.0.into(), ..Border::default() },
-            ..container::Style::default()
-        })
-        .into()
-    } else {
-        container(container(space().height(1)).width(Length::Fill).height(1).style(theme::hairline(theme::line_strong())))
-            .width(Length::Fill)
-            .height(2)
-            .align_y(Vertical::Bottom)
-            .into()
-    };
-    let content = column![container(words).center_x(Length::Fill), rule].spacing(10).width(Length::Fill);
-    button(content)
-        .padding(0)
-        .width(Length::Fill)
-        .style(move |_: &Theme, status| {
-            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style { text_color: if on || hot { theme::text() } else { theme::text_dim() }, ..button::Style::default() }
-        })
-        .on_press_maybe(press)
-        .into()
-}
-
-/// The tabs' icon size, with the text's scale.
-fn sz_icon() -> f32 {
-    theme::sz(15.0)
-}
-
 // ---- the header -------------------------------------------------------------------------------
 
-/// The header's word: "settings" set in the names' semibold, its letters a little apart, each in
+/// The header's word: "settings" set in the values' light, its letters a little apart, each in
 /// the wordmark's gradient (cyan into violet along the word) as a neon tube is: soft halos under
 /// a bright core (in the light mode the inks deepened, the halos fainter). The home button's
 /// small squiggle stands before it, the tube itself. The wordmark is a hand-traced line that can
@@ -464,9 +420,9 @@ struct Header;
 pub const HEADER_WORD: &str = "settings";
 /// The letters' extra spacing, of the size.
 const TRACKING: f32 = 0.06;
-/// The squiggle's box, and the room after it.
-const MARK_D: f32 = 30.0;
-const MARK_GAP: f32 = 4.0;
+/// The squiggle's box (wide: a swing, not a mark), and the room after it.
+const MARK: Size = Size::new(92.0, 34.0);
+const MARK_GAP: f32 = 10.0;
 
 #[derive(Default)]
 struct HeaderState {
@@ -515,18 +471,18 @@ fn advances(word: &str, size: f32, font: iced::Font) -> (Vec<f32>, f32) {
 
 fn draw_header(f: &mut Frame, size: Size) {
     let px = theme::sz(HEADER);
-    let font = theme::name();
+    let font = theme::light();
     let dark = theme::is_dark();
     let cy = size.height / 2.0;
     // The squiggle, centred on the word's middle.
-    let pts: Vec<Point> = crate::ui::squiggle::points(MARK_D).into_iter().map(|p| Point::new(p.x - MARK_D * 0.12, p.y + cy - MARK_D / 2.0)).collect();
+    let pts: Vec<Point> = crate::ui::squiggle::points(MARK.width, MARK.height).into_iter().map(|p| Point::new(p.x, p.y + cy - MARK.height / 2.0)).collect();
     crate::ui::squiggle::tube(f, &pts, 1.0);
-    let x0 = MARK_D * 0.88 + MARK_GAP;
+    let x0 = MARK.width + MARK_GAP;
     let (starts, width) = advances(HEADER_WORD, px, font);
     let track = px * TRACKING;
     let n = HEADER_WORD.chars().count().max(2) as f32;
     let span = (width + track * (n - 1.0)).max(1.0);
-    let halos: &[(f32, f32)] = if dark { &[(2.2, 0.07), (1.2, 0.14)] } else { &[(1.2, 0.08)] };
+    let halos: &[(f32, f32)] = if dark { &[(1.7, 0.07), (0.9, 0.14)] } else { &[(0.9, 0.08)] };
     // Eight directions round each letter for each halo, then the core.
     let dirs: [(f32, f32); 8] = [(1.0, 0.0), (0.707, 0.707), (0.0, 1.0), (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0), (0.707, -0.707)];
     let letters: Vec<(char, f32, Color)> = HEADER_WORD
@@ -563,7 +519,6 @@ fn draw_header(f: &mut Frame, size: Size) {
         put(f, c, Point::new(x, cy), if dark { theme::mix(ink, Color::WHITE, 0.35) } else { ink });
     }
 }
-
 
 #[cfg(test)]
 mod tests;

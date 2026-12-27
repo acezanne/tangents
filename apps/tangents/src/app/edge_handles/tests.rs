@@ -95,15 +95,16 @@ fn the_canvas_handle_zooms_the_canvas_alone_and_resets() {
 
 #[test]
 fn the_handles_keep_clear_of_the_pitch_labels_the_bar_buttons_and_each_other() {
+    let list = 46.0;
     for (w, h, lanes) in [(1000.0, 520.0, 300.0), (700.0, 190.0, 140.0), (700.0, 150.0, 0.0)] {
         let block = Block { left: 40.0, grid_w: w - GUTTER - TAIL };
         let top = 60.0;
-        let s = spots(block, top, h, lanes);
+        let s = spots(block, top, h, lanes, list);
         let rect = |(x, y): (f32, f32), lie: Lie| {
             let (hw, hh) = lie.size();
             iced::Rectangle { x: x - hw / 2.0, y: y - hh / 2.0, width: hw, height: hh }
         };
-        let (left, canvas, right) = (rect(s.left, Lie::Upright), rect(s.canvas, Lie::Lying), rect(s.right, Lie::Upright));
+        let (left, canvas, right) = (rect(s.left.unwrap(), Lie::Upright), rect(s.canvas.unwrap(), Lie::Lying), rect(s.right, Lie::Upright));
         // In the gutter, the grid's to their right untouched, centred on the chevrons' axis (the
         // lines are drawn on their hit area's centre), left of the pitch labels (right-aligned at
         // GUTTER - 10, two letters at the least).
@@ -115,6 +116,10 @@ fn the_handles_keep_clear_of_the_pitch_labels_the_bar_buttons_and_each_other() {
         for r in [left, canvas, right] {
             assert!(r.y >= top - 0.01 && r.y + r.height <= top + h + 0.01, "{h}: on the canvas' height: {r:?}");
         }
+        // A little over the list's mute and solo, the ‖ over the =; the right ‖ level with it.
+        let foot = canvas.y + canvas.height;
+        assert!((top + h - list - foot - LEFT_GAP).abs() < 0.01 && left.y + left.height <= canvas.y, "{h}: {left:?}, {canvas:?}");
+        assert!(s.right.1 == s.left.unwrap().1 || h < 160.0, "{h}: level: {s:?}");
         // Not on the bar buttons.
         let (_, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h));
         let c = iced::Point::new(toggle.x, toggle.y + top);
@@ -160,5 +165,60 @@ fn in_the_window_the_left_handles_stand_on_the_chevrons_axis_at_both_sizes() {
         for (w, r) in handles {
             assert!((r.center_x() - axis).abs() <= 0.01, "{size}: {w:?} centred at {}, the chevrons at {axis}", r.center_x());
         }
+    }
+}
+
+/// Where the list leaves no room over it the ‖ gives way first, then the =; the right ‖ stays on
+/// the canvas, clear of the bar buttons.
+#[test]
+fn in_a_short_canvas_the_left_handles_give_way_to_the_list() {
+    let block = Block { left: 40.0, grid_w: 600.0 };
+    let at = |h: f32, list: f32| spots(block, 10.0, h, 0.0, list);
+    assert!(at(130.0, 46.0).left.is_some());
+    let s = at(130.0, 86.0);
+    assert!(s.left.is_none() && s.canvas.is_some());
+    let s = at(130.0, 120.0);
+    assert!(s.left.is_none() && s.canvas.is_none());
+    assert!(s.right.1 - 16.0 >= 10.0 && s.right.1 + 16.0 <= 140.0, "{s:?}");
+}
+
+/// In the window: a little over the mute and solo of the list's first row, with any number of
+/// instruments; the right ‖ level with the left one.
+#[test]
+fn in_the_window_the_handles_stand_just_over_the_mute_and_solo() {
+    use iced::advanced::widget::{Id, Operation};
+    #[derive(Default)]
+    struct Seen(Vec<iced::Rectangle>, Vec<(Which, iced::Rectangle)>);
+    impl Operation for Seen {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+            if id == Some(&Id::new(crate::app::canvas_list::CELL_ID)) {
+                self.0.push(bounds);
+            }
+            for w in [Which::Left, Which::Canvas, Which::Right] {
+                if id == Some(&Id::new(handle_id(w))) && bounds.height > 0.0 {
+                    self.1.push((w, bounds));
+                }
+            }
+        }
+    }
+    for (size, more) in [("1440x900", 0), ("960x640", 0), ("1440x900", 2)] {
+        let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else { return };
+        look.step(&format!("size={size}")).unwrap();
+        for _ in 0..more {
+            let _ = look.app.update(Message::AddInstrument);
+        }
+        look.settle(&[]);
+        let mut s = Seen::default();
+        look.operate(&mut s);
+        let list = s.0.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+        let of = |w: Which| s.1.iter().find(|h| h.0 == w).unwrap_or_else(|| panic!("{size}: {w:?} in {:?}", s.1)).1;
+        let (left, canvas, right) = (of(Which::Left), of(Which::Canvas), of(Which::Right));
+        let gap = list - (canvas.y + canvas.height);
+        assert!((LEFT_GAP - 0.6..=LEFT_GAP + 0.6).contains(&gap), "{size}, {more} more: {gap} over the list");
+        assert!(left.y + left.height <= canvas.y);
+        assert!((left.center_y() - right.center_y()).abs() < 0.6, "{size}: level: {left:?}, {right:?}");
     }
 }

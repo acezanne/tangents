@@ -8,7 +8,9 @@
 //! chooses both. The lines are only drawn, from edge to edge of the room given. The words are the
 //! one place the app's labels are not lowercase.
 //!
-//! Used by the inspector (`app::inspector_tabs`) and the piano room's panel
+//! More than two ([`many`]): the same lines, the chosen one's sweeping down on both its sides.
+//!
+//! Used by the inspector (`app::inspector_tabs`), the settings (`app::settings_panel`) and the piano room's panel
 //! (`app::piano_room::panel`), with the same room over them ([`ABOVE`]).
 
 use crate::ui::theme::{self, Typeset as _};
@@ -103,12 +105,34 @@ fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
 /// `inside` (the tabs' row and what is beside it) over the tabs' lines, which fill its room;
 /// `pad`: how far inside that room the tabs' row begins and ends (the lines cross in its middle).
 pub fn lined<'a, M: 'a>(inside: Element<'a, M>, rest: Rest, pad: (f32, f32)) -> Element<'a, M> {
-    let lines = canvas::Canvas::new(Lines { rest, pad }).width(Length::Fill).height(Length::Fill);
-    iced::widget::stack![inside].push_under(lines).into()
+    let chosen = match rest {
+        Rest::Left => Some(0),
+        Rest::Middle => None,
+        Rest::Right => Some(1),
+    };
+    under(inside, Lines { n: 2, chosen, pad })
 }
 
+fn under<'a, M: 'a>(inside: Element<'a, M>, lines: Lines) -> Element<'a, M> {
+    iced::widget::stack![inside].push_under(canvas::Canvas::new(lines).width(Length::Fill).height(Length::Fill)).into()
+}
+
+/// Any number of tabs, equally wide, across the whole width, one of them `chosen`: the same lines
+/// and words, these at `size` in `font`. The settings' (`app::settings_panel`).
+pub fn many<'a, M: Clone + 'a>(words: &[&str], chosen: usize, size: f32, font: iced::Font, on: impl Fn(usize) -> M) -> Element<'a, M> {
+    let cell = |(i, w): (usize, &&str)| -> Element<'a, M> {
+        let ink = if i == chosen { theme::text() } else { theme::text_dim() };
+        let words = text(label(w)).type_size(size).font(font).color(ink).wrapping(text::Wrapping::None);
+        button(container(words).center(Length::Fill)).padding(0).width(Length::Fill).height(HEIGHT).style(bare).on_press(on(i)).into()
+    };
+    let cells = iced::widget::Row::from_iter(words.iter().enumerate().map(cell));
+    under(container(cells).padding([PAD[0], 0.0]).into(), Lines { n: words.len(), chosen: Some(chosen), pad: (0.0, 0.0) })
+}
+
+/// The lines of `n` tabs, equally wide between the pads (none `chosen`: all side by side).
 struct Lines {
-    rest: Rest,
+    n: usize,
+    chosen: Option<usize>,
     pad: (f32, f32),
 }
 
@@ -132,42 +156,72 @@ impl<M> canvas::Program<M> for Lines {
         // The level lines on whole points of the window: crisp.
         let off = bounds.y.round() - bounds.y;
         let (top, foot) = (off + 0.5, off + bounds.height.round() - 0.5);
-        let m = Point::new((self.pad.0 + bounds.width - self.pad.1) / 2.0, (top + foot) / 2.0);
+        let mid = (top + foot) / 2.0;
         let stroke = Stroke::default().with_width(1.0).with_color(theme::line_tabs());
-        // A side (-1 left, 1 right): its outer edge, and where its lines are level.
-        let edge = |side: f32, y: f32| Point::new(if side < 0.0 { 0.0 } else { bounds.width }, y);
-        let level = |side: f32, y: f32| Point::new(m.x + side * REACH, y);
-        // The line over a chosen side, in to the crossing.
-        let over = |p: &mut canvas::path::Builder, side: f32| {
-            p.move_to(edge(side, top));
-            p.line_to(level(side, top));
-            sweep_in(p, level(side, top), m);
-        };
-        let on = match self.rest {
-            Rest::Left => -1.0,
-            Rest::Right => 1.0,
-            Rest::Middle => {
-                f.stroke(&Path::new(|p| over(p, -1.0)), stroke);
-                f.stroke(&Path::new(|p| over(p, 1.0)), stroke);
-                return vec![f.into_geometry()];
+        // The crossing before tab `i` (none before the first nor after the last: the room's edges).
+        let inner = bounds.width - self.pad.0 - self.pad.1;
+        let cross = |i: usize| (i > 0 && i < self.n).then(|| Point::new(self.pad.0 + inner * i as f32 / self.n as f32, mid));
+        // The line over tab `i`, left to right, from crossing to crossing.
+        let over = |p: &mut canvas::path::Builder, i: usize| {
+            match cross(i) {
+                Some(m) => {
+                    p.move_to(m);
+                    sweep_out(p, m, Point::new(m.x + REACH, top));
+                }
+                None => p.move_to(Point::new(0.0, top)),
+            }
+            match cross(i + 1) {
+                Some(m) => {
+                    p.line_to(Point::new(m.x - REACH, top));
+                    sweep_in(p, Point::new(m.x - REACH, top), m);
+                }
+                None => p.line_to(Point::new(bounds.width, top)),
             }
         };
-        let other = -on;
-        let ground = Path::new(|p| {
-            over(p, other);
-            sweep_out(p, m, level(other, foot));
-            p.line_to(edge(other, foot));
-            p.close();
-        });
-        f.fill(&ground, theme::secondary_bg());
+        let Some(on) = self.chosen else {
+            for i in 0..self.n {
+                f.stroke(&Path::new(|p| over(p, i)), stroke);
+            }
+            return vec![f.into_geometry()];
+        };
+        for i in (0..self.n).filter(|i| *i != on) {
+            let ground = Path::new(|p| {
+                over(p, i);
+                // Back along the foot: swept to the chosen tab's crossing, straight down to
+                // another closed one's.
+                match cross(i + 1) {
+                    Some(m) if i + 1 == on => sweep_out(p, m, Point::new(m.x - REACH, foot)),
+                    m => p.line_to(Point::new(m.map_or(bounds.width, |m| m.x), foot)),
+                }
+                match cross(i) {
+                    Some(m) if i == on + 1 => {
+                        p.line_to(Point::new(m.x + REACH, foot));
+                        sweep_in(p, Point::new(m.x + REACH, foot), m);
+                    }
+                    m => p.line_to(Point::new(m.map_or(0.0, |m| m.x), foot)),
+                }
+                p.close();
+            });
+            f.fill(&ground, theme::secondary_bg());
+        }
+        // Along the foot, up over the chosen tab and down again.
         let along = Path::new(|p| {
+            if let Some(m) = cross(on) {
+                p.move_to(Point::new(0.0, foot));
+                p.line_to(Point::new(m.x - REACH, foot));
+                sweep_in(p, Point::new(m.x - REACH, foot), m);
+            }
             over(p, on);
-            sweep_out(p, m, level(other, foot));
-            p.line_to(edge(other, foot));
+            if let Some(m) = cross(on + 1) {
+                sweep_out(p, m, Point::new(m.x + REACH, foot));
+                p.line_to(Point::new(bounds.width, foot));
+            }
         });
         f.stroke(&along, stroke);
-        // (The other tab's own line over it: only hinted at, its ground sets it apart.)
-        f.stroke(&Path::new(|p| over(p, other)), stroke.with_color(theme::fade(theme::line_tabs(), 0.35)));
+        // (The other tabs' own lines over them: only hinted at, their ground sets them apart.)
+        for i in (0..self.n).filter(|i| *i != on) {
+            f.stroke(&Path::new(|p| over(p, i)), stroke.with_color(theme::fade(theme::line_tabs(), 0.35)));
+        }
         vec![f.into_geometry()]
     }
 }

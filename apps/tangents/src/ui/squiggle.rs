@@ -8,16 +8,23 @@ use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
 use iced::{Color, Point};
 use std::f32::consts::TAU;
 
-/// The squiggle's points in a box `d` across: a wave of a turn and a half, its swing easing off
-/// to the right, centred.
-pub fn points(d: f32) -> Vec<Point> {
-    const N: usize = 40;
-    let (w, h) = (d * 0.62, d * 0.15);
+/// The squiggle's points in a box `w` × `h`: a swing of a turn and three quarters that starts
+/// broad and high, quickens and settles to the right, its waves leaning forward as a written
+/// line's do.
+pub fn points(w: f32, h: f32) -> Vec<Point> {
+    const N: usize = 96;
+    const TURNS: f32 = 1.75;
+    // Room for the glow at the edges.
+    let (inset, tall) = (4.0, h / 2.0 - 4.0);
+    let (span, lean) = (w - 2.0 * inset, w * 0.035);
     (0..=N)
         .map(|i| {
             let t = i as f32 / N as f32;
-            let swing = h * (1.0 - 0.35 * t);
-            Point::new(d / 2.0 - w / 2.0 + w * t, d / 2.0 - swing * (TAU * 1.5 * t).sin())
+            let turn = TAU * TURNS * t.powf(1.35);
+            let swing = tall * (1.0 - t).powf(0.45);
+            // (In from the middle line, softly.)
+            let swing = swing * (t / 0.08).min(1.0).sqrt();
+            Point::new(inset + span * t + lean * (1.0 - t) * turn.sin(), h / 2.0 - swing * turn.sin())
         })
         .collect()
 }
@@ -79,15 +86,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_squiggle_sits_inside_its_round_and_runs_cyan_into_violet() {
-        for d in [24.0, 30.0] {
-            let pts = points(d);
-            let c = Point::new(d / 2.0, d / 2.0);
-            assert!(pts.iter().all(|p| p.distance(c) < d / 2.0 - 2.0), "inside the round with room for its glow");
-            // A wave: it crosses its middle line more than twice.
-            let crossings = pts.windows(2).filter(|w| (w[0].y - c.y).signum() != (w[1].y - c.y).signum()).count();
-            assert!(crossings >= 2, "{crossings}");
-        }
+    fn the_squiggle_swings_wide_inside_its_box_and_runs_cyan_into_violet() {
+        let (w, h) = (92.0, 34.0);
+        let pts = points(w, h);
+        assert!(pts.iter().all(|p| (3.5..=w - 3.5).contains(&p.x) && (3.5..=h - 3.5).contains(&p.y)), "room for its glow: {pts:?}");
+        let y = |f: fn(f32, f32) -> f32, from: f32| pts.iter().map(|p| p.y).fold(from, f);
+        assert!(y(f32::max, 0.0) - y(f32::min, h) > h * 0.55, "a deep swing");
+        // A wave: it crosses its middle line more than twice.
+        let crossings = pts.windows(2).filter(|p| (p[0].y - h / 2.0).signum() != (p[1].y - h / 2.0).signum()).count();
+        assert!(crossings >= 3, "{crossings}");
         let (a, b) = (ink_at(0.0), ink_at(1.0));
         assert!(a.g > b.g && b.r > a.r, "from cyan to violet: {a:?} {b:?}");
     }

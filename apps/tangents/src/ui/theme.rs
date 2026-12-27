@@ -680,14 +680,14 @@ pub const TOOLBAR_PAD: f32 = 4.0;
 /// The bottom-left corner's row (fit, the horizontal zoom, the picture's button): as tall as
 /// its round button.
 pub const ZOOM_ROW_H: f32 = 29.0;
-/// Between the scrollbar's strip and that row.
-const ZOOM_ROW_CLEAR: f32 = 5.0;
+/// A folded automation strip's row under a drum track (see `app::auto_strip`).
+pub const STRIP_FOLD_H: f32 = 15.0;
 /// From the bottom of the editors (the drums, always the last lane) to the window's bottom
-/// edge: the scrollbar, then the corner's row clear of it, in the outer margin. As little as
-/// lets nothing there touch the drums (it was 96: the owner asked for about half).
-pub const BOTTOM_SPACE: f32 = SCROLLBAR_H + ZOOM_ROW_CLEAR + ZOOM_ROW_H + OUTER;
-// The corner's row stays clear under the scrollbar, in about half the old 96.
-const _: () = assert!(BOTTOM_SPACE - SCROLLBAR_H - (OUTER + ZOOM_ROW_H) >= 4.0 && BOTTOM_SPACE <= 64.0);
+/// edge: so far that the drums' automation chevron (in the folded strip's row, the last) is level
+/// with the corner's horizontal zoom slider. The scrollbar is in it, reaching into the outer
+/// margin; where the editors come near the corner its controls make way (see `app::zoom`).
+pub const BOTTOM_SPACE: f32 = OUTER + (ZOOM_ROW_H - STRIP_FOLD_H) / 2.0;
+const _: () = assert!(BOTTOM_SPACE - SCROLLBAR_H >= 8.0);
 /// Space inside popovers.
 pub const POPOVER_PAD: f32 = 10.0;
 /// Between groups of toolbar controls, and between controls within one.

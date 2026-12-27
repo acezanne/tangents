@@ -12,7 +12,7 @@
 //! the panel's right side is. A chord sounding is lit wherever it is.
 
 use super::bright_block::{BrightLook, Ink};
-use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, PAD_W, PanelMsg, ROW_GAP, abs_label, abs_least, insertion, pad_rows};
+use super::chord_panel::{CellLook, OFF_NEAR, PAD_SLOT, PAD_W, PanelMsg, abs_label, abs_least, insertion, pad_rows};
 use super::chords::{BLOCK_FOOT, ChordMsg, plain_block, root_ink};
 use super::key_panel::KeyMsg;
 use super::super_matrix::{Cell, Edge, From, Over, SuperMsg};
@@ -41,11 +41,11 @@ const OPTION_GAP: f32 = 14.0;
 /// In a window narrower than this the title gives way to its options: the first two groups go
 /// without their names, and in the piano room "piano room" stands for "chord sheet".
 const TITLE_WIDE: f32 = 1300.0;
-/// The window's sides, the row labels' column, a cell's least height and the gaps.
+/// The window's sides, the row labels' column, a cell's least height (the gaps between the cells
+/// are a display option: `SheetLook::line_h`, `line_v`).
 const SIDE: f32 = 16.0;
 const LABEL_W: f32 = 58.0;
 const CELL_MIN_H: f32 = 20.0;
-const GAP: f32 = ROW_GAP;
 const HEAD_H: f32 = 18.0;
 /// The scratchpad's blocks, a progression row's height, its name's and its buttons' room.
 pub(super) const PAD_H: f32 = 32.0;
@@ -316,11 +316,12 @@ impl Tangents {
     /// The roots over their columns, each with its degree in the key (one from outside it fainter).
     /// Where they begin at c, the key's own is on a chip of its colour.
     fn super_head(&self, w: f32) -> Element<'_, Message> {
-        let cw = cell_w(w);
+        let gap = self.super_ui.look.line_v;
+        let cw = cell_w(w, gap);
         let (root, mode) = self.super_key();
         let scale = Scale::of(root, &mode);
         let held = self.midi_held();
-        let mut head = Row::new().spacing(GAP).push(space().width(LABEL_W));
+        let mut head = Row::new().spacing(gap).push(space().width(LABEL_W));
         // (The plain major chord's name is its root's, written as the key writes it.)
         for c in self.super_ui.cells.first().into_iter().flatten() {
             let name = c.name.clone().unwrap_or_default().to_lowercase();
@@ -349,16 +350,17 @@ impl Tangents {
     fn super_cells(&self, w: f32, h: f32) -> Element<'_, Message> {
         let lit = self.super_lit();
         let held = self.midi_held();
-        let cw = cell_w(w);
+        let (across, down) = (self.super_ui.look.line_v, self.super_ui.look.line_h);
+        let cw = cell_w(w, across);
         let look = self.super_ui.bright.then(|| bright_look(&self.super_ui.look, self.super_ink()));
-        let mut grid = Column::new().spacing(GAP);
-        for ((k, cells), ch) in QUALITIES.iter().zip(&self.super_ui.cells).zip(row_heights(h, QUALITIES.len())) {
+        let mut grid = Column::new().spacing(down);
+        for ((k, cells), ch) in QUALITIES.iter().zip(&self.super_ui.cells).zip(row_heights(h, QUALITIES.len(), down)) {
             let label = text(k.label).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
             // Centred, on the line of the cells' words, as the panel's (a bright cell's are in
             // its middle).
             let foot = if self.super_ui.bright { 0.0 } else { BLOCK_FOOT };
             let label = container(label).center_x(LABEL_W).center_y(ch).padding(Padding { bottom: foot, ..Padding::ZERO });
-            let mut line = Row::new().spacing(GAP).push(label);
+            let mut line = Row::new().spacing(across).push(label);
             for c in cells {
                 line = line.push(self.super_cell(c, look, &held, (cw, ch), lit.as_ref().is_some_and(|a| a.same(&c.chord))));
             }
@@ -382,7 +384,7 @@ impl Tangents {
         let tones = c.chord.tones(self.super_meta().chords.voicing);
         // (An off-scale chord's bar shows all its notes, as in the panel; a bright cell too.)
         let inks = if c.share >= 1.0 && !bright { tones } else { c.chord.full() };
-        let block = self.matrix_block(c.name.as_deref(), c.chord.root, &inks, CellLook { near, bright: look }, (on, 1.0, hot), (w, h));
+        let block = self.matrix_block(c.name.as_deref(), c.chord.root, &inks, CellLook { near, bright: look, round: self.super_ui.look.round() }, (on, 1.0, hot), (w, h));
         let plus = corner(Icon::Plus, hot.then(|| SuperMsg::Add(c.chord.clone())), h, bright);
         pressed(stack![block, plus].width(w).height(h).into(), src)
     }
@@ -654,7 +656,7 @@ pub fn bright_look(l: &SheetLook, ink: iced::Color) -> BrightLook {
         InkMode::HighContrast => Ink::Contrast,
         InkMode::Fixed => Ink::Fixed(ink),
     };
-    BrightLook { font: l.font, root_weight: weight(l.root_weight), name_weight: weight(l.name_weight), ink, root_shade: 5.0 * l.root_shade, mix_shade: 5.0 * l.mix_shade, dim: l.global_dim }
+    BrightLook { font: l.font, root_weight: weight(l.root_weight), name_weight: weight(l.name_weight), ink, root_shade: 5.0 * l.root_shade, mix_shade: 5.0 * l.mix_shade, dim: l.global_dim, round: l.round() }
 }
 
 /// A chord panel control's message from this window: a right click's move menu opens here.
@@ -675,14 +677,15 @@ fn in_room(m: Message) -> Message {
     }
 }
 
-fn cell_w(w: f32) -> f32 {
-    ((w - LABEL_W - 12.0 * GAP) / 12.0).floor().max(20.0)
+/// A column's width in a room `w` wide, the columns `gap` apart.
+pub fn cell_w(w: f32, gap: f32) -> f32 {
+    ((w - LABEL_W - 12.0 * gap) / 12.0).floor().max(20.0)
 }
 
-/// The heights of `n` rows filling a room `h` high, in whole points (what is left over goes to
+/// The heights of `n` rows, `gap` apart, filling a room `h` high, in whole points (what is left over goes to
 /// the first ones, a point each); below the least they keep it, and the grid scrolls.
-pub fn row_heights(h: f32, n: usize) -> impl Iterator<Item = f32> {
-    let room = (h - GAP * n.saturating_sub(1) as f32).max(0.0).floor() as usize;
+pub fn row_heights(h: f32, n: usize, gap: f32) -> impl Iterator<Item = f32> {
+    let room = (h - gap * n.saturating_sub(1) as f32).max(0.0).floor() as usize;
     let (each, over) = (room / n.max(1), room % n.max(1));
     let fits = each as f32 >= CELL_MIN_H;
     (0..n).map(move |i| if fits { (each + usize::from(i < over)) as f32 } else { CELL_MIN_H })

@@ -1,25 +1,28 @@
 //! The chord sheet's side panel (see `super_matrix`, `super_view`), down the window's right: the
 //! key panel's control in a narrow form (`Tangents::key_body`), the chord panel's info and
 //! transition block (`Tangents::chord_info`, `Tangents::transition`: the same controls on the
-//! same bound settings), and the sheet's display options (but the three in its title). It scrolls where the window is short.
+//! same bound settings), and the sheet's display options (but the three in its title;
+//! most are folded under "advanced"). It scrolls where the window is short.
 //! In the piano room, which has no transition, that block is left out.
 
 use super::chord_panel::{TRANS_INSET, Trans};
 use super::key_panel::{self, KeyShow};
 use super::look_feel::swatch_row;
 use super::super_matrix::SuperMsg;
+use super::panel::unfolding;
 use super::super_view::{font_weight, here, msg, tip};
 use super::{Message, Tangents};
 use crate::model::note_colour::System;
-use crate::model::super_chords::{InkMode, Knob, NameWeight};
+use crate::model::super_chords::{InkMode, Knob, NameWeight, SheetLook};
 use crate::ui::chord_sheet;
 use crate::ui::color_picker;
 use crate::ui::controls;
+use crate::ui::icons::{Icon, icon};
 use crate::ui::menu;
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::tooltip::Position;
-use iced::widget::{column, container, mouse_area, row, slider, space, text};
+use iced::widget::{button, column, container, mouse_area, row, slider, space, text};
 use iced::{Alignment, Element, Length, Padding, Size};
 
 /// The key's control's width; the panel's: that and the scrollbar's gutter.
@@ -31,6 +34,8 @@ const PAD: f32 = 14.0;
 const LABEL_W: f32 = 96.0;
 const VALUE_W: f32 = 38.0;
 const ROW_H: f32 = 24.0;
+/// The "advanced" section's key (see `ui::unfold`).
+pub(super) const ADVANCED: &str = "super.advanced";
 
 fn rule<'a>() -> Element<'a, Message> {
     container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line())).into()
@@ -104,12 +109,29 @@ impl Tangents {
         let head = text("display").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
         let first = |absolute: bool, words: &str| (words.to_string(), u.look.absolute == absolute, Some(msg(SuperMsg::Absolute(absolute))));
         let first = tip(controls::group(vec![first(false, "relative"), first(true, "absolute")]), "the first column: the key's root, or always c", Position::Top);
-        let note = if bright { "" } else { "the options below are for the bright chords" };
+        let chevron = icon(if u.advanced { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_dim());
+        let words = row![chevron, text("advanced").type_size(theme::CAPTION).color(theme::text_dim())].spacing(5).align_y(Alignment::Center);
+        let advanced = button(words).padding([3, 6]).style(theme::trigger(false)).on_press(msg(SuperMsg::Advanced));
+        // (Its chevron on the names' left edge.)
+        let advanced = container(advanced).padding(Padding { left: -6.0, ..Padding::ZERO });
+        let advanced = column![advanced].push(u.advanced.then(|| self.side_advanced(bright))).spacing(4);
         column![
             head,
             line(label("start", true), first),
             line(label("colours", true), self.side_schemes()),
-            text(note).type_size(theme::CAPTION).color(theme::text_faint()),
+            unfolding(ADVANCED, u.advanced, advanced),
+        ]
+        .spacing(4)
+        .into()
+    }
+
+    /// What "advanced" unfolds: the lines between the chords, then what only the bright ones take.
+    fn side_advanced(&self, bright: bool) -> Element<'_, Message> {
+        let u = &self.super_ui;
+        column![
+            self.side_slider(Knob::LineH, "horizontal lines", true),
+            self.side_slider(Knob::LineV, "vertical lines", true),
+            (!bright).then(|| text("the options below are for the bright chords").type_size(theme::CAPTION).color(theme::text_faint())),
             self.side_slider(Knob::DimBy, "dim strength", bright && !u.dim_off),
             self.side_slider(Knob::GlobalDim, "global dim", bright),
             self.side_slider(Knob::RootShade, "root shade", bright),
@@ -128,7 +150,7 @@ impl Tangents {
         let v = self.super_ui.look.get(k);
         let (lo, hi) = k.range();
         let on = move |m: SuperMsg| msg(if live { m } else { SuperMsg::Nothing });
-        let bar = slider(lo..=hi, v, move |v| on(SuperMsg::Knob(k, v))).step(0.01_f32).on_release(on(SuperMsg::KnobDone)).style(move |t, s| {
+        let bar = slider(lo..=hi, v, move |v| on(SuperMsg::Knob(k, v))).step(if k.is_line() { 0.5_f32 } else { 0.01 }).on_release(on(SuperMsg::KnobDone)).style(move |t, s| {
             if live {
                 return theme::thin_slider(t, s);
             }
@@ -140,7 +162,8 @@ impl Tangents {
             st
         });
         let ink = if live { theme::text() } else { theme::fade(theme::text_dim(), controls::DISABLED) };
-        let value = text(format!("{:.0}%", v * 100.0)).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+        let value = if k.is_line() { format!("{v}") } else { format!("{:.0}%", v * 100.0) };
+        let value = text(value).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
         let reset = || on(SuperMsg::KnobReset(k));
         let name = mouse_area(label(words, live)).on_double_click(reset());
         let value = mouse_area(container(value).align_right(VALUE_W)).on_double_click(reset());
@@ -148,15 +171,17 @@ impl Tangents {
     }
 
     /// The weight of the chords' names (`name`) or of their roots'; a double click on its name
-    /// puts it back to the labels'.
+    /// puts it back.
     fn side_weight<'a>(&'a self, name: bool, words: &'a str, live: bool) -> Element<'a, Message> {
         let l = &self.super_ui.look;
         let chosen = if name { l.name_weight } else { l.root_weight }.map_or(theme::body().weight, font_weight);
         let set = |w: Option<NameWeight>| live.then(|| msg(SuperMsg::Weight(name, w)));
+        let usual = SheetLook::default();
+        let usual = if name { usual.name_weight } else { usual.root_weight };
         let has = theme::weights();
         let has = |w: &NameWeight| has.iter().any(|f| f.weight == font_weight(*w));
         let options = NameWeight::ALL.into_iter().filter(has).map(|w| (w.label().to_string(), font_weight(w) == chosen, set(Some(w)))).collect();
-        let label = mouse_area(label(words, live)).on_double_click(set(None).unwrap_or(msg(SuperMsg::Nothing)));
+        let label = mouse_area(label(words, live)).on_double_click(set(usual).unwrap_or(msg(SuperMsg::Nothing)));
         line(label.into(), controls::group_sm(options, theme::CAPTION))
     }
 
