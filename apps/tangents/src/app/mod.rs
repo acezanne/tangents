@@ -506,6 +506,8 @@ pub enum Message {
     Todo(todo_pick::TodoMsg),
     /// Where the controls lit at this time are (see `lit`).
     Lit(Instant, Vec<(usize, iced::Rectangle)>),
+    /// A panel's folding section has opened (its key): scrolled into view (see `ui::unfold`).
+    Unfolded(String),
     /// The quick tool switch (see `quick_tool`).
     Quick(quick_tool::QuickMsg),
     /// The settings' "open log folder".
@@ -2732,6 +2734,7 @@ impl Tangents {
             Message::Project(m) => return self.project_panel_msg(m),
             Message::Todo(m) => return self.todo_msg(m),
             Message::Lit(since, found) => self.lit_found(since, &found),
+            Message::Unfolded(key) => return crate::ui::unfold::reveal(&key),
             Message::Quick(m) => return self.quick_msg(m),
             Message::CloseRequested => return self.close_requested(),
             Message::AddRollTrack => self.add_roll_track(),
@@ -2896,6 +2899,7 @@ impl Tangents {
             ("settings slide", self.settings_side_sliding()),
             ("piano room", self.room_frames()),
             ("plate pad", self.plate_pad_moving()),
+            ("watchdog pulse", self.watchdog_pulsing()),
         ]
         .into_iter()
         .chain(self.todo_frames())

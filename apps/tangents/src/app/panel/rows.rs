@@ -160,6 +160,7 @@ impl Tangents {
     pub(super) fn row<'a>(&'a self, s: &Scope, kind: &RowKind) -> Element<'a, Message> {
         let key = row_key(&self.chan_key(s.ch), kind);
         let key_at = key.clone();
+        let name = format!("{}{key}", if s.hot { "hot." } else { "" });
         let hot = self.is_hot(&key);
         let (open, fold) = self.row_fold(s, kind);
         let (ch, hot_row) = (s.ch, s.hot);
@@ -175,7 +176,7 @@ impl Tangents {
             let body = wrap(self.row_body(s, kind)).map(move |m| Message::InRow(at.clone(), Box::new(m)));
             col = col.push(column![body, slot].spacing(0));
         }
-        col.into()
+        super::unfolding(name, open, col)
     }
 
     /// A header's left part and its own buttons (an effect's switch, gamepad and bin; an aux's
@@ -625,6 +626,7 @@ impl Tangents {
             let chan = self.chan_key(ch);
             let open = !self.projects.meta.hot_folded.contains(&chan);
             let color = self.channel_color(ch);
+            let key = format!("hot.group.{chan}");
             let name = button(row![theme::dot(color, 7.0), text(self.channel_name(ch)).type_size(TEXT_SM)].spacing(7).align_y(Alignment::Center))
                 .padding([1, 4])
                 .style(theme::icon_button(false))
@@ -638,7 +640,7 @@ impl Tangents {
                 let s = self.scope(ch, true);
                 group = group.push(self.inspector_rows(&s, &kinds));
             }
-            col = col.push(group);
+            col = col.push(super::unfolding(key, open, group));
         }
         col.into()
     }

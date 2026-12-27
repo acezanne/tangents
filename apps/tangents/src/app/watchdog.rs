@@ -28,6 +28,9 @@ use std::time::{Duration, Instant};
 const LINGER: Duration = Duration::from_secs(10);
 /// How often the watchdog is read (the audio thread writes it all the time).
 const REFRESH: Duration = Duration::from_millis(250);
+/// Dropped notes: the dog pulses red, a beat of it this long, and on for a few after the last.
+const PULSE: Duration = Duration::from_millis(800);
+const PULSE_FOR: Duration = Duration::from_millis(2400);
 /// The tracks the popover lists, costliest first.
 const LISTED: usize = 5;
 const PANEL_W: f32 = 320.0;
@@ -47,6 +50,10 @@ pub struct WatchdogUi {
     /// The dog is shown until then.
     until: Option<Instant>,
     shed_seen: u64,
+    /// Notes dropped: since when without a rest, and when last.
+    dropped: Option<(Instant, Instant)>,
+    /// The look: the pulse held there.
+    fake_pulse: Option<f32>,
     /// The monitor's memory, oldest first.
     history: VecDeque<Moment>,
 }
@@ -67,6 +74,8 @@ impl Default for WatchdogUi {
             read: None,
             until: None,
             shed_seen: 0,
+            dropped: None,
+            fake_pulse: None,
             history: VecDeque::new(),
         }
     }
@@ -83,6 +92,15 @@ fn headline(p: Pressure, shed_lately: bool) -> &'static str {
     }
 }
 
+/// The pulse, 0 … 1, `since` the first note dropped, `quiet` since the last: a wave of [`PULSE`]
+/// beginning at nothing, dying away as [`PULSE_FOR`] runs out.
+fn pulse(since: Duration, quiet: Duration) -> f32 {
+    let turn = since.as_secs_f32() / PULSE.as_secs_f32();
+    let wave = 0.5 - 0.5 * (turn * std::f32::consts::TAU).cos();
+    let left = PULSE_FOR.saturating_sub(quiet).as_secs_f32() / PULSE.as_secs_f32();
+    wave * left.min(1.0)
+}
+
 /// The next longer standard buffer after `now` the device takes (`range`: its least and most).
 pub fn longer_buffer(now: u32, range: Option<(u32, u32)>) -> Option<u32> {
     soundcraft_playback::devices::STANDARD_BUFFERS.iter().copied().find(|b| *b > now && range.is_none_or(|(lo, hi)| (lo..=hi).contains(b)))
@@ -92,6 +110,9 @@ impl Tangents {
     /// Every tick: the drum tracks stay protected, tracks that went are forgotten, and the dog
     /// comes while the load is heavy or notes were dropped.
     pub(super) fn watchdog_tick(&mut self, now: Instant) {
+        if self.guard.dropped.is_some_and(|(_, last)| now.saturating_duration_since(last) >= PULSE_FOR) {
+            self.guard.dropped = None;
+        }
         if self.guard.read.is_some_and(|t| now < t + REFRESH) {
             return;
         }
@@ -105,6 +126,10 @@ impl Tangents {
         let status = table.status();
         if status.pressure > Pressure::Calm || status.shed > self.guard.shed_seen {
             self.guard.until = Some(now + LINGER);
+        }
+        if status.shed > self.guard.shed_seen {
+            let since = self.guard.dropped.map_or(now, |d| d.0);
+            self.guard.dropped = Some((since, now));
         }
         self.guard.shed_seen = status.shed;
         if self.guard.history.len() >= HISTORY {
@@ -123,7 +148,21 @@ impl Tangents {
     pub(super) fn watchdog_dog(&self) -> Option<toolbar::Dog> {
         let s = &self.guard.status;
         (self.guard.until.is_some() || self.view.popup == Some(Popup::Watchdog))
-            .then(|| toolbar::Dog { dropping: s.pressure >= Pressure::Shedding, load: s.peak.max(s.load) as f32 })
+            .then(|| toolbar::Dog { dropping: s.pressure >= Pressure::Shedding, load: s.peak.max(s.load) as f32, pulse: self.watchdog_pulse() })
+    }
+
+    /// Whether the dog pulses (frames wanted): from a dropped note until it has settled.
+    pub(super) fn watchdog_pulsing(&self) -> bool {
+        self.guard.dropped.is_some()
+    }
+
+    /// How red the dog is at the last tick (see [`pulse`]).
+    fn watchdog_pulse(&self) -> f32 {
+        if let Some(p) = self.guard.fake_pulse {
+            return p;
+        }
+        let Some(((since, last), now)) = self.guard.dropped.zip(self.last_tick) else { return 0.0 };
+        pulse(now.saturating_duration_since(since), now.saturating_duration_since(last))
     }
 
     /// The buffer the output runs at, if it is known, and the next longer one it could.
@@ -245,11 +284,12 @@ impl Tangents {
 }
 
 /// The look steps: `watchdog` (the load heavy, the dog there), `watchdog-dropping` (overloaded,
-/// notes dropped on the costliest tracks, its popover open).
+/// notes dropped on the costliest tracks, its popover open), `watchdog-pulse` (so, without the
+/// popover, at the pulse's height).
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     let dropping = match name {
         "watchdog" => false,
-        "watchdog-dropping" => true,
+        "watchdog-dropping" | "watchdog-pulse" => true,
         _ => return None,
     };
     let table = Arc::clone(&app.guard.table);
@@ -279,7 +319,9 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     // Read now, whenever it was last read.
     app.guard.read = None;
     app.watchdog_tick(Instant::now());
-    if dropping {
+    if name == "watchdog-pulse" {
+        app.guard.fake_pulse = Some(1.0);
+    } else if dropping {
         let _ = app.update(Message::Toggle(Popup::Watchdog));
     }
     Some(true)

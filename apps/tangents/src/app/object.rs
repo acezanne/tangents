@@ -88,7 +88,7 @@ impl Tangents {
             .on_press(msg(ObjMsg::PopOut));
         let head = row![fold, pop].spacing(2).align_y(Alignment::Center);
         if !o.section_open {
-            return Some(head.into());
+            return Some(super::panel::unfolding("object", false, column![head].spacing(6)));
         }
         let words = if o.open { "floating in the middle of the window: drag to turn it" } else { "a sample 3d object, drawn live on the gpu" };
         let open = button(
@@ -102,7 +102,7 @@ impl Tangents {
         let body = column![text(words).type_size(theme::CAPTION).color(theme::text_faint()), open]
             .spacing(8)
             .padding(Padding { left: 6.0, ..Padding::ZERO });
-        Some(column![head, body].spacing(6).into())
+        Some(super::panel::unfolding("object", true, column![head, body].spacing(6)))
     }
 
     /// The window's layer for the floating object: nothing while it is put away.

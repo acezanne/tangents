@@ -70,6 +70,8 @@
 //!   every category (folded; a lane per category; a loop picked, ✓'s menu open); `events:chords`,
 //!   `events:chords-menu`: chords and the chord field's settings moved (after
 //!   `msg=chords:playing:B:3` the menu says where they go);
+//! - `msg=watchdog`, `msg=watchdog-dropping`, `msg=watchdog-pulse`: the overload watchdog's dog: the load
+//!   heavy; notes dropped, its popover open; notes dropped, the dog at its pulse's height;
 //! - `msg=pop`, `msg=pop-open`, `msg=pop-wood`: tg-pop on the synth, its panel; its contraption
 //!   floating in the window; so, a wooden stick on a glass plate with a bend stored (see `app::pop`);
 //! - `msg=bug`: the bug out, or away; `msg=bug:<beat>`: out, dancing as if playing there;

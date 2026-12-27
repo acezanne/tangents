@@ -171,6 +171,11 @@ impl<M> Widget<M, Theme, Renderer> for Sticky<'_, M> {
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn widget::Operation) {
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
+            // What it covers of the list once it stands (see `ui::unfold`).
+            if let Some(row) = layout.children().nth(ROW).map(|l| l.bounds()) {
+                let covers = Rectangle { height: (row.height - self.lead).max(0.0), ..row };
+                operation.container(Some(&widget::Id::new(crate::ui::unfold::STANDING_ID)), covers);
+            }
             for ((e, t), l) in self.children.iter_mut().zip(&mut tree.children).zip(layout.children()) {
                 e.as_widget_mut().operate(t, l, renderer, operation);
             }

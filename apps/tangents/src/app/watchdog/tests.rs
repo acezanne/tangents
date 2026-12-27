@@ -42,3 +42,31 @@ fn the_dog_comes_when_the_load_is_heavy_and_leaves_a_while_after() {
     let _ = a.update(Message::Toggle(Popup::Watchdog));
     assert!(a.watchdog_dog().is_some());
 }
+
+#[test]
+fn dropped_notes_pulse_the_dog_and_it_settles() {
+    let mut a = crate::app::roll::tests_support::app();
+    let start = Instant::now();
+    let tick = |a: &mut Tangents, t: Instant| {
+        a.last_tick = Some(t);
+        a.watchdog_tick(t);
+    };
+    tick(&mut a, start);
+    assert!(!a.watchdog_pulsing());
+    let table = Arc::clone(&a.guard.table);
+    // Heavy alone does not pulse.
+    table.observe(0.6 * 256.0 / 48_000.0, 256, 48_000.0);
+    tick(&mut a, start + REFRESH);
+    assert!(!a.watchdog_pulsing() && a.watchdog_dog().is_some_and(|d| d.pulse == 0.0));
+    table.shed(a.studio.synth, 3);
+    let hit = start + REFRESH * 2;
+    tick(&mut a, hit);
+    assert!(a.watchdog_pulsing() && a.frame_reasons().contains(&"watchdog pulse"));
+    assert_eq!(a.watchdog_dog().map(|d| d.pulse), Some(0.0), "from nothing");
+    tick(&mut a, hit + PULSE / 2);
+    assert!(a.watchdog_dog().is_some_and(|d| d.pulse > 0.99), "red half a beat on");
+    tick(&mut a, hit + PULSE_FOR - Duration::from_millis(10));
+    assert!(a.watchdog_dog().is_some_and(|d| d.pulse < 0.05), "dying away");
+    tick(&mut a, hit + PULSE_FOR);
+    assert!(!a.watchdog_pulsing() && a.watchdog_dog().is_some_and(|d| d.pulse == 0.0), "settled, the dog still there");
+}

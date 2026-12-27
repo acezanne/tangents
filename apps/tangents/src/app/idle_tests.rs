@@ -375,6 +375,16 @@ fn the_performance_view_rests() {
 }
 
 #[test]
+fn the_watchdogs_dog_rests_after_its_pulse() {
+    rests("the dog", |l| {
+        let _ = l.app.update(Message::Tick(Instant::now()));
+        l.app.guard.table.shed(l.app.studio.synth, 3);
+        let _ = l.app.update(Message::Tick(Instant::now() + Duration::from_secs(1)));
+        assert!(l.app.frame_reasons().contains(&"watchdog pulse"));
+    });
+}
+
+#[test]
 fn the_key_panel_after_a_preview_rests() {
     rests_driven("key panel", |l, d| {
         msg(l, "key-panel:C:major");

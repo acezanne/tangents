@@ -317,7 +317,7 @@ impl Tangents {
             | Message::Knob(..) | Message::SynthPad(..) | Message::NoiseLift(..) | Message::Mix(..) | Message::Roll(..) | Message::Canvas(..)
             | Message::Drums(..) | Message::Lane(..) | Message::Scroll(..) | Message::Ctx(..) | Message::ToggleLoop | Message::ToggleFollow
             | Message::Key(..) | Message::LiveKey(..) | Message::Tick(..) | Message::Backstop(..) | Message::Scrolled | Message::MarginWheel(..) | Message::Project(..)
-            | Message::Todo(..) | Message::Lit(..) | Message::Quick(..) | Message::OpenLogFolder | Message::OpenDataFolder | Message::Credits(..) | Message::Setup(..)
+            | Message::Todo(..) | Message::Lit(..) | Message::Unfolded(..) | Message::Quick(..) | Message::OpenLogFolder | Message::OpenDataFolder | Message::Credits(..) | Message::Setup(..)
             | Message::Object(..) | Message::Pop(..) | Message::Contraption(..) | Message::Bug | Message::BugDance(..) | Message::BugDanceDone | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
             | Message::CloseRequested | Message::Screenshot(..) | Message::Audio(..) | Message::Rec(..) | Message::RollRec(..) | Message::RecLane(..)
             | Message::RollTake(..) | Message::Part(..) | Message::MarginPress | Message::MarginRelease | Message::Strip(..) | Message::Tip(..)

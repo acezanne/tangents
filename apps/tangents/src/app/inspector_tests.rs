@@ -939,3 +939,78 @@ fn the_mixers_dots_sit_lower_with_generous_targets_that_pick_their_channel() {
         assert!(list.y > row.y + row.height, "{size}: the inspector under the dots");
     }
 }
+
+/// Where section `key` shows in the inspector's list: its top and bottom from the list's top,
+/// the list's height, how far it is scrolled, and what stands over its top.
+fn section(look: &mut Look, key: &str) -> (f32, f32, f32, f32, f32) {
+    struct At(Id, Option<Rectangle>, Option<(Rectangle, Vector)>, f32);
+    impl Operation for At {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+            if id == Some(&self.0) {
+                self.1 = Some(bounds);
+            } else if id == Some(&Id::new(crate::ui::unfold::STANDING_ID)) {
+                self.3 = bounds.height;
+            }
+        }
+        fn scrollable(&mut self, id: Option<&Id>, bounds: Rectangle, _: Rectangle, t: Vector, _: &mut dyn iced::advanced::widget::operation::Scrollable) {
+            if id == Some(&Id::new(super::autoauto::INSPECTOR_SCROLL)) {
+                self.2 = Some((bounds, t));
+            }
+        }
+    }
+    let mut at = At(crate::ui::unfold::id(key), None, None, 0.0);
+    look.operate(&mut at);
+    let (s, (list, t)) = (at.1.unwrap_or_else(|| panic!("{key} is there")), at.2.expect("the list"));
+    let top = s.y - t.y - list.y;
+    (top, top + s.height, list.height, t.y, at.3)
+}
+
+#[test]
+fn a_section_unfolded_scrolls_into_view_as_far_as_it_must_and_folded_scrolls_nothing() {
+    use super::hotspots::{HotMsg, row_key};
+    for size in ["1440x900", "960x640"] {
+        let Some(mut look) = window(size) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let ch = Channel::Inst(0);
+        let chan = look.app.chan_key(ch);
+        let keys: Vec<String> = look.app.sound_rows(ch).iter().map(|k| row_key(&chan, k)).collect();
+        assert!(keys.len() >= 3, "{keys:?}");
+        let fold = |look: &mut Look, k: &String| {
+            let _ = look.app.update(Message::Hot(HotMsg::Fold(k.clone())));
+            look.settle(&[]);
+        };
+        let mut scrolled = 0;
+        for k in &keys {
+            let before = section(&mut look, k).3;
+            fold(&mut look, k);
+            assert!(section(&mut look, k).3 <= before, "{size}: {k} folded: no scroll but the list's own end");
+            // From the list's top.
+            let mut up = iced::advanced::widget::operation::scrollable::scroll_to::<()>(
+                Id::new(super::autoauto::INSPECTOR_SCROLL),
+                iced::advanced::widget::operation::scrollable::AbsoluteOffset { x: None, y: Some(0.0) },
+            );
+            look.operate(&mut up);
+            let folded = section(&mut look, k);
+            assert_eq!(folded.3, 0.0);
+            fold(&mut look, k);
+            let (top, bottom, view, by, covered) = section(&mut look, k);
+            let covered = if by > 0.0 { covered } else { 0.0 };
+            scrolled += usize::from(by > 0.0);
+            let whole = top >= covered - 0.5 && bottom <= view + 0.5;
+            let tall = bottom - top + 16.0 > view - covered && (top - covered).abs() <= 8.5;
+            assert!(whole || tall, "{size}: {k} from {top} to {bottom} in {view} ({covered} covered, scrolled {by})");
+            assert!(by == 0.0 || folded.0 + (bottom - top) > view, "{size}: {k} needed no scroll, yet {by}");
+        }
+        assert!(scrolled > 0, "{size}: some section lies low");
+        // Another track inspected, its sections open already: the list stays put.
+        let was = section(&mut look, &keys[0]).3;
+        tab(&mut look, Channel::Drums);
+        tab(&mut look, ch);
+        assert!(section(&mut look, &keys[0]).3 <= was, "{size}: nothing scrolls by itself");
+    }
+}

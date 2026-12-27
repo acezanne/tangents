@@ -361,7 +361,7 @@ impl Tangents {
                 col = col.push(text(names.join(", ")).type_size(CAPTION).color(theme::text_faint()));
             }
         }
-        col.into()
+        super::panel::unfolding("credits.crates", on, col)
     }
 }
 

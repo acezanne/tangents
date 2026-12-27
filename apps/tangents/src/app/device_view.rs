@@ -170,12 +170,13 @@ impl Tangents {
             .padding([3, 0])
             .style(theme::icon_button(false))
             .on_press(msg(DeviceMsg::Section(name.clone())));
-            col = col.push(header);
+            let mut section = Column::new().spacing(4).push(header);
             if open {
                 for p in shown {
-                    col = col.push(self.device_param_row(t, m, p, false));
+                    section = section.push(self.device_param_row(t, m, p, false));
                 }
             }
+            col = col.push(super::panel::unfolding(format!("device.{}.{name}", t.0), open, section));
         }
         // The drum rows on the device's own notes.
         if self.studio.is_drum_track(t) && !d.triggers.is_empty() {

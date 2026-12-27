@@ -206,7 +206,8 @@ pub fn tldr<'a>(open: bool, id: &'static str, summary: &'static str, full: &'sta
     // The summary a point lower: its first row's baseline on the label's.
     let body = container(body).padding(Padding { top: 1.0, ..Padding::ZERO });
     let content = row![container(mark).width(TLDR_W), body].spacing(6).align_y(Alignment::Start);
-    button(content).padding([4.0, INSET]).width(Length::Fill).style(quiet).on_press(Message::Look(LookMsg::Note(id))).into()
+    let b = button(content).padding([4.0, INSET]).width(Length::Fill).style(quiet).on_press(Message::Look(LookMsg::Note(id)));
+    super::panel::unfolding(format!("tldr.{id}"), open, b)
 }
 
 /// A folding group's heading: a chevron (right: folded, down: open), its words, the hairline.

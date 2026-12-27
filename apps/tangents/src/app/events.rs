@@ -4,8 +4,9 @@
 //!
 //! **Always there.** The lane shows unless hidden (settings), folded to the auto-automate lane's
 //! height: every category on one lane in its own quiet style (chords as blocks, as a chord take
-//! draws them). Its chevron opens it: a lane per category, each with its name. The dots at its
-//! right switch the categories on and off (all on by default; off forgets what was kept). A chord
+//! draws them). Its chevron, at the right, opens it: a lane per category, each with its name. Left
+//! of it "capturing" and five tiny dots, one a category; under the pointer they grow into switches
+//! (all on by default; off forgets what was kept), the passages' navigator beside them. A chord
 //! take (auto-automate on, see `app::sections`) records in the lane's place while it runs, as it
 //! did before.
 //!
@@ -48,7 +49,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::scope_lane::{self, Body, ChordSpan, EventsBody, Lane, LaneInput};
 use crate::ui::theme;
 use crate::ui::theme::Typeset as _;
-use iced::widget::{Column, button, column, container, pin, row, space, text, tooltip};
+use iced::widget::{Column, button, container, pin, row, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 use std::sync::Arc;
 use std::time::Instant;
@@ -80,6 +81,13 @@ pub(super) const PAD: f32 = 4.0;
 /// The events lane's slot (its lane `PAD` under the slot's top), for the window's tests.
 pub const SLOT_ID: &str = "events.slot";
 const GAP: f32 = 2.0;
+/// Left of the lane: a tiny dot; a category's switch and the gap after it; the navigator's readout;
+/// all of it opened (the switches, the navigator, a little air).
+const TINY: f32 = 2.0;
+const DOT: f32 = 12.0;
+const DOT_GAP: f32 = 2.0;
+const NAV_READ_W: f32 = 38.0;
+const NAV_W: f32 = 5.0 * (DOT + DOT_GAP) + 2.0 * 14.0 + NAV_READ_W + 4.0;
 /// The message pill's fade in and out (seconds), its words' side padding and their estimated
 /// width each (`TEXT_SM`).
 const STATUS_FADE_IN: f32 = 0.18;
@@ -109,7 +117,7 @@ pub enum EventsMsg {
     Clear,
     /// The lane shown or hidden (settings).
     Shown(bool),
-    /// The navigator: the pointer over it, a step through the passages kept (less than 0:
+    /// The dots and the navigator: the pointer over them, a step through the passages kept (less than 0:
     /// older).
     NavHover(bool),
     Step(i64),
@@ -518,8 +526,6 @@ impl Tangents {
             EventsMsg::Clear => self.events_clear(),
             EventsMsg::Shown(on) => self.events_show(on),
             EventsMsg::NavHover(on) => {
-                // It shows only while the lane is hovered: coming onto it keeps it.
-                let on = on && (self.events.hovered || self.events.nav_hovered);
                 if on != self.events.nav_hovered {
                     self.events.nav_hovered = on;
                     self.events_hover();
@@ -790,7 +796,6 @@ impl Tangents {
                 };
                 let lane = self.events_scope(Body::Events(&self.events.body, cats), SUB_H, Some(hint), cat_ink(c), false);
                 let side: Element<'_, Message> = if c == Cat::Chords { self.events_chevron() } else { space().height(20).into() };
-                let side = column![side, self.events_dot(c)].spacing(4).align_x(Alignment::Center);
                 col = col
                     .push(row![container(lane).width(room), container(side).center_x(tail).center_y(SUB_H).width(tail)].align_y(Alignment::Center));
             }
@@ -801,9 +806,7 @@ impl Tangents {
             let hint = (self.events.back.is_some() && self.events.region.is_none()).then(|| scope_lane::NOW.to_string());
             // Its markings show while the navigator is used too.
             let lane = self.events_scope(Body::Events(&self.events.body, cats), LANE_H, hint, theme::accent(), !self.events.nav_hovered);
-            let dots = row(Cat::ALL.map(|c| self.events_dot(c))).spacing(2);
-            let side = column![self.events_chevron(), dots].spacing(6).align_x(Alignment::Center);
-            row![container(lane).width(room), container(side).center_x(tail).center_y(LANE_H).width(tail)].align_y(Alignment::Center).into()
+            row![container(lane).width(room), container(self.events_chevron()).center_x(tail).center_y(LANE_H).width(tail)].align_y(Alignment::Center).into()
         };
         // The latest action's message over the lanes (see `status_pill`).
         let body = iced::widget::stack![body, container(self.status_pill(room)).center_x(room).center_y(Length::Fill)].width(Length::Fill);
@@ -901,16 +904,17 @@ impl Tangents {
         (0.0, self.events.cap.end().max(1e-6))
     }
 
-    /// The navigator, in the margin left of the lane (level with it): older and newer through
-    /// the passages kept, where it is between them ("3 / 7"; "now" while following). Shows only
-    /// while the pointer is over the lane or on it; always the same widgets (no width while
-    /// hidden), the pointer's area the whole margin beside the lane, so going from the lane onto
-    /// it keeps it.
+    /// What is left of the lane, in the margin beside it: at rest only that it captures, the
+    /// word's dots the categories' own (see [`Self::events_word`]); while the pointer is there,
+    /// the dots at their size, each a switch, then the navigator: older and newer through the
+    /// passages kept, where it is between them ("3 / 7"; "now" while following). Opened it is
+    /// wider than the margin, over the lane's beginning. Always the same widgets (no width while
+    /// hidden), the pointer's area all that shows.
     pub(super) fn events_nav(&self) -> Element<'_, Message> {
         let gutter = crate::model::viewport::GUTTER;
         let e = &self.events;
         let lane = !e.prefs.hidden && self.sections.take.is_none();
-        let visible = lane && (e.hovered || e.nav_hovered);
+        let open = lane && e.nav_hovered;
         let n = e.passages.len();
         let read = match (e.nav, e.back) {
             (Some(i), _) => format!("{} / {n}", i + 1),
@@ -927,13 +931,58 @@ impl Tangents {
                 .on_press_maybe(on.then_some(Message::Events(EventsMsg::Step(d))))
         };
         let read = text(read).type_size(theme::CAPTION - 1.0).color(theme::text_dim()).wrapping(text::Wrapping::None);
-        let face = row![step(Icon::ChevronLeft, older, -1), read, step(Icon::ChevronRight, newer, 1)].spacing(2).align_y(Alignment::Center);
-        let face = container(face).center_x(gutter).center_y(LANE_H).width(if visible { gutter } else { 0.0 }).clip(true);
-        let area = iced::widget::mouse_area(container(face).width(gutter).height(LANE_H))
+        let nav = row![step(Icon::ChevronLeft, older, -1), container(read).center_x(NAV_READ_W), step(Icon::ChevronRight, newer, 1)];
+        let dots = row(Cat::ALL.map(|c| self.events_dot(c))).spacing(DOT_GAP).align_y(Alignment::Center);
+        let face = row![dots, nav.align_y(Alignment::Center)].spacing(DOT_GAP).align_y(Alignment::Center);
+        let face = container(face).center_y(LANE_H).width(if open { NAV_W } else { 0.0 }).clip(true).style(|_| container::Style {
+            background: Some(iced::Background::Color(theme::fade(theme::background(), 0.94))),
+            border: iced::Border { radius: 4.0.into(), ..iced::Border::default() },
+            ..container::Style::default()
+        });
+        let word = container(self.events_word()).center_x(if open { 0.0 } else { gutter }).center_y(LANE_H).clip(true);
+        let area = iced::widget::mouse_area(row![word, iced::widget::opaque(face)])
             .on_enter(Message::Events(EventsMsg::NavHover(true)))
             .on_exit(Message::Events(EventsMsg::NavHover(false)));
         let h = if lane { self.events_slot_h() } else { 0.0 };
-        container(area).padding(iced::Padding { top: PAD, ..iced::Padding::ZERO }).width(gutter).height(h).clip(true).into()
+        container(area).padding(iced::Padding { top: PAD, ..iced::Padding::ZERO }).height(h).clip(true).into()
+    }
+
+    /// "capturing", its dots one a category, tiny: in its colour while on, bright where the
+    /// lane shows something of it; faint while off. All off: "not capturing".
+    fn events_word(&self) -> Element<'_, Message> {
+        let any = Cat::ALL.iter().any(|c| self.events.mem.is_on(*c));
+        let word = |s| text(s).type_size(theme::CAPTION - 1.5).color(theme::text_faint()).wrapping(text::Wrapping::None);
+        if !any {
+            return row![word("not capturing")].into();
+        }
+        let dots = Cat::ALL.map(|c| {
+            let ink = self.events_dot_ink(c);
+            let dot = container(space()).width(TINY).height(TINY).style(move |_| container::Style {
+                background: Some(iced::Background::Color(ink)),
+                border: iced::Border { radius: (TINY / 2.0).into(), ..iced::Border::default() },
+                ..container::Style::default()
+            });
+            dot.into()
+        });
+        // On the word's baseline.
+        let dots = container(row(dots).spacing(1.5)).padding(iced::Padding { bottom: 2.5, ..iced::Padding::ZERO });
+        row![word("capturing"), dots].spacing(1.5).align_y(Alignment::End).into()
+    }
+
+    /// A tiny dot's ink (see [`Self::events_word`]).
+    fn events_dot_ink(&self, c: Cat) -> iced::Color {
+        let b = &self.events.body;
+        let came = match c {
+            Cat::Chords => b.chords.iter().any(|s| s.ink.is_some()),
+            Cat::Notes => !b.notes.is_empty(),
+            Cat::Audio => !b.audio.is_empty(),
+            Cat::Controls | Cat::Controllers => b.curves.iter().any(|(k, _, points)| *k == c.index() && !points.is_empty()),
+        };
+        match (self.events.mem.is_on(c), came) {
+            (false, _) => theme::fade(theme::text_faint(), 0.5),
+            (true, false) => theme::fade(cat_ink(c), 0.45),
+            (true, true) => cat_ink(c),
+        }
     }
 
     /// The chevron: a lane per category, or one.
@@ -1041,7 +1090,7 @@ impl Tangents {
             border: iced::Border { color: if listening { theme::fade(ink, 0.6) } else { iced::Color::TRANSPARENT }, width: 1.0, radius: 6.0.into() },
             ..container::Style::default()
         });
-        let b = button(container(halo).center(12)).padding(0).style(theme::icon_button(false)).on_press(Message::Events(EventsMsg::Toggle(c.index())));
+        let b = button(container(halo).center(DOT)).padding(0).style(theme::icon_button(false)).on_press(Message::Events(EventsMsg::Toggle(c.index())));
         let kept = &self.events.mem.audio;
         let state = match (on, c) {
             (true, Cat::Audio) if listening => format!(
@@ -1055,7 +1104,7 @@ impl Tangents {
         };
         let words = format!("{}: {} ({state})", c.word(), c.tip());
         let tip = container(text(words).type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover);
-        tooltip(b, tip, tooltip::Position::Left).gap(4).into()
+        tooltip(b, tip, tooltip::Position::Bottom).gap(4).into()
     }
 }
 

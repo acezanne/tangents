@@ -50,7 +50,7 @@ impl Tangents {
         let open = self.look.type_open;
         let fold = sp::disclosure("typography", open, Message::Look(LookMsg::TypeFold));
         if !open {
-            return column![fold].into();
+            return super::panel::unfolding("look.type", false, column![fold]);
         }
         let t = self.look.prefs.typography;
         let installed = crate::ui::fonts::installed();
@@ -97,7 +97,7 @@ impl Tangents {
             .push(sp::note("on: the fonts' own kerning (full text shaping). off: unkerned."))
             .push(sp::inset(controls::action_sm("reset typography", (!t.is_default()).then(|| msg(TypeMsg::Reset)), sp::SMALL)))
             .push(sp::inset(specimen()));
-        column![fold, rows].spacing(sp::ROW_GAP + 4.0).into()
+        super::panel::unfolding("look.type", true, column![fold, rows].spacing(sp::ROW_GAP + 4.0))
     }
 }
 

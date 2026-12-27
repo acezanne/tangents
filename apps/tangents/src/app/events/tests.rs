@@ -1118,44 +1118,64 @@ fn in_the_window_the_lane_picks_at_its_new_height_and_apply_and_cancel_stand_ove
 }
 
 #[test]
-fn in_the_window_the_navigator_shows_only_while_the_lane_is_hovered_and_stays_on_it() {
+fn in_the_window_the_margins_word_opens_into_the_switches_and_the_navigator() {
     use iced::Point;
     let Ok(mut look) = crate::look::Look::new(Tangents::boot(None)) else {
         eprintln!("no GPU: skipped");
         return;
     };
-    look.step("size=1440x900").unwrap();
-    look.step("msg=events").unwrap();
-    look.step("move=1,1").unwrap();
-    let slot = seen(&mut look).slot.expect("the slot");
-    let (top, left) = (slot.y + PAD, slot.x);
-    let gutter = crate::model::viewport::GUTTER;
-    let steps = |look: &mut crate::look::Look| {
+    for size in ["960x640", "1440x900"] {
+        look.step(&format!("size={size}")).unwrap();
+        look.step("msg=events").unwrap();
+        look.step("move=1,1").unwrap();
+        let shown = |look: &mut crate::look::Look, w: &str| seen(look).texts.into_iter().find(|(t, r)| t == w && r.width > 0.0).map(|(_, r)| r);
+        let slot = seen(&mut look).slot.expect("the slot");
+        let (y, left) = (slot.y + PAD + LANE_H / 2.0, slot.x);
+        let gutter = crate::model::viewport::GUTTER;
+        // At rest: the word, whole, in the margin; right of the lane the chevron alone.
+        let word = shown(&mut look, "capturing").expect("the word");
+        assert!(word.x >= left - gutter && word.x + word.width + 5.0 * TINY + 4.0 * 1.5 <= left, "{size}: {word:?}, the lane at {left}");
+        assert!(!look.app.events.nav_hovered);
         let mut found = Vec::new();
-        let mut x = left - gutter + 2.0;
-        while x < left {
-            found.extend(look.click_messages(Point::new(x, top + LANE_H / 2.0)).into_iter().filter(|m| matches!(m, Message::Events(EventsMsg::Step(_)))));
-            look.step("move=1,1").unwrap();
+        let right = slot.x + slot.width - crate::model::viewport::TAIL;
+        let mut x = right + 1.0;
+        while x < right + crate::model::viewport::TAIL {
+            found.extend(look.click_messages(Point::new(x, y)));
             x += 3.0;
         }
-        found
-    };
-    assert!(!look.app.events.hovered);
-    assert!(steps(&mut look).is_empty(), "hidden: no navigator");
-    // Onto the lane, then left onto the navigator: it stays and steps.
-    look.step(&format!("move={},{}", left + 40.0, top + LANE_H / 2.0)).unwrap();
-    assert!(look.app.events.hovered);
-    let mut x = left + 40.0;
-    while x > left - gutter / 2.0 {
-        x -= 4.0;
-        look.step(&format!("move={x},{}", top + LANE_H / 2.0)).unwrap();
+        let events: Vec<_> = found.iter().filter(|m| matches!(m, Message::Events(m) if !matches!(m, EventsMsg::Lane(_)))).collect();
+        assert!(!events.is_empty() && events.iter().all(|m| matches!(m, Message::Events(EventsMsg::Open))), "{size}: {events:?}");
+        // Over the lane it stays the word.
+        look.step(&format!("move={},{y}", left + 200.0)).unwrap();
+        assert!(look.app.events.hovered && !look.app.events.nav_hovered);
+        // Onto it: the switches in the categories' order, the navigator right of them.
+        look.step(&format!("move={},{y}", left - gutter / 2.0)).unwrap();
+        assert!(look.app.events.nav_hovered, "{size}: open");
+        for (i, c) in Cat::ALL.iter().enumerate() {
+            let at = left - gutter + DOT / 2.0 + i as f32 * (DOT + DOT_GAP);
+            let m = look.click_messages(Point::new(at, y));
+            assert!(m.iter().any(|m| matches!(m, Message::Events(EventsMsg::Toggle(k)) if *k == c.index())), "{size}: {c:?}: {m:?}");
+        }
+        let read = shown(&mut look, "now").expect("its readout");
+        assert!(read.x > left - gutter + 5.0 * (DOT + DOT_GAP), "{size}: right of the switches");
+        let m = look.click_messages(Point::new(left - gutter + 5.0 * (DOT + DOT_GAP) + 7.0, y));
+        assert!(m.iter().any(|m| matches!(m, Message::Events(EventsMsg::Step(-1)))), "{size}: older: {m:?}");
+        assert!(!m.iter().any(|m| matches!(m, Message::Events(EventsMsg::Lane(LaneInput::Pick { .. })))), "{size}: the lane under it is not pressed");
+        assert_eq!(seen(&mut look).slot, Some(slot), "{size}: nothing moved");
+        look.step("move=1,1").unwrap();
+        assert!(!look.app.events.nav_hovered && !look.app.events.hovered && shown(&mut look, "capturing").is_some(), "off it: the word again");
     }
-    assert!(look.app.events.nav_hovered, "on the navigator it stays");
-    let s = seen(&mut look);
-    let read = s.texts.iter().find(|(t, _)| t == "now").map(|(_, r)| *r).expect("its readout");
-    let older = Point::new(read.x - 8.0, read.center_y());
-    let m = look.click_messages(older);
-    assert!(m.iter().any(|m| matches!(m, Message::Events(EventsMsg::Step(-1)))), "older: {m:?}");
-    look.step("move=1,1").unwrap();
-    assert!(!look.app.events.nav_hovered && !look.app.events.hovered, "off both: gone");
+}
+
+#[test]
+fn a_tiny_dot_is_bright_where_something_came_and_faint_where_off() {
+    let mut a = rig();
+    at(&mut a, 1.0);
+    assert_eq!(a.events_dot_ink(Cat::Notes), theme::fade(cat_ink(Cat::Notes), 0.45), "on, nothing there");
+    midi(&mut a, 2.0, &[0x90, 72, 100]);
+    midi(&mut a, 3.0, &[0x80, 72, 0]);
+    at(&mut a, 4.0);
+    assert_eq!(a.events_dot_ink(Cat::Notes), cat_ink(Cat::Notes));
+    let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
+    assert_eq!(a.events_dot_ink(Cat::Notes), theme::fade(theme::text_faint(), 0.5));
 }

@@ -117,6 +117,8 @@ pub struct Dog {
     pub dropping: bool,
     /// The audio callback's share of its buffer period lately (1.0: all of it).
     pub load: f32,
+    /// How far into its alarm red it is now (0 at rest): it pulses as notes are dropped.
+    pub pulse: f32,
 }
 
 /// What the toolbar shows at a width (see [`fit`]).
@@ -181,10 +183,11 @@ pub struct Centre {
 }
 
 /// The sizes the centre has room for from a little over the least width up, and below that.
-pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0, gap: 8.0, by: 12.0, near: 4.0, sep: theme::GROUP_GAP / 2.0 + 2.0 };
-pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0, gap: 6.0, by: 12.0, near: 2.0, sep: 6.0 };
-/// At the least widths, where even those leave the left end no room.
-pub const CENTRE_TIGHT: Centre = Centre { round: 20.0, gap: 4.0, by: 6.0, near: 1.0, sep: 4.0, ..CENTRE_COMPACT };
+pub const CENTRE_FULL: Centre = Centre { play: 46.0, round: 30.0, gap: 8.0, by: 24.0, near: 4.0, sep: theme::GROUP_GAP / 2.0 + 2.0 };
+pub const CENTRE_COMPACT: Centre = Centre { play: 42.0, round: 24.0, gap: 6.0, by: 24.0, near: 2.0, sep: 6.0 };
+/// At the least widths, where even those leave the left end no room (the hairlines' room gives
+/// the play button's: the snap toggle keeps its place).
+pub const CENTRE_TIGHT: Centre = Centre { round: 20.0, gap: 4.0, by: 12.0, near: 1.0, sep: 2.5, ..CENTRE_COMPACT };
 /// Between the making group and the record button, at the least (it is centred in its room, so
 /// it is mostly more).
 const MAKE_MIN: f32 = 12.0;
@@ -227,6 +230,13 @@ const SESSION_W: f32 = CANCEL_D + 8.0 + READOUT_W + 8.0;
 /// play button's box: what the window's geometry test measures (one centre line).
 pub const LEFT_ID: &str = "toolbar.left";
 pub const PLAY_ID: &str = "toolbar.play";
+/// The making group's box, the dog's and the record button's.
+pub const MAKE_ID: &str = "toolbar.make";
+pub const DOG_ID: &str = "toolbar.dog";
+pub const REC_ID: &str = "toolbar.rec";
+/// The dog's least room either side, and its least size.
+const DOG_AIR: f32 = 1.0;
+const DOG_MIN: f32 = 12.0;
 /// The loop switch's box.
 pub const LOOP_ID: &str = "toolbar.loop";
 /// The follow toggle's.
@@ -430,12 +440,21 @@ impl<'a> Toolbar<'a> {
         // On the row's centre line like the rest (the traffic lights, windowed on macOS, end
         // above it).
         let left = container(self.left(&f)).id(LEFT_ID);
+        let dog_d = self.dog_room(&f);
         let make = self.making(c);
+        // The overload watchdog's dog, in the middle between the making group and the record.
+        let dog: Element<'a, Message> = match self.dog {
+            Some(dog) => {
+                let b = dog_button(dog, self.open(Popup::Watchdog), dog_d);
+                container(anchored(b, self.dog_panel.take(), Align::Start, Message::Dismiss)).id(DOG_ID).into()
+            }
+            None => space().width(0).into(),
+        };
         let rec = if self.lean.is_some() { space().width(0).into() } else { self.record(c) };
         let right = self.right(&f, key);
         let to_start = to_start_button(self.can_jump, c.round);
         let play = container(hero_buttons::play(self.playing, c.play, Message::TogglePlay)).id(PLAY_ID);
-        let west = row![left, space().width(Length::Fill), make, space().width(Length::Fill), rec]
+        let west = row![left, space().width(Length::Fill), container(make).id(MAKE_ID), container(dog).center_x(Length::Fill), container(rec).id(REC_ID)]
             .align_y(Alignment::Center)
             .width(Length::Fill)
             .padding(Padding { left: theme::TOOLBAR_LEFT, ..Padding::ZERO });
@@ -446,6 +465,18 @@ impl<'a> Toolbar<'a> {
             .width(Length::Fill)
             .padding(Padding { right: TOOLBAR_RIGHT, ..Padding::ZERO });
         row![west, play, east].spacing(c.by).align_y(Alignment::Center).width(Length::Fill).height(theme::TOOLBAR_H).into()
+    }
+
+    /// The dog's size: a round button's, less where the room between the making group and the
+    /// record button is less (the least widths).
+    fn dog_room(&self, f: &Fit) -> f32 {
+        let c = f.centre();
+        let recording = self.session.is_some();
+        let left = theme::TOOLBAR_LEFT + left_fixed(recording, f.new_button, c.round, f.folder) + f.name_w;
+        let make = if self.perf.is_some() { c.make_w() } else { c.make_w() - c.round - c.gap };
+        let rec = c.round + if recording { SESSION_W } else { 0.0 };
+        let gap = (self.width / 2.0 - c.play / 2.0 - c.by - rec - left - make) / 2.0;
+        c.round.min(gap - 2.0 * DOG_AIR).max(DOG_MIN)
     }
 
     /// Add (its menu opens on hover too), the matrix, the chord sheet, the performance panel's button.
@@ -466,10 +497,6 @@ impl<'a> Toolbar<'a> {
         .align_y(Alignment::Center);
         if let Some(open) = self.perf {
             make = make.push(perf_button(open, c.round));
-        }
-        if let Some(dog) = self.dog {
-            let open = self.open(Popup::Watchdog);
-            make = make.push(anchored(dog_button(dog, open, c.round), self.dog_panel.take(), Align::Start, Message::Dismiss));
         }
         make.into()
     }
@@ -814,9 +841,10 @@ fn follow_button<'a>(on: bool, d: f32) -> Element<'a, Message> {
 }
 
 /// The overload watchdog's dog: its face in a ring, in the warning colour while notes are
-/// dropped. It opens its popover (what is heavy, and a longer buffer).
+/// dropped, pulsing red as they go. It opens its popover (what is heavy, and a longer buffer).
 fn dog_button<'a>(dog: Dog, open: bool, d: f32) -> Element<'a, Message> {
     let ink = if dog.dropping { theme::error() } else { theme::text() };
+    let ink = theme::mix(ink, theme::rec_lamp(), dog.pulse);
     let b = button(container(icon(Icon::Dog, d * 0.62, ink)).center(Length::Fill))
         .width(d)
         .height(d)
@@ -826,6 +854,7 @@ fn dog_button<'a>(dog: Dog, open: bool, d: f32) -> Element<'a, Message> {
             button::Style {
                 background: (hot || open).then_some(iced::Background::Color(theme::surface())),
                 border: iced::Border { color: if hot || open { ink } else { theme::fade(ink, 0.7) }, width: 1.5, radius: (d / 2.0).into() },
+                shadow: iced::Shadow { color: theme::fade(theme::rec_lamp(), 0.7 * dog.pulse), offset: iced::Vector::ZERO, blur_radius: 12.0 * dog.pulse },
                 ..button::Style::default()
             }
         })
@@ -1118,6 +1147,31 @@ mod tests {
             let b = boxes(&mut l, &[super::LEFT_ID, super::PLAY_ID]);
             let (left, play) = (b.iter().find(|x| x.0 == super::LEFT_ID).unwrap().1, b.iter().find(|x| x.0 == super::PLAY_ID).unwrap().1);
             assert!((left.center_y() - play.center_y()).abs() <= 0.5, "{size}: the left end centred at {}, the play button at {}", left.center_y(), play.center_y());
+        }
+    }
+
+    #[test]
+    fn in_the_window_the_play_button_has_twice_the_room_and_the_dog_sits_between_the_groups() {
+        use super::{DOG_ID, MAKE_ID, PLAY_ID, REC_ID};
+        for (size, was) in [("1440x900", 12.0), ("960x640", 6.0)] {
+            let Some(mut l) = window(size) else { return };
+            let ids = [MAKE_ID, DOG_ID, REC_ID, PLAY_ID, super::LOOP_ID, super::LEFT_ID];
+            let at = |b: &[(&str, iced::Rectangle)], id: &str| b.iter().find(|x| x.0 == id).map(|x| x.1);
+            let calm = boxes(&mut l, &ids);
+            let (rec, play) = (at(&calm, REC_ID).unwrap(), at(&calm, PLAY_ID).unwrap());
+            assert!((play.x - rec.x - rec.width - 2.0 * was).abs() < 0.5, "{size}: {rec:?} {play:?}");
+            let c = fit(l.app.view.window_w, "untitled", "a", "minor", "1/16", false).centre();
+            let looping = at(&calm, super::LOOP_ID).unwrap();
+            assert!((looping.x - c.near - c.round - play.x - play.width - 2.0 * was).abs() < 0.5, "{size}: {play:?} {looping:?}");
+            assert!((play.center_x() - l.app.view.window_w / 2.0).abs() < 0.5, "{size}: on the window's centre");
+            assert!(at(&calm, DOG_ID).is_none(), "{size}: calm, no dog");
+            l.step("msg=watchdog").unwrap();
+            let b = boxes(&mut l, &ids);
+            let (make, dog) = (at(&b, MAKE_ID).unwrap(), at(&b, DOG_ID).expect("the dog"));
+            assert_eq!((make, at(&b, REC_ID)), (at(&calm, MAKE_ID).unwrap(), Some(rec)), "{size}: it moves nothing");
+            let mid = (make.x + make.width + rec.x) / 2.0;
+            assert!((dog.center_x() - mid).abs() < 0.6, "{size}: {dog:?} between {make:?} and {rec:?}");
+            assert!(dog.x > make.x + make.width && dog.x + dog.width < rec.x, "{size}: clear of both");
         }
     }
 

@@ -809,12 +809,11 @@ impl Tangents {
         crate::ui::audio_header::tip(b.into(), tip)
     }
 
-    /// The note colours' switch (by note or by track), in the margin left of the chord row; no
+    /// The note colours' switch (by note or by track), drawn in the colours it goes to, in the margin left of the chord row; no
     /// width while the compact tool row lies over it.
     pub(super) fn note_colours_toggle(&self) -> Element<'_, Message> {
         let notes = self.look.prefs.note_colours.by_note();
-        let ink = if notes { theme::text() } else { theme::text_faint() };
-        let b = button(container(icon(Icon::NoteColours, 13.0, ink)).center(Length::Fill))
+        let b = button(container(self.note_colour_lines().view(13.0)).center(Length::Fill))
             .width(CHEVRON)
             .height(CHEVRON)
             .padding(0)
@@ -822,6 +821,15 @@ impl Tangents {
             .on_press(Message::ToggleNoteColours);
         let b = crate::ui::audio_header::tip(b.into(), if notes { "note colours  n" } else { "track colours  n" });
         container(b).width(if self.tools_compact() && self.panel_over_margin() { 0.0 } else { CHEVRON }).clip(true).into()
+    }
+
+    /// The switch's lines (see `ui::colour_lines`): the tracks' colours in the tabs' order, the
+    /// instruments' default ones after them.
+    pub(super) fn note_colour_lines(&self) -> crate::ui::colour_lines::Lines {
+        let tracks: Vec<iced::Color> =
+            self.tab_order().into_iter().filter(|ch| *ch != crate::model::mix::Channel::Main).map(|ch| self.channel_color(ch)).collect();
+        let spare = theme::INSTRUMENTS.into_iter().map(theme::track_ink);
+        crate::ui::colour_lines::Lines::of(self.look.prefs.note_colours.by_note(), &crate::ui::note_colour::table(), &tracks, spare)
     }
 
     /// A choice of chord setting `p` as a bound control (see `bind`): its options, the one set,
@@ -1279,5 +1287,27 @@ mod tests {
         assert_eq!((old.chords.lead, old.chords.lead_beats(), old.chords.lead_held), (LeadIn::Eighth, 0.5, false));
         let _ = a.update(Message::Chords(ChordMsg::Lead(LeadIn::Off)));
         assert_eq!(a.projects.meta.chords.lead_beats(), 0.0);
+    }
+
+    #[test]
+    fn the_note_colours_switch_shows_the_colouring_it_goes_to() {
+        use crate::ui::colour_lines::TRACKS;
+        let (mut a, _, _) = two_instruments();
+        if a.look.prefs.note_colours.by_note() {
+            let _ = a.update(Message::ToggleNoteColours);
+        }
+        let l = a.note_colour_lines();
+        let table = crate::ui::note_colour::table();
+        assert!(!l.upright && l.inks.iter().all(|c| table.contains(c)), "by track: level lines in the note colours");
+        let _ = a.update(Message::ToggleNoteColours);
+        let l = a.note_colour_lines();
+        let tracks: Vec<_> = a.tab_order().into_iter().filter(|c| *c != crate::model::mix::Channel::Main).map(|c| a.channel_color(c)).collect();
+        assert!(l.upright && l.inks.len() == TRACKS, "by note: upright ones");
+        assert!(tracks.len() >= 3 && l.inks[..3] == tracks[..3], "the tracks' own, in their order: {l:?}");
+        // A track's colour picked shows at once.
+        let picked = iced::Color::from_rgb8(1, 200, 3);
+        let t = a.studio.instruments()[0].track;
+        a.set_color(t, Some(picked));
+        assert_eq!(a.note_colour_lines().inks[0], theme::track_ink(picked));
     }
 }

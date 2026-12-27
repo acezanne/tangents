@@ -153,6 +153,8 @@ impl Tangents {
     /// empty and of no height (the tree keeps its shape: the code pattern's editor its state).
     fn head_panels(&self, segments: [Segment; 3]) -> Element<'_, Message> {
         let [o, v, p] = segments;
+        let track = self.studio.channel_track(self.tab()).map_or(0, |t| t.0);
+        let slot = |s: &Segment, body| super::panel::unfolding(format!("head.{track}.{:?}", s.panel), s.open, slot(s, body));
         column![slot(&o, self.overrides_body()), slot(&v, self.variance_body()), slot(&p, self.pattern_body())].into()
     }
 

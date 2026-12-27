@@ -265,6 +265,12 @@ impl From<&'static str> for First {
     }
 }
 
+/// A panel's folding section named `key`, scrolled into view as it opens (see `ui::unfold`).
+pub(super) fn unfolding<'a>(key: impl Into<String>, open: bool, e: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let key = key.into();
+    crate::ui::unfold::unfold(key.clone(), open, Message::Unfolded(key), e)
+}
+
 impl Tangents {
     pub(super) fn panel(&self) -> Element<'_, Message> {
         if !self.view.synth_open {
@@ -1154,6 +1160,7 @@ impl Tangents {
         let active = usize::from(self.active_variation(t, row));
         let key = format!("{}.variations", self.chan_key(self.tab()));
         let open = self.view.lists_open.contains(&key);
+        let fold_name = key.clone();
         let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
         let fold = variation_fold(&refs, active, self.pane_w() - INSPECTOR_CHROME - LIST_CHEVRON_W, open);
         let option = |v: usize| (labels[v].clone(), v == active, Some(super::drum_variations::choose(row, u8::try_from(v).unwrap_or(0))));
@@ -1181,7 +1188,7 @@ impl Tangents {
                 .on_press(mix(MixMsg::ToggleList(key)));
             r = r.push(crate::ui::audio_header::tip(b.into(), words));
         }
-        Some(r.width(Length::Fill).into())
+        Some(unfolding(fold_name, open, r.width(Length::Fill)))
     }
 
     /// Parameter `id` of `target` (an effect's; the drum sampler's: channel `ch`'s drum track's)

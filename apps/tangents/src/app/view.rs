@@ -746,8 +746,10 @@ impl Tangents {
         // The chord field over the editor, from the bars' left edge.
         // The note colours' switch in the margin left of it (the lane's toggle is at its right).
         let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
-        // Over it, level with the events lane, the lane's navigator (see `events`).
-        let field = row![column![self.events_nav(), toggle], container(self.chord_field()).width(Length::Fill)];
+        // Over it the events lane's height, what is left of that lane in a layer of its own: it
+        // reaches over the lane's beginning while the pointer is on it (see `events`).
+        let field = row![column![space().height(self.events_slot_h()), toggle], container(self.chord_field()).width(Length::Fill)];
+        let field = iced::widget::stack![field, self.events_nav()];
         // The chord panel under the field, as wide as the canvas's grid: from the bar-1 line to
         // the grid's right edge, the margins either side left to their icons (an empty slot
         // while closed).
