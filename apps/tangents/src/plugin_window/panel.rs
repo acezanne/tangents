@@ -338,7 +338,7 @@ impl Window {
             .push(quiet("knock · click a spring · drag · scroll"))
             .wrap()
             .vertical_spacing(6);
-        let rest = Column::new().spacing(10).push(heads.wrap().vertical_spacing(8)).push(last);
+        let rest = Column::new().spacing(4).push(heads.wrap().vertical_spacing(4)).push(last);
         plate_bar::frame(top, rest.into(), inner + 24.0)
     }
 }
