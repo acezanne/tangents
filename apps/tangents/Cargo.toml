@@ -38,6 +38,8 @@ workshop = []
 [dependencies]
 # The command line for agents (`cli`): its grammar.
 clap.workspace = true
+# `tangents mcp`: the protocol around the command line's commands (as SoundCraft's own server).
+craft-mcp-server.workspace = true
 gilrs.workspace = true
 # gilrs's own warnings, shown by `--gamepads --raw`.
 log.workspace = true

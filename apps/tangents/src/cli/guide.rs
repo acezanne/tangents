@@ -85,6 +85,12 @@ project). A project the running app has open is refused (close it there, or work
 version). --dry-run runs an edit without writing anything. --json gives JSON (--compact: one
 line). Every command: `tangents <command> --help`; all of them: `tangents commands`.
 
+MCP
+`tangents mcp --data-dir <DIR>` serves the same commands as MCP tools over stdio, for an agent
+host to start: `pattern set` is the tool pattern_set, its arguments by name, its result the
+--json output. The data folder and --in-place are given when the server starts, not by a tool.
+Give file arguments (bounce, screenshot, session_export) as absolute paths.
+
 EXIT CODES
   0 ok · 1 the command failed (message on stderr as `error: …`) · 2 usage error
 "#;

@@ -13,6 +13,7 @@
 
 pub mod args;
 pub mod guide;
+pub mod mcp;
 pub mod measure;
 
 use crate::app::agent::{self, Command, Reply, TrackKind2};
@@ -43,6 +44,7 @@ const WORDS: &[&str] = &[
     "session",
     "guide",
     "commands",
+    "mcp",
     "help",
     "--help",
     "-h",
@@ -277,6 +279,7 @@ fn dispatch(cli: &Cli, out: &mut dyn Write) -> Result<(), Fail> {
             catalog(out, g);
             return Ok(());
         }
+        Cmd::Mcp => return mcp::serve(g, std::io::stdin().lock(), out),
         Cmd::Pattern(PatternCmd::Check { text, kind }) => {
             let r = agent::check_pattern(text, *kind == PatternKind::Drums);
             return match r {
@@ -293,7 +296,7 @@ fn dispatch(cli: &Cli, out: &mut dyn Write) -> Result<(), Fail> {
         }
         Cmd::Project(p) => return project_cmd(p, g, out),
         Cmd::Session(c) => return session_cmd(c, g, out),
-        Cmd::Screenshot(s) => return screenshot(g, &s.project, &s.out, s.size.as_deref()),
+        Cmd::Screenshot(s) => return screenshot(g, &s.project, &s.out, s.size.as_deref(), out),
         Cmd::State(p) => on(&p.project, Command::State),
         Cmd::History(p) => on(&p.project, Command::History),
         Cmd::Undo(p) => on(&p.project, Command::Undo),
@@ -597,20 +600,26 @@ fn project_line(v: &Value) -> String {
 }
 
 /// The project drawn as the app shows it, offscreen (see `look`); nothing is written but the PNG.
-fn screenshot(g: &Global, project: &str, out: &Path, size: Option<&str>) -> Result<(), Fail> {
+fn screenshot(g: &Global, project: &str, to: &Path, size: Option<&str>, out: &mut dyn Write) -> Result<(), Fail> {
     let store = open_store(g)?;
     let src = find_project(&store, project)?;
     let a = agent::open_project(&store, &src.id, false)?;
+    let errors = crate::ui::gpu_guard::count();
     let mut look = crate::look::Look::new(a)?;
     look.app.projects.placeholder = true;
     if let Some(s) = size {
         look.step(&format!("size={s}"))?;
     }
     look.settle(&[]);
-    look.shot(out)?;
-    let errors = crate::ui::gpu_guard::count();
+    let (w, h) = look.save(to)?;
+    let errors = crate::ui::gpu_guard::count() - errors;
     if errors > 0 {
         return Err(Fail::Failed(format!("{errors} graphics error(s) while drawing")));
+    }
+    if g.json {
+        print_json(out, &json!({"out": to.display().to_string(), "width": w, "height": h}), g.compact);
+    } else {
+        let _ = writeln!(out, "screenshot: {} ({w}x{h} px)", to.display());
     }
     Ok(())
 }
@@ -618,12 +627,30 @@ fn screenshot(g: &Global, project: &str, out: &Path, size: Option<&str>) -> Resu
 /// Which commands edit (their usage, and whether they write).
 const EDITS: &[&str] = &["pattern set", "tempo", "key", "bars", "swing", "track add", "undo", "redo", "project new", "project version"];
 
-fn catalog(out: &mut dyn Write, g: &Global) {
+/// Which commands write files without editing a project's document: exports, a session's
+/// arrangement, and a project's file made again from its history.
+const WRITES: &[&str] = &["bounce", "screenshot", "session unroll", "session export", "project recover"];
+
+/// Whether `command` writes files of its own (see [`WRITES`]).
+fn writes_files(command: &str) -> bool {
+    WRITES.contains(&command)
+}
+
+/// A command that runs (a group's commands, not the group), by its words: `pattern set`.
+struct Leaf {
+    name: String,
+    command: clap::Command,
+    edits: bool,
+}
+
+/// Every command, from the grammar: what the catalog lists and the MCP server serves.
+fn leaves() -> Vec<Leaf> {
     use clap::CommandFactory;
     let mut root = Cli::command();
     root.build();
     let mut rows = Vec::new();
-    for c in root.get_subcommands() {
+    // clap's own `help` holds a copy of every command.
+    for c in root.get_subcommands().filter(|c| c.get_name() != "help") {
         let subs: Vec<&clap::Command> = c.get_subcommands().filter(|s| s.get_name() != "help").collect();
         if subs.is_empty() {
             rows.push((c.get_name().to_string(), c.clone()));
@@ -633,14 +660,16 @@ fn catalog(out: &mut dyn Write, g: &Global) {
             }
         }
     }
-    rows.retain(|r| r.0 != "help");
-    let items: Vec<Value> = rows
+    rows.into_iter().map(|(name, command)| Leaf { edits: EDITS.contains(&name.as_str()), name, command }).collect()
+}
+
+fn catalog(out: &mut dyn Write, g: &Global) {
+    let items: Vec<Value> = leaves()
         .iter_mut()
-        .map(|(name, c)| {
-            let usage = c.render_usage().to_string().replace("Usage: ", "");
+        .map(|Leaf { name, command, edits }| {
+            let usage = command.render_usage().to_string().replace("Usage: ", "");
             let usage = format!("tangents {name}{}", usage.split_once(' ').map_or(String::new(), |(_, rest)| format!(" {rest}")));
-            let edits = EDITS.contains(&name.as_str());
-            json!({"command": name, "usage": usage, "about": c.get_about().map(ToString::to_string), "edits": edits})
+            json!({"command": name, "usage": usage, "about": command.get_about().map(ToString::to_string), "edits": edits, "writes_files": writes_files(name)})
         })
         .collect();
     if g.json {

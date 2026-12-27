@@ -20,6 +20,7 @@ Commands:
   session     A project's recorded sessions: list them, unroll one into an arrangement, compare, export
   guide       A one-page guide for agents: the model, the pattern notation, a safe workflow
   commands    The command catalog (with --json: each command's usage and whether it edits)
+  mcp         Serve these commands as MCP tools over stdio, for an agent host (JSON-RPC, until stdin closes)
   help        Print this message or the help of the given subcommand(s)
 
 Options:

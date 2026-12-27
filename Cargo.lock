@@ -7729,6 +7729,7 @@ dependencies = [
  "chrono",
  "clap",
  "craft-audio",
+ "craft-mcp-server",
  "flate2",
  "getrandom 0.3.4",
  "gilrs",

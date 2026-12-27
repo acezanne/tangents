@@ -88,6 +88,8 @@ pub enum Command {
     Guide,
     /// The command catalog (with --json: each command's usage and whether it edits)
     Commands,
+    /// Serve these commands as MCP tools over stdio, for an agent host (JSON-RPC, until stdin closes)
+    Mcp,
 }
 
 #[derive(Debug, Subcommand)]

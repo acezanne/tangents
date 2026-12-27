@@ -69,6 +69,7 @@ fn the_top_level_help_is_the_snapshot_and_lists_every_command() {
         "screenshot",
         "guide",
         "commands",
+        "mcp",
     ] {
         assert!(out.contains(&format!("\n  {c} ")), "{c} in --help");
         assert!(takes(c));

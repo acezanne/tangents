@@ -724,13 +724,19 @@ impl Look {
         Ok(())
     }
 
-    /// The window as it is now, to a PNG.
+    /// The window as it is now, to a PNG; said on stdout.
     pub fn shot(&mut self, path: &Path) -> Result<(), String> {
+        let (w, h) = self.save(path)?;
+        println!("screenshot: {} ({w}x{h} px, scale {})", path.display(), self.scale);
+        Ok(())
+    }
+
+    /// The window as it is now, to a PNG; its size in pixels. Prints nothing.
+    pub fn save(&mut self, path: &Path) -> Result<(u32, u32), String> {
         let (w, h, rgba) = self.pixels();
         let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the picture's size does not match its pixels")?;
         img.save(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        println!("screenshot: {} ({w}x{h} px, scale {})", path.display(), self.scale);
-        Ok(())
+        Ok((w, h))
     }
 
     /// The window as it is now: its size in pixels and its RGBA bytes.
