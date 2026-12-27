@@ -215,3 +215,20 @@ fn an_exciter_waits_close_over_the_plate_and_comes_down_to_it() {
     }
     assert!(heads.iter().any(|h| *h != heads[0]), "heavier ones are larger");
 }
+
+/// A drag goes by where the pointer is, not by the place a move's event names: in a plugin's
+/// window on a screen of two pixels a point the two differ, and what was pressed must not jump.
+#[test]
+fn a_drag_goes_by_the_pointer_whatever_the_moves_event_says() {
+    let view = watched(ContraptionReading::default(), false);
+    let (from, to) = (Point::new(700.0, 450.0), Point::new(730.0, 470.0));
+    let dragged = |said: Point| {
+        let mut state = State::default();
+        let _ = view.mouse(&mut state, &mouse::Event::ButtonPressed(mouse::Button::Right), bounds(), mouse::Cursor::Available(from));
+        let _ = view.mouse(&mut state, &mouse::Event::CursorMoved { position: said }, bounds(), mouse::Cursor::Available(to));
+        state.view.camera.pan
+    };
+    let (same, doubled) = (dragged(to), dragged(Point::new(2.0 * to.x, 2.0 * to.y)));
+    assert_ne!(same, State::default().view.camera.pan, "the drag moved the view");
+    assert_eq!(same, doubled);
+}

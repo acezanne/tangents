@@ -181,6 +181,9 @@ impl canvas::Program<KnobInput> for Fader {
                 publish(KnobInput::Begin)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.pressed => {
+                // (The pointer as the press read it: in a plugin's window the event's own place
+                // is counted in pixels, the pointer's in points.)
+                let position = cursor.position().unwrap_or(*position);
                 // Lying down, right is up (and the travel is the track's length, not the drag
                 // range's); either way up raises it.
                 let dy = if self.horizontal {
