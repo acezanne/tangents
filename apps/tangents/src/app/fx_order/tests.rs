@@ -301,3 +301,104 @@ fn a_header_dragged_moves_its_effect_and_a_click_does_not() {
     assert_eq!((at.x, at.y), (720.0, 516.0 + dy), "where the click was in the window (not in the scrolled content)");
 }
 
+
+/// Where effect row `key` shows in the window, its section found by its id, with the inspector
+/// scrolled to its top (a control touched opens its lane, which may scroll it).
+fn row_at(l: &mut crate::look::Look, key: &str) -> iced::Rectangle {
+    use iced::advanced::widget::{Id, Operation, operation};
+    struct At(Id, Option<iced::Rectangle>, f32);
+    impl Operation for At {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
+            if id == Some(&self.0) {
+                self.1 = Some(bounds);
+            }
+        }
+        fn scrollable(&mut self, id: Option<&Id>, _: iced::Rectangle, _: iced::Rectangle, by: iced::Vector, _: &mut dyn operation::Scrollable) {
+            if id == Some(&Id::new(crate::app::autoauto::INSPECTOR_SCROLL)) {
+                self.2 = by.y;
+            }
+        }
+    }
+    let top = operation::scrollable::AbsoluteOffset { x: None, y: Some(0.0) };
+    l.operate(&mut operation::scrollable::scroll_to::<()>(Id::new(crate::app::autoauto::INSPECTOR_SCROLL), top));
+    let mut at = At(crate::ui::unfold::id(key), None, 0.0);
+    l.operate(&mut at);
+    assert_eq!(at.2, 0.0, "at its top");
+    at.1.unwrap_or_else(|| panic!("{key} is there"))
+}
+
+/// Through the real widgets: an open effect is dragged by its header's words and line only. A
+/// press beside a slider, between the pads, on a pad or on a header's button never takes the row
+/// (tg-basics, open at the top of the synth's chain; the points are from its row's corner).
+#[test]
+fn an_open_effect_is_dragged_by_its_header_and_never_by_its_body() {
+    use iced::mouse::Interaction;
+    let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
+    let _ = l.app.update(Message::Mix(MixMsg::Tab(CH)));
+    add(&mut l.app, "tg-basics");
+    // (Tall enough that the rows under the open one show: a drop needs them.)
+    for s in ["size=1440x1400", "msg=fx-chain", "msg=insp:fx"] {
+        l.step(s).unwrap();
+    }
+    let slot = l.app.studio.effects(CH).into_iter().find(|f| f.plugin == "tg-basics").expect("tg-basics").slot;
+    let was = chain(&l.app);
+    assert!(was[0] == "tg-basics" && was.len() >= 4, "{was:?}");
+    let key = row_key(&l.app.chan_key(CH), &RowKind::Fx(slot, "tg-basics".into()));
+    // A press at a point of the row, dragged to `down` in the window: the cursor while held.
+    let hold = |l: &mut crate::look::Look, x: f32, y: f32, down: f32| {
+        let r = row_at(l, &key);
+        l.step(&format!("hold={},{},{},{down}", r.x + x, r.y + y, r.x + x)).unwrap();
+        let shown = l.interaction();
+        l.step("release").unwrap();
+        shown
+    };
+    let click = |l: &mut crate::look::Look, x: f32, y: f32| {
+        let r = row_at(l, &key);
+        l.step(&format!("click={},{}", r.x + x, r.y + y)).unwrap();
+    };
+    let r = row_at(&mut l, &key);
+    assert!(r.height > 200.0, "open: {r:?}");
+    let (head, right, low) = (10.0, r.width, 1390.0);
+    let lowpass = |l: &crate::look::Look| l.app.studio.fx_param(CH, slot, "lowpass").unwrap_or(0.0);
+    // The slider takes its own drag.
+    let open_at = lowpass(&l);
+    hold(&mut l, 13.0, 134.0, r.y + 70.0);
+    let raised = lowpass(&l);
+    assert!(raised > open_at, "the lp slider dragged up: {raised}");
+    assert_eq!(chain(&l.app), was);
+    for (what, x, y) in [
+        ("beside the lp slider", 30.0, 90.0),
+        ("between the pads", 120.0, 155.0),
+        ("the equalizer's empty ground", 60.0, 60.0),
+        ("a pad's empty ground", 60.0, 215.0),
+        ("the header's bin", right - 36.0, head),
+        ("the header's chevron", right - 1.0, head),
+    ] {
+        let shown = hold(&mut l, x, y, low);
+        // (A pad under the press takes it, with the same cursor.)
+        assert!(what.starts_with("a pad") || shown != Some(Interaction::Grabbing), "{what}: no drag");
+        assert_eq!(chain(&l.app), was, "{what}: the order stays");
+        assert_eq!(lowpass(&l), raised, "{what}: not on the slider");
+    }
+    // The header's chevron and its name still click.
+    click(&mut l, right - 1.0, head);
+    assert!(row_at(&mut l, &key).height < 40.0, "folded");
+    click(&mut l, right - 1.0, head);
+    assert!(row_at(&mut l, &key).height > 200.0, "open again");
+    click(&mut l, 30.0, head);
+    assert!(l.app.studio.insert(CH, slot).unwrap().bypass, "its name switched it");
+    assert_eq!(chain(&l.app), was);
+    // Its header dragged, by the line and by the name: moved.
+    for x in [95.0, 30.0] {
+        assert_eq!(hold(&mut l, x, head, low), Some(Interaction::Grabbing), "from the header at {x}");
+        let now = chain(&l.app);
+        assert_ne!(now, was);
+        assert_eq!(now.last(), was.first(), "the first effect went last");
+        let _ = l.app.update(Message::Undo);
+        l.settle(&[]);
+        assert_eq!(chain(&l.app), was);
+    }
+}

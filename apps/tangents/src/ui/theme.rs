@@ -50,14 +50,15 @@ impl Palette {
         accent: Color::from_rgb8(0xc9, 0xa2, 0xff),
     };
 
-    /// The light default (provisional): a warm, grayish "millennial beige".
+    /// The light default: a warm, grayish "millennial beige", its panels a little deeper, a
+    /// petrol blue accent.
     pub const LIGHT: Palette = Palette {
         mode: Mode::Light,
         backdrop: Backdrop::Plain,
         background: Color::from_rgb8(0xdd, 0xd7, 0xcc),
-        panel: Color::from_rgb8(0xe9, 0xe4, 0xdb),
-        secondary: Color::from_rgb8(0xcf, 0xc8, 0xbb),
-        accent: Color::from_rgb8(0x6a, 0x3f, 0xc0),
+        panel: Color::from_rgb8(0xda, 0xd3, 0xc3),
+        secondary: Color::from_rgb8(0xc7, 0xbe, 0xad),
+        accent: Color::from_rgb8(0x02, 0x77, 0x9f),
     };
 
     pub fn defaults(mode: Mode) -> Palette {
@@ -210,7 +211,7 @@ pub fn panel_edge() -> Color {
     by_mode(rgba(196, 204, 255, 30), rgba(60, 48, 30, 46))
 }
 pub fn panel_shadow() -> Color {
-    by_mode(rgba(0, 0, 4, 170), rgba(70, 55, 30, 56))
+    by_mode(rgba(0, 0, 4, 85), rgba(70, 55, 30, 28))
 }
 
 /// The secondary background: the panel's lighter ground, a wash of the theme's secondary colour
@@ -585,11 +586,10 @@ pub fn solo() -> Color {
 pub fn accidental() -> Color {
     by_mode(Color::from_rgb8(0x5c, 0xe6, 0xb8), Color::from_rgb8(0x0a, 0x80, 0x5e))
 }
-/// A note's slide (its handles and its stretch of the curve, see `app::slides`): a cyan of the
-/// palette's cool column; and the warning tone where another note bends with it (the palette's
-/// amber).
+/// A note's slide (its handles and its stretch of the curve, see `app::slides`): the accent; and
+/// the warning tone where another note bends with it (the palette's amber).
 pub fn slide() -> Color {
-    by_mode(Color::from_rgb8(0x45, 0xcd, 0xf5), Color::from_rgb8(0x0a, 0x78, 0xa6))
+    accent()
 }
 pub fn slide_warn() -> Color {
     by_mode(Color::from_rgb8(0xff, 0xc4, 0x7a), Color::from_rgb8(0x9a, 0x5c, 0x00))
@@ -1036,7 +1036,7 @@ pub fn rail_round(_theme: &Theme, status: button::Status) -> button::Style {
         background: Some(Background::Color(fill)),
         text_color: text(),
         border: border(edge, 1.0, 999.0),
-        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 3.0), blur_radius: 10.0 },
+        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 1.5), blur_radius: 5.0 },
         snap: true,
     }
 }
@@ -1251,7 +1251,7 @@ fn floating(fill: Color, radius: f32) -> container::Style {
         text_color: Some(text()),
         background: Some(Background::Color(fill)),
         border: border(panel_edge(), 1.0, radius),
-        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 10.0), blur_radius: 34.0 },
+        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 5.0), blur_radius: 17.0 },
         snap: true,
     }
 }
@@ -1297,7 +1297,7 @@ pub fn dialog(_theme: &Theme) -> container::Style {
         text_color: Some(text()),
         background: Some(Background::Color(popover_fill())),
         border: border(panel_edge(), 1.0, RADIUS),
-        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 18.0), blur_radius: 48.0 },
+        shadow: Shadow { color: panel_shadow(), offset: Vector::new(0.0, 9.0), blur_radius: 24.0 },
         snap: true,
     }
 }
@@ -1696,7 +1696,7 @@ mod tests {
         assert_eq!(secondary_bg(), rgba8(82, 79, 128, 51));
         assert_eq!(popover_fill(), rgba8(18, 14, 40, 255));
         assert_eq!(panel_edge(), rgba8(196, 204, 255, 30));
-        assert_eq!(panel_shadow(), rgba8(0, 0, 4, 170));
+        assert_eq!(panel_shadow(), rgba8(0, 0, 4, 85));
         assert_eq!(accent(), Color::from_rgb8(0xc9, 0xa2, 0xff));
         assert_eq!(grid_bar(), rgba8(170, 196, 255, 120));
         assert_eq!(grid_step(), rgba8(150, 180, 255, 26));
@@ -1734,6 +1734,21 @@ mod tests {
             }
             assert!(contrast(accent(), bg) >= 3.0, "{:?}: accent {}", p.mode, contrast(accent(), bg));
             assert!(contrast(on_accent(), accent()) >= 4.5, "{:?}: on accent", p.mode);
+        }
+        install(Palette::DARK);
+    }
+
+    /// The slide handles under a canvas note handle (and the slide's stretch) are the accent's.
+    #[test]
+    fn a_notes_slide_follows_the_accent_and_its_warning_does_not() {
+        use super::*;
+        for p in [Palette::DARK, Palette::LIGHT] {
+            install(p);
+            assert_eq!(slide(), p.accent);
+            let warn = slide_warn();
+            let own = Color::from_rgb8(0x9a, 0x2f, 0x7a);
+            install(Palette { accent: own, ..p });
+            assert_eq!((slide(), slide_warn()), (own, warn), "{:?}", p.mode);
         }
         install(Palette::DARK);
     }

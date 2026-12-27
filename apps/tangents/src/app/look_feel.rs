@@ -269,7 +269,7 @@ impl Tangents {
                 self.save_look();
             }
             LookMsg::Glow(PadInput::Reset) => {
-                self.look.prefs.glow = crate::model::theme::GlowPos::default();
+                self.look.prefs.glow = crate::model::theme::GlowPos::CENTRE;
                 self.save_look();
             }
         }

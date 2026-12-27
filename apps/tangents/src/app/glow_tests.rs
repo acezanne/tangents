@@ -37,12 +37,12 @@ fn the_welcome_screen_glows_off_centre_and_at_the_centre_is_exactly_as_without()
         eprintln!("no graphics adapter: skipped");
         return;
     };
-    let home = set(&mut look, GlowPos::default());
+    let home = set(&mut look, GlowPos::CENTRE);
     for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (0.5, 0.3)] {
         let lit = set(&mut look, GlowPos::of(x, y));
         assert_ne!(lit.2, home.2, "({x}, {y}): a glow");
     }
-    let back = set(&mut look, GlowPos::default());
+    let back = set(&mut look, GlowPos::CENTRE);
     assert!(back.2 == home.2, "back at the centre: every pixel as before");
 }
 
@@ -52,7 +52,7 @@ fn on_the_main_screen_the_glow_lies_behind_the_toolbar_only_and_the_centre_is_no
         eprintln!("no graphics adapter: skipped");
         return;
     };
-    let (w, _, home) = set(&mut look, GlowPos::default());
+    let (w, _, home) = set(&mut look, GlowPos::CENTRE);
     for (x, y) in [(1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         let (_, _, lit) = set(&mut look, GlowPos::of(x, y));
         let rows = rows_differing(&home, &lit, w);
@@ -60,7 +60,7 @@ fn on_the_main_screen_the_glow_lies_behind_the_toolbar_only_and_the_centre_is_no
         let below = rows.iter().copied().filter(|r| *r as f32 >= crate::ui::glow::MAIN_BAND).max();
         assert_eq!(below, None, "({x}, {y}): the panels and the editors keep their grounds (only the band above the panels changes)");
     }
-    let (_, _, back) = set(&mut look, GlowPos::default());
+    let (_, _, back) = set(&mut look, GlowPos::CENTRE);
     assert!(back == home, "back at the centre: every pixel as before");
 }
 

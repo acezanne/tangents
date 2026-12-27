@@ -191,9 +191,11 @@ pub struct SheetLook {
     pub line_v: f32,
 }
 
-/// The lines' thickness unless set (the chord panel's gaps), and at the most.
-pub const LINE: f32 = 3.0;
+/// The lines' thickness unless set, and at the most.
+pub const LINE: f32 = 1.0;
 pub const LINE_MOST: f32 = 12.0;
+/// The cells' corners' radius at the most: the app's blocks' (`theme::BLOCK_RADIUS`).
+pub const ROUND_MOST: f32 = 3.0;
 
 impl Default for SheetLook {
     fn default() -> SheetLook {
@@ -262,7 +264,7 @@ impl SheetLook {
     /// The cells' corners' radius: the app's blocks', squarer the closer they stand (touching,
     /// nothing of the ground shows between them).
     pub fn round(&self) -> f32 {
-        LINE.min(self.line_h).min(self.line_v)
+        ROUND_MOST.min(self.line_h).min(self.line_v)
     }
 
     pub fn get(&self, k: Knob) -> f32 {

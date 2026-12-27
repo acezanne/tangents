@@ -363,8 +363,8 @@ mod tests {
 
     #[test]
     fn the_centre_is_no_glow_and_the_edge_the_most() {
-        assert_eq!(at(GlowPos::default()), None);
-        assert_eq!(GlowPos::of(0.02, -0.01), GlowPos::default(), "near the centre snaps to it");
+        assert_eq!(at(GlowPos::CENTRE), None);
+        assert_eq!(GlowPos::of(0.02, -0.01), GlowPos::CENTRE, "near the centre snaps to it");
         let half = at(GlowPos::of(0.5, 0.0)).unwrap();
         let edge = at(GlowPos::of(1.0, 0.0)).unwrap();
         assert!(half.reach > 0.5 && half.reach < edge.reach && (edge.reach - 1.0).abs() < 1e-6);

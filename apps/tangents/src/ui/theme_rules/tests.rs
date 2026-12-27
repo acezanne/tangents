@@ -16,6 +16,18 @@ fn the_defaults_keep_every_rule() {
     }
 }
 
+/// The light defaults are the ones the owner chose, each the first of its swatches.
+#[test]
+fn the_light_defaults_are_as_chosen_and_first_among_their_swatches() {
+    let hex = |r: Role| crate::ui::palette::hex(r.get(&Palette::LIGHT));
+    assert_eq!([Role::Background, Role::Panel, Role::Secondary, Role::Accent].map(hex), ["#ddd7cc", "#dad3c3", "#c7bead", "#02779f"]);
+    for p in defaults() {
+        for r in Role::ALL {
+            assert_eq!(swatches(p.mode, r)[0], r.get(&p), "{:?} {r:?}", p.mode);
+        }
+    }
+}
+
 #[test]
 fn every_colour_the_picker_can_give_keeps_the_rules() {
     for p in defaults() {

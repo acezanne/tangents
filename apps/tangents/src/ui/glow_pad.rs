@@ -127,8 +127,8 @@ mod tests {
     #[test]
     fn the_dot_and_the_position_agree_and_the_middle_is_home() {
         let s = Size::new(SIDE, SIDE);
-        assert_eq!(pos_at(s, Point::new(SIDE / 2.0, SIDE / 2.0)), GlowPos::default());
-        assert_eq!(pos_at(s, Point::new(SIDE / 2.0 + 1.0, SIDE / 2.0 - 0.5)), GlowPos::default(), "near the middle snaps home");
+        assert_eq!(pos_at(s, Point::new(SIDE / 2.0, SIDE / 2.0)), GlowPos::CENTRE);
+        assert_eq!(pos_at(s, Point::new(SIDE / 2.0 + 1.0, SIDE / 2.0 - 0.5)), GlowPos::CENTRE, "near the middle snaps home");
         assert_eq!(pos_at(s, Point::new(-20.0, SIDE + 20.0)), GlowPos { x: -1000, y: 1000 }, "kept on the pad");
         for at in [GlowPos { x: 400, y: -700 }, GlowPos { x: -1000, y: 1000 }] {
             assert_eq!(pos_at(s, dot_at(s, at)), at);

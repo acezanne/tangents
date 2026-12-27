@@ -29,6 +29,8 @@ pub(crate) fn plain() -> SheetLook {
         midi_in: false,
         dark_tint: 0.4,
         flip: 0.62,
+        line_h: 3.0,
+        line_v: 3.0,
         ..SheetLook::default()
     }
 }
@@ -865,7 +867,9 @@ fn a_fresh_sheet_is_bright_chromatic_undimmed_its_panel_open_and_older_settings_
     let old = read(r#"{"super_dim_off":false,"super_bright":false,"super_look":{"panel":false,"chromatic":false,"global_dim":0.0,"font":1.3,"root_shade":0.2}}"#);
     assert!(!old.bright && !old.dim_off && !old.look.panel && !old.look.chromatic);
     assert_eq!((old.look.global_dim, old.look.font, old.look.root_shade), (0.0, 1.3, 0.2));
-    assert_eq!((old.look.line_h, old.look.line_v), (3.0, 3.0), "from before the lines: as they were");
+    assert_eq!((old.look.line_h, old.look.line_v), (1.0, 1.0), "from before the lines: the default");
+    let set = read(r#"{"super_look":{"line_h":3.0,"line_v":0.5}}"#).look;
+    assert_eq!((set.line_h, set.line_v), (3.0, 0.5), "set: kept");
     // Switched off they stay off (written), on by default they are left out.
     let kept = |p: &Prefs| serde_json::to_string(p).unwrap();
     assert!(!kept(&Prefs::default()).contains("super_"));
@@ -875,10 +879,12 @@ fn a_fresh_sheet_is_bright_chromatic_undimmed_its_panel_open_and_older_settings_
 }
 
 #[test]
-fn the_lines_go_to_nothing_and_by_default_are_the_panels_gaps() {
+fn the_lines_go_to_nothing_and_by_default_are_a_point() {
     use crate::app::super_view::{cell_w, row_heights};
     let d = SheetLook::default();
-    assert_eq!((d.line_h, d.line_v, d.round()), (crate::app::chord_panel::ROW_GAP, crate::app::chord_panel::ROW_GAP, crate::ui::theme::BLOCK_RADIUS));
+    assert_eq!((d.line_h, d.line_v, d.round()), (1.0, 1.0, 1.0));
+    // Further apart the corners are the app's blocks', no rounder.
+    assert_eq!(SheetLook { line_h: 9.0, line_v: 6.0, ..d }.round(), crate::ui::theme::BLOCK_RADIUS);
     assert_eq!(cell_w(970.0, 3.0), 73.0);
     // At nothing the rows fill the room by themselves, the columns all but a point each.
     assert_eq!(row_heights(700.0, 21, 0.0).sum::<f32>(), 700.0);
@@ -891,7 +897,7 @@ fn the_lines_go_to_nothing_and_by_default_are_the_panels_gaps() {
     }
     assert_eq!(a.super_ui.look.round(), 0.0);
     send(&mut a, SuperMsg::KnobReset(Knob::LineH));
-    assert_eq!(a.super_ui.look.line_h, 3.0);
+    assert_eq!(a.super_ui.look.line_h, 1.0);
 }
 
 /// Touching, nothing of the ground shows between two cells of either look; apart, it does.

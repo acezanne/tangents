@@ -89,8 +89,8 @@ pub struct ThemePrefs {
     #[serde(default, skip_serializing_if = "CurveColour::is_default")]
     pub selection_colour: CurveColour,
     /// The wordmark's glow onto the background (the welcome screen's pad; see `ui::glow`):
-    /// the centre (the default) is none.
-    #[serde(default, skip_serializing_if = "GlowPos::is_centre")]
+    /// the centre is none (written as such; the default is a little off it).
+    #[serde(default, skip_serializing_if = "GlowPos::is_default")]
     pub glow: GlowPos,
     /// The ripples of a to-do marked done switched off (they are on unless switched off; see
     /// `app::todo_pick`).
@@ -159,13 +159,22 @@ impl Transitions {
 
 /// The glow pad's position, across and down from its centre, in thousandths of its half-width
 /// (-1000 … 1000 each way; whole numbers so the prefs compare exactly).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlowPos {
     pub x: i16,
     pub y: i16,
 }
 
+impl Default for GlowPos {
+    /// A soft glow, right of the centre and below it; both modes'.
+    fn default() -> GlowPos {
+        GlowPos { x: 290, y: 280 }
+    }
+}
+
 impl GlowPos {
+    /// No glow.
+    pub const CENTRE: GlowPos = GlowPos { x: 0, y: 0 };
     /// Within this of the centre is the centre (a drag back to it lands there).
     pub const SNAP: i16 = 60;
 
@@ -173,10 +182,14 @@ impl GlowPos {
     pub fn of(x: f32, y: f32) -> GlowPos {
         let q = |v: f32| (v.clamp(-1.0, 1.0) * 1000.0).round() as i16;
         let p = GlowPos { x: q(x), y: q(y) };
-        if p.x.abs().max(p.y.abs()) <= Self::SNAP { GlowPos::default() } else { p }
+        if p.x.abs().max(p.y.abs()) <= Self::SNAP { GlowPos::CENTRE } else { p }
     }
 
     pub fn is_centre(&self) -> bool {
+        *self == GlowPos::CENTRE
+    }
+
+    pub fn is_default(&self) -> bool {
         *self == GlowPos::default()
     }
 
@@ -329,7 +342,13 @@ mod tests {
         let band: ThemePrefs = serde_json::from_str(r##"{"mode":"light","light":{"panel":"#e8e3da","crossfader":"#e6dcd6"}}"##).unwrap();
         assert_eq!(band.light, ModeColors { panel: Some("#e8e3da".into()), ..ModeColors::default() });
         assert!(!serde_json::to_string(&band).unwrap().contains("crossfader"));
-        assert!(old.theme.glow.is_centre(), "no glow unless set");
+        // The glow: the default's unless set; one put at the centre (none) stays there.
+        assert_eq!(old.theme.glow, GlowPos { x: 290, y: 280 });
+        let none = ThemePrefs { glow: GlowPos::CENTRE, ..ThemePrefs::default() };
+        let text_none = serde_json::to_string(&none).unwrap();
+        assert_eq!(serde_json::from_str::<ThemePrefs>(&text_none).unwrap().glow, GlowPos::CENTRE, "{text_none}");
+        let set: ThemePrefs = serde_json::from_str(r#"{"glow":{"x":218,"y":58}}"#).unwrap();
+        assert_eq!(set.glow, GlowPos { x: 218, y: 58 }, "kept");
         // Prefs from when the notes could be drawn as waves: read, the word dropped.
         let waves: ThemePrefs = serde_json::from_str(r#"{"mode":"light","notes_as_waves":false}"#).unwrap();
         assert_eq!(waves, bare);

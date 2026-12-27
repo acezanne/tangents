@@ -6,6 +6,9 @@
 //! widget tree, at the redraw after), whatever opened it, and sends the message it was given; the
 //! app answers with [`reveal`]. A section that comes already open (another track inspected, a tab
 //! changed) sends nothing: its key is new there.
+//!
+//! It adds nothing to the layout: its node is its content's own, so what reads a section's parts
+//! from the layout (`ui::fx_chain`: a row's first child is its header) finds them there.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::operation::{Outcome, Scrollable, scrollable::AbsoluteOffset};
@@ -64,16 +67,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Unfold<'_, M> {
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
-        let node = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits);
-        layout::Node::with_children(node.size(), vec![node])
+        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
         operation.container(Some(&id(&self.key)), layout.bounds());
         operation.traverse(&mut |operation| {
-            if let Some(l) = layout.children().next() {
-                self.content.as_widget_mut().operate(&mut tree.children[0], l, renderer, operation);
-            }
+            self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
         });
     }
 
@@ -99,9 +99,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Unfold<'_, M> {
                 was.key.clone_from(&self.key);
             }
         }
-        if let Some(l) = layout.children().next() {
-            self.content.as_widget_mut().update(&mut tree.children[0], event, l, cursor, renderer, clipboard, shell, viewport);
-        }
+        self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 
     fn mouse_interaction(
@@ -112,10 +110,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Unfold<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let inner = layout.children().next();
-        inner.map_or_else(mouse::Interaction::default, |l| {
-            self.content.as_widget().mouse_interaction(&tree.children[0], l, cursor, viewport, renderer)
-        })
+        self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
     }
 
     fn draw(
@@ -128,9 +123,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Unfold<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some(l) = layout.children().next() {
-            self.content.as_widget().draw(&tree.children[0], renderer, theme, style, l, cursor, viewport);
-        }
+        self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
     }
 
     fn overlay<'b>(
@@ -141,7 +134,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Unfold<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout.children().next()?, renderer, viewport, translation)
+        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 

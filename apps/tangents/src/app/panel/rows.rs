@@ -70,6 +70,7 @@ fn glyph<'a>(g: Element<'a, Message>, m: Message) -> Element<'a, Message> {
 
 /// A row's header: `lead` (its words, or an effect's switch), a hairline, `extras`, the flame
 /// (`hot`: lit) and the chevron (`open`), which sends `fold`.
+/// (A chain's row is dragged by its first two parts: see `ui::fx_chain`.)
 pub(in crate::app) fn row_head<'a>(
     lead: Element<'a, Message>,
     extras: Vec<Element<'a, Message>>,
