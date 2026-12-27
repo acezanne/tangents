@@ -49,7 +49,9 @@ impl<M> canvas::Program<M> for Edge<M> {
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(from) = &mut state.from {
-                    let x = position.x;
+                    // (The pointer as the press read it: in a plugin's window the event's own
+                    // place is counted in pixels, the pointer's in points.)
+                    let x = cursor.position().map_or(position.x, |p| p.x);
                     *from = if self.two { from.min(x) } else { from.max(x) };
                     if (x - *from).abs() < SNAP {
                         return Some(Action::capture());

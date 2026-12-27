@@ -417,6 +417,14 @@ impl<M> View<'_, M> {
 
     fn mouse(&self, state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
         let now = Instant::now();
+        // A move is where the pointer is, as a press reads it. (In a plugin's window the event's
+        // own place is counted in pixels and the pointer's in points: taken from the event, what
+        // was pressed jumped on the first move wherever a point is not a pixel.)
+        let moved = match (e, cursor.position()) {
+            (mouse::Event::CursorMoved { .. }, Some(position)) => Some(mouse::Event::CursorMoved { position }),
+            _ => None,
+        };
+        let e = moved.as_ref().unwrap_or(e);
         match e {
             mouse::Event::CursorMoved { position } => {
                 state.moved(*position, now);
