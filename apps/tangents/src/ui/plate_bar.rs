@@ -12,11 +12,12 @@ use iced::widget::{Column, Row, container};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Theme, mouse};
 
 /// The row of the plate's previews: they hang from the bar's top edge, inside it.
-const ROW_H: f32 = 62.0;
+const ROW_H: f32 = 48.0;
 const TILE_W: f32 = 62.0;
-/// How far down a preview's face reaches at its left, at the corner it shows, and at its right,
-/// and how thick the plate's edge is under it.
-const FACE: [f32; 3] = [9.0, 33.0, 13.0];
+/// How far down a preview's face reaches at its left, at the corner it shows, and at its right
+/// (above the bar's edge at the sides: little more than the corner looks in), and how thick the
+/// plate's edge is under it.
+const FACE: [f32; 3] = [-4.0, 20.0, 0.0];
 const EDGE: f32 = 5.0;
 /// Where along a preview its corner is.
 const CORNER_AT: f32 = 0.68;
@@ -188,9 +189,9 @@ impl<M: Clone> canvas::Program<M> for Tiles<M> {
             font: theme::body(),
             ..canvas::Text::default()
         };
-        f.fill_text(words(self.label, 16.0, theme::text_faint()));
+        f.fill_text(words(self.label, 8.0, theme::text_faint()));
         if let Some((name, _)) = self.options.get(self.chosen) {
-            f.fill_text(words(name, 30.0, theme::text()));
+            f.fill_text(words(name, 22.0, theme::text()));
         }
         vec![f.into_geometry()]
     }
