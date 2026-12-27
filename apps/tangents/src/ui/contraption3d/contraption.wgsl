@@ -529,10 +529,10 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             base *= (1.0 - 0.45 * g.y) * (1.0 - 0.6 * pore) * (1.0 + 0.5 * grain(i.uv, 90.0, i.w));
             c = base * light + base * pow(1.0 - nv, 3.0) * irradiance(wn) * 0.35;
         }
-        // Felt: matt, fibrous, a pale fringe.
+        // Felt: gray, matt, fibrous, a pale fringe.
         case 9: {
             let g = grain(i.uv, 60.0, i.w);
-            let base = mix(vec3<f32>(0.50, 0.48, 0.44), vec3<f32>(0.44, 0.42, 0.39), dark) * (1.0 + 0.5 * g);
+            let base = mix(vec3<f32>(0.42, 0.42, 0.43), vec3<f32>(0.36, 0.36, 0.37), dark) * (1.0 + 0.5 * g);
             c = base * light + base * pow(1.0 - nv, 2.5) * irradiance(wn) * 0.7;
         }
         case 10: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }

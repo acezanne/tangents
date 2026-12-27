@@ -82,6 +82,9 @@ pub struct View<'a, M> {
     /// struck here too, if `animate` says so.
     pub sounds: Option<ContraptionReading>,
     pub animate: bool,
+    /// Its bodies are drawn moving a share as far as they do ([`CALM`]): reduced motion. What
+    /// it does and how it sounds are the same.
+    pub calm: bool,
     /// How often a gamepad has set off each exciter, and how hard the last time: struck here too.
     pub set_off: [(u32, f32); EXCITERS],
     /// How far the app round it is dimmed (0 … 1), how far in from the window's edges that is kept
@@ -107,6 +110,8 @@ const LEAST_PULL: f32 = 0.03;
 /// How far round the contraption is still its own: a share of its size, and points.
 const ROUND: f32 = 1.2;
 const ROUND_PX: f32 = 28.0;
+/// The share of its motion a body is drawn with under reduced motion.
+const CALM: f32 = 0.2;
 /// Quieter than this the sound does not shake it (see [`loudness`]).
 const LEAST_SHAKE: f32 = 0.02;
 /// More strikes than this between two frames are another device's count, or one begun again.
@@ -472,7 +477,8 @@ impl<M> shader::Program<M> for View<'_, M> {
         let room = Rectangle { x: left, y: top, width: (bounds.width - left - right).max(0.0), height: (bounds.height - top - bottom).max(0.0) };
         let back = [self.back.r, self.back.g, self.back.b];
         let aura = Aura { amount: self.aura, about: seen_box(&l, cam, inside), bar: state.bar, room, back };
-        let (poses, handles) = (&state.sim.bodies, &self.handles);
+        let tamed = state.sim.bodies.map(|m| if self.calm { m.tamed(CALM) } else { m });
+        let (poses, handles) = (&tamed, &self.handles);
         let from = scene::transducer(&l, poses, handles).filter(|_| state.waves.moving());
         let moves = Moves { dips: state.sim.dips.map(|d| d.at), cone: state.waves.cone() };
         let waves = from.map(|(at, r)| state.waves.floats(at, r)).unwrap_or_default();
@@ -596,9 +602,15 @@ impl<M> canvas::Program<M> for Wire {
         let own = Rectangle::with_size(bounds.size());
         let cam = portrait(&l, bounds.size());
         let mut f = canvas::Frame::new(renderer, bounds.size());
+        let wires: Vec<Vec<Point>> = scene::wires(&self.contraption, &l, &self.handles).iter().map(|line| line.iter().map(|q| seen(&cam, own, *q)).collect()).collect();
+        // In the middle of its place, whatever the view makes of it: by what is drawn.
+        let all = || wires.iter().flatten();
+        let span = |of: fn(&Point) -> f32| all().map(of).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let ((left, right), (top, bottom)) = (span(|p| p.x), span(|p| p.y));
+        let shift = if left <= right { iced::Vector::new((bounds.width - left - right) * 0.5, (bounds.height - top - bottom) * 0.5) } else { iced::Vector::ZERO };
         let lines = canvas::Path::new(|p| {
-            for line in scene::wires(&self.contraption, &l, &self.handles) {
-                for (i, q) in line.iter().map(|q| seen(&cam, own, *q)).enumerate() {
+            for line in &wires {
+                for (i, q) in line.iter().map(|q| *q + shift).enumerate() {
                     if i == 0 { p.move_to(q) } else { p.line_to(q) }
                 }
             }

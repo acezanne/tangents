@@ -179,24 +179,22 @@ impl Tangents {
         self.con_switch_if(true, d, id, room)
     }
 
-    /// A choice of materials as swatches (the bar under the model), bound as [`Self::con_switch`] is.
-    fn con_swatches(&self, d: &Desk, id: &str) -> Element<'_, Message> {
-        use crate::ui::swatches::{self, Ring};
+    /// A choice among `id`'s names drawn by `draw` (its options with what choosing each says,
+    /// the one chosen or driven to, the one set while something drives it), bound as
+    /// [`Self::con_switch`] is.
+    fn con_picked<'a>(
+        &'a self,
+        d: &Desk,
+        id: &str,
+        draw: impl Fn(Vec<(&'static str, Message)>, usize, Option<usize>) -> Element<'a, Message> + 'a,
+    ) -> Element<'a, Message> {
         let Some(p) = d.param(id) else { return space().into() };
         let (names, own) = (p.choices, self.con_value(d.seat, d.info, p.id).round().max(0.0) as usize);
         let (seat, id) = (d.seat, p.id);
         self.bound_segments(
             self.con_axes(seat, &[id]),
             None,
-            move |driven, pick| {
-                let ring = |i: usize| match driven {
-                    Some(k) if k == i => Ring::Chosen,
-                    Some(_) if i == own => Ring::Own,
-                    None if i == own => Ring::Chosen,
-                    _ => Ring::None,
-                };
-                swatches::view(names.iter().enumerate().map(|(i, n)| (*n, ring(i), Some(pick(i)))).collect())
-            },
+            move |driven, pick| draw(names.iter().enumerate().map(|(i, n)| (*n, pick(i))).collect(), driven.unwrap_or(own), driven.map(|_| own)),
             move |i| seat.pick(id, i),
         )
     }
@@ -384,10 +382,10 @@ impl Tangents {
     /// The controls under the floating model: what it is made of, how many pickups and exciters
     /// it has, what the exciters' heads are, and the aura.
     pub(in crate::app) fn con_bar(&self, seat: Seat, room: [f32; 4]) -> Element<'_, Message> {
+        use crate::ui::plate_bar;
         let Some(d) = self.desk(seat) else { return space().into() };
         let plate = d.info.id == PLATE_ID;
-        let inner = (self.window_width() - room[0] - room[2] - 40.0).clamp(260.0, BAR_W);
-        let switch = |id: &str| self.con_switch(&d, id, inner - BAR_LABEL_W);
+        let inner = (self.window_width() - room[0] - room[2] - 40.0).clamp(300.0, BAR_W);
         let close = button(text("×").type_size(theme::TEXT_SM).color(theme::text_dim()))
             .padding([0, 7])
             .style(theme::menu_item(false))
@@ -395,56 +393,64 @@ impl Tangents {
         let hint = if plate { "knock · click a spring · drag · scroll" } else { "knock or pull · drag · scroll" };
         // (tg-plate's gamepad icon, here too: the panel may be folded away.)
         let pad = self.pad_icon(seat.ch, seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT));
-        // Its snap back switch beside it, or last where the window is too narrow for that.
-        let (beside, below) = if inner < BAR_W { (None, self.con_snap(seat)) } else { (self.con_snap(seat), None) };
-        let mut col = Column::new().spacing(6);
-        // What it is made of: the plate and its exciters' heads as swatches, in one line where
-        // there is the room, then what closes the bar.
-        let mut r = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
-        if plate {
-            r = r.push(bar_line("plate", self.con_swatches(&d, "material")));
-        } else {
-            for (i, _) in d.c.bodies.iter().enumerate().filter(|(_, b)| b.kind != Kind::None) {
-                col = col.push(bar_line(&format!("body {}", i + 1), self.bench_materials(&d, i, inner - BAR_LABEL_W)));
-            }
-        }
-        // The heads' materials: side by side where there is the room.
-        let tips: Vec<Element<'_, Message>> = [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")]
-            .into_iter()
-            .zip(&d.c.exciters)
-            .filter(|(_, e)| e.way != Way::None)
-            .map(|((name, id), _)| bar_line(name, self.con_swatches(&d, id)))
-            .collect();
-        for tip in tips {
-            r = r.push(tip);
-        }
-        let mut ends = Row::new().spacing(6).align_y(Alignment::Center);
-        if let Some(snap) = beside {
-            ends = ends.push(snap);
-        }
         // (What the pointer does on the model: said by a small mark, not a line of its own.)
         let how = crate::ui::audio_header::tip(container(quiet("?")).padding([0, 4]).into(), hint);
+        let mut ends = Row::new().spacing(6).align_y(Alignment::Center);
+        if let Some(snap) = self.con_snap(seat) {
+            ends = ends.push(snap);
+        }
         let ends = ends.push(how).push(pad).push(close);
-        col = col.push(row![container(r.wrap().vertical_spacing(5)).width(Length::Fill), ends].spacing(10).align_y(Alignment::Start));
         let aura = iced::widget::slider(0.0..=1.0, self.contraption.aura, |v| Message::Contraption(ConMsg::Aura(v)))
             .step(0.01_f32)
             .width(AURA_W)
             .on_release(Message::Contraption(ConMsg::AuraDone))
             .style(theme::thin_slider);
         let aura = crate::ui::audio_header::tip(aura.into(), "how far the arrangement round it is dimmed");
-        let mut last = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
-        if plate {
-            last = last.push(bar_line("pickups", switch("pickups"))).push(bar_line("exciters", switch("exciters")));
-        }
         let on = self.contraption.animate;
         let notes = crate::ui::controls::toggle("animate notes", on, Some(Message::Contraption(ConMsg::Animate(!on))));
         let notes = crate::ui::audio_header::tip(notes, "whether the notes that strike it move the exciters here");
-        let mut last = last.push(bar_line("aura", aura)).push(notes);
-        if let Some(snap) = below {
-            last = last.push(snap);
+        let calm = self.contraption.calm;
+        let calm = crate::ui::controls::toggle("reduce motion", calm, Some(Message::Contraption(ConMsg::Calm(!calm))));
+        let calm = crate::ui::audio_header::tip(calm, "the plate is shown moving less; it sounds the same");
+        let mut last = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
+        if plate {
+            last = last.push(bar_line("pickups", self.con_switch(&d, "pickups", 120.0)));
         }
-        let last = last.wrap().vertical_spacing(5);
-        container(col.push(last)).id(iced::advanced::widget::Id::new(BAR_ID)).width(inner + 24.0).padding([8, 12]).style(theme::popover).into()
+        let last = last.push(bar_line("aura", aura)).push(notes).push(calm).wrap().vertical_spacing(6);
+        let last = row![container(last).width(Length::Fill), ends].spacing(10).align_y(Alignment::End);
+        let id = iced::advanced::widget::Id::new(BAR_ID);
+        if !plate {
+            // The workshop's bodies and heads keep their word switches.
+            let switch = |id: &str| self.con_switch(&d, id, inner - BAR_LABEL_W);
+            let mut col = Column::new().spacing(6);
+            for (i, _) in d.c.bodies.iter().enumerate().filter(|(_, b)| b.kind != Kind::None) {
+                col = col.push(bar_line(&format!("body {}", i + 1), self.bench_materials(&d, i, inner - BAR_LABEL_W)));
+            }
+            for ((name, id), _) in [("exciter 1", "exciter1_material"), ("exciter 2", "exciter2_material")].into_iter().zip(&d.c.exciters).filter(|(_, e)| e.way != Way::None) {
+                col = col.push(bar_line(name, switch(id)));
+            }
+            return container(col.push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(theme::popover).into();
+        }
+        // What the plate is made of, standing over the bar's edge; then its exciters, each with
+        // its switch and its head's materials.
+        let top = self.con_picked(&d, "material", |options, chosen, own| plate_bar::tiles("plate", options, chosen, own));
+        let two = d.c.exciters.get(1).is_some_and(|e| e.way != Way::None);
+        let mut heads = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
+        for (e, (name, id), there) in [(0, ("exciter 1", "exciter1_material"), true), (1, ("exciter 2", "exciter2_material"), two)] {
+            // (The first is always there; the second is the plate's "exciters: 2".)
+            let on = if e == 0 {
+                crate::ui::controls::toggle("on", true, None)
+            } else {
+                self.con_picked(&d, "exciters", |options, chosen, _| {
+                    let other = options.get(usize::from(chosen == 0)).map(|o| o.1.clone());
+                    crate::ui::controls::toggle("on", chosen > 0, other)
+                })
+            };
+            let balls = self.con_picked(&d, id, move |options, chosen, own| plate_bar::balls(options, chosen, own, there));
+            heads = heads.push(plate_bar::exciter(name, on, balls));
+        }
+        let rest = Column::new().spacing(10).push(heads.wrap().vertical_spacing(8)).push(last);
+        container(plate_bar::frame(top, rest.into(), inner + 24.0)).id(id).into()
     }
 
     /// tg-plate's snap back switch, while a gamepad plays it or is waited for (see `plate_pad`).
