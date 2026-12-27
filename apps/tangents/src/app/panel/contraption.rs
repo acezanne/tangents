@@ -433,7 +433,7 @@ impl Tangents {
             {
                 col = col.push(bar_line(name, switch(id)));
             }
-            return container(col.push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(theme::popover).into();
+            return container(col.push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(plate_bar::plain).into();
         }
         // What the plate is made of, standing over the bar's edge; then its exciters, each with
         // its switch and its head's materials.

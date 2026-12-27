@@ -19,6 +19,8 @@ const LIFT: f32 = 5.0;
 /// How much of a preview its neighbour to the right covers.
 const OVERLAP: f32 = 6.0;
 const LABEL_W: f32 = 76.0;
+/// The bar's corners: only just not square.
+pub const CORNER: f32 = 2.0;
 const BALL_R: f32 = 8.0;
 const BALLS_H: f32 = 30.0;
 
@@ -136,15 +138,25 @@ impl<M: Clone> canvas::Program<M> for Tiles<M> {
 
     fn draw(&self, _held: &bool, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        // The bar's own top: its ground from the edge down, and the edge's line.
-        f.fill_rectangle(Point::new(0.0, RISE), Size::new(bounds.width, bounds.height - RISE), ground());
-        let top = Path::new(|p| {
-            p.move_to(Point::new(0.5, bounds.height));
-            p.line_to(Point::new(0.5, RISE + 0.5));
-            p.line_to(Point::new(bounds.width - 0.5, RISE + 0.5));
-            p.line_to(Point::new(bounds.width - 0.5, bounds.height));
-        });
-        f.stroke(&top, Stroke::default().with_width(1.0).with_color(line()));
+        // The bar's own top: its ground from the edge down, and the edge's line, its two
+        // corners only just rounded.
+        let (w, h, r) = (bounds.width, bounds.height, CORNER);
+        let edge = |p: &mut canvas::path::Builder| {
+            p.move_to(Point::new(0.5, h));
+            p.line_to(Point::new(0.5, RISE + 0.5 + r));
+            p.quadratic_curve_to(Point::new(0.5, RISE + 0.5), Point::new(0.5 + r, RISE + 0.5));
+            p.line_to(Point::new(w - 0.5 - r, RISE + 0.5));
+            p.quadratic_curve_to(Point::new(w - 0.5, RISE + 0.5), Point::new(w - 0.5, RISE + 0.5 + r));
+            p.line_to(Point::new(w - 0.5, h));
+        };
+        f.fill(
+            &Path::new(|p| {
+                edge(p);
+                p.close()
+            }),
+            ground(),
+        );
+        f.stroke(&Path::new(edge), Stroke::default().with_width(1.0).with_color(line()));
         let (first, step) = self.run(bounds.width);
         let x_of = |i: usize| first + step * i as f32;
         // Left to right, each over its neighbour's edge; the chosen one last, over both of its.
@@ -281,15 +293,28 @@ fn line() -> Color {
 }
 
 /// The bar: `top` (the [`tiles`], which draw the bar's top edge themselves) and `rest` under it
-/// on the bar's ground, `width` wide, edged by hairlines (its corners are square: at this size
-/// the tiniest rounding and none are the same picture).
+/// on the bar's ground, `width` wide, edged by hairlines, its corners only just rounded
+/// ([`CORNER`]: the ground's are, and the hairlines stop short of them).
 pub fn frame<'a, M: 'a>(top: Element<'a, M>, rest: Element<'a, M>, width: f32) -> Element<'a, M> {
     let fill = |c: Color| move |_: &Theme| container::Style { background: Some(c.into()), ..container::Style::default() };
-    let upright = || container(space().width(1)).height(Length::Fill).style(fill(line()));
-    let body = container(rest).padding(iced::Padding { top: 6.0, right: 15.0, bottom: 12.0, left: 15.0 }).width(Length::Fill).style(fill(ground()));
-    let sides = Row::new().push(upright()).push(body).push(upright()).height(Length::Shrink);
-    let foot = container(space().height(1)).width(Length::Fill).style(fill(line()));
+    let foot_of = |_: &Theme| container::Style {
+        background: Some(ground().into()),
+        border: iced::Border { radius: iced::border::Radius::default().bottom(CORNER), ..iced::Border::default() },
+        ..container::Style::default()
+    };
+    let upright = || container(container(space().width(1)).height(Length::Fill).style(fill(line()))).padding(iced::Padding::default().bottom(CORNER));
+    let body = container(rest).padding(iced::Padding { top: 6.0, right: 15.0, bottom: 12.0, left: 15.0 }).width(Length::Fill).style(foot_of);
+    // (The uprights lie over the ground's own edge, so its rounded corners show beyond them.)
+    let sides = iced::widget::stack![body, Row::new().push(upright()).push(space().width(Length::Fill)).push(upright())];
+    let foot = container(container(space().height(1)).width(Length::Fill).style(fill(line()))).padding([0.0, CORNER]);
     Column::new().width(width).push(top).push(sides).push(foot).into()
+}
+
+/// A floating bar that is not made of [`frame`] (the workshop's): the popover's look with the
+/// same corners.
+pub fn plain(theme: &Theme) -> container::Style {
+    let style = theme::popover(theme);
+    container::Style { border: iced::Border { radius: CORNER.into(), ..style.border }, ..style }
 }
 
 #[cfg(test)]
