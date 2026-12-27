@@ -227,6 +227,8 @@ impl Window {
         let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
         let sways = if sways < 100.0 { format!("{sways:.1} hz") } else { format!("{sways:.0} hz") };
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {sways}")));
+        // (A third of the sheet's modes for a third of the work, and the window drawn less often.)
+        let col = col.push(self.choice("eco", "eco"));
         if !self.insert() {
             return col.into();
         }
@@ -237,7 +239,14 @@ impl Window {
 
     fn exciters(&self) -> Element<'_, Msg> {
         let two = self.plate.exciters[1].way != Way::None;
-        let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("how many", "exciters")).push(self.choice("pitch", "pitch"));
+        let mut col = Column::new()
+            .spacing(theme::ITEM_GAP)
+            .push(self.choice("how many", "exciters"))
+            .push(self.choice("notes strike", "notes"))
+            .push(self.choice("pitch", "pitch"));
+        if self.value("pitch") >= 0.5 && self.value("notes") == crate::app::contraption::BY_PLACE {
+            col = col.push(faint("a tuned note has no place: it strikes both".into()));
+        }
         let first = self.pad("exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.pad("exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [

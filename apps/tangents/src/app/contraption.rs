@@ -177,7 +177,7 @@ pub enum ConMsg {
 }
 
 /// The choice of the parameter `notes` that has each note strike a place of its own.
-pub(super) const BY_PLACE: f32 = Notes::Place as usize as f32;
+pub(crate) const BY_PLACE: f32 = Notes::Place as usize as f32;
 
 /// The aura until it is set.
 const AURA: f32 = 0.5;
