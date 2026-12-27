@@ -427,6 +427,36 @@ fn the_bar_lies_under_the_sheet() {
     assert!(l.app.con_seat().is_some());
 }
 
+/// A plate made larger pushes the controls down; made smaller again it leaves them there (they do
+/// not swing with a plate whose size is played); scaling the view puts them back under it.
+#[test]
+fn the_bar_stays_where_a_grown_plate_pushed_it() {
+    let Some((mut l, _d)) = look("plate-open") else { return };
+    let seat = l.app.con_seat().unwrap();
+    let at = |l: &mut Look, size: f32| {
+        l.app.con_set(seat, "t", &[("size", size)]);
+        l.settle(&[]);
+        bar_of(l).y
+    };
+    let first = bar_of(&mut l).y;
+    let grown = at(&mut l, 150.0);
+    assert!(grown > first, "pushed down: {first} -> {grown}");
+    let back = at(&mut l, 15.0);
+    assert_eq!(back, grown, "left where it was pushed");
+    // Under the pointer it does not move, however the plate grows; let go, it is pushed.
+    let on = bar_of(&mut l);
+    l.step(&format!("move={},{}", on.center_x(), on.y + 4.0)).unwrap();
+    assert_eq!(at(&mut l, 300.0), grown, "held under the pointer");
+    l.step("move=20,790").unwrap();
+    l.settle(&[]);
+    assert!(bar_of(&mut l).y > grown, "let go, it is pushed on");
+    // The view scaled down by hand: under the plate as it is seen now.
+    l.app.con_set(seat, "t", &[("size", 15.0)]);
+    l.step("wheel=640,420,-4").unwrap();
+    l.settle(&[]);
+    assert!(bar_of(&mut l).y < grown, "back under it");
+}
+
 /// The device brings its contraption up when it is chosen, added or switched on; the panel's row and
 /// switching it off put it away.
 #[test]
