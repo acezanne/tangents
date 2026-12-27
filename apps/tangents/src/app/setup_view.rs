@@ -4,9 +4,12 @@
 //! ("setup…" by the data folder). Closing it without a choice at a first start is "just run
 //! from here" on the system's data folder, remembered.
 //!
-//! A dialog in the app's own style (a scrim, one quiet column, the settings' grid): the three
-//! choices as LED lines, each unfolding its options; local and portable may both be ticked,
-//! "just run from here" is the line lit when neither is. A choice that cannot be done here is
+//! A page of its own over the whole window: the wordmark at the top, centred and half the window
+//! wide, then one column of three cards, the choices, each with its LED and unfolding its
+//! options (the settings' grid) while chosen; local and portable may both be ticked, "just run
+//! from here" is the card lit when neither is. A local install also offers tg-plate as a plugin
+//! for other music programs: a toggle for each format the system has, each with its folder,
+//! preset to where the system's hosts look (see `setup::plugins`). A choice that cannot be done here is
 //! greyed with the reason. The work runs on its own thread; under the choices its step, a bar and
 //! a cancel (nothing written for a while: said, with the choice to wait on). Closing the app
 //! meanwhile asks first, then stops the work cleanly;
@@ -16,23 +19,41 @@
 //! **Inert in the look-only instance** (and wherever [`SetupState::inert`]): the screen is drawn
 //! from made-up places in its own data folder (see [`look_step`]); nothing is ever done.
 
-use super::settings_panel::{self as sp, group, inset, note};
+use super::settings_panel::{self as sp, inset, note};
 use super::{Message, Tangents};
 use crate::portable::Os;
 use crate::setup::copying::{self, Meter, Size, Told, Watch};
+use crate::setup::plugins::{self, Format, PluginAt};
 use crate::setup::{self, CANCELLED, Chosen, Here, Install, Made, Places, Remembered, Request, What};
 use crate::ui::controls::{action_sm, primary};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM, Typeset as _};
-use iced::widget::{Column, button, column, container, mouse_area, row, space, text, tooltip};
+use crate::ui::wordmark::{self, Wordmark};
+use iced::widget::{Column, button, canvas, column, container, row, space, text, tooltip};
 use iced::{Alignment, Element, Length, Padding, Task};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-/// The panel's widest.
-const W: f32 = 600.0;
+/// The column of cards' widest.
+const W: f32 = 640.0;
+/// The wordmark's share of the window's width, its least and most width, and its width for a
+/// height of one.
+const LOGO_SHARE: f32 = 0.5;
+const LOGO_W: (f32, f32) = (240.0, 900.0);
+const LOGO_ASPECT: f32 = 3.0;
+/// The wordmark's width at which its tube is drawn at the welcome screen's weight (narrower:
+/// thinner, never under [`LOGO_THIN`]).
+const LOGO_FULL: f32 = 760.0;
+const LOGO_THIN: f32 = 0.5;
+/// A card's padding, and a card's title.
+const CARD_PAD: f32 = 12.0;
+const TITLE: f32 = 16.0;
+/// Between cards.
+const CARD_GAP: f32 = 12.0;
+/// The line at rest.
+static REST: wordmark::Bend = [(0.0, 0.0); wordmark::HANDLES.len()];
 
 /// A folder picked by hand, for which line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +62,8 @@ pub enum Pick {
     Data,
     Portable,
     Other,
+    /// Where a plugin format goes.
+    Plugin(Format),
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +79,8 @@ pub enum SetupMsg {
     Here(Here),
     Desktop,
     Menu,
+    /// A plugin format, placed or not.
+    Plugin(Format),
     CopyData,
     Drive(PathBuf),
     Pick(Pick),
@@ -75,6 +100,8 @@ pub enum SetupMsg {
     /// Closing the app while it works: stop it and quit, or stay.
     QuitYes,
     QuitNo,
+    /// Nothing (the wordmark's picture, pressed).
+    Still,
 }
 
 /// A run's progress, shared with its thread.
@@ -130,6 +157,16 @@ pub struct Finished {
     pub in_way: Vec<PathBuf>,
 }
 
+/// A plugin format on the screen: whether it is placed, and in which folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginPick {
+    pub format: Format,
+    pub on: bool,
+    pub at: Option<PathBuf>,
+    /// This copy of the app carries it (without: greyed, never placed).
+    pub have: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct SetupState {
     pub open: bool,
@@ -146,6 +183,8 @@ pub struct SetupState {
     pub data: Option<PathBuf>,
     pub desktop: bool,
     pub menu: bool,
+    /// The plugin formats this system has, as chosen (placed with a local install).
+    pub plugins: Vec<PluginPick>,
     pub portable: bool,
     pub at: Option<PathBuf>,
     pub copy_data: bool,
@@ -162,6 +201,7 @@ pub struct SetupState {
     pub removing: Option<Vec<Made>>,
     /// Why each choice cannot be done here (worked out on each change, not each frame).
     pub why_local: Vec<String>,
+    pub why_plugins: Vec<String>,
     pub why_portable: Vec<String>,
     pub why_here: Vec<String>,
     /// Sizes: the app, the data folder (a copy of it).
@@ -183,7 +223,14 @@ impl SetupState {
         });
         let portable = (self.portable && self.at.is_some())
             .then(|| setup::Portable { at: self.at.clone().unwrap_or_default(), copy_from: self.copy_data.then(|| self.data_now.clone()).flatten() });
-        Request { local, portable, here: self.here.clone() }
+        let plugins = if self.local { self.plugins_asked() } else { Vec::new() };
+        Request { local, plugins, portable, here: self.here.clone() }
+    }
+
+    /// The plugins ticked, each with its folder.
+    fn plugins_asked(&self) -> Vec<PluginAt> {
+        let asked = self.plugins.iter().filter(|k| k.on && k.have);
+        asked.filter_map(|k| Some(PluginAt { format: k.format, folder: k.at.clone()? })).collect()
     }
 
     fn running(&self) -> bool {
@@ -205,6 +252,8 @@ impl SetupState {
             menu: false,
         });
         self.why_local = why(&setup::plan_local(&l, &p));
+        let asked = self.plugins_asked();
+        self.why_plugins = if asked.is_empty() { Vec::new() } else { why(&plugins::plan_plugins(&asked, &p)) };
         let copy = r.portable.or_else(|| self.at.clone().map(|at| setup::Portable { at, copy_from: None })).map(|pt| setup::plan_portable(&pt, &p));
         self.why_portable = copy.as_ref().map(why).unwrap_or_default();
         self.slow = copy.and_then(|c| setup::slow_words(&c.ok()?, &p));
@@ -216,7 +265,7 @@ impl SetupState {
     /// Whether "set up" can go.
     fn ready(&self) -> bool {
         let none = !self.local && !self.portable;
-        let local = !self.local || self.why_local.is_empty();
+        let local = !self.local || (self.why_local.is_empty() && self.why_plugins.is_empty());
         let portable = !self.portable || (self.at.is_some() && self.why_portable.is_empty());
         let here = !none || self.why_here.is_empty();
         local && portable && here && !self.running()
@@ -249,6 +298,7 @@ impl Tangents {
                 self.setup.quit = Quit::Then;
             }
             SetupMsg::QuitNo => self.setup.quit = Quit::No,
+            SetupMsg::Still => return Task::none(),
             m => self.setup_choose(m),
         }
         // (Nothing is looked up on a drive being written to.)
@@ -271,6 +321,14 @@ impl Tangents {
             data: remembered.as_ref().and_then(|r| r.data.clone()).or_else(|| places.system_root.clone()),
             desktop: places.os == Os::Windows,
             menu: places.os != Os::Mac,
+            plugins: places
+                .plugin_formats()
+                .into_iter()
+                .map(|format| {
+                    let have = places.plugin(format).is_some();
+                    PluginPick { format, on: have, at: places.default_plugin_folder(format), have }
+                })
+                .collect(),
             here: if data.as_deref().is_some_and(crate::portable::is) { Here::ThisFolder } else { Here::System },
             sizes: (
                 places.source().map(|s| setup::size_of(&s, setup::How::Plain)).unwrap_or(0),
@@ -323,12 +381,22 @@ impl Tangents {
             }
             SetupMsg::Desktop => s.desktop = !s.desktop,
             SetupMsg::Menu => s.menu = !s.menu,
+            SetupMsg::Plugin(f) => {
+                if let Some(k) = s.plugins.iter_mut().find(|k| k.format == f) {
+                    k.on = !k.on && k.have;
+                }
+            }
             SetupMsg::CopyData => s.copy_data = !s.copy_data,
             SetupMsg::Drive(d) => s.at = Some(d),
             SetupMsg::Picked(which, Some(d)) => match which {
                 Pick::Program => s.program = Some(d),
                 Pick::Data => s.data = Some(d),
                 Pick::Portable => s.at = Some(d),
+                Pick::Plugin(f) => {
+                    if let Some(k) = s.plugins.iter_mut().find(|k| k.format == f) {
+                        k.at = Some(d);
+                    }
+                }
                 Pick::Other => {
                     (s.local, s.portable) = (false, false);
                     s.here = Here::Other(d);
@@ -348,6 +416,9 @@ impl Tangents {
             Pick::Data => "where tangents keeps its files",
             Pick::Portable => "the drive or folder for a portable copy",
             Pick::Other => "where tangents keeps its files",
+            Pick::Plugin(Format::Clap) => "where the clap plugin goes",
+            Pick::Plugin(Format::Vst3) => "where the vst3 plugin goes",
+            Pick::Plugin(Format::Au) => "where the au plugin goes",
         };
         let dialog = rfd::AsyncFileDialog::new().set_title(title);
         Task::perform(async move { dialog.pick_folder().await.map(|h| h.path().to_path_buf()) }, move |p| Message::Setup(SetupMsg::Picked(which, p)))
@@ -461,7 +532,7 @@ impl Tangents {
         self.status = Some((line, std::time::Instant::now()));
     }
 
-    /// The setup screen, while open (a layer over every screen; nothing while closed).
+    /// The setup screen, while open (a page over every screen; nothing while closed).
     pub(crate) fn setup_layer(&self) -> Element<'_, Message> {
         if !self.setup.open {
             return space().width(0).height(0).into();
@@ -470,31 +541,60 @@ impl Tangents {
         let close = crate::ui::menu::icon_button(Icon::Reset, 11.0, (!self.setup.running()).then(|| k(SetupMsg::Close)), false);
         let close =
             tooltip(close, container(text("close  esc").type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(4);
-        let title = text("setup").type_size(20.0).font(theme::name()).color(theme::text());
-        let top = row![title, space().width(Length::Fill), close].align_y(Alignment::Center);
-        let body =
-            theme::scroll(container(self.setup_body()).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })).height(Length::Shrink);
-        let panel = container(column![top, body].spacing(12)).padding(theme::PANEL_PAD).width(Length::Fill).max_width(W).style(theme::dialog);
-        let scrim =
-            mouse_area(container(space()).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
-                background: Some(iced::Background::Color(theme::scrim())),
-                ..container::Style::default()
-            }))
-            .on_press(k(SetupMsg::Close));
-        iced::widget::stack![scrim, container(panel).center(Length::Fill).padding(48)].into()
-    }
-
-    fn setup_body(&self) -> Element<'_, Message> {
-        let s = &self.setup;
-        let intro = if s.first {
-            "welcome. where should tangents live on this computer, and where should it keep your work? closing this runs it from here, files in the system's usual place. setup stays in settings → help & credits."
+        let window = self.view.window_size();
+        // (Half the window, whatever its size; a window not measured yet counts as a small one.)
+        let logo_w = (if window.width > 0.0 { window.width * LOGO_SHARE } else { LOGO_W.0 }).clamp(LOGO_W.0, LOGO_W.1);
+        let weight = (logo_w / LOGO_FULL).clamp(LOGO_THIN, 1.0);
+        let mark = Wordmark {
+            bend: &REST,
+            phase: self.gallery.mark.phase,
+            handles: false,
+            weight,
+            glow: None,
+            window: iced::Size::ZERO,
+            seen: None,
+            away: false,
+        };
+        let logo: Element<'_, wordmark::MarkInput> = canvas(mark).width(logo_w).height(logo_w / LOGO_ASPECT).into();
+        // (A still picture here: what it says goes nowhere.)
+        let logo = iced::widget::opaque(logo.map(|_| Message::Setup(SetupMsg::Still)));
+        let words = if self.setup.first {
+            "welcome. where should tangents live on this computer, and where should it keep your work?"
         } else {
             "where tangents lives on this computer, and where it keeps your work."
         };
-        let mut all =
-            vec![inset(text(intro).type_size(TEXT_SM).color(theme::text_dim())), self.setup_local(), self.setup_portable(), self.setup_here()];
+        let title = text("setup").type_size(TEXT_SM).font(theme::heading()).color(theme::text_faint());
+        let intro = container(text(words).type_size(TEXT_MD).color(theme::text_dim()).center()).max_width(W * 0.75);
+        let head = column![logo, space().height(4), title, intro].spacing(8).align_x(Alignment::Center).width(Length::Fill);
+        let body = container(self.setup_body()).width(Length::Fill).max_width(W);
+        let page = column![head, body].spacing(28).align_x(Alignment::Center).width(Length::Fill);
+        let page = theme::scroll(
+            container(page).padding(Padding { top: 36.0, right: 24.0 + theme::SCROLL_GUTTER, bottom: 48.0, left: 24.0 }).center_x(Length::Fill),
+        );
+        let ground = container(page).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
+            background: Some(iced::Background::Color(theme::background())),
+            ..container::Style::default()
+        });
+        let corner = container(close).padding(theme::PANEL_PAD).align_right(Length::Fill);
+        iced::widget::stack![iced::widget::opaque(ground), corner].into()
+    }
+
+    fn setup_body(&self) -> Element<'_, Message> {
+        let mut all = vec![self.setup_local(), self.setup_portable(), self.setup_here()];
+        if self.setup.first {
+            all.push(
+                container(
+                    text("closing this runs tangents from here, its files in the system's usual place. setup stays in settings → help & credits.")
+                        .type_size(TEXT_SM)
+                        .color(theme::text_faint())
+                        .center(),
+                )
+                .center_x(Length::Fill)
+                .into(),
+            );
+        }
         all.push(self.setup_foot());
-        Column::with_children(all).spacing(sp::GROUP_GAP - 4.0).width(Length::Fill).into()
+        Column::with_children(all).spacing(CARD_GAP).width(Length::Fill).into()
     }
 
     fn shown(&self, p: &Path) -> String {
@@ -506,7 +606,7 @@ impl Tangents {
         let k = |m: SetupMsg| Message::Setup(m);
         let os = s.places.as_ref().map_or(Os::this(), |p| p.os);
         let blocked = !s.why_local.is_empty();
-        let mut rows = vec![choice("install on this computer", s.local, (!blocked || s.local).then(|| k(SetupMsg::Local)))];
+        let mut rows = Vec::new();
         if s.local {
             let program = s.program.as_deref().map(|p| self.shown(&program_path(os, p))).unwrap_or_else(|| "—".into());
             rows.push(path_row("program", program, k(SetupMsg::Pick(Pick::Program))));
@@ -524,15 +624,47 @@ impl Tangents {
                 Os::Mac => rows.push(note("copied to applications (your own, if the shared one cannot be written to). macos may ask you to confirm opening it the first time.")),
             }
             rows.push(note(format!("needs about {}{}", setup::mb(s.sizes.0), free_words(s.free.0))));
+            rows.extend(self.setup_plugins());
         }
         rows.extend(reasons(&s.why_local));
-        group("local install", rows)
+        card(
+            "install on this computer",
+            "a copy in the system's place for programs, ready to open like any other",
+            s.local,
+            (!blocked || s.local).then(|| k(SetupMsg::Local)),
+            rows,
+        )
+    }
+
+    /// A local install's plugins: a line for each format this system has, its toggle and its
+    /// folder (greyed, and said, when this copy of the app carries none).
+    fn setup_plugins(&self) -> Vec<Element<'_, Message>> {
+        let s = &self.setup;
+        let k = |m: SetupMsg| Message::Setup(m);
+        if s.plugins.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = vec![space().height(4).into(), sp::heading("tg-plate as a plugin")];
+        let have = s.plugins.iter().any(|p| p.have);
+        for p in &s.plugins {
+            let folder = p.at.as_deref().map(|d| self.shown(&d.join(p.format.file()))).unwrap_or_else(|| "—".into());
+            let toggle = p.have.then(|| k(SetupMsg::Plugin(p.format)));
+            let change = (p.have && p.on).then(|| k(SetupMsg::Pick(Pick::Plugin(p.format))));
+            rows.push(plugin_row(p.format.label(), p.on, folder, toggle, change));
+        }
+        rows.push(note(if have {
+            "the plate as an effect and as an instrument in other music programs. they find it at their next scan."
+        } else {
+            "this copy of tangents has no plugins with it."
+        }));
+        rows.extend(reasons(&s.why_plugins));
+        rows
     }
 
     fn setup_portable(&self) -> Element<'_, Message> {
         let s = &self.setup;
         let k = |m: SetupMsg| Message::Setup(m);
-        let mut rows = vec![choice("make a portable copy", s.portable, Some(k(SetupMsg::Portable)))];
+        let mut rows = Vec::new();
         if s.portable {
             if s.drives.is_empty() {
                 rows.push(sub(dim_line("no removable drive found")));
@@ -557,14 +689,14 @@ impl Tangents {
             rows.extend(s.slow.clone().map(note));
             rows.extend(reasons(&s.why_portable));
         }
-        group("portable", rows)
+        card("make a portable copy", "tangents and its files in one folder on a drive, to carry along", s.portable, Some(k(SetupMsg::Portable)), rows)
     }
 
     fn setup_here(&self) -> Element<'_, Message> {
         let s = &self.setup;
         let k = |m: SetupMsg| Message::Setup(m);
         let on = !s.local && !s.portable;
-        let mut rows = vec![choice("nothing installed", on, Some(k(SetupMsg::RunHere)))];
+        let mut rows = Vec::new();
         if on {
             let p = s.places.as_ref();
             let beside = p.and_then(Places::beside).map(|b| self.shown(&b.join(crate::portable::DIR))).unwrap_or_default();
@@ -587,7 +719,7 @@ impl Tangents {
                 rows.extend(reasons(&s.why_here));
             }
         }
-        group("just run from here", rows)
+        card("just run from here", "nothing installed: only where the files are kept", on, Some(k(SetupMsg::RunHere)), rows)
     }
 
     /// Under the choices: the say-so, the progress, the result, removal, and the button.
@@ -613,7 +745,7 @@ impl Tangents {
             ));
         }
         rows.extend(self.setup_remove_rows());
-        group("", rows)
+        Column::with_children(rows).spacing(sp::ROW_GAP).padding(Padding { top: 6.0, ..Padding::ZERO }).into()
     }
 
     /// The work under way: its step, how far it is, and the ways out of it.
@@ -681,6 +813,7 @@ impl Tangents {
                 What::Pointer => "data folder pointer",
                 What::Data => "data folder",
                 What::MovedAside => "moved aside, kept",
+                What::Plugin => "plugin",
             };
             rows.push(note(format!("{what} · {}", self.shown(&m.path))));
         }
@@ -754,11 +887,14 @@ fn work(req: &Request, places: &Places, aside: bool, w: &Watch) -> Finished {
     for (kind, plan) in parts {
         let program = plan.program.clone();
         let out = setup::run(&plan, places.os, sys, aside, w);
+        // (Its plugins are the local install's: removed with it.)
+        let recorded = if kind == setup::PLUGINS { "local" } else { kind };
         if kind != "here" && !out.made.is_empty() {
-            r.installs.push(Install { kind: kind.into(), when: when.clone(), made: out.made.clone() });
+            r.installs.push(Install { kind: recorded.into(), when: when.clone(), made: out.made.clone() });
         }
         done.at = match &req.portable {
             Some(pt) if kind == "portable" => Some(pt.at.join(setup::APP_DIR)),
+            _ if kind == setup::PLUGINS => done.at.take(),
             _ => program.clone(),
         };
         done.program = done.program.or(program);
@@ -819,9 +955,30 @@ fn program_path(os: Os, at: &Path) -> PathBuf {
     }
 }
 
-/// A choice's line: its LED and words; greyed (no press) when it cannot be done here.
-fn choice<'a>(words: &'static str, on: bool, press: Option<Message>) -> Element<'a, Message> {
+/// A choice's card: its LED, its name and a line about it (the whole head is the toggle; greyed,
+/// no press, when it cannot be done here), its options under them while it has any. Lit in the
+/// accent while chosen.
+fn card<'a>(name: &'static str, about: &'static str, on: bool, press: Option<Message>, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     let enabled = press.is_some();
+    let dimmed = |c: iced::Color| if enabled { c } else { theme::fade(c, crate::ui::controls::DISABLED) };
+    let words = column![
+        text(name).type_size(TITLE).font(theme::name()).color(dimmed(if on { theme::text() } else { theme::text_dim() })),
+        text(about).type_size(TEXT_SM).color(dimmed(theme::text_faint())),
+    ]
+    .spacing(2);
+    let line = row![crate::ui::controls::led(on, theme::accent(), enabled), words].spacing(12).align_y(Alignment::Center);
+    let head = button(line).padding([6.0, sp::INSET]).width(Length::Fill).style(crate::ui::controls::toggle_style(false)).on_press_maybe(press);
+    let mut all = column![head].spacing(sp::ROW_GAP + 2.0);
+    if !rows.is_empty() {
+        all = all.push(Column::with_children(rows).spacing(sp::ROW_GAP).padding(Padding { bottom: 4.0, ..Padding::ZERO }));
+    }
+    container(all).padding(CARD_PAD).width(Length::Fill).style(if on { theme::card_lit } else { theme::card }).into()
+}
+
+/// A plugin format's line: its toggle in the label column, where it goes, and "change…"
+/// (greyed without a press: this copy carries none).
+fn plugin_row<'a>(label: &'static str, on: bool, path: String, toggle: Option<Message>, change: Option<Message>) -> Element<'a, Message> {
+    let enabled = toggle.is_some();
     let ink = if !enabled {
         theme::fade(theme::text_dim(), crate::ui::controls::DISABLED)
     } else if on {
@@ -830,8 +987,12 @@ fn choice<'a>(words: &'static str, on: bool, press: Option<Message>) -> Element<
         theme::text_dim()
     };
     let line =
-        row![crate::ui::controls::led(on, theme::accent(), enabled), text(words).type_size(TEXT_MD).color(ink)].spacing(8).align_y(Alignment::Center);
-    button(line).padding([4.0, sp::INSET]).width(Length::Fill).style(crate::ui::controls::toggle_style(on)).on_press_maybe(press).into()
+        row![crate::ui::controls::led(on, theme::accent(), enabled), text(label).type_size(TEXT_MD).color(ink)].spacing(8).align_y(Alignment::Center);
+    let led = button(line).padding([4.0, sp::INSET]).width(sp::LABEL_W).style(crate::ui::controls::toggle_style(on)).on_press_maybe(toggle);
+    let place = text(path).type_size(TEXT_SM).color(if on && enabled { theme::text() } else { theme::text_faint() }).width(Length::Fill);
+    container(row![led, place, action_sm("change…", change, TEXT_SM)].spacing(sp::COL_GAP).align_y(Alignment::Center))
+        .padding(Padding { right: sp::INSET, ..Padding::ZERO })
+        .into()
 }
 
 /// A path and its "change…".
@@ -878,7 +1039,7 @@ fn look_little(_: &Path) -> Option<u64> {
 }
 
 /// Made-up places in the look-only instance's own folder: an applications folder, a home, a
-/// drive called stick, and the app (a few files) in downloads. Shown as if at `/`.
+/// drive called stick, and the app (a few files, its plugins among them) in downloads. Shown as if at `/`.
 fn look_places() -> Places {
     let Some(base) = crate::isolation::root().map(|r| r.join("setup-look")) else { return Places::nowhere() };
     let home = base.join("Users/you");
@@ -892,6 +1053,12 @@ fn look_places() -> Places {
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::write(&app, vec![0u8; 180 * 1024]);
     }
+    // (The plugins it carries: a file each will do.)
+    let carried = base.join("Users/you/Downloads/tangents.app/Contents/Resources").join(plugins::DIR);
+    let _ = std::fs::create_dir_all(&carried);
+    for f in Format::ALL {
+        let _ = std::fs::write(carried.join(f.file()), [0u8; 16]);
+    }
     let h = home.display().to_string();
     let env = move |k: &str| (k == "HOME" || k == "USERPROFILE").then(|| h.clone());
     let mut p = Places::for_os(Os::Mac, env, Some(app));
@@ -902,7 +1069,7 @@ fn look_places() -> Places {
     p
 }
 
-/// The look steps (`msg=setup`, `setup:first`, `setup:<local|portable|both|here-folder|
+/// The look steps (`msg=setup`, `setup:first`, `setup:<local|local-bare|portable|both|here-folder|
 /// here-other|none|progress|slow|stalled|quit|failed|confirm|done|remove>`): the screen on the made-up places.
 pub fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     let what = if name == "setup" { "" } else { name.strip_prefix("setup:")? };
@@ -914,6 +1081,13 @@ pub fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     match what {
         "" | "first" => {}
         "local" => s.local = true,
+        "local-bare" => {
+            // A copy of the app without its plugins.
+            s.local = true;
+            for k in &mut s.plugins {
+                (k.on, k.have) = (false, false);
+            }
+        }
         "portable" => (s.portable, s.copy_data) = (true, true),
         "both" => (s.local, s.portable) = (true, true),
         "here-folder" => s.here = Here::ThisFolder,
@@ -1110,6 +1284,53 @@ mod tests {
         assert!(!prog.exists() && !dir.join("home/.local/share/applications/tangents.desktop").exists());
         assert!(sys.exists(), "the data folder stays");
         assert!(Remembered::read(&sys).unwrap().local_made().is_empty());
+    }
+
+    /// A copy of the app that carries plugins offers them with a local install, ticked, each in
+    /// its system folder; an unticked format is not placed, a folder that cannot be written to
+    /// holds "set up" back, and removing the install takes the plugins along.
+    #[test]
+    fn a_local_install_places_the_plugins_ticked() {
+        let dir = TempDir::new("tangents-setup-screen-plugins");
+        for f in [
+            "dl/tangents/bin/tangents",
+            "dl/tangents/Resources/plugins/tangents.clap",
+            "dl/tangents/Resources/plugins/tangents.vst3/Contents/tangents.so",
+        ] {
+            std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let mut a = app();
+        let mut p = places(&dir);
+        p.exe = Some(dir.join("dl/tangents/bin/tangents"));
+        a.setup_open(p, None, false, false);
+        let picks: Vec<(Format, bool)> = a.setup.plugins.iter().map(|k| (k.format, k.on)).collect();
+        assert_eq!(picks, [(Format::Clap, true), (Format::Vst3, true)]);
+        assert!(a.setup.request().plugins.is_empty(), "none without a local install");
+        let _ = a.update(Message::Setup(SetupMsg::Local));
+        let _ = a.update(Message::Setup(SetupMsg::Plugin(Format::Vst3)));
+        // Somewhere that cannot be written to: said, and nothing goes.
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(dir.join("closed")).unwrap();
+        std::fs::set_permissions(dir.join("closed"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let _ = a.update(Message::Setup(SetupMsg::Picked(Pick::Plugin(Format::Clap), Some(dir.join("closed")))));
+        let (why, ready, local) = (a.setup.why_plugins.clone(), a.setup.ready(), a.setup.why_local.clone());
+        std::fs::set_permissions(dir.join("closed"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!why.is_empty() && !ready, "{why:?}");
+        assert!(local.is_empty(), "the install itself is not greyed for it");
+        let own = dir.join("my plugins");
+        let _ = a.update(Message::Setup(SetupMsg::Picked(Pick::Plugin(Format::Clap), Some(own.clone()))));
+        assert!(a.setup.ready(), "{:?}", a.setup.why_plugins);
+        let _ = a.update(Message::Setup(SetupMsg::Go));
+        wait(&mut a);
+        let done = a.setup.done.clone().unwrap();
+        assert_eq!(done.error, None);
+        assert_eq!(done.program, Some(dir.join("home/.local/opt/tangents/bin/tangents")), "the program is still the one to open");
+        assert!(own.join("tangents.clap").exists() && !dir.join("home/.vst3").exists(), "the ticked format only, where chosen");
+        let _ = a.update(Message::Setup(SetupMsg::Remove));
+        assert!(a.setup.removing.clone().unwrap().iter().any(|m| m.path == own.join("tangents.clap")), "listed before it goes");
+        let _ = a.update(Message::Setup(SetupMsg::RemoveYes));
+        assert!(!own.join("tangents.clap").exists());
     }
 
     #[test]

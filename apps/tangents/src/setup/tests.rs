@@ -321,6 +321,7 @@ fn portable_and_run_from_here_on_each_system() {
     let p = places_in(base, Os::Other, "dl/tangents");
     let r = Request {
         local: Some(Local { program: "/b/opt".into(), data: p.system_root.clone().unwrap(), desktop: false, menu: false }),
+        plugins: Vec::new(),
         portable: Some(Portable { at: "/b/Volumes/Stick".into(), copy_from: None }),
         here: Here::ThisFolder,
     };
@@ -766,4 +767,95 @@ fn the_copy_tool_never_outlives_the_copy() {
     made("echo \"ditto: $2/a.wav: No space left on device\" >&2; exit 1");
     let e = by_tool(&dir.join("src"), &to, all, &w).unwrap_err();
     assert_eq!(e, format!("{}/a.wav: No space left on device", dir.join("src").display()));
+}
+
+/// Each system's plugin folders: Audio Units on macOS only, a folder of the owner's own
+/// wherever the system has one, and on Windows the shared folders first, passed over for the
+/// owner's when they cannot be written to.
+#[test]
+fn plugin_folders_are_the_systems_own() {
+    use plugins::Format;
+    let mac = Places::for_os(Os::Mac, env_of(&[("HOME", "/Users/u")]), None);
+    assert_eq!(mac.plugin_formats(), Format::ALL);
+    let first = |p: &Places, f: Format| p.plugin_folders.iter().find(|(g, _)| *g == f).map(|(_, d)| d.clone()).unwrap();
+    for f in Format::ALL {
+        assert!(first(&mac, f).starts_with("/Users/u/Library/Audio/Plug-Ins"), "{f:?}: the owner's own first");
+    }
+    let lin = Places::for_os(Os::Other, env_of(&[("HOME", "/home/u")]), None);
+    assert_eq!(lin.plugin_formats(), [Format::Clap, Format::Vst3]);
+
+    let dir = TempDir::new("tangents-setup-plugin-folders");
+    let b = |s: &str| dir.join(s).display().to_string();
+    let win = Places::for_os(Os::Windows, env_of(&[("COMMONPROGRAMFILES", &b("Common Files")), ("LOCALAPPDATA", &b("Local"))]), None);
+    assert_eq!(win.plugin_formats(), [Format::Clap, Format::Vst3]);
+    std::fs::create_dir_all(dir.join("Local")).unwrap();
+    std::fs::create_dir_all(dir.join("Common Files")).unwrap();
+    assert!(win.default_plugin_folder(Format::Vst3).unwrap().starts_with(dir.join("Common Files")), "shared, where it can be written to");
+    // The shared folder closed to this user, as it is without an administrator.
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(dir.join("Common Files"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let own = win.default_plugin_folder(Format::Vst3).unwrap();
+    std::fs::set_permissions(dir.join("Common Files"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(own.starts_with(dir.join("Local")), "else the owner's own");
+}
+
+/// The plugins a local install places: each format into its folder from the app's own
+/// resources; one of an older build there is moved aside under a name no host scans, another
+/// maker's plugins are left alone, and removing the install removes only tangents' own.
+#[test]
+fn plugins_are_placed_with_a_local_install_and_removed_with_it() {
+    use plugins::{Format, PluginAt, plan_plugins};
+    let dir = TempDir::new("tangents-setup-plugins");
+    write(&dir.join("dl/tangents/bin/tangents"), "exe");
+    write(&dir.join("dl/tangents/Resources/plugins/tangents.clap"), "the clap plugin");
+    write(&dir.join("dl/tangents/Resources/plugins/tangents.vst3/Contents/x86_64-linux/tangents.so"), "the vst3 plugin");
+    let p = places_in(&dir, Os::Other, "dl/tangents/bin/tangents");
+    let sys = p.system_root.clone().unwrap();
+    assert!(p.plugin(Format::Clap).is_some() && p.plugin(Format::Vst3).is_some() && p.plugin(Format::Au).is_none());
+    let at = |format: Format| PluginAt { format, folder: p.default_plugin_folder(format).unwrap() };
+    // A format this copy does not carry is refused, not passed over in silence.
+    assert!(plan_plugins(&[PluginAt { format: Format::Au, folder: dir.join("au") }], &p).is_err());
+
+    let r = Request {
+        local: Some(Local { program: p.programs[0].clone(), data: sys.clone(), desktop: false, menu: false }),
+        plugins: vec![at(Format::Clap), at(Format::Vst3)],
+        ..Request::default()
+    };
+    let parts = plans(&r, &p).unwrap();
+    assert_eq!(parts.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), ["local", PLUGINS]);
+    assert!(
+        plans(&Request { local: None, portable: Some(Portable { at: dir.join("stick"), copy_from: None }), ..r.clone() }, &p)
+            .unwrap()
+            .iter()
+            .all(|(k, _)| *k != PLUGINS),
+        "only with a local install"
+    );
+    let plan = &parts[1].1;
+    assert!(problems(plan, &p).is_empty(), "{:?}", problems(plan, &p));
+
+    // An older build's plugin and another maker's are in the clap folder already.
+    let clap = dir.join("home/.clap");
+    write(&clap.join("tangents.clap"), "an older build");
+    write(&clap.join("other.clap"), "another maker's");
+    assert_eq!(conflicts(plan), [clap.join("tangents.clap")]);
+    let out = run(plan, Os::Other, Some(&sys), true, &quiet());
+    assert_eq!(out.error, None);
+    assert_eq!(std::fs::read_to_string(clap.join("tangents.clap")).unwrap(), "the clap plugin");
+    assert!(dir.join("home/.vst3/tangents.vst3/Contents/x86_64-linux/tangents.so").exists());
+    let aside = out.made.iter().find(|m| m.what == What::MovedAside).unwrap();
+    assert_eq!(std::fs::read_to_string(&aside.path).unwrap(), "an older build", "kept");
+    assert!(aside.path.extension().is_some_and(|e| e != "clap"), "{}: a host must not take it for a plugin", aside.path.display());
+    // Again: they are there as carried, nothing is in the way.
+    assert!(conflicts(plan).is_empty());
+
+    let r = Remembered { installs: vec![Install { kind: "local".into(), when: "now".into(), made: out.made.clone() }], ..Remembered::default() };
+    let listed = r.local_made();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    let left = remove(&listed);
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!clap.join("tangents.clap").exists() && !dir.join("home/.vst3/tangents.vst3").exists());
+    assert!(clap.join("other.clap").exists() && aside.path.exists() && dir.join("home/.vst3").is_dir(), "the folders and what else is in them stay");
+    // Only a plugin named as tangents' are is ever removed as one.
+    assert_eq!(remove(&[Made { path: clap.join("other.clap"), what: What::Plugin }]).len(), 1);
+    assert!(clap.join("other.clap").exists());
 }
