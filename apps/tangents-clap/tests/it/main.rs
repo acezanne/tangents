@@ -192,3 +192,63 @@ fn a_host_keeps_the_settings_and_brings_them_back() {
         assert!(x == y, "block {block} differs");
     }
 }
+
+mod as_vst3 {
+    //! The same library in a VST3 bundle, through tangents' own VST3 host: what `clap-wrapper`
+    //! makes of the CLAP plugins.
+
+    use super::{BLOCK, built, sound};
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    /// The classes of the library packed as `tangents.vst3` (as `bundle.sh` packs it).
+    fn classes() -> &'static [soundcraft_vst3_host::Vst3Descriptor] {
+        static CLASSES: OnceLock<Vec<soundcraft_vst3_host::Vst3Descriptor>> = OnceLock::new();
+        CLASSES.get_or_init(|| {
+            let (name, inside, as_name) = if cfg!(target_os = "macos") {
+                ("libtangents_clap.dylib", "Contents/MacOS".to_string(), "tangents")
+            } else if cfg!(windows) {
+                ("tangents_clap.dll", format!("Contents/{}-win", std::env::consts::ARCH), "tangents.vst3")
+            } else {
+                ("libtangents_clap.so", format!("Contents/{}-linux", std::env::consts::ARCH), "tangents.so")
+            };
+            let built = built(name).expect("the built library");
+            let bundle: PathBuf =
+                Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("tangents-vst3-install-{}", std::process::id())).join("tangents.vst3");
+            let _ = std::fs::remove_dir_all(&bundle);
+            std::fs::create_dir_all(bundle.join(&inside)).unwrap();
+            std::fs::copy(&built, bundle.join(&inside).join(as_name)).unwrap();
+            let dir = bundle.parent().unwrap();
+            assert_eq!(soundcraft_vst3_host::add_search_dir(dir), tangents_clap::kinds::KINDS.len(), "the host finds both in the bundle");
+            soundcraft_vst3_host::scan_paths(&[dir.to_path_buf()])
+        })
+    }
+
+    #[test]
+    fn both_plugins_are_there_an_effect_and_an_instrument() {
+        let classes = classes();
+        assert_eq!(classes.len(), tangents_clap::kinds::KINDS.len(), "{classes:?}");
+        let named = |name: &str| classes.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no {name} among {classes:?}"));
+        assert!(!named("tg-plate").is_instrument);
+        assert!(named("tg-plate (instrument)").is_instrument);
+        assert_ne!(named("tg-plate").class_id, named("tg-plate (instrument)").class_id);
+    }
+
+    #[test]
+    fn the_effect_rings_on_after_the_sound_and_shows_its_parameters() {
+        let class = classes().iter().find(|c| !c.is_instrument).unwrap();
+        let mut p = soundcraft_vst3_host::instantiate(&class.id).unwrap();
+        p.prepare(48_000.0, BLOCK, 2);
+        let shown = soundcraft_vst3_host::plugin_info(&class.id).map_or(0, |i| i.params.len());
+        assert!(shown > 10, "{shown} parameters");
+        let mut io = sound(BLOCK);
+        p.process(&mut io, BLOCK);
+        let mut rest = vec![vec![0.0_f32; BLOCK]; 2];
+        for _ in 0..8 {
+            rest.iter_mut().for_each(|c| c.fill(0.0));
+            p.process(&mut rest, BLOCK);
+        }
+        let peak = rest.iter().flatten().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak > 1e-5, "the plate still rings: {peak}");
+    }
+}

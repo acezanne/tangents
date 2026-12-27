@@ -36,11 +36,19 @@
 //! library) opened inside the host's by `iced_baseview`. [`ffi`] is CLAP's C interface over
 //! them, and the only module with `unsafe` code. A further device is a row in [`kinds::KINDS`].
 //!
+//! **As VST3 and as Audio Units.** The same library is those too: `clap-wrapper` (its C++ and
+//! the two formats' SDKs, compiled into the library) answers a VST3 or an Audio Unit host and
+//! hands everything on to the CLAP plugins (`ffi::wrapped`), so nothing is written twice.
+//! Packed, they are `tangents.vst3` and, on macOS only, `tangents.component`. A VST3 class's id
+//! is made by the wrapper from the plugin's CLAP id; an Audio Unit's type, subtype and maker's
+//! code are in `bundle.sh`. None of them may change once given out.
+//!
 //! A parameter change takes hold at the start of the block it arrives in, not at its sample.
 //!
 //! **To try it.** `cargo build --release -p tangents-clap`, then `apps/tangents-clap/bundle.sh
-//! --install`: the library packed as `tangents.clap` and copied to this user's CLAP folder, where
-//! hosts find it at their next scan. tangents itself is such a host.
+//! --install`: the library packed as `tangents.clap`, `tangents.vst3` and (macOS)
+//! `tangents.component` and copied to this user's plugin folders, where hosts find them at their
+//! next scan. tangents itself is such a host.
 
 pub mod device;
 #[allow(unsafe_code)]
@@ -51,3 +59,4 @@ pub mod state;
 pub mod window;
 
 pub use ffi::clap_entry;
+pub use ffi::wrapped::*;

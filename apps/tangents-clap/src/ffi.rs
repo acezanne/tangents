@@ -56,6 +56,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex};
 
 mod gui;
+pub mod wrapped;
 
 // ---- what a host is told there is ------------------------------------------------------------
 
