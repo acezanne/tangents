@@ -1,8 +1,8 @@
 #!/bin/sh
 # Packs the release build as tangents.app (macOS), with its icon and its own microphone
 # permission. Run after `cargo build --release -p tangents`. The app goes to target/release/.
-# TANGENTS_BIN names another binary to pack (a universal one, say) and TANGENTS_APP where the
-# app goes; TANGENTS_SIGN=skip leaves it unsigned for a later signing step.
+# TANGENTS_BIN names another binary to pack (a universal one, say), TANGENTS_APP where the
+# app goes and TANGENTS_PLUGINS the folder of plugins to put in it; TANGENTS_SIGN=skip leaves it unsigned for a later signing step.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -47,6 +47,18 @@ rm -rf "$app/Contents/Resources/fonts"
 if [ -d "$here/assets/fonts-trial" ]; then
   cp -R "$here/assets/fonts-trial" "$app/Contents/Resources/fonts"
 fi
+# The plugins (tg-plate as CLAP, VST3 and Audio Units), as apps/tangents-clap/bundle.sh packs and
+# signs them, when they are built: setup's local install offers to place them (see
+# src/setup/plugins.rs); without them it says this copy has none. TANGENTS_PLUGINS names the
+# folder they are in (target/release/ by default).
+rm -rf "$app/Contents/Resources/plugins"
+plugins="${TANGENTS_PLUGINS:-$root/target/release}"
+for p in tangents.clap tangents.vst3 tangents.component; do
+  if [ -d "$plugins/$p" ]; then
+    mkdir -p "$app/Contents/Resources/plugins"
+    cp -R "$plugins/$p" "$app/Contents/Resources/plugins/$p"
+  fi
+done
 # The licence (GPL-3.0-or-later) and its notice, upstream SoundCraft's licences and the
 # attributions of everything bundled (the credits view points here).
 for f in LICENSE NOTICE LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md; do
