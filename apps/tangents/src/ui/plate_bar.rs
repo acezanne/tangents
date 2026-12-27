@@ -1,23 +1,29 @@
 //! The parts of the bar under a floating plate, for the app and for the plugins' window: the
 //! plate's materials as a slider of small previews (a corner of the plate in each material,
-//! standing up over the bar's top edge), an exciter's head materials as balls on a line, and
+//! seen from above, hanging from the bar's top edge, each over its neighbour and the chosen one
+//! in front), an exciter's head materials as balls on a line, and
 //! the frame they stand in. A press or a drag along either chooses the nearest.
 //!
 //! The colours are the 3D views' (`contraption3d`'s surfaces), matched by eye.
 
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::canvas::{self, Action, Frame, Path, Stroke, gradient};
-use iced::widget::{Column, Row, container, space};
-use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
+use iced::widget::{Column, Row, container};
+use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Theme, mouse};
 
-/// How far the previews stand up over the bar's top edge, and how high the row in the bar is.
-pub const RISE: f32 = 34.0;
-const ROW_H: f32 = 38.0;
-const TILE_W: f32 = 58.0;
-/// How far the chosen preview stands over the others.
+/// The row of the plate's previews: they hang from the bar's top edge, inside it.
+const ROW_H: f32 = 62.0;
+const TILE_W: f32 = 62.0;
+/// How far down a preview's face reaches at its left, at the corner it shows, and at its right,
+/// and how thick the plate's edge is under it.
+const FACE: [f32; 3] = [9.0, 33.0, 13.0];
+const EDGE: f32 = 5.0;
+/// Where along a preview its corner is.
+const CORNER_AT: f32 = 0.68;
+/// How far the chosen preview comes forward of the others.
 const LIFT: f32 = 5.0;
-/// How much of a preview its neighbour to the right covers.
-const OVERLAP: f32 = 6.0;
+/// How much of a preview its neighbour covers.
+const OVERLAP: f32 = 15.0;
 const LABEL_W: f32 = 76.0;
 /// The bar's corners: only just not square.
 pub const CORNER: f32 = 2.0;
@@ -90,38 +96,54 @@ impl<M> Tiles<M> {
         (LABEL_W, step.max(8.0))
     }
 
-    fn tile(&self, f: &mut Frame, x: f32, name: &str, ring: Option<Color>, top: f32) {
+    /// One preview: a corner of the plate in its material, seen from well above, hanging from
+    /// the bar's top edge on the bar's own ground. `forward`: how far it comes down towards the
+    /// eye; `ring`: the line round it (the chosen one's, or the faint one of what is set).
+    fn tile(&self, f: &mut Frame, x: f32, name: &str, ring: Option<Color>, forward: f32) {
         let Some([base, gleam]) = look(name) else { return };
-        let (h, at) = (RISE + ROW_H - 16.0 - top, Point::new(x, top));
-        f.fill_rectangle(at, Size::new(TILE_W, h), theme::mix(theme::background(), Color::BLACK, 0.35));
-        // A corner of the plate, seen from a little above: its face, and its edge under it.
-        let (w, edge) = (TILE_W, 5.0);
-        let rim = [Point::new(x, top + h * 0.50), Point::new(x + w * 0.56, top + h * 0.66), Point::new(x + w, top + h * 0.52)];
+        let w = TILE_W;
+        let top = Point::new(x, 0.0);
+        let rim = [Point::new(x, FACE[0] + forward), Point::new(x + w * CORNER_AT, FACE[1] + forward), Point::new(x + w, FACE[2] + forward)];
+        let under = |p: Point| Point::new(p.x, p.y + EDGE);
+        // (Its shadow on what lies behind it, so that two of one colour still part.)
+        let all = Path::new(|p| {
+            p.move_to(top);
+            p.line_to(Point::new(x + w, 0.0));
+            p.line_to(under(rim[2]));
+            p.line_to(under(rim[1]));
+            p.line_to(under(rim[0]));
+            p.close();
+        });
+        f.with_save(|f| {
+            f.translate(iced::Vector::new(0.0, 2.0));
+            f.fill(&all, theme::fade(Color::BLACK, if theme::is_dark() { 0.35 } else { 0.16 }));
+        });
         let face = Path::new(|p| {
-            p.move_to(at);
-            p.line_to(Point::new(x + w, top));
+            p.move_to(top);
+            p.line_to(Point::new(x + w, 0.0));
             p.line_to(rim[2]);
             p.line_to(rim[1]);
             p.line_to(rim[0]);
             p.close();
         });
-        let sheen = gradient::Linear::new(at, Point::new(x + w, top + h * 0.6)).add_stop(0.0, base).add_stop(0.45, gleam).add_stop(1.0, base);
+        let sheen = gradient::Linear::new(top, Point::new(x + w, FACE[1])).add_stop(0.0, base).add_stop(0.5, gleam).add_stop(1.0, base);
         f.fill(&face, sheen);
         let mut side = |a: Point, b: Point, shade: f32| {
             let strip = Path::new(|p| {
                 p.move_to(a);
                 p.line_to(b);
-                p.line_to(Point::new(b.x, b.y + edge));
-                p.line_to(Point::new(a.x, a.y + edge));
+                p.line_to(under(b));
+                p.line_to(under(a));
                 p.close();
             });
             f.fill(&strip, theme::mix(base, Color::BLACK, shade));
         };
-        side(rim[0], rim[1], 0.30);
-        side(rim[1], rim[2], 0.48);
-        f.stroke(&Path::line(rim[0], rim[1]), Stroke::default().with_width(1.0).with_color(theme::fade(gleam, 0.8)));
-        let ink = ring.unwrap_or(theme::fade(theme::text(), 0.12));
-        f.stroke(&Path::rectangle(Point::new(x + 0.5, top + 0.5), Size::new(w - 1.0, h - 1.0)), Stroke::default().with_width(1.0).with_color(ink));
+        side(rim[0], rim[1], 0.34);
+        side(rim[1], rim[2], 0.52);
+        f.stroke(&Path::line(rim[0], rim[1]), Stroke::default().with_width(1.0).with_color(theme::fade(gleam, 0.85)));
+        if let Some(ink) = ring {
+            f.stroke(&all, Stroke::default().with_width(1.0).with_color(ink));
+        }
     }
 }
 
@@ -138,36 +160,20 @@ impl<M: Clone> canvas::Program<M> for Tiles<M> {
 
     fn draw(&self, _held: &bool, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        // The bar's own top: its ground from the edge down, and the edge's line, its two
-        // corners only just rounded.
-        let (w, h, r) = (bounds.width, bounds.height, CORNER);
-        let edge = |p: &mut canvas::path::Builder| {
-            p.move_to(Point::new(0.5, h));
-            p.line_to(Point::new(0.5, RISE + 0.5 + r));
-            p.quadratic_curve_to(Point::new(0.5, RISE + 0.5), Point::new(0.5 + r, RISE + 0.5));
-            p.line_to(Point::new(w - 0.5 - r, RISE + 0.5));
-            p.quadratic_curve_to(Point::new(w - 0.5, RISE + 0.5), Point::new(w - 0.5, RISE + 0.5 + r));
-            p.line_to(Point::new(w - 0.5, h));
-        };
-        f.fill(
-            &Path::new(|p| {
-                edge(p);
-                p.close()
-            }),
-            ground(),
-        );
-        f.stroke(&Path::new(edge), Stroke::default().with_width(1.0).with_color(line()));
         let (first, step) = self.run(bounds.width);
         let x_of = |i: usize| first + step * i as f32;
-        // Left to right, each over its neighbour's edge; the chosen one last, over both of its.
-        for (i, (name, _)) in self.options.iter().enumerate().filter(|(i, _)| *i != self.chosen) {
-            self.tile(&mut f, x_of(i), name, (self.own == Some(i)).then(theme::text_faint), LIFT);
+        // From both ends towards the chosen one, each over the one before it: the chosen one is
+        // in front of both its neighbours, and they of theirs.
+        let n = self.options.len();
+        let behind = (0..self.chosen.min(n)).chain((self.chosen + 1..n).rev());
+        for i in behind {
+            self.tile(&mut f, x_of(i), self.options[i].0, (self.own == Some(i)).then(theme::text_faint), 0.0);
         }
         if let Some((name, _)) = self.options.get(self.chosen) {
-            self.tile(&mut f, x_of(self.chosen), name, Some(theme::text()), 0.0);
+            self.tile(&mut f, x_of(self.chosen), name, Some(theme::text()), LIFT);
         }
         // A hairline under them, and a small bead on it under the chosen one.
-        let y = RISE + ROW_H - 8.5;
+        let y = ROW_H - 8.5;
         let rail = Path::line(Point::new(LABEL_W, y), Point::new(bounds.width - 16.0, y));
         f.stroke(&rail, Stroke::default().with_width(1.0).with_color(theme::fade(theme::text(), 0.28)));
         let bead = Point::new(x_of(self.chosen) + TILE_W * 0.5, y);
@@ -182,9 +188,9 @@ impl<M: Clone> canvas::Program<M> for Tiles<M> {
             font: theme::body(),
             ..canvas::Text::default()
         };
-        f.fill_text(words(self.label, RISE + 7.0, theme::text_faint()));
+        f.fill_text(words(self.label, 16.0, theme::text_faint()));
         if let Some((name, _)) = self.options.get(self.chosen) {
-            f.fill_text(words(name, RISE + 20.0, theme::text()));
+            f.fill_text(words(name, 30.0, theme::text()));
         }
         vec![f.into_geometry()]
     }
@@ -196,9 +202,9 @@ impl<M: Clone> canvas::Program<M> for Tiles<M> {
 
 /// The plate's materials as a slider of previews: `options` each with what choosing it says,
 /// `chosen` the one it is (or is driven to), `own` the one set while something drives it. The
-/// top of the bar: [`RISE`] of it stands over the bar's edge, the rest is drawn as the bar is.
+/// top row of the bar, on the bar's ground.
 pub fn tiles<'a, M: Clone + 'a>(label: &'static str, options: Vec<(&'static str, M)>, chosen: usize, own: Option<usize>) -> Element<'a, M> {
-    canvas::Canvas::new(Tiles { label, options, chosen, own }).width(Length::Fill).height(RISE + ROW_H).into()
+    canvas::Canvas::new(Tiles { label, options, chosen, own }).width(Length::Fill).height(ROW_H).into()
 }
 
 /// An exciter's head materials as balls on a line.
@@ -291,23 +297,16 @@ fn ground() -> Color {
 fn line() -> Color {
     theme::fade(theme::text(), 0.16)
 }
-
-/// The bar: `top` (the [`tiles`], which draw the bar's top edge themselves) and `rest` under it
-/// on the bar's ground, `width` wide, edged by hairlines, its corners only just rounded
-/// ([`CORNER`]: the ground's are, and the hairlines stop short of them).
+/// The bar: `top` (the previews, which hang from its top edge) over `rest`, `width` wide, on
+/// one ground inside one hairline, its corners only just rounded.
 pub fn frame<'a, M: 'a>(top: Element<'a, M>, rest: Element<'a, M>, width: f32) -> Element<'a, M> {
-    let fill = |c: Color| move |_: &Theme| container::Style { background: Some(c.into()), ..container::Style::default() };
-    let foot_of = |_: &Theme| container::Style {
+    let look = |_: &Theme| container::Style {
         background: Some(ground().into()),
-        border: iced::Border { radius: iced::border::Radius::default().bottom(CORNER), ..iced::Border::default() },
+        border: iced::Border { radius: CORNER.into(), width: 1.0, color: line() },
         ..container::Style::default()
     };
-    let upright = || container(container(space().width(1)).height(Length::Fill).style(fill(line()))).padding(iced::Padding::default().bottom(CORNER));
-    let body = container(rest).padding(iced::Padding { top: 6.0, right: 15.0, bottom: 12.0, left: 15.0 }).width(Length::Fill).style(foot_of);
-    // (The uprights lie over the ground's own edge, so its rounded corners show beyond them.)
-    let sides = iced::widget::stack![body, Row::new().push(upright()).push(space().width(Length::Fill)).push(upright())];
-    let foot = container(container(space().height(1)).width(Length::Fill).style(fill(line()))).padding([0.0, CORNER]);
-    Column::new().width(width).push(top).push(sides).push(foot).into()
+    let rest = container(rest).padding(iced::Padding { top: 6.0, right: 15.0, bottom: 12.0, left: 15.0 }).width(Length::Fill);
+    container(Column::new().push(top).push(rest)).padding(1).width(width).style(look).clip(true).into()
 }
 
 /// A floating bar that is not made of [`frame`] (the workshop's): the popover's look with the
