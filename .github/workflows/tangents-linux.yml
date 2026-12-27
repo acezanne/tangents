@@ -45,14 +45,17 @@ jobs:
             libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev \
             libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libgl1-mesa-dev \
             libasound2-dev libudev-dev
-      # The interface fonts are kept out of git: fetched from the `build-assets` release of this
-      # repository (fonts.zip, unmodified, licences beside them). A build without them fails.
+      # The interface fonts are kept out of git: fetched from the `build-assets` release
+      # (fonts.zip, unmodified, licences beside them) of the private repository named by the
+      # ASSETS_REPO variable, read with the ASSETS_TOKEN secret; without those, of this
+      # repository with its own token. A build without them fails.
       - name: Fonts
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.ASSETS_TOKEN || github.token }}
+          ASSETS_REPO: ${{ vars.ASSETS_REPO || github.repository }}
         run: |
-          gh release download build-assets -R "$GITHUB_REPOSITORY" -p fonts.zip -D fonts-dl
+          gh release download build-assets -R "$ASSETS_REPO" -p fonts.zip -D fonts-dl
           if command -v unzip >/dev/null; then
             unzip -q fonts-dl/fonts.zip -d apps/tangents/assets
           else
