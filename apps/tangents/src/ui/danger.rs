@@ -1,5 +1,5 @@
 //! The danger zones' look: thin diagonal red lines. A panel that can get loud says so in a
-//! banner of them (its words in a clearing cut out of the lines), and the stretches of its
+//! banner of them (its words, in the primary text ink, in a clearing cut out of the lines), and the stretches of its
 //! controls where it does are hatched the same way: a fader's track (see `fader::Fader::danger`),
 //! a region of a pad (see [`hatch`]).
 
@@ -25,6 +25,12 @@ const CLEARING_H: f32 = 13.0;
 /// The lines' red: the record lamp's (the one signal red there is).
 pub fn red() -> Color {
     theme::rec_lamp()
+}
+
+/// The banner's words: the primary text ink (white in dark mode, the warm black in light mode:
+/// they stand in the clearing, on the panel itself).
+pub fn words() -> Color {
+    theme::text()
 }
 
 /// The lines' red as a zone's ground (quieter than the banner's, under a control's own marks).
@@ -85,7 +91,7 @@ impl<M> canvas::Program<M> for Banner {
         let half = (clearing(self.words) / 2.0).min(w / 2.0);
         let mid = w / 2.0;
         hatch(&mut f, Rectangle::new(Point::ORIGIN, bounds.size()), red(), |p| (p.x - mid).abs() > half || (p.y - h / 2.0).abs() > CLEARING_H / 2.0);
-        label(&mut f, self.words, Point::new(mid, h / 2.0), FINE_PRINT, red(), Alignment::Center);
+        label(&mut f, self.words, Point::new(mid, h / 2.0), FINE_PRINT, words(), Alignment::Center);
         vec![f.into_geometry()]
     }
 }
@@ -93,4 +99,24 @@ impl<M> canvas::Program<M> for Banner {
 /// The banner, across what it is given.
 pub fn banner<'a, M: 'a>(words: &'static str) -> Element<'a, M> {
     canvas::Canvas::new(Banner { words }).width(Length::Fill).height(BANNER_H).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::theme::Mode;
+    use crate::ui::theme::Palette;
+
+    /// The words are the primary text ink, readable on the panel in both modes; the lines are red.
+    #[test]
+    fn the_warnings_words_are_text_and_its_lines_red() {
+        for mode in [Mode::Dark, Mode::Light] {
+            theme::scoped(Palette::defaults(mode), || {
+                assert_eq!(words(), theme::text());
+                assert!(theme::contrast(words(), theme::panel_ground()) >= 7.0, "{mode:?}");
+                assert_eq!(red(), theme::rec_lamp());
+                assert_ne!(words(), red());
+            });
+        }
+    }
 }

@@ -1,6 +1,6 @@
 //! The welcome screen's first column: ways in that are not projects. The piano room (its door:
-//! a press or enter opens it, see `app::piano_room`), then two that are not there yet, a
-//! tutorial project and the manual (dimmed, "soon", inert).
+//! a press or enter opens it, see `app::piano_room`), the manual (a press opens it in the browser,
+//! see [`MANUAL_URL`]), then one that is not there yet, a tutorial project (dimmed, "soon", inert).
 //!
 //! They are tiles of the projects' size and build (see `ui::tile`), set apart as a group: no
 //! shadow, a thinner, quieter edge. Where a project has its picture the piano room has its own:
@@ -17,6 +17,9 @@ use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Strok
 use iced::widget::{Column, button, canvas as canvas_w, column, container, mouse_area, space, stack, text, tooltip};
 use iced::{Background, Border, Element, Length, Point, Rectangle, Renderer, Shadow, Theme, mouse};
 
+/// Where the manual is, opened in the system's browser.
+pub const MANUAL_URL: &str = "https://tangents-beta.netlify.app/manual/";
+
 /// The piano room's words on its picture.
 pub const WORDS_ID: &str = "welcome.room.words";
 
@@ -24,12 +27,12 @@ pub const WORDS_ID: &str = "welcome.room.words";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Room,
-    Tutorial,
     Manual,
+    Tutorial,
 }
 
 /// The column, top to bottom.
-pub const ENTRIES: [Entry; 3] = [Entry::Room, Entry::Tutorial, Entry::Manual];
+pub const ENTRIES: [Entry; 3] = [Entry::Room, Entry::Manual, Entry::Tutorial];
 
 impl Entry {
     pub fn label(self) -> &'static str {
@@ -44,22 +47,25 @@ impl Entry {
     pub fn caption(self) -> &'static str {
         match self {
             Entry::Room => "zone out or lock in",
-            Entry::Tutorial | Entry::Manual => "soon",
+            Entry::Manual => "how it all works",
+            Entry::Tutorial => "soon",
         }
     }
 
     pub fn tip(self) -> &'static str {
         match self {
             Entry::Room => crate::app::nav::ROOM_TIP,
-            Entry::Tutorial | Entry::Manual => "coming soon",
+            Entry::Manual => "the manual, in your browser",
+            Entry::Tutorial => "coming soon",
         }
     }
 
-    /// What a press does (the placeholders: nothing).
+    /// What a press does (the placeholder: nothing).
     pub fn action(self) -> Option<Message> {
         match self {
             Entry::Room => Some(Message::Room(crate::app::piano_room::RoomMsg::Enter)),
-            Entry::Tutorial | Entry::Manual => None,
+            Entry::Manual => Some(Message::Credits(crate::app::credits::CreditsMsg::Link(MANUAL_URL))),
+            Entry::Tutorial => None,
         }
     }
 }
@@ -90,7 +96,7 @@ fn skin(focused: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-/// A line drawing for an entry that is not there yet (static).
+/// A line drawing for an entry without a picture (static), fainter while it is not there yet.
 pub struct Glyph {
     pub entry: Entry,
 }
@@ -100,7 +106,7 @@ impl<M> canvas::Program<M> for Glyph {
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
-        let c = theme::text_faint();
+        let c = if self.entry == Entry::Manual { theme::text_dim() } else { theme::text_faint() };
         let stroke = Stroke { width: 1.1, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default().with_color(c) };
         // A 64 × 64 box of design units, centred.
         let k = (bounds.height / 64.0).min(bounds.width / 64.0) * 0.86;
@@ -171,7 +177,7 @@ impl Tangents {
         };
         let b = button(inside).padding(0).width(tile::TILE_W).height(tile::GRID_H).style(skin(focused)).on_press_maybe(e.action());
         let b = container(b).id(tile::GRID_ID);
-        let b: Element<'_, Message> = if live { mouse_area(b).on_enter(Message::Gallery(GalleryMsg::FocusRoom)).into() } else { b.into() };
+        let b: Element<'_, Message> = if e == Entry::Room { mouse_area(b).on_enter(Message::Gallery(GalleryMsg::FocusRoom)).into() } else { b.into() };
         tooltip(b, container(text(e.tip()).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Bottom).gap(6).into()
     }
 

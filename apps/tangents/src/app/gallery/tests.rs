@@ -206,14 +206,16 @@ fn new_version_names_it_after_the_family_and_records_it() {
 }
 
 #[test]
-fn the_first_column_holds_the_piano_room_then_two_inert_placeholders() {
-    use super::entry::{ENTRIES, Entry};
-    assert_eq!(ENTRIES, [Entry::Room, Entry::Tutorial, Entry::Manual]);
+fn the_first_column_holds_the_piano_room_the_manual_then_an_inert_tutorial() {
+    use super::entry::{ENTRIES, Entry, MANUAL_URL};
+    use crate::app::credits::CreditsMsg;
+    assert_eq!(ENTRIES, [Entry::Room, Entry::Manual, Entry::Tutorial]);
     assert!(matches!(Entry::Room.action(), Some(Message::Room(crate::app::piano_room::RoomMsg::Enter))));
-    for e in [Entry::Tutorial, Entry::Manual] {
-        assert!(e.action().is_none(), "{e:?}: no action");
-        assert_eq!((e.caption(), e.tip()), ("soon", "coming soon"));
-    }
+    assert!(matches!(Entry::Manual.action(), Some(Message::Credits(CreditsMsg::Link(url))) if url == MANUAL_URL));
+    assert_eq!(MANUAL_URL, "https://tangents-beta.netlify.app/manual/");
+    assert!(!Entry::Manual.caption().contains("soon") && !Entry::Manual.tip().contains("soon"));
+    assert!(Entry::Tutorial.action().is_none(), "no action");
+    assert_eq!((Entry::Tutorial.caption(), Entry::Tutorial.tip()), ("soon", "coming soon"));
     assert!(ENTRIES.iter().all(|e| e.label() == e.label().to_lowercase()));
 }
 
@@ -244,7 +246,7 @@ fn the_keyboard_reaches_the_piano_room_tile_and_enter_opens_the_room() {
 }
 
 #[test]
-fn the_entry_column_is_left_of_the_projects_and_only_the_piano_tile_acts() {
+fn the_entry_column_is_left_of_the_projects_and_the_piano_and_manual_tiles_act() {
     let Ok(mut l) = crate::look::Look::new(Tangents::boot_welcome(None)) else { return };
     for (size, w) in [("size=1440x900", 1440.0), ("size=960x640", 960.0)] {
         l.step(size).unwrap();
@@ -252,16 +254,26 @@ fn the_entry_column_is_left_of_the_projects_and_only_the_piano_tile_acts() {
         let total = (((w - 80.0 - super::ENTRY_GAP) / (tile::TILE_W + GAP)).floor() as usize).clamp(2, 5);
         assert_eq!(l.app.gallery.cols.get(), total - 1, "{size}");
     }
-    // Find the piano tile with the pointer: in the leftmost column, under the heading.
-    let found = (300..620).step_by(10).find(|y| {
-        l.step(&format!("move=150,{y}")).unwrap();
-        l.app.gallery.entry
-    });
-    let y = found.expect("the piano room's tile in the first column");
-    // The placeholders below it do nothing.
-    l.step(&format!("click=150,{}", y as f32 + tile::GRID_H + GAP + 10.0)).unwrap();
-    assert!(!l.app.room.open && l.app.gallery.welcome.is_some(), "the tutorial's tile is inert");
-    l.step(&format!("click=150,{y}")).unwrap();
+    // The entries: the leftmost tiles, top to bottom (a window tall enough for all three).
+    l.step("size=960x1200").unwrap();
+    l.settle(&[]);
+    let mut tiles = Tiles::default();
+    l.operate(&mut tiles);
+    let left = tiles.0.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
+    let mut at: Vec<iced::Point> = tiles.0.iter().filter(|r| r.x == left).map(iced::Rectangle::center).collect();
+    at.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let [room, manual, tutorial] = at[..] else { panic!("three entries: {at:?}") };
+    let go = |verb: &str, p: iced::Point| format!("{verb}={},{}", p.x, p.y);
+    l.step(&go("move", room)).unwrap();
+    assert!(l.app.gallery.entry, "the pointer lights the piano room's tile");
+    // The tutorial does nothing; the manual opens in the browser (here only remembered) and
+    // leaves the screen as it is.
+    l.step(&go("click", tutorial)).unwrap();
+    assert!(l.app.credits.opener.shown().is_empty(), "the tutorial's tile is inert");
+    l.step(&go("click", manual)).unwrap();
+    assert_eq!(l.app.credits.opener.shown(), [std::path::PathBuf::from(super::entry::MANUAL_URL)]);
+    assert!(!l.app.room.open && l.app.gallery.welcome.is_some());
+    l.step(&go("click", room)).unwrap();
     assert!(l.app.room.open, "the piano tile opens the room");
 }
 
