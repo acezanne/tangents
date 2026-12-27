@@ -40,6 +40,12 @@ iced_baseview = { version = "0.4", default-features = false, features = ["app-bu
 # The host's window as baseview takes it (already in the tree, at the version baseview is built on).
 raw-window-handle = "0.6"
 
+# The same plugins as VST3 and, on macOS, as Audio Units: the CLAP wrapped (its C++ and the two
+# formats' SDKs come in the crate and are compiled by it; the exports are in `src/ffi/wrapped.rs`).
+clap-wrapper = "0.18"
+
 [dev-dependencies]
 # The tests load the built plugin as a host does.
 soundcraft-clap-host.workspace = true
+# And as a VST3 host does.
+soundcraft-vst3-host.workspace = true
