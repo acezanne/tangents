@@ -1,3 +1,13 @@
+// The downloads. Put each build's address in its `href`: its button is a link from then on. While
+// `href` is empty the button says "coming soon" and does nothing. `note` is the small line under the
+// label (add the file's size there, e.g. 'universal · 48 mb').
+const DOWNLOADS = {
+  version: '0.79 beta',
+  macos: { label: 'macos', href: '', note: 'universal' },
+  windows: { label: 'windows', href: '', note: 'x86_64' },
+  linux: { label: 'linux', href: '', note: 'x86_64' },
+};
+
 // One line runs through the site: the wordmark's. "tangents" is drawn as the app draws it
 // (apps/tangents/src/ui/wordmark.rs): hand-traced strokes joined by Catmull-Rom curves, a neon
 // line whose handles bend it like a heated tube, every point moved by the handles' offsets, each
@@ -185,7 +195,11 @@
     const g = box(stops[0].querySelector('figure')), x = track.scrollLeft;
     page.fig = { l: g.l + x, r: g.r + x, w: g.w, t: g.t - page.tour, h: g.h };
     page.beads = beads.map((b) => { const r = b.getBoundingClientRect(); return (r.left + r.right) / 2; });
-    const q = rail.getBoundingClientRect(); page.beadY = (q.top + q.bottom) / 2;
+    // The beads sit midway between the small logo's foot and the highest content of any stop: one
+    // height for them all.
+    const foot = (wide ? 22 : 18) + (wide ? 244 : 160) / (x1 - x0) * (y1 - y0);
+    const content = Math.min(...stops.flatMap((s) => [...s.children].map((e) => box(e).t + s.scrollTop))) - page.tour;
+    page.beadY = Math.max((foot + content) / 2, foot + 14); rail.style.top = page.beadY - 15 + 'px';
     wake();
   };
   const beadX = (u) => { u = clamp(u, 0, LAST); const i = Math.min(Math.floor(u), LAST - 1); return mix(page.beads[i], page.beads[i + 1], u - i); };
@@ -314,8 +328,8 @@
         const right = W - 13, b3 = beadX(u[3]), b4 = beadX(u[4]);
         there = [...start(right),
           [[right, 47], [-0.02, 1]],
-          [[mix(right, b3, 0.4), 65], [-1, 0.04]],
-          [[mix(right, b4, 0.82), 70], [-1, 0.16]],
+          [[mix(right, b3, 0.4), by - 34], [-1, 0.04]],
+          [[mix(right, b4, 0.82), by - 29], [-1, 0.16]],
           [end, [-0.12, 1], 12],
         ];
       }
@@ -631,10 +645,12 @@
   });
 })();
 
-// Download buttons without an address yet say so, and do nothing.
+// The download buttons, from the block at the top.
 (() => {
-  const pending = [...document.querySelectorAll('.downloads a')].filter((a) => a.getAttribute('href') === '#');
-  for (const a of pending) a.addEventListener('click', (e) => e.preventDefault());
-  for (const a of document.querySelectorAll('.downloads a')) if (!pending.includes(a)) a.removeAttribute('aria-disabled');
-  document.getElementById('soon').hidden = pending.length === 0;
+  for (const a of document.querySelectorAll('.downloads a')) {
+    const { label, href, note } = DOWNLOADS[a.dataset.platform], text = a.querySelector('span'), small = a.querySelector('small');
+    text.firstChild.data = label; small.textContent = href ? note : note + ' · coming soon';
+    if (href) { a.href = href; a.removeAttribute('aria-disabled'); }
+  }
+  document.getElementById('version').textContent = 'version ' + DOWNLOADS.version;
 })();

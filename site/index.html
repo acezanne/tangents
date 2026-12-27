@@ -26,19 +26,19 @@
     <cite>lorde</cite>
   </blockquote>
 
-  <!-- The download links: set each href to the build's address when there is one. -->
+  <!-- The downloads. Their addresses, labels and notes are set in one place: the top of site.js. -->
   <ul class="downloads">
-    <li><a href="#" data-platform="macos" aria-disabled="true">
+    <li><a data-platform="macos" aria-disabled="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
-      <span>macos<small>apple silicon + intel</small></span></a></li>
-    <li><a href="#" data-platform="windows" aria-disabled="true">
+      <span>macos<small>universal · coming soon</small></span></a></li>
+    <li><a data-platform="windows" aria-disabled="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
-      <span>windows<small>x86_64</small></span></a></li>
-    <li><a href="#" data-platform="linux" aria-disabled="true">
+      <span>windows<small>x86_64 · coming soon</small></span></a></li>
+    <li><a data-platform="linux" aria-disabled="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
-      <span>linux<small>x86_64</small></span></a></li>
+      <span>linux<small>x86_64 · coming soon</small></span></a></li>
   </ul>
-  <p class="note" id="soon" hidden>downloads open soon</p>
+  <p class="note"><span id="version">version 0.79 beta</span> · <a href="https://github.com/acezanne/tangents">source</a></p>
 
   <div class="about">
     <figure class="glamour">
@@ -49,8 +49,10 @@
       </div>
     </figure>
     <p class="info">try an early alpha build of tangents, a delightful and unique neodaw for the ascension era (now).</p>
-    <a class="enter" href="#tour/canvas"><i class="dot" aria-hidden="true"></i><span>take a feature tour</span></a>
+    <p class="enter"><a class="dot" href="#tour/canvas" tabindex="-1" aria-hidden="true"></a><span>take a <a href="#tour/canvas">feature tour</a> or check out the <a href="manual/">manual</a></span></p>
   </div>
+
+  <footer class="foot"><a href="https://github.com/acezanne/tangents">source on github</a></footer>
   </section>
 
   <div class="tour" id="tour" role="group" aria-label="feature tour">
@@ -59,28 +61,28 @@
       <h2 id="t-canvas"><span class="count">1 / 14</span>canvas for drawing and transforming musical shapes</h2>
       <p>lorem ipsum aux sends sit amet, consectetur oscillator elit. vivamus in glissando curvam, sed do eiusmod portamento ut labore et sidechain magna. nulla facilisi quantize; donec wavetable non tempus, praesent legato in lacus. ut enim ad minim velocity, quis nostrud crescendo ullamco nisi ut aliquip ex bezier commodo resonat.</p>
     </div>
-    <figure><img class="shot" src="shots/canvas.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the canvas with six shapes in note colours selected at once, their points and transform box showing, above a drum grid"></figure>
+    <figure><img class="shot" src="shots/canvas.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="six shapes in note colours selected at once on the canvas, their points and transform box showing, beside the panel that edits them"></figure>
   </section>
   <section class="stop" id="tour/tracks" aria-labelledby="t-tracks">
     <div class="words">
       <h2 id="t-tracks"><span class="count">2 / 14</span>midi and audio tracks with plugin support</h2>
       <p>dolor sit bus compressor, consectetur headroom elit. fusce sub mixum in fader pretium, nec latency compensata sed vehicula. integer waveform ligula, a transient posuere dither. pellentesque gain staging ante ipsum primis, et in faucibus plugin scan perpetuum. aenean crossfade non clicka, non popa, amen.</p>
     </div>
-    <figure><img class="shot" src="shots/tracks.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="drawn curves on top, two audio tracks with their waveforms and a piano roll with coloured notes beneath them"></figure>
+    <figure><img class="shot" src="shots/tracks.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="drawn curves on top, two audio tracks folded to their waveforms, and a piano roll with coloured notes and the drum track beneath them"></figure>
   </section>
   <section class="stop" id="tour/arrangement" aria-labelledby="t-arrangement">
     <div class="words">
       <h2 id="t-arrangement"><span class="count">3 / 14</span>streamlined interface for developing ideas into dynamic, evolving arrangements</h2>
       <p>in principio erat loop, et loop erat octo barrum. sed ut perspiciatis breakdown, unde omnis riser natus error sit. nemo enim ipsam dropum quia voluptas; neque porro filter sweep est, qui dolorem outro quia dolor. temporibus autem snare roll, itaque earum rerum hic tenetur una barra plus.</p>
     </div>
-    <figure><img class="shot" src="shots/arrangement.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="an arrangement of twenty-four bars: four tracks of blocks, a volume curve drawn under the first and a loop area over bars five to eight"></figure>
+    <figure><img class="shot" src="shots/interface.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="parts of the interface side by side: a shape's panel, the capture lanes for chords, controls, notes and audio, a chord take being kept as a part, a recorded loop being picked, and the drums' variance pad"></figure>
   </section>
   <section class="stop" id="tour/chords" aria-labelledby="t-chords">
     <div class="words">
       <h2 id="t-chords"><span class="count">4 / 14</span>intuitively experiment with different scales and chords</h2>
       <p>quis custodiet ipsos chordas? cras dapibus suspended fourth, vivamus elementum semper tritonus. aenean vulputate dorian eleifend tellus, sed inversio prima leo ligula. maecenas voicing nec odio et ante tincidunt tempus; donec vitae modal interchange. si dubitas, adde nonam. si etiam dubitas, voca id jazz.</p>
     </div>
-    <figure><img class="shot" src="shots/chords.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the chord panel: a table of coloured chords beside a staff, a fretboard and a keyboard showing e minor seventh"></figure>
+    <figure><img class="shot" src="shots/chords.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the main window's chord row and chord panel, with a staff, a fretboard and a keyboard showing g major, over the chord sheet's full table of chords and scales in a minor"></figure>
   </section>
   <section class="stop" id="tour/history" aria-labelledby="t-history">
     <div class="words">
@@ -94,28 +96,28 @@
       <h2 id="t-modulation"><span class="count">6 / 14</span>flexible modulation and automation</h2>
       <p>omnia moventur, LFO movet omnia. sed envelope sequitur attackum, decay, sustain, et tandem release in pace. curabitur cutoff sinusoidalis ad resonantiam, phasellus phaser in phase inversa. etiam sample and hold rhoncus, maecenas depth centum percentum nimis est. nunc macro unum, mox macros octo, denique matrix tota tremolat.</p>
     </div>
-    <figure><img class="shot" src="shots/modulation.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="five automation curves woven across a lane, and a filter pad covered by the figure its two curves draw"></figure>
+    <figure><img class="shot" src="shots/modulation.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="automation curves woven across a lane, a shape with the physical motion derived from it dotted above, that motion's settings, and a filter pad covered by the figure two curves draw"></figure>
   </section>
   <section class="stop" id="tour/controllers" aria-labelledby="t-controllers">
     <div class="words">
       <h2 id="t-controllers"><span class="count">7 / 14</span>built-in support for gamepads and remote control web interface</h2>
       <p>veni, vidi, vibravi. pollex sinister cutoffum tenet, pollex dexter grain density regit. lorem trigger ipsum aftertouch, consectetur dead zone adipiscing. telephonum in manu, filter in caelo; per wifi ad astra, cum jitter minimo. nunc est ludendum, nunc pede libero sustain pedal pulsanda, et feedback hapticum in palma.</p>
     </div>
-    <figure><img class="shot" src="shots/controllers.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the performance panel with a pad, a slider and a code to scan with a phone, and a noise synth whose sticks and triggers are held by a gamepad"></figure>
+    <figure><img class="shot" src="shots/controllers.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the performance panel with a pad, a slider and a code to scan with a phone, beside tg-noise's sticks and triggers and tg-chop, both played with a gamepad"></figure>
   </section>
   <section class="stop" id="tour/instruments" aria-labelledby="t-instruments">
     <div class="words">
       <h2 id="t-instruments"><span class="count">8 / 14</span>custom fx and instruments</h2>
       <p>faber est suae quisque distortionis. proin saturator ligula, in tape hiss aliquam wow et flutter. suspendisse plate reverb potenti, sed predelay viginti millisecondarum. quisque ring modulator non harmonicus, vestibulum bitcrusher ante octo bittorum. additur spring, additur malleus, additur lignum: fiat sonus, et neighborus queritur.</p>
     </div>
-    <figure><img class="shot" src="shots/instruments.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="tg-workshop: a wooden board on springs with a steel rod, two mallets and two pickups, built from parts"></figure>
+    <figure><img class="shot" src="shots/instruments.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="tangents' own effects and instruments: tg-stack, large, with its amp, speaker and room feedback; beside it tg-match, tg-brick, tg-plate, tg-noise and tg-chop"></figure>
   </section>
   <section class="stop" id="tour/livecoding" aria-labelledby="t-livecoding">
     <div class="words">
       <h2 id="t-livecoding"><span class="count">9 / 14</span>livecoding patterns integration</h2>
       <p>cogito, ergo eval. lorem cyclus ipsum euclidean, tres pulsus in octo gradibus sit amet. parenthesis aperta, parenthesis clausa, parenthesis oblita: silentium. donec polymeter fast duo, slow quattuor, reverse quisque quarta barra. in vivo codice nemo semicolon audit, sed omnes hihat audiunt. saltate ad syntaxin.</p>
     </div>
-    <figure><img class="shot" src="shots/livecoding.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="a line of pattern code in the inspector and its notes shown dotted among the canvas's shapes"></figure>
+    <figure><img class="shot" src="shots/livecoding.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="a line of pattern code in its panel, over the canvas where its notes show dotted among the drawn shapes"></figure>
   </section>
   <section class="stop" id="tour/cli" aria-labelledby="t-cli">
     <div class="words">
@@ -155,14 +157,14 @@ ok: 12 event(s) in the first bar, repeats every 1 bar(s)
       <h2 id="t-physical-modeling"><span class="count">12 / 14</span>physical modeling</h2>
       <p>lorem lamina cuprea, dolor sit exciter. malleus cadit, modes resonant, partialia inharmonica per metallum currunt. sed damping parvum, sustain magnum; vestibulum pickup prope marginem clarius sonat. quid est aurum? quid est vitrum? muta materiam, muta mundum. nulla samples hic, tantum physica, eigenvalues, et unus vicinus perterritus.</p>
     </div>
-    <figure><img class="shot" src="shots/physical-modeling.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="tg-plate: a sheet of brushed copper floating over the canvas, a spring mallet above it and two pickups on it, its materials listed below"></figure>
+    <figure><img class="shot" src="shots/physical-modeling.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="tg-plate: a sheet of brushed copper with a spring mallet above it and two pickups on it, its materials and exciters listed below"></figure>
   </section>
   <section class="stop" id="tour/mastering" aria-labelledby="t-mastering">
     <div class="words">
       <h2 id="t-mastering"><span class="count">13 / 14</span>integrated mastering</h2>
       <p>fortius, altius, limitius. integer true peak minus unum decibelum, nec plus ultra. lorem loudness ipsum integrata, sed dynamica in pace requiescat. donec multiband glue leniter, praesent stereo width non ad infinitum. ceiling tenet, dither cadit sicut nix. auditor in curru dicit: sonat bene. auditor in telephono: ubi est bassus?</p>
     </div>
-    <figure><img class="shot" src="shots/mastering.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="a recorded session's page: its waveform and spectrum with the playhead part way, the mastering chain in a panel on the right"></figure>
+    <figure><img class="shot" src="shots/mastering.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="a recorded session with its waveform and spectrum, and the mastering effects tg-match and tg-brick in a column on the right"></figure>
   </section>
   <section class="stop" id="tour/piano-room" aria-labelledby="t-piano-room">
     <div class="words">
@@ -170,7 +172,7 @@ ok: 12 event(s) in the first bar, repeats every 1 bar(s)
       <p>in camera obscura clavichordium sedet. lorem candela ipsum, dolor sit una corda. nulla notificatio, nullus grid, tantum hammer noise et reverberatio longa. sed sustain pedal quassat aerem, metronomus tacet modeste. nocturne in si vel in dubio; claude ianuam, aperi velocity curve, et mane usque ad ultimum decay.</p>
       <div class="steps"><a href="#home">back to the start</a></div>
     </div>
-    <figure><img class="shot" src="shots/piano-room.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the piano room: an upright piano drawn in white lines on a dark floor between two candles, the notes just played trailing below"></figure>
+    <figure><img class="shot" src="shots/piano-room.jpg" width="2000" height="1250" loading="lazy" decoding="async" alt="the piano room: an upright piano drawn in white lines on a dark floor, between two candles, a metronome beside it"></figure>
   </section>
   </div>
 </main>
