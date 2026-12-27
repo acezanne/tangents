@@ -3,11 +3,67 @@ use crate::ui::knob::KnobInput;
 use crate::ui::xy::XyInput;
 use crate::ui::knob::KnobEvent;
 use crate::app::hotspots::{RowKind, row_key};
-use crate::app::roll::tests_support::app;
+use crate::app::roll::tests_support::auto_app as app;
 use crate::model::matrix::Slot;
 use soundcraft_time::Range;
 
 type App = Tangents;
+
+/// The shipped switch off: nothing opens under a moved control and a chosen chord starts no
+/// take, whatever the prefs file asks for; what it says is kept.
+#[test]
+fn with_the_app_not_having_it_a_prefs_file_asking_for_it_leaves_it_off() {
+    use crate::model::project::{Prefs, Store};
+    let dir = crate::tempdir::TempDir::new("auto-automate-off");
+    for off in [false, true] {
+        let mut text = serde_json::to_value(Prefs::default()).unwrap();
+        text["theme"]["auto_automate_off"] = off.into();
+        std::fs::write(dir.join("prefs.json"), text.to_string()).unwrap();
+        let store = Store::new(dir.to_path_buf());
+        assert_eq!(store.prefs().theme.auto_automate_off, off, "the file is read");
+        let mut a = Tangents::boot(Some(store));
+        assert_eq!(a.auto.available, AUTO_AUTOMATE_AVAILABLE);
+        a.auto.available = false;
+        assert_eq!(a.look.prefs.auto_automate_off, off, "the saved choice is known");
+        assert!(!a.auto_on(), "and ignored");
+        gesture(&mut a);
+        assert!(a.auto.lane.is_none(), "no lane");
+        assert!(!a.look_auto("slider:stopped"), "nor made up");
+        let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::Ripples(false)));
+        assert_eq!(Store::new(dir.to_path_buf()).prefs().theme.auto_automate_off, off, "kept when the look is saved");
+        // The feature there, the choice counts again.
+        a.auto.available = true;
+        assert_eq!(a.auto_on(), !off);
+    }
+}
+
+/// A control's automation menu has the switch only where the app has the feature.
+#[test]
+fn the_automation_menu_has_its_entry_only_where_the_app_has_it() {
+    use crate::look::Look;
+    struct Texts(Vec<String>);
+    impl iced::advanced::widget::Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, _bounds: iced::Rectangle, text: &str) {
+            self.0.push(text.to_string());
+        }
+    }
+    let Ok(mut l) = Look::new(Tangents::boot(None)) else { return };
+    let bounds = iced::Rectangle { x: 480.0, y: 380.0, width: 30.0, height: 120.0 };
+    let spot = crate::ui::knob::Spot { at: iced::Point::new(500.0, 400.0), bounds };
+    let m = crate::app::bind::strip_volume(&l.app, Channel::Inst(0), KnobInput::Context(spot));
+    let _ = l.app.update(m);
+    for on in [false, true] {
+        l.app.auto.available = on;
+        l.settle(&[]);
+        let mut t = Texts(Vec::new());
+        l.operate(&mut t);
+        assert!(t.0.iter().any(|s| s == "draw a shape"), "the menu is open");
+        assert_eq!(t.0.iter().any(|s| s.contains("auto-automate")), on, "{:?}", t.0);
+    }
+}
 
 /// A row of the synth's inspector, as the rows wrap its messages.
 fn row(a: &App, kind: &RowKind) -> RowAt {

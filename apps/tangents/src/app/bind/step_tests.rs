@@ -5,7 +5,7 @@
 
 use super::aux_switch;
 use crate::app::autoauto::{AutoMsg, GRACE};
-use crate::app::roll::tests_support::app;
+use crate::app::roll::tests_support::auto_app as app;
 use crate::app::{Message, Tangents};
 use crate::model::matrix::{Target, What};
 use crate::ui::knob::Spot;
@@ -488,6 +488,7 @@ use soundcraft_mix::physics::Param;
 /// A line with a tangent off its notes (its settings a target), selected: (app, tangent).
 fn with_tangent() -> (Tangents, u64) {
     let mut a = crate::app::xf_tests::canvas_app(vec![crate::app::xf_tests::line(&[(0.0, 0.0), (4.0, 2.0)])]);
+    a.auto.available = true;
     a.view.shape_sel = vec![0];
     send(&mut a, Message::Phys(crate::app::physics::PhysMsg::Add));
     let id = a.canvas.shapes[0].tangents[0].id;

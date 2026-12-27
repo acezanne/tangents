@@ -224,6 +224,12 @@ pub fn disclosure<'a>(words: &'static str, open: bool, press: Message) -> Elemen
 }
 
 impl Tangents {
+    /// The long explanations the tabs show: [`TLDRS`] without auto-automate's while the app does
+    /// not have it (see `autoauto::AUTO_AUTOMATE_AVAILABLE`).
+    pub(super) fn tldrs(&self) -> Vec<&'static str> {
+        TLDRS.into_iter().filter(|id| *id != "auto-automate" || self.auto.available).collect()
+    }
+
     /// A long explanation by `id`, folded or open as the run has it.
     pub(super) fn tldr(&self, id: &'static str, summary: &'static str, full: &'static str) -> Element<'_, Message> {
         tldr(self.look.notes.contains(&id), id, summary, full)
@@ -401,7 +407,8 @@ impl Tangents {
     }
 }
 
-/// Every long explanation's id (see [`tldr`]), in the order the tabs show them.
+/// Every long explanation's id (see [`tldr`]), in the order the tabs show them (those shown now:
+/// [`Tangents::tldrs`]).
 pub const TLDRS: [&str; 5] = ["colours", "note-colours", "autorepeat", "auto-automate", "timing"];
 
 /// The settings' shortcut as the keys list writes it.

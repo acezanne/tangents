@@ -1121,7 +1121,7 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
         return Some(true);
     }
     if let Some(id) = name.strip_prefix("settings-tldr:") {
-        let Some(id) = settings_panel::TLDRS.iter().copied().find(|t| *t == id) else { return Some(false) };
+        let Some(id) = app.tldrs().into_iter().find(|t| *t == id) else { return Some(false) };
         app.look_msg(look_feel::LookMsg::Note(id));
         return Some(true);
     }

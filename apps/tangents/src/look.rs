@@ -134,7 +134,7 @@
 //!   its sends' pad by two, or a performance pad by two (the panel open);
 //!   `msg=move-playhead:<0..1>` then shows its dot there, and a `drag=` on the pad followed by
 //!   `wait=<ms>` its hand's trail fading;
-//! - auto-automate (see `app::autoauto`): `msg=auto:<slider|pad|strip|sends|wave|aux>[-hot][:<capturing|stopped|loop>][:playing]`,
+//! - auto-automate (see `app::autoauto`; refused while `AUTO_AUTOMATE_AVAILABLE` is false): `msg=auto:<slider|pad|strip|sends|wave|aux>[-hot][:<capturing|stopped|loop>][:playing]`,
 //!   (`wave`: oscillator 1's wave, `aux`: main's aux solo switch: stepped lanes),
 //!   a made-up capture under the synth's oscillators' row (its mix fader) or its pads' row (the
 //!   filter pad), under the mixer's strips (`strip`: its volume) or the inspector's head

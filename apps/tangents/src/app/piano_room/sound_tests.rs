@@ -316,6 +316,7 @@ fn nothing_done_in_the_room_touches_the_open_project() {
 #[test]
 fn no_automation_affordance_reacts_in_the_room() {
     let mut a = app(None);
+    a.auto.available = true;
     enter(&mut a);
     pick(&mut a, Pos::Synth);
     let lane = a.view.lane_param.clone();

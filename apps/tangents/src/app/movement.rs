@@ -1213,10 +1213,12 @@ impl Tangents {
         col = col.push(hairline());
         col = col.push(entry(if pad { "record movement (both axes)" } else { "record movement" }, Message::Move(MoveMsg::Record)));
         col = col.push(entry("draw a shape", Message::Move(MoveMsg::Draw)));
-        // Auto-automate (see `autoauto`), app-wide.
-        let auto = self.auto_on();
-        let word = if auto { "auto-automate: on" } else { "auto-automate: off" };
-        col = col.push(entry(word, Message::Look(super::look_feel::LookMsg::AutoAutomate(!auto))));
+        // Auto-automate (see `autoauto`), app-wide, where the app has it.
+        if self.auto.available {
+            let auto = self.auto_on();
+            let word = if auto { "auto-automate: on" } else { "auto-automate: off" };
+            col = col.push(entry(word, Message::Look(super::look_feel::LookMsg::AutoAutomate(!auto))));
+        }
         self.with_todo(container(col).width(MENU_W))
     }
 

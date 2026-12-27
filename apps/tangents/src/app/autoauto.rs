@@ -1,8 +1,9 @@
 //! Auto-automate™: move a control in the inspector (or the hotspots panel) and a little
 //! oscilloscope lane opens under its row, drawing what the hand did against the beat; pick a
 //! piece of it and it loops at once; keep it and it becomes a matrix take that loops that piece.
-//! On by default, switched in look & feel (and from a control's automation menu); off, nothing
-//! here happens. The arithmetic is `model::autoauto`, the drawing `ui::scope_lane`.
+//! Not in the app for now: [`AUTO_AUTOMATE_AVAILABLE`] is false, so nothing here happens and
+//! nothing offers it. Available, it is on by default, switched in look & feel (and from a
+//! control's automation menu); off, nothing here happens. The arithmetic is `model::autoauto`, the drawing `ui::scope_lane`.
 //!
 //! **Which controls.** The sliders, faders and xy pads of the inspector's rows (and of the same
 //! rows in the hotspots panel) that the matrix can reach (see `context::control_targets`): the
@@ -52,6 +53,12 @@ use iced::{Alignment, Element, Length};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
+
+/// Whether the app has auto-automate at all. False: it is off whatever the prefs say (what they
+/// say is read and kept), a chosen chord starts no take (see `sections`; the events lane keeps
+/// the chords), and its row in the settings, its entry in a control's automation menu and its
+/// look steps are gone. True brings all of it back as it was.
+pub const AUTO_AUTOMATE_AVAILABLE: bool = false;
 
 /// After the last let go, the capture goes on this long for a touch again (then it stops).
 pub const GRACE: Duration = Duration::from_millis(900);
@@ -174,8 +181,10 @@ pub struct AutoLane {
     drag_from: Option<Region>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AutoState {
+    /// [`AUTO_AUTOMATE_AVAILABLE`]; the feature's own tests set it.
+    pub available: bool,
     pub lane: Option<AutoLane>,
     /// The row the message being handled came from (see the module notes).
     row: Option<RowAt>,
@@ -186,6 +195,20 @@ pub struct AutoState {
     /// [`Tangents::auto_reveal`]), once the hand has let go (`let_go`) or the capture stopped.
     reveal: bool,
     let_go: bool,
+}
+
+impl Default for AutoState {
+    fn default() -> AutoState {
+        AutoState {
+            available: AUTO_AUTOMATE_AVAILABLE,
+            lane: None,
+            row: None,
+            armed: None,
+            skew: Duration::ZERO,
+            reveal: false,
+            let_go: false,
+        }
+    }
 }
 
 /// The inspector's (and the hotspots panel's) scrolling list, and the open lane's slot in it.
@@ -288,9 +311,9 @@ impl AutoLane {
 }
 
 impl Tangents {
-    /// Whether auto-automate is on (see `look_feel`).
+    /// Whether auto-automate is on: the app has it, and it is not switched off (see `look_feel`).
     pub(super) fn auto_on(&self) -> bool {
-        !self.look.prefs.auto_automate_off
+        self.auto.available && !self.look.prefs.auto_automate_off
     }
 
     fn auto_now(&self) -> Instant {
@@ -878,8 +901,12 @@ impl Tangents {
     /// on the selected canvas shapes' y offset, in their panel; the stage is
     /// `capturing` (mid-movement, the default), `stopped` (the hint) or `loop` (a loop picked and
     /// previewed); `playing`: begun at the song's bar 2, beat 3 and a half (bar numbers).
+    /// None of it while the app does not have the feature.
     pub(super) fn look_auto(&mut self, what: &str) -> bool {
         use super::hotspots::{RowKind, row_key, via};
+        if !self.auto.available {
+            return false;
+        }
         let mut parts = what.split(':');
         let kind = parts.next().unwrap_or("slider");
         let stage = parts.next().unwrap_or("capturing");

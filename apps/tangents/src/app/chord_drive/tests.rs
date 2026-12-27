@@ -2,7 +2,7 @@ use super::*;
 use crate::app::Message;
 use crate::app::chords::ChordMsg;
 use crate::app::context::CtxMsg;
-use crate::app::roll::tests_support::app;
+use crate::app::roll::tests_support::auto_app as app;
 use crate::app::sections::SectionMsg;
 use crate::controls::{Control, MidiWhat};
 use crate::model::chords::{Kind, Pick, Timing};

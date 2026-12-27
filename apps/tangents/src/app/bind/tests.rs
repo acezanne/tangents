@@ -34,6 +34,7 @@ fn later(a: &mut Tangents, secs: f64) {
 /// The y offset dragged by hand from the panel: down to -12 st, held two beats, up to +12, held
 /// a beat, let go; the grace runs out.
 fn gesture(a: &mut Tangents) {
+    a.auto.available = true;
     let spec = crate::model::binding::Spec::of_field(Field::Dy);
     let at = |v: f64| spec.norm(v);
     knob(a, Field::Dy, KnobInput::Begin);

@@ -2,7 +2,8 @@
 //! C …), loop a part. The arithmetic is `model::sections` (in code "sections": "parts" already
 //! names the piano roll's windows); the lane is auto-automate's (`ui::scope_lane`).
 //!
-//! **Recording.** With auto-automate on (look & feel), choosing a chord in the field (a click,
+//! **Recording.** With auto-automate on (the app does not have it for now: see
+//! `autoauto::AUTO_AUTOMATE_AVAILABLE`), choosing a chord in the field (a click,
 //! shift and a digit, a matrix cell) also opens a lane under the field, as wide as it, and
 //! records the progression: every chord as it comes in (on the beat or bar the field's timing
 //! waits for: that is when it is heard, so that is where it is drawn and kept), and the key and

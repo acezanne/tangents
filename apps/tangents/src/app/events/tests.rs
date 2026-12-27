@@ -147,6 +147,7 @@ fn a_category_switched_off_keeps_nothing_and_the_choice_is_kept_in_the_prefs() {
 #[test]
 fn with_auto_automate_on_a_chord_take_records_in_the_lanes_place() {
     let mut a = rig();
+    a.auto.available = true;
     a.look.prefs.auto_automate_off = false;
     at(&mut a, 1.0);
     pick(&mut a, Some(4));

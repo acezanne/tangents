@@ -19,6 +19,7 @@ fn to(look: &mut Look, p: Point) {
 
 fn window() -> Option<Look> {
     let mut look = Look::new(Tangents::boot(None)).ok()?;
+    look.app.auto.available = true;
     let _ = look.app.update(Message::Mix(MixMsg::Tab(Channel::Inst(0))));
     look.settle(&[]);
     Some(look)

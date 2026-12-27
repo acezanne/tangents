@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::chords::ChordMsg;
-use crate::app::roll::tests_support::app;
+use crate::app::roll::tests_support::auto_app as app;
 use crate::model::chords::{Kind, Pick};
 use crate::model::notes::NoteKey;
 use soundcraft_engine::model::TrackId;
@@ -161,6 +161,11 @@ fn a_take_starts_the_transport_and_its_chord_at_once_when_stopped() {
     r.a.look.prefs.auto_automate_off = true;
     r.pick(Some(1));
     assert!(r.a.sections.take.is_none());
+    // Nor where the app does not have it, on or not.
+    let mut r = rig(4);
+    r.a.auto.available = false;
+    r.pick(Some(1));
+    assert!(!r.a.look.prefs.auto_automate_off && r.a.sections.take.is_none());
 }
 
 /// A take begun on song beat 3: I (in on beat 4) then V (in on beat 8), stopped just after

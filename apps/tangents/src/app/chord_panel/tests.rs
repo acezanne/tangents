@@ -49,6 +49,7 @@ fn the_info_shows_the_chord_hovered_else_chosen_else_the_tonic() {
 #[test]
 fn a_click_previews_on_the_scale_previews_instrument_stopped_or_playing_and_writes_nothing() {
     let mut a = panel();
+    a.auto.available = true;
     let (rev, notes, sections) = (a.studio.engine.revision, a.studio.notes(), a.projects.meta.sections.clone());
     let undo = a.studio.engine.undo_history().len();
     click(&mut a, Source::Cell(4, Kind::Triad));

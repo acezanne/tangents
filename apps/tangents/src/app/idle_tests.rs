@@ -49,6 +49,8 @@ fn step(l: &mut Look, s: &str) {
 }
 
 fn msg(l: &mut Look, m: &str) {
+    // Auto-automate's lanes are audited whether or not the app has it now (see `autoauto`).
+    l.app.auto.available |= m.starts_with("auto:");
     step(l, &format!("msg={m}"));
 }
 

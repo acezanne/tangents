@@ -425,30 +425,32 @@ impl Tangents {
         )
     }
 
-    /// Automation: auto-automate on or off, and the canvas's modulation curves' colour (a swatch
+    /// Automation: auto-automate on or off (where the app has it: see
+    /// `autoauto::AUTO_AUTOMATE_AVAILABLE`), the events lane, and the canvas's modulation curves' colour (a swatch
     /// each, the one in use ringed, its name).
     fn automation_group(&self) -> Element<'_, Message> {
-        let on = self.auto_on();
-        let auto = controls::group_sm(
-            [(true, "on"), (false, "off")]
-                .into_iter()
-                .map(|(v, w)| (w.to_string(), on == v, Some(Message::Look(LookMsg::AutoAutomate(v)))))
-                .collect(),
-            sp::SMALL,
-        );
         let now = self.look.prefs.curve_colour;
         let dark = theme::is_dark();
         let swatches = colour_swatches(now, LookMsg::CurveColour);
-        let mut rows = vec![
-            sp::setting("auto-automate", auto),
-            self.tldr(
+        let mut rows = Vec::new();
+        if self.auto.available {
+            let on = self.auto_on();
+            let auto = controls::group_sm(
+                [(true, "on"), (false, "off")]
+                    .into_iter()
+                    .map(|(v, w)| (w.to_string(), on == v, Some(Message::Look(LookMsg::AutoAutomate(v)))))
+                    .collect(),
+                sp::SMALL,
+            );
+            rows.push(sp::setting("auto-automate", auto));
+            rows.push(self.tldr(
                 "auto-automate",
                 "move a slider or pad in the inspector: a small scope catches it to loop and keep.",
                 "move a slider or pad in the inspector: a little scope opens under its row. pick beats (top) or bars \
                  (bottom) of what you did, hear it loop, keep it as a matrix take.",
-            ),
-            sp::setting("events lane", self.events_shown_switch()),
-        ];
+            ));
+        }
+        rows.push(sp::setting("events lane", self.events_shown_switch()));
         rows.extend(self.events_audio_rows());
         rows.push(sp::setting_valued("curve colour", swatches, now.name(dark)));
         rows.push(sp::note("canvas shapes made modulation curves are drawn dotted in it."));

@@ -253,7 +253,7 @@ fn its_pads_have_the_move_menu_the_matrix_and_auto_automate_as_every_pad() {
     use crate::app::autoauto::{GRACE, RowAt};
     use crate::app::hotspots::{RowKind, row_key};
     use crate::model::matrix::{Slot, Target, What};
-    let mut a = crate::app::roll::tests_support::app();
+    let mut a = crate::app::roll::tests_support::auto_app();
     let slot = add_chop(&mut a);
     let track = a.studio.channel_track(BASS).unwrap().0;
     let param = |id: &str| Target { track, what: What::Param { slot: Slot::Insert { slot: slot as u8, plugin: CHOP_INFO.id.into() }, param: id.into() } };

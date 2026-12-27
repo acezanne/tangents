@@ -466,6 +466,13 @@ pub mod tests_support {
         let _ = app.update(Message::Roll(RollInput::Resized(Size::new(1000.0, 600.0))));
         app
     }
+
+    /// So, with auto-automate in it, whatever `autoauto::AUTO_AUTOMATE_AVAILABLE` says.
+    pub fn auto_app() -> Tangents {
+        let mut app = app();
+        app.auto.available = true;
+        app
+    }
 }
 
 #[cfg(test)]

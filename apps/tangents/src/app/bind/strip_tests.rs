@@ -6,7 +6,7 @@
 
 use super::{BoundEvent, BoundInput, knob_press, popover_pan, sends_pad, strip_pan, strip_volume};
 use crate::app::autoauto::{AutoMsg, GRACE, MIXER, RowAt};
-use crate::app::roll::tests_support::app;
+use crate::app::roll::tests_support::auto_app as app;
 use crate::app::{Message, Tangents};
 use crate::model::binding::Drive;
 use crate::model::matrix::{Source, Target, What};

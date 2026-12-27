@@ -53,6 +53,7 @@ fn auto_automate_steps_a_mute_and_puts_it_back() {
     use crate::app::hotspots::{RowKind, row_key};
     for keep in [true, false] {
         let mut a = app();
+        a.auto.available = true;
         let ch = crate::model::mix::Channel::Drums;
         let t = a.studio.base_drums;
         let row = RowAt { key: row_key(&a.chan_key(ch), &RowKind::DrumLevels), hot: false, ch };

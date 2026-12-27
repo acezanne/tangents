@@ -2,7 +2,7 @@
 //! unfolds on a click; the typography starts folded; no text in it is under the floor; its rows
 //! share one label column and sub-options sit one indent step in.
 
-use super::{INDENT, SMALL, TLDRS};
+use super::{INDENT, SMALL};
 use crate::app::look_feel::{LookMsg, SettingsTab};
 use crate::app::{Message, Tangents};
 use crate::look::Look;
@@ -59,7 +59,12 @@ fn find(all: &[(String, Rectangle)], s: &str) -> Rectangle {
 }
 
 fn open(tab: SettingsTab) -> Option<Look> {
-    let Ok(mut l) = Look::new(Tangents::boot(None)) else {
+    open_with(tab, None)
+}
+
+/// So, on the settings a store holds.
+fn open_with(tab: SettingsTab, store: Option<crate::model::project::Store>) -> Option<Look> {
+    let Ok(mut l) = Look::new(Tangents::boot(store)) else {
         eprintln!("no GPU: skipped");
         return None;
     };
@@ -92,7 +97,7 @@ fn every_long_explanation_starts_as_its_tldr_and_unfolds_on_a_click() {
     let Some(mut l) = open(SettingsTab::LookFeel) else { return };
     let all = panel(&mut l);
     let labels = all.iter().filter(|(t, _)| t == "tldr;").count();
-    assert_eq!(labels, TLDRS.len(), "one tldr; for each long text");
+    assert_eq!(labels, l.app.tldrs().len(), "one tldr; for each long text");
     let full = "colours stay readable: the pickers only give backgrounds that keep text at 7:1 (dim 4.5:1) and accents at 3:1 on the background.";
     assert!(!all.iter().any(|(t, _)| t == full), "folded: the summary only");
     // The label sits at the left, on the summary's first row.
@@ -113,12 +118,36 @@ fn every_long_explanation_starts_as_its_tldr_and_unfolds_on_a_click() {
     l.settle(&[]);
     assert!(!panel(&mut l).iter().any(|(t, _)| t == full));
     // Every other one unfolds and folds too.
-    for id in TLDRS {
+    for id in l.app.tldrs() {
         let before = panel(&mut l).len();
         let _ = l.app.update(look(LookMsg::Note(id)));
         l.settle(&[]);
         assert_eq!(panel(&mut l).len(), before + 1, "{id}: its full text");
         let _ = l.app.update(look(LookMsg::Note(id)));
+    }
+}
+
+/// Auto-automate's row and its explanation: only where the app has it, and the shipped app does
+/// as its switch says, whatever the prefs file asks for.
+#[test]
+fn auto_automates_row_is_there_only_where_the_app_has_it() {
+    use crate::app::autoauto::AUTO_AUTOMATE_AVAILABLE;
+    use crate::model::project::{Prefs, Store};
+    let dir = crate::tempdir::TempDir::new("auto-automate-row");
+    let mut text = serde_json::to_value(Prefs::default()).unwrap();
+    text["theme"]["auto_automate_off"] = false.into();
+    std::fs::write(dir.join("prefs.json"), text.to_string()).unwrap();
+    let Some(mut l) = open_with(SettingsTab::LookFeel, Some(Store::new(dir.to_path_buf()))) else { return };
+    assert_eq!(l.app.auto.available, AUTO_AUTOMATE_AVAILABLE, "as shipped");
+    for there in [AUTO_AUTOMATE_AVAILABLE, false, true] {
+        l.app.auto.available = there;
+        l.settle(&[]);
+        let all = panel(&mut l);
+        assert_eq!(all.iter().any(|(t, _)| t.contains("auto-automate")), there, "its row");
+        assert_eq!(all.iter().any(|(t, _)| t.contains("scope catches it")), there, "its explanation");
+        assert_eq!(l.app.tldrs().contains(&"auto-automate"), there);
+        // The rest of its group stays.
+        assert!(all.iter().any(|(t, _)| t == "automation") && all.iter().any(|(t, _)| t == "events lane"));
     }
 }
 
@@ -144,7 +173,7 @@ fn no_text_in_the_panel_is_under_the_floor() {
     let Some(mut l) = open(SettingsTab::AudioMidi) else { return };
     l.app.phone_start(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
     let _ = l.app.update(look(LookMsg::TypeFold));
-    for id in TLDRS {
+    for id in l.app.tldrs() {
         let _ = l.app.update(look(LookMsg::Note(id)));
     }
     let _ = l.app.update(look(LookMsg::Open(Role::Accent)));
@@ -171,7 +200,7 @@ fn the_rows_share_one_label_column_and_sub_options_sit_one_step_in() {
     l.settle(&[]);
     let all = panel(&mut l);
     let labels =
-        ["mode", "depth", "colour by", "autorepeat", "wrap round", "auto-automate", "marks", "scroll", "ripples", "sound", "font", "kerning"];
+        ["mode", "depth", "colour by", "autorepeat", "wrap round", "events lane", "marks", "scroll", "ripples", "sound", "font", "kerning"];
     let x = find(&all, "mode").x;
     for s in labels {
         assert!((find(&all, s).x - x).abs() < 0.5, "{s} on the label column: {} vs {x}", find(&all, s).x);
