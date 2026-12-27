@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 const AFTER_HELP: &str = "\
 Without a command, tangents opens its window. The diagnostics stay as they were: --smoke,
---probe, --gamepads [--raw], --llm-demo, --midi-report, --screenshot <out.png> [scene] [steps].
+--probe, --gamepads [--raw], --midi-report, --screenshot <out.png> [scene] [steps].
 
 Every command works in the data folder given by --data-dir (or the owner's own with --real).
 Edits go into a new version of the project (made the first time and reused after: an agent's

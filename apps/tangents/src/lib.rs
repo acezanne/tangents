@@ -18,15 +18,13 @@
 //!   playing, its editor open, reporting whether that worked;
 //! - `--screenshot-staff <file.mid> <out.png> [--light] [--size WxH] [--json <out.json>]`: the
 //!   staff notation spike, a file transcribed and drawn offscreen (see `ui::staff`, `notation`);
-//!   in builds with the `dev-tools` feature only, like `--llm-demo` below;
+//!   in builds with the `dev-tools` feature only;
 //! - `--gamepads [--raw]`: lists the gamepads there are and reads them for ten seconds (no
 //!   window); `--raw` says why none arrive (input access, the HID registry, gilrs's log);
 //! - `tangents <command> …` (`guide`, `project`, `state`, `pattern`, `render`, `bounce`...): the
 //!   command line for agents, headless and isolated (see `cli`; `tangents --help`);
 //! - `--library-index <dir>`: checks the piano room's library folder (sizes, hashes, licences,
-//!   every file read), drops broken files and duplicates, writes its index (see `library::tool`);
-//! - `--llm-demo [--list] [intent]`: asks the configured model to map the instrument's parameters
-//!   onto eight macro knobs and prints the mapping (see `llm_demo`; nothing applied).
+//!   every file read), drops broken files and duplicates, writes its index (see `library::tool`).
 //!
 //! On Windows a release build is a GUI-subsystem program (see `main.rs`): no console window opens beside
 //! it, and the modes above print only when their output is redirected or piped
@@ -64,8 +62,6 @@ mod kits;
 mod knocks;
 mod library;
 mod live_tempo;
-#[cfg(feature = "dev-tools")]
-mod llm_demo;
 mod lock;
 mod look;
 mod loop_audio;
@@ -115,8 +111,6 @@ pub fn run() -> ExitCode {
         Some("--stress") => stress::run(args.get(1..).unwrap_or(&[])),
         Some("--gamepads") if args.get(1).map(String::as_str) == Some("--raw") => controls::raw_probe::run(),
         Some("--gamepads") => controls::pads::probe(),
-        #[cfg(feature = "dev-tools")]
-        Some("--llm-demo") => llm_demo::run(args.get(1..).unwrap_or(&[])),
         Some("--library-index") => library::tool::run(args.get(1..).unwrap_or(&[])),
         Some("--midi-report") => midi_report::run(args.get(1..).unwrap_or(&[])),
         // The typing scene needs keys from outside: a real window. Every other look is drawn
@@ -146,10 +140,10 @@ pub fn run() -> ExitCode {
 }
 
 /// The switches only a build with the `dev-tools` feature has (see `Cargo.toml`).
-const DEV_TOOLS: [&str; 2] = ["--llm-demo", "--screenshot-staff"];
+const DEV_TOOLS: [&str; 1] = ["--screenshot-staff"];
 
 fn usage() -> ExitCode {
-    let dev = if cfg!(feature = "dev-tools") { " | --llm-demo [--list] [intent] | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]" } else { "" };
+    let dev = if cfg!(feature = "dev-tools") { " | --screenshot-staff <file.mid> <out.png> [--light] [--size WxH]" } else { "" };
     eprintln!(
         "usage: tangents [--smoke | --probe | --stress [--frames N] [--seconds S] [--json <file>] [scenario]... | --gamepads [--raw] | --midi-report <file.mid> [--import | --bounce] | --screenshot <file.png> [scene] [--data-dir <dir>] [step]... | --screenshot-surge <file.png>{dev}]"
     );
