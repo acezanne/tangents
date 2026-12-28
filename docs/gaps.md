@@ -154,8 +154,8 @@ launch #142; Linux #45, #107.
   `com.apple.security.cs.allow-unsigned-executable-memory` entitlements are now in
   `entitlements.plist` and applied to the app and the CLI (#153, #149); verify on a signed build
   with `codesign -d --entitlements - SoundCraft.app` and a third-party VST3.
-- **Missing:** AU editor views
-  (`crates/au-host/src/lib.rs` header: "Not hosted yet: Audio Unit editor views"). Embedded CLAP
+- **Missing:** AU views that only come from a view controller (version 3 units get the generic
+  view; tangents fork: Cocoa views are hosted, `crates/au-host/src/ffi/view.rs`). Embedded CLAP
   GUIs on macOS (#485). VST3 and embedded CLAP editors are hosted on Windows and Linux/X11.
 - **Estimate:** ≈ 9–14 h (AU Cocoa views and embedded CLAP on macOS).
 

@@ -20,7 +20,7 @@
 //! **How an editor fits its tile** is the host's (`PluginEditor::embed`): one that takes sizes
 //! is asked for the tile's; one that does not is scaled as a picture on macOS and keeps its size
 //! (cut at the tile's edges) on X11. An editor that asks for a size of its own gets it as its
-//! new own size. A plugin whose editor cannot be put inside the window (an Audio Unit, a CLAP
+//! new own size. A plugin whose editor cannot be put inside the window (a CLAP
 //! plugin with a floating window only) is a name at the foot that says so.
 //!
 //! The editors are native views over the window's picture: nothing of ours can be drawn over

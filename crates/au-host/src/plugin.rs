@@ -1,7 +1,7 @@
 //! `AuPlugin`: a loaded Audio Unit behind the safe `soundcraft_dsp::Plugin` trait.
 
 use crate::ffi::Instance;
-use soundcraft_dsp::{Plugin, PluginInfo, Transport};
+use soundcraft_dsp::{Plugin, PluginEditor, PluginInfo, Transport};
 
 /// Most MIDI events queued between two blocks (extra events are dropped).
 const EVENT_CAP: usize = 1024;
@@ -257,6 +257,68 @@ impl Plugin for AuPlugin {
 
     fn state_reader(&mut self) -> Option<Box<dyn soundcraft_dsp::PluginStateReader>> {
         Some(Box::new(AuState(self.inst.state_link())))
+    }
+
+    /// tangents fork: every unit has an editor, its own view or the system's generic one.
+    fn editor(&mut self) -> Option<Box<dyn PluginEditor>> {
+        Some(Box::new(AuEditor { link: self.inst.view_link(), info: self.info, ids: self.ids.clone() }))
+    }
+}
+
+/// tangents fork: an Audio Unit's view, driven from the UI thread.
+struct AuEditor {
+    link: std::sync::Arc<crate::ffi::ViewLink>,
+    info: &'static PluginInfo,
+    /// Audio Unit id of each `info.params` entry (same order).
+    ids: Vec<u32>,
+}
+
+impl PluginEditor for AuEditor {
+    fn open(&mut self) -> Result<(), String> {
+        self.link.open(self.info.name, &self.ids)
+    }
+
+    fn close(&mut self) {
+        self.link.close();
+    }
+
+    fn is_open(&self) -> bool {
+        self.link.is_open()
+    }
+
+    fn idle(&mut self) -> Vec<(String, f32)> {
+        let mut out = Vec::new();
+        for (aid, v) in self.link.idle() {
+            let Some(i) = self.ids.iter().position(|&x| x == aid) else { continue };
+            if let Some(p) = self.info.params.get(i) {
+                out.push((p.id.to_string(), p.clamp(v)));
+            }
+        }
+        out
+    }
+
+    fn set_param(&mut self, id: &str, _value: f32) {
+        // The value itself reaches the unit through the instance; the view is only told to look.
+        let Some(i) = self.info.params.iter().position(|p| p.id == id) else { return };
+        if let Some(&aid) = self.ids.get(i) {
+            self.link.told(aid);
+        }
+    }
+
+    fn embed(&mut self, room: soundcraft_dsp::EditorRoom) -> Result<soundcraft_dsp::EditorFit, String> {
+        self.link.embed(room, &self.ids)
+    }
+
+    fn embedded(&self) -> bool {
+        self.link.embedded()
+    }
+
+    fn embed_shown(&mut self, shown: bool) {
+        self.link.embed_shown(shown);
+    }
+
+    fn embed_wish(&mut self) -> Option<(f64, f64)> {
+        self.link.embed_wish()
     }
 }
 

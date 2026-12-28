@@ -25,8 +25,12 @@
 //!
 //! Host callbacks report the session's tempo, meter, position and play state.
 //!
-//! Not hosted yet: Audio Unit editor views (Cocoa `AUCocoaUIBase`), sidechain/extra buses, and
-//! parameters outside the global scope.
+//! tangents fork: a unit's editor is its Cocoa view (`AUCocoaUIBase`) or, without one, the
+//! system's generic view of its parameters, in a window of its own or inside the app's
+//! (`ffi/view.rs`).
+//!
+//! Not hosted yet: views that only come from a view controller (version 3 units get the generic
+//! view), sidechain/extra buses, and parameters outside the global scope.
 //!
 //! Off macOS (and on `wasm32`) the crate compiles to stubs: scans are empty and nothing can be
 //! created.
