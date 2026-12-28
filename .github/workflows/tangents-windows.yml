@@ -10,9 +10,9 @@
 # `%APPDATA%\tangents\logs\tangents.log`.
 #
 # Runs only when something is pushed to the `build-windows` branch, so ordinary
-# pushes to `tangents` cost no runner minutes:
+# pushes to `main` cost no runner minutes:
 #
-#     git push -f origin tangents:build-windows
+#     git push -f origin main:build-windows
 
 name: tangents windows
 

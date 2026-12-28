@@ -5,7 +5,7 @@
 # Runs only when something is pushed to the `build-mac` branch, so ordinary pushes to
 # `tangents` cost no runner minutes:
 #
-#     git push -f origin tangents:build-mac
+#     git push -f origin main:build-mac
 #
 # Signing is optional. Without the secrets below the app is ad-hoc signed (Gatekeeper asks on
 # other Macs). With them it is signed with the Developer ID certificate, and notarized when the

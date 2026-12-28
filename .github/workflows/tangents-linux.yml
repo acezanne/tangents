@@ -6,7 +6,7 @@
 # Runs only when something is pushed to the `build-linux` branch, so ordinary pushes to
 # `tangents` cost no runner minutes:
 #
-#     git push -f origin tangents:build-linux
+#     git push -f origin main:build-linux
 #
 # Built on the oldest Ubuntu runner there is, so the binary asks for an older glibc and runs
 # on more distributions.
