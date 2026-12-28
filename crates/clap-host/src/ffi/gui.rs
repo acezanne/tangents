@@ -2,9 +2,12 @@ use super::events::ostream_write;
 use super::host::HostState;
 use super::{
     Arc, CStr, CString, Mutex, Ordering, PoisonError, c_void, clap_ostream, clap_plugin, clap_plugin_gui, clap_plugin_state, clap_window, hostwin,
+    nest,
 };
 #[cfg(all(unix, not(target_os = "macos")))]
 use super::{clap_plugin_posix_fd_support, clap_plugin_timer_support};
+use clap_sys::ext::gui::clap_window_handle;
+use soundcraft_dsp::{EditorFit, EditorRoom};
 
 // ---- editor (clap.gui) ---------------------------------------------------------------------
 
@@ -48,6 +51,10 @@ pub(super) struct GuiInner {
     pub(super) visible: bool,
     /// The host window of an embedded editor (`None` for floating editors).
     pub(super) window: Option<hostwin::HostWindow>,
+    /// tangents fork: the room of an editor shown inside the app's own window (see `embed`),
+    /// and the size it asked for since the app last took it.
+    pub(super) nest: Option<nest::Nest>,
+    pub(super) wish: Option<(f64, f64)>,
     /// The plugin's `clap.timer-support` and `clap.posix-fd-support` (null without them).
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(super) timer: *const clap_plugin_timer_support,
@@ -77,6 +84,8 @@ impl Default for GuiLink {
                 created: false,
                 visible: false,
                 window: None,
+                nest: None,
+                wish: None,
                 #[cfg(all(unix, not(target_os = "macos")))]
                 timer: std::ptr::null(),
                 #[cfg(all(unix, not(target_os = "macos")))]
@@ -117,6 +126,10 @@ impl GuiLink {
         }
         let mut g = self.lock();
         let vt = GuiLink::vt(&g).ok_or_else(|| "this plugin has no editor".to_string())?;
+        // tangents fork: an editor has one place at a time; out of the app's window first.
+        if g.nest.is_some() {
+            GuiLink::destroy(&mut g);
+        }
         if g.created {
             if let Some(show) = vt.show {
                 // SAFETY: live plugin with a created GUI; main thread (checked).
@@ -236,6 +249,137 @@ impl GuiLink {
         if let Some(w) = g.window.take() {
             w.close();
         }
+        if let Some(n) = g.nest.take() {
+            n.close();
+        }
+        g.wish = None;
+    }
+
+    /// tangents fork: the handle a plugin parents its GUI in, of a room's.
+    fn nest_handle(n: &nest::Nest) -> clap_window_handle {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        return clap_window_handle { x11: n.handle() as std::ffi::c_ulong };
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        return clap_window_handle { ptr: n.handle() as *mut c_void };
+    }
+
+    /// tangents fork: the created GUI's size, when it says one.
+    fn size(g: &GuiInner, vt: &clap_plugin_gui) -> Option<(u32, u32)> {
+        let (mut a, mut b) = (0u32, 0u32);
+        // SAFETY: live plugin with a created GUI; both out-pointers are valid locals.
+        (unsafe { vt.get_size?(g.plugin, &mut a, &mut b) } && a > 0 && b > 0).then_some((a.min(16_384), b.min(16_384)))
+    }
+
+    /// tangents fork: shows the editor in `room`, inside a window of the app's own (see
+    /// `soundcraft_dsp::PluginEditor::embed`); again: moves it there. Main thread only.
+    pub fn embed(&self, room: EditorRoom) -> Result<EditorFit, String> {
+        if !on_main_thread() {
+            return Err("plugin editors must be opened on the main thread".into());
+        }
+        let mut g = self.lock();
+        let vt = GuiLink::vt(&g).ok_or_else(|| "this plugin has no editor".to_string())?;
+        if g.created && g.nest.is_none() {
+            // Out of its own window first.
+            GuiLink::destroy(&mut g);
+        }
+        if !g.created {
+            self.embed_new(&mut g, vt, room)?;
+        }
+        // SAFETY: live plugin with a created GUI; main thread.
+        let resizable = vt.can_resize.is_some_and(|f| unsafe { f(g.plugin) });
+        let mut size = GuiLink::size(&g, &vt).unwrap_or((640, 480));
+        if let (Some((w, h)), true, Some(set)) = (room.want, resizable, vt.set_size) {
+            let (mut w, mut h) = (w.round().clamp(1.0, 16_384.0) as u32, h.round().clamp(1.0, 16_384.0) as u32);
+            if let Some(adjust) = vt.adjust_size {
+                // SAFETY: as above; both pointers are valid locals.
+                unsafe { adjust(g.plugin, &mut w, &mut h) };
+            }
+            // SAFETY: as above.
+            if (w, h) != size && w > 0 && h > 0 && unsafe { set(g.plugin, w, h) } {
+                size = GuiLink::size(&g, &vt).unwrap_or((w, h));
+            }
+        }
+        let size = (f64::from(size.0), f64::from(size.1));
+        let (scale, cut) = g.nest.as_ref().map_or((1.0, false), |n| n.place(room.x, room.y, room.w, room.h, size));
+        Ok(EditorFit { size, scale, resizable, cut })
+    }
+
+    /// Creates the GUI in a new room of `room`'s place, shown.
+    fn embed_new(&self, g: &mut GuiInner, vt: clap_plugin_gui, room: EditorRoom) -> Result<(), String> {
+        let api = window_api()
+            .filter(|_| nest::SUPPORTED)
+            .ok_or_else(|| "plugin editors are not shown inside the window on this platform yet".to_string())?;
+        let (Some(supported), Some(create), Some(set_parent)) = (vt.is_api_supported, vt.create, vt.set_parent) else {
+            return Err("incomplete clap.gui extension".into());
+        };
+        // SAFETY: live plugin; `api` is a static NUL-terminated string; main thread.
+        if !unsafe { supported(g.plugin, api.as_ptr(), false) } {
+            return Err("this plugin's editor only opens in a window of its own".into());
+        }
+        self.host.gui_closed.store(false, Ordering::Relaxed);
+        self.host.gui_destroyed.store(false, Ordering::Relaxed);
+        self.host.gui_resize.store(0, Ordering::Relaxed);
+        // SAFETY: as above; no GUI exists yet.
+        if !unsafe { create(g.plugin, api.as_ptr(), false) } {
+            return Err("the plugin could not create its editor".into());
+        }
+        g.created = true;
+        if !cfg!(target_os = "macos")
+            && let Some(f) = vt.set_scale
+        {
+            // SAFETY: live plugin with a created GUI. (Cocoa uses logical pixels: not called.)
+            unsafe { f(g.plugin, 1.0) };
+        }
+        let n = match nest::Nest::new(room.parent, room.x, room.y, room.w, room.h) {
+            Ok(n) => n,
+            Err(e) => {
+                GuiLink::destroy(g);
+                return Err(e);
+            }
+        };
+        let parent = clap_window { api: api.as_ptr(), specific: GuiLink::nest_handle(&n) };
+        g.nest = Some(n);
+        // SAFETY: live plugin with a created embedded GUI; `parent` names our live room and
+        // outlives the call.
+        if !unsafe { set_parent(g.plugin, &parent) } {
+            GuiLink::destroy(g);
+            return Err("the editor could not be put inside the window".into());
+        }
+        // SAFETY: live plugin with a created, parented GUI.
+        if !vt.show.is_none_or(|f| unsafe { f(g.plugin) }) {
+            GuiLink::destroy(g);
+            return Err("the plugin could not show its editor".into());
+        }
+        if let Some(n) = &g.nest {
+            n.show(true);
+        }
+        g.visible = true;
+        Ok(())
+    }
+
+    /// tangents fork: whether the editor is inside the app's window (shown or hidden).
+    pub fn embedded(&self) -> bool {
+        let g = self.lock();
+        g.alive && g.created && g.nest.is_some()
+    }
+
+    /// tangents fork: hides or shows the embedded editor; it stays created.
+    pub fn embed_shown(&self, shown: bool) {
+        if !on_main_thread() {
+            return;
+        }
+        let mut g = self.lock();
+        if g.created && g.nest.is_some() && g.visible != shown {
+            if let Some(n) = &g.nest {
+                n.show(shown);
+            }
+            g.visible = shown;
+        }
+    }
+
+    /// tangents fork: the size the embedded editor asked for, once.
+    pub fn embed_wish(&self) -> Option<(f64, f64)> {
+        self.lock().wish.take()
     }
 
     /// `clap_plugin_state.save` into memory (`None` without the extension, on failure, or once the
@@ -300,7 +444,10 @@ impl GuiLink {
                 w.service();
             }
             let resize = self.host.gui_resize.swap(0, Ordering::Relaxed);
-            if resize != 0
+            if resize != 0 && g.nest.is_some() {
+                // tangents fork: inside the app's window, the app makes the room (see `embed`).
+                g.wish = Some((f64::from((resize >> 32) as u32), f64::from(resize as u32)));
+            } else if resize != 0
                 && let Some(win) = &g.window
             {
                 let (w, h) = ((resize >> 32) as u32, resize as u32);
@@ -351,6 +498,8 @@ impl GuiLink {
                 g.created = false;
                 // Window calls are main-thread only: leave the host window rather than crash.
                 g.window = None;
+                // (A room has no destructor either: its views stay.)
+                g.nest = None;
             }
         }
         g.alive = false;

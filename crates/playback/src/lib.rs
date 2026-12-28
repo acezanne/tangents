@@ -813,6 +813,33 @@ impl Player {
         }
     }
 
+    /// tangents fork: shows the plugin's editor inside a window of the app's own, in `room`
+    /// (see `PluginEditor::embed`); again: moves it there. Main thread only.
+    pub fn embed_editor(&self, track: TrackId, slot: usize, room: soundcraft_dsp::EditorRoom) -> Result<soundcraft_dsp::EditorFit, String> {
+        let mut side = self.side();
+        let e = side.editors.get_mut(&(track, slot)).ok_or_else(|| "this plugin has no editor (or it is not loaded)".to_string())?;
+        let fit = e.embed(room)?;
+        side.refused.remove(&(track, slot));
+        Ok(fit)
+    }
+
+    /// tangents fork: whether the plugin's editor is inside the app's window, shown or hidden.
+    pub fn editor_embedded(&self, track: TrackId, slot: usize) -> bool {
+        self.side().editors.get(&(track, slot)).is_some_and(|e| e.embedded())
+    }
+
+    /// tangents fork: hides or shows an embedded editor without closing it.
+    pub fn editor_embed_shown(&self, track: TrackId, slot: usize, shown: bool) {
+        if let Some(e) = self.side().editors.get_mut(&(track, slot)) {
+            e.embed_shown(shown);
+        }
+    }
+
+    /// tangents fork: once after an embedded editor asked for a size of its own: that size.
+    pub fn editor_embed_wish(&self, track: TrackId, slot: usize) -> Option<(f64, f64)> {
+        self.side().editors.get_mut(&(track, slot))?.embed_wish()
+    }
+
     pub fn editor_open(&self, track: TrackId, slot: usize) -> bool {
         self.side().editors.get(&(track, slot)).is_some_and(|e| e.is_open())
     }

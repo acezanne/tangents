@@ -45,6 +45,12 @@ fn x() -> Option<&'static X> {
     .as_ref()
 }
 
+/// tangents fork: the connection, its root's visual and black, for windows made elsewhere (the
+/// rooms inside the app's own window, see `nest`); main thread only.
+pub(super) fn display() -> Option<(&'static RustConnection, u32, u32)> {
+    x().filter(|_| on_main_thread()).map(|x| (&x.conn, x.visual, x.background))
+}
+
 fn connect() -> Result<X, Box<dyn std::error::Error>> {
     let (conn, screen) = x11rb::connect(None)?;
     let s = conn.setup().roots.get(screen).ok_or("no X11 screen")?;

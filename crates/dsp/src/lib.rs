@@ -394,6 +394,52 @@ pub trait PluginEditor: Send {
     fn value_text(&mut self, _id: &str, _value: f32) -> Option<String> {
         None
     }
+    /// tangents fork: shows the editor inside a window of the host's own, in `room`, instead of
+    /// in a window of its own (an open one closes first). Called again, it moves it there.
+    /// Main thread only; an error says why it can't.
+    fn embed(&mut self, _room: EditorRoom) -> Result<EditorFit, String> {
+        Err("this plugin's editor cannot be shown inside the window".into())
+    }
+    /// tangents fork: whether the editor is embedded ([`PluginEditor::embed`]), shown or hidden.
+    fn embedded(&self) -> bool {
+        false
+    }
+    /// tangents fork: hides or shows an embedded editor without closing it.
+    fn embed_shown(&mut self, _shown: bool) {}
+    /// tangents fork: once after an embedded editor asked for a size of its own: that size.
+    fn embed_wish(&mut self) -> Option<(f64, f64)> {
+        None
+    }
+}
+
+/// tangents fork: a place for a plugin's editor inside a window of the host's own (see
+/// [`PluginEditor::embed`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditorRoom {
+    /// The window's view the editor becomes a child of: an `NSView*` on macOS, the window's id
+    /// on X11.
+    pub parent: usize,
+    /// The room in that view, from its top left corner, in the view's own units (points on
+    /// macOS, pixels on X11).
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// The size the editor is asked to take if it can take sizes (`None`: the one it has).
+    pub want: Option<(f64, f64)>,
+}
+
+/// tangents fork: how an embedded editor sits in its [`EditorRoom`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditorFit {
+    /// The editor's own size now.
+    pub size: (f64, f64),
+    /// How much its picture is scaled to fit the room (1: not at all).
+    pub scale: f64,
+    /// It takes other sizes when asked.
+    pub resizable: bool,
+    /// It is larger than the room and could neither be resized nor scaled: its edges are cut.
+    pub cut: bool,
 }
 
 /// Reads a plugin's state on the main (UI) thread while the instance processes on the audio
