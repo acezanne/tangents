@@ -63,6 +63,23 @@ jobs:
           fi
           rm -rf fonts-dl
           test -f apps/tangents/assets/fonts-trial/satoshi/Satoshi-Regular.otf
+      # The piano room's library (classical MIDI files, unmodified, their licences in
+      # LICENSES.md) is kept out of git too: library.zip of the same release. A build without
+      # it fails.
+      - name: Piano library
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.ASSETS_TOKEN || github.token }}
+          ASSETS_REPO: ${{ vars.ASSETS_REPO || github.repository }}
+        run: |
+          gh release download build-assets -R "$ASSETS_REPO" -p library.zip -D library-dl
+          if command -v unzip >/dev/null; then
+            unzip -q library-dl/library.zip -d apps/tangents/assets
+          else
+            "$SYSTEMROOT/System32/tar.exe" -xf library-dl/library.zip -C apps/tangents/assets
+          fi
+          rm -rf library-dl
+          test -f apps/tangents/assets/library/library.json
       - name: Rust toolchain
         run: |
           rustup update stable --no-self-update
