@@ -1,0 +1,19 @@
+/* Shared by every composition: the site's colours and type, and the screenshot frame. */
+:root {
+  --bg: #05050f; --panel: #0e0d22; --ink: #f2f0ff;
+  --dim: rgba(242, 240, 255, .7); --faint: rgba(242, 240, 255, .5); --hair: rgba(242, 240, 255, .14);
+  --accent: #a77bff;
+}
+* { box-sizing: border-box; margin: 0; }
+body { color: var(--ink); font: 400 17px/1.5 "Satoshi", -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+/* A composition: one box of a fixed size, its layers on top of each other. */
+.comp { position: relative; overflow: hidden; background: var(--bg); }
+.comp canvas { position: absolute; inset: 0; }
+/* Dark lines over the light, as the welcome screen has them. */
+.stripes { position: absolute; inset: 0; background: repeating-linear-gradient(rgba(5, 5, 15, .42) 0 1.6px, transparent 1.6px 4px); }
+/* The quote as the welcome screen sets it: one line, the name fainter. */
+.quote { position: absolute; left: 0; right: 0; text-align: center; color: var(--dim); white-space: nowrap; }
+.quote cite { margin-left: .5em; font-style: normal; color: var(--faint); }
+/* A piece of a screenshot (see parts/shot.js). */
+.shot { position: relative; overflow: hidden; }
+.shot img { position: absolute; max-width: none; }

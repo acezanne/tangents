@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tangents promo assets</title>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1,2&display=swap">
+<link rel="stylesheet" href="parts/base.css">
+<style>
+  body { background: var(--bg); padding: 40px 48px 80px; }
+  h1 { font-size: 26px; font-weight: 400; }
+  h2 { margin: 48px 0 12px; font-size: 19px; font-weight: 400; }
+  .intro { margin: 6px 0 32px; color: var(--dim); }
+  #assets { display: flex; flex-wrap: wrap; gap: 32px; }
+  figure { max-width: 100%; }
+  .view { overflow: hidden; border-radius: 10px; outline: 1px solid var(--hair); }
+  iframe { display: block; border: 0; transform-origin: 0 0; }
+  figcaption { margin-top: 10px; font-size: 14px; line-height: 1.5; color: var(--dim); }
+  figcaption b { font-size: 16px; font-weight: 500; color: var(--ink); }
+  a { color: inherit; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+  pre { padding: 16px 20px; overflow: auto; border: 1px solid var(--hair); border-radius: 10px; background: var(--panel); font: 12.5px/1.6 ui-monospace, Menlo, monospace; user-select: all; }
+</style>
+</head>
+<body>
+<h1>tangents promo assets</h1>
+<p class="intro">Live previews of what <code>python3 promo/render.py</code> renders. How to add one: <a href="README.md">README.md</a>.</p>
+<div id="assets"></div>
+<h2>the readme's tiles, as markup</h2>
+<pre></pre>
+<script src="assets.js"></script>
+<script>
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  for (const a of PROMO.assets) {
+    const [w, h] = a.size, k = Math.min(1, 1200 / w, (innerWidth - 100) / w);
+    const frame = el('iframe', { src: a.page, title: a.name, width: w, height: h, scrolling: 'no' });
+    frame.style.transform = `scale(${k})`;
+    const view = el('div', { className: 'view' }, frame);
+    Object.assign(view.style, { width: w * k + 'px', height: h * k + 'px' });
+    document.querySelector('#assets').append(el('figure', {}, view, el('figcaption', {},
+      el('b', { textContent: a.name }), ` ${w} × ${h}, rendered ${w * 2} × ${h * 2}`, el('br'), a.about, el('br'),
+      el('a', { href: a.page, textContent: 'page' }), ' · ', el('a', { href: '../' + a.out, textContent: a.out }))));
+  }
+  const cell = (t) => `<td width="20%" valign="top"><img src="docs/readme/tile-${t.id}.png" width="100%" alt="${t.alt}"><br><b>${t.title}</b><br>${t.text}</td>`;
+  document.querySelector('pre').textContent = `<table>\n<tr>\n${PROMO.tiles.map(cell).join('\n')}\n</tr>\n</table>`;
+</script>
+</body>
+</html>

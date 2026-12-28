@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hero</title>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1,2&display=block">
+<link rel="stylesheet" href="parts/base.css">
+<style>
+  .comp { width: 1600px; height: 560px; }
+  .quote { top: 484px; font-size: 25px; }
+</style>
+</head>
+<body>
+<div class="comp">
+  <canvas id="light"></canvas>
+  <div class="stripes"></div>
+  <canvas id="line"></canvas>
+  <!-- The text is the welcome screen's: apps/tangents/src/model/quotes.rs. -->
+  <p class="quote">“If the tools do not exist, you are spiritually obliged to create them”<cite>— lorde</cite></p>
+</div>
+<script src="parts/line.js"></script>
+<script>
+  const W = 1600, H = 560, k = 0.96, word = Line.wordmark({ x: (W - 1222 * k) / 2, y: 52, k, scale: 1.7 });
+  // Widest first: the wide grey-lilac light of the welcome screen, then the line's own colours.
+  word.glow(Line.context(document.querySelector('#light'), W, H), [
+    { width: 230, blur: 75, alpha: 0.24, tint: 0.6 },
+    { width: 110, blur: 40, alpha: 0.2, tint: 0.4 },
+    { width: 16, blur: 13, alpha: 0.34 },
+  ]);
+  const g = Line.context(document.querySelector('#line'), W, H);
+  Line.wave(g, { w: W, y: 306, swell: 24, scale: 1.4, alpha: 0.42 });
+  word.draw(g);
+</script>
+</body>
+</html>

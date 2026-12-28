@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tile</title>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=satoshi@1,2&display=block">
+<link rel="stylesheet" href="parts/base.css">
+<style>
+  .comp { width: 288px; height: 360px; border-radius: 16px; }
+  .shots { position: absolute; inset: 0 0 34px; display: flex; flex-direction: column; gap: 3px; }
+  .shots > * { flex: 1; }
+  .fade { position: absolute; inset: auto 0 34px; height: 40px; background: linear-gradient(transparent, var(--bg)); }
+  .edge { position: absolute; inset: 0; border: 1.5px solid var(--hair); border-radius: inherit; }
+</style>
+</head>
+<body>
+<div class="comp">
+  <div class="shots"></div>
+  <div class="fade"></div>
+  <canvas></canvas>
+  <div class="edge"></div>
+</div>
+<script src="assets.js"></script>
+<script src="parts/line.js"></script>
+<script src="parts/shot.js"></script>
+<script>
+  // tile.html?id=<a tile's id in assets.js>
+  const id = new URLSearchParams(location.search).get('id') ?? PROMO.tiles[0].id;
+  const n = PROMO.tiles.findIndex((t) => t.id === id), count = PROMO.tiles.length;
+  const shots = document.querySelector('.shots');
+  for (const s of PROMO.tiles[n].shots) { const el = document.createElement('div'); shots.append(el); Shot(el, s); }
+  const W = 288;
+  // One line under the pictures runs on from tile to tile, blue to pink, a ring on each.
+  const g = Line.context(document.querySelector('canvas'), W, 360);
+  const y = (x) => 335 + 6 * Math.sin((n + x / W) * 2.4), pts = Array.from({ length: 121 }, (_, i) => [i * W / 120, y(i * W / 120)]);
+  const colour = (t) => Line.ink(0.03 + 0.78 * (n + t) / count);
+  Line.tube(g, pts, { colour, scale: 1.7 });
+  const p = [W / 2, y(W / 2)];
+  Line.disc(g, p, 12, Line.rgba(colour(0.5), 0.12)); Line.disc(g, p, 7.5, '#05050f'); Line.ring(g, p, 7.5, 2.2, 'rgba(242,240,255,.9)');
+</script>
+</body>
+</html>
