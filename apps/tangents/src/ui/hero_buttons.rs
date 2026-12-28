@@ -50,6 +50,12 @@ pub fn sheet<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> 
     button(canvas::Canvas::new(Lines { open, inks: chord_inks() }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
 }
 
+/// The plugin wall's button, `d` round: a few tiles of different sizes packed together; `open`
+/// while the wall is.
+pub fn wall<'a, M: Clone + 'a>(open: bool, d: f32, press: M) -> Element<'a, M> {
+    button(canvas::Canvas::new(Tiles { open }).width(d).height(d)).width(d).height(d).padding(0).style(bare).on_press(press).into()
+}
+
 // ---- shared ---------------------------------------------------------------------------------
 
 /// A canvas's own state: pressed (from the press to the release), and its drawing cached under
@@ -605,6 +611,48 @@ fn lines(f: &mut Frame, size: Size, inks: &[Color; 16], open: bool, hot: bool, p
         let (x, y) = ((i % 4) as f32, (i / 4) as f32);
         let at = Point::new(c.x - side / 2.0 + x * (w + gap), c.y - side / 2.0 + y * down);
         f.fill(&Path::rounded_rectangle(at, Size::new(w, h), (h / 2.0).into()), *ink);
+    }
+}
+
+// ---- the plugin wall: tiles -------------------------------------------------------------------
+
+struct Tiles {
+    open: bool,
+}
+
+impl<M> canvas::Program<M> for Tiles {
+    type State = State;
+
+    fn update(&self, state: &mut State, event: &canvas::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<M>> {
+        track(state, event, bounds, cursor)
+    }
+
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+        let (open, hot, pressed) = (self.open, cursor.is_over(bounds), state.pressed);
+        vec![cached(state, renderer, bounds.size(), bits(&[open, hot, pressed]), |f| tiles(f, bounds.size(), open, hot, pressed))]
+    }
+}
+
+/// Two columns of two tiles, split at different heights, as wide and high as the chord sheet's
+/// lines.
+fn tiles(f: &mut Frame, size: Size, open: bool, hot: bool, pressed: bool) {
+    let d = size.width.min(size.height);
+    let c = Point::new(size.width / 2.0, size.height / 2.0 + if pressed { 0.4 } else { 0.0 });
+    ground(f, c, d, open, hot, pressed);
+    let side = 2.0 * d * RING_R * 0.82;
+    let gap = side * 0.12;
+    let ink = plain_ink(open, hot);
+    let (left, top) = (c.x - side / 2.0, c.y - side / 2.0);
+    let (w0, w1) = (side * 0.56 - gap / 2.0, side * 0.44 - gap / 2.0);
+    // (x, y, w, h) in the square of `side`.
+    let boxes = [
+        (0.0, 0.0, w0, side * 0.62 - gap / 2.0),
+        (0.0, side * 0.62 + gap / 2.0, w0, side * 0.38 - gap / 2.0),
+        (w0 + gap, 0.0, w1, side * 0.36 - gap / 2.0),
+        (w0 + gap, side * 0.36 + gap / 2.0, w1, side * 0.64 - gap / 2.0),
+    ];
+    for (x, y, w, h) in boxes {
+        f.stroke(&Path::rounded_rectangle(Point::new(left + x, top + y), Size::new(w, h), (d / 30.0).into()), line(1.0, ink));
     }
 }
 

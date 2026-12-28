@@ -61,6 +61,10 @@ impl Tangents {
         if self.head_name_escape() {
             return;
         }
+        // The plugin wall (a popup open over it closes first).
+        if self.view.popup.is_none() && self.wall_escape() {
+            return;
+        }
         if self.view.popup.take().is_none() && !self.lane_escape() {
             match self.view.focus {
                 Focus::Lane => self.view.lane_selection.clear(),
@@ -325,7 +329,7 @@ impl Tangents {
             | Message::Section(..) | Message::Events(..) | Message::Export(..) | Message::Devices(..) | Message::Extract(..) | Message::Pattern(..)
             | Message::Variance(..) | Message::In(..) | Message::Moved(..) | Message::Resized(..) | Message::Matrix(..) | Message::Super(..)
             | Message::Controls(..) | Message::PadKey(..) | Message::CanvasInst(..) | Message::CanvasFlag(..) | Message::CanvasListHover(..)
-            | Message::GroupsOpen(..) | Message::CanvasListLeave(..) | Message::TrackHeight(..) | Message::Perf(..) | Message::Loop(..)
+            | Message::GroupsOpen(..) | Message::CanvasListLeave(..) | Message::TrackHeight(..) | Message::Perf(..) | Message::Wall(..) | Message::Loop(..)
             | Message::AddHover(..) | Message::Gallery(..) | Message::Move(..) | Message::InRow(..) | Message::Bound(..) | Message::Auto(..)
             | Message::MidiFile(..) | Message::Bring(..) | Message::Phone(..) | Message::Look(..) | Message::History(..) | Message::Rewind(..)
             | Message::Sess(..) | Message::Autos(..) | Message::HeadName(..) => {}

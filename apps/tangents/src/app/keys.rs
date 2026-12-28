@@ -16,6 +16,9 @@
 //!
 //! h the hotspots (the panel's flame tab), again: back to the channel inspected before.
 //!
+//! p the plugin wall (every third-party plugin's editor side by side; builds with the
+//! `workshop` feature only, see `wall`), again or escape: closed.
+//!
 //! shift cmd t creates a to-do: pick what it is about, then name it (see `todo_pick`).
 //!
 //! cmd , (ctrl , off macOS: `command()` is ctrl there) opens the settings, again closes them.
@@ -131,6 +134,10 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
             }
             if c == 'a' && !shift {
                 return Some(Message::Toggle(crate::state::Popup::Add));
+            }
+            // The plugin wall, where the build offers it (see `wall`).
+            if c == 'p' && !shift && crate::unfinished::WALL {
+                return Some(Message::Wall(super::wall::WallMsg::Toggle));
             }
             if let Some(t) = TOOLS.iter().find(|t| t.2 == c) {
                 return Some(Message::SetTool(t.0));
