@@ -9,9 +9,19 @@
 //!
 //! It is a property of the shape (`Shape::per_step`, `Shape::grid`, `Shape::euclid`), read in one
 //! place, `model::render`: what plays, shows its handles and bounces is the same.
+//!
+//! **Locked or not.** A shape is drawn with its pulse locked: its notes are where the pulse has
+//! them. Unlocked ([`unlocked`], `Shape::free`), the notes it has then are each begun by hand
+//! where they are and as long as they are, so nothing is heard to change; from then on a note
+//! handle moves freely along the path in time, a note goes for good, and one is begun anywhere
+//! (see `model::note_grips`). The pulse stays on the shape (and may be changed) without effect
+//! until it is locked again ([`locked`]): the notes are the pulse's again, and what was moved,
+//! begun and removed by hand is gone.
 
 use crate::model::grid::{Grid, Steps};
-use crate::model::shapes::Shape;
+use crate::model::note_grips::marked;
+use crate::model::render::{Open, ScaleMap, ShapeNote, shape_notes};
+use crate::model::shapes::{NoteMark, Shape};
 use serde::{Deserialize, Serialize};
 
 /// The most steps a bar of a euclidean pulse has.
@@ -89,6 +99,42 @@ impl Pulse {
         s.grid = if let Pulse::Fixed(g) = self { g.map(Grid::label) } else { None };
         s.euclid = if let Pulse::Euclid(e) = self { Some(e.sane()) } else { None };
     }
+}
+
+/// `s` with its pulse unlocked (see the module notes): the notes it renders in `scale` on
+/// `steps` (its track's) over `total` ticks, kept where they are.
+pub fn unlocked(s: &Shape, scale: &ScaleMap, steps: Steps, total: i64) -> Shape {
+    if s.free {
+        return s.clone();
+    }
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let notes = shape_notes(s, 0, scale, steps, total, &Open);
+    let end = s.flatten().iter().map(|p| p.t).fold(f64::NEG_INFINITY, f64::max);
+    let mut out = s.clone();
+    for (i, n) in notes.iter().enumerate() {
+        // As long as it is: held to the next note (or the path's end) without a word, else a
+        // length of its own.
+        let next = notes[i + 1..].iter().find(|x| x.turn == n.turn).map_or(((end - n.turn) * q).round() as i64, ShapeNote::onset);
+        let held = n.onset() + n.natural == next.min(total);
+        out = marked(&out, n.from, |m| {
+            m.start = true;
+            if !held && m.len.is_none() {
+                m.len = Some(n.natural as f64 / q);
+            }
+        });
+    }
+    out.free = true;
+    out
+}
+
+/// `s` with its pulse locked again: its notes begun by hand and their lengths gone.
+pub fn locked(s: &Shape) -> Shape {
+    let mut out = s.clone();
+    out.free = false;
+    for a in &mut out.anchors {
+        a.note = a.note.map(|m| NoteMark { start: false, len: None, ..m }).filter(|m| !m.is_empty());
+    }
+    out
 }
 
 #[cfg(test)]

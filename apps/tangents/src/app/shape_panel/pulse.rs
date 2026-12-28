@@ -25,6 +25,8 @@ const BAR_H: f32 = 10.0;
 /// A number's chevrons.
 const CHEVRON_W: f32 = 14.0;
 const CHEVRON_H: f32 = 11.0;
+/// The lock beside the pulse's line.
+const LOCK_W: f32 = 18.0;
 
 /// A pulse in a word or two.
 fn label(p: Pulse) -> String {
@@ -75,8 +77,13 @@ fn number<'a>(v: u8, up: Option<Pulse>, down: Option<Pulse>) -> Element<'a, Mess
 }
 
 /// Screenshot steps (see `look`): `pulse-open` (the panel's pulse opened or folded),
+/// `pulse-unlock` and `pulse-lock` (the selected shapes' pulse unlocked, locked again),
 /// `pulse:<k>,<n>` (the selected shapes on that euclidean pulse). None: not one of these.
 pub(in crate::app) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
+    if name == "pulse-unlock" || name == "pulse-lock" {
+        app.set_pulse_locked(name == "pulse-lock");
+        return Some(true);
+    }
     if name == "pulse-open" {
         let _ = app.update(Message::Toggle(Popup::Pulse));
         return Some(true);
@@ -104,11 +111,14 @@ impl Tangents {
         let (now, open) = (self.shape_pulse(), self.pulse_open());
         let live = now.is_some();
         let value = match &now {
+            // (Short: the lock is on the line too.)
+            Some(Common::All(Pulse::Change)) => "note change".into(),
             Some(Common::All(p)) => label(*p),
             Some(Common::Mixed) => "mixed".into(),
             None => "–".into(),
         };
-        let ink = if live { theme::text() } else { theme::text_faint() };
+        // (Unlocked: kept for when it is locked again, without effect now.)
+        let ink = if live && self.pulse_locked() != Some(false) { theme::text() } else { theme::text_faint() };
         let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint());
         let line = row![words("pulse", theme::text_dim()), Space::new().width(Length::Fill), words(value, ink), chevron]
             .spacing(5)
@@ -119,8 +129,29 @@ impl Tangents {
             .padding(0)
             .style(|t, s| button::Style { background: None, border: Default::default(), ..theme::trigger(false)(t, s) })
             .on_press_maybe(live.then_some(Message::Toggle(Popup::Pulse)));
-        let tip = if live { "where its notes begin again" } else { "not for these shapes: they play notes of their own" };
-        crate::app::tools::tipped(b, tip.into())
+        let tip = match (live, self.pulse_locked()) {
+            (false, _) => "not for these shapes: they play notes of their own",
+            (true, Some(false)) => "where its notes begin again once it is locked",
+            _ => "where its notes begin again",
+        };
+        let b = crate::app::tools::tipped(b, tip.into());
+        let Some(locked) = self.pulse_locked() else { return b };
+        // The lock: on as the shape was drawn, its notes where the pulse has them.
+        let lock = button(
+            container(icon(if locked { Icon::Lock } else { Icon::LockOpen }, 13.0, if locked { theme::accent() } else { theme::text_dim() }))
+                .center(Length::Fill),
+        )
+        .width(LOCK_W)
+        .height(LINE_H)
+        .padding(0)
+        .style(theme::icon_button(locked))
+        .on_press(Message::Tip(TipMsg::PulseLock(!locked)));
+        let about = if locked {
+            "locked: the notes are where the pulse has them.\nclick: unlock, to drag each note freely in time,\ndelete it or begin one anywhere (double-click)"
+        } else {
+            "unlocked: the notes are where you put them.\nclick: lock, the notes on the pulse again\n(what was moved by hand is gone)"
+        };
+        row![b, crate::app::tools::tipped(lock, about.into())].spacing(2).align_y(Alignment::Center).height(LINE_H).into()
     }
 
     /// The pulse opened.

@@ -110,9 +110,22 @@ pub fn handle(s: &Shape, n: &ShapeNote) -> Handle {
 
 /// Whether shape `s` takes note handles: one whose own path plays its notes and is edited by
 /// hand. Not a wave, a distorted shape or a block chord (their points are made: they show their
-/// own handles), a modulation curve (it plays no notes), or a shape a physics ball plays.
+/// own handles), a modulation curve (it plays no notes), or a shape a physics ball plays. A wave
+/// whose pulse is unlocked does (see `model::pulse`): its notes are begun by hand, on its path
+/// as the generator makes it (its own handles show beside them).
 pub fn takes(s: &Shape) -> bool {
-    !s.is_made() && !s.mod_curve && !s.anchors.is_empty() && crate::model::physics::notes_tangent(s).is_none()
+    (!s.is_made() || (s.free && is_wave(s))) && takes_pulse(s)
+}
+
+/// A wave as its generator makes it (not distorted).
+fn is_wave(s: &Shape) -> bool {
+    s.wave.is_some() && s.env.is_none() && s.block.is_none()
+}
+
+/// Whether shape `s` has a pulse of its own (see `model::pulse`): one that takes note handles,
+/// and a wave.
+pub fn takes_pulse(s: &Shape) -> bool {
+    (!s.is_made() || is_wave(s)) && !s.mod_curve && !s.anchors.is_empty() && crate::model::physics::notes_tangent(s).is_none()
 }
 
 /// Segment and parameter where the path is at time `t`, reached latest along it.
@@ -284,6 +297,57 @@ pub(crate) fn marked(s: &Shape, t: f64, f: impl FnOnce(&mut NoteMark)) -> Shape 
         a.note = (!m.is_empty()).then_some(m);
     }
     s
+}
+
+/// The least two notes of an unlocked shape lie apart (beats).
+pub const FREE_GAP: f64 = 1.0 / 64.0;
+
+/// Where the notes begun by hand on `s` are (beats, in order).
+fn starts(s: &Shape) -> Vec<f64> {
+    let mut v: Vec<f64> = s.anchors.iter().filter(|a| a.note.is_some_and(|m| m.start)).map(|a| a.at.t).collect();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+/// On an unlocked shape `s` (see `model::pulse`), its note begun at `from` moved along the path
+/// to time `to`, the curve as it is: anywhere between the notes either side of it (and the
+/// path's ends), with all it has of its own.
+pub fn moved_free(s: &Shape, from: f64, to: f64) -> Shape {
+    let Some(m) = mark_at(s, from).filter(|m| m.start) else { return s.clone() };
+    let (lo, hi) = s.flatten().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.t), b.max(p.t)));
+    let others = starts(s);
+    let lo = others.iter().rev().find(|t| **t < from - EPS).map_or(lo, |t| t + FREE_GAP);
+    let hi = others.iter().find(|t| **t > from + EPS).map_or(hi, |t| t - FREE_GAP);
+    if lo > hi {
+        return s.clone();
+    }
+    let to = to.clamp(lo, hi);
+    if (to - from).abs() < EPS {
+        return s.clone();
+    }
+    let out = marked(&marked(s, from, |x| *x = NoteMark::default()), to, |x| *x = m);
+    if mark_at(&out, to) == Some(m) { out } else { s.clone() }
+}
+
+/// On an unlocked shape `s`, a note begun at time `t` on the path (none: not on the path, or
+/// too near another).
+pub fn begun_free(s: &Shape, t: f64) -> Option<Shape> {
+    if starts(s).iter().any(|x| (x - t).abs() < FREE_GAP) {
+        return None;
+    }
+    let out = with_note_start(s, t);
+    mark_at(&out, t).is_some_and(|m| m.start).then_some(out)
+}
+
+/// On an unlocked shape `s`, note `i` of `notes` (its [`grips`]) gone for good: a rest where it
+/// was (a note held up to it keeps its length).
+pub fn deleted_free(s: &Shape, notes: &[ShapeNote], i: usize) -> Shape {
+    let Some(g) = notes.get(i) else { return s.clone() };
+    let mut out = marked(s, g.from, |m| *m = NoteMark::default());
+    if let Some(p) = notes[..i].iter().rev().find(|p| p.turn == g.turn).filter(|p| p.key.end() == g.key.start && len_at(s, p.from).is_none()) {
+        out = with_len(&out, p.from, Some(p.key.length as f64 / Q));
+    }
+    out
 }
 
 /// The same shape with nothing of their own on its notes.

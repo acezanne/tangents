@@ -89,6 +89,8 @@ pub enum TipMsg {
     Steps(bool),
     /// The selected shapes' pulse (see `model::pulse`).
     Pulse(crate::model::pulse::Pulse),
+    /// The selected shapes' pulse locked, or unlocked: their notes free of it.
+    PulseLock(bool),
     /// Whether the selected shapes' notes play on their own instrument (a bound control's edit).
     Notes(bool),
     /// The panel's header: the selected shapes duplicated, deleted.
@@ -518,6 +520,7 @@ impl Tangents {
                 self.set_steps(&sel, on);
             }
             TipMsg::Pulse(p) => self.set_shape_pulse(p),
+            TipMsg::PulseLock(on) => self.set_pulse_locked(on),
             TipMsg::Notes(on) => self.set_shape_notes(on),
             // (Whatever has the keys: these are the shapes'.)
             TipMsg::Duplicate => self.duplicate(),

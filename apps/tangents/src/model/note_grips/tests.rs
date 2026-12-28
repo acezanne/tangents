@@ -384,3 +384,103 @@ fn a_straight_lines_note_pulled_lands_too() {
         }
     }
 }
+
+// ---- a shape whose pulse is unlocked (see `model::pulse`) ----
+
+use crate::model::pulse::{Euclid, Pulse, locked, unlocked};
+
+/// (start, length, pitch) of the notes `s` plays.
+fn played(s: &Shape) -> Vec<(i64, i64, u8)> {
+    grips(s, &scale(), beats(), TOTAL).iter().map(|n| (n.key.start, n.key.length, n.key.pitch)).collect()
+}
+
+fn free(s: &Shape) -> Shape {
+    unlocked(s, &scale(), beats(), TOTAL)
+}
+
+#[test]
+fn unlocking_a_pulse_keeps_every_note_and_locking_it_again_is_the_pulse() {
+    let eighth = crate::model::grid::Grid { den: 8, triplet: false };
+    for p in [Pulse::Change, Pulse::Fixed(None), Pulse::Fixed(Some(eighth)), Pulse::Euclid(Euclid { k: 3, n: 8 })] {
+        // A rise that is then held level for a while (a held note under "on note change"), with
+        // a note removed by hand.
+        let mut s = Shape::new(0, smooth(&[Pt::new(0.0, 0.0), Pt::new(2.0, 2.0)]));
+        s.anchors.extend([Anchor::corner(Pt::new(5.0, 2.0)), Anchor::corner(Pt::new(8.0, 5.0))]);
+        p.put(&mut s);
+        let s = with_removed(&s, 1.0, true);
+        let was = played(&s);
+        assert!(was.len() > 2, "{p:?}");
+        let f = free(&s);
+        assert!(f.free && takes(&f));
+        assert_eq!(played(&f), was, "{p:?}: nothing heard to change");
+        assert_eq!(Pulse::of(&f), p, "the pulse stays on it");
+        let back = locked(&f);
+        assert_eq!(played(&back), was, "{p:?}: locked again");
+        assert!(!back.free && back.anchors.iter().all(|a| a.note.is_none_or(|m| !m.start && m.len.is_none())));
+    }
+}
+
+#[test]
+fn an_unlocked_note_moves_freely_in_time_goes_and_begins_anywhere() {
+    let s = free(&rise());
+    let was = played(&s);
+    assert_eq!(was.len(), 8);
+    let g = grips(&s, &scale(), beats(), TOTAL);
+    // Along the path by a third of a beat: off every grid, the others where they were.
+    let moved = moved_free(&s, g[3].from, g[3].from + 1.0 / 3.0);
+    let now = played(&moved);
+    assert_eq!(now[3].0, was[3].0 + Q / 3);
+    assert_eq!(now.len(), was.len());
+    assert!(now.iter().zip(&was).enumerate().all(|(i, (n, w))| i == 3 || n.0 == w.0), "{now:?}");
+    assert_eq!(now[2].0 + now[2].1, now[3].0, "the note before is held up to it");
+    // The curve as it was.
+    for k in 0..=80 {
+        let t = k as f64 / 10.0;
+        assert!((degree_on(&moved, t).unwrap() - degree_on(&s, t).unwrap()).abs() < 0.02, "at {t}");
+    }
+    // Never past the notes either side of it, nor off the path.
+    let far = played(&moved_free(&s, g[3].from, 100.0));
+    assert!(far[3].0 > was[3].0 && far[3].0 < was[4].0, "{far:?}");
+    assert!(played(&moved_free(&s, g[0].from, -5.0)) == was, "the first is at the path's start already");
+    // Locked again: on the pulse, as drawn.
+    assert_eq!(played(&locked(&moved)), played(&rise()));
+    // Deleted for good: a rest where it was, the one before as long as it was; no hollow ring.
+    let fewer = deleted_free(&s, &g, 3);
+    let now = played(&fewer);
+    assert_eq!(now, [&was[..3], &was[4..]].concat(), "{now:?}");
+    assert!(removed(&fewer, &scale(), beats(), TOTAL).is_empty());
+    // Begun anywhere on the path: one more, right there; not on top of another.
+    let more = begun_free(&s, 2.4).expect("on the path");
+    let now = played(&more);
+    assert_eq!(now.len(), was.len() + 1);
+    assert!(now.iter().any(|n| n.0 == (2.4 * Q as f64).round() as i64), "{now:?}");
+    assert!(begun_free(&s, 2.0 + FREE_GAP / 2.0).is_none() && begun_free(&s, 9.5).is_none());
+    // A length of its own (the end grip's, see `resized`) is the note's.
+    let longer = with_len(&s, g[7].from, Some(0.3));
+    assert_eq!(played(&longer)[7].1, (0.3 * Q as f64).round() as i64);
+}
+
+#[test]
+fn a_wave_has_a_pulse_and_unlocked_its_notes_stay_when_it_is_made_again() {
+    use crate::model::wave::{Wave, WaveKind};
+    let w = Wave::in_box(WaveKind::Sine, Pt::new(0.0, 0.0), Pt::new(8.0, 6.0), 2.0, 0);
+    let mut s = Shape::of_wave(0, w);
+    assert!(takes_pulse(&s) && !takes(&s), "a pulse; its own handles alone while it is locked");
+    Pulse::Fixed(None).put(&mut s);
+    assert_eq!(played(&s).len(), 8, "a note a step");
+    let f = free(&s);
+    assert!(takes(&f) && f.wave.is_some());
+    assert_eq!(played(&f), played(&s));
+    let g = grips(&f, &scale(), beats(), TOTAL);
+    let moved = moved_free(&f, g[2].from, g[2].from + 0.25);
+    let starts = |s: &Shape| played(s).iter().map(|n| n.0).collect::<Vec<_>>();
+    assert_eq!(starts(&moved)[2], 2 * Q + Q / 4);
+    // Its generator changed (twice as fast): the notes where they were put, on the new wave.
+    let again = moved.with_wave(w.with_period(w.period() / 2.0));
+    assert_eq!(starts(&again), starts(&moved));
+    assert_ne!(again.flatten(), moved.flatten());
+    // Moved a beat on as a whole: its notes with it.
+    let on = crate::model::transform::Affine { e: 1.0, ..crate::model::transform::Affine::IDENTITY };
+    let later = crate::model::transform::transformed(&moved, &on);
+    assert_eq!(starts(&later)[..7], starts(&moved)[..7].iter().map(|t| t + Q).collect::<Vec<_>>()[..]);
+}

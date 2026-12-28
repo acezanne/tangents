@@ -25,6 +25,10 @@
 //!    note of its own. A shape drawn on a grid of its own (`Shape::grid`) has that grid's cells.
 //!    A shape on a euclidean pulse (`Shape::euclid`) has a bar's `n` steps as its cells: a note
 //!    of its own on each the pattern has, counted from the bar line, a rest on the others.
+//! 4. *Unlocked.* A shape whose pulse is unlocked (`Shape::free`, see `model::pulse`) has no
+//!    cells: its notes are the ones begun by hand (`shapes::NoteMark::start`), each starting
+//!    where its anchor is in time, on the pitch the path has there, held to the next one (or the
+//!    path's end) unless it has a length of its own.
 //!
 //! Different shapes may overlap in time (on one instrument or several); exact duplicates are
 //! dropped.
@@ -266,7 +270,11 @@ pub fn shape_notes(shape: &Shape, si: usize, scale: &ScaleMap, steps: Steps, tot
     let mut out = Vec::new();
     for turn in turns_of(&path, shape.wrap, len) {
         let local: Vec<Pt> = if turn == 0.0 { path.clone() } else { path.iter().map(|p| Pt::new(p.t - turn, p.d)).collect() };
-        out.extend(piece_notes(shape, &local, turn, si, scale, steps, total_ticks, mask));
+        if shape.free {
+            out.extend(free_notes(shape, &local, turn, scale, steps, total_ticks));
+        } else {
+            out.extend(piece_notes(shape, &local, turn, si, scale, steps, total_ticks, mask));
+        }
     }
     // Notes removed by hand: silent (as one taken into a slide), their time a rest.
     for a in shape.anchors.iter().filter(|a| a.note.is_some_and(|m| m.removed)) {
@@ -435,6 +443,31 @@ fn piece_notes(shape: &Shape, path: &[Pt], turn: f64, si: usize, scale: &ScaleMa
         let after = ShapeNote { key: tail, natural: tail.length, from: t + turn, last: n.last.max(t + turn), line, turn, acc: 0, off: false, slide: [0.0; 2], swallowed: false };
         out[i] = before;
         out.insert(i + 1, after);
+    }
+    out
+}
+
+/// The notes of the part of an unlocked `shape` that lies `turn` beats on (`path`: its points
+/// moved back by that): rule 4 of the module notes. `steps` only says how far before its end a
+/// note's stretch of the path is taken to end (`ShapeNote::last`).
+fn free_notes(shape: &Shape, path: &[Pt], turn: f64, scale: &ScaleMap, steps: Steps, total_ticks: i64) -> Vec<ShapeNote> {
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let tick = |t: f64| (t * q).round() as i64;
+    let t_max = path.iter().map(|p| p.t).fold(f64::NEG_INFINITY, f64::max);
+    let begun = shape.anchors.iter().filter(|a| a.note.is_some_and(|m| m.start)).map(|a| a.at.t - turn);
+    let mut starts: Vec<f64> = begun.filter(|t| (0..total_ticks).contains(&tick(*t))).collect();
+    starts.sort_by(f64::total_cmp);
+    starts.dedup_by(|a, b| tick(*a) == tick(*b));
+    let step = steps.beats().max(0.0);
+    let mut out = Vec::new();
+    for (i, t) in starts.iter().enumerate() {
+        let Some(line) = degree_on(shape, t + turn).map(line_of) else { continue };
+        let Some(pitch) = scale.pitch(line) else { continue };
+        let start = tick(*t);
+        let end = starts.get(i + 1).map_or_else(|| tick(t_max), |n| tick(*n)).min(total_ticks).max(start + 1);
+        let key = NoteKey { pitch, start, length: end - start };
+        let (from, last) = (t + turn, (end as f64 / q - step).max(*t) + turn);
+        out.push(ShapeNote { key, from, last, line, turn, natural: key.length, acc: 0, off: false, slide: [0.0; 2], swallowed: false });
     }
     out
 }

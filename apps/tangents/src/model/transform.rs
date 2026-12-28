@@ -118,7 +118,10 @@ pub fn transformed(shape: &Shape, m: &Affine) -> Shape {
         && m.c.abs() < 1e-12
         && let Some(w) = w.mapped(m.a, m.e, m.d, m.f)
     {
-        return Shape { mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, link: shape.link, xf: shape.xf, anchors: w.anchors(), wave: Some(w), ..shape.pulsed(Vec::new()) };
+        // (What its notes were given of their own goes to where their times are mapped.)
+        let marked: Vec<Anchor> = shape.anchors.iter().filter(|a| a.note.is_some()).map(|a| Anchor { at: pt(a.at), ..*a }).collect();
+        let anchors = crate::model::note_grips::carry_marks(&marked, w.anchors());
+        return Shape { mod_curve: shape.mod_curve, group: shape.group.clone(), nudge_ms: shape.nudge_ms, id: shape.id, link: shape.link, xf: shape.xf, anchors, wave: Some(w), ..shape.pulsed(Vec::new()) };
     }
     if shape.is_made()
         && let Some(e) = shape.envelope()

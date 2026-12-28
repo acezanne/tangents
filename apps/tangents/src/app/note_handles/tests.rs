@@ -525,3 +525,89 @@ fn an_old_project_with_marked_notes_loads_and_bounces_bit_for_bit() {
     assert_eq!(mix(&b), sound, "bit for bit");
     assert!(!serde_json::to_string(&b.canvas.shapes).unwrap().contains("removed"));
 }
+
+/// A shape whose pulse is unlocked in its panel: a ring slides its note along the path off the
+/// grid, a double-click on it deletes the note, one on the path begins a note there; locked
+/// again its notes are the pulse's. One undo step each.
+#[test]
+fn an_unlocked_pulse_frees_the_note_handles_until_it_is_locked_again() {
+    use crate::app::tips::TipMsg;
+    let mut a = app();
+    canvas_app(&mut a, vec![rise()]);
+    let drawn = notes(&a);
+    assert_eq!(a.pulse_locked(), Some(true), "locked as it is drawn");
+    let _ = a.update(Message::Tip(TipMsg::PulseLock(false)));
+    assert_eq!(a.pulse_locked(), Some(false));
+    assert_eq!(notes(&a), drawn, "nothing heard to change");
+    let step = a.steps().at(1);
+    let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    // A ring dragged by a part of a step, the pointer well off the curve: its note there, on
+    // the pitch the curve has there, the curve as it was.
+    let k = drawn.len() / 2;
+    let path = a.canvas.shapes[0].flatten();
+    let (p, h) = handle(&a, k);
+    let by = 0.37 * step as f64 / q;
+    let to = at(&a, Pt::new(p.t + by, p.d + 5.0));
+    drag(&mut a, &[h, Point::new(h.x + 6.0, h.y), to], Mods::default());
+    let now = notes(&a);
+    assert_eq!(now.len(), drawn.len());
+    assert!((now[k].0 - drawn[k].0 - (by * q).round() as i64).abs() <= 2 && (now[k].0 - drawn[k].0) % step != 0, "{:?} from {:?}", now[k], drawn[k]);
+    assert!(now.iter().zip(&drawn).enumerate().all(|(i, (n, d))| i == k || n == d), "the others stay");
+    let same = |x: &[Pt], y: &[Pt]| x.first() == y.first() && x.last() == y.last();
+    assert!(same(&a.canvas.shapes[0].flatten(), &path));
+    let moved = a.canvas.shapes[0].clone();
+    let _ = a.update(Message::Undo);
+    assert_eq!(notes(&a), drawn, "one undo step");
+    let _ = a.update(Message::Redo);
+    assert_eq!(a.canvas.shapes[0], moved);
+    // A double-click on a ring: gone for good, no hollow ring.
+    let (_, h) = handle(&a, 1);
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: h, mods: Mods::default(), double: true }));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: h }));
+    let fewer = notes(&a);
+    assert_eq!(fewer.len(), drawn.len() - 1);
+    assert!(a.removed_marks(false).is_empty() && !fewer.contains(&drawn[1]));
+    // A double-click on the path: a note right there.
+    let t = drawn[1].0 as f64 / q + 0.4 * step as f64 / q;
+    let d = crate::model::render::degree_on(&a.canvas.shapes[0], t).unwrap();
+    let on = at(&a, Pt::new(t, d));
+    let _ = a.update(Message::Canvas(CanvasInput::Press { at: on, mods: Mods::default(), double: true }));
+    let _ = a.update(Message::Canvas(CanvasInput::Release { at: on }));
+    let more = notes(&a);
+    assert_eq!(more.len(), drawn.len(), "{more:?}");
+    assert!(more.iter().any(|n| (n.0 - (t * q).round() as i64).abs() <= step / 8), "{more:?}");
+    // Locked again: the pulse's notes, as drawn.
+    let _ = a.update(Message::Tip(TipMsg::PulseLock(true)));
+    assert_eq!((a.pulse_locked(), notes(&a)), (Some(true), drawn.clone()));
+    let _ = a.update(Message::Undo);
+    assert_eq!(notes(&a), more, "one undo step");
+}
+
+/// A wave has a pulse in its panel and its lock: unlocked it shows note handles, and a ring
+/// slides its note along the wave.
+#[test]
+fn a_wave_takes_a_pulse_and_unlocked_note_handles() {
+    use crate::app::draw_aids::Common;
+    use crate::app::tips::TipMsg;
+    use crate::model::pulse::Pulse;
+    use crate::model::wave::{Wave, WaveKind};
+    let mut a = app();
+    let wave = Wave::in_box(WaveKind::Sine, Pt::new(0.0, 0.1), Pt::new(4.0, 0.5), 2.0, 0);
+    canvas_app(&mut a, vec![Shape::of_wave(0, wave)]);
+    assert!(a.shape_pulse() == Some(Common::All(Pulse::Change)) && a.pulse_locked() == Some(true));
+    assert!(a.shown_note_grips(false).is_none(), "locked: its own handles");
+    let held = a.notes_of(&a.canvas.shapes[0]).len();
+    let _ = a.update(Message::Tip(TipMsg::Pulse(Pulse::Fixed(None))));
+    let per = a.notes_of(&a.canvas.shapes[0]).len();
+    assert!(per > held, "a note a step: {per} for {held}");
+    let _ = a.update(Message::Tip(TipMsg::PulseLock(false)));
+    let drawn = notes(&a);
+    assert_eq!(a.shown_note_grips(false).map(|g| g.len()), Some(per));
+    let (p, h) = handle(&a, 2);
+    let step = a.steps().at(1) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+    let to = at(&a, Pt::new(p.t + 0.3 * step, p.d));
+    drag(&mut a, &[h, Point::new(h.x + 6.0, h.y), to], Mods::default());
+    let now = notes(&a);
+    assert!(now[2].0 > drawn[2].0 && now[2].0 < drawn[3].0, "{now:?}");
+    assert!(a.canvas.shapes[0].wave.is_some(), "a wave still");
+}
