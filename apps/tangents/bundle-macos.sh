@@ -47,6 +47,14 @@ rm -rf "$app/Contents/Resources/fonts"
 if [ -d "$here/assets/fonts-trial" ]; then
   cp -R "$here/assets/fonts-trial" "$app/Contents/Resources/fonts"
 fi
+# File names with accents (three of the MIDI Guide's) are written decomposed, the form macOS's
+# own unzipping and older disk formats give them: the signature seals names byte for byte, and a
+# download whose names were rewritten on unpacking is refused as damaged.
+find "$app/Contents/Resources" -depth -name '*[! -~]*' | while IFS= read -r f; do
+  d=$(dirname "$f")
+  n=$(basename "$f" | iconv -f UTF-8 -t UTF-8-MAC)
+  if [ "$f" != "$d/$n" ]; then mv "$f" "$d/.renaming.$$" && mv "$d/.renaming.$$" "$d/$n"; fi
+done
 # The plugins (tg-plate as CLAP, VST3 and Audio Units), as apps/tangents-clap/bundle.sh packs and
 # signs them, when they are built: setup's local install offers to place them (see
 # src/setup/plugins.rs); without them it says this copy has none. TANGENTS_PLUGINS names the
