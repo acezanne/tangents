@@ -24,6 +24,14 @@
 //!   scroll moves it by grid steps, alt + double-click clears it), as alt + scroll gives a whole
 //!   shape one (see `timing`).
 //!
+//! # A shape whose pulse is unlocked
+//!
+//! (See `model::pulse`; the lock is in the shape's panel.) Its notes are on no grid: dragging a
+//! ring slides its note along the path in time, anywhere between the notes either side of it,
+//! the curve as it is (its pitch is the path's where it lands). A double-click on a ring deletes
+//! its note for good (no hollow ring; a rest where it was), one on the path begins a note right
+//! there. The end grip gives the note a length of its own, off the grid.
+//!
 //! # Which shapes show them
 //!
 //! Every selected shape whose own path plays its notes and is edited by hand: curves, brush
@@ -117,16 +125,18 @@ impl Tangents {
         {
             return shown.clone();
         }
-        let (mut out, mut gone) = (Shown::new(), Removed::new());
+        let (mut out, mut gone, mut free) = (Shown::new(), Removed::new(), false);
         for &i in sel {
             if let Some((s, notes)) = self.note_grips_of(i) {
+                free |= s.free;
                 out.extend(notes.iter().enumerate().map(|(k, n)| (i, k, note_grips::handle(&s, n))));
                 let off = note_grips::removed(&s, &self.inst_scale(s.inst), self.shape_steps(&s), self.studio.total_ticks());
                 gone.extend(off.iter().map(|n| (i, n.from, note_grips::handle(&s, n).at)));
             }
         }
-        // (A shape whose notes are all removed still shows its hollow rings.)
-        let shown = (!out.is_empty() || !gone.is_empty()).then_some(out);
+        // (A shape whose notes are all removed still shows its hollow rings; one whose pulse is
+        // unlocked takes a note begun on it though all of its notes were deleted.)
+        let shown = (!out.is_empty() || !gone.is_empty() || free).then_some(out);
         *self.canvas.grips.borrow_mut() = Some((key, shown.clone(), gone));
         shown
     }
@@ -157,6 +167,15 @@ impl Tangents {
     pub(super) fn remove_note(&mut self, i: usize, index: usize) -> bool {
         let Some((shown, notes)) = self.note_grips_of(i) else { return false };
         let Some(n) = notes.get(index) else { return false };
+        if shown.free {
+            let mut all = self.canvas.shapes.clone();
+            all[i] = crate::model::shape_xf::back(&note_grips::deleted_free(&shown, &notes, index), &all[i], self.per_semitone());
+            self.canvas.drag = None;
+            self.view.anchor_sel = None;
+            self.view.point_sel.clear();
+            self.edit_shapes("delete-note", all);
+            return true;
+        }
         self.set_removed(i, &shown, n.from, true, "remove-note")
     }
 
@@ -220,6 +239,12 @@ impl Tangents {
         let g = notes.get(index)?;
         let v = self.canvas_view();
         let (a, b) = (v.to_pt(d.from.x, d.from.y), v.to_pt(at.x, at.y));
+        if s.free {
+            // Along the path: the pitch it has where it lands (heard when that changes).
+            let moved = note_grips::moved_free(s, g.from, g.from + b.t - a.t);
+            let n = *self.notes_of(&moved).get(index)?;
+            return Some((n.line - g.line, 0, n.key.pitch));
+        }
         let line = line_of(spot(s, g).d + b.d - a.d);
         let step = self.shape_steps(s).beats();
         let moves = if step > 0.0 { ((b.t - a.t) / step).round() as i64 } else { 0 };
@@ -233,8 +258,14 @@ impl Tangents {
     /// (`alone`: only this note moves).
     pub(super) fn note_dragged(&self, d: &EditDrag, index: usize, at: Point, alone: bool) -> Vec<(usize, Shape)> {
         let Some((i, s)) = d.orig.first() else { return Vec::new() };
-        let Some((lines, moves, _)) = self.note_target(d, index, at) else { return d.orig.clone() };
         let notes = self.notes_of(s);
+        if s.free {
+            let Some(g) = notes.get(index) else { return d.orig.clone() };
+            let v = self.canvas_view();
+            let by = v.to_pt(at.x, at.y).t - v.to_pt(d.from.x, d.from.y).t;
+            return vec![(*i, note_grips::moved_free(s, g.from, g.from + by))];
+        }
+        let Some((lines, moves, _)) = self.note_target(d, index, at) else { return d.orig.clone() };
         vec![(*i, pulled(s, &notes, index, lines, moves, alone, self.shape_steps(s).beats()))]
     }
 
@@ -253,7 +284,8 @@ impl Tangents {
         let Some(g) = notes.get(index) else { return (d.orig.clone(), None) };
         let v = self.canvas_view();
         let end = note_grips::handle(s, g).end + v.to_pt(at.x, at.y).t - v.to_pt(d.from.x, d.from.y).t;
-        let out = self.note_sized(s, index, end, Sizing { alone: mods.alt, free: mods.shift });
+        // (Unlocked: its own length, off the grid.)
+        let out = self.note_sized(s, index, end, Sizing { alone: mods.alt || s.free, free: mods.shift || s.free });
         let now = self.notes_of(&out).iter().find(|n| (n.from - g.from).abs() < 1e-6).map(|n| (n.key.length, 0, n.key.pitch));
         (vec![(*i, out)], now)
     }
@@ -273,9 +305,14 @@ impl Tangents {
         let Some((shown, notes)) = self.note_grips_of(i) else { return false };
         let Some(on) = crate::model::shapes::nearest(&shown, p, move |q| v.to_screen(q)) else { return false };
         let Some(t) = shown.point_at(on.seg, on.u).map(|q| q.t) else { return false };
-        let Some(at) = note_grips::insert_time(&notes, t, self.shape_steps(&shown).beats()) else { return false };
+        let begun = if shown.free {
+            note_grips::begun_free(&shown, t)
+        } else {
+            note_grips::insert_time(&notes, t, self.shape_steps(&shown).beats()).map(|at| note_grips::with_note_start(&shown, at))
+        };
+        let Some(begun) = begun else { return false };
         let mut all = self.canvas.shapes.clone();
-        all[i] = crate::model::shape_xf::back(&note_grips::with_note_start(&shown, at), &all[i], self.per_semitone());
+        all[i] = crate::model::shape_xf::back(&begun, &all[i], self.per_semitone());
         self.view.anchor_sel = None;
         self.view.point_sel.clear();
         self.edit_shapes("add-note", all);
@@ -299,7 +336,8 @@ impl Tangents {
         let Some((shown, notes)) = self.note_grips_of(i) else { return t };
         let Some(k) = notes.iter().position(|n| (n.from - t).abs() < 1e-6) else { return t };
         let step = self.shape_steps(&shown).beats();
-        let moved = pulled(&shown, &notes, k, 0, notches, false, step);
+        let to = t + notches as f64 * step;
+        let moved = if shown.free { note_grips::moved_free(&shown, t, to) } else { pulled(&shown, &notes, k, 0, notches, false, step) };
         let mut all = self.canvas.shapes.clone();
         all[i] = crate::model::shape_xf::back(&moved, &all[i], self.per_semitone());
         self.edit_shapes("move-note", all);

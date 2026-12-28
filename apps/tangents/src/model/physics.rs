@@ -344,7 +344,8 @@ pub fn played(shape: &Shape) -> std::borrow::Cow<'_, Shape> {
     let Some(t) = notes_tangent(shape) else { return std::borrow::Cow::Borrowed(shape) };
     let Some(pts) = path_points(shape, t) else { return std::borrow::Cow::Borrowed(shape) };
     let anchors = pts.into_iter().map(Anchor::corner).collect();
-    std::borrow::Cow::Owned(Shape { anchors, wave: None, env: None, tidy: None, ..shape.clone() })
+    // (The ball's points carry no notes begun by hand: on its pulse, see `model::pulse`.)
+    std::borrow::Cow::Owned(Shape { anchors, wave: None, env: None, tidy: None, free: false, ..shape.clone() })
 }
 
 /// A tangent's ball on the shape's `order`th derivative (0: its own curve) over one pass of an

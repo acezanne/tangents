@@ -211,6 +211,11 @@ pub struct Shape {
     /// and `grid` have them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub euclid: Option<crate::model::pulse::Euclid>,
+    /// Its pulse is unlocked (see `model::pulse`): its notes are the ones begun by hand
+    /// (`NoteMark::start`), each where its anchor is, on no grid; the pulse above is kept for
+    /// when it is locked again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
     /// Its notes do not play on its own instrument (where they are sent they do, see
     /// `app::sends`; it stays a source for the matrix).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -237,6 +242,7 @@ impl PartialEq for Shape {
             && self.per_step == o.per_step
             && self.grid == o.grid
             && self.euclid == o.euclid
+            && self.free == o.free
             && self.silent == o.silent
     }
 }
@@ -314,13 +320,14 @@ fn cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, u: f64) -> Pt {
 impl Shape {
     /// A plain shape through `anchors`.
     pub fn new(inst: usize, anchors: Vec<Anchor>) -> Shape {
-        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, link: 0, xf: Default::default(), stairs: None, wrap: false, per_step: false, grid: None, euclid: None, silent: false }
+        Shape { nudge_ms: None, block: None, mod_curve: false, group: Vec::new(), tangents: Vec::new(), inst, anchors, wave: None, env: None, velocity: None, tidy: None, ink: None, id: 0, link: 0, xf: Default::default(), stairs: None, wrap: false, per_step: false, grid: None, euclid: None, free: false, silent: false }
     }
 
     /// A plain shape through `anchors` on this one's instrument, with its pulse (see
     /// `model::pulse`) and its notes on or off as this one's.
     pub fn pulsed(&self, anchors: Vec<Anchor>) -> Shape {
-        Shape { per_step: self.per_step, grid: self.grid.clone(), euclid: self.euclid, silent: self.silent, ..Shape::new(self.inst, anchors) }
+        let s = Shape::new(self.inst, anchors);
+        Shape { per_step: self.per_step, grid: self.grid.clone(), euclid: self.euclid, free: self.free, silent: self.silent, ..s }
     }
 
     /// A block chord shape (see `model::block`).
@@ -392,17 +399,19 @@ impl Shape {
             self.anchors = b.outline();
             return;
         }
-        match &self.env {
+        // What its notes were given of their own (an unlocked wave's notes begun by hand, see
+        // `model::pulse`) stays at its time on the points made anew.
+        let made = match &self.env {
             Some(e) => {
                 let pts = Shape::new(self.inst, self.drawing()).flatten();
-                self.anchors = e.map_polyline(&pts);
+                e.map_polyline(&pts)
             }
-            None => {
-                if let Some(w) = &self.wave {
-                    self.anchors = w.anchors();
-                }
-            }
-        }
+            None => match &self.wave {
+                Some(w) => w.anchors(),
+                None => return,
+            },
+        };
+        self.anchors = crate::model::note_grips::carry_marks(&self.anchors, made);
     }
 
     /// The same shape with its wave's generator `w` (inside its envelope, if it has one).

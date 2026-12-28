@@ -109,6 +109,35 @@ impl Tangents {
         }
     }
 
+    /// The selected shapes that have a pulse (see [`takes_aids`]) with it locked or unlocked
+    /// (see `model::pulse`), one undo step (nothing when none changes).
+    pub(super) fn set_pulse_locked(&mut self, on: bool) {
+        let mut all = self.canvas.shapes.clone();
+        for &i in &self.view.shape_sel {
+            let Some(s) = all.get(i).filter(|s| takes_aids(s) && s.free == on) else { continue };
+            all[i] = if on {
+                crate::model::pulse::locked(s)
+            } else {
+                // Its notes as it shows and plays, carried back onto its drawing.
+                let Some(shown) = self.shown_shape(i) else { continue };
+                let free = crate::model::pulse::unlocked(&shown, &self.inst_scale(s.inst), self.inst_steps(s.inst), self.studio.total_ticks());
+                crate::model::shape_xf::back(&free, s, self.per_semitone())
+            };
+        }
+        if all != self.canvas.shapes {
+            self.view.anchor_sel = None;
+            self.view.point_sel.clear();
+            self.edit_shapes(if on { "lock-pulse" } else { "unlock-pulse" }, all);
+        }
+    }
+
+    /// Whether the selected shapes' pulses are locked: all of them (none: no shape has one).
+    pub(super) fn pulse_locked(&self) -> Option<bool> {
+        let mut mine = self.view.shape_sel.iter().filter_map(|i| self.canvas.shapes.get(*i)).filter(|s| takes_aids(s)).peekable();
+        mine.peek()?;
+        Some(mine.all(|s| !s.free))
+    }
+
     /// The selected shapes' pulse: the same for all or mixed (none: no shape has one of its own,
     /// unavailable).
     pub(super) fn shape_pulse(&self) -> Option<Common<Pulse>> {
@@ -184,9 +213,9 @@ pub fn common<T: PartialEq>(mut v: impl Iterator<Item = T>) -> Option<Common<T>>
 }
 
 /// Whether shape `s` takes its own note per grid step and grid in the panel: one with note
-/// handles (see `note_grips::takes`).
+/// handles, and a wave (see `note_grips::takes_pulse`).
 pub fn takes_aids(s: &Shape) -> bool {
-    crate::model::note_grips::takes(s)
+    crate::model::note_grips::takes_pulse(s)
 }
 
 /// A hairline between a tool's own options and its aids.
