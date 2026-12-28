@@ -11,6 +11,10 @@ use soundcraft_dsp::plugins::{pop::POP_ID, workshop::WORKSHOP_ID};
 /// Whether this build offers them.
 pub const SHOWN: bool = cfg!(any(test, feature = "workshop"));
 
+/// Whether this build offers the plugin wall (`app::wall`): its button in the toolbar and its
+/// key. (Not in tests: the toolbar's measured layouts are those of the packaged builds.)
+pub const WALL: bool = cfg!(feature = "workshop");
+
 /// The devices not ready for everyone.
 const UNFINISHED: [&str; 2] = [POP_ID, WORKSHOP_ID];
 

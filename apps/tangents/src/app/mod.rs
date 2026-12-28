@@ -103,6 +103,7 @@ mod super_panel;
 mod super_played;
 mod super_structures;
 mod super_view;
+pub(crate) mod wall;
 mod bright_block;
 pub mod matrix_window;
 mod midi;
@@ -610,6 +611,7 @@ pub enum Message {
     Autos(u64, auto_strip::AutoMsg),
     /// The performance panel.
     Perf(perf::PerfMsg),
+    Wall(wall::WallMsg),
     /// The audio loop dialog (see `loop_dialog`).
     Loop(loop_dialog::LoopMsg),
     /// The pointer on or off the toolbar's add button or its menu, or the button pressed (see
@@ -827,6 +829,8 @@ pub struct Tangents {
     pub(crate) ar: autorepeat::AutoRepeat,
     /// The performance panel's pointer state (see `perf`).
     pub(crate) perf: perf::PerfUi,
+    /// The plugin wall (see `wall`).
+    pub(crate) wall: wall::WallUi,
     /// The overload watchdog and its dog in the toolbar (see `watchdog`).
     pub(crate) guard: watchdog::WatchdogUi,
     /// The audio loop dialog (see `loop_dialog`).
@@ -1438,6 +1442,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         }
         "fit" => Message::ZoomFit,
         "perf" => Message::Perf(perf::PerfMsg::Toggle),
+        "wall" => Message::Wall(wall::WallMsg::Toggle),
         "perf-pad" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Pad)),
         "perf-slider" => Message::Perf(perf::PerfMsg::Add(crate::model::matrix::PerfKind::Slider)),
         "phone" => Message::Phone(phone::PhoneMsg::Toggle),
@@ -2328,6 +2333,7 @@ impl Tangents {
             ctl,
             ar,
             perf: perf::PerfUi::default(),
+            wall: wall::WallUi::default(),
             guard,
             loops: loop_dialog::LoopUi::new(loop_place),
             gallery: gallery::Gallery::default(),
@@ -2857,6 +2863,7 @@ impl Tangents {
                 }
             }
             Message::Perf(m) => self.perf_msg(m),
+            Message::Wall(m) => return self.wall_msg(m),
             Message::Loop(m) => return self.loop_msg(m),
             Message::AddHover(m) => return self.add_hover_msg(m),
             Message::Gallery(m) => return self.gallery_msg(m),
@@ -2931,6 +2938,7 @@ impl Tangents {
     pub(crate) fn busy_reasons(&self) -> Vec<&'static str> {
         [
             ("plug-in editor", self.player.any_editor_open()),
+            ("plugin wall", self.wall.open),
             // A tooltip waiting for its delay.
             ("tip", self.tip_pending()),
             // The track headers' indent held through a click (see `view::header_indent`).
@@ -3339,6 +3347,7 @@ impl Tangents {
         self.auto_tick();
         self.shape_preview_tick();
         self.live_tick();
+        self.wall_tick();
         self.poll_editor();
         if self.studio.stretching() {
             self.stretch_tick();

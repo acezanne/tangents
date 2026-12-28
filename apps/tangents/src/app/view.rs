@@ -82,6 +82,8 @@ impl Tangents {
         // The rail and pane float over space: an outer margin, even gaps between them. A
         // session's page takes their place.
         let main: Element<'_, Message> = match (&self.sess.arr, &self.sess.page) {
+            // The plugin wall, while open, in the page's place (see `wall`).
+            (None, None) if self.wall.open => self.wall_view(),
             (Some(v), _) => self.arrange_view(v),
             (None, Some(p)) => self.session_page(p),
             (None, None) => {
@@ -117,8 +119,13 @@ impl Tangents {
         let glow = crate::ui::glow::layer(crate::ui::glow::at(self.look.prefs.glow));
         // The floating 3D object or tg-pop's contraption (see `object`, `pop`): always a layer,
         // nothing while put away.
-        let mut layers =
-            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.events_over_layer(), self.submenu_layer(), self.shape_margin_layer(), self.float_layer(), self.quick_layer()];
+        let mut layers = if self.wall.open && !on_page {
+            // The plugin wall stands alone under the toolbar: what floats over the editors (the
+            // zoom, a tool's submenu, the 3D object) is not over it.
+            stack![Backdrop, glow, strip, content]
+        } else {
+            stack![Backdrop, glow, crate::ui::spectrum::picture(self.spectrum.picture()), strip, content, self.peek_layer(), corner, self.events_over_layer(), self.submenu_layer(), self.shape_margin_layer(), self.float_layer(), self.quick_layer()]
+        };
         if let Some(h) = self.drop_highlight() {
             layers = layers.push(h);
         }
@@ -286,6 +293,7 @@ impl Tangents {
                 .map(|r| crate::ui::hero_buttons::Cable { id: r.id, color: self.row_color(&r.source), enabled: r.enabled })
                 .collect(),
             perf: self.perf_button(),
+            wall: crate::unfinished::WALL.then_some(self.wall.open),
             dog: self.watchdog_dog(),
             dog_panel: (self.view.popup == Some(Popup::Watchdog)).then(|| self.watchdog_panel()),
             home: Some(self.home_dot(super::lead::Side::Right)),

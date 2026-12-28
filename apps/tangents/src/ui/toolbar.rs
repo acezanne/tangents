@@ -88,6 +88,8 @@ pub struct Toolbar<'a> {
     pub sheet_open: bool,
     /// The performance panel's button: shown once a control exists; whether it is open.
     pub perf: Option<bool>,
+    /// The plugin wall's button, where the build offers it (see `app::wall`): whether it is open.
+    pub wall: Option<bool>,
     /// The overload watchdog's dog (see `app::watchdog`): there while the audio load is heavy,
     /// and its popover while open.
     pub dog: Option<Dog>,
@@ -196,7 +198,9 @@ impl Centre {
     /// The making group's width: add, matrix, chord sheet and the performance panel's button (its room kept
     /// whether it shows or not).
     pub fn make_w(self) -> f32 {
-        4.0 * self.round + 3.0 * self.gap
+        // (A build that offers the plugin wall has its button after the chord sheet's.)
+        let n = if crate::unfinished::WALL { 5.0 } else { 4.0 };
+        n * self.round + (n - 1.0) * self.gap
     }
 }
 
@@ -495,6 +499,9 @@ impl<'a> Toolbar<'a> {
         }
         .spacing(c.gap)
         .align_y(Alignment::Center);
+        if let Some(open) = self.wall.filter(|_| self.lean.is_none()) {
+            make = make.push(wall_button(open, c.round));
+        }
         if let Some(open) = self.perf {
             make = make.push(perf_button(open, c.round));
         }
@@ -910,6 +917,12 @@ fn matrix_button<'a>(open: bool, cables: Vec<hero_buttons::Cable>, d: f32) -> El
 pub fn sheet_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
     let b = hero_buttons::sheet(open, d, Message::Super(crate::app::super_matrix::SuperMsg::Open));
     tipped(b, "chord sheet", iced::widget::tooltip::Position::Bottom)
+}
+
+/// The plugin wall's button: a few tiles packed; lit while the wall is open.
+fn wall_button<'a>(open: bool, d: f32) -> Element<'a, Message> {
+    let b = hero_buttons::wall(open, d, Message::Wall(crate::app::wall::WallMsg::Toggle));
+    tipped(b, if open { "close the plugin wall (p)" } else { "plugin wall: every plugin's window side by side (p)" }, iced::widget::tooltip::Position::Bottom)
 }
 
 /// The record button's lamp.
