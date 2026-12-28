@@ -559,6 +559,26 @@ impl PluginEditor for Vst3Editor {
         self.link.is_open()
     }
 
+    fn embed(&mut self, room: soundcraft_dsp::EditorRoom) -> Result<soundcraft_dsp::EditorFit, String> {
+        if !self.link.embedded() {
+            // Edits reported before the editor opened are stale.
+            let _ = self.host.take_edits();
+        }
+        self.link.embed(room)
+    }
+
+    fn embedded(&self) -> bool {
+        self.link.embedded()
+    }
+
+    fn embed_shown(&mut self, shown: bool) {
+        self.link.embed_shown(shown);
+    }
+
+    fn embed_wish(&mut self) -> Option<(f64, f64)> {
+        self.link.embed_wish()
+    }
+
     fn idle(&mut self) -> Vec<(String, f32)> {
         self.link.idle();
         let mut out = Vec::new();

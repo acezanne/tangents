@@ -131,6 +131,20 @@ mod hostwin;
 #[path = "ffi/hostwin/other.rs"]
 mod hostwin;
 
+// ---- tangents fork: a room for an editor inside a window of the app's own -----------------
+
+#[cfg(target_os = "macos")]
+#[path = "ffi/nest/macos.rs"]
+mod nest;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[path = "ffi/nest/x11.rs"]
+mod nest;
+
+#[cfg(not(unix))]
+#[path = "ffi/nest/other.rs"]
+mod nest;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,8 +3,9 @@ use super::instance::Instance;
 use super::run_loop;
 use super::{
     Class, ComPtr, ComWrapper, IComponentTrait, IEditControllerTrait, IPlugFrameTrait, IPlugViewTrait, Mutex, Ordering, PoisonError, STATE_MAGIC,
-    c_void, ok, read_c16, sb, sv, window,
+    c_void, nest, ok, read_c16, sb, sv, window,
 };
+use soundcraft_dsp::{EditorFit, EditorRoom};
 
 // ---- editor (IPlugView) --------------------------------------------------------------------
 
@@ -14,6 +15,9 @@ pub(crate) struct PlugFrame {
     /// The host window (an `NSWindow*` on macOS, the X11 window id on Linux), not owned; null
     /// when there is none.
     window: std::sync::atomic::AtomicPtr<c_void>,
+    /// tangents fork: a size the view asked for while inside the app's own window, where there
+    /// is no host window to resize (`width << 32 | height`; 0 = none since it was last taken).
+    wish: std::sync::atomic::AtomicU64,
     #[cfg(all(unix, not(target_os = "macos")))]
     run_loop: run_loop::RunLoop,
 }
@@ -22,6 +26,7 @@ impl PlugFrame {
     fn new(window: *mut c_void) -> PlugFrame {
         PlugFrame {
             window: std::sync::atomic::AtomicPtr::new(window),
+            wish: std::sync::atomic::AtomicU64::new(0),
             #[cfg(all(unix, not(target_os = "macos")))]
             run_loop: run_loop::RunLoop::default(),
         }
@@ -76,7 +81,11 @@ impl IPlugFrameTrait for PlugFrame {
         // SAFETY: in-pointer from the plugin (or null, handled).
         let Some(r) = (unsafe { new_size.as_mut() }) else { return sb::kInvalidArgument };
         let (w, h) = rect_size(r);
-        window::resize(self.window.load(Ordering::Relaxed), w, h);
+        let win = self.window.load(Ordering::Relaxed);
+        if win.is_null() {
+            self.wish.store(((w as u64) << 32) | h as u64, Ordering::Relaxed);
+        }
+        window::resize(win, w, h);
         // SAFETY: the plugin passes its own live view (or null, handled).
         if let Some(v) = unsafe { vst3::ComRef::from_raw(view) } {
             // SAFETY: valid view; `r` is the plugin's own writable rect.
@@ -102,6 +111,10 @@ pub(super) struct EditorInner {
     pub(super) view: Option<ComPtr<sb::IPlugView>>,
     pub(super) frame: Option<ComWrapper<PlugFrame>>,
     pub(super) window: Option<window::HostWindow>,
+    /// tangents fork: the room of an editor shown inside the app's own window (see `embed`),
+    /// and whether it is shown.
+    pub(super) nest: Option<nest::Nest>,
+    pub(super) nest_shown: bool,
 }
 
 /// The link between an instance and its editor and state handles. The instance may process on
@@ -158,6 +171,10 @@ impl EditorLink {
         }
         let platform = window::PLATFORM_TYPE.ok_or_else(|| "VST3 editors are not hosted on this platform yet".to_string())?;
         let mut g = self.lock();
+        // tangents fork: an editor has one place at a time; out of the app's window first.
+        if g.nest.is_some() {
+            EditorLink::teardown(&mut g);
+        }
         if let Some(w) = &g.window {
             if w.is_visible() {
                 w.raise();
@@ -217,6 +234,106 @@ impl EditorLink {
         if let Some(w) = g.window.take() {
             w.close();
         }
+        if let Some(n) = g.nest.take() {
+            n.close();
+        }
+        g.nest_shown = false;
+    }
+
+    /// tangents fork: shows the editor in `room`, inside a window of the app's own (see
+    /// `soundcraft_dsp::PluginEditor::embed`); again: moves it there. Main thread only.
+    pub fn embed(&self, room: EditorRoom) -> Result<EditorFit, String> {
+        if !window::on_main_thread() {
+            return Err("plugin editors must be opened on the main thread".into());
+        }
+        let mut g = self.lock();
+        if g.window.is_some() || (g.view.is_some() && g.nest.is_none()) {
+            // Out of its own window first.
+            EditorLink::teardown(&mut g);
+        }
+        if g.view.is_none() {
+            EditorLink::embed_new(&mut g, room)?;
+        }
+        let view = g.view.as_ref().ok_or_else(|| "this plugin has no editor".to_string())?;
+        // SAFETY: valid, attached view; main thread.
+        let resizable = unsafe { view.canResize() } == sb::kResultTrue;
+        let mut r = sb::ViewRect { left: 0, top: 0, right: 400, bottom: 300 };
+        // SAFETY: valid view; `r` is writable. On failure the default size stays.
+        unsafe { view.getSize(&mut r) };
+        let mut size = rect_size(&r);
+        if let (Some((w, h)), true) = (room.want, resizable) {
+            let mut want =
+                sb::ViewRect { left: 0, top: 0, right: w.round().clamp(1.0, 16_384.0) as i32, bottom: h.round().clamp(1.0, 16_384.0) as i32 };
+            // SAFETY: valid view; `want` is writable (the view may change it to a size it takes).
+            unsafe { view.checkSizeConstraint(&mut want) };
+            // SAFETY: valid view; `want` is a valid rect.
+            if rect_size(&want) != size && ok(unsafe { view.onSize(&mut want) }) {
+                size = rect_size(&want);
+            }
+        }
+        let (scale, cut) = g.nest.as_ref().map_or((1.0, false), |n| n.place(room.x, room.y, room.w, room.h, size));
+        Ok(EditorFit { size, scale, resizable, cut })
+    }
+
+    /// Creates the view and attaches it in a new room of `room`'s place, shown.
+    fn embed_new(g: &mut EditorInner, room: EditorRoom) -> Result<(), String> {
+        let platform = window::PLATFORM_TYPE
+            .filter(|_| nest::SUPPORTED)
+            .ok_or_else(|| "plugin editors are not shown inside the window on this platform yet".to_string())?;
+        let view = EditorLink::create_view(g)?;
+        // SAFETY: valid view; `platform` is a static NUL-terminated string.
+        if unsafe { view.isPlatformTypeSupported(platform) } != sb::kResultTrue {
+            return Err("the editor does not support this platform's windows".into());
+        }
+        let n = nest::Nest::new(room.parent, room.x, room.y, room.w, room.h)?;
+        let frame = ComWrapper::new(PlugFrame::new(std::ptr::null_mut()));
+        if let Some(f) = frame.as_com_ref::<sb::IPlugFrame>() {
+            // SAFETY: valid view; the frame outlives the view's attachment (kept in `g.frame`
+            // and detached in `teardown`).
+            unsafe { view.setFrame(f.as_ptr()) };
+        }
+        // SAFETY: valid view; the parent is our live room, of the type named.
+        if !ok(unsafe { view.attached(n.handle() as *mut c_void, platform) }) {
+            // SAFETY: valid view; detach our frame again.
+            unsafe { view.setFrame(std::ptr::null_mut()) };
+            #[cfg(all(unix, not(target_os = "macos")))]
+            frame.run_loop.clear();
+            n.close();
+            return Err("the editor could not be put inside the window".into());
+        }
+        n.show(true);
+        g.view = Some(view);
+        g.frame = Some(frame);
+        g.nest = Some(n);
+        g.nest_shown = true;
+        Ok(())
+    }
+
+    /// tangents fork: whether the editor is inside the app's window (shown or hidden).
+    pub fn embedded(&self) -> bool {
+        let g = self.lock();
+        g.view.is_some() && g.nest.is_some()
+    }
+
+    /// tangents fork: hides or shows the embedded editor; its view stays attached.
+    pub fn embed_shown(&self, shown: bool) {
+        if !window::on_main_thread() {
+            return;
+        }
+        let mut g = self.lock();
+        if g.nest_shown != shown
+            && let Some(n) = &g.nest
+        {
+            n.show(shown);
+            g.nest_shown = shown;
+        }
+    }
+
+    /// tangents fork: the size the embedded editor asked for, once.
+    pub fn embed_wish(&self) -> Option<(f64, f64)> {
+        let g = self.lock();
+        let wish = g.frame.as_ref()?.wish.swap(0, Ordering::Relaxed);
+        (wish != 0).then(|| (f64::from((wish >> 32) as u32), f64::from(wish as u32)))
     }
 
     /// Hands a host-set value to the controller before a state save (`setParamNormalized`,
@@ -273,7 +390,7 @@ impl EditorLink {
         match &g.window {
             Some(w) if window::on_main_thread() => w.is_visible(),
             Some(_) => true,
-            None => false,
+            None => g.nest.is_some() && g.nest_shown,
         }
     }
 
@@ -349,7 +466,7 @@ impl EditorLink {
     pub(super) fn kill(&self) -> bool {
         let mut g = self.lock();
         let mut leaked = false;
-        if g.view.is_some() || g.window.is_some() {
+        if g.view.is_some() || g.window.is_some() || g.nest.is_some() {
             if window::on_main_thread() {
                 EditorLink::teardown(&mut g);
             } else {
@@ -361,6 +478,8 @@ impl EditorLink {
                 }
                 // `HostWindow` has no destructor: dropping it leaks its retain on purpose.
                 g.window = None;
+                // (A room has no destructor either: its views stay.)
+                g.nest = None;
                 if let Some(f) = g.frame.take() {
                     std::mem::forget(f);
                 }
