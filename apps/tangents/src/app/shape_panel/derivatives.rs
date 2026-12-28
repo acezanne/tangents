@@ -2,13 +2,15 @@
 //! drawn small, what it is and where it goes; "+" makes another. A line opens its settings under
 //! it, from edge to edge:
 //!
-//! - **based on** math (the curve itself, its first, second or third derivative, see
-//!   `model::derive`) or physics (a ball, its four settings).
-//! - **targets**, for both: the shape's own notes, then every control, each a matrix row of the
+//! - **the curve** it follows, at the top: the shape's own ("og") or its first, second or third
+//!   derivative (see `model::derive`), each drawn small.
+//! - **the ball's four settings** (physics), applied to the curve chosen: at their defaults the
+//!   ball is on the curve.
+//! - **targets**: the shape's own notes, then every control, each a matrix row of the
 //!   derivative (so it is in the matrix window too): on or off, its name, which opens its range
 //!   and gain (the matrix window's own), the target icon to aim it elsewhere, and its removal.
 
-use super::{HEAD_H, LINE_H, ROUND, Rows, STACK_H, TITLE_H, line_row, well, words};
+use super::{HEAD_H, LINE_H, ROUND, Rows, STACK_H, TITLE_H, well, words};
 use crate::app::matrix_view::{gain_row, target_box};
 use crate::app::matrix_window::MatrixMsg;
 use crate::app::physics::{PhysMsg, tangent_color};
@@ -24,9 +26,9 @@ use crate::ui::theme::{self, Typeset as _};
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Color, Element, Length};
 
-/// What math offers: the curve itself, then its derivatives by their order.
+/// The curves a derivative may follow: the shape's own, then its derivatives by their order.
 const ORDERS: [(&str, &str); 4] = [
-    ("same", "congruent: the shape's curve itself"),
+    ("og", "the original curve: the shape's own"),
     ("1st", "first derivative: how steeply the curve rises or falls"),
     ("2nd", "second derivative: how it bends"),
     ("3rd", "third derivative: how its bend turns"),
@@ -41,12 +43,13 @@ const POINTS: usize = 40;
 const SMALL: f32 = 20.0;
 const GAIN_WORDS: f32 = 62.0;
 
-/// A derivative's kind in a word.
+/// A derivative's kind in a word (its line is narrow): the curve it follows; "physics" for the
+/// ball off the shape's own curve.
 fn kind(t: &Tangent) -> &'static str {
-    match (&t.curve, t.math) {
-        (Some(_), _) => "by hand",
-        (None, Some(order)) => ORDERS[usize::from(order).min(3)].0,
-        (None, None) => "physics",
+    match (&t.curve, t.order, t.settings.is_default()) {
+        (Some(_), ..) => "by hand",
+        (None, 0, false) => "physics",
+        (None, order, _) => ORDERS[usize::from(order).min(3)].0,
     }
 }
 
@@ -137,31 +140,23 @@ impl Tangents {
     fn derivative_band<'a>(&'a self, s: &Shape, k: usize, t: &Tangent) -> Rows<'a> {
         let (id, color) = (t.id, tangent_color(k));
         let mut rows = Rows::default();
-        let to = |m: Option<u8>| Some(Message::Phys(PhysMsg::Math(id, m)));
-        let basis = controls::group_padded(
-            vec![("math".into(), t.math.is_some(), to(Some(t.math.unwrap_or(0)))), ("physics".into(), t.math.is_none(), to(None))],
-            [2.0, 7.0],
-        );
-        rows.push("based on", line_row("based on", basis, LINE_H), LINE_H);
-        if t.math.is_some() {
-            let h = ORDER_H + HEAD_H + 2.0;
-            let picks = (0u8..).zip(ORDERS).map(|(order, (name, about))| {
-                let on = t.math == Some(order) && t.curve.is_none();
-                let shown = Tangent { math: Some(order), curve: None, ..t.clone() };
-                let word = words(name, if on { theme::text() } else { theme::text_dim() });
-                let body =
-                    column![sketch(s, &shown, color, !on, (ORDER_W, ORDER_H)), container(word).center_x(Length::Fill).height(HEAD_H)].width(ORDER_W);
-                tip(button(body).padding(1).height(h).style(theme::trigger(on)).on_press(Message::Phys(PhysMsg::Math(id, Some(order)))).into(), about)
-            });
-            rows.push("math", iced::widget::Row::with_children(picks).spacing(3).height(h).into(), h);
-        } else {
-            for p in soundcraft_mix::physics::Param::ALL {
-                rows.push(p.name(), self.physics_slider(id, p), STACK_H);
-            }
+        // The curve it follows (each drawn as it is, without the ball), then the ball on it.
+        let h = ORDER_H + HEAD_H + 2.0;
+        let picks = (0u8..).zip(ORDERS).map(|(order, (name, about))| {
+            let on = t.order == order && t.curve.is_none();
+            let shown = Tangent { order, ..Tangent::new(id, false) };
+            let word = words(name, if on { theme::text() } else { theme::text_dim() });
+            let body =
+                column![sketch(s, &shown, color, !on, (ORDER_W, ORDER_H)), container(word).center_x(Length::Fill).height(HEAD_H)].width(ORDER_W);
+            tip(button(body).padding(1).height(h).style(theme::trigger(on)).on_press(Message::Phys(PhysMsg::Order(id, order))).into(), about)
+        });
+        rows.push("math", iced::widget::Row::with_children(picks).spacing(3).height(h).into(), h);
+        for p in soundcraft_mix::physics::Param::ALL {
+            rows.push(p.name(), self.physics_slider(id, p), STACK_H);
         }
         if t.curve.is_some() {
             let reset = small(Icon::Reset, theme::text_dim(), false, Message::Phys(PhysMsg::Reset(id)));
-            let reset = tip(reset, "drawn by hand on the canvas: what it is based on is kept but moves nothing.\nclick: back to it");
+            let reset = tip(reset, "drawn by hand on the canvas: its curve and physics are kept but move nothing.\nclick: back to them");
             rows.push(
                 "edited",
                 row![container(words("edited by hand", color)).width(Length::Fill), reset].align_y(Alignment::Center).height(SMALL).into(),
@@ -187,14 +182,11 @@ impl Tangents {
         rows.flat_map(|r| r.targets.iter().enumerate().map(move |(n, l)| (r, n, l)))
     }
 
-    /// How much taller the open derivative's part may yet get: on physics, a target's sliders open.
+    /// How much taller the open derivative's part may yet get: a target's sliders open.
     /// Counted in, so the panel keeps its form while these are tried (see `shape_panel`).
     pub(super) fn derivative_reserve(&self) -> f32 {
         let Some(t) = self.open_derivative().and_then(|(i, k)| self.canvas.shapes[i].tangents.get(k)) else { return 0.0 };
-        let physics = if t.math.is_some() { 3.0 * STACK_H } else { 0.0 };
-        let sliders =
-            if self.derivative_targets(t.id).any(|(r, n, _)| self.phys.target == Some((r.id, n))) { 0.0 } else { 2.0 * STACK_H + super::BAND_PAD };
-        physics + sliders
+        if self.derivative_targets(t.id).any(|(r, n, _)| self.phys.target == Some((r.id, n))) { 0.0 } else { 2.0 * STACK_H + super::BAND_PAD }
     }
 
     /// Whether pick mode aims derivative `id`: a new target (`at` none) or that one.

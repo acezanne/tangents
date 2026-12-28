@@ -61,7 +61,7 @@ fn the_panel_is_as_wide_as_its_sliders_whatever_is_open_and_every_slider_row_is_
     let _ = a.update(Message::Phys(PhysMsg::Add));
     let with = names(&a);
     assert_eq!(with[..closed.len()], closed.map(String::from));
-    let own = ["open derivative", "based on", "gravity", "inertia", "friction", "attraction", "targets", "to notes"];
+    let own = ["open derivative", "math", "gravity", "inertia", "friction", "attraction", "targets", "to notes"];
     assert_eq!(with[closed.len()..], own.map(String::from));
     gaps(&a, &["gravity", "inertia", "friction"]);
     // The pulse open: the derivative is a line again until it folds.
@@ -386,12 +386,24 @@ fn a_derivative_has_several_targets_each_its_own_switch() {
     let _ = a.update(Message::Phys(PhysMsg::Notes(id)));
     assert!(a.canvas.shapes[0].tangents[0].notes && targets(&a).len() == 2);
     let _ = a.update(Message::Phys(PhysMsg::Notes(id)));
-    // Math: the curve itself, then its first derivative; one undo step.
+    // Its curve: the shape's own, then its first derivative; one undo step.
+    // (Two bars: the shape is in the second.)
+    a.studio.action("bars", |s, k| s.set_bars(k, 2)).unwrap();
+    a.sync();
     let signal = |a: &Tangents| a.tangent_source(id, 512, 0).unwrap();
-    let _ = a.update(Message::Phys(PhysMsg::Math(id, Some(0))));
     let same = signal(&a);
-    let _ = a.update(Message::Phys(PhysMsg::Math(id, Some(1))));
-    assert_ne!(signal(&a), same);
+    let _ = a.update(Message::Phys(PhysMsg::Order(id, 1)));
+    let first = signal(&a);
+    assert_ne!(first, same);
+    // The ball's settings are applied to the curve chosen: one model, not either or.
+    let _ = a.update(Message::Phys(PhysMsg::Set(id, soundcraft_mix::physics::Param::Inertia, 0.5)));
+    let _ = a.update(Message::Phys(PhysMsg::Done));
+    let heavy = signal(&a);
+    assert!(heavy != first && heavy != same, "the ball on the first derivative");
+    let _ = a.update(Message::Phys(PhysMsg::Order(id, 0)));
+    assert!(signal(&a) != heavy && signal(&a) != same, "and on the shape's own curve");
+    let _ = a.update(Message::Undo);
+    let _ = a.update(Message::Undo);
     let _ = a.update(Message::Undo);
     assert_eq!(signal(&a), same);
     // Removed one by one: the derivative stays; removed itself, its rows go.
@@ -418,8 +430,8 @@ fn the_panel_fits_the_window_whatever_is_open() {
         let steps = [
             ("physics", Message::Tick(std::time::Instant::now())),
             ("physics, a target's sliders", Message::Phys(PhysMsg::Target(row))),
-            ("math, a target's sliders", Message::Phys(PhysMsg::Math(id, Some(1)))),
-            ("math", Message::Phys(PhysMsg::Target(row))),
+            ("physics on the first derivative, a target's sliders", Message::Phys(PhysMsg::Order(id, 1))),
+            ("physics on the first derivative", Message::Phys(PhysMsg::Target(row))),
             ("closed", Message::Phys(PhysMsg::Open(id))),
             ("transform", Message::Tip(TipMsg::XfFold)),
             ("pulse", Message::Toggle(Popup::Pulse)),
@@ -430,7 +442,7 @@ fn the_panel_fits_the_window_whatever_is_open() {
             let (h, room) = (look.app.shape_panel().unwrap().0.1, look.app.panel_room());
             eprintln!("panel {size} {what}: {h} of {room}");
             // (The physics sliders and a target's in the small window: they scroll a little.)
-            let scrolls = size == "960x640" && what.contains(if what == "physics" { "physics" } else { "sliders" });
+            let scrolls = size == "960x640" && what.contains("physics");
             assert!(h <= room || scrolls, "{size} {what}: {h} of {room}");
         }
     }

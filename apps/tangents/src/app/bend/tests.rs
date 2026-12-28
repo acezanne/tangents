@@ -96,7 +96,7 @@ fn an_unedited_tangent_is_read_drawn_and_played_exactly_as_solved() {
     let s = &a.canvas.shapes[0];
     let n = crate::model::matrix::points_for(a.arrangement_beats());
     let p = t.settings.physics();
-    assert_eq!(signal(&a, id), phys::tangent_signal(s, a.arrangement_beats(), n, |_| p));
+    assert_eq!(signal(&a, id), phys::tangent_signal(s, 0, a.arrangement_beats(), n, |_| p));
     // Drawn as solved, point for point; its anchors are the fit of that path, close to it.
     let paths = a.ball_paths();
     assert_eq!(paths.len(), 1);
@@ -271,7 +271,7 @@ fn settings_moved_under_a_curve_keep_it_and_reset_solves_from_them_and_undo_brin
     let s = &a.canvas.shapes[0];
     let n = crate::model::matrix::points_for(a.arrangement_beats());
     let p = tangent(&a, id).settings.physics();
-    assert_eq!(signal(&a, id), phys::tangent_signal(s, a.arrangement_beats(), n, |_| p));
+    assert_eq!(signal(&a, id), phys::tangent_signal(s, 0, a.arrangement_beats(), n, |_| p));
     assert!(!a.ball_paths()[0].edited);
     let _ = a.update(Message::Undo);
     assert_eq!(tangent(&a, id).curve, Some(c), "undo: the curve back");

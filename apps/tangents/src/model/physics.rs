@@ -2,7 +2,10 @@
 //! in the tangents file, undoable) and how a shape's ball is found, pure and unit tested. The
 //! ball itself is `soundcraft_mix::physics` (one model for shapes, matrix rows and controllers).
 //!
-//! **A tangent** ([`Tangent`]) is one ball on one shape with its own four settings and its own
+//! **A tangent** ([`Tangent`]) is a derivative on a shape: one of the shape's curves
+//! ([`Tangent::order`]: the curve itself, or its first, second or third derivative, see
+//! `model::derive`) and one ball following that curve, with its own four settings (at their
+//! defaults the ball is on the curve: the curve alone). It has its own
 //! target: the shape's own notes ([`Tangent::notes`]: they follow the ball instead of the
 //! drawing; at most one tangent of a shape does), or the parameters of a matrix row whose
 //! source is the tangent (`matrix::Source::Tangent`), which the app makes when a target is
@@ -99,17 +102,22 @@ impl Settings {
     }
 }
 
-/// A derivative on a shape: a physics tangent (see the module notes), or one based on math.
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+/// A derivative on a shape (see the module notes): a curve of the shape's, and a ball on it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Kept")]
 pub struct Tangent {
     pub id: u64,
+    /// The ball's settings, applied to the curve below.
     #[serde(flatten)]
     pub settings: Settings,
-    /// Based on math instead of a ball: the shape's curve itself (0) or its first, second or
-    /// third derivative, in its frame (see `model::derive`). None: physics. The settings stay as
-    /// they are under it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub math: Option<u8>,
+    /// The curve the ball follows: the shape's own (0) or its first, second or third derivative,
+    /// in its frame (see `model::derive`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub order: u8,
     /// Its ball plays the shape's notes.
     #[serde(default, skip_serializing_if = "is_false")]
     pub notes: bool,
@@ -119,15 +127,44 @@ pub struct Tangent {
     pub curve: Option<Curve>,
 }
 
+/// A tangent as a file has it. Files from before a derivative was a curve and a ball at once
+/// say `math` for one based on math (its order; the settings were kept under it without
+/// effect) and nothing for a ball on the shape's own curve.
+#[derive(Deserialize)]
+struct Kept {
+    id: u64,
+    #[serde(flatten)]
+    settings: Settings,
+    #[serde(default)]
+    order: u8,
+    #[serde(default)]
+    math: Option<u8>,
+    #[serde(default)]
+    notes: bool,
+    #[serde(default)]
+    curve: Option<Curve>,
+}
+
+impl From<Kept> for Tangent {
+    fn from(k: Kept) -> Tangent {
+        let most = crate::model::derive::MOST;
+        match k.math {
+            // As it sounded: the derivative alone.
+            Some(order) => Tangent { id: k.id, settings: Settings::default(), order: order.min(most), notes: k.notes, curve: k.curve },
+            None => Tangent { id: k.id, settings: k.settings, order: k.order.min(most), notes: k.notes, curve: k.curve },
+        }
+    }
+}
+
 impl Tangent {
     pub fn new(id: u64, notes: bool) -> Tangent {
-        Tangent { id, settings: Settings::default(), math: None, notes, curve: None }
+        Tangent { id, settings: Settings::default(), order: 0, notes, curve: None }
     }
 
     /// Whether it changes anything: a curve of its own, a derivative that is not the curve
     /// itself, or its settings off their defaults.
     pub fn changes(&self) -> bool {
-        self.curve.is_some() || self.math.map_or(!self.settings.is_default(), |order| order > 0)
+        self.curve.is_some() || self.order > 0 || !self.settings.is_default()
     }
 }
 
@@ -203,11 +240,12 @@ pub fn source(shape: &Shape, f: &Frame) -> Vec<f32> {
         .collect()
 }
 
-/// The ball's path over the shape (in its extent, one value a point of the frame) under the
-/// settings `at(k)`; None for a shape without points.
-pub fn ball_with(shape: &Shape, at: impl Fn(usize) -> Physics) -> Option<(Frame, Vec<f32>)> {
+/// The ball's path over the shape's `order`th derivative (0: the shape's own curve; in its
+/// extent, one value a point of the frame) under the settings `at(k)`; None for a shape without
+/// points.
+pub fn ball_with(shape: &Shape, order: u8, at: impl Fn(usize) -> Physics) -> Option<(Frame, Vec<f32>)> {
     let f = Frame::of(shape)?;
-    let src = source(shape, &f);
+    let src = crate::model::derive::derivative(&source(shape, &f), order);
     let mut out = vec![0.0; src.len()];
     ph::path_with(&src, 1.0 / POINTS_PER_BEAT, at, -ph::MARGIN, 1.0 + ph::MARGIN, &mut out);
     Some((f, out))
@@ -220,18 +258,10 @@ fn solved_points(shape: &Shape, t: &Tangent) -> Option<Vec<Pt>> {
 }
 
 /// Tangent `t`'s path as solved (not its own curve), in the shape's frame, a value a point: the
-/// ball's under its settings, or the derivative it is based on.
+/// ball's under its settings on the curve it follows.
 pub fn solved(shape: &Shape, t: &Tangent) -> Option<(Frame, Vec<f32>)> {
-    match t.math {
-        Some(order) => {
-            let f = Frame::of(shape)?;
-            Some((f, crate::model::derive::derivative(&source(shape, &f), order)))
-        }
-        None => {
-            let p = t.settings.physics();
-            ball_with(shape, |_| p)
-        }
-    }
+    let p = t.settings.physics();
+    ball_with(shape, t.order, |_| p)
 }
 
 /// The solved path fitted with bezier anchors (see `model::bend`), in the shape's frame: the
@@ -286,9 +316,9 @@ pub fn curve_signal(shape: &Shape, c: &[crate::model::shapes::Anchor], beats: f6
         .collect()
 }
 
-/// The `order`th derivative of `shape` over one pass of an arrangement `beats` long, `n` points,
-/// as its row reads it: over the shape's span, its ends held before and after it.
-pub fn math_signal(shape: &Shape, order: u8, beats: f64, n: usize) -> Vec<f32> {
+/// The `order`th derivative of `shape` over one pass of an arrangement `beats` long, `n` points:
+/// over the shape's span, its ends held before and after it. What a tangent's ball follows there.
+fn math_signal(shape: &Shape, order: u8, beats: f64, n: usize) -> Vec<f32> {
     let n = n.max(1);
     let Some(f) = Frame::of(shape) else { return vec![0.5; n] };
     let ys = crate::model::derive::derivative(&source(shape, &f), order);
@@ -317,23 +347,28 @@ pub fn played(shape: &Shape) -> std::borrow::Cow<'_, Shape> {
     std::borrow::Cow::Owned(Shape { anchors, wave: None, env: None, tidy: None, ..shape.clone() })
 }
 
-/// Tangent `t`'s ball over one pass of an arrangement `beats` long, `n` points (see the module
-/// notes): its extent's 0…1, clipped; the settings `at(k)` for the interval ending at point `k`.
-pub fn tangent_signal(shape: &Shape, beats: f64, n: usize, at: impl Fn(usize) -> Physics) -> Vec<f32> {
+/// A tangent's ball on the shape's `order`th derivative (0: its own curve) over one pass of an
+/// arrangement `beats` long, `n` points (see the module notes): its extent's 0…1, clipped; the
+/// settings `at(k)` for the interval ending at point `k`.
+pub fn tangent_signal(shape: &Shape, order: u8, beats: f64, n: usize, at: impl Fn(usize) -> Physics) -> Vec<f32> {
     let n = n.max(1);
     let Some(f) = Frame::of(shape) else { return vec![0.5; n] };
-    let pts = shape.flatten();
-    let first = pts.iter().min_by(|a, b| a.t.total_cmp(&b.t)).map_or(0.5, |p| p.d);
-    let mut last = latest(&pts, f.t0).unwrap_or(first);
-    let src: Vec<f32> = (0..n)
-        .map(|k| {
-            let t = (beats * k as f64 / n as f64).clamp(f.t0, f.t1);
-            if let Some(d) = latest(&pts, t) {
-                last = d;
-            }
-            f.unit(last) as f32
-        })
-        .collect();
+    let src: Vec<f32> = if order > 0 {
+        math_signal(shape, order, beats, n)
+    } else {
+        let pts = shape.flatten();
+        let first = pts.iter().min_by(|a, b| a.t.total_cmp(&b.t)).map_or(0.5, |p| p.d);
+        let mut last = latest(&pts, f.t0).unwrap_or(first);
+        (0..n)
+            .map(|k| {
+                let t = (beats * k as f64 / n as f64).clamp(f.t0, f.t1);
+                if let Some(d) = latest(&pts, t) {
+                    last = d;
+                }
+                f.unit(last) as f32
+            })
+            .collect()
+    };
     let mut out = vec![0.0; n];
     ph::periodic_path(&src, beats.max(1e-9) / n as f64, at, -ph::MARGIN, 1.0 + ph::MARGIN, &mut out);
     out.iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
@@ -506,11 +541,11 @@ mod tests {
     #[test]
     fn a_tangents_signal_is_the_ball_over_the_arrangement_normalised_like_a_shape() {
         let s = poly(&[(4.0, 0.0), (5.0, 8.0), (6.0, 0.0)]);
-        let plain = tangent_signal(&s, 8.0, 384, |_| Physics::default());
+        let plain = tangent_signal(&s, 0, 8.0, 384, |_| Physics::default());
         let shape = crate::model::matrix::shape_signal(&s, 8.0, 384);
         let err = plain.iter().zip(&shape).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(err < 0.03, "defaults: the shape source ({err})");
-        let ball = tangent_signal(&s, 8.0, 384, |_| heavy().physics());
+        let ball = tangent_signal(&s, 0, 8.0, 384, |_| heavy().physics());
         assert!(ball.iter().all(|v| (0.0..=1.0).contains(v)));
         assert!(ball.iter().zip(&shape).any(|(a, b)| (a - b).abs() > 0.1), "the ball differs");
         // Transformer: a looped signal, clipped.
@@ -565,8 +600,40 @@ mod tests {
     }
 
     #[test]
+    fn the_ball_follows_the_curve_chosen_and_an_old_file_sounds_as_it_did() {
+        let s = poly(&[(0.0, 0.0), (1.0, 7.0), (2.0, 0.0), (3.0, 7.0)]);
+        let f = Frame::of(&s).unwrap();
+        let of = |order: u8, settings: Settings| solved(&s, &Tangent { order, settings, ..Tangent::new(1, false) }).unwrap().1;
+        // At its defaults the ball is on the curve: the derivative alone.
+        let first = crate::model::derive::derivative(&source(&s, &f), 1);
+        assert_eq!(of(1, Settings::default()), first);
+        assert_eq!(of(0, Settings::default()), source(&s, &f));
+        // Heavy, it swings about the curve chosen: neither that curve nor the ball on another.
+        let swung = of(1, heavy());
+        assert!(swung != first && swung != of(0, heavy()));
+        let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+        assert!(far(&swung, &first) > 0.05, "{}", far(&swung, &first));
+        // Its row reads the same over the arrangement.
+        let plain = tangent_signal(&s, 1, 4.0, 192, |_| Physics::default());
+        assert!(plain != tangent_signal(&s, 0, 4.0, 192, |_| Physics::default()));
+        assert!(far(&plain, &tangent_signal(&s, 1, 4.0, 192, |_| heavy().physics())) > 0.05);
+        assert!(Tangent { order: 2, ..Tangent::new(1, true) }.changes() && !Tangent::new(1, true).changes());
+        // A file from before: based on math, its settings did nothing (the derivative alone, as
+        // it sounded); a ball was on the shape's own curve.
+        let math: Tangent = serde_json::from_str(r#"{"id":4,"inertia":0.5,"friction":0.15,"math":2,"notes":true}"#).unwrap();
+        assert_eq!(math, Tangent { order: 2, ..Tangent::new(4, true) });
+        let ball: Tangent = serde_json::from_str(r#"{"id":4,"inertia":0.5,"friction":0.15}"#).unwrap();
+        assert_eq!((ball.order, ball.settings.inertia), (0, 0.5));
+        // Now: its curve's order beside its settings, kept.
+        let both = Tangent { order: 3, settings: heavy(), ..Tangent::new(9, false) };
+        let text = serde_json::to_string(&both).unwrap();
+        assert!(!text.contains("math"), "{text}");
+        assert_eq!(serde_json::from_str::<Tangent>(&text).unwrap(), both);
+    }
+
+    #[test]
     fn settings_read_and_write_as_the_file_has_them() {
-        let t = Tangent { id: 3, settings: Settings { gravity: -0.5, ..Settings::default() }, math: None, notes: true, curve: None };
+        let t = Tangent { id: 3, settings: Settings { gravity: -0.5, ..Settings::default() }, order: 0, notes: true, curve: None };
         let text = serde_json::to_string(&t).unwrap();
         assert_eq!(serde_json::from_str::<Tangent>(&text).unwrap(), t);
         let bare: Tangent = serde_json::from_str(r#"{"id":4}"#).unwrap();

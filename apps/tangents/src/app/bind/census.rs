@@ -131,7 +131,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("panel.rs", "basics_ui::eq(", 2, "bound inline: each band's handle sends a bound pad's message (tg-basics' graph, and tg-brick premium's)"),
     ("panel.rs", "brick_bands::view(", 1, "bound inline: each band's puck sends a bound pad's message (tg-brick premium's band pad); its crossovers are not bound"),
     ("panel.rs", "fader::view(", 1, "ui: tg-basics' makeup while auto (a press takes over)"),
-    ("shape_panel/derivatives.rs", "group_padded(", 1, "routing: what a derivative is made of, math or physics (as a matrix row's tangent toggle, not a target; its physics settings are bound)"),
     ("settings_view.rs", "slider(", 1, "settings: a track's swing override"),
     ("time_warp.rs", "slider(", 1, "tool default: the amount of the shuffle its button draws into a time warp's curve (the curve is the sound's)"),
     ("tips.rs", "slider(", 2, "stage 5: the selection's velocity and a brush stroke's expression (the tips panel)"),
