@@ -69,7 +69,7 @@ impl Tangents {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         crate::ui::canvas::hash_shapes(std::slice::from_ref(s), &mut h);
         let set = &t.settings;
-        t.math.hash(&mut h);
+        t.order.hash(&mut h);
         [set.gravity, set.inertia, set.friction, set.attraction].map(f32::to_bits).hash(&mut h);
         let key = h.finish();
         if let Ok(c) = self.phys.fits.lock()

@@ -5,7 +5,7 @@
 //!
 //! **The panel.** A lone selected shape's panel ends with its tangents, called its derivatives
 //! there (see `shape_panel::derivatives`): each based on physics, with gravity (centre detent:
-//! off), inertia, friction and attraction, or on math (see `model::derive`), and its targets:
+//! off), inertia, friction and attraction, on the shape's curve or a derivative of it (see `model::derive`), and its targets:
 //! the shape's notes (they follow it; one tangent of a shape at most) and any controls (pick
 //! mode: the next control clicked becomes a target; esc cancels). A setting that does nothing as
 //! the others stand says so in its tip. Each slider drag is one undo step; adding, removing and
@@ -73,8 +73,8 @@ pub enum PhysMsg {
     Done,
     /// A tangent's notes target, on or off.
     Notes(u64),
-    /// A tangent based on math (the derivative's order), or on physics (none).
-    Math(u64, Option<u8>),
+    /// The curve a tangent's ball follows: the shape's own (0) or that derivative of it.
+    Order(u64, u8),
     /// The target icon: pick mode for this tangent, for one more target or in place of one (its
     /// row, its place in it).
     Pick(u64, Option<(u64, usize)>),
@@ -203,12 +203,9 @@ impl Tangents {
         if let Some(c) = &t.curve {
             return Some(phys::curve_signal(&self.canvas.shapes[i], c, beats, n));
         }
-        if let Some(order) = t.math {
-            return Some(phys::math_signal(&self.canvas.shapes[i], order, beats, n));
-        }
         let drive = self.physics_drive(id, t.settings, 1.0, n, depth);
         let base = t.settings.physics();
-        Some(phys::tangent_signal(&self.canvas.shapes[i], beats, n, |k| drive.as_ref().map_or(base, |d| d[k])))
+        Some(phys::tangent_signal(&self.canvas.shapes[i], t.order, beats, n, |k| drive.as_ref().map_or(base, |d| d[k])))
     }
 
     /// `signal` (one cycle of row `row`, `beats` long as drawn) through the row's physics
@@ -477,11 +474,12 @@ impl Tangents {
                     m.drop_physics(id);
                 }
             }),
-            PhysMsg::Math(id, math) => {
+            PhysMsg::Order(id, order) => {
                 self.phys.bend_sel = None;
-                self.physics_edit("derivative-basis", |_, shapes| {
-                    if let Some(t) = shapes.iter_mut().flat_map(|s| s.tangents.iter_mut()).find(|t| t.id == id && (t.math != math || t.curve.is_some())) {
-                        t.math = math;
+                let order = order.min(crate::model::derive::MOST);
+                self.physics_edit("derivative-curve", |_, shapes| {
+                    if let Some(t) = shapes.iter_mut().flat_map(|s| s.tangents.iter_mut()).find(|t| t.id == id && (t.order != order || t.curve.is_some())) {
+                        t.order = order;
                         t.curve = None;
                     }
                 });
@@ -623,8 +621,8 @@ impl Tangents {
 /// selected), `tangent:<target>:<gravity>,<inertia>,<friction>,<attraction>` (a tangent on the
 /// lone selected shape with those settings, targeted as a hand would: `notes`, `none`, or
 /// through pick mode `cutoff`, `volume`, `pan`, `aux-solo`), `physics-open:<n>` (its nth
-/// tangent's settings open in the panel, 0: none), `derivative-math:<0…3>` (the open one based on
-/// that derivative), `derivative-target` (its first control's range and gain open), `matrix-gain:<g>` (the
+/// tangent's settings open in the panel, 0: none), `derivative-math:<0…3>` (the open one on
+/// that curve: the shape's own, or that derivative), `derivative-target` (its first control's range and gain open), `matrix-gain:<g>` (the
 /// first matrix row's gain), `row-physics:<g>,<i>,<f>,<a>` (the first
 /// matrix row given a physics transformer). False when `name` is none of them.
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
@@ -662,7 +660,7 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> bool {
     }
     if let Some(order) = name.strip_prefix("derivative-math:") {
         let (Ok(order), Some(id)) = (order.parse::<u8>(), app.phys.open) else { return false };
-        app.physics_msg(PhysMsg::Math(id, Some(order)));
+        app.physics_msg(PhysMsg::Order(id, order));
         return true;
     }
     if let Some(gain) = name.strip_prefix("matrix-gain:") {

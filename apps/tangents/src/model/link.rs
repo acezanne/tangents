@@ -125,7 +125,7 @@ pub fn near(a: &Shape, b: &Shape) -> bool {
             == (b.wave.is_some(), b.env.is_some(), b.tidy.is_some(), b.stairs.is_some())
         && a.block.as_ref().map(|b| (b.steps, b.roll)) == b.block.as_ref().map(|b| (b.steps, b.roll))
         && a.tangents.len() == b.tangents.len()
-        && a.tangents.iter().zip(&b.tangents).all(|(x, y)| (&x.settings, x.math, x.notes, &x.curve) == (&y.settings, y.math, y.notes, &y.curve))
+        && a.tangents.iter().zip(&b.tangents).all(|(x, y)| (&x.settings, x.order, x.notes, &x.curve) == (&y.settings, y.order, y.notes, &y.curve))
 }
 
 /// What `lead` is, `off` from it, as shape `own`: with what is its own (see the module notes; the

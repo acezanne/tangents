@@ -13,7 +13,7 @@ fn zigzag() -> Shape {
 /// The solved path of `s` under `set`: its times (beats from the start) and values.
 fn solved(s: &Shape, set: Settings) -> (Vec<f64>, Vec<f64>) {
     let p = set.physics();
-    let (f, ys) = phys::ball_with(s, |_| p).unwrap();
+    let (f, ys) = phys::ball_with(s, 0, |_| p).unwrap();
     let ts = (0..ys.len()).map(|k| f.time(k).min(f.t1) - f.t0).collect();
     (ts, ys.iter().map(|y| f64::from(*y)).collect())
 }
