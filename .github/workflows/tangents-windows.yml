@@ -20,6 +20,11 @@ on:
   push:
     branches: [build-windows]
   workflow_dispatch:
+    inputs:
+      wasapi:
+        description: also build the variant without ASIO (not for distribution)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,19 +35,16 @@ concurrency:
 
 jobs:
   build:
-    name: tangents windows x86_64 ${{ matrix.variant }}
+    name: tangents windows x86_64${{ matrix.variant == 'wasapi' && ' wasapi' || '' }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - variant: wasapi
-            features: ""
-          # ASIO: the build fetches Steinberg's ASIO SDK (GPLv3 or Steinberg's own licence) and
-          # needs libclang. A build with it is GPLv3 when distributed.
-          - variant: asio
-            features: "--features asio"
+        # ASIO is the build that is handed out: it fetches Steinberg's ASIO SDK (GPLv3 or
+        # Steinberg's own licence) and needs libclang, and is GPLv3 when distributed, as
+        # tangents is. The variant without it is built only when asked for by hand.
+        variant: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.wasapi && '["asio","wasapi"]' || '["asio"]') }}
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
@@ -104,7 +106,7 @@ jobs:
         shell: pwsh
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
-        run: cargo build --release --locked -p tangents ${{ matrix.features }}
+        run: cargo build --release --locked -p tangents ${{ matrix.variant == 'asio' && '--features asio' || '' }}
       # The release exe is a GUI-subsystem program: PowerShell neither waits for it nor captures
       # its output or exit code when it is run bare, so start it, wait, collect both streams and
       # fail on a non-zero exit or a missing "ok" line.
@@ -151,7 +153,7 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tangents-windows-x86_64-${{ matrix.variant }}
+          name: tangents-windows-x86_64${{ matrix.variant == 'wasapi' && '-wasapi' || '' }}
           path: dist/tangents
           if-no-files-found: error
           retention-days: 14
