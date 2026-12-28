@@ -6,6 +6,13 @@
 //! host callbacks read are leaked `Box`es freed only after the unit is disposed, and output buffers
 //! are re-pointed before each render.
 
+// tangents fork: the unit's own view, and where it is shown.
+mod nest;
+mod view;
+mod window;
+
+pub(crate) use view::ViewLink;
+
 use soundcraft_dsp::Transport;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -523,6 +530,8 @@ pub struct Instance {
     sample_rate: f64,
     sample_time: f64,
     link: std::sync::Arc<StateLink>,
+    /// tangents fork: the link for the editor handle.
+    view: std::sync::Arc<ViewLink>,
 }
 
 // SAFETY: an Audio Unit instance may be used from any thread as long as calls are not
@@ -563,6 +572,7 @@ impl Instance {
             abl: AudioBufferList { number_buffers: 0, buffers: [empty; MAX_AU_CHANNELS] },
             has_input,
             link: std::sync::Arc::new(StateLink(std::sync::Mutex::new(LinkedUnit(Some(unit))))),
+            view: std::sync::Arc::new(ViewLink::new(unit)),
             initialized: false,
             channels: 0,
             max_frames: 0,
@@ -862,6 +872,11 @@ impl Instance {
         std::sync::Arc::clone(&self.link)
     }
 
+    /// tangents fork: the link for the editor handle.
+    pub fn view_link(&self) -> std::sync::Arc<ViewLink> {
+        std::sync::Arc::clone(&self.view)
+    }
+
     /// Restores a blob from [`StateLink::save_state`] (hostile input: parsed by CoreFoundation,
     /// must be a dictionary, and the unit validates it).
     pub fn load_state(&self, bytes: &[u8]) -> bool {
@@ -965,6 +980,7 @@ impl StateLink {
 impl Drop for Instance {
     fn drop(&mut self) {
         self.link.kill();
+        self.view.kill();
         // SAFETY: the unit is live (disposed only here); after disposal nothing can call the
         // input callback or the host callbacks, so the leaked input state and host time can be
         // freed.
