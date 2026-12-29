@@ -477,6 +477,10 @@ fn the_phone_link_on_loopback_rests() {
 fn dialogs_open_rest() {
     rests("settings", |l| msg(l, "settings"));
     rests("credits", |l| msg(l, "credits"));
+    rests("a control panel's mapping", |l| {
+        msg(l, "wire-midi");
+        msg(l, "wire-map");
+    });
     // The kit editor, which needs a data folder; and a sound held over another instrument.
     let dir = crate::tempdir::TempDir::new("tangents-idle-kits");
     let kits = |l: &mut Look| {

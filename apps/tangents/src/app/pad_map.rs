@@ -36,6 +36,9 @@
 //! panel's controls does (see `plate_pad`); it takes the d-pad from its general controls. The icon,
 //! the hold on the pad and the record button are the same.
 //!
+//! **A control panel** (a hosted plug-in's or a midi device's, see `control_panel`) holds the pad
+//! the same way: its wires are its bindings, each over its own range.
+//!
 //! **Gyro → sends** (tg-chop): with its switch on, while the pad is held, the pad's motion moves
 //! this track's two aux sends: rolling it (tilt across) send 1, pitching it (tilt toward) send
 //! 2. Relative: each send starts where it is and moves as the pad tilts from where it was when
@@ -47,6 +50,7 @@
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::controls::{Axis, Control, PadButton, PadInput, PadMotion, Side, StickMode};
+use crate::model::control_panel::{At, Seat};
 use crate::model::matrix::{Slot, Target, What};
 use crate::model::mix::Channel;
 use serde::{Deserialize, Serialize};
@@ -183,9 +187,22 @@ pub fn layout(plugin: &str) -> Option<&'static Layout> {
     [&CHOP, &STACK, &NOISE, &PLATE].into_iter().find(|l| l.plugin == plugin)
 }
 
+/// The slot of a track's midi out device (it has a gamepad layout through its control panel).
+pub const MIDI_SLOT: usize = 254;
+
 /// The matrix slot of a device at `slot` holding `plugin`.
 pub(super) fn slot_of(slot: u8, plugin: &str) -> Slot {
     if usize::from(slot) == INST_SLOT { Slot::Instrument } else { Slot::Insert { slot, plugin: plugin.to_string() } }
+}
+
+/// The control panel's seat of the mapping `h`.
+pub(super) fn seat_of(h: &Holder) -> Seat {
+    let at = match usize::from(h.slot) {
+        INST_SLOT => At::Instrument,
+        MIDI_SLOT => At::Midi,
+        _ => At::Insert(h.slot),
+    };
+    Seat { track: h.track, at }
 }
 
 /// The live rows' ids (out of the matrix's way): a binding's is this plus its index; the gyro's
@@ -230,6 +247,10 @@ pub struct PadMapState {
     pub(crate) shown: Option<crate::controls::pads::PadInfo>,
     /// Which bindings let their parameter's rows play (see the module notes), as last applied.
     yields: Vec<bool>,
+    /// A control panel's controls on the held pad: off their rest when last looked at.
+    moving: bool,
+    /// What a midi device's panel last had its parameters at (by key), for [`Tangents::panel_out`].
+    out: Vec<(String, u16)>,
 }
 
 /// A DualSense as Apple's GameController reports one (the look tool's made-up pad).
@@ -249,11 +270,39 @@ pub fn made_up_pad() -> crate::controls::pads::PadInfo {
 pub struct Holder {
     pub track: u64,
     pub slot: u8,
-    pub layout: &'static str,
+    /// The device: a tg- device's id (see [`layout`]), or a control panel's key (see
+    /// `control_panel`).
+    pub layout: String,
     /// The pad held (its name).
     pub pad: String,
     /// Gyro → sends on (and available).
     pub gyro: bool,
+}
+
+/// A binding of the mapping in force: an input of the held pad and what it moves, how far.
+struct Bind {
+    input: PadInput,
+    target: Option<Target>,
+    offset: f32,
+    range: (f32, f32),
+}
+
+/// A live row of the mapping in force.
+pub(super) struct DeviceRow {
+    pub id: u64,
+    pub control: Control,
+    pub slew: f32,
+    pub offset: f32,
+    pub target: Target,
+    /// The target's travel at the control's two ends.
+    pub range: (f32, f32),
+}
+
+impl DeviceRow {
+    /// The target's travel with the control at `v`.
+    pub fn travel(&self, v: f32) -> f32 {
+        self.range.0 + (self.range.1 - self.range.0) * v
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -275,16 +324,104 @@ impl Tangents {
         }
     }
 
-    /// The device in insert `slot` of `ch`, as (track, slot, plugin), when it has a layout.
+    /// The device in insert `slot` of `ch`, as (track, slot, plugin), when it has a layout or a
+    /// control panel.
     fn device_key(&self, ch: Channel, slot: usize) -> Option<(u64, u8, String)> {
         let plugin = self.plugin_at(ch, slot)?;
-        layout(&plugin)?;
+        if layout(&plugin).is_none() {
+            self.panel_of(&plugin)?;
+        }
         Some((self.studio.channel_track(ch)?.0, u8::try_from(slot).ok()?, plugin))
     }
 
     /// The plugin in insert `slot` of `ch`, or ([`INST_SLOT`]) its instrument.
     fn plugin_at(&self, ch: Channel, slot: usize) -> Option<String> {
-        if slot == INST_SLOT { self.studio.instrument(self.studio.channel_track(ch)?) } else { Some(self.studio.insert(ch, slot)?.plugin) }
+        match slot {
+            INST_SLOT => self.studio.instrument(self.studio.channel_track(ch)?),
+            MIDI_SLOT => self.seat_key(Seat { track: self.studio.channel_track(ch)?.0, at: At::Midi }),
+            _ => Some(self.studio.insert(ch, slot)?.plugin),
+        }
+    }
+
+    /// The bindings of the mapping `h`: its layout's, or its control panel's wires.
+    fn binds(&self, h: &Holder) -> Vec<Bind> {
+        if let Some(l) = layout(&h.layout) {
+            let bind = |b: &Binding| Bind {
+                input: b.input,
+                target: self.binding_target(h, b),
+                offset: if l.relative { self.relative_offset(h, b.param, b.input) } else { 0.0 },
+                range: (0.0, 1.0),
+            };
+            return l.bindings.iter().map(bind).collect();
+        }
+        let Some((panel, l)) = self.panel_of(&h.layout) else { return Vec::new() };
+        let seat = seat_of(h);
+        let bind = |w: &crate::model::control_panel::Wire| {
+            let input = *l.part(&w.part)?.inputs.get(usize::from(w.axis))?;
+            Some(Bind { input, target: self.wire_target(seat, w), offset: 0.0, range: (w.min, w.max) })
+        };
+        panel.wires.iter().filter_map(bind).collect()
+    }
+
+    /// Where the held gamepad has `t` through a control panel (travel), if it moves it.
+    pub(super) fn panel_live(&self, t: &Target) -> Option<f32> {
+        let h = self.pad_holder().filter(|h| h.track == t.track && layout(&h.layout).is_none())?;
+        // (The rows are made only for a panel that holds the pad.)
+        let r = self.holder_rows(&h).into_iter().find(|r| r.target == *t)?;
+        self.live_value(r.id).map(|v| r.travel(v))
+    }
+
+    /// The gamepad's own values were moved on the screen: they are heard now.
+    pub(super) fn pads_moved(&mut self) {
+        self.refresh_yields();
+        self.ctl.controls.step(0.0, None);
+        self.panel_out();
+    }
+
+    /// The control panel that holds the gamepad, if one does (not a tg- device's layout).
+    pub(super) fn panel_holder(&self) -> Option<Holder> {
+        self.pad_holder().filter(|h| layout(&h.layout).is_none())
+    }
+
+    /// Whether the gamepad is moving a control panel (quick ticks wanted: the panel follows it).
+    pub(super) fn panel_pad_moving(&self) -> bool {
+        self.pad_map.moving
+    }
+
+    /// A midi device's panel on the gamepad while the song rests: its parameters go out as they
+    /// are moved (the player sends moving parameters only while it plays). Where they are when
+    /// the panel takes the pad is not sent: nothing jumps before it is touched.
+    fn panel_out(&mut self) {
+        let Some(h) = self.panel_holder().filter(|h| usize::from(h.slot) == MIDI_SLOT) else {
+            self.pad_map.out.clear();
+            return;
+        };
+        let seat = seat_of(&h);
+        let rows = self.holder_rows(&h);
+        let value = |w: &crate::model::control_panel::Wire| {
+            let t = self.wire_target(seat, w)?;
+            let r = rows.iter().find(|r| r.target == t)?;
+            let v = self.resolve_target(&t).ok()?.range.value(r.travel(self.live_value(r.id)?));
+            Some((w.param.clone(), v.round().max(0.0) as u16))
+        };
+        let now: Vec<(String, u16)> = self.panel_of(&h.layout).map(|(p, _)| p.wires.iter().filter_map(value).collect()).unwrap_or_default();
+        let was = std::mem::replace(&mut self.pad_map.out, now.clone());
+        if self.player.is_playing() {
+            return;
+        }
+        for (key, v) in now {
+            if was.iter().any(|(k, x)| *k == key && *x != v) {
+                self.device_play(soundcraft_engine::model::TrackId(h.track), &key, v);
+            }
+        }
+    }
+
+    /// The control panel in `seat` lets go of the gamepad (it is being removed).
+    pub(super) fn pad_release(&mut self, seat: Seat) {
+        let slot = super::control_panel::pad_slot(seat.at);
+        if self.projects.meta.pad_devices.iter().any(|d| d.armed && d.track == seat.track && usize::from(d.slot) == slot) {
+            self.edit_devices(|d| d.retain(|x| !(x.track == seat.track && usize::from(x.slot) == slot)));
+        }
     }
 
     /// The target of binding `b` of the mapping `h`: its parameter, or main's aux solo.
@@ -292,7 +429,7 @@ impl Tangents {
         if b.param == AUX_SOLO {
             return self.aux_solo_target();
         }
-        Some(Target { track: h.track, what: What::Param { slot: slot_of(h.slot, h.layout), param: b.param.to_string() } })
+        Some(Target { track: h.track, what: What::Param { slot: slot_of(h.slot, &h.layout), param: b.param.to_string() } })
     }
 
     /// The kept state of the device in insert `slot` of `ch`.
@@ -379,7 +516,7 @@ impl Tangents {
     /// input's rest (so at rest the binding gives the panel's value).
     fn relative_offset(&self, h: &Holder, param: &str, input: PadInput) -> f32 {
         let ch = self.channel_of_track(soundcraft_engine::model::TrackId(h.track));
-        let info = soundcraft_dsp::plugin_info(h.layout).and_then(|i| i.param(param));
+        let info = soundcraft_dsp::plugin_info(&h.layout).and_then(|i| i.param(param));
         let travel = match (ch, info) {
             (Some(ch), Some(p)) => p.to_normalized(self.studio.fx_param(ch, usize::from(h.slot), param).unwrap_or(p.default)),
             _ => return 0.0,
@@ -414,22 +551,29 @@ impl Tangents {
         let d = self.projects.meta.pad_devices.iter().find(|d| d.armed)?;
         let s = self.studio.engine.session();
         let t = s.track(soundcraft_engine::model::TrackId(d.track))?;
-        if usize::from(d.slot) == INST_SLOT {
-            t.instrument.as_ref().filter(|i| i.plugin == d.plugin)?;
-        } else {
-            t.mixer.inserts.get(usize::from(d.slot)).and_then(Option::as_ref).filter(|i| i.plugin == d.plugin)?;
+        match usize::from(d.slot) {
+            INST_SLOT => {
+                t.instrument.as_ref().filter(|i| i.plugin == d.plugin)?;
+            }
+            MIDI_SLOT => {
+                self.seat_key(Seat { track: d.track, at: At::Midi }).filter(|k| *k == d.plugin)?;
+            }
+            n => {
+                t.mixer.inserts.get(n).and_then(Option::as_ref).filter(|i| i.plugin == d.plugin)?;
+            }
         }
-        layout(&d.plugin)?;
+        if layout(&d.plugin).is_none() {
+            self.panel_of(&d.plugin)?;
+        }
         Some(d)
     }
 
     /// The mapping in force: the armed device and the first pad.
     pub(super) fn pad_holder(&self) -> Option<Holder> {
         let d = self.armed_device()?;
-        let l = layout(&d.plugin)?;
         let pad = self.first_pad()?.name.clone();
-        let gyro = l.gyro && d.gyro && self.gyro_available().is_ok();
-        Some(Holder { track: d.track, slot: d.slot, layout: l.plugin, pad, gyro })
+        let gyro = layout(&d.plugin).is_some_and(|l| l.gyro) && d.gyro && self.gyro_available().is_ok();
+        Some(Holder { track: d.track, slot: d.slot, layout: d.plugin.clone(), pad, gyro })
     }
 
     /// Whether `ch`'s insert `slot` holds the pad now.
@@ -443,32 +587,34 @@ impl Tangents {
         let Control::Pad { pad, .. } = control else { return None };
         let h = self.pad_holder()?;
         let same = pad.as_deref().is_none_or(|p| crate::controls::pads::canonical(p) == crate::controls::pads::canonical(&h.pad));
-        same.then(|| layout(h.layout).map_or("held by a device", |l| l.held))
+        same.then(|| layout(&h.layout).map_or("held by a control panel", |l| l.held))
     }
 
-    /// The live rows of the mapping: (row id, control, slew, offset, target, link range).
-    pub(super) fn device_rows(&self) -> Vec<(u64, Control, f32, f32, Target)> {
-        let Some(h) = self.pad_holder() else { return Vec::new() };
-        let Some(l) = layout(h.layout) else { return Vec::new() };
+    /// The live rows of the mapping in force.
+    pub(super) fn device_rows(&self) -> Vec<DeviceRow> {
+        self.pad_holder().map_or_else(Vec::new, |h| self.holder_rows(&h))
+    }
+
+    fn holder_rows(&self, h: &Holder) -> Vec<DeviceRow> {
         let pad = Some(h.pad.clone());
-        let yields = self.device_yields();
-        let mut out: Vec<(u64, Control, f32, f32, Target)> = l
-            .bindings
-            .iter()
+        let binds = self.binds(h);
+        let (count, yields) = (binds.len(), self.yields_of(h, &binds));
+        let mut out: Vec<DeviceRow> = binds
+            .into_iter()
+            .zip(yields)
             .enumerate()
-            .filter(|(i, _)| !yields.get(*i).copied().unwrap_or(false))
-            .filter_map(|(i, b)| {
-                let t = self.binding_target(&h, b)?;
-                let offset = if l.relative { self.relative_offset(&h, b.param, b.input) } else { 0.0 };
-                Some((ROW_BASE + i as u64, Control::Pad { pad: pad.clone(), input: b.input }, 0.0, offset, t))
+            .filter(|(_, (_, y))| !y)
+            .filter_map(|(i, (b, _))| {
+                let control = Control::Pad { pad: pad.clone(), input: b.input };
+                Some(DeviceRow { id: ROW_BASE + i as u64, control, slew: 0.0, offset: b.offset, target: b.target?, range: b.range })
             })
             .collect();
         if h.gyro {
             let offsets = self.pad_map.gyro.as_ref().filter(|(k, _)| *k == (h.track, h.slot, h.pad.clone())).map_or([0.0; 2], |(_, o)| *o);
             for (k, (what, n)) in GYRO.iter().enumerate() {
-                let t = Target { track: h.track, what: What::Send { n: *n } };
-                let c = Control::Pad { pad: pad.clone(), input: PadInput::Motion { what: *what } };
-                out.push((ROW_BASE + (l.bindings.len() + k) as u64, c, GYRO_SLEW, offsets[k], t));
+                let target = Target { track: h.track, what: What::Send { n: *n } };
+                let control = Control::Pad { pad: pad.clone(), input: PadInput::Motion { what: *what } };
+                out.push(DeviceRow { id: ROW_BASE + (count + k) as u64, control, slew: GYRO_SLEW, offset: offsets[k], target, range: (0.0, 1.0) });
             }
         }
         out
@@ -477,16 +623,17 @@ impl Tangents {
     /// Per binding of the mapping in force: whether it lets its parameter's rows play (its
     /// input at rest, an enabled row on the parameter, no take recording).
     fn device_yields(&self) -> Vec<bool> {
-        let Some(h) = self.pad_holder() else { return Vec::new() };
-        let Some(l) = layout(h.layout) else { return Vec::new() };
+        self.pad_holder().map_or_else(Vec::new, |h| self.yields_of(&h, &self.binds(&h)))
+    }
+
+    fn yields_of(&self, h: &Holder, binds: &[Bind]) -> Vec<bool> {
         let taking = self.movement.taking();
-        l.bindings
+        binds
             .iter()
             .map(|b| {
                 let c = Control::Pad { pad: Some(h.pad.clone()), input: b.input };
                 let rest = self.ctl.controls.hub.latest(&c).is_none_or(|v| (v - c.rest()).abs() < 0.02);
-                let t = self.binding_target(&h, b);
-                let rows = t.is_some_and(|t| self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.targets.iter().any(|x| x.target == t)));
+                let rows = b.target.as_ref().is_some_and(|t| self.projects.meta.matrix.rows.iter().any(|r| r.enabled && r.targets.iter().any(|x| x.target == *t)));
                 !taking && rest && rows
             })
             .collect()
@@ -529,7 +676,7 @@ impl Tangents {
         // The gyro's sends lifted by the track's sends crank.
         let lift = self.pad_holder().filter(|h| h.gyro).map(|h| self.crank_lift(h.track));
         rows.into_iter()
-            .map(|(id, control, slew, offset, t)| {
+            .map(|DeviceRow { id, control, slew, offset, target: t, .. }| {
                 let start = (self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) + offset).clamp(0.0, 1.0);
                 let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
                 let lift = lift.clone().filter(|_| matches!(t.what, What::Send { .. }));
@@ -540,7 +687,7 @@ impl Tangents {
 
     /// The live rows' ids now (tg-chop's sends crank's too).
     pub(super) fn device_row_ids(&self) -> Vec<u64> {
-        self.device_rows().into_iter().map(|r| r.0).chain(self.crank_rows().into_iter().map(|r| r.0)).collect()
+        self.device_rows().into_iter().map(|r| r.id).chain(self.crank_rows().into_iter().map(|r| r.0)).collect()
     }
 
     /// The mapping's connections for the table (each its target alone), then tg-chop's sends
@@ -549,15 +696,15 @@ impl Tangents {
         let mut conns: Vec<ModConnection> = self
             .device_rows()
             .into_iter()
-            .filter_map(|(id, _, _, _, t)| {
-                let target = self.resolve_target(&t).ok()?;
-                let live = Some(Arc::clone(self.ctl.cells.get(&id)?));
+            .filter_map(|r| {
+                let target = self.resolve_target(&r.target).ok()?;
+                let live = Some(Arc::clone(self.ctl.cells.get(&r.id)?));
                 Some(ModConnection {
                     signal: Arc::from(Vec::new()),
                     ratio: 1.0,
                     depth: 1.0,
                     gain: 1.0,
-                    targets: vec![ModLink::full(target)],
+                    targets: vec![ModLink { target, min: r.range.0, max: r.range.1 }],
                     live,
                     driven: None,
                     scope: soundcraft_mix::ModScope::default(),
@@ -575,7 +722,7 @@ impl Tangents {
             return None;
         }
         let h = self.pad_holder()?;
-        let l = layout(h.layout)?;
+        let l = layout(&h.layout)?;
         let i = l.bindings.iter().position(|b| b.param == id)?;
         Some((ROW_BASE + i as u64, Control::Pad { pad: Some(h.pad), input: l.bindings[i].input }))
     }
@@ -591,8 +738,7 @@ impl Tangents {
     pub(super) fn device_set(&mut self, ch: Channel, slot: usize, id: &str, travel: f32) -> bool {
         let Some((_, control)) = self.bound(ch, slot, id) else { return false };
         self.ctl.controls.hub.set(control, travel.clamp(0.0, 1.0));
-        self.refresh_yields();
-        self.ctl.controls.step(0.0, None);
+        self.pads_moved();
         true
     }
 
@@ -678,6 +824,7 @@ impl Tangents {
     pub(super) fn pad_map_tick(&mut self) {
         if self.projects.meta.pad_devices.iter().all(|d| !d.armed) {
             self.pad_map.seen = None;
+            self.pad_map.moving = false;
             return;
         }
         self.ctl.status.pads = self.ctl.controls.status().pads;
@@ -687,6 +834,11 @@ impl Tangents {
             self.apply_matrix();
         }
         self.refresh_yields();
+        self.pad_map.moving = self.panel_holder().is_some_and(|h| {
+            let off = |r: &DeviceRow| self.ctl.controls.hub.latest(&r.control).is_some_and(|v| (v - r.control.rest()).abs() > 0.01);
+            self.holder_rows(&h).iter().any(off)
+        });
+        self.panel_out();
     }
 
     /// The panel's header icon: lit while it holds the pad; dim while armed with no pad, or off.
@@ -695,7 +847,13 @@ impl Tangents {
         use crate::ui::theme;
         use iced::widget::{button, container, text, tooltip};
         let plugin = self.plugin_at(ch, slot)?;
-        let how = layout(&plugin)?.by_hand.as_ref().map(|b| b.how);
+        let how = match layout(&plugin) {
+            Some(l) => l.by_hand.as_ref().map(|b| b.how),
+            None => {
+                self.panel_of(&plugin)?;
+                None
+            }
+        };
         let armed = self.pad_device(ch, slot).is_some_and(|d| d.armed);
         let held = self.holds_pad(ch, slot);
         let color = if held {

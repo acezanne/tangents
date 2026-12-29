@@ -153,6 +153,10 @@ impl Tangents {
             layers = layers.push(d);
             dialog = true;
         }
+        if let Some(d) = self.panel_dialog() {
+            layers = layers.push(d);
+            dialog = true;
+        }
         if let Some(d) = self.credits_dialog() {
             layers = layers.push(d);
             dialog = true;

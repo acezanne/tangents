@@ -124,6 +124,8 @@ pub enum Popup {
     /// The piano room's preset choosers: the sound's, the look & feel's.
     RoomSoundPresets,
     RoomLookPresets,
+    /// A device's control panel: its layouts (see `app::control_panel`).
+    Wire(crate::model::control_panel::Seat),
     Projects,
     Settings,
     /// The overload watchdog's (the toolbar's dog, see `app::watchdog`).

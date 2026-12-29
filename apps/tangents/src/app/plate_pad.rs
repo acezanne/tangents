@@ -262,7 +262,7 @@ impl Tangents {
     /// At each tick: what the sticks and triggers push goes on, as messages.
     pub(super) fn plate_pad_tick(&mut self, now: Instant) -> Vec<Message> {
         let on = self.plate_pad();
-        self.ctl.controls.hub.watch(on.is_some());
+        self.ctl.controls.hub.watch(on.is_some() || self.panel_holder().is_some());
         let key = on.as_ref().and_then(|(seat, pad)| Some((self.studio.channel_track(seat.ch)?, seat.slot, pad.clone())));
         if key != self.contraption.pad.held.as_ref().map(|(t, slot, pad, _)| (*t, *slot, pad.clone())) {
             let count = self.ctl.controls.hub.with_raw(|r| r.count);

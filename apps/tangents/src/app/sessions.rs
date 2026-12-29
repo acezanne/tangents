@@ -647,10 +647,10 @@ impl Tangents {
         let Some(live) = self.sess.live.as_ref() else { return };
         let changed_cells: Vec<(u64, f32)> =
             cells.into_iter().filter(|(id, v)| live.last.cells.get(id).is_none_or(|x| (x - v).abs() >= EPS)).collect();
-        let devices: HashMap<u64, Target> = if changed_cells.is_empty() {
+        let devices: HashMap<u64, (Target, (f32, f32))> = if changed_cells.is_empty() {
             HashMap::new()
         } else {
-            self.device_rows().into_iter().map(|r| (r.0, r.4)).chain(self.crank_rows().into_iter().map(|r| (r.0, r.1))).collect()
+            self.device_rows().into_iter().map(|r| (r.id, (r.target, r.range))).chain(self.crank_rows().into_iter().map(|r| (r.0, (r.1, (0.0, 1.0))))).collect()
         };
         let hub = Arc::clone(&self.ctl.controls.hub);
         let Some(live) = self.sess.live.as_mut() else { return };
@@ -673,7 +673,8 @@ impl Tangents {
             live.last.cells.insert(id, v);
             live.meta.summary.controller_moves += 1;
             match devices.get(&id) {
-                Some(t) => live.event("cell", json!({"row": id, "v": v, "target": t})),
+                // (The target's own travel: a control panel's wire goes over its range.)
+                Some((t, (a, b))) => live.event("cell", json!({"row": id, "v": a + (b - a) * v, "target": t})),
                 None => live.event("cell", json!({"row": id, "v": v})),
             }
         }

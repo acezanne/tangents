@@ -175,7 +175,7 @@ fn param_fader(p: &ParamInfo, v: f32, label: &str) -> Fader {
 }
 
 /// tg-chop's filter faders' width.
-pub(super) const CHOP_FADER_W: f32 = 26.0;
+pub(in crate::app) const CHOP_FADER_W: f32 = 26.0;
 
 /// A filter's corner: "150 hz", "1.2 khz".
 fn chop_hz(hz: f32) -> String {
@@ -1151,7 +1151,8 @@ impl Tangents {
         } else {
             "this plugin has no window here, so it plays with its own sound."
         };
-        col.push(text(note).type_size(TEXT_SM).color(theme::text_dim())).into()
+        let seat = crate::model::control_panel::Seat { track: t.0, at: crate::model::control_panel::At::Instrument };
+        column![self.panel_section(seat, Padding::ZERO), col.push(text(note).type_size(TEXT_SM).color(theme::text_dim()))].spacing(8).into()
     }
 
     /// The chosen drum sound's variations, one of a few: none with fewer than two. One row high
@@ -1319,11 +1320,15 @@ impl Tangents {
             None if self.page_scoped() && self.fx_absent(ch, slot) => {
                 text("not available here: played and exported without it").type_size(theme::CAPTION).color(theme::error()).into()
             }
-            None => button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").type_size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
-                .padding([3, 12])
-                .style(theme::pill)
-                .on_press(mix(MixMsg::FxEditor(slot)))
-                .into(),
+            None => {
+                use crate::model::control_panel::{At, Seat};
+                let editor = button(row![icon(Icon::Window, 14.0, theme::text_dim()), text("open editor").type_size(TEXT_SM)].spacing(8).align_y(Alignment::Center))
+                    .padding([3, 12])
+                    .style(theme::pill)
+                    .on_press(mix(MixMsg::FxEditor(slot)));
+                let seat = self.studio.channel_track(ch).zip(u8::try_from(slot).ok()).map(|(t, n)| Seat { track: t.0, at: At::Insert(n) });
+                column![].spacing(8).push(seat.map(|s| self.panel_section(s, Padding::ZERO))).push(editor).into()
+            }
         }
     }
 

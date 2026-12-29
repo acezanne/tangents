@@ -358,6 +358,7 @@ impl Tangents {
             || self.midi_drop.dialog.is_some()
             || self.loops.dialog.is_some()
             || self.credits.open
+            || self.panels.dialog_open()
             || self.bring.dialog.is_some()
             || self.kits.editor.is_some()
             || self.todo.phase.is_some()

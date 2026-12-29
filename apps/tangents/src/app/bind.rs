@@ -647,9 +647,9 @@ impl Tangents {
         let Some(shape) = self.ctx.picking.filter(|_| self.ctx.axes.is_empty()) else { return iced::widget::Space::new().into() };
         let offers = self.matrix_offers();
         let mut col = iced::widget::Column::new().spacing(PAD_BOX_GAP).padding(PAD_BOX_GAP).width(Length::Fill).height(Length::Fill);
-        for (axis, word) in axes.iter().zip(["x", "y"]) {
+        for (i, axis) in axes.iter().enumerate() {
             let Some(o) = axis.first().and_then(|t| offers.iter().find(|o| &o.target == t)) else { continue };
-            let words = text(format!("{word} · {}", o.param.to_lowercase())).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None);
+            let words = text(axis_word(i, axes.len(), " · ", &o.param.to_lowercase())).type_size(theme::CAPTION).color(theme::text()).wrapping(text::Wrapping::None);
             let b = iced::widget::button(container(words).center(Length::Fill).clip(true))
                 .width(Length::Fill)
                 .height(Length::FillPortion(1))
@@ -703,6 +703,26 @@ impl Tangents {
         let c: Element<'a, SwitchInput> = iced::widget::canvas(sw).width(switch::WIDTH).height(switch::HEIGHT).into();
         let lit = self.lit_control(&axes);
         Self::lit_box(self.pickable(c.map(move |i| switch_msg(axes.clone(), host.clone(), i, apply(i)))), lit)
+    }
+
+    /// `body` as a button that is on while it is held, a bound control on `axes`: pressed and let
+    /// go ([`SwitchInput::Hold`]; let go too where the pointer leaves it `held`), each carrying
+    /// `apply` of it; a right click opens the move menu. Pick mode outlines it.
+    pub(super) fn bound_hold<'a>(
+        &'a self,
+        axes: Vec<Vec<Target>>,
+        host: Option<HostAt>,
+        held: bool,
+        body: Element<'a, Message>,
+        apply: impl Fn(bool) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let lit = self.lit_control(&axes);
+        let msg = |on: bool| switch_msg(axes.clone(), host.clone(), SwitchInput::Hold(on), apply(on));
+        let mut area = iced::widget::mouse_area(body).on_press(msg(true)).on_release(msg(false)).interaction(iced::mouse::Interaction::Pointer);
+        if held {
+            area = area.on_exit(msg(false));
+        }
+        Self::lit_box(self.pickable(context_menu(area.into(), axes, host)), lit)
     }
 
     /// While the first target of `axes` is driven: the whole step it is on (0 …: a choice's
@@ -848,6 +868,16 @@ pub(super) fn mark_msg(axes: Vec<Vec<Target>>, input: XyInput, apply: Message) -
 
 /// A bound choice's pick mapping (see [`Tangents::bound_segments`]).
 pub(super) type SegOn<'a> = Box<dyn Fn(usize) -> Message + 'a>;
+
+/// Axis `i` of a pad's `n`, by the name of what it moves: "x · cutoff", "y · resonance" (a control
+/// panel's pad may move more, or one of the two alone: then the name says it).
+pub(super) fn axis_word(i: usize, n: usize, by: &str, name: &str) -> String {
+    match (n, i) {
+        (2, 0) => format!("x{by}{name}"),
+        (2, 1) => format!("y{by}{name}"),
+        _ => name.to_string(),
+    }
+}
 
 /// A bound stepper's step mapping (see [`Tangents::bound_stepper`]).
 pub(super) type StepOn<'a> = Box<dyn Fn(i8) -> Message + 'a>;
