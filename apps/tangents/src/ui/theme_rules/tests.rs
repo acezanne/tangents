@@ -125,3 +125,28 @@ fn track_inks_read_on_the_default_and_on_extreme_backgrounds() {
         assert_eq!(track_ink(*c), *c, "the dark default keeps every track colour");
     }
 }
+
+#[test]
+fn over_a_gradient_text_accent_and_track_colours_read_at_both_its_ends() {
+    let all: Vec<Color> = INSTRUMENTS.iter().chain(&DRUMS).chain(&AUDIO).copied().collect();
+    for p in defaults() {
+        for c in swatches(p.mode, Role::Background2) {
+            assert!(allows(&Role::Background2.with(&p, c), Role::Background2), "{:?}: {c:?} may be picked", p.mode);
+        }
+        for y in [0.0, 1.0] {
+            for h in [30.0, 140.0, 260.0] {
+                let far = pick(&p, Role::Background2, h, 1.0, y).unwrap();
+                let q = repaired(Palette { gradient: crate::ui::room3d::Gradient::Circular, background2: Some(far), ..p });
+                install(q);
+                for ground in [q.background, far] {
+                    assert!(text_reads(ground), "{:?} {far:?}", p.mode);
+                    assert!(contrast(theme::accent(), ground) >= ACCENT - 0.02, "{:?} {far:?}: accent", p.mode);
+                    for c in &all {
+                        let want = if p.mode == Mode::Light { crate::ui::theme::LIGHT_TRACK_CONTRAST } else { contrast(*c, Palette::DARK.background).min(3.0) };
+                        assert!(contrast(track_ink(*c), ground) >= want - 0.02, "{:?} {far:?}: {c:?}", p.mode);
+                    }
+                }
+            }
+        }
+    }
+}

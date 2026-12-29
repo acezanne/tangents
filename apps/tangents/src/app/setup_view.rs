@@ -571,10 +571,7 @@ impl Tangents {
         let page = theme::scroll(
             container(page).padding(Padding { top: 36.0, right: 24.0 + theme::SCROLL_GUTTER, bottom: 48.0, left: 24.0 }).center_x(Length::Fill),
         );
-        let ground = container(page).width(Length::Fill).height(Length::Fill).style(|_: &iced::Theme| container::Style {
-            background: Some(iced::Background::Color(theme::background())),
-            ..container::Style::default()
-        });
+        let ground = iced::widget::stack![crate::ui::backdrop::Backdrop, container(page).width(Length::Fill).height(Length::Fill)];
         let corner = container(close).padding(theme::PANEL_PAD).align_right(Length::Fill);
         iced::widget::stack![iced::widget::opaque(ground), corner].into()
     }

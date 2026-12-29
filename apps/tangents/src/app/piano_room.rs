@@ -330,15 +330,6 @@ impl RoomColour {
     }
 }
 
-/// The gradient's second colour by default: `bg` a little lighter if it is dark, a little darker
-/// if it is light.
-pub fn background2(bg: iced::Color) -> iced::Color {
-    let toward = if theme::luminance(bg) < 0.4 { 1.0 } else { 0.0 };
-    let k = if toward > 0.5 { 0.1 } else { 0.12 };
-    let m = |c: f32| c + (toward - c) * k;
-    iced::Color::from_rgb(m(bg.r), m(bg.g), m(bg.b))
-}
-
 pub struct RoomState {
     pub open: bool,
     /// Its first entrance has been seen in this run (see `entrance`).
@@ -745,7 +736,7 @@ impl RoomState {
             None if which == RoomColour::Pane => (self.colour(RoomColour::Lines, mode).0, false),
             // The gradient's second colour: a shade of the first (lighter in a dark room,
             // darker in a light one).
-            None if which == RoomColour::Background2 => (background2(self.colour(RoomColour::Background, mode).0), false),
+            None if which == RoomColour::Background2 => (theme::shade_of(self.colour(RoomColour::Background, mode).0), false),
             None => (which.default_colour(), false),
         }
     }
@@ -1837,7 +1828,7 @@ impl Tangents {
             hatch_piano: false,
             hatch_floor: false,
             gradient: room3d::Gradient::default(),
-            bg2: background2(bg),
+            bg2: theme::shade_of(bg),
             roll: room3d::Marks::default(),
             wood: WOOD,
             gloss: GLOSS,

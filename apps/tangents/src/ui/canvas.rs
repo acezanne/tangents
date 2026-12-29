@@ -1368,10 +1368,10 @@ impl Canvas<'_> {
         });
     }
 
-    fn draw_over(&self, f: &mut Frame, size: Size, state: &Pointer) {
+    fn draw_over(&self, f: &mut Frame, size: Size, state: &Pointer, origin: Point) {
         let area = timeline::body(size.width, RULER_H, size.height);
         f.with_clip(area, |f| {
-            self.draw_pointer_line(f, size, state);
+            self.draw_pointer_line(f, size, state, origin);
             self.draw_links(f, state);
             if self.head.playing {
                 self.draw_head_glow(f, area);
@@ -1437,14 +1437,14 @@ impl Canvas<'_> {
     }
 
     /// The play strip's line under the pointer, or the one held, lit.
-    fn draw_strip(&self, f: &mut Frame, size: Size, state: &Pointer) {
+    fn draw_strip(&self, f: &mut Frame, size: Size, state: &Pointer, origin: Point) {
         if !self.strip || !(state.strip || (state.strip_hover && !state.pressed)) {
             return;
         }
         let Some(p) = state.at else { return };
         let d = crate::ui::play_strip::degree_at(&self.view, p.y, size);
         let gutter = Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: (size.height - RULER_H).max(0.0) };
-        f.with_clip(gutter, |f| crate::ui::play_strip::draw_lit(f, &self.view, &self.scale, d, state.mods.shift, state.strip));
+        f.with_clip(gutter, |f| crate::ui::play_strip::draw_lit(f, &self.view, &self.scale, d, state.mods.shift, state.strip, origin));
     }
 
     /// The box, and the anchors and handles again when one is hot (over the cached ones).
@@ -1516,8 +1516,9 @@ impl Canvas<'_> {
         self.draw_marquee(f);
     }
 
-    /// The pitch line under the pointer, its name in the gutter.
-    fn draw_pointer_line(&self, f: &mut Frame, size: Size, state: &Pointer) {
+    /// The pitch line under the pointer, its name in the gutter. `origin`: the canvas' corner in
+    /// the window.
+    fn draw_pointer_line(&self, f: &mut Frame, size: Size, state: &Pointer, origin: Point) {
         let Some(p) = state.at.filter(|p| p.y >= RULER_H && p.x >= GUTTER && p.x <= timeline::right(size.width)) else { return };
         let d = line_of(self.view.d_at(p.y)).clamp(self.view.bottom(), self.view.top());
         let y = self.view.y_of(d as f64);
@@ -1525,7 +1526,7 @@ impl Canvas<'_> {
         if let Some(name) = self.name_of(d) {
             f.with_clip(Rectangle { x: 0.0, y: RULER_H, width: GUTTER, height: size.height }, |f| {
                 // Over the root's own label when it is a root: clear it first.
-                f.fill_rectangle(Point::new(GUTTER - 40.0, y - 7.0), Size::new(38.0, 14.0), theme::background());
+                f.fill_rectangle(Point::new(GUTTER - 40.0, y - 7.0), Size::new(38.0, 14.0), crate::ui::backdrop::colour_at(origin + iced::Vector::new(GUTTER - 21.0, y)));
                 label(f, &name, Point::new(GUTTER - 10.0, y), 9.5, theme::text(), Alignment::Right);
             });
         }
@@ -1940,8 +1941,8 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
         self.draw_sounding(&mut under, size);
         let shapes = self.caches.shapes.draw(renderer, size, shapes_key, |f| self.draw_shapes(f, size, self.notes_shown(state.mods.ctrl), state.mods.ctrl));
         let mut over = Frame::new(renderer, size);
-        self.draw_over(&mut over, size, state);
-        self.draw_strip(&mut over, size, state);
+        self.draw_over(&mut over, size, state, bounds.position());
+        self.draw_strip(&mut over, size, state, bounds.position());
         vec![paper, notes, under.into_geometry(), shapes, over.into_geometry()]
     }
 

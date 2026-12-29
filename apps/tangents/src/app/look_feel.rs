@@ -1,5 +1,6 @@
 //! The settings' "look & feel" tab: light or dark, and per mode the four colours a person may
-//! set (main background, panel background, secondary background, accent), each with its picker (see
+//! set (main background, panel background, secondary background, accent) and the main background's
+//! gradient (plain, or to a second colour), each colour with its picker (see
 //! `ui::color_picker`, `ui::theme_rules`). A drag shows the colour live; letting go keeps it in
 //! `prefs.json`. A colour equal to its default is kept as the default (nothing stored).
 //!
@@ -17,6 +18,7 @@ use crate::model::note_colour::{ColourBy, System};
 use crate::model::theme::{Mode, ModeColors, ThemePrefs, Transitions};
 use crate::ui::color_picker::{self, PickerInput};
 use crate::ui::controls;
+use crate::ui::room3d::Gradient;
 use crate::ui::theme::{self, Palette};
 use crate::ui::theme_rules::{self, Role};
 use iced::widget::{Column, button, column, container, row, space, text};
@@ -52,6 +54,8 @@ pub enum LookMsg {
     Pick(Role, PickerInput),
     Swatch(Role, Color),
     Reset(Role),
+    /// The main background: plain, or a gradient to its second colour (in the mode shown).
+    Gradient(Gradient),
     ResetAll,
     /// The note colours' system.
     System(System),
@@ -138,6 +142,7 @@ fn colour_swatches<'a>(now: crate::model::theme::CurveColour, msg: fn(crate::mod
 fn slot(c: &mut ModeColors, role: Role) -> &mut Option<String> {
     match role {
         Role::Background => &mut c.background,
+        Role::Background2 => &mut c.background2,
         Role::Panel => &mut c.panel,
         Role::Secondary => &mut c.secondary,
         Role::Accent => &mut c.accent,
@@ -165,6 +170,8 @@ impl Tangents {
                 self.look.open = None;
                 self.apply_look(true);
             }
+            // (The gradient's colour is dimmed and inert while the background is plain.)
+            LookMsg::Open(Role::Background2) if self.palette.gradient == Gradient::Plain => {}
             LookMsg::Open(role) => {
                 self.look.open = if self.look.open == Some(role) { None } else { Some(role) };
                 self.look.hue = color_picker::hue_of(role.get(&self.palette), self.look.hue);
@@ -193,7 +200,17 @@ impl Tangents {
                 }
             }
             LookMsg::Reset(role) => self.set_look_color(role, None, true),
+            LookMsg::Gradient(g) => {
+                colors_mut(&mut self.look.prefs).gradient = (g != Gradient::Plain).then(|| g.label().to_string());
+                if g == Gradient::Plain && self.look.open == Some(Role::Background2) {
+                    self.look.open = None;
+                }
+                self.apply_look(true);
+            }
             LookMsg::ResetAll => {
+                if self.look.open == Some(Role::Background2) {
+                    self.look.open = None;
+                }
                 *colors_mut(&mut self.look.prefs) = ModeColors::default();
                 self.apply_look(true);
             }
@@ -356,10 +373,14 @@ impl Tangents {
         for role in Role::ALL {
             let own = match role {
                 Role::Background => kept.background.is_some(),
+                Role::Background2 => kept.background2.is_some(),
                 Role::Panel => kept.panel.is_some(),
                 Role::Secondary => kept.secondary.is_some(),
                 Role::Accent => kept.accent.is_some(),
             };
+            if role == Role::Background2 {
+                list = list.push(self.gradient_row());
+            }
             list = list.push(self.color_row(role, own));
             if self.look.open == Some(role) {
                 list = list.push(sp::indented(self.picker_block(role)));
@@ -576,10 +597,24 @@ impl Tangents {
         )
     }
 
+    /// The main background's gradient, as the piano room's: plain, top to bottom, or from the
+    /// middle out.
+    fn gradient_row(&self) -> Element<'_, Message> {
+        let now = self.palette.gradient;
+        let switch = controls::group_sm(
+            Gradient::ALL.into_iter().map(|g| (g.label().to_string(), g == now, Some(Message::Look(LookMsg::Gradient(g))))).collect(),
+            sp::SMALL,
+        );
+        let words = "the main background: one colour, or a gradient to the gradient colour (top to bottom, or from the middle out)";
+        sp::setting("gradient", crate::ui::audio_header::tip(switch, words))
+    }
+
     fn color_row(&self, role: Role, own: bool) -> Element<'_, Message> {
         let open = self.look.open == Some(role);
         let msgs = (Message::Look(LookMsg::Open(role)), Message::Look(LookMsg::Reset(role)));
-        swatch_row(role.get(&self.palette), role.label(), own, open, msgs, None)
+        let c = role.get(&self.palette);
+        let live = role != Role::Background2 || self.palette.gradient != Gradient::Plain;
+        swatch_row(if live { c } else { theme::fade(c, controls::DISABLED) }, role.label(), own, open, msgs, None)
     }
 
     /// An open picker: the field, then the curated swatches (those the rules forbid shown
@@ -646,7 +681,7 @@ fn word(m: Mode) -> &'static str {
 
 fn rule_of(role: Role) -> &'static str {
     match role {
-        Role::Background => "hatched: text would not read on it",
+        Role::Background | Role::Background2 => "hatched: text would not read on it",
         Role::Panel | Role::Secondary => "hatched: text would not read, or too far from the main background",
         Role::Accent => "hatched: too faint on the background, or its text would not read",
     }

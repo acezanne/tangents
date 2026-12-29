@@ -17,6 +17,7 @@
 //! thread, start from the dark default and cannot disturb each other. Canvas caches fold
 //! [`generation`] into their keys, so a new palette redraws them.
 
+use super::room3d::Gradient;
 use crate::model::theme::{Backdrop, Mode};
 use iced::widget::{button, container, scrollable, slider, text_input};
 use iced::{Background, Border, Color, Font, Radians, Shadow, Theme, Vector, gradient, theme};
@@ -31,6 +32,10 @@ pub struct Palette {
     pub backdrop: Backdrop,
     /// The main background: the backdrop and the window's clear colour.
     pub background: Color,
+    /// The main background's gradient and its second colour (`None`: a shade of the first; see
+    /// [`second_background`]).
+    pub gradient: Gradient,
+    pub background2: Option<Color>,
     /// The floating panels' ground (drawn translucent in dark mode).
     pub panel: Color,
     /// The secondary background: a lighter wash over the panel (the mixer's ground, the chord
@@ -45,6 +50,8 @@ impl Palette {
         mode: Mode::Dark,
         backdrop: Backdrop::Plain,
         background: Color::from_rgb8(0x02, 0x02, 0x09),
+        gradient: Gradient::Plain,
+        background2: None,
         panel: Color::from_rgb8(14, 11, 32),
         secondary: Color::from_rgb8(82, 79, 128),
         accent: Color::from_rgb8(0xc9, 0xa2, 0xff),
@@ -56,6 +63,8 @@ impl Palette {
         mode: Mode::Light,
         backdrop: Backdrop::Plain,
         background: Color::from_rgb8(0xdd, 0xd7, 0xcc),
+        gradient: Gradient::Plain,
+        background2: None,
         panel: Color::from_rgb8(0xda, 0xd3, 0xc3),
         secondary: Color::from_rgb8(0xc7, 0xbe, 0xad),
         accent: Color::from_rgb8(0x02, 0x77, 0x9f),
@@ -78,6 +87,8 @@ impl Palette {
             mode: p.mode,
             backdrop: p.backdrop,
             background: pick(&c.background, d.background),
+            gradient: c.gradient.as_deref().and_then(Gradient::from_label).unwrap_or_default(),
+            background2: c.background2.as_deref().and_then(crate::model::theme::parse_hex).map(|[r, g, b]| Color::from_rgb8(r, g, b)),
             panel: pick(&c.panel, d.panel),
             secondary: pick(&c.secondary, d.secondary),
             accent: pick(&c.accent, d.accent),
@@ -158,6 +169,28 @@ fn bytes(c: Color) -> [u8; 3] {
 /// The main background (the backdrop, the window's clear colour, "holes" punched in controls).
 pub fn background() -> Color {
     current().background
+}
+
+/// A gradient's second colour by default: `bg` a little lighter if it is dark, a little darker if
+/// it is light (the main background's here, the piano room's there).
+pub fn shade_of(bg: Color) -> Color {
+    let toward = if luminance(bg) < 0.4 { 1.0 } else { 0.0 };
+    let k = if toward > 0.5 { 0.1 } else { 0.12 };
+    let m = |c: f32| c + (toward - c) * k;
+    Color::from_rgb(m(bg.r), m(bg.g), m(bg.b))
+}
+
+/// The main background's second colour: the gradient's other end (there or not).
+pub fn second_background() -> Color {
+    let p = current();
+    p.background2.unwrap_or_else(|| super::oklch::quantize(shade_of(p.background)))
+}
+
+/// The main background where it is hardest to read on: of the gradient's two ends the one the
+/// text has less contrast on; plain, the background. What inks are measured against.
+pub fn hardest_background() -> Color {
+    let (a, b) = (background(), second_background());
+    if current().gradient != Gradient::Plain && contrast(text(), b) < contrast(text(), a) { b } else { a }
 }
 
 /// The text and icon ink at `alpha` (0–255): white in dark mode, a warm black in light mode. The
@@ -395,7 +428,7 @@ thread_local! {
 
 fn track_ink_of(c: Color) -> Color {
     use super::oklch::Oklch;
-    let bg = background();
+    let bg = hardest_background();
     let opaque = Color { a: 1.0, ..c };
     let (target, boost) = if is_dark() { (contrast(opaque, Palette::DARK.background).min(3.0), 1.0) } else { (LIGHT_TRACK_CONTRAST, 1.3) };
     if contrast(opaque, bg) >= target {

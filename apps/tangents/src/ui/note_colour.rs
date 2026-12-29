@@ -44,22 +44,27 @@ pub fn look() -> NoteLook {
     LOOK.with(Cell::get)
 }
 
-/// What note colours are measured against: the canvas' ground (its field over the background).
+/// The canvas' ground (its field over the background).
 pub fn ground() -> Color {
     theme::over(theme::grid_field(), theme::background())
 }
 
+/// The ground where it is hardest to read on (the main background may be a gradient).
+fn hardest_ground() -> Color {
+    theme::over(theme::grid_field(), theme::hardest_background())
+}
+
 /// The neutral a depth of 0 gives: the dim ink as drawn on the ground.
 fn neutral() -> Color {
-    theme::over(theme::text_dim(), ground())
+    theme::over(theme::text_dim(), hardest_ground())
 }
 
 /// Least contrast of `c` against the ground, the plain background, and the piano roll's
 /// tinted rows (its scale's and its root's, see `ui::piano_roll`): every ground a note colour
 /// is drawn on.
 fn reads(c: Color) -> f32 {
-    let rows = [theme::scale_lane(), theme::root_lane()].map(|t| theme::contrast(c, theme::over(t, ground())));
-    rows.into_iter().fold(theme::contrast(c, ground()).min(theme::contrast(c, theme::background())), f32::min)
+    let rows = [theme::scale_lane(), theme::root_lane()].map(|t| theme::contrast(c, theme::over(t, hardest_ground())));
+    rows.into_iter().fold(theme::contrast(c, hardest_ground()).min(theme::contrast(c, theme::hardest_background())), f32::min)
 }
 
 /// The system's colour as defined.
@@ -85,7 +90,7 @@ pub fn guarded(c: Color) -> Color {
         return c;
     }
     let o = Oklch::of(c);
-    let end = if theme::luminance(ground()) > 0.18 { 0.0 } else { 1.0 };
+    let end = if theme::luminance(hardest_ground()) > 0.18 { 0.0 } else { 1.0 };
     let at = |t: f32| Oklch { l: o.l + (end - o.l) * t, ..o }.clamped();
     let (mut lo, mut hi) = (0.0f32, 1.0f32);
     for _ in 0..18 {

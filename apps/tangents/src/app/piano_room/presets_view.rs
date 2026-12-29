@@ -9,7 +9,7 @@
 
 use super::RoomMsg;
 use super::presets::{Clash, Edit, FIELD_ID, Kind, Look, Named, PresetMsg, Sound, factory_look, factory_sound, msg};
-use super::{Tangents, WOOD, background2};
+use super::{Tangents, WOOD};
 use crate::app::Message;
 use crate::model::theme::Mode;
 use crate::ui::icons::{Icon, icon};
@@ -208,7 +208,7 @@ impl LookTile {
     fn colours(&self) -> (Color, Color, Color, Color, Color, Color) {
         let c = if self.mode == Mode::Dark { &self.look.dark } else { &self.look.light };
         let bg = rgb(c.background.as_ref()).unwrap_or_else(theme::background);
-        let bg2 = rgb(c.background2.as_ref()).unwrap_or_else(|| background2(bg));
+        let bg2 = rgb(c.background2.as_ref()).unwrap_or_else(|| theme::shade_of(bg));
         let lines = rgb(c.lines.as_ref()).unwrap_or_else(theme::text);
         let wood = rgb(self.look.wood.as_ref()).unwrap_or(WOOD);
         let pane = rgb(self.look.holo_colour.as_ref()).unwrap_or(lines);

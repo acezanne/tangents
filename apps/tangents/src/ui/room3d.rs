@@ -101,7 +101,7 @@ impl RollMod {
     }
 }
 
-/// The room's background: one colour, or a gradient from the first to the second, top to
+/// The room's background, and the main screen's: one colour, or a gradient from the first to the second, top to
 /// bottom or from the middle out to the corners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Gradient {
@@ -136,8 +136,7 @@ impl Gradient {
 
     /// How far from the first colour toward the second the background is at `p` in a picture
     /// of `size` (pixels): 0 … 1 top to bottom, or the middle to the corners. The shader's
-    /// `bg_at` is this (kept here to be tested).
-    #[cfg(test)]
+    /// `bg_at` is this; the main screen's backdrop is drawn from it (see `ui::backdrop`).
     pub fn at(self, p: [f32; 2], size: [f32; 2]) -> f32 {
         let (w, h) = (size[0].max(1.0), size[1].max(1.0));
         match self {
