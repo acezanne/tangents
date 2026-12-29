@@ -491,6 +491,14 @@ impl Look {
         messages
     }
 
+    /// Lets go of a press off everything: what was held ends, no button is clicked.
+    #[cfg(test)]
+    pub fn release_away(&mut self) {
+        let at = std::mem::replace(&mut self.cursor, Point::new(-1.0, -1.0));
+        self.settle(&[Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+        self.cursor = at;
+    }
+
     /// The messages a click (press and release) at `at` makes (the app is not given them): a
     /// button's are made on the release.
     #[cfg(test)]

@@ -1,36 +1,58 @@
-//! A level as a thin line across a panel: its ground a hairline, lit from the left up to the
-//! level in the channel's colour, orange from [`ORANGE_DB`] and red from [`RED_DB`] as the main
-//! output's meter, a tick at the held peak. It parts one effect from the next, so at rest it is
+//! A level as a thin line across a panel, quiet enough to sit between the controls: its ground a
+//! hairline, over it a soft light in the channel's colour that swells and ebbs with the sound
+//! (`model::mix::SoftMeter`), dimmer the lower it is and fading out at its end, a fainter
+//! afterglow behind it. Toward full scale the light turns orange (from [`ORANGE_DB`]) and red (at
+//! [`RED_DB`]), as the main output's meter. It parts one effect from the next, so at rest it is
 //! only the hairline.
 
-use crate::model::mix::{Meter, db_to_pos};
+use crate::model::mix::{SoftMeter, db_to_pos};
 use crate::ui::fader::{METER_ORANGE, METER_RED, ORANGE_DB, RED_DB};
 use crate::ui::theme;
 use iced::advanced::Renderer as _;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{Tree, Widget};
-use iced::{Color, Element, Length, Rectangle, Renderer, Size, Theme, mouse};
+use iced::gradient::Linear;
+use iced::{Background, Color, Element, Length, Radians, Rectangle, Renderer, Size, Theme, mouse};
 
-/// The line's box; the lit part's height in it (the hairline's is 1).
+/// The line's box; the light's height in it (the hairline's is 1).
 pub const HEIGHT: f32 = 5.0;
 const LIT_H: f32 = 2.0;
-const PEAK_W: f32 = 1.5;
+/// The light's strength at the bottom of the travel and what the top adds; the afterglow's share.
+const DIM: f32 = 0.12;
+const BRIGHT: f32 = 0.5;
+const GLOW: f32 = 0.35;
+/// The stretch of the lit part, up to its end, over which it fades out.
+const FADE: f32 = 0.3;
 
 struct LevelLine {
-    meter: Meter,
+    meter: SoftMeter,
     ink: Color,
 }
 
 /// `meter`'s level across the room there is, in `ink`.
-pub fn view<'a, M: 'a>(meter: Meter, ink: Color) -> Element<'a, M> {
+pub fn view<'a, M: 'a>(meter: SoftMeter, ink: Color) -> Element<'a, M> {
     Element::new(LevelLine { meter, ink })
 }
 
-/// The lit stretches of a line at travel `level`: from, to (0..1), whether orange or red.
-fn stretches(level: f32) -> [(f32, f32, Option<Color>); 3] {
-    let (orange, red) = (db_to_pos(ORANGE_DB), db_to_pos(RED_DB));
-    [(0.0, level.min(orange), None), (orange, level.min(red), Some(METER_ORANGE)), (red, level.min(1.0), Some(METER_RED))]
+/// The light from the left up to travel `to`, `strength` strong.
+fn light(to: f32, ink: Color, strength: f32) -> Linear {
+    let at = |db: f32| (db_to_pos(db) / to).min(1.0);
+    let tint = |x: f32| {
+        if x * to >= db_to_pos(RED_DB) {
+            METER_RED
+        } else if x * to >= db_to_pos(ORANGE_DB) {
+            METER_ORANGE
+        } else {
+            ink
+        }
+    };
+    // Strong up to the fade, then out; each colour's own stretch between.
+    let strong = |x: f32| strength * ((1.0 - x) / FADE).min(1.0);
+    let mut stops = vec![0.0, 1.0 - FADE, 1.0];
+    stops.extend([ORANGE_DB, RED_DB].into_iter().flat_map(|db| [at(db) - 0.02, at(db)]).filter(|x| *x > 0.0 && *x < 1.0));
+    stops.sort_by(f32::total_cmp);
+    stops.into_iter().fold(Linear::new(Radians(std::f32::consts::FRAC_PI_2)), |g, x| g.add_stop(x, theme::fade(tint(x), strong(x))))
 }
 
 impl<M> Widget<M, Theme, Renderer> for LevelLine {
@@ -53,19 +75,17 @@ impl<M> Widget<M, Theme, Renderer> for LevelLine {
         _viewport: &Rectangle,
     ) {
         let b = layout.bounds();
-        let mut bar = |from: f32, to: f32, h: f32, color: Color| {
-            if to > from {
-                let bounds = Rectangle { x: b.x + from, y: b.y + ((b.height - h) / 2.0).floor(), width: to - from, height: h };
-                renderer.fill_quad(Quad { bounds, ..Quad::default() }, color);
-            }
+        let mut bar = |width: f32, h: f32, fill: Background| {
+            let bounds = Rectangle { y: b.y + ((b.height - h) / 2.0).floor(), width, height: h, ..b };
+            renderer.fill_quad(Quad { bounds, ..Quad::default() }, fill);
         };
-        bar(0.0, b.width, 1.0, theme::line());
-        for (from, to, color) in stretches(self.meter.level) {
-            bar(from * b.width, to * b.width, LIT_H, color.unwrap_or(self.ink));
-        }
-        if self.meter.peak > 0.0 {
-            let at = (self.meter.peak.min(1.0) * b.width - PEAK_W).max(0.0);
-            bar(at, at + PEAK_W, b.height - 1.0, theme::fade(self.ink, 0.9));
+        bar(b.width, 1.0, theme::line().into());
+        let SoftMeter { level, glow } = self.meter;
+        for (to, share) in [(glow, GLOW), (level, 1.0)] {
+            let to = to.min(1.0);
+            if to * b.width >= 1.0 {
+                bar(to * b.width, LIT_H, light(to, self.ink, share * (DIM + BRIGHT * to)).into());
+            }
         }
     }
 }

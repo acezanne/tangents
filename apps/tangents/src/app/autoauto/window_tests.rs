@@ -36,7 +36,8 @@ fn find(look: &mut Look, from_y: f32, hit: impl Fn(&Message) -> bool) -> Option<
         while x < x1 {
             let p = Point::new(x, y);
             let found = look.press_messages(p).iter().any(&hit);
-            look.settle(&[RELEASE]);
+            // (Not on it: a header under the probe would fold.)
+            look.release_away();
             if found {
                 // The probe's press is no first click of a double-click.
                 std::thread::sleep(Duration::from_millis(400));

@@ -7,7 +7,7 @@
 //! release); a click (mute, solo, add or remove an effect) is one step of its own.
 
 use super::{Message, Tangents};
-use crate::model::mix::{Channel, Meter, db_to_pos, gain_db, pos_to_db, send_db, send_pos};
+use crate::model::mix::{Channel, Meter, SoftMeter, db_to_pos, gain_db, pos_to_db, send_db, send_pos};
 use crate::state::{Editor, Popup};
 use crate::ui::knob::{KnobInput, step_of};
 use crate::ui::tune::Which;
@@ -254,12 +254,12 @@ impl Displays {
 /// out of each insert slot.
 #[derive(Clone, Copy, Default)]
 struct Stages {
-    input: [Meter; 2],
-    out: [Meter; soundcraft_engine::model::INSERT_SLOTS],
+    input: [SoftMeter; 2],
+    out: [SoftMeter; soundcraft_engine::model::INSERT_SLOTS],
 }
 
 impl Stages {
-    fn all(&mut self) -> impl Iterator<Item = &mut Meter> {
+    fn all(&mut self) -> impl Iterator<Item = &mut SoftMeter> {
         self.input.iter_mut().chain(&mut self.out)
     }
 }
@@ -325,7 +325,7 @@ impl Meters {
         match t {
             Some(t) => {
                 self.tracks.insert(t, m);
-                self.stages.entry(t).or_default().all().for_each(|s| *s = m);
+                self.stages.entry(t).or_default().all().for_each(|s| *s = SoftMeter { level: m.level, glow: m.peak });
             }
             None => {
                 self.main = m;
@@ -340,18 +340,18 @@ impl Meters {
     }
 
     /// What goes into `t`'s effects (`b`: a drum track's chain b).
-    pub fn fx_in(&self, t: TrackId, b: bool) -> Meter {
+    pub fn fx_in(&self, t: TrackId, b: bool) -> SoftMeter {
         self.stages.get(&t).map(|s| s.input[usize::from(b)]).unwrap_or_default()
     }
 
     /// What `t` sounds before its effects: the louder of its chains' inputs.
-    pub fn sound(&self, t: TrackId) -> Meter {
+    pub fn sound(&self, t: TrackId) -> SoftMeter {
         let (a, b) = (self.fx_in(t, false), self.fx_in(t, true));
         if b.level > a.level { b } else { a }
     }
 
     /// What `t`'s insert `slot` lets out.
-    pub fn fx_out(&self, t: TrackId, slot: usize) -> Meter {
+    pub fn fx_out(&self, t: TrackId, slot: usize) -> SoftMeter {
         self.stages.get(&t).and_then(|s| s.out.get(slot)).copied().unwrap_or_default()
     }
 
@@ -361,7 +361,7 @@ impl Meters {
             && (self.main.live()
                 || self.main_lr.iter().any(Meter::live)
                 || self.tracks.values().any(Meter::live)
-                || self.stages.values().any(|s| s.input.iter().chain(&s.out).any(Meter::live))
+                || self.stages.values().any(|s| s.input.iter().chain(&s.out).any(SoftMeter::live))
                 || self.fx.live()
                 || self.fx_b.live()
                 || self.basics_send.values().any(|r| r.gr_db > 0.05))

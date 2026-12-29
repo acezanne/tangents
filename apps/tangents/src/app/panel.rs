@@ -28,7 +28,7 @@ use super::bind::pad_press;
 use super::hotspots::{HotMsg, RowKind};
 use super::mixer::{MixMsg, Target, TuneKey};
 use crate::app::{Message, Part};
-use crate::model::mix::{Channel, Meter, db_text, db_to_pos, pan_text, send_db, send_text};
+use crate::model::mix::{Channel, SoftMeter, db_text, db_to_pos, pan_text, send_db, send_text};
 use crate::state::Popup;
 use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
@@ -203,6 +203,9 @@ fn rule<'a>() -> Element<'a, Message> {
 pub(in crate::app) fn hang<'a>(e: impl Into<Element<'a, Message>>, left: f32, right: f32) -> Element<'a, Message> {
     container(e).padding(Padding { left: -left, right: -right, ..Padding::ZERO }).into()
 }
+
+/// The room over the "add fx" row, on top of the column's own gap.
+const ADD_FX_GAP: f32 = 10.0;
 
 /// The "add fx" row's look: a chord block's (its edge, its ink, lit while its list is open) on
 /// the secondary background.
@@ -1271,7 +1274,7 @@ impl Tangents {
     }
 
     /// A level across the panel in `ch`'s colour (see `ui::level_line`); `says`: its tip.
-    fn level_line(&self, level: Meter, ch: Channel, says: &'static str) -> Element<'_, Message> {
+    fn level_line(&self, level: SoftMeter, ch: Channel, says: &'static str) -> Element<'_, Message> {
         crate::ui::audio_header::tip(crate::ui::level_line::view(level, self.channel_color(ch)), says)
     }
 
@@ -1291,7 +1294,9 @@ impl Tangents {
             .padding(0)
             .style(add_fx_style(open))
             .on_press(Message::Toggle(popup));
-        anchored(add, open.then(|| self.fx_list(move |id| mix(if mastering { MixMsg::AddMastering(id) } else { MixMsg::AddFx(id) }))), Align::End, Message::Dismiss).into()
+        let add = anchored(add, open.then(|| self.fx_list(move |id| mix(if mastering { MixMsg::AddMastering(id) } else { MixMsg::AddFx(id) }))), Align::End, Message::Dismiss);
+        // Clear of the last effect's level line.
+        container(add).padding(Padding { top: ADD_FX_GAP, ..Padding::ZERO }).into()
     }
 
     /// An effect's controls: a tg- effect's own panel, a built-in's faders, or a scanned

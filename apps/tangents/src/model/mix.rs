@@ -180,6 +180,39 @@ impl Meter {
     }
 }
 
+/// A quiet meter as drawn (a level line, see `ui::level_line`): the level swells to a peak and
+/// ebbs from it, never jumping, and an afterglow ebbs slower behind it. Both 0..1 of the travel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoftMeter {
+    pub level: f32,
+    pub glow: f32,
+}
+
+/// The seconds a [`SoftMeter`] takes for most of its way up, down, and its afterglow's down; under
+/// `SOFT_REST` it is at rest.
+const SOFT_RISE: f32 = 0.07;
+const SOFT_FALL: f32 = 0.45;
+const GLOW_FALL: f32 = 1.1;
+const SOFT_REST: f32 = 0.004;
+
+impl SoftMeter {
+    /// Moves `dt` seconds on with `peak_db` (see [`Meter::step`]).
+    pub fn step(&mut self, peak_db: Option<f32>, dt: f32) {
+        let target = peak_db.map_or(0.0, db_to_pos);
+        let toward = |at: f32, to: f32, time: f32| {
+            let v = to + (at - to) * (-dt / time).exp();
+            if v < SOFT_REST && to < SOFT_REST { 0.0 } else { v }
+        };
+        self.level = toward(self.level, target, if target > self.level { SOFT_RISE } else { SOFT_FALL });
+        self.glow = toward(self.glow, self.level, GLOW_FALL).max(self.level);
+    }
+
+    /// Anything left to show (so frames are still needed).
+    pub fn live(&self) -> bool {
+        self.level > 0.0 || self.glow > 0.0
+    }
+}
+
 /// Which instruments are not heard: muted, or not soloed while something is (`solo_elsewhere`:
 /// another track, the drums say, is soloed). Their shapes and notes are drawn receded.
 pub fn quiet(mutes: &[bool], solos: &[bool], solo_elsewhere: bool) -> Vec<bool> {
@@ -246,6 +279,26 @@ mod tests {
         }
         assert_eq!(pan_of(&[0.2]), 0.2, "mono: its own");
         assert_eq!((pan_text(0.0), pan_text(-0.4), pan_text(1.0)), ("c".into(), "l 40".into(), "r 100".into()));
+    }
+
+    #[test]
+    fn a_soft_meter_swells_and_ebbs_without_a_jump_and_comes_to_rest() {
+        let mut m = super::SoftMeter::default();
+        let (dt, top) = (1.0 / 60.0, db_to_pos(0.0));
+        let mut was = m;
+        for _ in 0..60 {
+            m.step(Some(0.0), dt);
+            assert!(m.level >= was.level && m.level < top && m.level - was.level < 0.3 * top, "{m:?}");
+            was = m;
+        }
+        assert!(m.level > 0.95 * top);
+        for _ in 0..20 {
+            m.step(None, dt);
+            assert!(m.level < was.level && was.level - m.level < 0.1 * top && m.glow > m.level, "{m:?}");
+            was = m;
+        }
+        (0..60 * 20).for_each(|_| m.step(None, dt));
+        assert!(!m.live(), "at rest, so no more frames");
     }
 
     #[test]
