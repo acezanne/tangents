@@ -17,7 +17,7 @@
 //! inverse map, then a slide that puts the anchor (which moves with the box) where it has to be,
 //! so the pointer tracks exactly.
 
-use crate::model::shapes::{Pt, Shape};
+use crate::model::shapes::{Anchor, CURVE_STEPS, Pt, Shape};
 use crate::model::transform::{self, Affine};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -543,16 +543,27 @@ pub fn base_time(shape: &Shape, moving: Option<&Moving>, t: f64) -> f64 {
 }
 
 /// The path of `shape` cut so no piece is longer than [`MOVING_STEP`] in time (vertical and
-/// backward pieces as they are).
-fn fine_path(shape: &Shape) -> Vec<Pt> {
-    let pts = shape.flatten();
+/// backward pieces as they are), as corners; one where an anchor of `shape` is keeps what its
+/// note was given of its own (see `shapes::NoteMark`).
+fn fine_path(shape: &Shape) -> Vec<Anchor> {
+    let mut pts: Vec<Anchor> = shape.flatten().into_iter().map(Anchor::corner).collect();
+    // (Where each anchor is in the polyline: see `Shape::flatten`.)
+    let mut at = 0;
+    for (i, a) in shape.anchors.iter().enumerate() {
+        if i > 0 {
+            at += if shape.is_straight(i - 1) { 1 } else { CURVE_STEPS };
+        }
+        if let Some(p) = pts.get_mut(at) {
+            p.note = a.note;
+        }
+    }
     let mut out = Vec::with_capacity(pts.len());
     for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        out.push(a);
+        let (a, b) = (w[0].at, w[1].at);
+        out.push(w[0]);
         let n = ((b.t - a.t).abs() / MOVING_STEP).ceil() as usize;
         for k in 1..n {
-            out.push(a.lerp(b, k as f64 / n as f64));
+            out.push(Anchor::corner(a.lerp(b, k as f64 / n as f64)));
         }
     }
     out.extend(pts.last());
@@ -562,7 +573,8 @@ fn fine_path(shape: &Shape) -> Vec<Pt> {
 /// `shape` as it plays while its transform moves (`moving`, `k` degrees a semitone): every
 /// point of its path takes the values at its own time as drawn (its *base* time), so a note
 /// (which starts where the path is at its start) takes them at its base start; a block chord
-/// takes them at its start. Still: [`applied`].
+/// takes them at its start. What the notes were given of their own goes with them (an unlocked
+/// shape has no notes but those, see `model::pulse`). Still: [`applied`].
 pub fn applied_moving<'a>(shape: &'a Shape, moving: Option<&Moving>, k: f64) -> Cow<'a, Shape> {
     let Some(m) = moving.filter(|m| !m.xf_still()) else { return applied(shape, k) };
     let Some(b) = shape.bounds() else { return Cow::Borrowed(shape) };
@@ -574,9 +586,9 @@ pub fn applied_moving<'a>(shape: &'a Shape, moving: Option<&Moving>, k: f64) -> 
     }
     let anchors = fine_path(shape)
         .into_iter()
-        .map(|p| {
-            let (t, d) = m.at(&shape.xf, p.t).affine(b, k).apply(p.t, p.d);
-            crate::model::shapes::Anchor::corner(Pt::new(t, d))
+        .map(|a| {
+            let (t, d) = m.at(&shape.xf, a.at.t).affine(b, k).apply(a.at.t, a.at.d);
+            Anchor { at: Pt::new(t, d), ..a }
         })
         .collect();
     Cow::Owned(Shape { anchors, wave: None, env: None, block: None, tidy: None, xf: Xf::default(), ..shape.clone() })
