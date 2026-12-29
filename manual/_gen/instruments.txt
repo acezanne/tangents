@@ -1,5 +1,5 @@
 = instruments | Instruments
-Canvas and piano roll tracks have the switch [sound] in the tab [SOUND]. It selects the instrument of the track.
+Canvas and piano roll tracks have the switch [sound] in the tab [INSTRUMENT]. It selects the instrument of the track.
 
 || Position | Sound
 | [tg-synth] | Synthesizer with two oscillators and a filter

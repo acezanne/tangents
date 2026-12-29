@@ -26,7 +26,7 @@ Each track has a strip. Canvas instruments come first, then audio, piano roll an
 | Pad [aux] | The levels of the two aux sends: across for [aux 1], upwards for [aux 2]
 | [overrides], [variance], [code pattern] | Settings of this track. Only one of them is open at a time.
 
-Below are the tabs [SOUND] and [FX]. Dragging the left edge of the panel outwards shows both side by side.
+Below are the tabs [INSTRUMENT] and [FX]. On an audio track, the first one is called [AUDIO]. Dragging the left edge of the panel outwards shows both side by side.
 
 == mixer-sends | Aux channels
 Two effects can be shared by all tracks: [aux 1], a room at first, and [aux 2], an echo at first. Each track sends a part of its signal to them with its pad [aux].
@@ -44,9 +44,21 @@ A new project has a <#tg-brick:tg-brick> in the mastering preview.
 
 == mixer-fx | The effect list
 - [add fx] opens the list of effects. It contains the built-in effects and the plug-ins found.
-- The light at a name switches the effect off and on.
+- The light at a name switches the effect off and on. Only the light does this, not the name.
 - Drag an effect at its header to move it. {alt ↑} and {alt ↓} do the same while the pointer is on the header.
-- The arrow folds the controls. The flame adds them to the <#hotspots:hotspots>.
+- A click on the header, except on its buttons, folds or opens the controls. The arrow does the same. The flame adds them to the <#hotspots:hotspots>.
 - The bin removes the effect.
 
 Automation stays with an effect when it is moved. Removing the effect removes its automation in the same undo step.
+
+== inspector-folded | Folded sections
+The sections of an instrument fold in the same way as effects. A folded section shows its parameters in one line below its header. Automated parameters come first, in the accent colour, and follow the playhead. Then come those changed from their default, then the others. What does not fit is left out. A folded plug-in shows only its automated parameters, or [nothing automated].
+
+== inspector-levels | Level lines
+Thin lines in the inspector show the level of the signal on its way through the channel:
+
+- above the effects: the signal that goes into them
+- below each effect: its output, also while it is folded. An effect that is switched off shows the signal passing through.
+- below the instrument: its output
+
+The light is in the colour of the channel and becomes brighter with the level. It turns orange from −9 dBFS and red from 0 dBFS. The levels are taken before the fader of the track.

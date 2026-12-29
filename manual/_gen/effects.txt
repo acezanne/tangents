@@ -10,7 +10,7 @@ tg-basics is a channel strip. Every new track has one. At its defaults it does n
 | [eq] | Equalizer with three to five bands
 | [hp], [lp] | High-pass and low-pass filter
 | Pad [compress] | From gentle to hard across, amount upwards
-| [auto makeup] | Compensates the level lost by the compressor. Off: [mkup] sets a fixed amount.
+| [auto makeup] | Gives back the loudness that the compressor takes away. On by default. It follows the material over about a second. Peaks may rise by up to 6 dB, but not above 0 dBFS unless the input is already louder. Off: [mkup] sets a fixed amount.
 | Pad [modulate] | Rate across, depth upwards, for [phaser], [flanger] or [chorus]
 | [sat] | Saturation, from warmth to distortion
 

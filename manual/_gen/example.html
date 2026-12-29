@@ -109,6 +109,7 @@ FIG curve | A curve being placed. Three points are set. The notes appear when th
 </tbody></table>
 <p>With <b class="ui">free</b>, one cycle fills the box. With any other value, the period is fixed and the width of the box sets the number of cycles. The wheel changes the period in steps by a factor of two, from one cycle in 8 bars to 32 cycles per bar.</p>
 <p>When a single wave is selected with the select tool, it has a handle for its frequency. With <kbd>shift</kbd> held, the frequency changes without steps. A pulse wave has a second handle for the pulse width, from 2 to 98 % (default 50 %). <kbd>alt</kbd> and the wheel over the selected wave also change its frequency.</p>
+<p>A wave has a <a href="#shape-pulse">pulse</a> like other shapes. If its pulse is unlocked, note handles are shown beside the handles of the wave.</p>
 <p>The menu opened by a right-click on a wave contains <b class="ui">make plain shape</b>, which converts it to an ordinary curve. For random and perlin waves it also contains <b class="ui">new variation</b>.</p>
 FIG wave | A sine wave being drawn. The option strip lists the nine kinds of wave. The readout beside the pointer gives the frequency and the number of cycles. | A sine wave of almost three cycles on the canvas with the readout “4 per bar · 2.75 cycles”.
 </section>
@@ -183,7 +184,7 @@ FIG knife | The knife being dragged across two strokes. The dashed line is the p
 <tr><td>Round handle</td><td>Rotates</td><td><kbd>shift</kbd> rotates in steps of 15°</td></tr>
 </tbody></table>
 <p>A single selected shape shows a ring at each note. Drag a ring to move the note; the curve near it follows. With <kbd>ctrl</kbd> held, the shape shows its curve points instead, which can be dragged individually. A double-click on the path adds a point. Note handles are described in <a href="#note-handles">Note handles and micro-timing</a>.</p>
-FIG selection | A selected curve with its selection box, round handle and note rings. The shape panel is at the left. | A curve in a dotted box with square handles, eight rings on the curve and the shape panel at the left.
+FIG selection | A selected curve with its selection box, round handle and note rings. The shape panel is at the left. | A curve in a dotted box with square handles, rings on the curve and the shape panel at the left.
 </section>
 
 <section id="drawing-panel">
@@ -193,7 +194,7 @@ FIG selection | A selected curve with its selection box, round handle and note r
 <caption>Rows of the shape panel</caption>
 <thead><tr><th>Row</th><th>Range</th><th>Default</th><th>Function</th></tr></thead>
 <tbody>
-<tr><td><b class="ui">pulse</b></td><td>see <a href="#shape-pulse">Pulse</a></td><td><b class="ui">on note change</b></td><td>Where the notes of the shape begin</td></tr>
+<tr><td><b class="ui">pulse</b></td><td>see <a href="#shape-pulse">Pulse</a></td><td><b class="ui">note change</b></td><td>Where the notes of the shape begin. The lock beside it frees the notes from the pulse.</td></tr>
 <tr><td><b class="ui">velocity</b></td><td>1–127</td><td>100</td><td>The velocity of all notes of the shape</td></tr>
 <tr><td>Two mirror buttons</td><td></td><td></td><td>Mirror the shape in time (<kbd>shift</kbd> <kbd>h</kbd>) or in pitch (<kbd>shift</kbd> <kbd>v</kbd>)</td></tr>
 <tr><td><b class="ui">transform</b></td><td>see <a href="#shape-transform">Transform</a></td><td></td><td>Moves and scales the shape. The original drawing is kept.</td></tr>
@@ -209,17 +210,21 @@ FIG selection | A selected curve with its selection box, round handle and note r
 
 <section id="shape-pulse">
 <h4>Pulse</h4>
-<p>The pulse sets where a new note begins. Click the row <b class="ui">pulse</b> to open the choices. <kbd>esc</kbd> closes them.</p>
-FIG pulse | The pulse of a shape, set to five notes on eight steps | The shape panel with the pulse open: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.
+<p>The pulse sets where a new note begins. Click the row <b class="ui">pulse</b> in the shape panel to open the choices. <kbd>esc</kbd> closes them.</p>
+FIG pulse | The pulse of a shape, set to five notes on eight steps | The shape panel with the pulse open and a lit lock beside it: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.
 <table>
 <thead><tr><th>Choice</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><b class="ui">on note change</b></td><td>A new note begins where the pitch changes. A held pitch is one held note.</td></tr>
+<tr><td><b class="ui">on note change</b></td><td>A new note begins where the pitch changes. A held pitch is one held note. The closed row shows this choice as <b class="ui">note change</b>.</td></tr>
 <tr><td><b class="ui">fixed</b></td><td>A note on every step. <b class="ui">grid</b> uses the grid of the track; the values from 1/1 to 1/16t are a grid of the shape itself.</td></tr>
 <tr><td><b class="ui">euclidean</b></td><td>A number of notes, spread as evenly as possible over the steps of a bar. The steps between are rests.</td></tr>
 </tbody></table>
 <p>Six euclidean patterns are offered, from <b class="ui">(3,8)</b> to <b class="ui">(5,16)</b>. The first number is the number of notes, the second the number of steps. Any other pattern with up to 32 steps can be set at <b class="ui">notes, steps</b>. The bar below shows the pattern. It always starts at the bar line, wherever the shape begins.</p>
-<p>Waves, block chords and modulation curves have no pulse. The pulse cannot be automated.</p>
+<p>Block chords, distorted shapes, modulation curves and shapes whose notes follow a <a href="#physics">derivative</a> have no pulse. The pulse cannot be automated.</p>
+<h5 id="shape-pulse-lock">Unlocking the pulse</h5>
+<p>The lock at the right of the row <b class="ui">pulse</b> is on for every new shape: the notes are where the pulse puts them. A click on the lock releases them. At first nothing changes, as each note keeps its time and length. From then on, the notes can be moved freely with their <a href="#handles-free">note handles</a>, off the grid.</p>
+<p>While the pulse is unlocked, its value is dimmed. It can be changed, but it has no effect until the lock is closed.</p>
+<p>A second click closes the lock and puts the notes on the pulse again. Start times and lengths set by hand are lost. The curve stays as it is, including the parts pulled while the pulse was unlocked. Both clicks can be undone.</p>
 </section>
 
 <section id="shape-transform">

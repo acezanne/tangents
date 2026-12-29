@@ -10,7 +10,7 @@ Add a track with [piano roll instrument] in the add menu ({a}). Its lane shows t
 | [an octave up], [an octave down] | Moves the visible range
 | [fit to the notes] | Shows all notes of the track
 
-In a low lane, some of these buttons are behind [zoom and fit]. The view is saved with the project and is not an undo step.
+All 128 MIDI notes can be reached by scrolling. In a low lane, some of these buttons are behind [zoom and fit]. The view is saved with the project and is not an undo step.
 
 == roll-edit | Editing notes
 The draw tool ({d}) and the select tool ({v}) work in the lane.

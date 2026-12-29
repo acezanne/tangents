@@ -8,7 +8,7 @@
 | Channel | A track, an aux or [main] in the mixer
 | Chord row | The row of chords above the editors
 | Degree | The position of a note in the scale
-| Derivative | A curve calculated from a shape, by math or physics
+| Derivative | A curve calculated from a shape, with or without physics
 | Events lane | The record of what was recently played or changed
 | Exciter | The part of tg-plate that strikes the plate
 | Grid | The steps to which notes and shapes snap

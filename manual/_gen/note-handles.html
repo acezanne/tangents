@@ -4,7 +4,7 @@
 
 <section id="handles-show">
 <h4>Showing the handles</h4>
-<p>Handles are shown for selected strokes, lines, curves and dots, for up to 16 shapes at once. They are available with every tool except the knife. Waves, distorted shapes, block chords, modulation curves and shapes played by physics have none.</p>
+<p>Handles are shown for selected strokes, lines, curves and dots, for up to 16 shapes at once. They are available with every tool except the knife. Distorted shapes, block chords, modulation curves and shapes whose notes follow a derivative have none. Waves have them only while their <a href="#shape-pulse-lock">pulse is unlocked</a>.</p>
 <p>A handle consists of a ring at the start of the note and a small grip at its end, joined by a line. While <kbd>ctrl</kbd> is held, the curve points of the shape are shown instead.</p>
 </section>
 
@@ -21,6 +21,23 @@
 <tr><td>Double-click the path between two rings</td><td>Begins a new note there</td></tr>
 <tr><td>Right-click the ring or the grip</td><td>Opens the note length slider</td></tr>
 </tbody></table>
+</section>
+
+<section id="handles-free">
+<h4>Moving notes off the grid</h4>
+<p>If the <a href="#shape-pulse-lock">pulse of a shape is unlocked</a>, its notes are no longer bound to the grid. The handles then act differently:</p>
+<table>
+<caption>Note handles while the pulse is unlocked</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Drag the ring along the curve</td><td>Moves the note in time. The curve stays as it is.</td></tr>
+<tr><td>Drag the ring off the curve</td><td>Moves the note in time and to the nearest pitch line. The curve near it follows; with <kbd>alt</kbd>, no other note changes its pitch.</td></tr>
+<tr><td>Drag the end grip</td><td>Changes the length of this note freely</td></tr>
+<tr><td>Double-click the ring</td><td>Deletes the note and leaves a rest. No hollow ring stays.</td></tr>
+<tr><td>Double-click the path</td><td>Begins a new note at exactly this place</td></tr>
+</tbody></table>
+<p>A note can be moved up to the notes on either side of it, but not past them. The other notes keep their times. In a drag straight up or down, the note keeps its time until the pointer is clearly to one side.</p>
+<p>A note of a wave that is pulled off its path turns the wave into an ordinary curve. Undo restores the wave.</p>
 </section>
 
 <section id="handles-length">

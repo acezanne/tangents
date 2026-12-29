@@ -20,5 +20,7 @@ With [midi out] on, the inspector shows the line [device]. A device chosen there
 
 The names come from bundled device files. Own files can be added with [new device from template].
 
+The most used parameters can be placed on sliders and pads with [wire up controls]. See <#plugin-controls:Controls for plug-ins and devices>.
+
 == midi-gear | Connected gear
 [connected gear] at the top of the mixer lists the audio device, MIDI ports, gamepads and the phone link. Lights show activity. Under a port, [+ device] adds the device connected to it, with a name and a channel. It can then be selected as the destination of a track.

@@ -422,7 +422,7 @@
 <section id="window-panel">
 <h4>Mixer and inspector</h4>
 <p>The panel at the right shows the mixer at the top and the inspector below it. A click on the dot under a mixer strip selects the channel for the inspector. <span class="nb"><kbd>ctrl</kbd> <kbd>tab</kbd></span> selects the next channel, <span class="nb"><kbd>shift</kbd> <kbd>ctrl</kbd> <kbd>tab</kbd></span> the previous one.</p>
-<p>The tabs <b class="ui nb">SOUND</b> and <b class="ui nb">FX</b> switch between the instrument and the effects of the channel.</p>
+<p>The tabs <b class="ui nb">INSTRUMENT</b> and <b class="ui nb">FX</b> switch between the instrument and the effects of the channel. On an audio track, the first tab is called <span class="nb"><b class="ui nb">AUDIO</b>.</span></p>
 <p>The chevron at the right edge of the window folds the panel. Dragging the left edge of the panel changes its width. When it is wide enough, the inspector has two columns.</p>
 <p>When a folded section of a panel is opened, the panel scrolls until the section can be seen.</p>
 </section>
@@ -481,6 +481,7 @@
 <tr><td><span class="nb"><b class="ui nb">loop on</b>,</span> <b class="ui nb">loop off</b></td><td><span class="nb"><kbd>cmd</kbd> <kbd>l</kbd></span></td><td>Repeats the arrangement (default), or stops at its end</td></tr>
 <tr><td><b class="ui nb">follow playhead</b></td><td></td><td>On (default): the view moves on when the playhead leaves it</td></tr>
 </tbody></table>
+<p>When playback stops, the sound of the tracks fades out within 10 milliseconds, which avoids a click. Reverbs and echoes ring out.</p>
 <p>A click in the ruler moves the playhead. With the loop off, playback stops at the end of the arrangement and begins again at the start.</p>
 <p>The loop switch is saved with the project. The follow switch applies to all projects. Neither is an undo step.</p>
 </section>
@@ -757,6 +758,7 @@
 </tbody></table>
 <p>With <span class="nb"><b class="ui nb">free</b>,</span> one cycle fills the box. With any other value, the period is fixed and the width of the box sets the number of cycles. The wheel changes the period in steps by a factor of two, from one cycle in 8 bars to 32 cycles per bar.</p>
 <p>When a single wave is selected with the select tool, it has a handle for its frequency. With <kbd>shift</kbd> held, the frequency changes without steps. A pulse wave has a second handle for the pulse width, from 2 to 98&nbsp;% (default 50&nbsp;%). <kbd>alt</kbd> and the wheel over the selected wave also change its frequency.</p>
+<p>A wave has a <a href="#shape-pulse">pulse</a> like other shapes. If its pulse is unlocked, note handles are shown beside the handles of the wave.</p>
 <p>The menu opened by a right-click on a wave contains <span class="nb"><b class="ui nb">make plain shape</b>,</span> which converts it to an ordinary curve. For random and perlin waves it also contains <span class="nb"><b class="ui nb">new variation</b>.</span></p>
 <figure id="fig-wave">
 <img class="on-dark" src="figures/wave-dark.png" width="1600" height="849" alt="A sine wave of almost three cycles on the canvas with the readout “4 per bar · 2.75 cycles”.">
@@ -844,8 +846,8 @@
 </tbody></table>
 <p>A single selected shape shows a ring at each note. Drag a ring to move the note; the curve near it follows. With <kbd>ctrl</kbd> held, the shape shows its curve points instead, which can be dragged individually. A double-click on the path adds a point. Note handles are described in <a href="#note-handles">Note handles and micro-timing</a>.</p>
 <figure id="fig-selection">
-<img class="on-dark" src="figures/selection-dark.png" width="1600" height="1049" alt="A curve in a dotted box with square handles, eight rings on the curve and the shape panel at the left.">
-<img class="on-light" src="figures/selection-light.png" width="1600" height="1049" alt="A curve in a dotted box with square handles, eight rings on the curve and the shape panel at the left.">
+<img class="on-dark" src="figures/selection-dark.png" width="1600" height="1049" alt="A curve in a dotted box with square handles, rings on the curve and the shape panel at the left.">
+<img class="on-light" src="figures/selection-light.png" width="1600" height="1049" alt="A curve in a dotted box with square handles, rings on the curve and the shape panel at the left.">
 <figcaption>A selected curve with its selection box, round handle and note rings. The shape panel is at the left.</figcaption>
 </figure>
 </section>
@@ -857,7 +859,7 @@
 <caption>Rows of the shape panel</caption>
 <thead><tr><th>Row</th><th>Range</th><th>Default</th><th>Function</th></tr></thead>
 <tbody>
-<tr><td><b class="ui nb">pulse</b></td><td>see <a href="#shape-pulse">Pulse</a></td><td><b class="ui nb">on note change</b></td><td>Where the notes of the shape begin</td></tr>
+<tr><td><b class="ui nb">pulse</b></td><td>see <a href="#shape-pulse">Pulse</a></td><td><b class="ui nb">note change</b></td><td>Where the notes of the shape begin. The lock beside it frees the notes from the pulse.</td></tr>
 <tr><td><b class="ui nb">velocity</b></td><td>1–127</td><td>100</td><td>The velocity of all notes of the shape</td></tr>
 <tr><td>Two mirror buttons</td><td></td><td></td><td>Mirror the shape in time <span class="nb">(<kbd>shift</kbd> <kbd>h</kbd>)</span> or in pitch <span class="nb">(<kbd>shift</kbd> <kbd>v</kbd>)</span></td></tr>
 <tr><td><b class="ui nb">transform</b></td><td>see <a href="#shape-transform">Transform</a></td><td></td><td>Moves and scales the shape. The original drawing is kept.</td></tr>
@@ -873,21 +875,25 @@
 
 <section id="shape-pulse">
 <h4>Pulse</h4>
-<p>The pulse sets where a new note begins. Click the row <b class="ui nb">pulse</b> to open the choices. <kbd>esc</kbd> closes them.</p>
+<p>The pulse sets where a new note begins. Click the row <b class="ui nb">pulse</b> in the shape panel to open the choices. <kbd>esc</kbd> closes them.</p>
 <figure id="fig-pulse">
-<img class="on-dark" src="figures/pulse-dark.png" width="1500" height="1340" alt="The shape panel with the pulse open: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.">
-<img class="on-light" src="figures/pulse-light.png" width="1500" height="1340" alt="The shape panel with the pulse open: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.">
+<img class="on-dark" src="figures/pulse-dark.png" width="1500" height="1340" alt="The shape panel with the pulse open and a lit lock beside it: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.">
+<img class="on-light" src="figures/pulse-light.png" width="1500" height="1340" alt="The shape panel with the pulse open and a lit lock beside it: on note change, fixed grid values, euclidean patterns, two numbers and a bar that shows the pattern; at the right a zigzag line with its notes.">
 <figcaption>The pulse of a shape, set to five notes on eight steps</figcaption>
 </figure>
 <table>
 <thead><tr><th>Choice</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><b class="ui nb">on note change</b></td><td>A new note begins where the pitch changes. A held pitch is one held note.</td></tr>
+<tr><td><b class="ui nb">on note change</b></td><td>A new note begins where the pitch changes. A held pitch is one held note. The closed row shows this choice as <span class="nb"><b class="ui nb">note change</b>.</span></td></tr>
 <tr><td><b class="ui nb">fixed</b></td><td>A note on every step. <b class="ui nb">grid</b> uses the grid of the track; the values from 1/1 to 1/16t are a grid of the shape itself.</td></tr>
 <tr><td><b class="ui nb">euclidean</b></td><td>A number of notes, spread as evenly as possible over the steps of a bar. The steps between are rests.</td></tr>
 </tbody></table>
 <p>Six euclidean patterns are offered, from <b class="ui nb">(3,8)</b> to <span class="nb"><b class="ui nb">(5,16)</b>.</span> The first number is the number of notes, the second the number of steps. Any other pattern with up to 32 steps can be set at <span class="nb"><b class="ui nb">notes, steps</b>.</span> The bar below shows the pattern. It always starts at the bar line, wherever the shape begins.</p>
-<p>Waves, block chords and modulation curves have no pulse. The pulse cannot be automated.</p>
+<p>Block chords, distorted shapes, modulation curves and shapes whose notes follow a <a href="#physics">derivative</a> have no pulse. The pulse cannot be automated.</p>
+<h5 id="shape-pulse-lock">Unlocking the pulse</h5>
+<p>The lock at the right of the row <b class="ui nb">pulse</b> is on for every new shape: the notes are where the pulse puts them. A click on the lock releases them. At first nothing changes, as each note keeps its time and length. From then on, the notes can be moved freely with their <a href="#handles-free">note handles</a>, off the grid.</p>
+<p>While the pulse is unlocked, its value is dimmed. It can be changed, but it has no effect until the lock is closed.</p>
+<p>A second click closes the lock and puts the notes on the pulse again. Start times and lengths set by hand are lost. The curve stays as it is, including the parts pulled while the pulse was unlocked. Both clicks can be undone.</p>
 </section>
 
 <section id="shape-transform">
@@ -936,7 +942,7 @@
 
 <section id="handles-show">
 <h4>Showing the handles</h4>
-<p>Handles are shown for selected strokes, lines, curves and dots, for up to 16 shapes at once. They are available with every tool except the knife. Waves, distorted shapes, block chords, modulation curves and shapes played by physics have none.</p>
+<p>Handles are shown for selected strokes, lines, curves and dots, for up to 16 shapes at once. They are available with every tool except the knife. Distorted shapes, block chords, modulation curves and shapes whose notes follow a derivative have none. Waves have them only while their <a href="#shape-pulse-lock">pulse is unlocked</a>.</p>
 <p>A handle consists of a ring at the start of the note and a small grip at its end, joined by a line. While <kbd>ctrl</kbd> is held, the curve points of the shape are shown instead.</p>
 </section>
 
@@ -953,6 +959,23 @@
 <tr><td>Double-click the path between two rings</td><td>Begins a new note there</td></tr>
 <tr><td>Right-click the ring or the grip</td><td>Opens the note length slider</td></tr>
 </tbody></table>
+</section>
+
+<section id="handles-free">
+<h4>Moving notes off the grid</h4>
+<p>If the <a href="#shape-pulse-lock">pulse of a shape is unlocked</a>, its notes are no longer bound to the grid. The handles then act differently:</p>
+<table>
+<caption>Note handles while the pulse is unlocked</caption>
+<thead><tr><th>Action</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Drag the ring along the curve</td><td>Moves the note in time. The curve stays as it is.</td></tr>
+<tr><td>Drag the ring off the curve</td><td>Moves the note in time and to the nearest pitch line. The curve near it follows; with <span class="nb"><kbd>alt</kbd>,</span> no other note changes its pitch.</td></tr>
+<tr><td>Drag the end grip</td><td>Changes the length of this note freely</td></tr>
+<tr><td>Double-click the ring</td><td>Deletes the note and leaves a rest. No hollow ring stays.</td></tr>
+<tr><td>Double-click the path</td><td>Begins a new note at exactly this place</td></tr>
+</tbody></table>
+<p>A note can be moved up to the notes on either side of it, but not past them. The other notes keep their times. In a drag straight up or down, the note keeps its time until the pointer is clearly to one side.</p>
+<p>A note of a wave that is pulled off its path turns the wave into an ordinary curve. Undo restores the wave.</p>
 </section>
 
 <section id="handles-length">
@@ -1056,7 +1079,7 @@
 <figure id="fig-links">
 <img class="on-dark" src="figures/links-dark.png" width="1600" height="849" alt="Three equal curves in three bars, joined by a dotted line below them that carries a pair of scissors under each curve.">
 <img class="on-light" src="figures/links-light.png" width="1600" height="849" alt="Three equal curves in three bars, joined by a dotted line below them that carries a pair of scissors under each curve.">
-<figcaption>Three linked copies of a curve. The third is selected. The dotted line connects the copies, with scissors under each.</figcaption>
+<figcaption>Three linked copies of a curve. The first is selected. The dotted line connects the copies, with scissors under each.</figcaption>
 </figure>
 </section>
 
@@ -1087,7 +1110,7 @@
 <tr><td><span class="nb"><b class="ui nb">an octave up</b>,</span> <b class="ui nb">an octave down</b></td><td>Moves the visible range</td></tr>
 <tr><td><b class="ui nb">fit to the notes</b></td><td>Shows all notes of the track</td></tr>
 </tbody></table>
-<p>In a low lane, some of these buttons are behind <span class="nb"><b class="ui nb">zoom and fit</b>.</span> The view is saved with the project and is not an undo step.</p>
+<p>All 128 MIDI notes can be reached by scrolling. In a low lane, some of these buttons are behind <span class="nb"><b class="ui nb">zoom and fit</b>.</span> The view is saved with the project and is not an undo step.</p>
 </section>
 
 <section id="roll-edit">
@@ -1234,15 +1257,15 @@
 
 <section id="drum-sound">
 <h4>Choosing the sound</h4>
-<p>The tab <b class="ui nb">SOUND</b> of the inspector has the switch <span class="nb"><b class="ui nb">sound</b>.</span></p>
+<p>The tab <b class="ui nb">INSTRUMENT</b> of the inspector has the switch <span class="nb"><b class="ui nb">sound</b>.</span></p>
 <table>
 <thead><tr><th>Position</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td><b class="ui nb">internal</b></td><td>The built-in drum sampler with one of its kits</td></tr>
+<tr><td><b class="ui nb">tg-drums</b></td><td>The built-in sampled drums with one of their kits</td></tr>
 <tr><td><b class="ui nb">plug-in</b></td><td>The built-in drum synth or a hosted instrument</td></tr>
 <tr><td><b class="ui nb">off</b></td><td>No sound. The notes are still sent to MIDI out.</td></tr>
 </tbody></table>
-<p>The drum sampler has these kits:</p>
+<p><span class="nb">tg-drums</span> has these kits:</p>
 <table>
 <thead><tr><th>Kit</th><th>Character</th></tr></thead>
 <tbody>
@@ -1904,10 +1927,10 @@
 </section>
 <section class="chapter written" id="physics">
 <h3>Derivatives and physics</h3>
-<p>A derivative is a curve calculated from a canvas shape. It can play the notes of the shape, move controls, or both. It is based either on math or on physics.</p>
+<p>A derivative is a curve calculated from a canvas shape. It can play the notes of the shape, move controls, or both. It follows the curve of the shape or one of its mathematical derivatives, and a simulated ball can soften or exaggerate the movement.</p>
 <figure id="fig-derivatives">
-<img class="on-dark" src="figures/derivatives-dark.png" width="1500" height="990" alt="The shape panel with an open derivative: math selected with the first derivative, the shape&#x27;s notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line">
-<img class="on-light" src="figures/derivatives-light.png" width="1500" height="990" alt="The shape panel with an open derivative: math selected with the first derivative, the shape&#x27;s notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line">
+<img class="on-dark" src="figures/derivatives-dark.png" width="1500" height="1182" alt="The shape panel with an open derivative: a row of four small curves with the first derivative selected, sliders for gravity, inertia, friction and attraction, the shape&#x27;s notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line">
+<img class="on-light" src="figures/derivatives-light.png" width="1500" height="1182" alt="The shape panel with an open derivative: a row of four small curves with the first derivative selected, sliders for gravity, inertia, friction and attraction, the shape&#x27;s notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line">
 <figcaption>A derivative that moves the cutoff</figcaption>
 </figure>
 
@@ -1916,35 +1939,37 @@
 <ol>
 <li>Select a single shape on the canvas.</li>
 <li>Click the plus beside <b class="ui nb">derivatives</b> in the shape panel. A line appears for the new derivative, and its settings open below.</li>
-<li>At <span class="nb"><b class="ui nb">based on</b>,</span> select <b class="ui nb">math</b> or <span class="nb"><b class="ui nb">physics</b>.</span></li>
+<li>Select the curve to follow.</li>
+<li>Set the physics sliders if the curve should move like a ball.</li>
 <li>Add targets.</li>
 </ol>
-<p>Each line shows the curve, its kind and its target. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.</p>
+<p>Each line shows a small picture of the curve, its kind and its target. The kind is <span class="nb"><b class="ui nb">og</b>,</span> <span class="nb"><b class="ui nb">1st</b>,</span> <b class="ui nb">2nd</b> or <span class="nb"><b class="ui nb">3rd</b>,</span> <b class="ui nb">physics</b> for the curve of the shape with physics, or <b class="ui nb">by hand</b> for a curve that was edited on the canvas. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.</p>
 </section>
 
 <section id="derivatives-math">
-<h4>Math</h4>
+<h4>The curve</h4>
+<p>The row at the top of the settings selects the curve that the derivative follows.</p>
 <table>
 <thead><tr><th>Choice</th><th>Curve</th></tr></thead>
 <tbody>
-<tr><td><b class="ui nb">same</b></td><td>The curve of the shape itself</td></tr>
+<tr><td><b class="ui nb">og</b></td><td>The original curve: the shape itself</td></tr>
 <tr><td><b class="ui nb">1st</b></td><td>How steeply the curve rises or falls</td></tr>
 <tr><td><b class="ui nb">2nd</b></td><td>How the curve bends</td></tr>
 <tr><td><b class="ui nb">3rd</b></td><td>How its bend changes</td></tr>
 </tbody></table>
-<p>Except for <span class="nb"><b class="ui nb">same</b>,</span> the middle means no change. Each curve is scaled so that it uses the full height of the shape.</p>
+<p>Except for <span class="nb"><b class="ui nb">og</b>,</span> the middle means no change. Each curve is scaled so that it uses the full height of the shape.</p>
 </section>
 
 <section id="derivatives-physics">
 <h4>Physics</h4>
-<p>With <span class="nb"><b class="ui nb">physics</b>,</span> a ball follows the shape. The curve is the path of the ball.</p>
+<p>The four sliders below apply to the selected curve. A ball follows the curve, and the derivative is the path of the ball. While all sliders are at their defaults, the ball stays on the curve and the derivative is the curve alone. A double-click on a slider returns it to its default. The sliders can be automated, except while the derivative plays the notes of the shape.</p>
 <table>
 <thead><tr><th>Setting</th><th>Effect</th></tr></thead>
 <tbody>
 <tr><td><b class="ui nb">gravity</b></td><td>Pulls the ball down or up. Off in the middle.</td></tr>
 <tr><td><b class="ui nb">inertia</b></td><td>How far the ball overshoots changes of direction</td></tr>
 <tr><td><b class="ui nb">friction</b></td><td>How fast its movement dies down</td></tr>
-<tr><td><b class="ui nb">attraction</b></td><td>How strongly it is drawn to the shape</td></tr>
+<tr><td><b class="ui nb">attraction</b></td><td>How strongly it is drawn to the curve</td></tr>
 </tbody></table>
 </section>
 
@@ -2060,7 +2085,7 @@
 <tr><td>Pad <b class="ui nb">aux</b></td><td>The levels of the two aux sends: across for <span class="nb"><b class="ui nb">aux 1</b>,</span> upwards for <b class="ui nb">aux 2</b></td></tr>
 <tr><td><span class="nb"><b class="ui nb">overrides</b>,</span> <span class="nb"><b class="ui nb">variance</b>,</span> <b class="ui nb">code pattern</b></td><td>Settings of this track. Only one of them is open at a time.</td></tr>
 </tbody></table>
-<p>Below are the tabs <b class="ui nb">SOUND</b> and <span class="nb"><b class="ui nb">FX</b>.</span> Dragging the left edge of the panel outwards shows both side by side.</p>
+<p>Below are the tabs <b class="ui nb">INSTRUMENT</b> and <span class="nb"><b class="ui nb">FX</b>.</span> On an audio track, the first one is called <span class="nb"><b class="ui nb">AUDIO</b>.</span> Dragging the left edge of the panel outwards shows both side by side.</p>
 </section>
 
 <section id="mixer-sends">
@@ -2085,17 +2110,33 @@
 <h4>The effect list</h4>
 <ul>
 <li><b class="ui nb">add fx</b> opens the list of effects. It contains the built-in effects and the plug-ins found.</li>
-<li>The light at a name switches the effect off and on.</li>
+<li>The light at a name switches the effect off and on. Only the light does this, not the name.</li>
 <li>Drag an effect at its header to move it. <span class="nb"><kbd>alt</kbd> <kbd>↑</kbd></span> and <span class="nb"><kbd>alt</kbd> <kbd>↓</kbd></span> do the same while the pointer is on the header.</li>
-<li>The arrow folds the controls. The flame adds them to the <a href="#hotspots">hotspots</a>.</li>
+<li>A click on the header, except on its buttons, folds or opens the controls. The arrow does the same. The flame adds them to the <a href="#hotspots">hotspots</a>.</li>
 <li>The bin removes the effect.</li>
 </ul>
 <p>Automation stays with an effect when it is moved. Removing the effect removes its automation in the same undo step.</p>
 </section>
+
+<section id="inspector-folded">
+<h4>Folded sections</h4>
+<p>The sections of an instrument fold in the same way as effects. A folded section shows its parameters in one line below its header. Automated parameters come first, in the accent colour, and follow the playhead. Then come those changed from their default, then the others. What does not fit is left out. A folded plug-in shows only its automated parameters, or <span class="nb"><b class="ui nb">nothing automated</b>.</span></p>
+</section>
+
+<section id="inspector-levels">
+<h4>Level lines</h4>
+<p>Thin lines in the inspector show the level of the signal on its way through the channel:</p>
+<ul>
+<li>above the effects: the signal that goes into them</li>
+<li>below each effect: its output, also while it is folded. An effect that is switched off shows the signal passing through.</li>
+<li>below the instrument: its output</li>
+</ul>
+<p>The light is in the colour of the channel and becomes brighter with the level. It turns orange from −9 dBFS and red from 0 dBFS. The levels are taken before the fader of the track.</p>
+</section>
 </section>
 <section class="chapter written" id="instruments">
 <h3>Instruments</h3>
-<p>Canvas and piano roll tracks have the switch <b class="ui nb">sound</b> in the tab <span class="nb"><b class="ui nb">SOUND</b>.</span> It selects the instrument of the track.</p>
+<p>Canvas and piano roll tracks have the switch <b class="ui nb">sound</b> in the tab <span class="nb"><b class="ui nb">INSTRUMENT</b>.</span> It selects the instrument of the track.</p>
 <table>
 <thead><tr><th>Position</th><th>Sound</th></tr></thead>
 <tbody>
@@ -2281,7 +2322,7 @@
 <tr><td><b class="ui nb">eq</b></td><td>Equalizer with three to five bands</td></tr>
 <tr><td><span class="nb"><b class="ui nb">hp</b>,</span> <b class="ui nb">lp</b></td><td>High-pass and low-pass filter</td></tr>
 <tr><td>Pad <b class="ui nb">compress</b></td><td>From gentle to hard across, amount upwards</td></tr>
-<tr><td><b class="ui nb">auto makeup</b></td><td>Compensates the level lost by the compressor. Off: <b class="ui nb">mkup</b> sets a fixed amount.</td></tr>
+<tr><td><b class="ui nb">auto makeup</b></td><td>Gives back the loudness that the compressor takes away. On by default. It follows the material over about a second. Peaks may rise by up to 6 dB, but not above 0 dBFS unless the input is already louder. Off: <b class="ui nb">mkup</b> sets a fixed amount.</td></tr>
 <tr><td>Pad <b class="ui nb">modulate</b></td><td>Rate across, depth upwards, for <span class="nb"><b class="ui nb">phaser</b>,</span> <b class="ui nb">flanger</b> or <b class="ui nb">chorus</b></td></tr>
 <tr><td><b class="ui nb">sat</b></td><td>Saturation, from warmth to distortion</td></tr>
 </tbody></table>
@@ -2481,6 +2522,34 @@
 <section id="plugin-effect">
 <h4>Effects</h4>
 <p>Plug-in effects are in the list of <span class="nb"><b class="ui nb">add fx</b>.</span> A plug-in in the effect list has the button <span class="nb"><b class="ui nb">open editor</b>.</span> A plug-in without a window plays with its own default sound.</p>
+<p><span class="name">Audio Units</span> open their own view. A unit without one gets a plain view of its parameters from the system.</p>
+</section>
+
+<section id="plugin-controls">
+<h4>Controls for plug-ins and devices</h4>
+<p>Plug-ins from other makers and MIDI devices can have a small set of controls in the inspector: two sliders, two pads and two buttons. Each control moves one or more parameters.</p>
+<ol>
+<li>Click <b class="ui nb">wire up controls</b> below the header of the plug-in, or below the settings of <b class="ui nb">midi out</b> at the top of the inspector.</li>
+<li>Select <span class="nb"><b class="ui nb">gamepad controls</b>.</span> The controls appear, and the mapping dialog opens.</li>
+<li>Drag a parameter from the list at the right onto a control, or click the parameter and then the control. <b class="ui nb">type to filter</b> searches the list.</li>
+<li>Set the range of each parameter with the two handles of its slider. If the lower handle is dragged past the upper one, the direction is reversed.</li>
+<li>Close the dialog with <span class="nb"><kbd>esc</kbd>.</span> <b class="ui nb">mapping</b> opens it again.</li>
+</ol>
+<figure id="fig-mapping">
+<img class="on-dark" src="figures/mapping-dark.png" width="1480" height="1278" alt="A dialog with two sliders, two pads and two buttons at the upper left, below them the assigned parameters with range sliders, and at the right the list of all parameters with a filter field">
+<img class="on-light" src="figures/mapping-light.png" width="1480" height="1278" alt="A dialog with two sliders, two pads and two buttons at the upper left, below them the assigned parameters with range sliders, and at the right the list of all parameters with a filter field">
+<figcaption>The mapping dialog of a MIDI device</figcaption>
+</figure>
+<ul>
+<li>All changes take effect at once.</li>
+<li>A parameter can be on one control only. Dropped on another control, it moves there with its range.</li>
+<li>The buttons <b class="ui nb">l1</b> and <b class="ui nb">r1</b> give the upper end of the range while they are held, and the lower end when released.</li>
+<li>The gamepad button in the row lets the first <a href="#gamepads">gamepad</a> play the controls: the sticks move the pads, the triggers the sliders.</li>
+<li>The controls set the parameters of the plug-in or device itself. They can be automated, recorded and moved by the matrix like all other controls. The window of a plug-in follows them, and they follow the window.</li>
+<li>The mapping is saved in the settings of the program, not in the project. It appears wherever the same plug-in or device is used. Changes to it are not undo steps.</li>
+<li><b class="ui nb">remove controls</b> in the menu of the row removes them.</li>
+</ul>
+<p>The built-in tg- devices have their own controls and do not show this row.</p>
 </section>
 
 <section id="plugin-settings">
@@ -2515,6 +2584,7 @@
 <li><b class="ui">use the device's drum notes</b> assigns the drum rows to the sounds of a drum machine by their names.</li>
 </ul>
 <p>The names come from bundled device files. Own files can be added with <span class="nb"><b class="ui nb">new device from template</b>.</span></p>
+<p>The most used parameters can be placed on sliders and pads with <span class="nb"><b class="ui nb">wire up controls</b>.</span> See <a href="#plugin-controls">Controls for plug-ins and devices</a>.</p>
 </section>
 
 <section id="midi-gear">
@@ -2866,7 +2936,7 @@
 
 <section id="pad-device">
 <h4>Driving a device</h4>
-<p><span class="nb">tg-chop</span>, <span class="nb">tg-noise</span>, <span class="nb">tg-plate</span> and <span class="nb">tg-stack</span> have a gamepad button in their header. When it is lit, the first gamepad drives this device. Only one device can use a gamepad at a time. Meanwhile, its rows in the matrix have no effect and are marked, for example <span class="nb"><b class="ui nb">held by tg-chop</b>.</span></p>
+<p><span class="nb">tg-chop</span>, <span class="nb">tg-noise</span>, <span class="nb">tg-plate</span> and <span class="nb">tg-stack</span> have a gamepad button in their header. When it is lit, the first gamepad drives this device. Plug-ins and MIDI devices have the button too once they have controls (see <a href="#plugin-controls">Controls for plug-ins and devices</a>). Only one device can use a gamepad at a time. Meanwhile, its rows in the matrix have no effect and are marked, for example <span class="nb"><b class="ui nb">held by tg-chop</b>.</span></p>
 <p>The assignments are described with each device in <a href="#instruments">Instruments</a> and <a href="#effects">Effects</a>. The directional pad and the buttons keep their general functions. Only <span class="nb">tg-plate</span> uses the directional pad itself. If a control already has automation, the automation plays while the stick is at rest.</p>
 </section>
 
@@ -3125,6 +3195,15 @@
 <section id="display-theme">
 <h4>Theme and colours</h4>
 <p><b class="ui nb">mode</b> switches between <b class="ui nb">dark</b> and <span class="nb"><b class="ui nb">light</b>.</span> The button in the toolbar does the same. For each mode, four colours can be changed: <span class="nb"><b class="ui nb">main background</b>,</span> <span class="nb"><b class="ui nb">panel background</b>,</span> <b class="ui nb">secondary background</b> and <span class="nb"><b class="ui nb">accent</b>.</span> Colours that would make text hard to read cannot be selected. A button below them restores the defaults.</p>
+<h5>Gradient</h5>
+<p>The main background can be a gradient. The settings apply to the selected mode.</p>
+<table>
+<thead><tr><th>Setting</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui nb">gradient</b></td><td><span class="nb"><b class="ui nb">plain</b>:</span> one colour (default). <span class="nb"><b class="ui nb">horizontal</b>:</span> from top to bottom. <span class="nb"><b class="ui nb">circular</b>:</span> from the middle outwards.</td></tr>
+<tr><td><b class="ui nb">gradient colour</b></td><td>The second colour, to which the main background changes. Not available with <span class="nb"><b class="ui nb">plain</b>.</span></td></tr>
+</tbody></table>
+<p>The gradient is shown in the main window, on the welcome screen, on the setup page and in the matrix windows. The accent and the note colours may shift slightly so that they can be read on both colours.</p>
 </section>
 
 <section id="display-notes">
@@ -3374,7 +3453,7 @@
 <tr><td>Channel</td><td>A track, an aux or <b class="ui nb">main</b> in the mixer</td></tr>
 <tr><td>Chord row</td><td>The row of chords above the editors</td></tr>
 <tr><td>Degree</td><td>The position of a note in the scale</td></tr>
-<tr><td>Derivative</td><td>A curve calculated from a shape, by math or physics</td></tr>
+<tr><td>Derivative</td><td>A curve calculated from a shape, with or without physics</td></tr>
 <tr><td>Events lane</td><td>The record of what was recently played or changed</td></tr>
 <tr><td>Exciter</td><td>The part of <span class="nb">tg-plate</span> that strikes the plate</td></tr>
 <tr><td>Grid</td><td>The steps to which notes and shapes snap</td></tr>

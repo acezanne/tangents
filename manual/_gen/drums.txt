@@ -26,14 +26,14 @@ With the draw tool, a click sets or removes a hit. Dragging along a row does the
 Copies of hits in other bars are linked, copies within a bar are not. See <#roll-links:Linked copies>.
 
 == drum-sound | Choosing the sound
-The tab [SOUND] of the inspector has the switch [sound].
+The tab [INSTRUMENT] of the inspector has the switch [sound].
 
 || Position | Meaning
-| [internal] | The built-in drum sampler with one of its kits
+| [tg-drums] | The built-in sampled drums with one of their kits
 | [plug-in] | The built-in drum synth or a hosted instrument
 | [off] | No sound. The notes are still sent to MIDI out.
 
-The drum sampler has these kits:
+tg-drums has these kits:
 
 || Kit | Character
 | [tg-808], [tg-909], [tg-707], [tg-606] | Drum machines

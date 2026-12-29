@@ -1,33 +1,36 @@
 = physics | Derivatives and physics
-A derivative is a curve calculated from a canvas shape. It can play the notes of the shape, move controls, or both. It is based either on math or on physics.
+A derivative is a curve calculated from a canvas shape. It can play the notes of the shape, move controls, or both. It follows the curve of the shape or one of its mathematical derivatives, and a simulated ball can soften or exaggerate the movement.
 
-FIG derivatives | A derivative that moves the cutoff | The shape panel with an open derivative: math selected with the first derivative, the shape's notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line
+FIG derivatives | A derivative that moves the cutoff | The shape panel with an open derivative: a row of four small curves with the first derivative selected, sliders for gravity, inertia, friction and attraction, the shape's notes and cutoff as targets, range and gain below; on the canvas two dashed curves over a zigzag line
 
 == physics-add | Adding a derivative
 1. Select a single shape on the canvas.
 2. Click the plus beside [derivatives] in the shape panel. A line appears for the new derivative, and its settings open below.
-3. At [based on], select [math] or [physics].
-4. Add targets.
+3. Select the curve to follow.
+4. Set the physics sliders if the curve should move like a ball.
+5. Add targets.
 
-Each line shows the curve, its kind and its target. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.
+Each line shows a small picture of the curve, its kind and its target. The kind is [og], [1st], [2nd] or [3rd], [physics] for the curve of the shape with physics, or [by hand] for a curve that was edited on the canvas. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.
 
-== derivatives-math | Math
+== derivatives-math | The curve
+The row at the top of the settings selects the curve that the derivative follows.
+
 || Choice | Curve
-| [same] | The curve of the shape itself
+| [og] | The original curve: the shape itself
 | [1st] | How steeply the curve rises or falls
 | [2nd] | How the curve bends
 | [3rd] | How its bend changes
 
-Except for [same], the middle means no change. Each curve is scaled so that it uses the full height of the shape.
+Except for [og], the middle means no change. Each curve is scaled so that it uses the full height of the shape.
 
 == derivatives-physics | Physics
-With [physics], a ball follows the shape. The curve is the path of the ball.
+The four sliders below apply to the selected curve. A ball follows the curve, and the derivative is the path of the ball. While all sliders are at their defaults, the ball stays on the curve and the derivative is the curve alone. A double-click on a slider returns it to its default. The sliders can be automated, except while the derivative plays the notes of the shape.
 
 || Setting | Effect
 | [gravity] | Pulls the ball down or up. Off in the middle.
 | [inertia] | How far the ball overshoots changes of direction
 | [friction] | How fast its movement dies down
-| [attraction] | How strongly it is drawn to the shape
+| [attraction] | How strongly it is drawn to the curve
 
 == derivatives-targets | Targets
 - [the shape's notes]: the shape plays the calculated curve instead of the drawn line. Only one derivative of a shape can do this. The first one is set to it when it is added.

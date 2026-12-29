@@ -4,6 +4,15 @@ The appearance is set under [LOOK & FEEL] in the settings. It is saved for the p
 == display-theme | Theme and colours
 [mode] switches between [dark] and [light]. The button in the toolbar does the same. For each mode, four colours can be changed: [main background], [panel background], [secondary background] and [accent]. Colours that would make text hard to read cannot be selected. A button below them restores the defaults.
 
+=== Gradient
+The main background can be a gradient. The settings apply to the selected mode.
+
+|| Setting | Function
+| [gradient] | [plain]: one colour (default). [horizontal]: from top to bottom. [circular]: from the middle outwards.
+| [gradient colour] | The second colour, to which the main background changes. Not available with [plain].
+
+The gradient is shown in the main window, on the welcome screen, on the setup page and in the matrix windows. The accent and the note colours may shift slightly so that they can be read on both colours.
+
 == display-notes | Note colours
 Notes can have the colour of their track or a colour for each pitch. The key {n} and the button at the left of the chord row switch between them. The button is drawn in the colours that it switches to.
 

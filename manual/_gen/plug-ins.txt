@@ -11,6 +11,29 @@ On a drum track, [plug-in] offers the built-in drum synth and the hosted instrum
 == plugin-effect | Effects
 Plug-in effects are in the list of [add fx]. A plug-in in the effect list has the button [open editor]. A plug-in without a window plays with its own default sound.
 
+Audio Units open their own view. A unit without one gets a plain view of its parameters from the system.
+
+== plugin-controls | Controls for plug-ins and devices
+Plug-ins from other makers and MIDI devices can have a small set of controls in the inspector: two sliders, two pads and two buttons. Each control moves one or more parameters.
+
+1. Click [wire up controls] below the header of the plug-in, or below the settings of [midi out] at the top of the inspector.
+2. Select [gamepad controls]. The controls appear, and the mapping dialog opens.
+3. Drag a parameter from the list at the right onto a control, or click the parameter and then the control. [type to filter] searches the list.
+4. Set the range of each parameter with the two handles of its slider. If the lower handle is dragged past the upper one, the direction is reversed.
+5. Close the dialog with {esc}. [mapping] opens it again.
+
+FIG mapping | The mapping dialog of a MIDI device | A dialog with two sliders, two pads and two buttons at the upper left, below them the assigned parameters with range sliders, and at the right the list of all parameters with a filter field
+
+- All changes take effect at once.
+- A parameter can be on one control only. Dropped on another control, it moves there with its range.
+- The buttons [l1] and [r1] give the upper end of the range while they are held, and the lower end when released.
+- The gamepad button in the row lets the first <#gamepads:gamepad> play the controls: the sticks move the pads, the triggers the sliders.
+- The controls set the parameters of the plug-in or device itself. They can be automated, recorded and moved by the matrix like all other controls. The window of a plug-in follows them, and they follow the window.
+- The mapping is saved in the settings of the program, not in the project. It appears wherever the same plug-in or device is used. Changes to it are not undo steps.
+- [remove controls] in the menu of the row removes them.
+
+The built-in tg- devices have their own controls and do not show this row.
+
 == plugin-settings | Saving and automation
 The settings of a plug-in are saved with the project. Its parameters can be automated and can be targets of the matrix. If a plug-in is not installed on a computer, it is marked [(missing)].
 
