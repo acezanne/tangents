@@ -3,7 +3,7 @@
 // label (add the file's size there, e.g. 'universal · 48 mb').
 const DOWNLOADS = {
   version: '0.79 beta',
-  macos: { label: 'macos', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-macos-universal.zip', note: 'universal · 226 mb' },
+  macos: { label: 'macos', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-macos-universal.zip', note: 'universal · 227 mb' },
   windows: { label: 'windows', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-windows-x86_64.zip', note: 'x86_64 · 112 mb' },
   linux: { label: 'linux', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-linux-x86_64.tar.gz', note: 'x86_64 · 119 mb' },
 };
