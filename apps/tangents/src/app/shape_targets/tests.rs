@@ -141,3 +141,99 @@ fn a_moved_shape_plays_live_on_the_canvas_as_the_mixdown_has_it() {
     let _ = a.update(Message::Undo);
     assert_eq!(rendered(&a), mix);
 }
+
+/// `shape` alone on the canvas with `field` driven to `v` all along: what plays, and what the
+/// same shape set to that value by hand plays.
+fn driven_and_set(shape: &Shape, field: Field, v: f64) -> (Vec<NoteKey>, Vec<NoteKey>) {
+    let mut a = canvas_app(vec![shape.clone()]);
+    let base = a.canvas.shapes[0].clone();
+    step_row(&mut a, vec![target(base.id, field)], field.norm(v), field.norm(v));
+    assert_eq!(a.canvas.auto.len(), 1, "it moves");
+    let set = Shape { xf: base.xf.with(field, v), ..base };
+    let want = render(&a, &[set]);
+    (rendered(&a), want)
+}
+
+/// The same notes, their times to a few ticks (a row's values are not exact).
+fn same(a: &[NoteKey], b: &[NoteKey]) -> bool {
+    let near = |x: i64, y: i64| (x - y).abs() <= 3;
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.pitch == y.pitch && near(x.start, y.start) && near(x.length, y.length))
+}
+
+const MOVES: [(Field, f64); 4] = [(Field::Dx, 0.3), (Field::Dy, 5.0), (Field::Sx, 60.0), (Field::Sy, 150.0)];
+
+/// `shape` unlocked as the app has it, its second note then slid off the grid.
+fn freed(shape: Shape) -> Shape {
+    let a = canvas_app(vec![shape]);
+    let s = &a.canvas.shapes[0];
+    let free = crate::model::pulse::unlocked(s, &a.inst_scale(0), a.inst_steps(0), a.studio.total_ticks());
+    let from = a.notes_of(&free)[1].from;
+    crate::model::note_grips::moved_free(&free, from, from + 0.07)
+}
+
+#[test]
+fn an_unlocked_shape_keeps_its_notes_while_its_offset_or_scale_is_automated() {
+    use crate::model::wave::{Wave, WaveKind};
+    let curve = Shape::new(0, crate::model::shapes::smooth(&[Pt::new(0.0, 0.1), Pt::new(1.0, 3.2), Pt::new(2.5, 1.1)]));
+    let wave = Shape::of_wave(0, Wave::in_box(WaveKind::Sine, Pt::new(0.0, 0.1), Pt::new(2.5, 4.3), 1.0, 0));
+    for (what, s) in [("line", line(&[(0.0, 0.1), (2.5, 4.2)])), ("curve", curve), ("wave", wave)] {
+        let s = freed(s);
+        for (field, v) in MOVES {
+            let (got, want) = driven_and_set(&s, field, v);
+            assert!(want.len() > 2, "{what}: {want:?}");
+            assert!(same(&got, &want), "{what}, {field:?}: {got:?}, set by hand {want:?}");
+        }
+    }
+}
+
+#[test]
+fn an_unlocked_shapes_notes_each_take_the_automation_at_their_own_start() {
+    let s = freed(line(&[(0.0, 0.1), (3.0, 4.2)]));
+    let mut a = canvas_app(vec![s]);
+    let still = rendered(&a);
+    let id = a.canvas.shapes[0].id;
+    let half = a.arrangement_beats() / 2.0;
+    step_row(&mut a, vec![target(id, Field::Dy)], Field::Dy.norm(0.0), Field::Dy.norm(12.0));
+    let moved = rendered(&a);
+    assert_eq!(moved.len(), still.len());
+    let clear = |n: &NoteKey| (n.start as f64 / Q as f64 - half).abs() > 0.2;
+    for (n, was) in moved.iter().zip(&still).filter(|(_, w)| clear(w)) {
+        let up = if (was.start as f64) < half * Q as f64 { 0 } else { 12 };
+        assert_eq!((n.start, n.pitch), (was.start, was.pitch + up), "{moved:?} from {still:?}");
+    }
+    assert!(still.iter().any(|n| clear(n) && n.start as f64 > half * Q as f64) && still[0].start < Q);
+}
+
+#[test]
+fn a_note_removed_by_hand_stays_removed_while_its_shape_is_automated() {
+    let whole = line(&[(0.0, 0.1), (3.0, 4.2)]);
+    let gone = {
+        let mut a = canvas_app(vec![whole.clone()]);
+        a.view.shape_sel = vec![0];
+        assert!(a.remove_note(0, 1));
+        a.canvas.shapes[0].clone()
+    };
+    for (field, v) in [(Field::Dy, 5.0), (Field::Dx, 1.0)] {
+        let (got, want) = driven_and_set(&gone, field, v);
+        let (all, _) = driven_and_set(&whole, field, v);
+        assert!(same(&got, &want) && got.len() < all.len(), "{field:?}: {got:?}, set by hand {want:?}, whole {all:?}");
+    }
+    // Unlocked and deleted: gone whatever moves it. (Locked, a scale gives the shape other notes,
+    // and the mark counts only where one of them begins, by hand as by a row.)
+    let a = canvas_app(vec![freed(whole.clone())]);
+    let s = &a.canvas.shapes[0];
+    let fewer = crate::model::note_grips::deleted_free(s, &a.notes_of(s), 2);
+    for (field, v) in MOVES {
+        let (got, want) = driven_and_set(&fewer, field, v);
+        assert!(same(&got, &want) && got.len() + 1 == a.notes_of(s).len(), "{field:?}: {got:?}, set by hand {want:?}");
+    }
+}
+
+#[test]
+fn a_block_chord_keeps_its_notes_while_it_is_automated() {
+    let block = Shape::of_block(0, crate::model::block::Block::new(Pt::new(0.0, 0.0), Pt::new(2.0, 4.0)));
+    for (field, v) in MOVES {
+        let (got, want) = driven_and_set(&block, field, v);
+        assert!(!want.is_empty() && same(&got, &want), "{field:?}: {got:?}, set by hand {want:?}");
+    }
+}
