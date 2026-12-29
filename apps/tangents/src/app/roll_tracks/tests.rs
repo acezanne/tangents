@@ -533,3 +533,35 @@ fn the_recognised_chords_are_blocks_and_one_not_kept_offers_its_plus() {
     let _ = a.update(Message::Undo);
     assert_eq!(a.projects.meta.scratchpad, vec![c]);
 }
+
+#[test]
+fn a_kept_view_from_when_pitch_119_was_the_top_row_shows_the_same_rows() {
+    let (mut a, t) = with_roll();
+    let mut tracks = a.projects.meta.tracks.clone();
+    let mut s = settings::of(&tracks, t.0);
+    s.roll_view = Some((242.0, 4.0));
+    settings::put(&mut tracks, t.0, s);
+    a.projects.set_tracks(tracks);
+    let v = a.roll_view_of(t);
+    // Its top row was 119 - floor(242 / 4), its bottom one 119 - floor((242 + 189) / 4).
+    assert_eq!(shown(v, LANE_H), (12, 59));
+    a.set_roll_view(t, v);
+    assert_eq!(a.settings_of(t).roll_view, Some((242.0, 4.0)), "and is kept as it was");
+}
+
+#[test]
+fn a_lane_reaches_the_lowest_and_the_highest_notes_there_are() {
+    let (mut a, t) = with_roll();
+    a.set_roll_view(t, (0.0, 10.0));
+    assert_eq!(shown(a.roll_view_of(t), LANE_H).1, 127);
+    a.set_roll_view(t, (f32::MAX, 10.0));
+    assert_eq!(shown(a.roll_view_of(t), LANE_H).0, 0);
+    // The places along a plate's near edge are the notes under 12.
+    let clip = a.studio.roll_tracks()[0].clip;
+    let notes: Vec<(NoteKey, u8)> = [0u8, 11].map(|pitch| (NoteKey { pitch, start: 0, length: 120 }, 100)).to_vec();
+    let r = a.studio.action("t", |s, k| s.add_knocks(k, clip, &notes));
+    a.report(r);
+    lane(&mut a, t, RollInput::Control(LaneControl::Fit));
+    let (bottom, top) = shown(a.roll_view_of(t), LANE_H);
+    assert!(bottom <= 0 && top >= 11, "{bottom}..={top}");
+}

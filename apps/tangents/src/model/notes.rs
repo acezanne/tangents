@@ -9,9 +9,10 @@ use crate::model::grid::Steps;
 use crate::model::viewport::Viewport;
 use iced::{Point, Rectangle};
 
-/// Lowest and highest pitch the piano roll shows: C0..B8.
-pub const PITCH_MIN: u8 = 12;
-pub const PITCH_MAX: u8 = 119;
+/// Lowest and highest pitch the piano roll shows: every MIDI note (a contraption's knocks use the
+/// lowest and the highest, see `soundcraft_dsp::plugins::contraption::note_at`).
+pub const PITCH_MIN: u8 = 0;
+pub const PITCH_MAX: u8 = 127;
 /// Height of the bar-number ruler at the top of the piano roll.
 pub const RULER_H: f32 = 22.0;
 /// The grab zone at a note's right end that resizes it.

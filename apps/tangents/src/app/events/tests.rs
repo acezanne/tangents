@@ -331,6 +331,8 @@ fn knocks_are_kept_and_a_loop_of_them_strikes_the_contraption_knocked() {
     let struck = |a: &Tangents| hand(a, t).into_iter().map(|n| (n.0, n.2, n.3)).collect::<Vec<_>>();
     let want = vec![(0, note_at([0.1, 0.8]), 127), (2 * Q, EXCITER_NOTE, 64)];
     assert_eq!(struck(&a), want);
+    let (bottom, top) = crate::app::roll_tracks::shown(a.roll_view_of(t), a.lane_height(t));
+    assert!(want.iter().all(|n| (bottom..=top).contains(&i32::from(n.1))), "its lane opens on them: {bottom}..={top}");
     let device = (a.studio.channel_track(ch).unwrap(), Some(slot));
     assert_eq!((a.studio.knock_tracks(device), a.studio.knocked_by(t)), (vec![t], vec![device]), "the one knocked, no copy of it");
     assert_eq!(a.inst_pos(t), crate::app::inst_switch::Pos::Off, "silent itself");

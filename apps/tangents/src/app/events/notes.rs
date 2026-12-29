@@ -300,6 +300,10 @@ impl Tangents {
         self.studio.monitor_all();
         self.player.update_session(self.studio.engine.session_arc());
         self.edit_roll(t);
+        if of.is_some() {
+            // Knocks are places, not pitches near the key: the lane opens on them.
+            self.lane_control(t, crate::ui::piano_roll::LaneControl::Fit);
+        }
         Ok((t, self.track_name(t)))
     }
 

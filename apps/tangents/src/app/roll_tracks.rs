@@ -16,7 +16,7 @@ use crate::model::depth::Voiced;
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::harmony;
-use crate::model::notes::{NoteKey, PITCH_MAX, PITCH_MIN};
+use crate::model::notes::{NoteKey, PITCH_MAX};
 use crate::model::scales;
 use crate::model::settings;
 use crate::state::Focus;
@@ -49,6 +49,8 @@ pub const DEFAULT_ROWS: u8 = 19;
 /// Row heights a lane may have.
 const ROW_MIN: f32 = 4.0;
 const ROW_MAX: f32 = 28.0;
+/// The rows above the one a kept view's scroll counts from (pitch 119, once the top row).
+const ROWS_OVER_KEPT: f32 = (PITCH_MAX - 119) as f32;
 
 /// The lanes' own state (not in the document).
 #[derive(Default)]
@@ -125,7 +127,7 @@ pub fn default_view(root: u8, h: f32) -> (f32, f32) {
 
 /// The view showing pitches `lo..=hi` in a lane `h` tall.
 pub fn view_on(lo: u8, hi: u8, h: f32) -> (f32, f32) {
-    let (lo, hi) = (lo.max(PITCH_MIN), hi.min(PITCH_MAX).max(lo));
+    let hi = hi.min(PITCH_MAX).max(lo);
     let rows = f32::from(hi - lo + 1);
     let row_h = (h / rows).clamp(ROW_MIN, ROW_MAX);
     (f32::from(PITCH_MAX - hi) * row_h, row_h)
@@ -473,7 +475,8 @@ impl Tangents {
     /// Lane `t`'s view: its own, or the key's default octave.
     pub(super) fn roll_view_of(&self, t: TrackId) -> (f32, f32) {
         let h = self.lane_height(t);
-        self.settings_of(t).roll_view.unwrap_or_else(|| default_view(self.effective(t).root, h))
+        let kept = self.settings_of(t).roll_view.map(|(y, row_h)| (y + ROWS_OVER_KEPT * row_h, row_h));
+        kept.unwrap_or_else(|| default_view(self.effective(t).root, h))
     }
 
     pub(super) fn lane_height(&self, t: TrackId) -> f32 {
@@ -483,13 +486,13 @@ impl Tangents {
     pub(super) fn set_roll_view(&mut self, t: TrackId, v: (f32, f32)) {
         let h = self.lane_height(t);
         let row_h = v.1.clamp(ROW_MIN, ROW_MAX);
-        let v = (v.0.clamp(0.0, max_scroll(row_h, h)), row_h);
+        let kept = (v.0.clamp(0.0, max_scroll(row_h, h)) - ROWS_OVER_KEPT * row_h, row_h);
         let mut tracks = self.projects.meta.tracks.clone();
         let mut s = settings::of(&tracks, t.0);
-        if s.roll_view == Some(v) {
+        if s.roll_view == Some(kept) {
             return;
         }
-        s.roll_view = Some(v);
+        s.roll_view = Some(kept);
         settings::put(&mut tracks, t.0, s);
         self.projects.set_tracks(tracks);
     }

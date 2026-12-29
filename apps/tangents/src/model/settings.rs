@@ -176,8 +176,8 @@ pub struct TrackSettings {
     /// note). A setting of the moment, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_snap: Option<PartSnap>,
-    /// A piano roll instrument's lane view: its vertical scroll and row height (none: the key's
-    /// default octave). A view setting, not an undo step.
+    /// A piano roll instrument's lane view: its vertical scroll, from the top of pitch 119's row
+    /// (negative above it), and row height (none: the key's default octave). A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roll_view: Option<(f32, f32)>,
     /// A piano roll instrument's MIDI input: none (every input), a port's name, or "" (no input).
