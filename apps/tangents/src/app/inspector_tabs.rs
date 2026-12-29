@@ -1,5 +1,6 @@
 //! The inspector's sound and fx: under the head's three-way switch two tabs
-//! (`ui::section_tabs`, in thirds of the row), "sound" (the sound
+//! (`ui::section_tabs`, in thirds of the row), the sound's ("audio" on an audio track,
+//! "instrument" on every other: the sound
 //! chooser, the instrument's or drum sampler's panels, an audio track's playback, a group's
 //! submixer, main's aux returns) and "fx" (the channel's effects); with one chosen only that
 //! side's content is built (the other's slot an empty one, so the widget tree keeps its
@@ -28,6 +29,7 @@
 
 use super::panel::MIN_CENTRAL_W;
 use super::{Message, Tangents};
+use crate::model::mix::Channel;
 use crate::ui::flame::{Flame, flame};
 use crate::ui::section_tabs::{self, Rest, Tabs};
 use crate::ui::theme::{self, Typeset as _};
@@ -44,9 +46,11 @@ pub enum InspTab {
 }
 
 impl InspTab {
-    pub fn label(self) -> &'static str {
+    /// Its word: the sound's says what the channel sounds with.
+    pub fn label(self, ch: Channel) -> &'static str {
         match self {
-            InspTab::Sound => "sound",
+            InspTab::Sound if matches!(ch, Channel::Audio(_)) => "audio",
+            InspTab::Sound => "instrument",
             InspTab::Fx => "fx",
         }
     }
@@ -272,7 +276,8 @@ impl Tangents {
     // ---- the tabs ---------------------------------------------------------------------------
 
     fn insp_tabs(&self) -> Tabs<'static> {
-        Tabs { left: InspTab::Sound.label(), right: InspTab::Fx.label(), rest: self.insp_rest(), both: false }
+        let ch = self.tab();
+        Tabs { left: InspTab::Sound.label(ch), right: InspTab::Fx.label(ch), rest: self.insp_rest(), both: false }
     }
 
     /// The tabs, full width (their thirds: sound, between them, fx), and in two columns the
@@ -304,7 +309,11 @@ impl Tangents {
             .padding(0)
             .style(theme::icon_button(on))
             .on_press(Message::Insp(InspMsg::HotColumn));
-        crate::ui::audio_header::tip(b.into(), if on { "hotspots: back to sound beside fx" } else { "hotspots: in the left column, for good" })
+        let back = match InspTab::Sound.label(self.tab()) {
+            "audio" => "hotspots: back to audio beside fx",
+            _ => "hotspots: back to instrument beside fx",
+        };
+        crate::ui::audio_header::tip(b.into(), if on { back } else { "hotspots: in the left column, for good" })
     }
 
     /// A description behind an info icon (see `ui::info`), by `key`: the icon for its row's end,

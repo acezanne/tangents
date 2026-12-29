@@ -141,7 +141,7 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// The specimen: a name, a label and a value in their roles, the alphabet and the digits.
 fn specimen<'a>() -> Element<'a, Message> {
     let col = column![
-        text("drum sampler · tg-808").type_size(TEXT_MD).font(theme::name()).color(theme::text()),
+        text("tg-drums · tg-808").type_size(TEXT_MD).font(theme::name()).color(theme::text()),
         text("output · system default").type_size(TEXT_SM).color(theme::text_dim()),
         text("2.00 khz · 132 bpm").type_size(TEXT_MD).font(theme::light()).color(theme::text()),
         text("abcdefghijklmnopqrstuvwxyz 0123456789").type_size(TEXT_SM).color(theme::text_dim()),

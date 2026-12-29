@@ -220,6 +220,8 @@ fn the_sound_tab_has_the_sound_and_the_fx_tab_the_effects_for_every_kind_of_trac
         let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Sound)));
         let s = seen(&mut look);
         assert_eq!(count(&s, sound_word), 1, "{setup}: the sound tab shows its {sound_word:?} once");
+        let audio = matches!(setup, "msg=multi-mixer" | "msg=rec");
+        assert_eq!((count(&s, "AUDIO"), count(&s, "INSTRUMENT")), if audio { (1, 0) } else { (0, 1) }, "{setup}: the tab says what it holds");
         assert_eq!(count(&s, "FX"), 1, "{setup}: only the tab's word (the switch's, in capitals), no effects");
         assert_eq!(count(&s, "tg-space"), 0, "{setup}: no effect in the sound tab");
         let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
@@ -513,7 +515,7 @@ fn the_switch_is_laid_out_in_thirds_at_both_sizes() {
             return;
         };
         let s = seen(&mut look);
-        let Some((l, r)) = row_centres(&s, "SOUND", "FX") else { panic!("{size}: the switch's words in one row") };
+        let Some((l, r)) = row_centres(&s, "INSTRUMENT", "FX") else { panic!("{size}: the switch's words in one row") };
         // Each word centred in its third: a row 1.5 times their distance wide, starting a
         // sixth of it before the left word's centre.
         let w = 1.5 * (r - l);
@@ -615,7 +617,7 @@ fn in_two_columns_the_switch_spans_both_and_each_word_is_centred_over_its_column
     assert!((band.x + band.width - (right.x + right.width - R)).abs() < 1.5, "to the right column's content edge: {band:?} {right:?}");
     let word = |w: &str| *find(&s, w).unwrap_or_else(|| panic!("{w}"));
     let centre = |c: Rectangle| c.x + (c.width - R) / 2.0;
-    assert!((word("SOUND").center_x() - centre(left)).abs() < 1.5, "SOUND over the sound column: {} vs {}", word("SOUND").center_x(), centre(left));
+    assert!((word("INSTRUMENT").center_x() - centre(left)).abs() < 1.5, "INSTRUMENT over the sound column: {} vs {}", word("INSTRUMENT").center_x(), centre(left));
     assert!((word("FX").center_x() - centre(right)).abs() < 1.5, "FX over the fx column: {} vs {}", word("FX").center_x(), centre(right));
     assert_eq!(count(&s, "fx"), 1, "no heading over the fx column: only the chain's own caption");
 }
@@ -664,7 +666,7 @@ fn main_has_no_switch_its_inserts_show_and_its_aux_sends_stay_reachable() {
         step(&mut look, "msg=tab:main");
         let s = seen(&mut look);
         assert_eq!(look.app.tab(), Channel::Main);
-        assert!(count(&s, "SOUND") == 0 && count(&s, "FX") == 0 && s.bands.is_empty(), "two {two}: no switch");
+        assert!(count(&s, "INSTRUMENT") == 0 && count(&s, "FX") == 0 && s.bands.is_empty(), "two {two}: no switch");
         for (w, n) in [("inserts", 1), ("mastering preview", 1), ("add fx", 2), ("aux sends", 1), ("aux 1", 1), ("aux 2", 1)] {
             assert_eq!(count(&s, w), n, "two {two}: {w}");
         }
@@ -732,7 +734,7 @@ fn each_third_of_the_tabs_is_a_target_over_its_whole_area() {
     };
     let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
     let s = seen(&mut look);
-    let (l, r) = (*find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
+    let (l, r) = (*find(&s, "INSTRUMENT").unwrap_or_else(|| panic!("INSTRUMENT")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
     let y = l.center_y();
     let mid = (l.center_x() + r.center_x()) / 2.0;
     for x in [l.center_x(), mid, r.center_x()] {
@@ -749,7 +751,7 @@ fn each_third_of_the_tabs_is_a_target_over_its_whole_area() {
     step(&mut look, "msg=insp:two");
     // A word over its column: that side alone again.
     let s = seen(&mut look);
-    let l = *find(&s, "SOUND").unwrap_or_else(|| panic!("SOUND"));
+    let l = *find(&s, "INSTRUMENT").unwrap_or_else(|| panic!("INSTRUMENT"));
     step(&mut look, &format!("click={},{}", l.center_x(), l.center_y()));
     assert_eq!((look.app.insp_rest(), look.app.two_cols()), (Rest::Left, false));
 }

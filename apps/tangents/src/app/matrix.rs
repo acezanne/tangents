@@ -1003,8 +1003,8 @@ impl Tangents {
 
 /// A plugin's short name for labels.
 pub(super) fn plugin_name(id: &str) -> String {
-    if id == crate::studio::SYNTH {
-        return crate::studio::SYNTH_NAME.into();
+    if id == crate::studio::SYNTH || id == crate::model::drums::DRUM_SAMPLER {
+        return crate::studio::shown_name(id, id);
     }
     soundcraft_dsp::plugin_info(id)
         .map(|i| i.short_name.to_lowercase())

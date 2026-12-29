@@ -30,7 +30,7 @@ const REACH: f32 = 28.0;
 /// The id of [`over`]'s row (what the window's geometry tests measure).
 pub const ROW_ID: &str = "section-tabs.row";
 /// A word's cell in [`over`] (its word centred in it).
-const WORD_CELL: f32 = 72.0;
+const WORD_CELL: f32 = 96.0;
 
 /// The side chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

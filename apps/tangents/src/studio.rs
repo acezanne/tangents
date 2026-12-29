@@ -61,11 +61,19 @@ pub const SYNTH: &str = "subtractive_synth";
 /// Its name wherever tangents shows it, beside its siblings tg-mid and tg-piano (the engine's
 /// is "Subtractive Synth"; the plugin id above stays, so projects open as they were).
 pub const SYNTH_NAME: &str = "tg-synth";
+/// The built-in drum sampler's name wherever tangents shows it (the engine's is "Drum Sampler";
+/// its plugin id stays, so projects open as they were).
+pub const DRUMS_NAME: &str = "tg-drums";
 pub const SYNTH_TRACK: &str = "synth";
 
-/// A built-in instrument's name as tangents shows it (lowercase; the synth's is [`SYNTH_NAME`]).
+/// A built-in instrument's name as tangents shows it (lowercase; the synth's is [`SYNTH_NAME`],
+/// the drum sampler's [`DRUMS_NAME`]).
 pub fn shown_name(id: &str, name: &str) -> String {
-    if id == SYNTH { SYNTH_NAME.to_string() } else { name.to_lowercase() }
+    match id {
+        SYNTH => SYNTH_NAME.to_string(),
+        crate::model::drums::DRUM_SAMPLER => DRUMS_NAME.to_string(),
+        _ => name.to_lowercase(),
+    }
 }
 pub const DRUM_TRACK: &str = "drums";
 /// The most tracks of every kind together (instruments, drum tracks, audio tracks; the main
