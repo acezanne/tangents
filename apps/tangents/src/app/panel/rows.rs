@@ -33,11 +33,15 @@ use soundcraft_engine::model::TrackId;
 /// tg-basics' side switch's dot (see [`Tangents::basics_sides`]).
 const DOT: f32 = 4.0;
 /// Between a row's header and its controls, and between rows.
-const HEAD_GAP: f32 = 6.0;
-const ROW_GAP: f32 = 12.0;
+const HEAD_GAP: f32 = 4.0;
+const ROW_GAP: f32 = 8.0;
+/// A header's line, tall enough to hit: all of it but its buttons folds the row.
+const HEAD_H: f32 = 20.0;
 /// The header's glyphs (the flame, the chevron) and the room round them.
 const HEAD_GLYPH: f32 = 11.0;
 const HEAD_PAD: f32 = 2.0;
+/// The room round an effect's switch's light that switches it too.
+const SWITCH_PAD: f32 = 5.0;
 /// The drum sampler's pad level fader's width and height.
 const PAD_W: f32 = 18.0;
 
@@ -68,9 +72,10 @@ fn glyph<'a>(g: Element<'a, Message>, m: Message) -> Element<'a, Message> {
     button(container(g).center(HEAD_GLYPH)).padding(HEAD_PAD).style(theme::icon_button(false)).on_press(m).into()
 }
 
-/// A row's header: `lead` (its words, or an effect's switch), a hairline, `extras`, the flame
-/// (`hot`: lit) and the chevron (`open`), which sends `fold`.
-/// (A chain's row is dragged by its first two parts: see `ui::fx_chain`.)
+/// A row's header: `lead` (its words, or an effect's switch and name), a hairline, `extras`, the
+/// flame (`hot`: lit) and the chevron (`open`), and under them, folded, its line (`under`: see
+/// `summary`). Wherever none of its buttons is, a click sends `fold`.
+/// (A chain's row is dragged by its first two parts: see `ui::fx_chain`, which reads this shape.)
 pub(in crate::app) fn row_head<'a>(
     lead: Element<'a, Message>,
     extras: Vec<Element<'a, Message>>,
@@ -78,17 +83,19 @@ pub(in crate::app) fn row_head<'a>(
     hot: bool,
     open: bool,
     fold: Message,
+    under: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let f = flame(if hot { Flame::On } else { Flame::Off(theme::text_faint()) }, HEAD_GLYPH);
     let f = tip(glyph(f, Message::Hot(HotMsg::Flame(key))), if hot { "remove from hotspots" } else { "add to hotspots" });
     let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, HEAD_GLYPH, theme::text_dim());
-    let chevron = tip(glyph(chevron, fold), if open { "collapse" } else { "expand" });
-    let mut r = row![lead, hairline()].spacing(6).align_y(Alignment::Center);
+    let chevron = tip(container(container(chevron).center(HEAD_GLYPH)).padding(HEAD_PAD), if open { "collapse" } else { "expand" });
+    let mut r = row![lead, hairline()].spacing(6).height(HEAD_H).align_y(Alignment::Center);
     for e in extras {
         r = r.push(e);
     }
+    let bar = column![r.push(row![f, chevron].spacing(0))].push(under);
     // The glyphs' grounds hang into the margin: the chevron's glyph on the inspector's edge.
-    hang(r.push(row![f, chevron].spacing(0)), 0.0, HEAD_PAD)
+    hang(button(bar).padding(0).width(Length::Fill).style(theme::bare).on_press(fold), 0.0, HEAD_PAD)
 }
 
 /// A header's words.
@@ -167,7 +174,8 @@ impl Tangents {
         let (ch, hot_row) = (s.ch, s.hot);
         let wrap = move |e: Element<'a, Message>| -> Element<'a, Message> { if hot_row { e.map(move |m| via(ch, m)) } else { e } };
         let (lead, extras) = self.row_lead(s, kind);
-        let head = row_head(wrap(lead), extras.into_iter().map(wrap).collect(), key, hot, open, fold);
+        let under = (!open).then(|| self.summary_line(s, kind));
+        let head = row_head(wrap(lead), extras.into_iter().map(wrap).collect(), key, hot, open, fold, under);
         let mut col = column![head].spacing(HEAD_GAP).width(Length::Fill);
         // Its controls' messages say which row they came from (auto-automate's lane opens
         // under it); the lane's slot is always there, closed (see `autoauto`).
@@ -176,6 +184,16 @@ impl Tangents {
             let slot = self.auto_slot(&at);
             let body = wrap(self.row_body(s, kind)).map(move |m| Message::InRow(at.clone(), Box::new(m)));
             col = col.push(column![body, slot].spacing(0));
+        }
+        // An effect's output parts it from the next.
+        let out = match kind {
+            RowKind::Fx(slot, _) => Some((s.ch, *slot)),
+            RowKind::Aux(n) => Some((Channel::Aux(*n), 0)),
+            _ => None,
+        };
+        if let Some((ch, slot)) = out {
+            let level = self.studio.channel_track(ch).map(|t| self.meters.fx_out(t, slot)).unwrap_or_default();
+            col = col.push(self.level_line(level, ch, "output"));
         }
         super::unfolding(name, open, col)
     }
@@ -200,13 +218,11 @@ impl Tangents {
                 let name = if s.hot && self.studio.on_chain_b(s.ch, slot) { format!("{name} · b") } else { name };
                 let press = if send { Message::Mix(MixMsg::BasicsSet(s.ch, slot, "send.bypass", if bypass { 0.0 } else { 1.0 })) } else { Message::Mix(MixMsg::Bypass(slot)) };
                 let lit = if send { self.channel_color(Channel::Aux(0)) } else { theme::accent() };
-                // The effect's name is its on/off switch (lit: it plays; hollow: bypassed).
-                let title = button(
-                    row![controls::led(!bypass, lit, true), text(name).type_size(TEXT_SM).wrapping(text::Wrapping::None)].spacing(5).align_y(Alignment::Center),
-                )
-                .padding([1, 4])
-                .style(controls::toggle_style(!bypass))
-                .on_press(press);
+                // Its on/off switch is the light alone (lit: it plays; hollow: bypassed); its
+                // name folds it, as the rest of the header.
+                let switch = button(controls::led(!bypass, lit, true)).padding(SWITCH_PAD).style(controls::toggle_style(!bypass)).on_press(press);
+                let name = text(name).type_size(TEXT_SM).color(if bypass { theme::text_faint() } else { theme::text() }).wrapping(text::Wrapping::None);
+                let title = row![tip(switch, if bypass { "switch on" } else { "switch off" }), name].spacing(1).align_y(Alignment::Center);
                 let mut extras = Vec::new();
                 if sends {
                     extras.push(self.basics_sides(s.ch, slot));
@@ -228,7 +244,7 @@ impl Tangents {
                 // the channel's side, stay).
                 let bin = glyph(icon(Icon::Trash, HEAD_GLYPH, theme::text_faint()), Message::Mix(if send { MixMsg::BasicsResetSend(s.ch, slot) } else { MixMsg::RemoveFx(slot) }));
                 extras.push(if send { tip(bin, "send side back to its defaults") } else { bin });
-                (hang(title, 4.0, 0.0), extras)
+                (hang(title, SWITCH_PAD, 0.0), extras)
             }
             RowKind::Aux(n) => {
                 let bin = glyph(icon(Icon::Trash, HEAD_GLYPH, theme::text_faint()), Message::Mix(MixMsg::ClearAux(*n)));

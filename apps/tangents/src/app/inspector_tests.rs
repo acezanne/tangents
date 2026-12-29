@@ -297,8 +297,12 @@ fn a_drum_pads_dot_chooses_it_and_its_line_drops_from_the_chosen_dot_only() {
         if h < 800.0 {
             look.step(&format!("wheel={},{},-2.8", list.x + list.width - 2.0, list.y + 40.0)).unwrap();
         }
-        // From the panel's foot up: the first click that chooses hh is its dot.
-        let mut y = h - 30.0;
+        // From the chosen pad's header up (a click on it folds it): the first click that chooses
+        // hh is its dot.
+        let w = where_(&mut look);
+        let scrolled = w.list.expect("the inspector's list").1.y;
+        let head = w.texts.iter().find(|(t, _)| t.starts_with("bd · ")).map(|(_, r)| r.y - scrolled).expect("bd's panel");
+        let mut y = f32::min(h - 30.0, head - 5.0);
         while y > 200.0 && look.app.view.pad != hh {
             look.step(&format!("click={},{y}", col(hh))).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(400));

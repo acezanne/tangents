@@ -15,6 +15,7 @@ pub mod basics;
 pub mod brick;
 pub mod brick_bands;
 pub mod canvas;
+pub mod level_line;
 pub mod links;
 pub mod lit;
 pub mod note_links;

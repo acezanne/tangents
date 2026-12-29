@@ -238,16 +238,15 @@ fn keys_name_the_slot_they_followed() {
 }
 
 /// Through the real widgets (a headless window; skipped where there is no GPU): the drag of a
-/// header moves it, a click on its name only switches it. (Scrolled to the fx tab's end; the
-/// points are the saturator's header's line, found, and the rows under it.)
+/// header moves it, a click on its light only switches it. (Scrolled to the fx tab's end, the
+/// window tall enough for all three rows there; the points are down from the saturator's header.)
 #[test]
 fn a_header_dragged_moves_its_effect_and_a_click_does_not() {
     let Ok(mut l) = crate::look::Look::new(Tangents::boot(None)) else { return };
-    for s in ["size=960x640", "msg=fx-chain", "msg=insp:fx", "wheel=780,500,-60"] {
+    for s in ["size=960x760", "msg=fx-chain", "msg=insp:fx", "wheel=780,500,-60"] {
         l.step(s).unwrap();
     }
-    // The saturator's header's line (the points below were laid out with it at 486).
-    let y = {
+    let texts = |l: &mut crate::look::Look, name: &str| {
         // The texts, and the inspector's scroll (texts in it are reported where they would be
         // unscrolled).
         struct Texts(Vec<(String, iced::Rectangle)>, f32);
@@ -273,32 +272,34 @@ fn a_header_dragged_moves_its_effect_and_a_click_does_not() {
         }
         let mut t = Texts(Vec::new(), 0.0);
         l.operate(&mut t);
-        let y = t.0.iter().find(|(s, _)| s == "saturator").map(|(_, r)| r.center_y()).expect("the saturator's header");
+        let y = t.0.iter().find(|(s, _)| s == name).map(|(_, r)| r.center_y()).expect("its header");
         (y - t.1).round()
     };
-    let dy = y - 486.0;
-    let at = |x: f32, y: f32| format!("{x},{}", y + dy);
+    // The first header's line, and a folded row's height with the gap after it.
+    let y = texts(&mut l, "saturator");
+    let step = texts(&mut l, "eq 1-band") - y;
+    let at = |x: f32, rows: f32| format!("{x},{}", y + rows * step);
     let names = |l: &crate::look::Look| -> Vec<String> { l.app.studio.effects(CH).into_iter().map(|f| f.plugin).skip_while(|p| p == "tg-basics").collect() };
     assert_eq!(names(&l), ["saturator", "eq_1band", "phaser"]);
-    // A click on the saturator's name: bypassed, not moved.
-    l.step(&format!("click={}", at(680.0, 486.0))).unwrap();
+    // A click on the saturator's light: bypassed, not moved.
+    l.step(&format!("click={}", at(645.0, 0.0))).unwrap();
     assert_eq!(names(&l), ["saturator", "eq_1band", "phaser"]);
     let sat = l.app.studio.effects(CH).into_iter().find(|f| f.plugin == "saturator").unwrap();
     assert!(sat.bypass, "the click switched it (the header at {y})");
     // Its header dragged below the phaser.
-    l.step(&format!("drag={},{}", at(720.0, 486.0), at(720.0, 557.0))).unwrap();
+    l.step(&format!("drag={},{}", at(720.0, 0.0), at(720.0, 2.4))).unwrap();
     assert_eq!(names(&l), ["eq_1band", "phaser", "saturator"]);
     // From the grip at once; escape cancels a drag.
-    l.step(&format!("hold={},{}", at(633.0, 486.0), at(633.0, 552.0))).unwrap();
+    l.step(&format!("hold={},{}", at(633.0, 0.0), at(633.0, 2.4))).unwrap();
     l.step("key=escape").unwrap();
     l.step("release").unwrap();
     assert_eq!(names(&l), ["eq_1band", "phaser", "saturator"]);
     // A right click on a header: its menu.
-    l.step(&format!("rclick={}", at(720.0, 516.0))).unwrap();
+    l.step(&format!("rclick={}", at(720.0, 1.0))).unwrap();
     let menu = l.app.ctx.menu.as_ref().map(|m| format!("{:?}", m.kind));
     assert_eq!(menu.as_deref(), Some("Fx { ch: Inst(0), slot: 1 }"), "the phaser's menu (slot 1 after the move)");
     let at = l.app.ctx.menu.as_ref().unwrap().at;
-    assert_eq!((at.x, at.y), (720.0, 516.0 + dy), "where the click was in the window (not in the scrolled content)");
+    assert_eq!((at.x, at.y), (720.0, y + step), "where the click was in the window (not in the scrolled content)");
 }
 
 
@@ -385,11 +386,18 @@ fn an_open_effect_is_dragged_by_its_header_and_never_by_its_body() {
     }
     // The header's chevron and its name still click.
     click(&mut l, right - 1.0, head);
-    assert!(row_at(&mut l, &key).height < 40.0, "folded");
+    assert!(row_at(&mut l, &key).height < 60.0, "folded");
     click(&mut l, right - 1.0, head);
     assert!(row_at(&mut l, &key).height > 200.0, "open again");
-    click(&mut l, 30.0, head);
-    assert!(l.app.studio.insert(CH, slot).unwrap().bypass, "its name switched it");
+    // So do its name, its line and, folded, the line under them.
+    for (x, y, folded) in [(30.0, head, true), (95.0, 27.0, false), (95.0, head, true), (30.0, head, false)] {
+        click(&mut l, x, y);
+        assert_eq!(row_at(&mut l, &key).height < 60.0, folded, "a click at {x},{y}");
+    }
+    assert!(!l.app.studio.insert(CH, slot).unwrap().bypass, "none of them switched it");
+    click(&mut l, 4.0, head);
+    assert!(l.app.studio.insert(CH, slot).unwrap().bypass, "its light switched it");
+    assert!(row_at(&mut l, &key).height > 200.0, "and did not fold it");
     assert_eq!(chain(&l.app), was);
     // Its header dragged, by the line and by the name: moved.
     for x in [95.0, 30.0] {

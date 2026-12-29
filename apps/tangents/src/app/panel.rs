@@ -28,7 +28,7 @@ use super::bind::pad_press;
 use super::hotspots::{HotMsg, RowKind};
 use super::mixer::{MixMsg, Target, TuneKey};
 use crate::app::{Message, Part};
-use crate::model::mix::{Channel, db_text, db_to_pos, pan_text, send_db, send_text};
+use crate::model::mix::{Channel, Meter, db_text, db_to_pos, pan_text, send_db, send_text};
 use crate::state::Popup;
 use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
@@ -1065,6 +1065,8 @@ impl Tangents {
         let off = matches!(ch, Channel::Inst(_) | Channel::Roll(_))
             && self.studio.channel_track(ch).is_some_and(|t| self.inst_pos(t) == super::inst_switch::Pos::Off);
         let rows = self.inspector_rows(&s, &if off { Vec::new() } else { self.sound_rows(ch) });
+        // What it puts out, closing its panel: what goes into its effects.
+        let rows: Element<'_, Message> = column![rows, self.level_line(self.meters.sound(s.track), ch, "output")].spacing(8).into();
         if !matches!(ch, Channel::Inst(_) | Channel::Roll(_)) {
             return rows;
         }
@@ -1245,13 +1247,13 @@ impl Tangents {
             let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &kinds), None, move |from, to, _| mix(MixMsg::MoveFx(ch, from, to)), on_menu);
             // A drum track has two chains, one shown (see `drum_fx`).
             let head = if matches!(ch, Channel::Drums | Channel::DrumTrack(_)) { self.chain_head(ch) } else { caption("fx") };
-            return column![head, container(rows).padding(space), self.add_fx_row(false)].spacing(6).into();
+            return column![head, self.fx_input(ch), container(rows).padding(space), self.add_fx_row(false)].spacing(6).into();
         }
         let place = |from, to, mastering| mix(MixMsg::PlaceFx(from, to, mastering));
         // A mixdown's own chain is mastering only (see `mastering_panel`).
         if self.page_scoped() {
             let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &kinds), None, move |from, to, _| place(from, to, true), on_menu);
-            return column![container(rows).padding(space), self.add_fx_row(true)].spacing(6).into();
+            return column![self.fx_input(ch), container(rows).padding(space), self.add_fx_row(true)].spacing(6).into();
         }
         // Main's: its inserts, a thin line, its mastering preview (see `soundcraft_mix::mastering`).
         let (inserts, mastering) = kinds.split_at(self.studio.main_inserts().min(kinds.len()));
@@ -1259,7 +1261,18 @@ impl Tangents {
         let between = column![self.add_fx_row(false), line, caption("mastering preview")].spacing(6).width(Length::Fill);
         let rows = self.rows_after(self.rows_after(Column::new(), &s, inserts).push(between), &s, mastering);
         let rows = crate::ui::fx_chain::chain(rows, Some(inserts.len()), place, on_menu);
-        column![caption("inserts"), container(rows).padding(space), self.add_fx_row(true)].spacing(6).into()
+        column![caption("inserts"), self.fx_input(ch), container(rows).padding(space), self.add_fx_row(true)].spacing(6).into()
+    }
+
+    /// What goes into `ch`'s effects (on a drum track the chain shown's), over them.
+    fn fx_input(&self, ch: Channel) -> Element<'_, Message> {
+        let level = self.studio.channel_track(ch).map(|t| self.meters.fx_in(t, self.shows_chain_b(ch))).unwrap_or_default();
+        self.level_line(level, ch, "fx input")
+    }
+
+    /// A level across the panel in `ch`'s colour (see `ui::level_line`); `says`: its tip.
+    fn level_line(&self, level: Meter, ch: Channel, says: &'static str) -> Element<'_, Message> {
+        crate::ui::audio_header::tip(crate::ui::level_line::view(level, self.channel_color(ch)), says)
     }
 
     /// The chain's last row, also when it is empty: a whole row as tall as the chord lane's
@@ -1552,9 +1565,20 @@ impl Tangents {
         };
         let values = pad.values();
         col = col.push(pads::alone(None, self.bound_pad(self.fx_axes(ch, slot, &["size", "decay"]), None, |on| crate::ui::space::view(pad, on), move |i| mix(MixMsg::Space(ch, slot, i))), values, self.pad_side(false)));
-        let skip = ["space", "size", "decay"];
-        col = col.push(self.faders(&SPACE_INFO, &skip, |p| self.studio.fx_param(ch, slot, p.id), Target::Fx(ch, slot), ch));
-        col.into()
+        // The others in one row, each an equal share of it.
+        let shown: Vec<&'static ParamInfo> = SPACE_INFO.params.iter().filter(|p| !["space", "size", "decay"].contains(&p.id)).collect();
+        let w = (pads::inner(self.pane_w()) / shown.len().max(1) as f32).floor();
+        let target = Target::Fx(ch, slot);
+        let mut faders = Row::new();
+        for p in shown {
+            let v = self.moved_or(&self.param_press(target, p.id, ch), 0, self.studio.fx_param(ch, slot, p.id).unwrap_or(p.default));
+            // (Its whole name is wider than its share.)
+            let label = if p.id == "pre_delay" { "pre".into() } else { p.name.to_lowercase() };
+            let mut f = param_fader(p, v, &label);
+            f.width = w;
+            faders = faders.push(self.param_bound(target, p.id, ch, f));
+        }
+        col.push(faders).into()
     }
 
     /// tg-dub: the mode chooser, sync and hold; the pad (rate across, intensity up) over the
@@ -2565,6 +2589,7 @@ pub(in crate::app) mod noise;
 pub(in crate::app) mod piano;
 pub(in crate::app) mod pop;
 mod rows;
+mod summary;
 
 /// The inspector's row width less its content's: the panel's margins, the scroll room.
 const INSPECTOR_CHROME: f32 = 40.0;

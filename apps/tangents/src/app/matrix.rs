@@ -688,6 +688,15 @@ impl Tangents {
         out
     }
 
+    /// The parameters of `slot` of track `track` the matrix drives now, by id.
+    pub(super) fn matrix_params(&self, track: u64, slot: &Slot) -> Vec<String> {
+        let ids = self.matrix_reach(track).flat_map(|(_, links)| links).filter_map(|t| match &t.what {
+            What::Param { slot: s, param } if s == slot => Some(param.clone()),
+            _ => None,
+        });
+        ids.collect()
+    }
+
     /// A target's parameter's name, cheaply (no list of offers built): "volume", "send 1",
     /// "cutoff", "velocity 36".
     pub(super) fn param_name(&self, target: &Target) -> String {

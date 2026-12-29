@@ -183,6 +183,11 @@ impl Tangents {
         r.into()
     }
 
+    /// What audio track `t` is, in words.
+    pub(super) fn audio_words(&self, t: TrackId) -> Option<String> {
+        self.audio_of(t).map(|a| self.audio_what(a))
+    }
+
     /// The inspector's playback section: loop or one-shot. A loop's waveform first (its ends
     /// and middle dragged), what it plays and "fit arrangement" under it; then one grid, a
     /// label column and a control column every control starts on: plays as, length (and its

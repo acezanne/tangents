@@ -398,7 +398,8 @@ fn flip(set: &mut std::collections::BTreeSet<String>, key: String) {
 }
 
 /// The look's steps (see `look`): `hotspots` (the tab), `inspect:<channel>` (its inspector),
-/// `add-fx:<channel>:<plugin>` (an effect added to it), `hotspot:<channel>:<row>` (a row's
+/// `add-fx:<channel>:<plugin>` (an effect added to it), `fx-auto:<channel>:<n>:<param>` (its
+/// n-th effect's parameter given a lane), `hotspot:<channel>:<row>` (a row's
 /// flame), `collapse:<channel>:<row>` (its fold in its inspector), `hot-collapse:<channel>`
 /// and `hot-collapse:<channel>:<row>` (a group's or a row's fold in the hotspots panel).
 /// A channel: `i0` (an instrument), `a0` (an audio track, top first), `d0` (a drum track,
@@ -415,6 +416,16 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         let Some(ch) = look_channel(app, chan) else { return Some(false) };
         let _ = app.update(Message::Mix(super::mixer::MixMsg::Tab(ch)));
         let _ = app.update(Message::Mix(super::mixer::MixMsg::AddFx(plugin.into())));
+        return Some(true);
+    }
+    if what == "fx-auto" {
+        let mut at = rest.split(':');
+        let ch = at.next().and_then(|c| look_channel(app, c));
+        let fx = at.next().and_then(|n| n.parse::<usize>().ok()).and_then(|n| app.studio.effects(ch?).into_iter().nth(n));
+        let param = fx.as_ref().and_then(|f| soundcraft_dsp::plugin_info(&f.plugin)?.param(at.next()?));
+        let (Some(ch), Some(fx), Some(p)) = (ch, fx, param) else { return Some(false) };
+        let r = app.studio.action("look", |s, k| s.write_fx_point(k, (ch, fx.slot), p.id, 0, p.from_normalized(0.7), None));
+        app.report(r);
         return Some(true);
     }
     if what == "inspect" {

@@ -1008,6 +1008,11 @@ pub fn icon_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style
     }
 }
 
+/// A whole header that is pressed: nothing of its own drawn.
+pub fn bare(_theme: &Theme, _status: button::Status) -> button::Style {
+    plain(None, text_dim(), None, 0.0)
+}
+
 /// A tool in the rail: lit with the accent when chosen.
 pub fn tool_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

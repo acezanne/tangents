@@ -441,6 +441,22 @@ impl Studio {
             .filter(|l| !l.points.is_empty())
     }
 
+    /// The parameters of `ch`'s insert `slot` with a lane that plays, each with its value at `at`
+    /// (samples).
+    pub fn fx_lanes(&self, ch: Channel, slot: usize, at: i64) -> Vec<(String, f32)> {
+        let (Some(t), Ok(slot)) = (self.channel_track(ch).and_then(|t| self.engine.session().track(t)), u8::try_from(slot)) else { return Vec::new() };
+        if !t.mixer.automation_mode.reads() {
+            return Vec::new();
+        }
+        let lanes = t.automation.iter().filter(|l| !l.points.is_empty());
+        lanes
+            .filter_map(|l| match &l.param {
+                soundcraft_engine::model::AutoParam::Plugin { slot: s, param } if *s == slot => Some((param.clone(), l.value_at(at, 0.0))),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// What effect parameter `id` sounds like at `at` (samples): its lane's value there, else
     /// the stored value, else the default.
     pub fn fx_sounding(&self, ch: Channel, slot: usize, id: &str, at: i64) -> Option<f32> {
