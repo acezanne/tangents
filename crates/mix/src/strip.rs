@@ -94,6 +94,8 @@ pub(crate) struct Strip {
     /// The first readings of tangents' own inserts (on a split drum track chain a's), from the
     /// last block.
     pub(crate) read: super::meter::Readings,
+    /// The levels along its effects in the last block (tangents fork).
+    pub(crate) stages: super::meter::Stages,
     /// A drum track's chain b while a row is on it (tangents fork, see `drum_chains`).
     pub(crate) chain_b: Option<Box<super::drum_chains::ChainB>>,
     /// Clip notes that sounded on over a loop wrap (tangents fork): how many samples each has
@@ -233,6 +235,7 @@ impl Strip {
             muted: false,
             gr: 0.0,
             read: super::meter::Readings::default(),
+            stages: super::meter::Stages::default(),
             chain_b: None,
             carry: Vec::with_capacity(128),
             wrapped: false,
@@ -867,7 +870,13 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
     }
     super::duck::release(&mut strip.ducks, &strip.plugins);
     let (mut duck_rank, mut struck_rank) = (0, 0);
+    // The levels along the two chains (tangents fork, see `meter::Stages`).
+    let mut levels = [super::meter::loudest(&strip.buf, frames), strip.chain_b.as_deref().map_or(0.0, |b| super::meter::loudest(&b.buf, frames))];
+    strip.stages = super::meter::Stages { input: levels, ..Default::default() };
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
+        if let Some(ins) = ins {
+            strip.stages.set_out(i, levels[usize::from(super::drum_chains::on_b(t, ins))]);
+        }
         let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
         if !ins.active || ins.bypass || slot.failed {
             continue;
@@ -892,7 +901,10 @@ fn run_inserts(s: &Session, t: &Track, strip: &mut Strip, blk: Block, transport:
         let timed = super::watchdog::Timed::start(live.watchdog);
         slot.plugin.process(buf, frames);
         timed.stop(t.id, Some(i + 1), frames, live.sample_rate);
-        if contain_failure(slot, buf, frames) {
+        let failed = contain_failure(slot, buf, frames);
+        levels[usize::from(on_b)] = super::meter::loudest(buf, frames);
+        strip.stages.set_out(i, levels[usize::from(on_b)]);
+        if failed {
             strip.failures.record(i);
             continue;
         }

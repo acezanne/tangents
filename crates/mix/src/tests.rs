@@ -473,6 +473,35 @@ fn inserts_process_and_survive_unknown_plugins() {
     let _ = render_range(&s, Range::new(0, 4800), 512);
 }
 
+/// tangents fork: the levels along the inserts: into the chain, then out of each; a bypassed
+/// insert lets out what came to it. A reader sees the loudest since it last looked.
+#[test]
+fn a_strip_reads_its_level_before_and_after_each_insert() {
+    let (mut s, t) = session_with_dc(0.5, 9600);
+    let gain = |bypass: bool| {
+        let mut i = Insert::new("gain");
+        i.params.insert("gain".into(), -12.0);
+        i.bypass = bypass;
+        Some(i)
+    };
+    let inserts = &mut s.track_mut(t).unwrap().mixer.inserts;
+    (inserts[0], inserts[1], inserts[2]) = (gain(true), gain(false), gain(false));
+    let mut eng = MixEngine::new(48_000.0, 512);
+    for k in 0..8 {
+        render_block(&mut eng, &s, k * 512);
+    }
+    let m = eng.meters.get(&t).unwrap().clone();
+    let (input, out) = (m.stages.input[0], m.stages.out);
+    assert!(input > 0.1, "{input}");
+    assert_eq!(out[0], input, "bypassed: as it came");
+    assert!(out[1] < 0.5 * input && out[2] < 0.5 * out[1], "{input} {out:?}");
+    let mut held = m.clone();
+    held.accumulate(&StripMeter::default());
+    assert_eq!(held.stages, m.stages);
+    held.reset_levels();
+    assert_eq!(held.stages, Stages::default());
+}
+
 /// A built-in gain behind a third-party id, with a log of parameter sets.
 struct Stateful {
     inner: Box<dyn Plugin>,

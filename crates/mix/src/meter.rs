@@ -44,6 +44,41 @@ impl Readings {
     }
 }
 
+/// Peak levels along a strip's effects (linear, the louder channel; before its fader; tangents
+/// fork): what goes into its chain, and what each insert lets out. A bypassed insert, or one that
+/// rests, lets out what came to it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Stages {
+    /// Into the chain (a drum track's chain a, then its b).
+    pub input: [f32; 2],
+    /// Out of each insert slot (a drum track's chains share the slots).
+    pub out: [f32; soundcraft_model::INSERT_SLOTS],
+}
+
+impl Stages {
+    fn all(&mut self) -> impl Iterator<Item = &mut f32> {
+        self.input.iter_mut().chain(&mut self.out)
+    }
+
+    fn accumulate(&mut self, mut o: Stages) {
+        for (p, q) in self.all().zip(o.all()) {
+            *p = max_level(*p, *q);
+        }
+    }
+
+    /// Insert `i` lets out `level`.
+    pub(crate) fn set_out(&mut self, i: usize, level: f32) {
+        if let Some(o) = self.out.get_mut(i) {
+            *o = level;
+        }
+    }
+}
+
+/// The loudest sample of the first `frames` of `bufs`' channels.
+pub(crate) fn loudest(bufs: &[Vec<f32>], frames: usize) -> f32 {
+    bufs.iter().fold(0.0, |m, b| max_level(m, peak(b.get(..frames).unwrap_or(&[]))))
+}
+
 /// Peak meter values for one strip (linear, per channel). [`MixEngine`] measures one block; a
 /// realtime host folds blocks together with [`StripMeter::accumulate`] so a reader polling less
 /// often than blocks arrive sees the highest peak since it last looked, not just the latest block.
@@ -76,6 +111,8 @@ pub struct StripMeter {
     pub contraptions: Contraptions,
     /// The same of a drum track's chain b, while it sounds (tangents fork, see `drum_chains`).
     pub chain_b: Readings,
+    /// The levels along its effects (tangents fork).
+    pub stages: Stages,
 }
 
 impl StripMeter {
@@ -109,6 +146,7 @@ impl StripMeter {
         self.amp = o.amp;
         self.contraptions = o.contraptions;
         self.chain_b = o.chain_b;
+        self.stages = o.stages;
     }
 
     /// Fold another (later) measurement in: per-channel peaks and the gain reduction keep their
@@ -139,6 +177,7 @@ impl StripMeter {
         self.amp = o.amp;
         self.contraptions = o.contraptions;
         self.chain_b = o.chain_b;
+        self.stages.accumulate(o.stages);
     }
 
     /// Zero the levels (peaks and gain reduction) after a reader took them, keeping the channel
@@ -147,6 +186,7 @@ impl StripMeter {
         self.peak = [0.0; 2];
         self.peaks.iter_mut().for_each(|p| *p = 0.0);
         self.gain_reduction_db = 0.0;
+        self.stages = Stages::default();
     }
 
     pub(crate) fn measure(&mut self, bufs: &[Vec<f32>], frames: usize, gr: f32) {

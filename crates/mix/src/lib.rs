@@ -143,7 +143,7 @@ pub use instances::{
 pub use instrument_automation::{INSTRUMENT_LANE_SLOT, driving_lane, instrument_lane_param, instrument_param, instrument_value};
 pub use live_midi::{LiveMidi, MAX_MIDI_PORTS, MAX_OWNERS, MidiPorts, midi_port_bit, midi_thru};
 pub use live_targets::{LIVE_TARGETS, LiveTargets};
-pub use meter::{Contraptions, Readings, StripMeter};
+pub use meter::{Contraptions, Readings, Stages, StripMeter};
 use midi::sync_sample;
 pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 use modulation::Mods;
@@ -1176,6 +1176,9 @@ impl MixEngine {
                 let mut basics = None;
                 let mut amp = None;
                 let mut contraptions = meter::Contraptions::default();
+                // The levels along the chain (tangents fork): in, then out of each insert.
+                let mut level = meter::loudest(&strip.buf, frames);
+                let mut stages = meter::Stages { input: [level, 0.0], ..meter::Stages::default() };
                 let divider = if self.capturing && !self.kept_piece { mastering::starts_at(&t.mixer.inserts) } else { usize::MAX };
                 for (i, ins) in t.mixer.inserts.iter().enumerate() {
                     if i == divider {
@@ -1184,6 +1187,7 @@ impl MixEngine {
                         keep(&self.main, frames, &mut self.kept, at);
                         self.kept_piece = true;
                     }
+                    stages.set_out(i, level);
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && ins.active
                         && !ins.bypass
@@ -1192,7 +1196,10 @@ impl MixEngine {
                         apply_params(slot, ins, t, i, pos, mods.slot(i));
                         slot.plugin.set_transport(&transport);
                         slot.plugin.process(&mut strip.buf, frames);
-                        if contain_failure(slot, &mut strip.buf, frames) {
+                        let failed = contain_failure(slot, &mut strip.buf, frames);
+                        level = meter::loudest(&strip.buf, frames);
+                        stages.set_out(i, level);
+                        if failed {
                             strip.failures.record(i);
                             continue;
                         }
@@ -1236,6 +1243,7 @@ impl MixEngine {
                 m.basics = basics;
                 m.amp = amp;
                 m.contraptions = contraptions;
+                m.stages = stages;
             }
         }
     }
@@ -1319,6 +1327,7 @@ impl MixEngine {
         m.amp = strip.read.amp;
         m.contraptions = strip.read.contraptions;
         m.chain_b = strip.chain_b.as_ref().map(|b| b.read).unwrap_or_default();
+        m.stages = strip.stages;
         let src_fmt = strip_format(t, strip.buf.len());
         let law = self.pan_law;
         for (i, snd) in t.mixer.sends.iter().enumerate() {
