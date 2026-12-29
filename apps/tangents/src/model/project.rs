@@ -56,6 +56,9 @@ pub struct Prefs {
     /// MIDI output ports the tracks may send to (by name); the others are left alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_outputs: Vec<String>,
+    /// The devices' control panels, by device (see `app::control_panel`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub control_panels: std::collections::BTreeMap<String, crate::model::control_panel::Panel>,
     /// The chord field shows its whole matrix (folded: the basic row only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chords_open: bool,
@@ -472,6 +475,7 @@ impl Default for Prefs {
             spectrum: true,
             visual: None,
             midi_outputs: Vec::new(),
+            control_panels: std::collections::BTreeMap::new(),
             chords_open: false,
             chords_hover_play: false,
             export_dir: None,

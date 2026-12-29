@@ -221,7 +221,7 @@ impl Tangents {
         let key = p.key();
         let via = m.via.get(&key).copied();
         let Some((addr, span)) = p.chosen(via) else { return space().into() };
-        let dragging = self.gear.dragging.as_ref().filter(|d| d.0 == id && d.1 == key).map(|d| d.2);
+        let dragging = self.gear.dragging.iter().find(|d| d.0 == id && d.1 == key).map(|d| d.2);
         let set = dragging.or_else(|| m.values.get(&key).copied());
         let rest = span.default.unwrap_or(if p.orientation == Orientation::Centered { (span.min + span.max).div_ceil(2) } else { span.min });
         // Driven by rows (or a loop being tried): where they have it now (shown, and read out).

@@ -529,10 +529,10 @@ impl Tangents {
         } else {
             let axes = &self.ctx.axes;
             let mut r = row![text("connect to").type_size(TEXT_SM).color(theme::text_dim())].spacing(6).align_y(Alignment::Center);
-            for ((label, t), axis) in axes.iter().zip(["x", "y"]) {
-                r = r.push(chip(&short(&format!("{axis}: {label}"), NAME_MAX + 3), Message::Ctx(CtxMsg::Connect(shape, vec![t.clone()]))));
+            for (i, (label, t)) in axes.iter().enumerate() {
+                r = r.push(chip(&short(&super::bind::axis_word(i, axes.len(), ": ", label), NAME_MAX + 3), Message::Ctx(CtxMsg::Connect(shape, vec![t.clone()]))));
             }
-            r = r.push(chip("both", Message::Ctx(CtxMsg::Connect(shape, axes.iter().map(|a| a.1.clone()).collect()))));
+            r = r.push(chip(if axes.len() > 2 { "all" } else { "both" }, Message::Ctx(CtxMsg::Connect(shape, axes.iter().map(|a| a.1.clone()).collect()))));
             r.push(text("· esc cancels").type_size(TEXT_SM).color(theme::text_faint())).into()
         };
         let hint = container(body).padding([8, 16]).style(theme::popover);

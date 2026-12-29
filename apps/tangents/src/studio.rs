@@ -2306,6 +2306,23 @@ impl Studio {
         }
     }
 
+    /// Values a hosted plugin's own window gave parameters the project stores (see
+    /// `app::control_panel`): stored with its state, which is no undo step either.
+    pub fn follow_params(&mut self, track: TrackId, slot: usize, values: &[(String, f32)]) {
+        if values.is_empty() {
+            return;
+        }
+        let Some(t) = self.engine.session_mut().track_mut(track) else { return };
+        let ins = if slot == soundcraft_mix::INSTRUMENT_SLOT { t.instrument.as_mut() } else { t.mixer.inserts.get_mut(slot).and_then(Option::as_mut) };
+        if let Some(ins) = ins {
+            for (id, v) in values {
+                if let Some(p) = ins.params.get_mut(id) {
+                    *p = *v;
+                }
+            }
+        }
+    }
+
     /// What a bounce to `path` plays, as `file.bounce_mix` parameters, and the session to bounce
     /// when it is not the open one (muted drum rows are left out of a copy, stopped tracks are
     /// muted in it).

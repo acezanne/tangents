@@ -407,8 +407,15 @@ impl Tangents {
         if let What::TimeWarp { .. } = t.what {
             return Some(0.5);
         }
+        // A control panel's that holds the gamepad: where the pad has it.
+        if let Some(v) = self.panel_live(t) {
+            return Some(v);
+        }
         let range = self.resolve_target(t).ok()?.range;
         let track = TrackId(t.track);
+        if let Some(v) = self.hosted_value(t) {
+            return Some(range.travel(v));
+        }
         let ch = self.channel_of_track(track);
         let v = match &t.what {
             What::Volume => self.studio.volume(ch?),

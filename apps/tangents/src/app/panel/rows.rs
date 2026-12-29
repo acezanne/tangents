@@ -221,7 +221,8 @@ impl Tangents {
                         .on_press(Message::Mix(MixMsg::Tuner(s.ch, slot)));
                     extras.push(tip(b, if open { "close the tuner" } else { "tuner: the note going into the amp" }));
                 }
-                if let Some(pad) = self.pad_icon(s.ch, slot) {
+                // (A hosted plug-in's is on its control panel.)
+                if let Some(pad) = self.pad_icon(s.ch, slot).filter(|_| !soundcraft_mix::is_third_party(plugin)) {
                     extras.push(pad);
                 }
                 // On the send side the bin takes that side back to its defaults (the insert, and

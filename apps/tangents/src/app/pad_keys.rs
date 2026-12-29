@@ -193,8 +193,8 @@ impl Tangents {
     /// The parameters the panel holding pad `pad` drives (its layout's, and its gyro's sends).
     pub(super) fn pad_targets(&self, pad: &str) -> Option<Vec<Target>> {
         let h = self.pad_holder().filter(|h| canonical(&h.pad) == canonical(pad))?;
-        let l = super::pad_map::layout(h.layout)?;
-        let slot = super::pad_map::slot_of(h.slot, h.layout);
+        let Some(l) = super::pad_map::layout(&h.layout) else { return Some(self.panel_targets(&h.layout, super::pad_map::seat_of(&h))) };
+        let slot = super::pad_map::slot_of(h.slot, &h.layout);
         let params = l.bindings.iter().map(|b| b.param).chain(l.by_hand.iter().flat_map(|b| b.params).copied());
         let mut out: Vec<Target> =
             params.map(|p| Target { track: h.track, what: What::Param { slot: slot.clone(), param: p.to_string() } }).collect();

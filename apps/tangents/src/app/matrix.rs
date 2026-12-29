@@ -166,6 +166,10 @@ pub fn plugin_params(id: &str) -> Vec<&'static ParamInfo> {
 }
 
 pub(super) fn find_param(id: &str, param: &str) -> Option<&'static ParamInfo> {
+    // (A hosted plug-in may have thousands: found first, then asked whether it is offered.)
+    if soundcraft_mix::is_third_party(id) {
+        return soundcraft_engine::cmd::plugin_info(id)?.params.iter().find(|p| p.id == param).filter(|p| super::lane::offered(p));
+    }
     plugin_params(id).into_iter().find(|p| p.id == param)
 }
 

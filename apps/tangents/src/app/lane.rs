@@ -84,6 +84,12 @@ pub enum LaneParams {
     Unavailable(String),
 }
 
+/// Whether a hosted plug-in's parameter is offered: named, with a range, not a midi controller's
+/// stand-in.
+pub(super) fn offered(p: &ParamInfo) -> bool {
+    !p.name.trim().is_empty() && p.min.is_finite() && p.max.is_finite() && p.min < p.max && !crate::param_names::is_midi_proxy(p.name)
+}
+
 impl LaneParams {
     pub fn for_instrument(id: Option<&str>) -> LaneParams {
         let Some(id) = id else { return LaneParams::Unavailable("the synth has no instrument".into()) };
@@ -93,13 +99,7 @@ impl LaneParams {
         if soundcraft_mix::is_third_party(id)
             && let Some(info) = soundcraft_engine::cmd::plugin_info(id)
         {
-            let params: Vec<&'static ParamInfo> = info
-                .params
-                .iter()
-                .filter(|p| {
-                    !p.name.trim().is_empty() && p.min.is_finite() && p.max.is_finite() && p.min < p.max && !crate::param_names::is_midi_proxy(p.name)
-                })
-                .collect();
+            let params: Vec<&'static ParamInfo> = info.params.iter().filter(|p| offered(p)).collect();
             return LaneParams::Hosted(id.to_string(), params);
         }
         let why = if soundcraft_mix::is_third_party(id) {

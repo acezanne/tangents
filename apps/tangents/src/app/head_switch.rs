@@ -182,7 +182,9 @@ impl Tangents {
         // (Given back the room the inspector's rows are pulled up by, `panel::row_edge`: the
         // first of them, the switch's capsule or the midi out row, whole under the list's top.)
         let switch = if switch { self.head_switch(segments, drums) } else { container(space()).height(0).width(Length::Fill).into() };
-        let top = column![self.midi_out_detail(t), switch, self.head_panels(segments)]
+        let wire = crate::model::control_panel::Seat { track: t.0, at: crate::model::control_panel::At::Midi };
+        let wire = self.midi_of(t).out.then(|| container(self.panel_section(wire, TO_CONTENT)).padding(Padding { top: 6.0, bottom: 8.0, ..Padding::ZERO }));
+        let top = column![self.midi_out_detail(t)].push(wire).push(column![switch, self.head_panels(segments)])
             .padding(Padding { top: ROW_LIFT, ..Padding::ZERO });
         Some(top.into())
     }

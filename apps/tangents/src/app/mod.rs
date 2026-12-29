@@ -49,6 +49,7 @@ mod caps_lock;
 mod carry;
 mod canvas_edit;
 pub mod corner;
+mod control_panel;
 pub mod credits;
 mod bug;
 mod object;
@@ -515,6 +516,8 @@ pub enum Message {
     OpenLogFolder,
     /// The settings' "open data folder".
     OpenDataFolder,
+    /// A device's control panel and its mapping (see `control_panel`).
+    Panel(control_panel::PanelMsg),
     /// The credits (see `credits`).
     Credits(credits::CreditsMsg),
     /// The setup screen (see `setup_view`).
@@ -802,6 +805,8 @@ pub struct Tangents {
     pub(crate) midi_drop: midi_drop::MidiDropState,
     /// Bringing tracks over from another project (see `bring`).
     pub(crate) bring: bring::BringState,
+    /// The devices' control panels (see `control_panel`).
+    pub(crate) panels: control_panel::PanelsState,
     /// The credits dialog (see `credits`).
     pub(crate) credits: credits::CreditsState,
     /// The setup screen (see `setup_view`).
@@ -1142,7 +1147,7 @@ fn settings_step(app: &mut Tangents, name: &str) -> Option<bool> {
 /// to-do and the ripples (`todo_pick`), the instrument switch's positions, shapes' offset and
 /// scale (`xf_panel`), the kit editor.
 fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
-    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 18] = [
+    let steps: [fn(&mut Tangents, &str) -> Option<bool>; 19] = [
         watchdog::look_step,
         hotspots::look_step,
         slides::look_step,
@@ -1161,6 +1166,7 @@ fn modules_look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         shape_panel::pulse::look_step,
         setup_view::look_step,
         kits_view::look_step,
+        control_panel::look_step,
     ];
     steps.into_iter().find_map(|step| step(app, name))
 }
@@ -2160,6 +2166,7 @@ impl Tangents {
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));
         chord_state.panel.hover_play = projects.store.as_ref().is_some_and(|s| s.prefs().chords_hover_play);
+        let panels = projects.store.as_ref().map(|s| control_panel::PanelsState::load(&s.prefs())).unwrap_or_default();
         let brick_lufs = projects.store.as_ref().is_some_and(|s| s.prefs().brick_lufs);
         let event_prefs = projects.store.as_ref().and_then(|s| s.prefs().events).unwrap_or_default();
         let events_state = events::EventsState::with(event_prefs);
@@ -2319,6 +2326,7 @@ impl Tangents {
             pad_map: pad_map::PadMapState::default(),
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
+            panels,
             credits: credits::CreditsState::default(),
             setup: setup_view::SetupState::default(),
             object: object::ObjectState::default(),
@@ -2667,6 +2675,13 @@ impl Tangents {
                     }
                     return Task::none();
                 }
+                // The control panels' dialog takes no shortcuts but escape.
+                if self.panels.dialog_open() {
+                    if matches!(keys::shortcut(&event), Some(Message::Escape)) {
+                        self.panel_escape();
+                    }
+                    return Task::none();
+                }
                 // The credits take no shortcuts but escape.
                 if self.credits.open {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -2813,6 +2828,7 @@ impl Tangents {
             Message::Extract(m) => self.extract_msg(m),
             Message::MidiFile(m) => self.midi_drop_msg(m),
             Message::Bring(m) => return self.bring_msg(m),
+            Message::Panel(m) => return self.wiring_msg(m),
             Message::Credits(m) => self.credits_msg(m),
             Message::Setup(m) => return self.setup_msg(m),
             Message::Object(m) => self.object_msg(m),
@@ -2961,6 +2977,7 @@ impl Tangents {
             ("stretching", self.studio.stretching()),
             ("status", self.status.is_some()),
             ("controllers", self.controls_busy()),
+            ("control panel pad", self.panel_pad_moving()),
             ("live shapes", self.canvas.live.pending()),
             ("roll live", self.roll_live_busy()),
             ("history", self.hist.busy()),
@@ -3297,6 +3314,7 @@ impl Tangents {
     /// settles (the first tick it reports none) or the window closes.
     fn poll_editor(&mut self) {
         let edits = self.player.idle();
+        self.follow_edits(&edits);
         let reported: Vec<(TrackId, usize)> =
             edits.iter().filter(|e| e.1 == INSTRUMENT_SLOT).map(|e| (e.0, e.1)).chain(self.player.changed_states()).collect();
         for k in &reported {
@@ -3312,7 +3330,9 @@ impl Tangents {
             let states = self.player.capture_states_of(&due);
             let r = self.studio.store_plugin_states(states);
             self.report(r);
+            self.follow_editor(&due);
         }
+        self.tell_editors();
     }
 
     /// Player upkeep, auditions, autosave, following the playhead, then the screenshot modes.

@@ -140,7 +140,7 @@ impl Outbox {
 pub struct DeviceUi {
     /// The device files found (None: not listed yet).
     pub index: Option<Arc<Index>>,
-    scan: Option<Pending<Index>>,
+    pub(super) scan: Option<Pending<Index>>,
     /// Devices read, and being read.
     pub loaded: HashMap<DeviceRef, Arc<Device>>,
     loading: HashMap<DeviceRef, Pending<Device>>,
@@ -148,8 +148,9 @@ pub struct DeviceUi {
     pub param_filter: String,
     /// Sections flipped from how they show at first (by name).
     pub open: HashSet<String>,
-    /// The parameter being dragged: track, key, value.
-    pub dragging: Option<(u64, String, u16)>,
+    /// The parameters under the hand (a bar's one, all of a control panel's control): track, key,
+    /// value.
+    pub dragging: Vec<(u64, String, u16)>,
     pub outbox: Outbox,
     /// The lane's descriptors of each device's parameters (made once per device: the lane and
     /// the matrix keep `&'static` descriptors).
@@ -302,6 +303,7 @@ impl Tangents {
         }
         if *id == generic_ref() {
             self.gear.loaded.insert(id.clone(), Arc::new(device_data::generic::device()));
+            self.make_lane_infos();
             return;
         }
         // The listing first (a project opened with a device names it before any chooser opens).
@@ -361,9 +363,7 @@ impl Tangents {
         let m = self.midi_of(t);
         let d = self.device_of(t)?;
         let on = |p: &&Param| p.chosen(m.via.get(&p.key()).copied()).is_some_and(|c| c.0 == addr);
-        if let Some((_, key, v)) = self.gear.dragging.as_ref().filter(|g| g.0 == t.0)
-            && d.param(key).as_ref().is_some_and(on)
-        {
+        if let Some((_, _, v)) = self.gear.dragging.iter().find(|g| g.0 == t.0 && d.param(&g.1).as_ref().is_some_and(on)) {
             return Some(f32::from(*v));
         }
         d.params.iter().filter(on).find_map(|p| m.values.get(&p.key())).map(|v| f32::from(*v))
@@ -507,17 +507,9 @@ impl Tangents {
             }),
             D::Bar(t, key, BarInput::Begin(x) | BarInput::Move(x)) => {
                 let Some(v) = self.device_travel_value(TrackId(t), &key, x) else { return };
-                self.send_param(TrackId(t), &key, v, false);
-                self.gear.dragging = Some((t, key, v));
+                self.device_hold(TrackId(t), &key, v);
             }
-            D::Bar(t, _, BarInput::End) => {
-                if let Some((dt, key, v)) = self.gear.dragging.take().filter(|d| d.0 == t) {
-                    self.send_param(TrackId(dt), &key, v, true);
-                    self.midi_step(TrackId(dt), "device parameter", |m| {
-                        m.values.insert(key, v);
-                    });
-                }
-            }
+            D::Bar(t, _, BarInput::End) => self.device_let_go(TrackId(t)),
             D::Bar(_, _, BarInput::Context(_)) => {}
             D::Unset(t, key) => self.midi_step(TrackId(t), "device parameter", |m| {
                 m.values.remove(&key);
@@ -553,6 +545,36 @@ impl Tangents {
                 self.report(r);
             }
         }
+    }
+
+    /// Parameter `key` of `t`'s device under the hand at `v`: sent, stored once let go.
+    pub(super) fn device_hold(&mut self, t: TrackId, key: &str, v: u16) {
+        self.send_param(t, key, v, false);
+        match self.gear.dragging.iter_mut().find(|d| d.0 == t.0 && d.1 == key) {
+            Some(d) => d.2 = v,
+            None => self.gear.dragging.push((t.0, key.to_string(), v)),
+        }
+    }
+
+    /// Parameter `key` of `t`'s device played at `v` while the song rests: sent, not stored.
+    pub(super) fn device_play(&mut self, t: TrackId, key: &str, v: u16) {
+        let via = self.midi_of(t).via.get(key).copied();
+        let Some(addr) = self.device_of(t).and_then(|d| Some(d.param(key)?.chosen(via)?.0)) else { return };
+        // (Sent whatever the outbox sent last: a song played since may have moved it.)
+        let _ = self.gear.outbox.settle(t.0, addr, v, Instant::now());
+        self.send_addr(t, addr, v);
+    }
+
+    /// The hand let go of `t`'s device: what it held is stored, one undo step.
+    pub(super) fn device_let_go(&mut self, t: TrackId) {
+        let held: Vec<_> = std::mem::take(&mut self.gear.dragging).into_iter().filter(|d| d.0 == t.0).collect();
+        if held.is_empty() {
+            return;
+        }
+        for (_, key, v) in &held {
+            self.send_param(t, key, *v, true);
+        }
+        self.midi_step(t, "device parameter", |m| m.values.extend(held.into_iter().map(|(_, key, v)| (key, v))));
     }
 
     /// Lists and reads every device again (the user changed their files).
