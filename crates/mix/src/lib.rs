@@ -118,6 +118,7 @@ mod routing;
 mod send_automation;
 // tangents fork: tg-basics on the send path.
 mod send_fx;
+mod stopping;
 mod stops;
 // tangents fork: what strikes the contraptions among the inserts.
 mod strikes;
@@ -164,6 +165,7 @@ pub use pitch_maps::{
 };
 pub use routing::solo_mutes;
 use routing::{any_solo, processing_order, structure_fingerprint};
+pub use stopping::{STOP_FADE_SECS, StopFade, fade_stop, stop_fade_frames, stop_gain};
 pub use stops::{FADE_IN_SECS, FADE_OUT_SECS, Phase, STOP_TRACKS, Stops, bar_line_in};
 pub use stretch::{KeptPlan, Stretched, Stretches, onsets, shift_loop, stretch_loop};
 use strip::{
@@ -353,6 +355,11 @@ pub struct MixEngine {
     pub clips_until: Option<Samples>,
     /// The clips' notes end here, as at a stop (tangents fork, an export cut short within the loop).
     pub notes_until: Option<Samples>,
+    /// The transport has stopped and what plays fades out (tangents fork, see `stopping`). Set by
+    /// the host for each block.
+    pub stopping: Option<StopFade>,
+    /// Where in the block the piece being rendered starts.
+    piece_at: usize,
     /// Third-party instances come from [`MixEngine::adopt`] instead of being created in `sync`.
     external: bool,
     /// An offline render: the plugins `sync` creates are told so ([`Plugin::set_offline`]).
@@ -434,6 +441,8 @@ impl MixEngine {
             pitch_maps: None,
             clips_until: None,
             notes_until: None,
+            stopping: None,
+            piece_at: 0,
             external: false,
             offline: false,
             adopt: HashMap::new(),
@@ -567,19 +576,32 @@ impl MixEngine {
 
     /// Reset all plugin state (on a seek, a panic): every sound stops, effect tails too.
     pub fn reset(&mut self) {
-        self.reset_with(true);
+        self.reset_with(true, true);
     }
 
-    /// tangents fork: a transport stop or start. What the tracks play stops at once (their
+    /// tangents fork: a transport start. What the tracks play stops at once (a stop fades it
+    /// first, see [`Self::stopping`]; their
     /// instruments' notes end and their state is cleared, as [`Self::reset`] does), but the
     /// insert effects keep their state: reverb and delay tails on the tracks, the aux returns
     /// and main ring out (as long as blocks are rendered) and run on into the next start rather
     /// than being cut. A failed insert is still reset and retried. Offline renders never use it.
     pub fn reset_dry(&mut self) {
-        self.reset_with(false);
+        self.reset_with(false, true);
     }
 
-    fn reset_with(&mut self, effects: bool) {
+    /// tangents fork: [`Self::reset_dry`] once a stop's fade is over (see `stopping`): only the
+    /// effects still sound, and what of them waits in the delay compensation is not cut either.
+    pub fn reset_faded(&mut self) {
+        self.reset_with(false, false);
+    }
+
+    /// tangents fork: how far the mix is behind the tracks' own sound (delay compensation), in
+    /// frames, as of the last block.
+    pub fn delay(&self) -> usize {
+        self.latency
+    }
+
+    fn reset_with(&mut self, effects: bool, delays: bool) {
         self.dry_snap = true;
         for s in self.strips.values_mut() {
             for p in s.plugins.iter_mut().flatten() {
@@ -607,9 +629,11 @@ impl MixEngine {
             s.sounding.clear();
             s.chase = true;
             s.live.clear();
-            s.align.clear();
-            s.align_pre.clear();
-            s.out_extra.clear();
+            if delays {
+                s.align.clear();
+                s.align_pre.clear();
+                s.out_extra.clear();
+            }
             for fx in s.clip_fx.values_mut() {
                 fx.reset();
             }
@@ -830,6 +854,7 @@ impl MixEngine {
 
     /// [`MixEngine::render`] of one piece, written into `out` from frame `at`.
     fn render_piece(&mut self, s: &Session, pos: Samples, frames: usize, out: &mut [Vec<f32>], at: usize) {
+        self.piece_at = at;
         self.begin_block(s, pos, frames);
         self.aux_solo_piece(s, pos, frames);
         let blk = Block { pos, frames, any_solo: any_solo(s) };
@@ -914,6 +939,7 @@ impl MixEngine {
             pitch_maps: self.pitch_maps.as_deref().map(|m| m.at(self.pitch_depth(m.depth()))),
             clips_until: self.clips_until,
             notes_until: self.notes_until,
+            stopping: self.stopping.map(|f| StopFade { done: f.done + self.piece_at, ..f }),
             variance: self.variance.as_deref(),
             mods: self.mods(),
             looped: self.looped.map(|r| (r.start, r.end)),
@@ -1258,6 +1284,9 @@ impl MixEngine {
                 c.iter_mut().take(frames).for_each(|x| *x = 0.0);
             }
             click::render(s, pos, frames, &mut self.click_buf);
+            if let Some(f) = self.stopping {
+                stopping::fade_stop(&mut self.click_buf, frames, f.done + at, self.sample_rate);
+            }
             if let Some(part) = self.click_buf.first() {
                 for m in &mut self.main {
                     for (d, x) in m.iter_mut().zip(part).take(frames) {

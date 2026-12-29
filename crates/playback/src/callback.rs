@@ -3,7 +3,7 @@ use super::{
     OutputTrouble, Plugin, PluginEditor, PluginStateReader, PluginStates, PreparedInstance, Range, Receiver, Samples, Sender, Session, Shared,
     SyncSender, TrackId, devices, itu_stereo_fold, main_channels, midi, record, sync_channel,
 };
-use soundcraft_mix::{LiveMidi, midi_port_bit, midi_thru};
+use soundcraft_mix::{LiveMidi, StopFade, fade_stop, midi_port_bit, midi_thru, stop_fade_frames};
 use soundcraft_model::TrackKind;
 
 /// How the audio output is doing, for the UI.
@@ -136,6 +136,23 @@ pub(crate) fn guarded_block(fault: &Fault, shared: &Shared, out: &mut [f32], fil
     }
 }
 
+/// tangents fork: what played when the transport stopped, going on from there for as long as it
+/// takes to fade out (see `soundcraft_mix::StopFade`). It has a playhead of its own: the
+/// transport's stands where it stopped.
+#[derive(Clone, Copy)]
+struct Ending {
+    pos: Samples,
+    free: Samples,
+    region_back: Samples,
+    looped: Option<Range>,
+    region: bool,
+    recording: bool,
+    /// The instruments fade and are silenced then; false when playback ran to its end by itself
+    /// (their notes ring out).
+    instruments: bool,
+    done: usize,
+}
+
 /// State owned by the audio callback.
 pub(crate) struct AudioState {
     rx: Receiver<Cmd>,
@@ -227,6 +244,10 @@ pub(crate) struct AudioState {
     /// many in a row were quiet (see [`AudioState::tail_block`]).
     pub(crate) tail: usize,
     quiet: usize,
+    /// tangents fork: what played at the stop, fading out; and how far everything still
+    /// sounding has faded when the tails are to end too (see [`AudioState::hush`]).
+    ending: Option<Ending>,
+    hush: Option<usize>,
     /// tangents fork: frames of silence before a play asked for at an output time starts
     /// (`Cmd::PlayAt`), and frames until a stop asked for at one (`Cmd::StopAt`).
     wait: i64,
@@ -322,6 +343,8 @@ impl AudioState {
             anew: false,
             tail: 0,
             quiet: 0,
+            ending: None,
+            hush: None,
             wait: 0,
             stop_in: None,
             clicks: super::beats::Clicks::default(),
@@ -416,6 +439,7 @@ impl AudioState {
                     if (s.sample_rate.as_f64() - self.session.sample_rate.as_f64()).abs() > 0.5 {
                         let mut old = std::mem::replace(&mut self.mix, new_engine(s.sample_rate.as_f64() as f32));
                         let _ = self.garbage.send(old.drain_plugins());
+                        (self.ending, self.hush) = (None, None);
                         self.mix.note_mutes = old.note_mutes.take();
                         self.mix.swing = old.swing.take();
                         self.mix.warps = old.warps.take();
@@ -436,6 +460,7 @@ impl AudioState {
                     if std::mem::take(&mut self.anew) {
                         // Another document: every instance is made anew for it (the next
                         // render's sync), the hosted ones are among `instances`.
+                        (self.ending, self.hush) = (None, None);
                         let _ = self.garbage.send(self.mix.drain_plugins());
                     }
                     self.mix.adopt(instances);
@@ -485,10 +510,7 @@ impl AudioState {
                 }
                 Cmd::Bounds(b) => self.set_bounds(&b),
                 Cmd::Stop => self.stop_now(),
-                Cmd::Silence => {
-                    self.tail = 0;
-                    self.reset_mix(true);
-                }
+                Cmd::Silence => self.hush(),
                 Cmd::Beats(b) => self.clicks.set(b),
                 Cmd::ClickShot(accent, gain) => {
                     if self.clicks.shot(accent, gain, self.device_rate) {
@@ -497,7 +519,9 @@ impl AudioState {
                 }
                 Cmd::Shift(by) => self.shift(by),
                 Cmd::Locate(at) => {
-                    self.tail = 0;
+                    // What still rings after a stop fades (tangents fork); playing, it is cut.
+                    let fades = self.hush_fades();
+                    self.hush();
                     self.midi_stopped = None;
                     self.pos = at;
                     self.free_pos = at;
@@ -508,10 +532,11 @@ impl AudioState {
                     self.shared.free_position.store(at, Ordering::Relaxed);
                     self.shared.heard.landed();
                     self.mix.free_shift = 0;
-                    self.pending_len = 0;
-                    self.read = 0.0;
-                    self.hist.iter_mut().for_each(|h| *h = [0.0; HISTORY]);
-                    self.reset_mix(true);
+                    if !fades {
+                        self.pending_len = 0;
+                        self.read = 0.0;
+                        self.hist.iter_mut().for_each(|h| *h = [0.0; HISTORY]);
+                    }
                 }
             }
         }
@@ -531,20 +556,78 @@ impl AudioState {
         // until they are quiet, even with nothing monitored.
         // A stop while stopped ends them, as a locate does.
         let tails = self.playing;
+        // What plays fades out first (tangents fork); nothing did yet while a start waits.
+        if self.playing && self.wait == 0 {
+            self.end_softly(true);
+        } else if self.playing {
+            self.reset_mix(false);
+        }
         (self.wait, self.stop_in) = (0, None);
         self.shared.playing.store(false, Ordering::Relaxed);
-        self.tail = if tails { self.tail_blocks(TAIL_MOST_S) } else { 0 };
         self.quiet = 0;
         self.playing = false;
         self.end = None;
         self.ends = None;
         self.looped = None;
-        self.reset_mix(!tails);
+        if tails {
+            self.tail = self.tail_blocks(TAIL_MOST_S);
+        } else {
+            self.hush();
+        }
         // The meters read the stop at once (what the tail renders comes after).
         self.unsent.silence();
         if let Ok(mut m) = self.shared.meters.try_lock() {
             m.silence();
         }
+    }
+
+    /// tangents fork: what plays now fades out from here (see [`Ending`]).
+    fn end_softly(&mut self, instruments: bool) {
+        self.ending = Some(Ending {
+            pos: self.pos,
+            free: self.free_pos,
+            region_back: self.region_back,
+            looped: self.looped,
+            region: self.region,
+            recording: self.recording,
+            instruments,
+            done: 0,
+        });
+    }
+
+    /// tangents fork: whether [`AudioState::hush`] fades: something may still sound after a stop,
+    /// and no live input goes on that the fade would interrupt.
+    fn hush_fades(&self) -> bool {
+        !self.playing && self.ringing() && !self.monitoring()
+    }
+
+    /// tangents fork: every sound ends, the effects' tails too: faded out after a stop, else at
+    /// once.
+    fn hush(&mut self) {
+        let fades = self.hush_fades();
+        self.tail = 0;
+        if fades {
+            self.hush.get_or_insert(0);
+        } else {
+            self.ending = None;
+            self.reset_mix(true);
+        }
+    }
+
+    /// tangents fork: blocks are still to be rendered after a stop: a fade or the effects' tails.
+    fn ringing(&self) -> bool {
+        self.tail > 0 || self.ending.is_some() || self.hush.is_some()
+    }
+
+    /// A keyboard plays through record-enabled and input-monitored MIDI and instrument tracks.
+    fn midi_live(&self) -> bool {
+        self.midi.as_ref().is_some_and(|f| f.connected() > 0)
+            && self.session.tracks.iter().any(|t| matches!(t.kind, TrackKind::Instrument | TrackKind::Midi) && midi_thru(t))
+    }
+
+    /// Live input is heard, the transport running or not.
+    fn monitoring(&self) -> bool {
+        self.midi_live() || (self.input.is_some() && self.session.tracks.iter().any(|t| t.mixer.input_monitor || t.mixer.record_arm))
     }
 
     /// Playback starts at `from` (`Cmd::Play`).
@@ -570,7 +653,9 @@ impl AudioState {
         // Tails still ringing from the last stop run on into the start, uncut
         // (tangents fork).
         self.tail = 0;
-        self.reset_mix(false);
+        self.ending = None;
+        let hushed = self.hush.take().is_some();
+        self.reset_mix(hushed);
         (self.wait, self.stop_in) = (0, None);
     }
 
@@ -1000,21 +1085,26 @@ impl AudioState {
                 // Its effects' tails ring out as after a stop (tangents fork).
                 self.tail = self.tail_blocks(TAIL_MOST_S);
                 self.quiet = 0;
-                n = 0;
+                self.end_softly(false);
             } else {
                 n = n.min(usize::try_from(e - self.pos).unwrap_or(BLOCK));
             }
         }
-        if n == 0 {
-            for c in &mut self.pending {
-                c.iter_mut().for_each(|x| *x = 0.0);
+        // tangents fork: after a stop, what played goes on from its own playhead while it fades.
+        let fade = stop_fade_frames(self.session.sample_rate.as_f64() as f32);
+        let ending = self.ending.take().map(|mut e| {
+            if let Some(l) = e.looped {
+                if e.pos >= l.end {
+                    self.mix.loop_wrap(e.pos, l.start);
+                    if e.region {
+                        e.region_back += e.pos - l.start;
+                    }
+                    e.pos = l.start;
+                }
+                n = n.min(usize::try_from((l.end - e.pos).max(1)).unwrap_or(BLOCK));
             }
-            self.pending_len = BLOCK;
-            if let Some(tap) = &self.session_tap {
-                tap.write(&self.pending, BLOCK, None, self.session.sample_rate.hz());
-            }
-            return;
-        }
+            e
+        });
         if let Some(ring) = &self.input {
             let ch = ring.channels.load(Ordering::Relaxed).max(1);
             if self.mix.input.len() != ch {
@@ -1033,30 +1123,60 @@ impl AudioState {
             };
             self.repeater.block(feed.repeat(), &self.session, block, &mut self.mix.midi);
         }
-        self.mix.monitor_only = !self.playing;
-        self.mix.recording = self.recording;
-        self.mix.free_clock = self.playing.then_some(self.free_pos - self.region_back);
-        self.mix.region_back = self.region_back;
-        self.mix.region = self.region;
-        self.mix.looped = self.looped.filter(|_| self.playing);
+        let (pos, free_pos) = ending.map_or((self.pos, self.free_pos), |e| (e.pos, e.free));
+        let (region, region_back) = ending.map_or((self.region, self.region_back), |e| (e.region, e.region_back));
+        let sounding = self.playing || ending.is_some();
+        self.mix.stopping = ending.map(|e| StopFade { done: e.done, instruments: e.instruments });
+        self.mix.monitor_only = !sounding;
+        self.mix.recording = self.recording || ending.is_some_and(|e| e.recording);
+        self.mix.free_clock = sounding.then_some(free_pos - region_back);
+        self.mix.region_back = region_back;
+        self.mix.region = region;
+        self.mix.looped = ending.map_or(self.looped, |e| e.looped).filter(|_| sounding);
         // When this block is heard (tangents fork, for MIDI out): the free clock heard at the
         // device's last callback, moved on to where this block starts.
         self.mix.out_ns = if self.mix.midi_out.is_some() {
             let rate = self.session.sample_rate.as_f64().max(1.0);
-            self.shared.heard.get().map(|(at, ns)| ns as f64 + (self.free_pos - at) as f64 * 1e9 / rate)
+            self.shared.heard.get().map(|(at, ns)| ns as f64 + (free_pos - at) as f64 * 1e9 / rate)
         } else {
             None
         };
         // A capture takes the mix before main's mastering preview (tangents fork).
         self.mix.capturing = self.session_tap.as_ref().is_some_and(|t| t.armed());
-        self.mix.render(&self.session, self.pos, n, &mut self.pending);
+        self.mix.render(&self.session, pos, n, &mut self.pending);
+        if let Some(done) = self.hush {
+            fade_stop(&mut self.pending, n, done, self.session.sample_rate.as_f64() as f32);
+        }
         self.shared.scope.write(&self.pending, n);
         if let Some(tap) = self.session_tap.as_ref().filter(|_| self.mix.capturing) {
             tap.write(self.mix.captured(), n, None, self.session.sample_rate.hz());
         }
         self.send_garbage();
         self.pending_len = n;
-        self.publish_meters();
+        // (The meters read the stop at once: not what fades.)
+        if ending.is_none() {
+            self.publish_meters();
+        }
+        if let Some(mut e) = ending {
+            e.pos += n as i64;
+            e.free += n as i64;
+            e.done += n;
+            // Until the fade has come through the delay compensation too.
+            let most = fade + self.mix.delay().min(self.session.sample_rate.hz() as usize);
+            if e.done < most {
+                self.ending = Some(e);
+            } else if e.instruments {
+                self.mix.reset_faded();
+                self.shared.resets.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if let Some(done) = self.hush {
+            self.hush = Some(done + n).filter(|d| *d < fade);
+            if self.hush.is_none() {
+                self.ending = None;
+                self.reset_mix(true);
+            }
+        }
         if self.playing {
             if let Some(s) = &mut self.stop_in {
                 *s -= n as i64;
@@ -1224,12 +1344,10 @@ impl AudioState {
         // A command may have installed a session at another sample rate: the audio is rendered
         // at the rate that is there now, at the same speed.
         let step = self.step(speed);
-        // A keyboard plays through record-enabled and input-monitored MIDI and instrument tracks.
-        let midi_live = self.midi.as_ref().is_some_and(|f| f.connected() > 0)
-            && self.session.tracks.iter().any(|t| matches!(t.kind, TrackKind::Instrument | TrackKind::Midi) && midi_thru(t));
-        let monitoring = midi_live || (self.input.is_some() && self.session.tracks.iter().any(|t| t.mixer.input_monitor || t.mixer.record_arm));
-        let tailing = !self.playing && self.tail > 0;
-        if !self.playing && !monitoring && !tailing {
+        let (midi_live, monitoring) = (self.midi_live(), self.monitoring());
+        // (A fade's last block may reach into this buffer: tangents fork.)
+        let unread = self.read < self.pending_len as f64;
+        if !self.playing && !monitoring && !self.ringing() && !unread {
             self.drop_midi();
             self.hist.iter_mut().for_each(|h| *h = [0.0; HISTORY]);
             out.iter_mut().for_each(|x| *x = 0.0);
@@ -1246,15 +1364,18 @@ impl AudioState {
         if !midi_live {
             self.drop_midi();
         }
+        let mut sounding = true;
         for frame in out.chunks_mut(channels) {
             while self.read >= self.pending_len as f64 {
                 self.read -= self.pending_len as f64;
-                if !self.playing && !monitoring && !tailing {
+                if !self.playing && !monitoring && !self.ringing() {
+                    (self.pending_len, self.read) = (0, 0.0);
+                    sounding = false;
                     break;
                 }
                 self.keep_history();
                 self.render_next(quantum);
-                if tailing {
+                if !self.playing && self.tail > 0 && self.ending.is_none() && self.hush.is_none() {
                     self.tail_block(monitoring);
                 }
                 if self.pending_len == 0 {
@@ -1263,7 +1384,6 @@ impl AudioState {
             }
             let i0 = self.read.floor() as usize;
             let fr = (self.read - i0 as f64) as f32;
-            let sounding = self.playing || monitoring || tailing;
             let nch = self.pending.len();
             let (pending, hist, len, read) = (&self.pending, &self.hist, self.pending_len, self.read);
             let sample = |c: usize| {

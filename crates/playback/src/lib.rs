@@ -1193,7 +1193,8 @@ impl Player {
         let _ = self.tx.send(Cmd::Recording(false, pass));
     }
 
-    /// Stops the transport: what the tracks play stops at once; the effects' tails (reverbs and
+    /// Stops the transport: what the tracks play fades out over a few milliseconds, so the
+    /// stop does not click (tangents fork, see `soundcraft_mix::StopFade`); the effects' tails (reverbs and
     /// delays on the aux returns, the tracks and main) ring out (tangents fork, see
     /// `MixEngine::reset_dry`). A stop while stopped, [`Player::locate`] and
     /// [`Player::silence`] end them.
@@ -1202,7 +1203,8 @@ impl Player {
         let _ = self.tx.send(Cmd::Stop);
     }
 
-    /// tangents fork: every sound stops at once, the effects' tails too (as a locate does,
+    /// tangents fork: every sound stops, the effects' tails too: after a stop they fade out over a few
+    /// milliseconds, else at once (as a locate does,
     /// without moving the playhead).
     pub fn silence(&self) {
         let _ = self.tx.send(Cmd::Silence);
@@ -1298,3 +1300,5 @@ mod tests;
 mod heard_tests;
 #[cfg(test)]
 mod at_tests;
+#[cfg(test)]
+mod stop_tests;

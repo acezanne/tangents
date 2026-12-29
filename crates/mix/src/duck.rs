@@ -217,7 +217,7 @@ pub(crate) fn follow(s: &Session, t: &Track, f: &mut Feed, to: To, plugin: &mut 
         f.next = None;
         return;
     }
-    if live.monitor_only {
+    if !live.running() {
         f.next = None;
     } else {
         shadow(s, src, plugin, f, live, blk, to);
