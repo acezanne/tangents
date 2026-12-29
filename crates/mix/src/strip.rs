@@ -373,6 +373,8 @@ pub(crate) struct LiveInput<'a> {
     pub(crate) clips_until: Option<Samples>,
     /// The clips' notes end here, as at a stop (tangents fork, an export cut short).
     pub(crate) notes_until: Option<Samples>,
+    /// The transport has stopped and what plays fades out (tangents fork, see `stopping`).
+    pub(crate) stopping: Option<super::StopFade>,
     /// Drum tracks playing a variation (tangents fork, see `variance`).
     pub(crate) variance: Option<&'a super::Variance>,
     /// The modulation matrix as evaluated for this piece (tangents fork, see `modulation`).
@@ -385,6 +387,16 @@ impl<'a> LiveInput<'a> {
     /// How track `t`'s clip notes play around the grid (tangents fork).
     pub(crate) fn groove(&self, t: super::TrackId) -> super::Groove<'a> {
         super::Groove { swing: self.swing.map_or(0.0, |sw| f64::from(sw.amount_for(t))), warp: self.warps.and_then(|w| w.of(t)) }
+    }
+
+    /// Whether the transport runs: not stopped, nor fading out after a stop.
+    pub(crate) fn running(&self) -> bool {
+        !self.monitor_only && self.stopping.is_none()
+    }
+
+    /// Whether the clips' notes have ended at `pos`: at a stop, or where an export is cut short.
+    fn notes_over(&self, pos: Samples) -> bool {
+        self.stopping.is_some() || self.notes_until.is_some_and(|u| pos >= u)
     }
 
     /// The free clock running straight on through a loop region's wraps too (see
@@ -551,6 +563,9 @@ fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInpu
     // Laid out anew while it plays (tangents fork): the jump smoothed (see `jumps`).
     let print = super::jumps::print(t, live.free_run.and_then(|f| f.locked(t.id)));
     strip.jumps.after(print, (pos, frames), &mut strip.buf, live.sample_rate);
+    if let Some(f) = live.stopping {
+        super::stopping::fade_stop(&mut strip.buf, frames, f.done, live.sample_rate);
+    }
 }
 
 /// An aux or folder reads the bus its input is routed from.
@@ -616,7 +631,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
     let Block { pos, frames, .. } = blk;
     // A device's parameters on the timeline go out first, before the block's notes (tangents
     // fork, see `device_out`). Stopped, nothing moves.
-    if !live.monitor_only {
+    if live.running() {
         let out = super::midi_out::OutBlock::of(live.midi_out, t.id, live.out_ns, live.sample_rate);
         let mods = live.mods.track(t.id).slot(INSTRUMENT_SLOT);
         super::device_out::send(t, pos, frames, live.sample_rate, mods.params(), &mut strip.device, out);
@@ -683,7 +698,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             strip.live.resend_controllers(&mut tap);
             chased = true;
         }
-        let over = live.notes_until.is_some_and(|u| pos >= u);
+        let over = live.notes_over(pos);
         let gate = if live.monitor_only || over { super::stops::Gate::Silent } else { super::stops::gate(live.stops, s, t.id, pos, frames, live.free_clock) };
         if !live.monitor_only && gate == super::stops::Gate::Silent {
             // Stopped (tangents fork, see `stops`): what sounds gets its note-off now and rings
@@ -819,6 +834,16 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         if live.midi_out.is_some_and(|m| m.silent(t.id)) {
             zero_buf(&mut strip.buf, frames);
             zero_buf_b(strip.chain_b.as_deref_mut(), frames);
+        }
+    }
+}
+
+/// The transport has stopped: what the instrument plays fades out (tangents fork, see `stopping`).
+fn fade_instrument(strip: &mut Strip, live: &LiveInput<'_>, frames: usize) {
+    if let Some(f) = live.stopping.filter(|f| f.instruments) {
+        super::stopping::fade_stop(&mut strip.buf, frames, f.done, live.sample_rate);
+        if let Some(b) = strip.chain_b.as_deref_mut() {
+            super::stopping::fade_stop(&mut b.buf, frames, f.done, live.sample_rate);
         }
     }
 }
@@ -997,7 +1022,10 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
         TrackKind::Aux | TrackKind::Folder => {
             input_age = read_aux_bus(t, strip, busses, frames);
         }
-        TrackKind::Instrument | TrackKind::Midi => render_instrument(s, t, strip, live, blk, &transport),
+        TrackKind::Instrument | TrackKind::Midi => {
+            render_instrument(s, t, strip, live, blk, &transport);
+            fade_instrument(strip, live, frames);
+        }
         _ => {}
     }
     let trim = db_to_gain(t.mixer.trim_db) * if t.mixer.phase_invert { -1.0 } else { 1.0 };

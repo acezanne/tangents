@@ -2602,19 +2602,20 @@ fn after_a_stop_the_aux_reverb_rings_out_and_a_second_stop_ends_it() {
     // Stop again, while stopped: it ends.
     tx.send(Cmd::Stop).unwrap();
     st.fill(&mut out, 2);
-    assert_eq!(loudest(&out), 0.0);
+    assert_eq!(loudest(&out[2 * 480..]), 0.0, "after a fade of 10 ms");
     assert_eq!(st.tail, 0, "and nothing more is rendered");
 }
 
 #[test]
-fn a_stopped_tail_ends_once_quiet_and_the_dry_signal_stops_at_once() {
+fn a_stopped_tail_ends_once_quiet_and_the_dry_signal_fades_at_once() {
     let (mut st, tx) = burst_state(false);
     let mut out = vec![0.0f32; 2048];
     st.fill(&mut out, 2);
     assert!(loudest(&out) > 0.1);
     tx.send(Cmd::Stop).unwrap();
     st.fill(&mut out, 2);
-    assert_eq!(loudest(&out), 0.0, "the dry track stops at once");
+    assert!(loudest(&out[2 * 240..]) < loudest(&out[..2 * 240]), "the dry track fades");
+    assert_eq!(loudest(&out[2 * 480..]), 0.0, "and is silent 10 ms after the stop");
     assert!(st.tail > 0, "a tail is rendered for a moment");
     // Quiet for half a second (12 callbacks of 1024 frames): back to idle, no blocks rendered.
     for _ in 0..30 {

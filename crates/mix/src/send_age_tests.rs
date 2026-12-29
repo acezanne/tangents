@@ -117,6 +117,7 @@ fn processed_insert_age_is_uncapped_while_pdc_stays_capped_and_overflow_falls_ba
         pitch_maps: None,
         clips_until: None,
         notes_until: None,
+        stopping: None,
         variance: None,
         mods: crate::Mods::default(),
         looped: None,
