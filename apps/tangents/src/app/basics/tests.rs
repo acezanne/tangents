@@ -214,10 +214,15 @@ fn an_eq_bands_gain_automates_and_the_pads_move_the_compressor_and_modulation() 
     let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, super::Path::Channel, Which::Comp, XyInput::Begin(Some((1.0, 1.0))))));
     let _ = a.update(Message::Mix(MixMsg::Basics(ch, 0, super::Path::Channel, Which::Comp, XyInput::End)));
     assert_eq!((a.studio.fx_param(ch, 0, "comp_character"), a.studio.fx_param(ch, 0, "comp_amount")), (Some(1.0), Some(1.0)));
+    let made_up = bounce(&mut a);
+    let _ = a.update(set(ch, 0, "auto_makeup", 0.0));
     let squashed = bounce(&mut a);
+    a.studio.undo().unwrap();
     let energy = |b: &[Vec<f32>]| b[0].iter().map(|v| v * v).sum::<f32>();
     assert!(peak(&squashed) <= peak(&plain), "never louder: {} vs {}", peak(&squashed), peak(&plain));
     assert!(energy(&squashed) < energy(&plain) * 0.8, "squashed: {} vs {}", energy(&squashed), energy(&plain));
+    // Auto makeup, on from the start, gives the loudness back.
+    assert!(energy(&made_up) > energy(&squashed) * 2.0, "made up: {} vs {}", energy(&made_up), energy(&squashed));
     // Taking the makeup over: auto off at the auto value, one step.
     let auto = 12.5;
     let _ = a.update(Message::Mix(MixMsg::BasicsOverride(ch, 0, super::Path::Channel, auto)));
