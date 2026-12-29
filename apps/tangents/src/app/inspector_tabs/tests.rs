@@ -742,7 +742,7 @@ fn each_third_of_the_tabs_is_a_target_over_its_whole_area() {
         assert!(!look.texts().iter().any(|t| t.contains("sound or fx")), "no tip at {x}");
     }
     // Off the words, near the row's foot and top.
-    step(&mut look, &format!("click={},{}", l.x - 20.0, y + HEIGHT / 2.0 - 2.0));
+    step(&mut look, &format!("click={},{}", l.x - 4.0, y + HEIGHT / 2.0 - 2.0));
     assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Left, InspTab::Sound), "the left third");
     step(&mut look, &format!("click={},{}", r.x + r.width + 25.0, y - HEIGHT / 2.0 + 2.0));
     assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Right, InspTab::Fx), "the right third");
