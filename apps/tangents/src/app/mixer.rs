@@ -250,10 +250,26 @@ impl Displays {
     }
 }
 
+/// A track's levels along its effects: into its chain (a drum track's chain a, then its b), and
+/// out of each insert slot.
+#[derive(Clone, Copy, Default)]
+struct Stages {
+    input: [Meter; 2],
+    out: [Meter; soundcraft_engine::model::INSERT_SLOTS],
+}
+
+impl Stages {
+    fn all(&mut self) -> impl Iterator<Item = &mut Meter> {
+        self.input.iter_mut().chain(&mut self.out)
+    }
+}
+
 /// The meters as drawn: one per track, one for the main output.
 #[derive(Default)]
 pub struct Meters {
     pub tracks: HashMap<TrackId, Meter>,
+    /// The levels along each track's effects (see `soundcraft_mix::Stages`).
+    stages: HashMap<TrackId, Stages>,
     pub main: Meter,
     /// The main output's left and right, for its stereo meter.
     pub main_lr: [Meter; 2],
@@ -288,6 +304,10 @@ impl Meters {
         for (id, m) in &self.snap.tracks {
             let p = fresh.then(|| gain_db(peak(m)));
             self.tracks.entry(*id).or_default().step(p, dt);
+            let read = m.stages.input.iter().chain(&m.stages.out);
+            for (m, p) in self.stages.entry(*id).or_default().all().zip(read) {
+                m.step(fresh.then(|| gain_db(*p)), dt);
+            }
             if fresh {
                 self.fx.feed(*id, &m.readings());
                 self.fx_b.feed(*id, &m.chain_b);
@@ -305,6 +325,7 @@ impl Meters {
         match t {
             Some(t) => {
                 self.tracks.insert(t, m);
+                self.stages.entry(t).or_default().all().for_each(|s| *s = m);
             }
             None => {
                 self.main = m;
@@ -318,12 +339,29 @@ impl Meters {
         t.and_then(|t| self.tracks.get(&t)).copied().unwrap_or_default()
     }
 
+    /// What goes into `t`'s effects (`b`: a drum track's chain b).
+    pub fn fx_in(&self, t: TrackId, b: bool) -> Meter {
+        self.stages.get(&t).map(|s| s.input[usize::from(b)]).unwrap_or_default()
+    }
+
+    /// What `t` sounds before its effects: the louder of its chains' inputs.
+    pub fn sound(&self, t: TrackId) -> Meter {
+        let (a, b) = (self.fx_in(t, false), self.fx_in(t, true));
+        if b.level > a.level { b } else { a }
+    }
+
+    /// What `t`'s insert `slot` lets out.
+    pub fn fx_out(&self, t: TrackId, slot: usize) -> Meter {
+        self.stages.get(&t).and_then(|s| s.out.get(slot)).copied().unwrap_or_default()
+    }
+
     /// Anything still moving (frames are needed).
     pub fn live(&self) -> bool {
         !self.frozen
             && (self.main.live()
                 || self.main_lr.iter().any(Meter::live)
                 || self.tracks.values().any(Meter::live)
+                || self.stages.values().any(|s| s.input.iter().chain(&s.out).any(Meter::live))
                 || self.fx.live()
                 || self.fx_b.live()
                 || self.basics_send.values().any(|r| r.gr_db > 0.05))

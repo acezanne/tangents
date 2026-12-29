@@ -7,7 +7,7 @@
 //! - Resting on a header shows a grip in the margin left of it: two thin lines, like the
 //!   arrangement's edge handles. A press on the grip drags at once; a press elsewhere on the
 //!   header (its name, its line) drags once the pointer has moved a few points, so a click
-//!   still does what it does there (the name's switch is told the press is over). Its buttons
+//!   still does what it does there (the header is told the press is over, and folds nothing). Its buttons
 //!   ([`HEAD_WORDS`]) and the controls under it never drag the row.
 //! - While dragging, the row's header lifts and follows the pointer, its place dims, and a
 //!   thin glowing line shows where it lands; release drops it ([`Chain::on_move`]: from, to),
@@ -111,11 +111,18 @@ fn header_at(rows: &[(Rectangle, Rectangle)], p: Point) -> Option<(usize, bool)>
     rows.iter().position(|(_, h)| with_grip(*h).contains(p)).map(|k| (k, rows.get(k).is_some_and(|(_, h)| p.x < h.x)))
 }
 
+/// The parts of a row's header (`app::panel::rows::row_head`: hung out, a button, its column,
+/// the line of parts first).
+fn parts(row: Layout<'_>) -> Option<Layout<'_>> {
+    let hung = row.children().next()?;
+    hung.children().next()?.children().next()?.children().next()
+}
+
 /// Whether `p` is on one of the headers' buttons (all of a header's parts after its words).
 fn on_button(layout: Layout<'_>, p: Point) -> bool {
     let Some(col) = layout.children().next() else { return false };
-    let mut parts = col.children().filter_map(|r| r.children().next()?.children().next());
-    parts.any(|head| head.bounds().contains(p) && head.children().skip(HEAD_WORDS).any(|b| b.bounds().contains(p)))
+    let mut heads = col.children().filter_map(parts);
+    heads.any(|head| head.bounds().contains(p) && head.children().skip(HEAD_WORDS).any(|b| b.bounds().contains(p)))
 }
 
 fn spans(rows: &[(Rectangle, Rectangle)]) -> Vec<(f32, f32)> {
