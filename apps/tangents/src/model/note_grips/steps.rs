@@ -146,6 +146,43 @@ pub fn pulled(s: &Shape, runs: &[Run], k: usize, lines: i64, moves: i64, alone: 
     built(s, &runs)
 }
 
+/// Steps `s` (its `runs`), its pulse unlocked, with the note begun at `from` taken to time `to`
+/// and degree `d`, its level with it: from `to` on as far as the level it was on, or the one it
+/// lands on, went, never into the next note's (`next`: where that begins). What it left is on
+/// the level before it.
+pub fn carried(s: &Shape, runs: &[Run], from: f64, to: f64, next: Option<f64>, d: f64) -> Shape {
+    let mut runs = runs.to_vec();
+    let mark = super::mark_at(s, from);
+    let next = next.unwrap_or(f64::INFINITY);
+    // (Room for its level, at the path's end.)
+    let to = to.min(runs[runs.len() - 1].to - super::FREE_GAP).max(runs[0].from);
+    if let Some(k) = runs.iter().position(|r| r.from + EPS < to && to < r.to - EPS) {
+        let r = runs[k];
+        runs[k].to = to;
+        runs.insert(k + 1, Run { from: to, mark: None, ..r });
+    }
+    let level = |k: usize| {
+        let on = runs[k..].iter().take_while(|r| (r.d - runs[k].d).abs() < EPS && r.from < next - EPS);
+        on.last().map_or(runs[k].to, |r| r.to)
+    };
+    let at = |t: f64| runs.iter().position(|r| (r.from - t).abs() < EPS);
+    let Some(land) = at(to) else { return s.clone() };
+    let end = at(from).map_or(to, level).max(level(land));
+    let before = at(from).and_then(|k| k.checked_sub(1)).map(|k| runs[k].d);
+    for r in &mut runs {
+        if (r.from - from).abs() < EPS {
+            r.mark = None;
+        }
+        if r.from >= to - EPS && r.from < end - EPS {
+            r.d = d;
+        } else if r.from >= from - EPS && r.from < to - EPS {
+            r.d = before.unwrap_or(r.d);
+        }
+    }
+    runs[land].mark = mark;
+    built(s, &runs)
+}
+
 /// Steps `s` (its `runs`) with run `k` ending at `end` (beats): the runs after it squeezed or
 /// pulled along, the shape's end staying; the last run's end is the shape's and moves. On the
 /// grid, a step long at least (`free`: where it is asked, an eighth of a step at least).

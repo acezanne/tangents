@@ -26,9 +26,11 @@
 //!
 //! # A shape whose pulse is unlocked
 //!
-//! (See `model::pulse`; the lock is in the shape's panel.) Its notes are on no grid: dragging a
-//! ring slides its note along the path in time, anywhere between the notes either side of it,
-//! the curve as it is (its pitch is the path's where it lands). A double-click on a ring deletes
+//! (See `model::pulse`; the lock is in the shape's panel.) Its notes are on no grid: a ring's
+//! note goes where it is dragged, on the pitch line nearest the pointer and anywhere in time
+//! between the notes either side of it. Along the path it slides, the curve as it is; off it the
+//! curve is pulled along (alt: no other note's pitch changes; see `note_grips::dragged_free`).
+//! Dragged up or down it keeps its time ([`HOLD`]). A double-click on a ring deletes
 //! its note for good (no hollow ring; a rest where it was), one on the path begins a note right
 //! there. The end grip gives the note a length of its own, off the grid.
 //!
@@ -58,6 +60,10 @@ use std::hash::{Hash, Hasher};
 
 /// The most selected shapes that show their note handles.
 pub const MOST: usize = 16;
+
+/// An unlocked shape's note dragged up or down keeps its time while the pointer is this near
+/// (points) to where it was taken, across.
+const HOLD: f32 = 8.0;
 
 /// The handles shown: each one's shape, its note's place among that shape's notes, and how it
 /// shows.
@@ -240,8 +246,7 @@ impl Tangents {
         let v = self.canvas_view();
         let (a, b) = (v.to_pt(d.from.x, d.from.y), v.to_pt(at.x, at.y));
         if s.free {
-            // Along the path: the pitch it has where it lands (heard when that changes).
-            let moved = note_grips::moved_free(s, g.from, g.from + b.t - a.t);
+            let moved = self.free_dragged(s, g.from, d.from, at, false);
             let n = *self.notes_of(&moved).get(index)?;
             return Some((n.line - g.line, 0, n.key.pitch));
         }
@@ -254,6 +259,16 @@ impl Tangents {
         Some((line - g.line, moves, pitch))
     }
 
+    /// Unlocked shape `s` with its note begun at `t` dragged from `from` to `at` (`alone`: no
+    /// other note's pitch changes).
+    fn free_dragged(&self, s: &Shape, t: f64, from: Point, at: Point, alone: bool) -> Shape {
+        let v = self.canvas_view();
+        let (a, b) = (v.to_pt(from.x, from.y), v.to_pt(at.x, at.y));
+        let (dx, dy) = ((at.x - from.x).abs(), (at.y - from.y).abs());
+        let dt = if dx < HOLD && dx < dy { 0.0 } else { b.t - a.t };
+        note_grips::dragged_free(s, t, dt, b.d - a.d, alone)
+    }
+
     /// One step of a note handle's drag: the curve pulled so its note lands under the pointer
     /// (`alone`: only this note moves).
     pub(super) fn note_dragged(&self, d: &EditDrag, index: usize, at: Point, alone: bool) -> Vec<(usize, Shape)> {
@@ -261,9 +276,9 @@ impl Tangents {
         let notes = self.notes_of(s);
         if s.free {
             let Some(g) = notes.get(index) else { return d.orig.clone() };
-            let v = self.canvas_view();
-            let by = v.to_pt(at.x, at.y).t - v.to_pt(d.from.x, d.from.y).t;
-            return vec![(*i, note_grips::moved_free(s, g.from, g.from + by))];
+            let moved = self.free_dragged(s, g.from, d.from, at, alone);
+            // (Off the notes there are: it stays.)
+            return if self.notes_of(&moved).len() == notes.len() { vec![(*i, moved)] } else { d.orig.clone() };
         }
         let Some((lines, moves, _)) = self.note_target(d, index, at) else { return d.orig.clone() };
         vec![(*i, pulled(s, &notes, index, lines, moves, alone, self.shape_steps(s).beats()))]

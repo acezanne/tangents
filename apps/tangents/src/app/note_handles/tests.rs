@@ -526,8 +526,8 @@ fn an_old_project_with_marked_notes_loads_and_bounces_bit_for_bit() {
     assert!(!serde_json::to_string(&b.canvas.shapes).unwrap().contains("removed"));
 }
 
-/// A shape whose pulse is unlocked in its panel: a ring slides its note along the path off the
-/// grid, a double-click on it deletes the note, one on the path begins a note there; locked
+/// A shape whose pulse is unlocked in its panel: a ring takes its note anywhere in time and
+/// pitch, a double-click on it deletes the note, one on the path begins a note there; locked
 /// again its notes are the pulse's. One undo step each.
 #[test]
 fn an_unlocked_pulse_frees_the_note_handles_until_it_is_locked_again() {
@@ -541,23 +541,30 @@ fn an_unlocked_pulse_frees_the_note_handles_until_it_is_locked_again() {
     assert_eq!(notes(&a), drawn, "nothing heard to change");
     let step = a.steps().at(1);
     let q = soundcraft_time::TICKS_PER_QUARTER as f64;
-    // A ring dragged by a part of a step, the pointer well off the curve: its note there, on
-    // the pitch the curve has there, the curve as it was.
+    // A ring dragged by a part of a step and well off the curve: its note there, in time and in
+    // pitch, the ends of the curve as they were.
     let k = drawn.len() / 2;
     let path = a.canvas.shapes[0].flatten();
     let (p, h) = handle(&a, k);
     let by = 0.37 * step as f64 / q;
     let to = at(&a, Pt::new(p.t + by, p.d + 5.0));
-    drag(&mut a, &[h, Point::new(h.x + 6.0, h.y), to], Mods::default());
+    drag(&mut a, &[h, Point::new(h.x + 6.0, h.y), to], Mods { alt: true, ..Mods::default() });
     let now = notes(&a);
     assert_eq!(now.len(), drawn.len());
+    assert!(now[k].1 > drawn[k].1, "its pitch too: {:?} from {:?}", now[k], drawn[k]);
     assert!((now[k].0 - drawn[k].0 - (by * q).round() as i64).abs() <= 2 && (now[k].0 - drawn[k].0) % step != 0, "{:?} from {:?}", now[k], drawn[k]);
     assert!(now.iter().zip(&drawn).enumerate().all(|(i, (n, d))| i == k || n == d), "the others stay");
     let same = |x: &[Pt], y: &[Pt]| x.first() == y.first() && x.last() == y.last();
     assert!(same(&a.canvas.shapes[0].flatten(), &path));
     let moved = a.canvas.shapes[0].clone();
+    // Up only, the hand a little unsteady: its time is as it was.
+    let (p, h) = handle(&a, k);
+    let up = at(&a, Pt::new(p.t, p.d + 3.0));
+    drag(&mut a, &[h, Point::new(up.x + 4.0, up.y)], Mods::default());
+    assert!(notes(&a)[k].0 == now[k].0 && notes(&a)[k].1 > now[k].1, "{:?} from {:?}", notes(&a)[k], now[k]);
     let _ = a.update(Message::Undo);
-    assert_eq!(notes(&a), drawn, "one undo step");
+    let _ = a.update(Message::Undo);
+    assert_eq!(notes(&a), drawn, "one undo step each");
     let _ = a.update(Message::Redo);
     assert_eq!(a.canvas.shapes[0], moved);
     // A double-click on a ring: gone for good, no hollow ring.
@@ -576,9 +583,12 @@ fn an_unlocked_pulse_frees_the_note_handles_until_it_is_locked_again() {
     let more = notes(&a);
     assert_eq!(more.len(), drawn.len(), "{more:?}");
     assert!(more.iter().any(|n| (n.0 - (t * q).round() as i64).abs() <= step / 8), "{more:?}");
-    // Locked again: the pulse's notes, as drawn.
+    // Locked again: every note on the pulse, on the curve as it was pulled.
     let _ = a.update(Message::Tip(TipMsg::PulseLock(true)));
-    assert_eq!((a.pulse_locked(), notes(&a)), (Some(true), drawn.clone()));
+    let locked = notes(&a);
+    assert_eq!(a.pulse_locked(), Some(true));
+    assert!(more.iter().any(|n| n.0 % step != 0) && locked.iter().all(|n| n.0 % step == 0), "{locked:?}");
+    assert!(locked.iter().map(|n| n.1).max() > drawn.iter().map(|n| n.1).max(), "{locked:?}");
     let _ = a.update(Message::Undo);
     assert_eq!(notes(&a), more, "one undo step");
 }
