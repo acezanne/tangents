@@ -290,6 +290,45 @@ pub(super) fn pulled(s: &Shape, notes: &[ShapeNote], i: usize, lines: i64, moves
     reshaped(s, &Move { to: &to, exact, mark: &mark })
 }
 
+/// Curve `s`, its pulse unlocked, with the note begun at `from` taken to time `to` and `lines`
+/// pitch lines up, its place on the curve with it (`others`: where the other notes begin, in
+/// order; `to` lies between the two beside it). What lies between it and those two is stretched
+/// or squeezed in time, and nothing past them; in pitch the curve round it follows within
+/// [`PULL_BEATS`] (`alone`: only up to them).
+pub(super) fn carried(s: &Shape, others: &[f64], from: f64, to: f64, lines: f64, alone: bool) -> Shape {
+    let (t0, t1) = s.flatten().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.t), b.max(p.t)));
+    // The neighbours, or the curve's ends (they stay, unless the note is there).
+    let prev = others.iter().rev().copied().find(|t| *t < from).or((t0 < from - EPS).then_some(t0));
+    let next = others.iter().copied().find(|t| *t > from).or((t1 > from + EPS).then_some(t1));
+    let mut knots = Vec::new();
+    knots.extend(prev.map(|t| (t, t, Some(1.0))));
+    knots.push((from, to, None));
+    knots.extend(next.map(|t| (t, t, Some(1.0))));
+    let warp = Warp::new(&knots);
+    // (At one of its ends the curve is as long as before past the other neighbour.)
+    let (near, far) = (prev.unwrap_or(from), next.unwrap_or(from));
+    let (left, right) = if alone { (near, far) } else { ((from - PULL_BEATS).max(t0), (from + PULL_BEATS).min(t1)) };
+    let weight = |t: f64| match t - from {
+        x if x.abs() <= EPS => 1.0,
+        x if x < 0.0 => rise((t - left) / (from - left).max(EPS)),
+        _ => rise((right - t) / (right - from).max(EPS)),
+    };
+    let time = |t: f64| if (near - EPS..=far + EPS).contains(&t) { warp.at(t) } else { t };
+    let map = |p: Pt| Pt::new(time(p.t), p.d + lines * weight(p.t));
+    let mark = |t: f64| {
+        Some(if (t - from).abs() < EPS {
+            to
+        } else if others.iter().any(|o| (t - o).abs() < EPS) {
+            t
+        } else {
+            time(t)
+        })
+    };
+    // Every note there is met exactly, so each is read on the line it was moved to, or left on.
+    let exact = std::iter::once(from).chain(others.iter().copied()).collect();
+    reshaped(s, &Move { to: &map, exact, mark: &mark })
+}
+
 /// Where the curve of `s` leaves note `g`'s line after its last cell, up to `end` (`end` where
 /// it does not).
 fn leaves(s: &Shape, g: &ShapeNote, end: f64) -> f64 {

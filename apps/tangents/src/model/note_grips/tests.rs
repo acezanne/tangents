@@ -484,3 +484,73 @@ fn a_wave_has_a_pulse_and_unlocked_its_notes_stay_when_it_is_made_again() {
     let later = crate::model::transform::transformed(&moved, &on);
     assert_eq!(starts(&later)[..7], starts(&moved)[..7].iter().map(|t| t + Q).collect::<Vec<_>>()[..]);
 }
+
+/// The line each note of `s` is on, and when it begins.
+fn on_lines(s: &Shape) -> Vec<(i64, i64)> {
+    grips(s, &scale(), beats(), TOTAL).iter().map(|n| (n.key.start, n.line)).collect()
+}
+
+#[test]
+fn an_unlocked_note_on_a_curve_is_dragged_in_time_and_pitch_at_once() {
+    let s = free(&rise());
+    let (was, g) = (on_lines(&s), grips(&s, &scale(), beats(), TOTAL));
+    for (dt, dd, lines) in [(0.0, 3.0, 3), (0.4, 4.0, 4), (-0.6, -5.0, -5), (0.7, -2.0, -2)] {
+        for alone in [false, true] {
+            let out = dragged_free(&s, g[4].from, dt, dd, alone);
+            let now = on_lines(&out);
+            assert_eq!(now.len(), was.len());
+            assert_eq!(now[4], (was[4].0 + (dt * Q as f64).round() as i64, was[4].1 + lines), "{dt} {dd}: {now:?}");
+            assert!(now.iter().zip(&was).enumerate().all(|(i, (n, w))| i == 4 || n.0 == w.0), "the others keep their times: {now:?}");
+            // Alone, their pitches too; else those out of the pull's reach.
+            assert!(now.iter().zip(&was).enumerate().all(|(i, (n, w))| i == 4 || (!alone && i.abs_diff(4) < 2) || n == w), "{alone}: {now:?}");
+            assert_eq!((out.anchors[0].at, out.anchors.last().unwrap().at), (s.anchors[0].at, s.anchors.last().unwrap().at), "the ends stay");
+            // Taken back again: it can be moved from there as from anywhere.
+            let from = grips(&out, &scale(), beats(), TOTAL)[4].from;
+            assert_eq!(on_lines(&dragged_free(&out, from, -dt, -dd, alone))[4], was[4]);
+        }
+    }
+    // Along the path: it slides, the curve as it was.
+    let slid = dragged_free(&s, g[4].from, 0.8, 0.8, false);
+    assert_eq!(slid, moved_free(&s, g[4].from, g[4].from + 0.8));
+    // The first note, at the curve's end.
+    assert_eq!(on_lines(&dragged_free(&s, g[0].from, 0.0, 2.0, false))[0], (0, 2));
+}
+
+#[test]
+fn an_unlocked_note_on_steps_takes_its_own_level_along() {
+    // A level line with a note a beat: one level, each note free to leave it.
+    let mut s = Shape::new(0, vec![Anchor::corner(Pt::new(0.0, 2.0)), Anchor::corner(Pt::new(8.0, 2.0))]);
+    Pulse::Fixed(None).put(&mut s);
+    let s = free(&s);
+    let was = on_lines(&s);
+    assert_eq!(was.len(), 8);
+    let up = dragged_free(&s, 3.0, 0.0, 4.0, false);
+    let only = |now: &[(i64, i64)], at: (i64, i64)| now.iter().zip(&was).enumerate().all(|(i, (n, w))| *n == if i == 3 { at } else { *w });
+    assert!(only(&on_lines(&up), (3 * Q, 6)), "{:?}", on_lines(&up));
+    // Raised, then along: its pitch goes with it either way, nothing is left where it was.
+    for by in [-0.5, 0.5] {
+        let on = dragged_free(&up, 3.0, by, 0.0, false);
+        assert!(only(&on_lines(&on), (3 * Q + (by * Q as f64) as i64, 6)), "{by}: {:?}", on_lines(&on));
+    }
+    let both = dragged_free(&up, 3.0, 0.5, -5.0, false);
+    assert!(only(&on_lines(&both), (3 * Q + Q / 2, 1)), "{:?}", on_lines(&both));
+    assert_eq!(degree_on(&both, 3.2), Some(2.0), "the level it left is the one before it");
+    assert!(steps::runs(&both).is_some(), "steps still");
+    assert!(only(&on_lines(&dragged_free(&both, 3.5, -0.5, 1.0, false)), was[3]));
+}
+
+#[test]
+fn a_note_slid_along_an_unlocked_wave_leaves_it_a_wave_and_one_pulled_off_it_a_curve() {
+    use crate::model::wave::{Wave, WaveKind};
+    let mut s = Shape::of_wave(0, Wave::in_box(WaveKind::Sine, Pt::new(0.0, 0.1), Pt::new(8.0, 6.3), 2.0, 0));
+    Pulse::Fixed(None).put(&mut s);
+    let s = free(&s);
+    let was = on_lines(&s);
+    let slid = dragged_free(&s, 3.0, 0.5, 0.2, false);
+    assert!(slid.wave.is_some() && on_lines(&slid)[3].0 == 3 * Q + Q / 2);
+    let off = dragged_free(&s, 3.0, 0.5, 4.0, true);
+    let now = on_lines(&off);
+    assert!(off.wave.is_none() && off.free);
+    assert_eq!(now[3], (3 * Q + Q / 2, was[3].1 + 4));
+    assert!(now.iter().zip(&was).enumerate().all(|(i, (n, w))| i == 3 || n == w), "{now:?} from {was:?}");
+}

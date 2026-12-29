@@ -48,7 +48,7 @@ pub mod slide;
 pub mod steps;
 
 use crate::model::grid::Steps;
-use crate::model::render::{Open, ScaleMap, ShapeNote, degree_on, shape_notes};
+use crate::model::render::{Open, ScaleMap, ShapeNote, degree_on, line_of, shape_notes};
 use crate::model::shapes::{Anchor, CURVE_STEPS, NoteMark, Pt, Shape};
 
 /// How far (beats) the pull reaches either side of the note dragged.
@@ -309,18 +309,48 @@ fn starts(s: &Shape) -> Vec<f64> {
     v
 }
 
+/// Where the note begun at `from` on an unlocked shape `s` may go in time: between the notes
+/// either side of it, on the path (none: no room).
+fn free_room(s: &Shape, from: f64) -> Option<(f64, f64)> {
+    let (lo, hi) = s.flatten().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.t), b.max(p.t)));
+    let others = starts(s);
+    let lo = others.iter().rev().find(|t| **t < from - EPS).map_or(lo, |t| t + FREE_GAP);
+    let hi = others.iter().find(|t| **t > from + EPS).map_or(hi, |t| t - FREE_GAP);
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// On an unlocked shape `s` (see `model::pulse`), its note begun at `from` dragged by `dt` beats
+/// and `dd` degrees: it lands there, on the pitch line nearest, between the notes either side of
+/// it in time.
+///
+/// Where the path is on that line already the note slides along it, the curve as it is
+/// ([`moved_free`]). Else the note takes its place on the curve with it, the curve round it
+/// pulled along in pitch (`alone`: no other note's pitch changes); the other notes stay where
+/// they are in time. On steps its level goes with it, the other notes' stay. A wave is a wave
+/// while its notes only slide along it (less than half a line up or down); a note pulled off it
+/// makes it a plain curve.
+pub fn dragged_free(s: &Shape, from: f64, dt: f64, dd: f64, alone: bool) -> Shape {
+    let (Some(d), Some((lo, hi))) = (degree_on(s, from), free_room(s, from)) else { return s.clone() };
+    let to = (from + dt).clamp(lo, hi);
+    let want = line_of(d + dd);
+    if degree_on(s, to).map(line_of) == Some(want) || (s.is_made() && dd.abs() < 0.5) {
+        return moved_free(s, from, to);
+    }
+    let s = if s.is_made() { s.plain() } else { s.clone() };
+    let lines = (want - line_of(d)) as f64;
+    let others: Vec<f64> = starts(&s).into_iter().filter(|t| (t - from).abs() > EPS).collect();
+    match steps::runs(&s) {
+        Some(runs) => steps::carried(&s, &runs, from, to, others.iter().copied().find(|t| *t > from), d + lines),
+        None => pull::carried(&s, &others, from, to, lines, alone),
+    }
+}
+
 /// On an unlocked shape `s` (see `model::pulse`), its note begun at `from` moved along the path
 /// to time `to`, the curve as it is: anywhere between the notes either side of it (and the
 /// path's ends), with all it has of its own.
 pub fn moved_free(s: &Shape, from: f64, to: f64) -> Shape {
     let Some(m) = mark_at(s, from).filter(|m| m.start) else { return s.clone() };
-    let (lo, hi) = s.flatten().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.t), b.max(p.t)));
-    let others = starts(s);
-    let lo = others.iter().rev().find(|t| **t < from - EPS).map_or(lo, |t| t + FREE_GAP);
-    let hi = others.iter().find(|t| **t > from + EPS).map_or(hi, |t| t - FREE_GAP);
-    if lo > hi {
-        return s.clone();
-    }
+    let Some((lo, hi)) = free_room(s, from) else { return s.clone() };
     let to = to.clamp(lo, hi);
     if (to - from).abs() < EPS {
         return s.clone();

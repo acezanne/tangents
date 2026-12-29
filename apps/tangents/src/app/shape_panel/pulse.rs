@@ -147,9 +147,9 @@ impl Tangents {
         .style(theme::icon_button(locked))
         .on_press(Message::Tip(TipMsg::PulseLock(!locked)));
         let about = if locked {
-            "locked: the notes are where the pulse has them.\nclick: unlock, to drag each note freely in time,\ndelete it or begin one anywhere (double-click)"
+            "locked: the notes are where the pulse has them.\nclick: unlock, to drag each note freely in time and pitch,\ndelete it or begin one anywhere (double-click)"
         } else {
-            "unlocked: the notes are where you put them.\nclick: lock, the notes on the pulse again\n(what was moved by hand is gone)"
+            "unlocked: the notes are where you put them.\nclick: lock, the notes on the pulse again\n(times set by hand are gone, the curve stays)"
         };
         row![b, crate::app::tools::tipped(lock, about.into())].spacing(2).align_y(Alignment::Center).height(LINE_H).into()
     }
