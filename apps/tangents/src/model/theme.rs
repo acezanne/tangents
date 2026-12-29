@@ -24,12 +24,18 @@ pub enum Backdrop {
     Plain,
 }
 
-/// One mode's colours ("#rrggbb"): the four of the theme; `None`: the mode's
-/// default.
+/// One mode's colours ("#rrggbb"): the four of the theme, and the main background's gradient;
+/// `None`: the mode's default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeColors {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The main background's gradient ("horizontal" or "circular"; `None` plain) and its second
+    /// colour (`None` a shade of the first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background2: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
     /// The secondary background (the mixer's lighter ground, reused by other panels' quieter
@@ -300,7 +306,7 @@ mod tests {
             backdrop: Backdrop::Plain,
             timing: crate::model::timing::TimingLook::default(),
             dark: ModeColors { accent: Some("#ff8800".into()), ..ModeColors::default() },
-            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), secondary: None, accent: None },
+            light: ModeColors { background: Some("#ddd7cc".into()), panel: Some("#e8e3da".into()), ..ModeColors::default() },
             note_colours: NoteLook { system: super::super::note_colour::System::Rimsky, depth: 55, ..NoteLook::default() },
             auto_automate_off: true,
             overdub_once: true,

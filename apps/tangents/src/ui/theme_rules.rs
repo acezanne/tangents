@@ -5,13 +5,16 @@
 //! composited over what is under them):
 //! - main background: primary text ≥ 7:1, dim text ≥ 4.5:1, faint text ≥ 3:1 on it; chroma at
 //!   most [`SURFACE_CHROMA`] (a ground, not a colour field);
+//! - gradient colour (the main background's second, see `Palette::gradient`): the same text
+//!   contrasts on it; chroma at most [`MIXER_CHROMA`] (what lies between the two reads as well);
 //! - panel background: the same text contrasts on the panel as drawn over the background and on
 //!   the popovers made of it; as drawn, its OKLCH lightness within [`PANEL_DL`] of the main
 //!   background's (the panels float on it as one family, never as holes or blocks);
 //! - secondary background (the mixer's ground, other panels' quieter sides): the same text
 //!   contrasts on its wash as drawn (over the panel); within [`MIXER_DL`] of the main
 //!   background's lightness; chroma at most [`MIXER_CHROMA`];
-//! - accent: ≥ 3:1 against the main background (a mark that must be seen) and its on-accent
+//! - accent: ≥ 3:1 against the main background, both its colours while it is a gradient (a mark
+//!   that must be seen), and its on-accent
 //!   text ≥ 4.5:1 on it.
 //!
 //! The picker never offers anything else: it searches its lightness × chroma field (one hue) for
@@ -40,17 +43,19 @@ pub const ACCENT_CHROMA: f32 = 0.32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
     Background,
+    Background2,
     Panel,
     Secondary,
     Accent,
 }
 
 impl Role {
-    pub const ALL: [Role; 4] = [Role::Background, Role::Panel, Role::Secondary, Role::Accent];
+    pub const ALL: [Role; 5] = [Role::Background, Role::Background2, Role::Panel, Role::Secondary, Role::Accent];
 
     pub fn label(self) -> &'static str {
         match self {
             Role::Background => "main background",
+            Role::Background2 => "gradient colour",
             Role::Panel => "panel background",
             Role::Secondary => "secondary background",
             Role::Accent => "accent",
@@ -60,14 +65,18 @@ impl Role {
     pub fn get(self, p: &Palette) -> Color {
         match self {
             Role::Background => p.background,
+            Role::Background2 => theme::scoped(*p, theme::second_background),
             Role::Panel => p.panel,
             Role::Secondary => p.secondary,
             Role::Accent => p.accent,
         }
     }
 
-    /// Its colour when not set: the mode's default.
+    /// Its colour when not set: the mode's default (the gradient's: a shade of the background).
     pub fn unset(self, p: &Palette) -> Color {
+        if self == Role::Background2 {
+            return self.get(&Palette { background2: None, ..*p });
+        }
         self.get(&Palette::defaults(p.mode))
     }
 
@@ -75,6 +84,7 @@ impl Role {
         let mut p = *p;
         match self {
             Role::Background => p.background = c,
+            Role::Background2 => p.background2 = Some(c),
             Role::Panel => p.panel = c,
             Role::Secondary => p.secondary = c,
             Role::Accent => p.accent = c,
@@ -86,7 +96,7 @@ impl Role {
     pub fn max_chroma(self) -> f32 {
         match self {
             Role::Background | Role::Panel => SURFACE_CHROMA,
-            Role::Secondary => MIXER_CHROMA,
+            Role::Background2 | Role::Secondary => MIXER_CHROMA,
             Role::Accent => ACCENT_CHROMA,
         }
     }
@@ -113,6 +123,7 @@ pub fn allows(p: &Palette, role: Role) -> bool {
         let panel = theme::over(theme::panel_fill(), bg);
         match role {
             Role::Background => text_reads(bg),
+            Role::Background2 => text_reads(theme::second_background()),
             Role::Panel => text_reads(panel) && text_reads(theme::popover_fill()) && (lightness(panel) - lightness(bg)).abs() <= PANEL_DL,
             Role::Secondary => {
                 let mixer = theme::over(theme::secondary_bg(), panel);
@@ -120,7 +131,7 @@ pub fn allows(p: &Palette, role: Role) -> bool {
             }
             Role::Accent => {
                 let a = theme::accent();
-                theme::contrast(a, bg) >= ACCENT && theme::contrast(theme::on_accent(), a) >= ON_ACCENT
+                theme::contrast(a, bg).min(theme::contrast(a, theme::hardest_background())) >= ACCENT && theme::contrast(theme::on_accent(), a) >= ON_ACCENT
             }
         }
     })
@@ -247,10 +258,12 @@ pub fn swatches(mode: crate::model::theme::Mode, role: Role) -> [Color; 5] {
     }
     match (mode, role) {
         (Mode::Dark, Role::Background) => [c(0x02, 0x02, 0x09), c(0x0b, 0x0d, 0x10), c(0x0e, 0x0a, 0x06), c(0x04, 0x0c, 0x0c), c(0x10, 0x08, 0x12)],
+        (Mode::Dark, Role::Background2) => [c(0x1b, 0x1b, 0x22), c(0x1a, 0x22, 0x3c), c(0x2c, 0x1a, 0x38), c(0x0e, 0x2a, 0x2c), c(0x32, 0x1c, 0x14)],
         (Mode::Dark, Role::Panel) => [c(14, 11, 32), c(0x16, 0x18, 0x1c), c(0x1c, 0x15, 0x10), c(0x0d, 0x1a, 0x1a), c(0x22, 0x14, 0x24)],
         (Mode::Dark, Role::Secondary) => [c(82, 79, 128), c(0x5a, 0x5e, 0x66), c(0x6e, 0x5a, 0x48), c(0x3e, 0x6a, 0x66), c(0x70, 0x4a, 0x74)],
         (Mode::Dark, Role::Accent) => [c(0xc9, 0xa2, 0xff), c(0x7f, 0xe3, 0xff), c(0xff, 0xc4, 0x7a), c(0xff, 0x8f, 0xb8), c(0x93, 0xef, 0xb2)],
         (Mode::Light, Role::Background) => [c(0xdd, 0xd7, 0xcc), c(0xe4, 0xe2, 0xdc), c(0xd6, 0xdb, 0xd6), c(0xe6, 0xdc, 0xd6), c(0xd9, 0xdc, 0xe2)],
+        (Mode::Light, Role::Background2) => [c(0xc2, 0xbd, 0xb4), c(0xc0, 0xca, 0xd8), c(0xd8, 0xc2, 0xc4), c(0xc0, 0xce, 0xc2), c(0xdc, 0xca, 0xa8)],
         (Mode::Light, Role::Panel) => [c(0xda, 0xd3, 0xc3), c(0xf0, 0xee, 0xe9), c(0xe2, 0xe8, 0xe2), c(0xf0, 0xe6, 0xe0), c(0xe6, 0xe9, 0xef)],
         (Mode::Light, Role::Secondary) => [c(0xc7, 0xbe, 0xad), c(0xd2, 0xd0, 0xc9), c(0xc6, 0xcf, 0xc6), c(0xd8, 0xc8, 0xc0), c(0xc8, 0xcd, 0xd8)],
         (Mode::Light, Role::Accent) => [c(0x02, 0x77, 0x9f), c(0x6a, 0x3f, 0xc0), c(0xb0, 0x3a, 0x2e), c(0x2f, 0x7a, 0x3c), c(0x9a, 0x2f, 0x7a)],

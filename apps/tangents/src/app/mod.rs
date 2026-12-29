@@ -1308,6 +1308,11 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         app.look_msg(look_feel::LookMsg::Open(role));
         return true;
     }
+    if let Some(g) = name.strip_prefix("gradient:") {
+        let Some(g) = crate::ui::room3d::Gradient::from_label(g) else { return false };
+        app.look_msg(look_feel::LookMsg::Gradient(g));
+        return true;
+    }
     if let Some((r, c)) = name.strip_prefix("colour:").and_then(|s| s.split_once(':')) {
         let (Some(role), Some(c)) = (look_role(r), crate::ui::palette::parse_hex(c)) else { return false };
         app.look_msg(look_feel::LookMsg::Swatch(role, c));
@@ -2054,6 +2059,7 @@ fn look_role(name: &str) -> Option<crate::ui::theme_rules::Role> {
     use crate::ui::theme_rules::Role;
     Some(match name {
         "background" => Role::Background,
+        "background2" => Role::Background2,
         "panel" => Role::Panel,
         "secondary" | "mixer" => Role::Secondary,
         "accent" => Role::Accent,

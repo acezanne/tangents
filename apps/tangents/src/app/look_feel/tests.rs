@@ -254,3 +254,37 @@ fn the_ghost_note_opacity_is_kept_and_zero_hides_the_ghosts() {
     l.settle(&[]);
     assert_ne!(l.pixels().2, hidden.2);
 }
+
+#[test]
+fn the_backgrounds_gradient_is_kept_per_mode_and_its_colour_answers_only_with_it() {
+    let root = crate::tempdir::TempDir::new("tangents-look-gradient");
+    let boot = || {
+        let (studio, projects, _) = super::super::projects::Projects::boot(Some(Store::new(root.to_path_buf())));
+        let mut a = Tangents::with(studio, projects);
+        a.dialogs = false;
+        a
+    };
+    let mut a = boot();
+    assert_eq!(a.palette.gradient, Gradient::Plain, "plain at first");
+    let _ = a.update(look(LookMsg::Open(Role::Background2)));
+    assert_eq!(a.look.open, None, "no second colour while plain");
+    let _ = a.update(look(LookMsg::Gradient(Gradient::Circular)));
+    // Unset, the second colour follows the first.
+    let shade = theme::second_background();
+    let _ = a.update(look(LookMsg::Swatch(Role::Background, theme_rules::swatches(Mode::Dark, Role::Background)[4])));
+    assert_ne!(theme::second_background(), shade);
+    let _ = a.update(look(LookMsg::Open(Role::Background2)));
+    assert_eq!(a.look.open, Some(Role::Background2));
+    let blue = theme_rules::swatches(Mode::Dark, Role::Background2)[1];
+    let _ = a.update(look(LookMsg::Swatch(Role::Background2, blue)));
+    let b = boot();
+    assert_eq!((b.palette.gradient, theme::second_background()), (Gradient::Circular, blue), "another start: the same");
+    let _ = a.update(look(LookMsg::Mode(Mode::Light)));
+    assert_eq!(a.palette.gradient, Gradient::Plain, "the other mode has its own");
+    let _ = a.update(look(LookMsg::Mode(Mode::Dark)));
+    let _ = a.update(look(LookMsg::Open(Role::Background2)));
+    let _ = a.update(look(LookMsg::Gradient(Gradient::Plain)));
+    assert_eq!(a.look.open, None, "plain: its picker shuts");
+    let _ = a.update(look(LookMsg::ResetAll));
+    assert_eq!(a.palette, Palette::DARK);
+}

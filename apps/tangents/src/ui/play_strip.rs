@@ -76,7 +76,8 @@ pub fn draw_rest(f: &mut Frame, view: &CanvasView, scale: &ScaleMap, degrees: im
 
 /// The line under the pointer lit: a faint band across the strip in its note's colour, a
 /// brighter tick at the grid, its name over the label. `held`: being played (brighter).
-pub fn draw_lit(f: &mut Frame, view: &CanvasView, scale: &ScaleMap, d: f64, free: bool, held: bool) {
+/// `origin`: the canvas' corner in the window (what the label is cleared with is the backdrop there).
+pub fn draw_lit(f: &mut Frame, view: &CanvasView, scale: &ScaleMap, d: f64, free: bool, held: bool, origin: Point) {
     let Some(pitch) = crate::model::margin_play::pitch_at(scale, d, free) else { return };
     let at = crate::model::margin_play::degree_for(scale, pitch);
     let y = view.y_of(at);
@@ -85,7 +86,7 @@ pub fn draw_lit(f: &mut Frame, view: &CanvasView, scale: &ScaleMap, d: f64, free
     let c = crate::ui::note_colour::of(i32::from(pitch));
     let band = fade(c, if held { 0.45 } else { 0.26 });
     // Over the root's own label and the ticks: cleared first.
-    f.fill_rectangle(Point::new(GUTTER - 40.0, y - 7.0), Size::new(38.0, 14.0), theme::background());
+    f.fill_rectangle(Point::new(GUTTER - 40.0, y - 7.0), Size::new(38.0, 14.0), crate::ui::backdrop::colour_at(origin + iced::Vector::new(GUTTER - 21.0, y)));
     let r = Rectangle { x: GUTTER - W + 2.0, y: y - h / 2.0, width: W - 3.0, height: h };
     f.fill(&Path::rounded_rectangle(r.position(), r.size(), (h / 2.0).min(4.0).into()), band);
     f.fill_rectangle(Point::new(GUTTER - 8.0, y - 0.75), Size::new(7.0, 1.5), fade(c, if held { 1.0 } else { 0.85 }));
