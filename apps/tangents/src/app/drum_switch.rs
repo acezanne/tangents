@@ -1,9 +1,9 @@
 //! The drum switch of a drum track's inspector, laid out as the instrument switch is (see
-//! `inst_switch`): "sound" and its source, internal · plug-in · off; under it, while internal,
+//! `inst_switch`): "sound" and its source, tg-drums · plug-in · off; under it, while internal,
 //! "kit" and the drum sampler's kits (tg-808 · tg-909 · tg-707 · tg-606 · tg-live · custom).
 //! ("midi out" is on the head's icon strip, see `head_switch`.)
 //!
-//! - **internal** plays the built-in drum sampler on the kit it has (from another instrument it
+//! - **tg-drums** plays the built-in drum sampler on the kit it has (from another instrument it
 //!   puts the sampler back, as the header's instrument dropdown did).
 //! - **a kit** plays the built-in drum sampler on that kit: the same choice as the kit group in
 //!   the drum editor's header (`Message::DrumKit`); from another instrument it puts the sampler
@@ -46,7 +46,7 @@ pub enum DrumSwitchMsg {
     Pick(DrumPos),
     /// A drum instrument chosen from the plug-in chooser (its plugin id).
     Plugin(String),
-    /// "internal": the drum sampler (its own sound on), on the kit it has.
+    /// "tg-drums": the drum sampler (its own sound on), on the kit it has.
     Internal,
 }
 
@@ -126,7 +126,7 @@ impl Tangents {
     }
 
     /// A drum track's sound, as an instrument track's (see `inst_switch`): "sound" and its
-    /// source, internal · plug-in · off; under it, while internal, "kit" and the sampler's kits;
+    /// source, tg-drums · plug-in · off; under it, while tg-drums, "kit" and the sampler's kits;
     /// then a line: the custom kit's chooser, the plug-in playing (its chooser, its window), or
     /// what "off" means. Always the same rows (an unused one empty and of no height).
     pub(super) fn drum_switch(&self, t: TrackId) -> Element<'_, Message> {
@@ -136,10 +136,10 @@ impl Tangents {
         let on = |m: DrumSwitchMsg| Message::OnDrums(t.0, Box::new(Message::DrumSwitch(m)));
         let source = vec![
             (
-                "internal".to_string(),
+                crate::studio::DRUMS_NAME.to_string(),
                 matches!(shown, DrumPos::Kit(_)),
                 Some(on(DrumSwitchMsg::Internal)),
-                "internal: the built-in drum sampler, on one of its kits".to_string(),
+                "tg-drums: the built-in sampled drums, on one of its kits".to_string(),
             ),
             (
                 "plug-in".into(),
@@ -164,9 +164,9 @@ impl Tangents {
             .into_iter()
             .map(|(i, l)| {
                 let tip = if i == CUSTOM_KIT {
-                    "custom: the drum sampler on a kit of your own samples".to_string()
+                    "custom: tg-drums on a kit of your own samples".to_string()
                 } else {
-                    format!("{l}: the drum sampler on its {l} kit")
+                    format!("{l}: tg-drums on its {l} kit")
                 };
                 (l, now == DrumPos::Kit(i), Some(on(DrumSwitchMsg::Pick(DrumPos::Kit(i)))), tip)
             })

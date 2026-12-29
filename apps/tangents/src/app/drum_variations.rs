@@ -87,7 +87,7 @@ impl Tangents {
 
     fn switch_variation(&mut self, key: &str, mark: u64, t: TrackId, row: usize, from: u8, to: u8) -> crate::studio::Res<()> {
         let name = ROWS[row];
-        let info = soundcraft_dsp::plugin_info(crate::model::drums::DRUM_SAMPLER).ok_or("no drum sampler")?;
+        let info = soundcraft_dsp::plugin_info(crate::model::drums::DRUM_SAMPLER).ok_or("no tg-drums")?;
         let ids: Vec<(&'static str, f32)> =
             KEPT.iter().filter_map(|k| info.params.iter().find(|p| p.id == format!("{name}_{k}"))).map(|p| (p.id, p.default)).collect();
         let now: Vec<f32> = ids.iter().map(|(id, d)| self.studio.drum_param(id).unwrap_or(*d)).collect();
