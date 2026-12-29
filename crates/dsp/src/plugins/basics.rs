@@ -13,14 +13,13 @@
 //!
 //! **Compressor** (linked, feed-forward, peak): `comp_character` (0 gentle: 2:1, 30 ms attack,
 //! 400 ms release, a 12 dB knee … 1 hard: 8:1, 1 ms, 60 ms, 3 dB), `comp_amount` (0 off … 1:
-//! the threshold from 0 down to -36 dBFS). `auto_makeup` (on by default) gives back what the
-//! compressor took, under one rule: no output sample is above the input's peak (as held:
-//! [`HOLD_FALL_DB_S`]), and a full-scale input settles at -6 dBFS (when the compressor takes
-//! more than 6 dB from it; less, and it settles at 0 dBFS less the reduction). It follows the
-//! material: the makeup is at most the room between the input's held peak and the compressed
-//! signal's ([`auto_makeup`] at most); it rises slowly ([`MAKEUP_RISE_MS`]) and drops at once
-//! when the room shrinks (a transient the compressor lets through). It never takes the gain
-//! below the compressor's own: no limiter. Off, `makeup` (0 … 24 dB) is added as set.
+//! the threshold from 0 down to -36 dBFS). `auto_makeup` (on by default) gives back the loudness
+//! the compressor took: the makeup is the ratio of the signal's energy before and after it, over
+//! a window of [`LOUDNESS_MS`] (the compressor's whole reduction at full scale, [`auto_makeup`],
+//! at most). A transient the attack lets through does not hold it down: where makeup would put a
+//! sample too high, the gain dips for that peak alone and returns over [`PEAK_RELEASE_MS`]. Too
+//! high is more than [`PEAK_LIFT_DB`] above the input's peak (as held: [`HOLD_FALL_DB_S`]), or
+//! above both that peak and 0 dBFS. Off, `makeup` (0 … 24 dB) is added as set.
 //!
 //! **Saturation** (`saturation`, 0 off … 1, appended last): warmth to grit to heavy
 //! distortion, its loudness kept (see `sat`). 4× oversampled with no latency; at 0 skipped.
@@ -58,12 +57,14 @@ pub const SWITCH_MS: f32 = 30.0;
 pub(crate) const FADE_MS: f32 = 5.0;
 /// The deepest threshold, dBFS.
 pub const MAX_THRESHOLD: f32 = 36.0;
-/// Where auto makeup puts a full-scale input, dBFS.
-pub const AUTO_CEILING: f32 = -6.0;
-/// How fast auto makeup's held peaks fall, dB a second.
+/// How fast auto makeup's held input peak falls, dB a second.
 pub const HOLD_FALL_DB_S: f32 = 6.0;
-/// How slowly auto makeup rises, ms.
-pub const MAKEUP_RISE_MS: f32 = 300.0;
+/// The window auto makeup compares loudness over, ms.
+pub const LOUDNESS_MS: f32 = 1000.0;
+/// The most auto makeup lifts a peak above the input's own, dB (and never past 0 dBFS).
+pub const PEAK_LIFT_DB: f32 = 6.0;
+/// How slowly the gain returns after auto makeup held a peak down, ms.
+pub const PEAK_RELEASE_MS: f32 = 80.0;
 
 /// Each band's parameter ids: on, type, freq, gain, q.
 pub const BAND_IDS: [[&str; 5]; BANDS] = [
@@ -226,15 +227,14 @@ pub fn reduction(l: f32, t: f32, ratio: f32, knee: f32) -> f32 {
     }
 }
 
-/// The most auto makeup gives (dB) for character `x` and amount `y`: as much as lets a
-/// full-scale input settle at [`AUTO_CEILING`], none when the compressor takes less than that
-/// from it.
+/// The most auto makeup gives (dB) for character `x` and amount `y`: what the compressor takes
+/// from a full-scale input.
 pub fn auto_makeup(x: f32, y: f32) -> f32 {
     if y <= 0.0 {
         return 0.0;
     }
     let (ratio, _, _, knee) = character(x);
-    (reduction(0.0, threshold(y), ratio, knee) + AUTO_CEILING).max(0.0)
+    reduction(0.0, threshold(y), ratio, knee)
 }
 
 /// A band as its parameters set it.
@@ -382,12 +382,19 @@ pub struct Basics {
     thresh: f32,
     makeup: f32,
     auto: bool,
-    /// Auto makeup's held peaks (in, compressed; dB), and the makeup it gives now (dB).
-    hold_in: f32,
-    hold_out: f32,
+    /// Auto makeup (all linear): the energies before and after the compressor, the makeup it
+    /// gives now and the most it may, the input's held peak, how far above it a peak may go,
+    /// and the gain that keeps peaks under that.
+    e_in: f32,
+    e_out: f32,
     made: f32,
+    most: f32,
+    hold: f32,
+    lift: f32,
+    dip: f32,
+    window: f32,
     fall: f32,
-    rise: f32,
+    back: f32,
     // Modulation.
     depth: Smoother,
     kind: usize,
@@ -438,11 +445,16 @@ impl Basics {
             thresh: 0.0,
             makeup: 0.0,
             auto: true,
-            hold_in: -180.0,
-            hold_out: -180.0,
-            made: 0.0,
+            e_in: 0.0,
+            e_out: 0.0,
+            made: 1.0,
+            most: 1.0,
+            hold: 0.0,
+            lift: 1.0,
+            dip: 1.0,
+            window: 0.0,
             fall: 0.0,
-            rise: 0.0,
+            back: 0.0,
             depth: Smoother::new(0.0),
             kind: 2,
             old: None,
@@ -525,13 +537,16 @@ impl Basics {
         }
         self.ratio = ratio;
         self.knee = knee;
-        self.fall = HOLD_FALL_DB_S / sr;
-        self.rise = time_coef(MAKEUP_RISE_MS, sr);
+        self.fall = 10f32.powf(-HOLD_FALL_DB_S / (20.0 * sr));
+        self.window = 1.0 - time_coef(LOUDNESS_MS, sr);
+        self.lift = 10f32.powf(PEAK_LIFT_DB / 20.0);
+        self.back = time_coef(PEAK_RELEASE_MS, sr);
         self.att = time_coef(att, sr);
         self.rel = time_coef(rel, sr);
         self.thresh = threshold(amount);
         self.auto = self.p.on(AUTO);
         self.makeup = if self.auto { auto_makeup(self.p.v(CHARACTER), amount) } else { self.p.v(MAKEUP) };
+        self.most = 10f32.powf(auto_makeup(self.p.v(CHARACTER), amount) / 20.0);
         // Modulation.
         let kind = self.p.choice(MOD_TYPE).min(MODS.len() - 1);
         if kind != self.kind {
@@ -549,7 +564,6 @@ impl Basics {
     /// The compressor's gain for a block's sample of linked peak `peak`.
     #[inline]
     fn comp(&mut self, peak: f32) -> f32 {
-        let l = if peak > 1e-9 { 20.0 * peak.log10() } else { -180.0 };
         // The level: up at the attack, down at the release; the reduction is its curve's.
         let k = if peak > self.env { self.att } else { self.rel };
         self.env = flush(peak + (self.env - peak) * k);
@@ -558,19 +572,32 @@ impl Basics {
         if !self.auto {
             return 10f32.powf((self.makeup - self.gr) / 20.0);
         }
-        // The room between the input's held peak and the compressed signal's: the makeup never
-        // puts a sample above the first.
-        self.hold_in = l.max(self.hold_in - self.fall);
-        self.hold_out = (l - self.gr).max(self.hold_out - self.fall);
-        let room = (self.hold_in - self.hold_out).clamp(0.0, self.makeup);
-        self.made = if room < self.made { room } else { room + (self.made - room) * self.rise };
-        10f32.powf((self.made - self.gr) / 20.0)
+        let g = 10f32.powf(-self.gr / 20.0);
+        // The makeup: what the compressor took from the signal's energy. Held in silence.
+        let x = peak.min(1e6);
+        self.e_in = flush(self.e_in + (x * x - self.e_in) * self.window);
+        self.e_out = flush(self.e_out + (x * g * x * g - self.e_out) * self.window);
+        if self.e_in > 1e-12 && self.e_out > 0.0 {
+            self.made = (self.e_in / self.e_out).sqrt();
+        }
+        self.made = self.made.clamp(1.0, self.most);
+        // A peak the attack let through: down to the ceiling at once, back slowly.
+        self.hold = flush(peak.max(self.hold * self.fall));
+        let ceiling = (self.hold * self.lift).min(1.0).max(self.hold);
+        let up = g * self.made;
+        self.dip = 1.0 - (1.0 - self.dip) * self.back;
+        if peak * up * self.dip > ceiling {
+            self.dip = ceiling / (peak * up);
+        }
+        up * self.dip
     }
 
     fn release_makeup(&mut self) {
-        self.hold_in = -180.0;
-        self.hold_out = -180.0;
-        self.made = 0.0;
+        self.e_in = 0.0;
+        self.e_out = 0.0;
+        self.made = 1.0;
+        self.hold = 0.0;
+        self.dip = 1.0;
     }
 
     /// Engine `kind`'s wet output for channel `c` at sweep `s` (-1 … 1), depth `d`.
@@ -741,7 +768,7 @@ impl Plugin for Basics {
             gr_db: if self.comp_on { deepest } else { 0.0 },
             makeup_db: match (self.comp_on, self.auto) {
                 (false, _) => 0.0,
-                (true, true) => self.made,
+                (true, true) => 20.0 * self.made.log10(),
                 (true, false) => self.makeup,
             },
         };

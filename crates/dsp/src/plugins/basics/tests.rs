@@ -145,7 +145,7 @@ fn db_amp(d: f32) -> f32 {
 }
 
 #[test]
-fn auto_makeup_never_lifts_a_peak_and_brings_full_scale_to_minus_six() {
+fn auto_makeup_never_lifts_a_peak_past_full_scale_and_brings_full_scale_back_to_itself() {
     for x in [0.0, 0.3, 0.7, 1.0] {
         for y in [0.2, 0.5, 0.8, 1.0] {
             let mut b = made();
@@ -160,20 +160,15 @@ fn auto_makeup_never_lifts_a_peak_and_brings_full_scale_to_minus_six() {
             let held = sine(220.0, 1.0, 96_000);
             l.extend_from_slice(&held);
             let out = run(&mut b, &l, &l);
-            // No output sample above the input's peak so far.
+            // No output sample above the input's peak so far by more than the lift, nor past 0 dBFS.
             let mut most = 0.0f32;
             for (k, (o, i)) in out[0].iter().zip(&l).enumerate() {
                 most = most.max(i.abs());
-                assert!(o.abs() <= most * 1.0001 + 1e-7, "x {x} y {y}: {o} over {most} at {k}");
+                assert!(o.abs() <= (most * db_amp(PEAK_LIFT_DB)).min(1.0).max(most) * 1.0001 + 1e-7, "x {x} y {y}: {o} over {most} at {k}");
             }
             let settled = db(peak(&out[0][l.len() - 24_000..]));
-            let gr0 = {
-                let (r, _, _, k) = character(x);
-                reduction(0.0, threshold(y), r, k)
-            };
-            let want = if gr0 >= 6.0 { -6.0 } else { -gr0 };
-            // At or a little under -6 (a sine's ripple of reduction leaves less room).
-            assert!(settled <= want + 0.6 && settled >= want - 3.0, "x {x} y {y}: full scale at {settled} dBFS, want {want}");
+            // Back to where it came in (a sine's ripple of reduction leaves a little less).
+            assert!(settled >= -3.0, "x {x} y {y}: full scale at {settled} dBFS");
             assert!(settled <= 0.0);
         }
     }
@@ -266,8 +261,7 @@ fn auto_makeup_gives_back_what_a_quieter_signal_lost_up_to_its_own_peak() {
     let level = db(peak(tail));
     assert!((level + 12.0).abs() < 0.3, "back to its peak: {level}");
     assert!(b.reading().gr_db > 15.0 && b.reading().makeup_db > 15.0, "{:?}", b.reading());
-    // A drum-like signal: its hits pass the attack, so they fill the room and little makeup
-    // is given; never above its peak.
+    // A drum-like signal, its hits passing the attack: its loudness back, its peaks not past full scale.
     let mut b = made();
     b.set_param("comp_character", 0.6);
     b.set_param("comp_amount", 0.6);
@@ -277,8 +271,41 @@ fn auto_makeup_gives_back_what_a_quieter_signal_lost_up_to_its_own_peak() {
         l.extend(hit.iter().enumerate().map(|(i, v)| v * (-(i as f32) / 2000.0).exp()));
     }
     let out = run(&mut b, &l, &l);
-    assert!(peak(&out[0]) <= peak(&l) * 1.0001);
-    eprintln!("drums: rms {:.1} -> {:.1} dB, makeup {:.1} dB", db(rms(&l[96_000..])), db(rms(&out[0][96_000..])), b.reading().makeup_db);
+    assert!(peak(&out[0]) <= 1.0001);
+    let (dry, wet) = (db(rms(&l[96_000..])), db(rms(&out[0][96_000..])));
+    assert!((wet - dry).abs() < 1.5, "rms {dry} -> {wet} dB, makeup {} dB", b.reading().makeup_db);
+}
+
+/// Drum hits with a sharp front (2 ms of noise), near `level` dBFS, over a quieter held tone.
+fn hits(level: f32, n: usize) -> Vec<f32> {
+    let bed = sine(220.0, db_amp(level - 14.0), n * 12_000);
+    let hit = sine(80.0, db_amp(level - 2.0), 12_000);
+    let front = noise(96, 7);
+    let click = |k: usize| front.get(k).map_or(0.0, |v| 0.5 * db_amp(level) * v);
+    bed.iter().enumerate().map(|(i, b)| b + click(i % 12_000) + hit[i % 12_000] * (-((i % 12_000) as f32) / 3000.0).exp()).collect()
+}
+
+#[test]
+fn auto_makeup_is_heard_on_material_with_transients() {
+    for x in [0.0, 0.5, 1.0] {
+        for y in [0.3, 0.6, 1.0] {
+            for level in [0.0, -6.0] {
+                let l = hits(level, 24);
+                let loudness = |auto: f32| {
+                    let mut b = made();
+                    b.set_param("comp_character", x);
+                    b.set_param("comp_amount", y);
+                    b.set_param("auto_makeup", auto);
+                    let out = run(&mut b, &l, &l);
+                    db(rms(&out[0][96_000..]))
+                };
+                let (dry, off, on) = (db(rms(&l[96_000..])), loudness(0.0), loudness(1.0));
+                let lost = dry - off;
+                assert!(lost < 1.0 || on - off > 0.6 * lost, "x {x} y {y}: {lost} dB lost, {} given back", on - off);
+                assert!(on < dry + 0.5, "x {x} y {y}: not louder than it came: {} vs {dry}", on);
+            }
+        }
+    }
 }
 
 /// Runs `x` (both channels) through the send instance in 512-frame blocks.
