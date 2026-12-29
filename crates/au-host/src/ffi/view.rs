@@ -9,7 +9,7 @@
 //! What is turned in the view is heard through an event listener on the main run loop; what the
 //! host changes is told to the view through the same listener, so it is not heard back.
 
-use super::{AudioUnit, AudioUnitGetProperty, AudioUnitGetPropertyInfo, CFTypeRef, OSStatus, SCOPE_GLOBAL, nest, release, window};
+use super::{AudioUnit, AudioUnitGetParameter, AudioUnitGetProperty, AudioUnitGetPropertyInfo, CFTypeRef, OSStatus, SCOPE_GLOBAL, nest, release, window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{MainThreadMarker, sel};
@@ -447,6 +447,17 @@ impl ViewLink {
             // one made in the view.
             unsafe { AUParameterListenerNotify(g.listener, ptr::null_mut(), &p) };
         }
+    }
+
+    /// The parameter `id` as the unit has it now (main thread).
+    pub fn value(&self, id: u32) -> Option<f32> {
+        MainThreadMarker::new()?;
+        let g = self.lock();
+        let unit = g.unit?;
+        let mut v = 0f32;
+        // SAFETY: a live unit (under the lock); `v` is a local `f32`.
+        let st = unsafe { AudioUnitGetParameter(unit, id, SCOPE_GLOBAL, 0, &mut v) };
+        (st == 0 && v.is_finite()).then_some(v)
     }
 
     /// The instance is going: no call reaches the unit after this.

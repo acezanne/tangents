@@ -115,6 +115,26 @@ fn the_host_is_told_the_devices_controls_in_the_apps_words() {
 }
 
 #[test]
+fn the_host_reads_the_value_a_control_has_now() {
+    let (id, info) = (num("level"), { installed(); soundcraft_clap_host::plugin_info(FX).unwrap() });
+    // Windows are the main thread's, and so are their questions: a host's is named so.
+    let ask = move || {
+        let mut p = hosted(FX);
+        let mut editor = p.editor().expect("it has a window");
+        let level = info.param(&id).unwrap();
+        assert_eq!(editor.value(&id), Some(level.default));
+        let to = level.min + 0.25 * (level.max - level.min);
+        p.set_param(&id, to);
+        p.process(&mut sound(0), BLOCK);
+        assert!((editor.value(&id).unwrap() - to).abs() < 1e-3);
+        assert_eq!(editor.value("no such"), None);
+        let material = info.param(&num("material")).unwrap();
+        assert_eq!(editor.value_text(&num("material"), 2.0).as_deref(), Some(material.choices[2]));
+    };
+    std::thread::Builder::new().name("main".into()).spawn(ask).unwrap().join().unwrap();
+}
+
+#[test]
 fn the_instrument_is_played_by_the_hosts_notes() {
     let mut p = hosted(INSTRUMENT);
     let mut io = vec![vec![0.0; BLOCK]; 2];

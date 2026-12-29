@@ -861,6 +861,12 @@ impl Player {
         self.side().editors.get_mut(&(track, slot))?.value_text(id, value)
     }
 
+    /// tangents fork: the value a parameter has in the plugin now (see `PluginEditor::value`).
+    /// Main thread only.
+    pub fn editor_value(&self, track: TrackId, slot: usize, id: &str) -> Option<f32> {
+        self.side().editors.get_mut(&(track, slot))?.value(id)
+    }
+
     /// Start playback at `from`, stopping at `end`, or looping `looped`.
     pub fn play(&self, from: Samples, end: Option<Samples>, looped: Option<Range>) {
         self.shared.position.store(from, Ordering::Relaxed);

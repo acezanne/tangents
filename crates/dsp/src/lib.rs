@@ -394,6 +394,11 @@ pub trait PluginEditor: Send {
     fn value_text(&mut self, _id: &str, _value: f32) -> Option<String> {
         None
     }
+    /// tangents fork: the value a parameter has in the plugin now (SoundCraft units), as its
+    /// window would show it. Main thread only; `None` when the plugin does not say.
+    fn value(&mut self, _id: &str) -> Option<f32> {
+        None
+    }
     /// tangents fork: shows the editor inside a window of the host's own, in `room`, instead of
     /// in a window of its own (an open one closes first). Called again, it moves it there.
     /// Main thread only; an error says why it can't.

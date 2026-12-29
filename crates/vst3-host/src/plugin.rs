@@ -612,6 +612,12 @@ impl PluginEditor for Vst3Editor {
         let units = self.units.get(i).map_or("", |u| u.trim());
         if units.is_empty() || text.trim_end().to_lowercase().ends_with(&units.to_lowercase()) { Some(text) } else { Some(format!("{text} {units}")) }
     }
+
+    fn value(&mut self, id: &str) -> Option<f32> {
+        let &i = self.index.get(id)?;
+        let n = self.link.normalized_value(*self.ids.get(i)?)?;
+        self.plain(i, n)
+    }
 }
 
 #[cfg(test)]
