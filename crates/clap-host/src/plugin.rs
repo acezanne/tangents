@@ -528,6 +528,17 @@ impl PluginEditor for ClapEditor {
     fn state_changed(&mut self) -> bool {
         self.link.host().dirty.swap(false, Ordering::Relaxed)
     }
+
+    fn value_text(&mut self, id: &str, value: f32) -> Option<String> {
+        let i = self.info.params.iter().position(|p| p.id == id)?;
+        self.link.param_text(*self.ids.get(i)?, f64::from(self.info.params.get(i)?.clamp(value)))
+    }
+
+    fn value(&mut self, id: &str) -> Option<f32> {
+        let i = self.info.params.iter().position(|p| p.id == id)?;
+        let v = self.link.param_value(*self.ids.get(i)?)?;
+        Some(self.info.params.get(i)?.clamp(v as f32))
+    }
 }
 
 #[cfg(test)]

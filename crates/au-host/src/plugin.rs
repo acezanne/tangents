@@ -305,6 +305,12 @@ impl PluginEditor for AuEditor {
         }
     }
 
+    fn value(&mut self, id: &str) -> Option<f32> {
+        let i = self.info.params.iter().position(|p| p.id == id)?;
+        let v = self.link.value(*self.ids.get(i)?)?;
+        Some(self.info.params.get(i)?.clamp(v))
+    }
+
     fn embed(&mut self, room: soundcraft_dsp::EditorRoom) -> Result<soundcraft_dsp::EditorFit, String> {
         self.link.embed(room, &self.ids)
     }

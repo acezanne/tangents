@@ -33,6 +33,9 @@ pub(crate) struct PluginSlot {
     /// The stored parameters `applied` is for, in the same order (tangents fork): one that is
     /// no longer stored is put back to its default (see `apply_values`).
     keys: Vec<String>,
+    /// What a hosted plugin itself had for each of `keys` before the stored value went over it
+    /// (tangents fork; its state's, a preset's): what it goes back to when that is undone.
+    own: Vec<Option<f32>>,
     /// Scratch for `apply_params`: indexes of the track's automation lanes for this slot, kept
     /// so the audio thread reuses its allocation.
     lanes: Vec<usize>,
@@ -54,7 +57,7 @@ pub(crate) struct PluginSlot {
 impl PluginSlot {
     /// `plugin`, prepared for `ch` channels, nothing sent to it yet.
     pub(crate) fn holding(id: String, ch: usize, plugin: Box<dyn Plugin>) -> Self {
-        Self { id, ch, knocks: super::strikes::feeds_for(plugin.as_ref()), plugin, applied: Vec::new(), keys: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
+        Self { id, ch, knocks: super::strikes::feeds_for(plugin.as_ref()), plugin, applied: Vec::new(), keys: Vec::new(), own: Vec::new(), lanes: Vec::new(), unmapped: Vec::new(), modded: Vec::new(), failed: false, retried: false }
     }
 }
 
@@ -1152,20 +1155,31 @@ pub(crate) fn apply_values(slot: &mut PluginSlot, ins: &soundcraft_model::Insert
 
 /// The stored parameters changed (tangents fork): another document's track in this slot (a
 /// project opened in the running player), an undo of a parameter's first edit. A parameter no
-/// longer stored is put back to the plugin's default, as a new instance would have it: the
+/// longer stored is put back to the plugin's default (a hosted plugin's to what it had itself
+/// before the first edit: its state's value), as a new instance would have it: the
 /// instance does not keep playing the value it was last sent (a new project's drum track, which
 /// stores no kit, playing the kit of the project before). Every value is then sent again, and
 /// the lanes and modulation missing from the map with them. Allocates, only when the stored set
 /// changes.
 fn restore_dropped(slot: &mut PluginSlot, ins: &soundcraft_model::Insert) {
     let info = slot.plugin.info();
-    for k in &slot.keys {
+    for (k, own) in slot.keys.iter().zip(&slot.own) {
         if !ins.params.contains_key(k)
-            && let Some(p) = info.param(k)
+            && let Some(v) = own.or_else(|| info.param(k).map(|p| p.default))
         {
-            slot.plugin.set_param(k, p.default);
+            slot.plugin.set_param(k, v);
         }
     }
+    let hosted = is_third_party(&ins.plugin);
+    let own = ins
+        .params
+        .keys()
+        .map(|k| match slot.keys.iter().position(|x| x == k) {
+            Some(i) => slot.own.get(i).copied().flatten(),
+            None => hosted.then(|| slot.plugin.param(k)).flatten(),
+        })
+        .collect();
+    slot.own = own;
     slot.keys.clear();
     slot.keys.extend(ins.params.keys().cloned());
     slot.applied.clear();
@@ -1198,6 +1212,7 @@ mod apply_params_tests {
         }
         fn set_param(&mut self, id: &str, v: f32) -> bool {
             self.sets.lock().unwrap().push((id.to_string(), v));
+            self.inner.set_param(id, v);
             true
         }
         fn param(&self, id: &str) -> Option<f32> {
@@ -1218,6 +1233,7 @@ mod apply_params_tests {
                 plugin,
                 applied: Vec::new(),
                 keys: Vec::new(),
+                own: Vec::new(),
                 lanes: Vec::new(),
                 unmapped: Vec::new(),
                 modded: Vec::new(),
@@ -1262,6 +1278,26 @@ mod apply_params_tests {
         // Unchanged values are not sent again.
         apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
         assert_eq!(sets.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_hosted_plugins_param_goes_back_to_its_own_value() {
+        let mut s = Session::default();
+        let t = s.add_track(TrackKind::Audio, ChannelFormat::Stereo, None);
+        let tr = s.track_mut(t).unwrap();
+        let (mut slot, _) = recorder();
+        // As its state brought it, unlike its default.
+        slot.plugin.set_param("gain", -9.0);
+        let bare = Insert::new("clap:test.gain");
+        let mut ins = bare.clone();
+        apply_params(&mut slot, &bare, tr, 0, 0, crate::Mods::default());
+        for v in [-6.0, -3.0] {
+            ins.params.insert("gain".into(), v);
+            apply_params(&mut slot, &ins, tr, 0, 0, crate::Mods::default());
+            assert_eq!(slot.plugin.param("gain"), Some(v));
+        }
+        apply_params(&mut slot, &bare, tr, 0, 0, crate::Mods::default());
+        assert_eq!(slot.plugin.param("gain"), Some(-9.0), "the first edit undone");
     }
 
     #[test]

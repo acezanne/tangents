@@ -405,6 +405,48 @@ impl GuiLink {
         g.alive && super::instance::load_state_of(g.plugin, g.state, data)
     }
 
+    /// tangents fork: a parameter's value now (`clap_plugin_params.get_value`), from the main
+    /// thread (`None` elsewhere, without the extension, or once the plugin is gone).
+    pub fn param_value(&self, id: u32) -> Option<f64> {
+        self.with_params(|plugin, params| {
+            let get = params.get_value?;
+            let mut v = 0.0f64;
+            // SAFETY: live plugin, main thread; `v` is writable.
+            (unsafe { get(plugin, id, &mut v) } && v.is_finite()).then_some(v)
+        })
+    }
+
+    /// tangents fork: the plugin's own words for a parameter at `value`
+    /// (`clap_plugin_params.value_to_text`), main thread.
+    pub fn param_text(&self, id: u32, value: f64) -> Option<String> {
+        self.with_params(|plugin, params| {
+            let words = params.value_to_text?;
+            let mut buf = [0u8; 256];
+            // SAFETY: live plugin, main thread; the buffer is writable and one byte longer than
+            // it is told, so what is read back always ends.
+            let ok = unsafe { words(plugin, id, value, buf.as_mut_ptr().cast(), 255) };
+            let text = CStr::from_bytes_until_nul(&buf).ok()?.to_string_lossy().trim().to_string();
+            (ok && !text.is_empty()).then_some(text)
+        })
+    }
+
+    /// `f` with the live plugin and its parameters' extension, under the lock, main thread only.
+    fn with_params<R>(&self, f: impl FnOnce(*const clap_sys::plugin::clap_plugin, &clap_sys::ext::params::clap_plugin_params) -> Option<R>) -> Option<R> {
+        if !on_main_thread() {
+            return None;
+        }
+        let g = self.lock();
+        if !g.alive {
+            return None;
+        }
+        // SAFETY: `plugin` is valid while `alive` (under the lock); we copy its vtable entry.
+        let ext = unsafe { (*g.plugin).get_extension }?;
+        // SAFETY: live plugin, main thread; the name is a static NUL-terminated string.
+        let params = unsafe { ext(g.plugin, clap_sys::ext::params::CLAP_EXT_PARAMS.as_ptr()) }.cast::<clap_sys::ext::params::clap_plugin_params>();
+        // SAFETY: null or the plugin's static extension vtable, valid while `alive`.
+        f(g.plugin, unsafe { params.as_ref() }?)
+    }
+
     /// Closes (destroys) the editor.
     pub fn close(&self) {
         if !on_main_thread() {
