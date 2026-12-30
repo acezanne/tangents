@@ -2,11 +2,19 @@
 //! low-pass (TPT form) with its own ADSR, amp ADSR, optional glide. A voice switch: poly (the
 //! default) or mono (one voice, last note priority over a stack of held notes, legato: a note
 //! played while another is held moves the pitch, at the glide time, without retriggering).
+//!
+//! The tangents fork adds, all off by default (the sound is then what it was, sample for sample):
+//! a ladder filter beside the clean one (see [`ladder`]) with its drive, 12 or 24 dB per octave
+//! for either, a square wave an octave under oscillator 1 (`sub`), and `drift`, which lets each
+//! voice's oscillators and cutoff wander a little, no two notes the same.
 
 use crate::osc::{Osc, Waveform};
 use crate::params::{Params, choice, lin, log, param_plumbing};
-use crate::util::{Smoother, frames_in, ms_to_samples, note_hz, sane_channels, sane_sr, sort_events};
+use crate::util::{Rng, Smoother, frames_in, ms_to_samples, note_hz, sane_channels, sane_sr, sort_events};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit, db_to_gain};
+
+mod ladder;
+use ladder::{Down, Ladder, OVER};
 
 pub(crate) const MAX_EVENTS: usize = 512;
 
@@ -100,7 +108,11 @@ fn wave(i: usize) -> Waveform {
 /// The voice switch's choices (appended last: the other parameters keep their places).
 const VOICE_MODES: &[&str] = &["Poly", "Mono"];
 
-static SYNTH_PARAMS: [ParamInfo; 20] = [
+/// The filter's types and slopes (appended after the voice switch).
+const FILTER_TYPES: &[&str] = &["Clean", "Ladder"];
+const FILTER_SLOPES: &[&str] = &["12 dB", "24 dB"];
+
+static SYNTH_PARAMS: [ParamInfo; 25] = [
     choice("osc1_wave", "Osc 1", WAVES, 0),
     choice("osc2_wave", "Osc 2", WAVES, 0),
     lin("osc2_semitones", "Osc 2 Pitch", -24.0, 24.0, 0.0, Unit::Semitones),
@@ -121,10 +133,34 @@ static SYNTH_PARAMS: [ParamInfo; 20] = [
     lin("velocity", "Velocity Sens", 0.0, 100.0, 70.0, Unit::Percent),
     lin("level", "Level", -48.0, 6.0, -6.0, Unit::Db),
     choice("voice", "Voice", VOICE_MODES, 0),
+    choice("filter_type", "Filter Type", FILTER_TYPES, 0),
+    choice("filter_slope", "Filter Slope", FILTER_SLOPES, 0),
+    lin("drive", "Drive", 0.0, 100.0, 0.0, Unit::Percent),
+    lin("sub", "Sub", 0.0, 100.0, 0.0, Unit::Percent),
+    lin("drift", "Drift", 0.0, 100.0, 0.0, Unit::Percent),
 ];
 
 /// Index of the voice switch in [`SYNTH_PARAMS`].
 const VOICE: usize = 19;
+/// And of the filter's type, its slope, the ladder's drive, the sub oscillator and the drift.
+const TYPE: usize = 20;
+const SLOPE: usize = 21;
+const DRIVE: usize = 22;
+const SUB: usize = 23;
+const DRIFT: usize = 24;
+
+/// The clean filter's second pair of poles, for 24 dB: flat to the cutoff, no peak of its own.
+const FLAT_K: f32 = std::f32::consts::SQRT_2;
+/// How long switching the filter's type or slope takes to fade over (ms).
+const SWITCH_MS: f32 = 10.0;
+/// Full drift: how far an oscillator wanders (cents) and the cutoff (a share of itself), how
+/// often a voice sets out for another place and how slowly it gets there (ms).
+const DRIFT_CENTS: f32 = 12.0;
+const DRIFT_CUTOFF: f32 = 0.06;
+const DRIFT_EVERY_MS: f32 = 300.0;
+const DRIFT_SLOW_MS: f32 = 400.0;
+/// A cent as a share of the frequency.
+const CENT: f32 = 0.000_577_8;
 
 pub static SYNTH_INFO: PluginInfo = PluginInfo {
     id: "subtractive_synth",
@@ -244,6 +280,66 @@ impl Svf {
     }
 }
 
+/// The ladder filter's level (dB) at `f` over its cutoff, for the panel's curve (`resonance`
+/// 0..1; `steep`: 24 dB, else 12).
+pub fn ladder_response_db(f: f32, resonance: f32, steep: bool) -> f32 {
+    ladder::response_db(f, resonance, steep)
+}
+
+/// A switch from 0 to 1 and back as a short straight fade, exactly 0 or 1 when done.
+#[derive(Debug, Clone, Copy, Default)]
+struct Fade {
+    cur: f32,
+    to: f32,
+    step: f32,
+}
+
+impl Fade {
+    #[inline]
+    fn next(&mut self) -> f32 {
+        if self.cur < self.to {
+            self.cur = (self.cur + self.step).min(self.to);
+        } else if self.cur > self.to {
+            self.cur = (self.cur - self.step).max(self.to);
+        }
+        self.cur
+    }
+}
+
+/// A voice's slow wander: oscillator 1's pitch, oscillator 2's and the cutoff, each -1..1.
+#[derive(Debug, Clone, Copy)]
+struct Wander {
+    rng: Rng,
+    at: [f32; 3],
+    to: [f32; 3],
+    left: u32,
+}
+
+impl Wander {
+    fn new(seed: u32) -> Self {
+        Self { rng: Rng::new(seed), at: [0.0; 3], to: [0.0; 3], left: 0 }
+    }
+
+    /// A new note: somewhere else at once.
+    fn jump(&mut self) {
+        self.at = std::array::from_fn(|_| self.rng.bipolar());
+        self.left = 0;
+    }
+
+    #[inline]
+    fn next(&mut self, every: u32, slow: f32) -> [f32; 3] {
+        if self.left == 0 {
+            self.to = std::array::from_fn(|_| self.rng.bipolar());
+            self.left = every;
+        }
+        self.left -= 1;
+        for (a, t) in self.at.iter_mut().zip(self.to) {
+            *a = t + (*a - t) * slow;
+        }
+        self.at
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Voice {
     note: u8,
@@ -255,6 +351,11 @@ struct Voice {
     amp: Adsr,
     filt: Adsr,
     svf: Svf,
+    /// The clean filter's second pair of poles, the ladder, the sub oscillator, the drift.
+    svf2: Svf,
+    ladder: Ladder,
+    sub: Osc,
+    wander: Wander,
     age: u64,
     held: bool,
     /// Released while the sustain pedal was down.
@@ -273,6 +374,10 @@ impl Voice {
             amp: Adsr::new(),
             filt: Adsr::new(),
             svf: Svf::default(),
+            svf2: Svf::default(),
+            ladder: Ladder::default(),
+            sub: Osc::new(1),
+            wander: Wander::new(seed.wrapping_mul(0x9E37_79B1)),
             age: 0,
             held: false,
             sustained: false,
@@ -298,6 +403,15 @@ pub struct SubtractiveSynth {
     counter: u64,
     level: Smoother,
     cutoff: Smoother,
+    /// The filter's type (0 clean, 1 ladder) and slope (0 12 dB, 1 24 dB), the ladder's drive,
+    /// the sub's level, the way down from the ladder's rate, the drift's pace.
+    kind: Fade,
+    slope: Fade,
+    drive: Smoother,
+    sub: Smoother,
+    down: Down,
+    drift_every: u32,
+    drift_slow: f32,
     sustain: bool,
     bend: f32,
     /// The cutoff's travel played live (see `crate::LIVE_FILTER_CC`).
@@ -342,6 +456,13 @@ impl SubtractiveSynth {
             counter: 0,
             level: Smoother::new(0.5),
             cutoff: Smoother::new(2000.0),
+            kind: Fade::default(),
+            slope: Fade::default(),
+            drive: Smoother::new(0.0),
+            sub: Smoother::new(0.0),
+            down: Down::default(),
+            drift_every: 1,
+            drift_slow: 0.0,
             sustain: false,
             bend: 1.0,
             live_cut: None,
@@ -366,7 +487,10 @@ impl SubtractiveSynth {
         let glide = v(16);
         self.glide_coef = if glide < 0.5 { 0.0 } else { crate::util::time_coef(glide / 3.0, sr) };
         self.level.set(db_to_gain(v(18)));
+        self.drive.set(v(DRIVE) / 100.0);
+        self.sub.set(v(SUB) / 100.0);
         self.aim_cutoff();
+        self.aim_filter();
         let mono = self.p.choice(VOICE) == 1;
         if mono != self.mono {
             self.mono = mono;
@@ -375,6 +499,25 @@ impl SubtractiveSynth {
             } else {
                 self.stack_len = 0;
             }
+        }
+    }
+
+    /// The filter's type and slope fade to what is chosen (with nothing sounding: at once). A
+    /// filter that comes in starts from rest: what it held is from before it was left.
+    fn aim_filter(&mut self) {
+        let (kind, slope) = (self.p.choice(TYPE) as f32, self.p.choice(SLOPE) as f32);
+        if kind > 0.0 && self.kind.cur == 0.0 && self.kind.to == 0.0 {
+            self.voices.iter_mut().for_each(|v| v.ladder = Ladder::default());
+            self.down.reset();
+        } else if kind == 0.0 && self.kind.cur == 1.0 && self.kind.to == 1.0 {
+            self.voices.iter_mut().for_each(|v| (v.svf, v.svf2) = Default::default());
+        }
+        if slope > 0.0 && self.slope.cur == 0.0 && self.slope.to == 0.0 {
+            self.voices.iter_mut().for_each(|v| v.svf2 = Svf::default());
+        }
+        (self.kind.to, self.slope.to) = (kind, slope);
+        if !self.voices.iter().any(Voice::active) {
+            (self.kind.cur, self.slope.cur) = (kind, slope);
         }
     }
 
@@ -530,6 +673,7 @@ impl SubtractiveSynth {
         if self.slid {
             self.slide_now = self.slide_to;
         }
+        let drift = self.p.v(DRIFT) > 0.0;
         let start = if glide { self.last_freq.unwrap_or(freq) } else { freq };
         let counter = self.counter;
         if let Some(v) = self.voices.get_mut(idx) {
@@ -539,9 +683,15 @@ impl SubtractiveSynth {
             v.target = freq;
             v.freq = if was_active && glide { v.freq } else { start };
             if !was_active {
-                v.osc1.reset();
-                v.osc2.phase = 0.37;
-                v.svf = Svf::default();
+                // Drifting oscillators run free: a note takes them as they stand.
+                if drift {
+                    v.wander.jump();
+                } else {
+                    v.osc1.reset();
+                    v.osc2.phase = 0.37;
+                    v.sub.reset();
+                }
+                (v.svf, v.svf2, v.ladder) = Default::default();
             }
             v.amp.gate_on();
             v.filt.gate_on();
@@ -634,6 +784,14 @@ impl SubtractiveSynth {
             }
             self.bend * 2f32.powf(self.slide_now / 12.0)
         };
+        let (kind, slope) = (self.kind.next(), self.slope.next());
+        let (drive, sub) = (self.drive.next(), self.sub.next());
+        let drift = self.p.v(DRIFT) / 100.0;
+        // With the ladder in, the oscillators run at its rate.
+        let set = if kind > 0.0 { ladder::Setting::new(self.p.v(6) / 100.0, drive) } else { ladder::Setting::default() };
+        let runs = if kind > 0.0 { OVER } else { 1 };
+        let rate = sr * runs as f32;
+        let mut hot = [0.0f32; OVER];
         let mut out = 0.0;
         for v in &mut self.voices {
             if !v.active() {
@@ -646,13 +804,37 @@ impl SubtractiveSynth {
             }
             let a = v.amp.next(&self.amp_rates);
             let fe = v.filt.next(&self.filt_rates);
-            let s1 = v.osc1.next(w1, v.freq * bend / sr);
-            let s2 = v.osc2.next(w2, v.freq * bend * ratio2 / sr);
-            let raw = s1 * (1.0 - mix) + s2 * mix;
-            let fc = (cutoff * 2f32.powf(env_oct * fe)).clamp(20.0, nyq);
-            let g = (std::f32::consts::PI * fc / sr).tan();
-            let y = v.svf.lowpass(raw, g, k);
-            out += y * a * v.vel;
+            let (mut f1, mut f2, mut cut) = (v.freq * bend, v.freq * bend * ratio2, cutoff);
+            if drift > 0.0 {
+                let [a, b, c] = v.wander.next(self.drift_every, self.drift_slow);
+                f1 *= 1.0 + a * drift * DRIFT_CENTS * CENT;
+                f2 *= 1.0 + b * drift * DRIFT_CENTS * CENT;
+                cut *= 1.0 + c * drift * DRIFT_CUTOFF;
+            }
+            let fc = (cut * 2f32.powf(env_oct * fe)).clamp(20.0, nyq);
+            let mut raw = 0.0;
+            let g = (std::f32::consts::PI * fc / rate).tan();
+            for h in hot.iter_mut().take(runs) {
+                raw = v.osc1.next(w1, f1 / rate) * (1.0 - mix) + v.osc2.next(w2, f2 / rate) * mix;
+                if sub > 0.0 {
+                    raw += v.sub.next(Waveform::Square, f1 * 0.5 / rate) * sub;
+                }
+                if kind > 0.0 {
+                    let [two, four] = v.ladder.next(raw, g, &set);
+                    *h += (two + (four - two) * slope) * a * v.vel;
+                }
+            }
+            if kind < 1.0 {
+                let g = if runs == 1 { g } else { (std::f32::consts::PI * fc / sr).tan() };
+                let mut y = v.svf.lowpass(raw, g, k);
+                if slope > 0.0 {
+                    y += (v.svf2.lowpass(y, g, FLAT_K) - y) * slope;
+                }
+                out += y * a * v.vel;
+            }
+        }
+        if kind > 0.0 {
+            out += (self.down.next(hot) - out) * kind;
         }
         out * 0.3
     }
@@ -667,6 +849,13 @@ impl Plugin for SubtractiveSynth {
         self.level.set_time(20.0, self.sr);
         self.cutoff.set_time(20.0, self.sr);
         self.slide_k = crate::util::time_coef(SLIDE_MS, self.sr);
+        self.drive.set_time(20.0, self.sr);
+        self.sub.set_time(20.0, self.sr);
+        let step = 1.0 / ms_to_samples(SWITCH_MS, self.sr).max(1.0);
+        (self.kind.step, self.slope.step) = (step, step);
+        self.down.prepare(self.sr);
+        self.drift_every = ms_to_samples(DRIFT_EVERY_MS, self.sr).max(1.0) as u32;
+        self.drift_slow = crate::util::time_coef(DRIFT_SLOW_MS, self.sr);
         self.update();
         self.reset();
     }
@@ -682,6 +871,10 @@ impl Plugin for SubtractiveSynth {
         self.live_cut = None;
         self.aim_cutoff();
         self.cutoff.snap();
+        self.drive.snap();
+        self.sub.snap();
+        self.aim_filter();
+        self.down.reset();
         self.sustain = false;
         self.bend = 1.0;
         self.slide_to = 0.0;
@@ -820,3 +1013,6 @@ mod queue_tests {
 
 #[cfg(test)]
 mod voice_tests;
+
+#[cfg(test)]
+mod filter_tests;

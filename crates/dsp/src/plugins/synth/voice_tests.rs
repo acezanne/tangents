@@ -138,9 +138,9 @@ fn max_step(x: &[f32]) -> f32 {
 }
 
 #[test]
-fn the_voice_switch_is_the_last_parameter_stepped_poly_by_default() {
+fn the_voice_switch_is_stepped_poly_by_default() {
     let info = &super::SYNTH_INFO;
-    let p = info.params.last().expect("a parameter");
+    let p = info.param("voice").expect("the switch");
     assert_eq!((p.id, p.default, p.choices.len()), ("voice", 0.0, 2));
     assert_eq!(info.params.iter().position(|q| q.id == "voice"), Some(super::VOICE));
     assert_eq!(info.params[16].id, "glide", "the others keep their places");
