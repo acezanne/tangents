@@ -877,7 +877,7 @@ impl Tangents {
         let list = open.then(|| {
             let entries = [
                 (format!("scale · {scale}"), RollMsg::SnapTo(false), !own.snap_chord),
-                ("chord · live keys to the chord that sounds".to_string(), RollMsg::SnapTo(true), own.snap_chord),
+                ("chord · live input only".to_string(), RollMsg::SnapTo(true), own.snap_chord),
                 ("key and scale of this track…".to_string(), RollMsg::Scale, false),
             ];
             let mut col = iced::widget::Column::new().spacing(1).width(Length::Fixed(280.0));
