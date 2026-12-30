@@ -297,6 +297,8 @@ impl Tangents {
             ("click", "keys follow the editor clicked last"),
             ("⌥ drag", "lane points off the grid"),
             ("⌘ + wheel", "zoom"),
+            ("⌥+  ⌥−", "zoom (⇧ up and down)"),
+            ("⌘+  ⌘−", "text size"),
             ("b  l  c  w  r", "brush / line / curve / wave / block chord"),
             ("k", "knife: cut shapes, halve hits and notes"),
             ("left+right", "click on the editors: select / last tool; held: pick"),

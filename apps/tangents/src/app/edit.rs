@@ -314,7 +314,7 @@ impl Tangents {
             // The messages `dispatch` handles itself before it hands the rest here (see `mod.rs`),
             // named one by one and with no catch-all: a message added to `Message` and handled in
             // neither place does not compile, where it used to do nothing without a word.
-            Message::ZoomH(..) | Message::ZoomV(..) | Message::ZoomFit | Message::Edge(..) | Message::ToStart | Message::KeyPanel(..)
+            Message::ZoomH(..) | Message::ZoomV(..) | Message::ZoomVBy(..) | Message::ZoomFit | Message::Edge(..) | Message::ToStart | Message::KeyPanel(..)
             | Message::Mid(..) | Message::OnDrums(..) | Message::Hot(..) | Message::Insp(..) | Message::Nav(..) | Message::Info(..)
             | Message::AddRollTrack | Message::KeysRelease | Message::Focus(..) | Message::MoveHandNotes(..) | Message::OnRoll(..)
             | Message::NoteLinks(..) | Message::DrumSwitch(..) | Message::Kits(..) | Message::Space(..) | Message::Chop(..) | Message::Match(..) | Message::PadMap(..)

@@ -12,7 +12,7 @@
 //! button one over the other beside the vertical slider (see [`corner_spots`], [`compact`]). The sliders run on a log
 //! scale, so each step looks alike. Horizontal zoom keeps the playhead where it is when it is in
 //! view, else the middle of the view; vertical zoom keeps the middle of the canvas or piano roll.
-//! The gestures (cmd/ctrl + scroll, cmd + / −) change the same values, so the sliders follow
+//! The gestures (cmd/ctrl + scroll, alt + / −, shift alt + / − up and down) change the same values, so the sliders follow
 //! them. "Fit" shows the whole arrangement across, and up and down the pitches in use on the
 //! editor shown; it leaves the drum and audio tracks' heights as they are (the drum rows keep
 //! the factor the slider last set, `View::drum_v`).
@@ -172,6 +172,7 @@ impl Tangents {
         match m {
             Message::ZoomH(t) => self.set_h_zoom(at(*t, self.h_floor(), MAX_PX_PER_BEAT)),
             Message::ZoomV(t) => self.set_v_zoom(at(*t, V_MIN, V_MAX)),
+            Message::ZoomVBy(f) => self.set_v_zoom(self.view.v_zoom * f),
             Message::ZoomFit => self.fit_zoom(),
             _ => {}
         }
@@ -533,6 +534,10 @@ mod tests {
         // The gesture moves the same zoom the slider shows.
         let _ = a.update(Message::Zoom(1.25));
         assert!((a.view.vp.px_per_beat - MIN_PX_PER_BEAT * 1.25).abs() < 0.01);
+        let _ = a.update(Message::ZoomVBy(1.25));
+        assert!((a.view.v_zoom - V_MIN * 1.25).abs() < 1e-4 && a.view.drum_v == a.view.v_zoom, "up and down: the roll, the canvas and the drums");
+        let _ = a.update(Message::ZoomVBy(0.1));
+        assert_eq!(a.view.v_zoom, V_MIN, "not past its limit");
         // Reopened at that zoom, not fitted.
         let v = crate::state::View::default().with_zoom(a.projects.meta.zoom);
         assert_eq!((v.vp.px_per_beat, v.v_zoom, v.needs_fit), (MIN_PX_PER_BEAT * 1.25, V_MIN, false), "the gesture's zoom is kept too");
