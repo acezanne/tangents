@@ -20,11 +20,9 @@
 //! **Not available from iced 0.14.** Letter spacing: cosmic-text 0.15 has it
 //! (`Attrs::letter_spacing`), but iced's `graphics::text::to_attributes` builds the attributes
 //! from the font alone (family, weight, stretch, style) and iced's `Text` has no field for it.
-//! Font features (switching `kern` off or on) likewise (`Attrs::font_features`). What iced does
-//! offer is the shaping: `Shaping::Auto` (today's) shapes ASCII text the basic way (each
-//! character's advance from the font's table: no kerning at all), `Shaping::Advanced` runs the
-//! full shaper (harfrust), which applies the font's own kerning. So "kerning on" is advanced
-//! shaping, and off is today's.
+//! Font features (switching `kern` off or on) likewise (`Attrs::font_features`). Text is shaped
+//! with `Shaping::Auto`: ASCII the basic way (each character's advance from the font's table, no
+//! kerning), the rest by the full shaper.
 
 use crate::model::typography::{Face, Weight as Base};
 use iced::Font;

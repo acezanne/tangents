@@ -57,7 +57,7 @@
 //!   explanation there unfolded (`colours`, `note-colours`, `autorepeat`, `auto-automate`,
 //!   `timing`); `msg=settings-type`: the typography group unfolded;
 //! - `msg=type:font=<system|quicksand|clash-quicksand|clash|satoshi|karma|roundo|sora|
-//!   synonym>,size=<75..135>,weight=<light|regular|medium|semibold>,spacing=<-5..15>,kerning=<on|off>` (any of them;
+//!   synonym>,size=<75..135>,weight=<light|regular|medium|semibold>` (any of them;
 //!   `msg=type:reset`): the typography trial (see `ui::fonts`);
 //! - `msg=inst:<synth|mid|piano|noise|pop|plugin|sampler|off|midi>`: the inspected instrument's switch
 //!   there (`plugin`: its chooser open; `sampler`: the sampler playing as a plug-in; `midi`: midi

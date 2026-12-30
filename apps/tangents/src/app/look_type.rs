@@ -1,5 +1,5 @@
-//! The settings' typography group (look & feel): the typeface, the text size, the base weight,
-//! letter spacing and kerning, each applied at once and kept in `prefs.json`; a reset; a small
+//! The settings' typography group (look & feel): the typeface, the text size and the base
+//! weight, each applied at once and kept in `prefs.json`; a reset; a small
 //! specimen in the three roles. A trial: the owner gets a feel for the typefaces before one is
 //! chosen for the beta (see `ui::fonts`, `model::typography`). Only the text changes: rows,
 //! paddings and widths stay as they are, so a larger size shows where the layout breaks.
@@ -19,14 +19,10 @@ pub enum TypeMsg {
     /// The text size one step up (true) or down.
     Size(bool),
     Weight(Weight),
-    Kerning(bool),
     /// All of it at once (look steps).
     Set(Typography),
     Reset,
 }
-
-/// What the spacing control says (see `ui::fonts`).
-pub const NO_SPACING: &str = "letter spacing: not supported by the text engine yet.";
 
 impl Tangents {
     pub(super) fn type_msg(&mut self, m: TypeMsg) {
@@ -35,7 +31,6 @@ impl Tangents {
             TypeMsg::Face(f) => t.face = f,
             TypeMsg::Size(up) => *t = t.stepped(up),
             TypeMsg::Weight(w) => t.weight = w,
-            TypeMsg::Kerning(on) => t.kerning = on,
             TypeMsg::Set(n) => *t = n,
             TypeMsg::Reset => *t = Typography::default(),
         }
@@ -44,8 +39,8 @@ impl Tangents {
         self.save_look();
     }
 
-    /// The typography group: folded by default (its heading a disclosure); open, the face, size,
-    /// weight, spacing and kerning on the settings' grid, a reset and the specimen.
+    /// The typography group: folded by default (its heading a disclosure); open, the face, size
+    /// and weight on the settings' grid, a reset and the specimen.
     pub(super) fn typography_section(&self) -> Element<'_, Message> {
         let open = self.look.type_open;
         let fold = sp::disclosure("typography", open, Message::Look(LookMsg::TypeFold));
@@ -80,21 +75,12 @@ impl Tangents {
             Weight::ALL.into_iter().map(|w| (w.label().to_string(), t.weight == w, (t.weight != w).then(|| msg(TypeMsg::Weight(w))))).collect(),
             sp::SMALL,
         );
-        let spacing = controls::stepper(format!("{} %", t.spacing), 48.0, None, None);
-        let kerning = controls::group_sm(
-            [(false, "off"), (true, "on")].into_iter().map(|(v, w)| (w.to_string(), t.kerning == v, (t.kerning != v).then(|| msg(TypeMsg::Kerning(v))))).collect(),
-            sp::SMALL,
-        );
         let rows = Column::new()
             .spacing(sp::ROW_GAP)
             .push(sp::setting("font", faces))
             .push(sp::note(note))
             .push(sp::setting("size", size))
             .push(sp::setting("weight", weights))
-            .push(sp::setting("spacing", spacing))
-            .push(sp::note(NO_SPACING))
-            .push(sp::setting("kerning", kerning))
-            .push(sp::note("on: the fonts' own kerning (full text shaping). off: unkerned."))
             .push(sp::inset(controls::action_sm("reset typography", (!t.is_default()).then(|| msg(TypeMsg::Reset)), sp::SMALL)))
             .push(sp::inset(specimen()));
         super::panel::unfolding("look.type", true, column![fold, rows].spacing(sp::ROW_GAP + 4.0))
@@ -102,7 +88,7 @@ impl Tangents {
 }
 
 /// The look steps of the look: `glow:<x>,<y>` (the welcome glow pad), `theme:<light|dark>` (the look in that mode, its default
-/// colours), and the typography: `type:font=quicksand,size=120,weight=medium,spacing=4,kerning=on`
+/// colours), and the typography: `type:font=quicksand,size=120,weight=medium`
 /// (any of them, the others as they are) or `type:reset`. `None` if `name` is neither; false
 /// if it does not read.
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {

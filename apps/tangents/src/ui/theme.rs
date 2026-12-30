@@ -767,7 +767,6 @@ pub struct Type {
     pub face: crate::model::typography::Face,
     pub weight: crate::model::typography::Weight,
     pub scale: f32,
-    pub kerning: bool,
 }
 
 impl Type {
@@ -776,14 +775,13 @@ impl Type {
         face: crate::model::typography::Face::System,
         weight: crate::model::typography::Weight::Regular,
         scale: crate::model::typography::BASE,
-        kerning: false,
     };
 
     /// What `t` draws as when `installed` holds the trial fonts it has.
     pub fn of(t: crate::model::typography::Typography, installed: super::fonts::Installed) -> Type {
         let t = t.clamped();
         let face = if installed.has(t.face) { t.face } else { crate::model::typography::Face::System };
-        Type { face, weight: t.weight, scale: t.scale(), kerning: t.kerning }
+        Type { face, weight: t.weight, scale: t.scale() }
     }
 
     fn font(&self, role: super::fonts::Role) -> Font {
@@ -904,10 +902,9 @@ pub fn heading() -> Font {
     typography().font(super::fonts::Role::Heading)
 }
 
-/// How text is shaped: today's (`Auto`: ASCII the basic way, unkerned) or, with kerning on,
-/// fully (the font's own kerning).
+/// How text is shaped: ASCII the basic way, unkerned; the rest fully (see `ui::fonts`).
 pub fn shaping() -> iced::widget::text::Shaping {
-    if typography().kerning { iced::widget::text::Shaping::Advanced } else { iced::widget::text::Shaping::Auto }
+    iced::widget::text::Shaping::Auto
 }
 
 /// A text widget's size at the typography's scale, in its font and shaping: what `.size(px)`
