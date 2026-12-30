@@ -2116,6 +2116,8 @@ impl Tangents {
     pub fn boot(store: Option<Store>) -> Tangents {
         let (studio, projects, note) = Projects::boot(store);
         let mut app = Tangents::with(studio, projects);
+        app.apply_chords(false);
+        app.resume();
         // A portable or pointed-to folder passed over is said once (see `portable`, `setup`).
         let said: Vec<String> = [crate::portable::notice(), crate::setup::notice(), note].into_iter().flatten().collect();
         if !said.is_empty() {
@@ -3048,6 +3050,8 @@ impl Tangents {
         if self.setup_holds_quit() {
             return Task::none();
         }
+        // What plays is noted while it does, to open so again.
+        self.note_left_off();
         // The matrix window's place is kept for next time.
         self.keep_matrix_place();
         // The super matrix' too, and what plays from it stops.
@@ -3411,6 +3415,7 @@ impl Tangents {
         self.drive_tick();
         self.chord_steps_tick();
         self.sections_tick();
+        self.note_left_off();
         self.mod_part_tick();
         self.events_tick();
         self.devices_tick();

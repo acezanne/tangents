@@ -368,6 +368,17 @@ impl Projects {
         }
     }
 
+    /// What plays the chords with the song now, and where the playhead is (see
+    /// `ProjectFile::playing`; not an undo step). The playhead alone does not ask for a save (it
+    /// moves all the time): it is written with the next, and there is one when a project is left.
+    pub fn set_left_off(&mut self, playing: Option<crate::model::structures::Line>, playhead: i64) {
+        self.meta.playhead = playhead;
+        if self.meta.playing != playing {
+            self.meta.playing = playing;
+            self.meta_dirty = true;
+        }
+    }
+
     /// The linked copies of notes and hits changed (as [`Self::set_progressions`]).
     pub fn set_note_links(&mut self, all: Vec<crate::model::note_link::Group>) {
         if self.meta.note_links != all {

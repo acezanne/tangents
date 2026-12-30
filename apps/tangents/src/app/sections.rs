@@ -29,8 +29,9 @@
 //! stopped, at once, and the transport starts. The chord field shows the chord sounding; the
 //! part shows its playhead. The ✕ beside the parts stops it: the chord field goes back to off
 //! and the arrangement loops as it is. Choosing a chord by hand meanwhile stops the part too (and
-//! starts a take). Right-click a part: rename, delete (undo steps). A part is not playing when a
-//! project opens. "create mixdown" while a part plays renders one whole cycle of it (loops of
+//! starts a take). Right-click a part: rename, delete (undo steps). A part chosen when a
+//! project is left is chosen when it opens again, the playhead where it was (see
+//! [`Tangents::resume`]). "create mixdown" while a part plays renders one whole cycle of it (loops of
 //! the arrangement until both end together, within a cap; see `app::export`), each change on
 //! the sample the live player would put it on. A controller or a curve can choose the part too
 //! (the matrix's "part" selector, see `chord_drive`): it never starts the transport.
@@ -253,6 +254,12 @@ pub struct SectionState {
     pub sounding: Option<Sounding>,
     /// The part being renamed, and its name as typed.
     pub renaming: Option<(u64, String)>,
+    /// What plays is noted in the project (see [`Tangents::note_left_off`]): from when the window
+    /// has opened it (the command line only reads what was noted).
+    pub noted: bool,
+    /// A progression row brought back with the project, waiting for the song to start (else a
+    /// stop ends a row).
+    pub row_waits: bool,
     /// Tests: the free clock's sample now, the song as if playing.
     pub fake: Option<i64>,
 }
@@ -359,6 +366,31 @@ impl Tangents {
             self.sections.sounding = None;
             self.apply_chords(true);
         }
+    }
+
+    // ---- left and opened again ---------------------------------------------------------------
+
+    /// What plays the chords with the song now, and where the playhead is, noted in the project.
+    pub(super) fn note_left_off(&mut self) {
+        if !self.sections.noted {
+            return;
+        }
+        let playing = self.part_playing().map(Line::Part).or_else(|| self.row_driving());
+        let playhead = self.studio.ticks_at(self.timeline_now()).max(0);
+        self.projects.set_left_off(playing, playhead);
+    }
+
+    /// The project just opened as it was left: the playhead where it was, and the part, row or
+    /// structure that played (one since gone: none) chosen again, so play sounds as it would have
+    /// after a stop there.
+    pub(super) fn resume(&mut self) {
+        self.sections.noted = true;
+        self.player.locate(self.studio.samples_at(self.projects.meta.playhead.max(0)));
+        let Some(line) = self.projects.meta.playing else { return };
+        let Some(s) = self.line_section(line) else { return };
+        let row = (!matches!(line, Line::Part(_))).then_some(line);
+        self.sections.row_waits = matches!(line, Line::Row(_));
+        self.play_cued(&s, row, self.hand_sounding(), false);
     }
 
     // ---- recording ------------------------------------------------------------------------
@@ -569,7 +601,7 @@ impl Tangents {
             p.preview = false;
             p.now.id = Some(id);
         }
-        // Saved with the chords off: the part is not playing when the project opens.
+        // The hand's chord is off under the part.
         self.chords_off_quietly();
         self.status = Some((format!("kept as part {name}"), Instant::now()));
     }

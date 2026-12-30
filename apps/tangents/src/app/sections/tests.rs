@@ -6,6 +6,7 @@ use crate::model::notes::NoteKey;
 use soundcraft_engine::model::TrackId;
 
 mod auto;
+mod left_off;
 
 /// The free clock's sample at song beat 0 of the first pass (made up).
 const F0: i64 = 1_000_000;
@@ -20,7 +21,11 @@ struct Rig {
 /// An app in C major, `bars` bars long, the synth playing C E G on beat 1, the song shown
 /// playing from its start on a made-up clock.
 fn rig(bars: i64) -> Rig {
-    let mut a = app();
+    rig_on(app(), bars)
+}
+
+/// So, on app `a`.
+fn rig_on(mut a: Tangents, bars: i64) -> Rig {
     let lead = a.studio.synth;
     let _ = a.update(Message::SetRoot(0));
     let _ = a.update(Message::SetMode("major".into()));
