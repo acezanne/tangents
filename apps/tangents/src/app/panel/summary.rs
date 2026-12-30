@@ -45,8 +45,8 @@ struct Device {
 /// Whether row `kind` shows parameter `id` of its device (`pad`: the drum pad chosen).
 fn shows(kind: &RowKind, id: &str, pad: &str) -> bool {
     let of = |ids: &[&str]| ids.contains(&id);
-    let osc = |id: &str| id.starts_with("osc") || matches!(id, "voice" | "level");
-    let synth_pads = &["cutoff", "resonance", "filter_env_amount", "filter_attack", "glide", "velocity"];
+    let osc = |id: &str| id.starts_with("osc") || matches!(id, "voice" | "level" | "sub" | "drift");
+    let synth_pads = &["cutoff", "resonance", "filter_env_amount", "filter_attack", "glide", "velocity", "filter_type", "filter_slope", "drive"];
     let (piano_pads, mid_pads) = (&["cutoff", "resonance", "gate", "compress"], &["cutoff", "resonance", "chorus", "reverb"]);
     let noise_deck = &["color", "focus", "grain", "drop", "pump", "level"];
     match kind {

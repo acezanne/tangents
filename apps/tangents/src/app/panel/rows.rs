@@ -44,6 +44,8 @@ const HEAD_PAD: f32 = 2.0;
 const SWITCH_PAD: f32 = 5.0;
 /// The drum sampler's pad level fader's width and height.
 const PAD_W: f32 = 18.0;
+/// A line of lying sliders or switches in tg-synth's rows.
+const LINE_H: f32 = 22.0;
 
 /// Whose rows are built, and where: `ch`'s (its track `track`, its instrument's automated
 /// parameters), in its inspector or in the hotspots panel (`hot`).
@@ -351,8 +353,9 @@ impl Tangents {
     }
 
     /// The built-in synth's rows: its two pads (the filter: cutoff across, resonance up; its
-    /// envelope: amount across, attack up) between glide and velocity, the voice (poly or mono),
-    /// the oscillators (the waves; pitch, detune, mix, level), the two envelopes side by side
+    /// envelope: amount across, attack up) between glide and velocity, under them the filter's
+    /// type and slope and the ladder's drive, the voice (poly or mono), the oscillators (the
+    /// waves; pitch, detune, mix, level; the sub and the drift), the two envelopes side by side
     /// (each its shape over a, d, s, r). The grid's faders on one column grid.
     fn synth_row(&self, info: &'static PluginInfo, s: &Scope, kind: &RowKind) -> Element<'_, Message> {
         use crate::ui::synth_pads::{self, Which};
@@ -366,6 +369,8 @@ impl Tangents {
         };
         let ink = self.channel_color(s.ch);
         let travel = |id: &str| info.param(id).map_or(0.5, |p| p.to_normalized(value(id).unwrap_or(p.default)));
+        // A switch's own setting (what it is driven to shows on the switch itself).
+        let picked = |id: &str| value(id).unwrap_or(0.0).round() as usize;
         // One column grid: eight columns across the inspector (four a half).
         let inner = self.pane_w() - PANE_CHROME - 10.0;
         let cw = ((inner - pads::PAD_GAP) / 8.0).floor();
@@ -388,6 +393,12 @@ impl Tangents {
         };
         let fader = |id: &'static str, label: &str| fader_at(id, label, None);
         let faders = |ids: &[(&'static str, &str)]| ids.iter().fold(Row::new(), |r, (id, label)| r.push(fader(id, label)));
+        // One lying in a line of its own: its name, the slider, its value.
+        let lying = |id: &'static str, words: &'static str| -> Element<'_, Message> {
+            let Some(b) = self.binding(self.inst_axes(s.ch, &[id]), id, Some(words)) else { return space().into() };
+            let look = crate::app::bind::SliderLook { label_w: 28.0, lead: 0.0, value_w: 30.0, height: LINE_H, gap: 6.0, cut: false, stacked: false };
+            self.bound_hslider(&b, None, look)
+        };
         fn halves<'a>(a: Element<'a, Message>, b: Element<'a, Message>) -> Element<'a, Message> {
             row![container(a).width(Length::FillPortion(1)), container(b).width(Length::FillPortion(1))].spacing(pads::PAD_GAP).into()
         }
@@ -404,6 +415,11 @@ impl Tangents {
                         which,
                         x,
                         y,
+                        poles: match (picked("filter_type"), picked("filter_slope")) {
+                            (0, 0) => synth_pads::Poles::Two,
+                            (0, _) => synth_pads::Poles::Four,
+                            (_, slope) => synth_pads::Poles::Ladder { steep: slope > 0 },
+                        },
                         decay: travel("filter_decay"),
                         sustain: travel("filter_sustain"),
                         ink,
@@ -420,23 +436,41 @@ impl Tangents {
                 // modulate row: `pads::flanked`).
                 let glide = tip(fader_at("glide", "glide", Some(side)), "glide: each note slides\nfrom the pitch before it");
                 let vel = fader_at("velocity", "vel", Some(side));
-                pads::flanked(pads::inner(self.pane_w()), side, glide, pad(Which::Filter), pad(Which::Env), vel)
+                let pads = pads::flanked(pads::inner(self.pane_w()), side, glide, pad(Which::Filter), pad(Which::Env), vel);
+                // Under them in one line the filter's type and slope, and in another the ladder's
+                // drive (the clean filter has none, and takes no room for it).
+                let kind = self.synth_switch(s, "filter_type", &["clean", "ladder"], picked("filter_type"));
+                let kind = tip(kind, "clean: a plain filter that adds nothing\nladder: saturates, keeps its low end, and\nsings by itself at full resonance");
+                let slope = self.synth_switch(s, "filter_slope", &["12", "24 db"], picked("filter_slope"));
+                let slope = tip(slope, "how steeply the filter falls above\nits cutoff, in decibels an octave");
+                let mut under = column![row![kind, slope].spacing(8).align_y(Alignment::Center).height(LINE_H)].spacing(4);
+                if picked("filter_type") > 0 {
+                    under = under.push(lying("drive", "how hard the ladder is fed"));
+                }
+                column![pads, under].spacing(4).into()
             }
             RowKind::Osc => {
                 // The voice (poly or mono) over the waves at the left, pitch, detune, mix and level at the right.
-                let own = value("voice").unwrap_or(0.0).round() as usize;
                 // (Its left edge the waves', after their labels.)
-                let voice = container(self.voice_switch(s, own)).padding(Padding { left: WAVE_LABEL + WAVE_GAP, ..Padding::ZERO });
+                let voice = tip(
+                    self.synth_switch(s, "voice", &["poly", "mono"], picked("voice")),
+                    "poly: chords, a voice a note\nmono: one note at a time; a note\nplayed while one is held slides\nto it with no new attack, and\nletting it go returns to the held one",
+                );
+                let voice = container(voice).padding(Padding { left: WAVE_LABEL + WAVE_GAP, ..Padding::ZERO });
                 let mut waves = Column::new().spacing(4).push(voice);
                 for (id, label) in WAVES {
                     if let Some(p) = info.param(id) {
                         waves = waves.push(self.waves(p, label, s.track));
                     }
                 }
-                halves(
+                let main = halves(
                     container(waves).height(SYNTH_FADER_H).center_y(SYNTH_FADER_H).into(),
                     faders(&[("osc2_semitones", "pitch"), ("osc2_detune", "detune"), ("osc_mix", "mix"), ("level", "level")]).into(),
-                )
+                );
+                // Under them what thickens them: the sub and the drift, lying.
+                let sub = lying("sub", "a square wave an octave\nunder the first oscillator");
+                let drift = lying("drift", "pitch and cutoff wander a little,\neach note its own way");
+                column![main, halves(sub, drift)].spacing(4).into()
             }
             _ => {
                 let env = |title: &'static str, ids: [&'static str; 4]| -> Element<'_, Message> {
@@ -457,16 +491,16 @@ impl Tangents {
         }
     }
 
-    /// tg-synth's voice switch, "poly | mono", as a bound choice (the move menu, pick mode, a
-    /// stepped lane under the oscillators, controllers, its driven mark); `own` is its own setting.
-    fn voice_switch(&self, s: &Scope, own: usize) -> Element<'_, Message> {
-        const MODES: [&str; 2] = ["poly", "mono"];
-        let seg = self.bound_segments(
-            self.inst_axes(s.ch, &["voice"]),
+    /// One of tg-synth's switches in words ("poly | mono", the filter's), parameter `id`, as a
+    /// bound choice (the move menu, pick mode, a stepped lane under its row, controllers, its
+    /// driven mark); `own` is its own setting.
+    fn synth_switch(&self, s: &Scope, id: &'static str, modes: &'static [&'static str], own: usize) -> Element<'_, Message> {
+        self.bound_segments(
+            self.inst_axes(s.ch, &[id]),
             None,
             move |driven, pick| {
-                let options = MODES.iter().enumerate().map(|(i, m)| (m.to_string(), i == driven.unwrap_or(own), Some(pick(i)))).collect();
-                let marks: Vec<controls::Mark> = (0..MODES.len())
+                let options = modes.iter().enumerate().map(|(i, m)| (m.to_string(), i == driven.unwrap_or(own), Some(pick(i)))).collect();
+                let marks: Vec<controls::Mark> = (0..modes.len())
                     .map(|i| match driven {
                         Some(d) if d == i => controls::Mark::Driven,
                         Some(_) if i == own => controls::Mark::Own,
@@ -475,10 +509,8 @@ impl Tangents {
                     .collect();
                 controls::group_marked(options, [2.0, 8.0], &marks)
             },
-            move |i| Message::Choice("voice", i as f32),
-        );
-        let words = "poly: chords, a voice a note\nmono: one note at a time; a note\nplayed while one is held slides\nto it with no new attack, and\nletting it go returns to the held one";
-        tip(seg, words)
+            move |i| Message::Choice(id, i as f32),
+        )
     }
 
     /// The drum sampler's levels: a level fader per pad under its mute.

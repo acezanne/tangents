@@ -122,7 +122,7 @@ impl Tangents {
             let (x, y) = self.device_at(s.ch, INST_SLOT, which.ids()).unwrap_or_else(|| self.synth_pad_in(s.track, &s.automated, which, &press));
             let route = self.pad_glide(&press, (x, y));
             let automated = which.ids().iter().any(|id| s.automated.iter().any(|a| a == id));
-            let pad = synth_pads::Pad { which, x, y, decay: 0.0, sustain: 0.0, ink, automated, route };
+            let pad = synth_pads::Pad { which, x, y, poles: Default::default(), decay: 0.0, sustain: 0.0, ink, automated, route };
             let pad = self.bound_pad(axes, None, |on| synth_pads::view(pad, on), move |i| Message::SynthPad(which, i));
             pads::cell(Some(which.name()), pad, pad_values(which, x, y), side)
         };

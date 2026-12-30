@@ -708,6 +708,20 @@ fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_waves_level_by_mi
     let one = s.texts.iter().filter(|(t, r)| t == "1" && r.y > osc.y && r.y < envs.y).map(|(_, r)| *r).next().unwrap_or_else(|| panic!("the first wave's label"));
     assert!(filter.y < osc.y && osc.y + osc.height <= poly.y && poly.y + poly.height <= one.y, "the voice over the waves: {osc:?} {poly:?} {one:?}");
     assert_eq!(count(&s, "voice"), 0, "no voice section");
+    // Under the pads the filter's type and slope in one line, and the drive once it is the ladder.
+    let (ladder, steep) = (top("ladder"), top("24 db"));
+    assert!(ladder.y > filter.y + side && steep.y < osc.y && ladder.x < steep.x, "under the pads: {ladder:?} {steep:?}");
+    assert_eq!(count(&s, "drive"), 0, "the clean filter has none");
+    for (at, id) in [(ladder, "filter_type"), (steep, "filter_slope")] {
+        step(&mut look, &format!("click={},{}", at.center_x(), at.center_y()));
+        assert_eq!(look.app.studio.param_of(look.app.studio.synth, id), Some(1.0), "{id}");
+    }
+    assert_eq!(count(&seen(&mut look), "drive"), 1, "the ladder's drive");
+    let clean = top("clean");
+    step(&mut look, &format!("click={},{}", clean.center_x(), clean.center_y()));
+    // The sub and the drift under the oscillators.
+    let (sub, drift) = (top("sub"), top("drift"));
+    assert!(sub.y > one.y && (sub.y - drift.y).abs() < 1.0 && drift.y < envs.y, "{sub:?} {drift:?}");
     // Along the oscillators' faders: pitch, detune, mix, then level.
     let x0 = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
     let order = [40.0, 60.0, 80.0].map(|d| osc.y + d).into_iter().find_map(|y| {
