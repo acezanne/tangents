@@ -2,16 +2,13 @@
 //! (`ui::section_tabs`, in thirds of the row), the sound's ("audio" on an audio track,
 //! "instrument" on every other: the sound
 //! chooser, the instrument's or drum sampler's panels, an audio track's playback, a group's
-//! submixer, main's aux returns) and "fx" (the channel's effects); both sides' content is
-//! built, one shown. The side shown is one choice for every channel, kept in the prefs (as the tab
+//! submixer, main's aux returns) and "fx" (the channel's effects); with one chosen only that
+//! side's content is built (the other's slot an empty one, so the widget tree keeps its
+//! shape). The side shown is one choice for every channel, kept in the prefs (as the tab
 //! and the two columns always were: `fx` is the right tab, `two_columns` both).
 //!
 //! **The fx tab clicked while it shows** folds all its effects, then opens all, then has them as
 //! they were (see `fx_folds`); its icon says how they are.
-//!
-//! **One over the other**: where the list is high enough for sound and fx as they are folded
-//! now, both show, each under its own head (see `ui::sticky`, which measures them); the side
-//! last pressed in is the tab shown once they no longer fit.
 //!
 //! **Both: two columns** (the panel's left edge dragged out a little; dragged back in: one, see
 //! `ui::pane_snap`; a click on a tab: that side alone): the panel twice as wide, the head across both (the track's
@@ -84,9 +81,7 @@ pub enum InspMsg {
     TwoColumns,
     /// A tab clicked: that side, in one column (the hotspots' column kept).
     Show(InspTab),
-    /// A press in this side while both stand one over the other.
-    Side(InspTab),
-    /// The fx's head clicked there (or its tab, while it shows): all folded, all open, as before.
+    /// The fx tab clicked while it shows: all folded, all open, as before.
     FxFolds,
     /// The panel's edge dragged: two columns, or one.
     Columns(bool),
@@ -187,12 +182,6 @@ impl Tangents {
                 self.view.two_col = !self.view.two_col;
                 self.fit_pane();
                 self.save_inspector_prefs();
-            }
-            InspMsg::Side(t) => {
-                if self.view.insp_tab != t {
-                    self.view.insp_tab = t;
-                    self.save_inspector_prefs();
-                }
             }
             InspMsg::FxFolds => self.fx_folds_next(),
             InspMsg::Show(InspTab::Fx) if self.insp_rest() == Rest::Right => self.fx_folds_next(),
@@ -309,16 +298,6 @@ impl Tangents {
         let row = Row::new().push(container(tabs).width(Length::Fill)).push(hot).align_y(Alignment::Center);
         let beside = if two { GAP + TOGGLE } else { 0.0 };
         section_tabs::lined(container(row).padding(sides(pad)).into(), self.insp_rest(), (pad.0, pad.1 + beside))
-    }
-
-    /// The sound's and the fx's heads where they stand one over the other; `pad` as
-    /// [`Self::insp_switch_row`]'s, the hotspots' column's flame on the sound's.
-    pub(super) fn insp_heads(&self, pad: (f32, f32)) -> [Element<'_, Message>; 2] {
-        let ch = self.tab();
-        let sound = section_tabs::head(InspTab::Sound.label(ch), None, pad, None);
-        let flame = self.two_cols().then(|| container(self.hot_toggle()).padding(sides((0.0, pad.1))).align_right(Length::Fill).center_y(Length::Fill));
-        let fx = section_tabs::head(InspTab::Fx.label(ch), Some(self.fx_folds_icon()), pad, Some(Message::Insp(InspMsg::FxFolds)));
-        [iced::widget::stack![sound].push(flame).into(), fx]
     }
 
     /// Sound beside fx: the tabs across both columns (`left` and `right` their contents'

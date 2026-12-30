@@ -8,8 +8,6 @@
 //! third chooses both. The lines are only drawn, from edge to edge of the room given. The words are the
 //! one place the app's labels are not lowercase.
 //!
-//! One section over another ([`head`]): its word in the middle under a line across.
-//!
 //! More than two ([`many`]): the same lines, the chosen one's sweeping down on both its sides.
 //!
 //! Used by the inspector (`app::inspector_tabs`), the settings (`app::settings_panel`) and the piano room's panel
@@ -88,15 +86,6 @@ fn whole<'a, M: Clone + 'a>(t: &Tabs<'a>, cells: [(Length, Length, f32); 2], rea
         container(tab).padding(out).width(Length::FillPortion(1)).into()
     };
     row![half(t.left, Rest::Left, cells[0]), half(t.right, Rest::Right, cells[1])].into()
-}
-
-/// A section's head where the sections stand one over the other: `w` (and its mark) in the
-/// middle of the room between the `pad`s, a line across over it, the whole of it the target
-/// `on` (None: none). As high as the tabs' row.
-pub fn head<'a, M: Clone + 'a>(w: &str, mark: Option<Icon>, pad: (f32, f32), on: Option<M>) -> Element<'a, M> {
-    let words = container(worded(w, theme::text(), mark)).center(Length::Fill);
-    let b = button(words).padding(Padding { left: pad.0, right: pad.1, ..Padding::ZERO }).width(Length::Fill).height(ROW_H).style(bare).on_press_maybe(on);
-    under(b.into(), Lines { n: 1, chosen: Some(0), pad: (0.0, 0.0) })
 }
 
 /// The tabs' words across two columns, `left` and `right` wide: each centred over its own.
