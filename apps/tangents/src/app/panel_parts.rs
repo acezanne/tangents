@@ -113,6 +113,15 @@ impl Tangents {
         Some(Progression { id, name: s.name.clone(), blocks })
     }
 
+    /// The stretches of `part` without a chord as their keys, by place: in words and their root's
+    /// colour (nothing: a gap, a chord, or a row's).
+    pub(super) fn part_keys(&self, part: PartRef) -> Vec<Option<(String, iced::Color)>> {
+        let PartRef::Part(id) = part else { return Vec::new() };
+        let Some(s) = self.super_meta().sections.iter().find(|s| s.id == id).filter(|s| self.part_keyed(s)) else { return Vec::new() };
+        let key = |s: &Sounding| self.stretch_ink(s, true).filter(|_| s.pick.is_none()).map(|c| (super::sections::key_words(s.key()), c));
+        s.segments().into_iter().map(|(_, _, s)| key(s)).collect()
+    }
+
     fn row_of(&self, part: PartRef) -> Option<Progression> {
         match part {
             PartRef::Row(id) => self.super_row(id).cloned(),
@@ -262,7 +271,8 @@ impl Tangents {
         let Some((p, own)) = self.picked_open() else { return quiet(String::new(), theme::text_faint()).into() };
         let name = self.row_of(p.part).map(|r| r.name).unwrap_or_default();
         let (root, mode) = self.super_key();
-        let chord = if p.chord.is_rest() { "off".into() } else { p.chord.name_in(root, &mode) };
+        let key = self.part_keys(p.part).into_iter().nth(p.i).flatten();
+        let chord = if p.chord.is_rest() { key.map_or_else(|| "off".into(), |k| k.0) } else { p.chord.name_in(root, &mode) };
         let words = quiet(format!("{name} · {} {chord}", p.i + 1), if own.is_some() { theme::text() } else { theme::text_dim() });
         let off = button(container(icon(Icon::Reset, 8.0, theme::text_dim())).center(Length::Fill))
             .width(14)
@@ -407,6 +417,28 @@ impl Tangents {
         });
     }
 
+    /// For screenshots: a part in the project's key, one of two others, a structure of both, and a
+    /// modulation chosen.
+    pub(super) fn look_keyed(&mut self) {
+        let ids: Vec<u64> = [&[(0, "major")][..], &[(9, "major"), (3, "harmonic minor")]]
+            .into_iter()
+            .map(|keys| {
+                let step = |(i, (root, mode)): (usize, &(u8, &str))| crate::model::sections::Step {
+                    at: i as f64 * 8.0,
+                    sound: Sounding { pick: None, root: *root, mode: (*mode).into(), own: None },
+                };
+                self.new_part(keys.len() as f64 * 8.0, keys.iter().enumerate().map(step).collect()).0
+            })
+            .collect();
+        self.super_change("look", |s| {
+            let mut new = crate::model::structures::new_structure(&s.structures);
+            new.items = ids.iter().map(|id| crate::model::structures::Item { part: PartRef::Part(*id), times: 1 }).collect();
+            s.structures.push(new);
+        });
+        let _ = self.update(Message::Chords(ChordMsg::Pick(None)));
+        let _ = self.update(Message::Chords(ChordMsg::Modulate(Some((9, "major".into())))));
+    }
+
     // ---- the view --------------------------------------------------------------------------
 
     /// The matrix rows tied to part `id`.
@@ -466,7 +498,13 @@ impl Tangents {
             "a progression row: chords tried out, → makes a song part of them",
             Position::Top,
         );
-        let head = row![caption("parts"), space().width(Length::Fill), add].align_y(Alignment::Center).height(HEAD_H);
+        let key = self.hand_key();
+        let new = tip(
+            controls::action("+ part", Some(Message::Section(SectionMsg::New))),
+            format!("a song part as long as the arrangement, in {}{}", super::sections::key_words((key.0, &key.1)), if self.projects.meta.chords.pick.is_some() { " with the chord chosen" } else { "" }),
+            Position::Top,
+        );
+        let head = row![caption("parts"), space().width(Length::Fill), new, space().width(4), add].align_y(Alignment::Center).height(HEAD_H);
         let mut col = column![head].spacing(GAP);
         for p in parts {
             let id = p.id;
@@ -504,7 +542,10 @@ impl Tangents {
         };
         let trash = menu::icon_button(Icon::Trash, 12.0, Some(Message::Section(SectionMsg::Delete(id))), false);
         let trash = tip(trash, "delete the part", Position::Top);
-        let tools = row![space().width(Length::Fill), curve, trash].align_y(Alignment::Center).width(room.tools);
+        let key = self.hand_key();
+        let plus = menu::icon_button(Icon::Plus, 12.0, Some(Message::Section(SectionMsg::AddKey(id))), false);
+        let plus = tip(plus, format!("add a bar in {}, without a chord (the key panel's modulate chooses the key)", super::sections::key_words((key.0, &key.1))), Position::Top);
+        let tools = row![space().width(Length::Fill), curve, plus, trash].align_y(Alignment::Center).width(room.tools);
         room.line(play, name, self.super_lane(PartRef::Part(id), p, room.lane, scale, at), tools.into())
     }
 

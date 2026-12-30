@@ -122,7 +122,10 @@ impl Tangents {
     pub(super) fn part_tint(&self, p: PartRef) -> Option<iced::Color> {
         match p {
             PartRef::Row(id) => self.chord_tint(self.super_row(id)?.blocks.first()?.chord.root),
-            PartRef::Part(id) => self.super_meta().sections.iter().find(|s| s.id == id)?.steps.iter().find_map(|s| self.sounding_ink(&s.sound)),
+            PartRef::Part(id) => self.super_meta().sections.iter().find(|s| s.id == id).and_then(|s| {
+                let keyed = self.part_keyed(s);
+                s.steps.iter().find_map(|s| self.stretch_ink(&s.sound, keyed))
+            }),
         }
     }
 

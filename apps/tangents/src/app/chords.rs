@@ -45,6 +45,9 @@ pub enum ChordMsg {
     Pick(Option<(usize, Kind)>),
     /// Shift and a digit: the basic chord of that degree (from 0); none: off.
     Key(Option<usize>),
+    /// A modulation: this key and scale from the next beat or bar on, as a chord comes in, with
+    /// the chord chosen or none (none, or the project's own: back to it).
+    Modulate(Option<(u8, String)>),
     Inversion(usize),
     /// The mode the matrix borrows from (none: the track's own).
     Borrow(Option<String>),
@@ -208,7 +211,7 @@ impl Tangents {
                 hand = Some((true, before));
             }
             ChordMsg::Key(d) => {
-                let (root, mode) = self.key_of_active();
+                let (root, mode) = self.chord_key();
                 let len = chords::Scale::of(root, borrow.as_deref().unwrap_or(&mode)).map_or(0, |s| s.len());
                 match d {
                     Some(d) if d >= len => return,
@@ -217,6 +220,15 @@ impl Tangents {
                 field.pick = d.map(|degree| Pick { degree, kind: Kind::Triad, mode: borrow, abs: None });
                 timed = true;
                 hand = Some((d.is_some(), before));
+            }
+            ChordMsg::Modulate(to) => {
+                field.key = to.map(|(r, m)| (r % 12, m)).filter(|k| *k != self.studio.key());
+                // (Chosen again: nothing, unless a part plays, which the hand takes over from.)
+                if self.sections.play.is_none() && field.key == self.projects.meta.chords.key {
+                    return;
+                }
+                timed = true;
+                hand = Some((true, before));
             }
             ChordMsg::Inversion(i) => {
                 field.inversion = i;
@@ -301,18 +313,39 @@ impl Tangents {
         }
     }
 
+    /// The key and scale sounding now: a part's, else the modulation chosen by hand, else the
+    /// project's.
+    pub(super) fn sounding_key(&self) -> (u8, String) {
+        match &self.sections.sounding {
+            Some(s) => (s.root, s.mode.clone()),
+            None => self.hand_key(),
+        }
+    }
+
+    /// The key and scale chosen by hand: the modulation, else the project's.
+    pub(super) fn hand_key(&self) -> (u8, String) {
+        self.projects.meta.chords.key.clone().unwrap_or_else(|| self.studio.key())
+    }
+
+    /// The key and scale the chords to choose are in: the active instrument's, moved with the
+    /// modulation chosen where it is in the project's.
+    pub(super) fn chord_key(&self) -> (u8, String) {
+        let own = self.key_of_active();
+        if own == self.studio.key() { self.hand_key() } else { own }
+    }
+
     /// The key and scale track `t` hears now: its own; but while a part plays in another key
-    /// than the project's, a track in the project's key hears the part's, through the
-    /// modulation (the map from the one to the other) that goes with it.
+    /// than the project's, or one is chosen by hand, a track in the project's key hears that,
+    /// through the modulation (the map from the one to the other) that goes with it.
     pub(super) fn heard_key(&self, t: TrackId) -> (u8, String, Option<[u8; 128]>) {
         let e = self.effective(t);
-        match &self.sections.sounding {
-            Some(s) if (s.root, s.mode.as_str()) != (e.root, e.mode.as_str()) && (e.root, &e.mode) == (self.studio.key().0, &self.studio.key().1) => {
-                let m = chords::Scale::of(e.root, &e.mode).zip(chords::Scale::of(s.root, &s.mode)).map(|(a, b)| chords::modulation(&a, &b));
-                (s.root, s.mode.clone(), m)
-            }
-            _ => (e.root, e.mode, None),
+        let own = (e.root, e.mode);
+        let to = self.sounding_key();
+        if to == own || own != self.studio.key() {
+            return (own.0, own.1, None);
         }
+        let m = chords::Scale::of(own.0, &own.1).zip(chords::Scale::of(to.0, &to.1)).map(|(a, b)| chords::modulation(&a, &b));
+        (to.0, to.1, m)
     }
 
     /// Track `t`'s role in the chord field when it has none of its own: follow; but a piano roll
@@ -463,7 +496,12 @@ impl Tangents {
     /// applied.
     fn depth_track(&self, i: crate::studio::Inst, full: Maps) -> depth::Track {
         let base = self.roll_snap(i.track).map_or_else(Maps::identity, |s| Maps { weak: s, strong: s });
-        let (root, mode, _) = self.heard_key(i.track);
+        let (root, mode, modulated) = self.heard_key(i.track);
+        // A modulation moves every note: the depth is the chord's.
+        let base = match modulated.filter(|_| self.chord_role_of(i.track) != Role::Ignore) {
+            Some(k) => Maps { weak: k, strong: k }.after(&base.weak),
+            None => base,
+        };
         let voicing = self.chord_set().voicing;
         let chord = self.sounding_pick().and_then(|p| chords::realise(p, root, &mode, voicing)).map(|(_, c)| c.full).unwrap_or_default();
         depth::Track { notes: if full == base { Vec::new() } else { self.studio.chord_notes_of(i) }, base, full, chord }
@@ -598,9 +636,10 @@ impl Tangents {
         ROW_H + self.events_slot_h() + self.chord_panel_h()
     }
 
-    /// The scale the field shows: the active instrument's, or its root in the borrowed mode.
+    /// The scale the field shows: the active instrument's (moved with the modulation chosen, see
+    /// [`Self::chord_key`]), or its root in the borrowed mode.
     pub(super) fn chord_scale(&self) -> Option<chords::Scale> {
-        let (root, mode) = self.key_of_active();
+        let (root, mode) = self.chord_key();
         chords::Scale::of(root, self.projects.meta.chords.borrow.as_deref().unwrap_or(&mode))
     }
 
@@ -740,7 +779,13 @@ impl Tangents {
         let (root, mode, _) = self.heard_key(self.studio.synth);
         let chosen = sounding.and_then(|p| chords::realise(p, root, &mode, field.voicing));
         let spare = room - fit.width(n_chords + 1, parts, fixed) - if scratch && pad.is_empty() { 360.0 } else { 0.0 };
-        if let Some((s, c)) = chosen.as_ref().filter(|_| spare > 150.0) {
+        // The key it is in, away from the project's.
+        let key = self.sounding_key();
+        if key != self.studio.key() && spare > 150.0 {
+            top = top.push(space().width(10));
+            top = top.push(text(super::sections::key_words((key.0, &key.1))).type_size(theme::TEXT_SM).color(theme::text_dim()).wrapping(text::Wrapping::None));
+        }
+        if let Some((s, c)) = chosen.as_ref().filter(|_| spare > 250.0 || (spare > 150.0 && key == self.studio.key())) {
             let tones: Vec<String> = c.tones.iter().map(|t| crate::model::scales::NOTE_NAMES[usize::from(*t)].to_lowercase()).collect();
             let name = c.name.clone().unwrap_or_else(|| s.numeral(c.degree));
             top = top.push(space().width(10));

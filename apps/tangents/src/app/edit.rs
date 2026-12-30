@@ -447,10 +447,16 @@ impl Tangents {
     fn set_key(&mut self, root: Option<u8>, mode: Option<String>) {
         let (r0, m0) = self.studio.key();
         let (root, mode) = (root.unwrap_or(r0), mode.unwrap_or(m0));
+        let before = self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding());
         self.rendered_action("key", |s, k| s.set_key(k, root, &mode));
+        // A modulation to what is the project's key now is none.
+        if self.projects.meta.chords.key.as_ref() == Some(&self.studio.key()) {
+            let field = crate::model::chords::Field { key: None, ..self.projects.meta.chords.clone() };
+            self.projects.set_chords(field);
+        }
         // A chord take records the modulation, as does the events lane.
         self.sections_key();
-        self.events_key();
+        self.events_key(before);
     }
 
     pub(super) fn set_instrument(&mut self, part: Part, plugin: &str) {

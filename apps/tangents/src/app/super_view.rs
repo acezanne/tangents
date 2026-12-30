@@ -55,7 +55,7 @@ pub(super) const TOOLS_W: f32 = 84.0;
 /// The same in the chord panel; where its side is narrower than [`STACK_UNDER`], a row's name and
 /// buttons are on a line [`STACK_H`] high over its lane.
 const PANEL_NAME_W: f32 = 64.0;
-const PANEL_TOOLS_W: f32 = 58.0;
+const PANEL_TOOLS_W: f32 = 82.0;
 const PLAY_W: f32 = 26.0;
 const STACK_UNDER: f32 = 280.0;
 const STACK_H: f32 = 26.0;
@@ -536,9 +536,10 @@ impl Tangents {
             Some(Over::Part(id, i)) if PartRef::Part(id) == part => Some(i),
             _ => None,
         };
+        let keys = self.part_keys(part);
         let mut blocks = Row::new().height(h);
         for (i, b) in r.blocks.iter().enumerate() {
-            blocks = blocks.push(self.super_held(part, i, &b.chord, held(edge, i, b.beats), scale, playing == Some(i), drop_at == Some(i)));
+            blocks = blocks.push(self.super_held(part, i, (&b.chord, keys.get(i).cloned().flatten()), held(edge, i, b.beats), scale, playing == Some(i), drop_at == Some(i)));
         }
         blocks = blocks.push(super::chord_panel::drop_line(drop_at == Some(r.blocks.len()), PAD_SLOT));
         let hint = if r.blocks.is_empty() { "drag chords here" } else { "" };
@@ -562,13 +563,13 @@ impl Tangents {
     /// Block `i` of `part`, `beats` long, its right edge to drag; edged while its transition is
     /// shown (see `panel_parts`).
     #[allow(clippy::too_many_arguments)]
-    fn super_held(&self, part: PartRef, i: usize, a: &Abs, beats: f64, scale: f32, on: bool, drop: bool) -> Element<'_, Message> {
+    fn super_held(&self, part: PartRef, i: usize, (a, key): (&Abs, Option<(String, iced::Color)>), beats: f64, scale: f32, on: bool, drop: bool) -> Element<'_, Message> {
         let w = (beats as f32 * scale).max(4.0);
         let h = ROW_H - 4.0;
         let src = block_of(part, i);
         let hot = self.super_ui.hover.as_ref() == Some(&src);
         let size = ((w - 1.0).max(3.0), h);
-        let body = if a.is_rest() { rest_block(size, on, hot) } else { self.super_block(a, size, on, hot) };
+        let body = if a.is_rest() { rest_block(size, on, hot, key) } else { self.super_block(a, size, on, hot) };
         let picked = self.is_picked(part, i);
         let body = stack![
             body,
@@ -599,8 +600,15 @@ impl Tangents {
     }
 }
 
-/// A stretch of a song part with the chords off.
-fn rest_block<'a>((w, h): (f32, f32), on: bool, hot: bool) -> Element<'a, Message> {
+/// A stretch of a song part with the chords off: a gap, or the `key` it is in (its words, its
+/// root's colour).
+fn rest_block<'a>((w, h): (f32, f32), on: bool, hot: bool, key: Option<(String, iced::Color)>) -> Element<'a, Message> {
+    if let Some((words, tint)) = key {
+        let words = crate::ui::toolbar::cut_in(&words, (w - 8.0).max(0.0), |s| theme::text_w(s, theme::CAPTION));
+        let ink = if on { theme::text() } else { theme::text_dim() };
+        let word = text(if w >= 24.0 { words } else { String::new() }).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
+        return super::chords::plain_block(word.into(), on, 1.0, Some(tint), Vec::new(), (w, h), hot);
+    }
     let ink = if on || hot { theme::text_dim() } else { theme::text_faint() };
     let word = text(if w >= 24.0 { "off" } else { "" }).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
     container(word)

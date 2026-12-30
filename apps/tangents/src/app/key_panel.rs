@@ -17,6 +17,11 @@
 //! the root or mode goes through the same messages as ever (`SetRoot`, `SetMode`: one undo step
 //! each).
 //!
+//! **Project key or modulate.** What is chosen is the project's key (what the notes are written in
+//! and the shapes land on), or, switched to "modulate", the key the tracks are moved to from there:
+//! chosen like a chord ([`ChordMsg::Modulate`]), it comes in at the next beat or bar, is kept by the
+//! events lane, makes parts, and is no undo step. The project's key stays; "back" returns to it.
+//!
 //! **The preview** plays the scale up, root to octave, on the inspected instrument (a canvas or
 //! piano roll instrument), or with drums, audio or main inspected on the arrangement's first
 //! instrument; with none the button is off. Its notes go out as auditions (`audition`): the same
@@ -33,6 +38,7 @@
 //! user's own and stays afterwards.
 
 use crate::ui::theme::Typeset as _;
+use super::chords::ChordMsg;
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
 use crate::model::mode_info;
@@ -71,6 +77,8 @@ const ABOUT_LINES: usize = 3;
 const ABOUT_LINE_H: f32 = 14.0;
 /// Room for the longest line of a haiku.
 const HAIKU_W: f32 = 200.0;
+/// The line that says what is chosen: the project's key or a modulation.
+const AIM_H: f32 = 22.0;
 /// The title line's height.
 const TITLE_H: f32 = 24.0;
 /// Rows of the mode list in view at the least (the panel's height may hold more, see
@@ -96,6 +104,10 @@ pub enum KeyMsg {
     StepRoot(i32),
     /// The mode list scrolled by rows (fractions add up).
     Scroll(f32),
+    /// What is chosen is a modulation (true), or the project's key.
+    Modulate(bool),
+    /// From the modulation back to the project's key.
+    Home,
     Preview,
     Tab(TabInstrument),
     /// The notes on a keyboard, on a staff or as tablature, where one shows at a time (the chord sheet's).
@@ -256,9 +268,22 @@ impl Tangents {
 
     // ---- messages ----------------------------------------------------------------------------
 
+    /// The key the panel shows and sets: the project's, or the modulation (see the module notes).
+    fn panel_aim(&self) -> (u8, String) {
+        if self.view.key_panel && self.view.key_modulate { self.hand_key() } else { self.studio.key() }
+    }
+
+    /// The panel's key becomes `root` `mode` (one of them another than now).
+    fn aim_at(&mut self, root: u8, mode: &str) -> Task<Message> {
+        if self.view.key_modulate {
+            return self.dispatch(Message::Chords(ChordMsg::Modulate(Some((root % 12, mode.to_string())))));
+        }
+        if root % 12 != self.studio.key().0 { self.dispatch(Message::SetRoot(root % 12)) } else { self.dispatch(Message::SetMode(mode.to_string())) }
+    }
+
     pub(super) fn key_msg(&mut self, m: KeyMsg) -> Task<Message> {
         let names = scales::mode_names();
-        let (root, mode) = self.studio.key();
+        let (root, mode) = self.panel_aim();
         let shown = self.modes_shown();
         match m {
             KeyMsg::Toggle => {
@@ -276,12 +301,12 @@ impl Tangents {
             KeyMsg::Close => self.close_key_panel(),
             KeyMsg::Mode(i) => {
                 if let Some(m) = names.get(i).filter(|m| **m != mode) {
-                    return self.dispatch(Message::SetMode((*m).to_string()));
+                    return self.aim_at(root, m);
                 }
             }
             KeyMsg::Root(r) => {
                 if r % 12 != root {
-                    return self.dispatch(Message::SetRoot(r % 12));
+                    return self.aim_at(r, &mode);
                 }
             }
             KeyMsg::StepMode(by) => {
@@ -290,10 +315,12 @@ impl Tangents {
                     self.view.key_list_top = keep_in_view(self.view.key_list_top, sel, shown, names.len());
                 }
                 if to != mode {
-                    return self.dispatch(Message::SetMode(to.to_string()));
+                    return self.aim_at(root, to);
                 }
             }
-            KeyMsg::StepRoot(by) => return self.dispatch(Message::SetRoot(step_root(root, by))),
+            KeyMsg::StepRoot(by) => return self.aim_at(step_root(root, by), &mode),
+            KeyMsg::Modulate(on) => self.view.key_modulate = on,
+            KeyMsg::Home => return self.dispatch(Message::Chords(ChordMsg::Modulate(None))),
             KeyMsg::Scroll(rows) => {
                 let f = self.view.key_list_frac + rows;
                 let whole = f.trunc();
@@ -363,7 +390,7 @@ impl Tangents {
         if !self.fold_hold() && !self.view.fold_except.is_empty() {
             self.view.fold_except.clear();
         }
-        let key = self.studio.key();
+        let key = self.panel_aim();
         if self.view.key_panel && self.view.key_seen.as_ref() != Some(&key) {
             let names = scales::mode_names();
             if let Some(sel) = names.iter().position(|m| *m == key.1) {
@@ -396,7 +423,7 @@ impl Tangents {
     pub(super) fn preview_start(&mut self, now: Instant) {
         self.preview_stop();
         let Some(track) = self.preview_track() else { return };
-        let key = self.studio.key();
+        let key = self.panel_aim();
         let pitches: Vec<u8> = spelling::spell(key.0, &key.1).unwrap_or_default().iter().map(|n| n.midi).collect();
         if pitches.is_empty() {
             return;
@@ -471,13 +498,13 @@ impl Tangents {
     /// as that height holds, never fewer than [`MODES_SHOWN`]).
     fn key_geo_at(&self, width: f32, compact: bool) -> KeyGeo {
         let width = panel_w(width);
-        let (root, mode) = self.studio.key();
+        let (root, mode) = self.panel_aim();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
         let left = PAD + roots_w() + PAD + 1.0 + PAD + mode_w + PAD;
         let info_w = (width - EDGE - left - 2.0 * SIDE_PAD).max(100.0);
         let notes = spelling::spell(root, &mode).unwrap_or_default();
         let span = (notes.first().map_or(60, |n| n.midi), notes.last().map_or(72, |n| n.midi));
-        let info_h = TITLE_H + 4.0 + ABOUT_LINES as f32 * ABOUT_LINE_H + 4.0 + draw::boxes(info_w, span, None).size.height;
+        let info_h = TITLE_H + 4.0 + AIM_H + 4.0 + ABOUT_LINES as f32 * ABOUT_LINE_H + 4.0 + draw::boxes(info_w, span, None).size.height;
         let content_h = roots_h(compact).max(info_h).max(MODES_SHOWN as f32 * MODE_H + HINT_H);
         let shown = (((content_h - HINT_H) / MODE_H).floor() as usize).max(MODES_SHOWN);
         KeyGeo { info_w, h: content_h + 2.0 * PAD + 2.0 * EDGE, shown, compact }
@@ -489,7 +516,7 @@ impl Tangents {
         if !self.view.key_panel {
             return space().height(0).into();
         }
-        let (root, mode) = self.studio.key();
+        let (root, mode) = self.panel_aim();
         let mode_w = if width >= MODES_WIDE_FROM { MODES_W } else { MODES_W_NARROW };
         let g = self.key_geo(width);
         let play = self.key_play((root, &mode));
@@ -629,10 +656,41 @@ impl Tangents {
             one: s.one,
         };
         let sheet = draw::view(sheet, w).map(|SheetInput::Tab(t)| Message::KeyPanel(KeyMsg::Tab(t)));
-        let Some(part) = s.one else { return column![title, about, sheet].spacing(4).width(w).into() };
+        let Some(part) = s.one else { return column![title, self.aim_row(w), about, sheet].spacing(4).width(w).into() };
         let option = |p: Part, words: &str| (words.to_string(), p == part, (p != part).then_some(Message::KeyPanel(KeyMsg::Part(p))));
         let parts = crate::ui::controls::group_sm(vec![option(Part::Keyboard, "keyboard"), option(Part::Staff, "staff"), option(Part::Tab, "tabs")], theme::CAPTION);
         column![title, column![under], about, parts, sheet].spacing(5).width(w).into()
+    }
+
+    /// What the panel chooses, the project's key or a modulation, and while there is one what it is,
+    /// with the way back.
+    fn aim_row(&self, w: f32) -> Element<'_, Message> {
+        let to = self.view.key_modulate;
+        let on = |m: KeyMsg| Message::KeyPanel(m);
+        let option = |v: bool, words: &str| (words.to_string(), to == v, (to != v).then(|| on(KeyMsg::Modulate(v))));
+        let aim = crate::ui::controls::group_sm(vec![option(false, "project key"), option(true, "modulate")], theme::CAPTION);
+        let aim = tooltip(
+            aim,
+            container(text("project key: the key the notes are written in\nmodulate: move the tracks to another key, as a chord is chosen; the events lane keeps it for parts").type_size(theme::CAPTION)).padding([4, 8]).style(theme::popover),
+            tooltip::Position::Bottom,
+        )
+        .gap(4);
+        let key = self.projects.meta.chords.key.as_ref();
+        // (Narrow, only what fits beside the switch; to modulate, the title says the key.)
+        let wide = w >= 360.0;
+        let words = key.filter(|_| wide && !to).map_or_else(String::new, |k| format!("in {}", super::sections::key_words((k.0, &k.1))));
+        let words = text(words).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None);
+        let home = self.studio.key();
+        let back = match key {
+            Some(_) if wide => format!("back to {}", super::sections::key_words((home.0, &home.1))),
+            Some(_) => "back".into(),
+            None => String::new(),
+        };
+        let back = button(text(back).type_size(theme::CAPTION).wrapping(text::Wrapping::None))
+            .padding([2, 4])
+            .style(theme::trigger(false))
+            .on_press_maybe(key.map(|_| on(KeyMsg::Home)));
+        container(row![aim, container(words).clip(true), back].spacing(if wide { 8 } else { 2 }).align_y(Alignment::Center)).height(AIM_H).clip(true).into()
     }
 }
 
@@ -711,7 +769,9 @@ impl Tangents {
         }
         let mut parts = spec.split(':').filter(|s| !s.is_empty()).peekable();
         while let Some(p) = parts.next() {
-            if let Some(t) = p.strip_prefix("tab=") {
+            if p == "modulate" {
+                self.view.key_modulate = true;
+            } else if let Some(t) = p.strip_prefix("tab=") {
                 let Some(t) = TabInstrument::parse(t) else { return false };
                 self.view.tab_inst = t;
             } else if let Some(i) = p.strip_prefix("preview=") {
@@ -726,8 +786,12 @@ impl Tangents {
             } else {
                 let Some(r) = NOTE_NAMES.iter().position(|n| n.eq_ignore_ascii_case(p)) else { return false };
                 let Some(m) = parts.next().map(|m| m.replace('-', " ")).filter(|m| scales::is_mode(m)) else { return false };
-                let _ = self.dispatch(Message::SetRoot(r as u8));
-                let _ = self.dispatch(Message::SetMode(m));
+                if self.view.key_modulate {
+                    let _ = self.aim_at(r as u8, &m);
+                } else {
+                    let _ = self.dispatch(Message::SetRoot(r as u8));
+                    let _ = self.dispatch(Message::SetMode(m));
+                }
             }
         }
         self.key_panel_follow();

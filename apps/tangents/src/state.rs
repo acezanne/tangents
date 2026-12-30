@@ -422,6 +422,8 @@ pub struct View {
     /// The key panel is open (see `app::key_panel`): the first row of its mode list in view
     /// (and a wheel's fraction of a row), the key it last showed.
     pub key_panel: bool,
+    /// What it chooses is a modulation (see `app::chords::ChordMsg::Modulate`), not the project's key.
+    pub key_modulate: bool,
     pub key_list_top: usize,
     pub key_list_frac: f32,
     pub key_seen: Option<(u8, String)>,
@@ -523,6 +525,7 @@ impl Default for View {
             grid_text: String::new(),
             color_text: String::new(),
             key_panel: false,
+            key_modulate: false,
             key_list_top: 0,
             key_list_frac: 0.0,
             key_seen: None,

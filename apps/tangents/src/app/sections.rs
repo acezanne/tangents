@@ -89,6 +89,10 @@ pub enum SectionMsg {
     Name(String),
     NameDone,
     Delete(u64),
+    /// A new part: the arrangement's length of the chord and the key there are now.
+    New,
+    /// A bar without a chord in the key there is now, at the end of this part.
+    AddKey(u64),
 }
 
 /// Where a take is.
@@ -275,6 +279,22 @@ pub fn sounding_words(s: &Sounding, voicing: chords::Voicing) -> (Option<u8>, St
     }
 }
 
+/// A key and scale in words: "g major", "eb minor".
+pub fn key_words((root, mode): (u8, &str)) -> String {
+    let flats = crate::model::harmony::flat_key(root, mode);
+    format!("{} {mode}", crate::model::harmony::pc_name(root, flats))
+}
+
+/// A stretch of a line in words: its chord, with its key where that is not the line's `first`; the
+/// chords off, its key where the line says its keys (`keyed`, see `sections::in_keys`), else "off".
+pub fn stretch_words(s: &Sounding, voicing: chords::Voicing, keyed: bool, first: Option<(u8, &str)>) -> String {
+    if s.pick.is_none() && keyed {
+        return key_words(s.key());
+    }
+    let (_, name) = sounding_words(s, voicing);
+    if first.is_some_and(|k| k != s.key()) { format!("{name} · {}", key_words(s.key())) } else { name }
+}
+
 impl Tangents {
     /// The chord take's pick, kept at a press (see `quick_tool`).
     pub(super) fn take_pick(&self) -> Option<super::quick_tool::Pick> {
@@ -318,7 +338,7 @@ impl Tangents {
 
     /// What the chord field and the key make sound now, by hand.
     pub(super) fn hand_sounding(&self) -> Sounding {
-        let (root, mode) = self.studio.key();
+        let (root, mode) = self.hand_key();
         Sounding { pick: self.projects.meta.chords.pick.clone(), root, mode, own: None }
     }
 
@@ -405,7 +425,7 @@ impl Tangents {
             return;
         }
         let b = self.take_beat();
-        let (root, mode) = self.studio.key();
+        let (root, mode) = self.hand_key();
         if let Some(t) = &mut self.sections.take {
             key_at(&mut t.steps, b, root, &mode);
         }
@@ -452,19 +472,17 @@ impl Tangents {
         let Some(t) = &self.sections.take else { return };
         let voicing = self.chord_set().voicing;
         let first_key = t.steps.first().map(|s| (s.sound.root, s.sound.mode.clone()));
+        let home = self.studio.key();
+        let keyed = sec::in_keys(t.steps.iter().map(|s| &s.sound), (home.0, &home.1));
         let end = t.cap.end().max(t.head.unwrap_or(0.0));
         let spans: Vec<ChordSpan> = t
             .steps
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let (_, mut name) = sounding_words(&s.sound, voicing);
-                if first_key.as_ref().is_some_and(|k| (k.0, &k.1) != (s.sound.root, &s.sound.mode)) {
-                    let root = crate::model::scales::NOTE_NAMES[usize::from(s.sound.root % 12)].to_lowercase();
-                    name = format!("{name} · {root} {}", s.sound.mode);
-                }
+                let name = stretch_words(&s.sound, voicing, keyed, first_key.as_ref().map(|k| (k.0, k.1.as_str())));
                 let tones = self.sounding_tones(&s.sound);
-                ChordSpan { from: s.at, to: t.steps.get(i + 1).map_or(end, |n| n.at), ink: self.sounding_ink(&s.sound), name, tones }
+                ChordSpan { from: s.at, to: t.steps.get(i + 1).map_or(end, |n| n.at), ink: self.stretch_ink(&s.sound, keyed), name, tones }
             })
             .collect();
         if let Some(t) = &mut self.sections.take {
@@ -691,10 +709,10 @@ impl Tangents {
         self.report(r);
     }
 
-    /// The chord field off in the file, without telling the player (a part plays over it).
+    /// The chord field off and in the project's key in the file, without telling the player (a part plays over it).
     fn chords_off_quietly(&mut self) {
         let mut field = self.projects.meta.chords.clone();
-        field.pick = None;
+        (field.pick, field.key) = (None, None);
         self.projects.set_chords(field);
     }
 
@@ -969,6 +987,16 @@ impl Tangents {
             SectionMsg::Menu(id) => {
                 self.view.popup = if self.view.popup == Some(Popup::PartMenu(id)) { None } else { Some(Popup::PartMenu(id)) };
             }
+            SectionMsg::New => {
+                let sound = self.hand_sounding();
+                let (_, name) = self.new_part(self.arrangement_beats(), vec![Step { at: 0.0, sound }]);
+                self.status = Some((format!("part {name}"), Instant::now()));
+            }
+            SectionMsg::AddKey(id) => {
+                let sound = Sounding { pick: None, ..self.hand_sounding() };
+                let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+                self.part_edit("part key", id, |b| b.push((sound, bar)));
+            }
             SectionMsg::Rename(id) => {
                 self.view.popup = None;
                 let name = self.projects.meta.sections.iter().find(|s| s.id == id).map(|s| s.name.clone());
@@ -1028,6 +1056,18 @@ impl Tangents {
     pub(super) fn sounding_ink(&self, s: &Sounding) -> Option<iced::Color> {
         let (root, _) = sounding_words(s, self.chord_set().voicing);
         root.map(|pc| self.chord_tint(pc).unwrap_or_else(theme::accent))
+    }
+
+    /// A stretch's colour: its chord's; without one, its key's root's where the line says its keys
+    /// (`keyed`, see `sections::in_keys`).
+    pub(super) fn stretch_ink(&self, s: &Sounding, keyed: bool) -> Option<iced::Color> {
+        if s.pick.is_none() && keyed { Some(self.chord_tint(s.root % 12).unwrap_or_else(theme::accent)) } else { self.sounding_ink(s) }
+    }
+
+    /// Whether part `s` shows its keys where its chords are off.
+    pub(super) fn part_keyed(&self, s: &Section) -> bool {
+        let home = self.studio.key();
+        s.in_keys((home.0, &home.1))
     }
 
     /// A sounding's other tones' colours (after its root), by note; by track or off none.
@@ -1166,11 +1206,12 @@ impl Tangents {
         let on = play.is_some_and(|p| p.now.id == Some(id) && p.next.is_none());
         let coming = play.is_some_and(|p| p.next.as_ref().is_some_and(|n| n.1.id == Some(id)));
         let glow = if coming { self.pending_pulse() } else { 1.0 };
-        let tint = s.steps.iter().find_map(|st| self.sounding_ink(&st.sound));
+        let keyed = self.part_keyed(s);
+        let tint = s.steps.iter().find_map(|st| self.stretch_ink(&st.sound, keyed));
         let quarter = |b: f64| ((b * 4.0).round() as u16).max(1);
         let mut strip = Row::new().spacing(1).height(5);
         for (a, b, sound) in s.segments() {
-            let c = self.sounding_ink(sound).map_or_else(|| theme::ink(18), |c| theme::fade(c, if on { 0.95 } else { 0.7 }));
+            let c = self.stretch_ink(sound, keyed).map_or_else(|| theme::ink(18), |c| theme::fade(c, if on { 0.95 } else { 0.7 }));
             strip = strip.push(container(space()).width(Length::FillPortion(quarter(b - a))).height(5).style(theme::fill(c)));
         }
         let strip: Element<'_, Message> = match play.filter(|_| on) {
