@@ -1,18 +1,20 @@
 //! An audio track's header: fold chevron, colour dot and name (the file's), what it is ("loop ·
 //! 2 bars", "one-shot"), "file missing" (and "locate file…") when its audio is not there,
-//! then the loop dialog's button (see `app::loop_dialog`), extract, record, mute and solo, and
-//! remove. An
+//! then the loop dialog's button (see `app::loop_dialog`), extract, delete, duplicate, record,
+//! solo and mute (all but the last two only under the pointer, see `app::track_heads`). An
 //! empty one (from the add menu) has "choose" (the file dialog; a file dropped on the window
 //! goes into it too).
 
 use crate::ui::theme::Typeset as _;
 use crate::app::Message;
 use crate::app::audio::AudioMsg;
+use crate::app::mixer::MixMsg;
 use crate::model::drums::HEADER_H;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme;
+use crate::ui::veil::veil;
 use iced::widget::{button, container, row, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 
@@ -35,6 +37,8 @@ pub struct Header<'a> {
     pub extract: Option<Element<'a, Message>>,
     /// The loop dialog is open on it.
     pub loop_open: bool,
+    /// How strongly its controls show (see `app::track_heads`).
+    pub strength: f32,
 }
 
 /// The record button's and the extract button's ids (what the tests measure).
@@ -86,23 +90,33 @@ impl<'a> Header<'a> {
             r = r.push(tip(locate.into(), "choose where this track's file is now"));
         }
         r = r.push(space().width(Length::Fill));
-        if self.empty {
-            r = r.push(choose_button(t));
-        }
-        // Extract (notes from the audio), then record, directly left of mute and solo.
+        // The loop, extract (notes from the audio), delete and duplicate.
         let has_audio = !self.empty && !self.missing;
-        let pick = menu::icon_button(Icon::LoopPick, 14.0, has_audio.then(|| Message::Loop(crate::app::loop_dialog::LoopMsg::Open(t))), self.loop_open);
-        let pick = if has_audio { tip(pick, "pick a loop from this file") } else { pick };
-        r = r.push(container(pick).id(LOOP_ID));
-        let open = self.extract.is_some();
-        let trigger = menu::icon_button(Icon::Extract, 14.0, has_audio.then_some(Message::Toggle(crate::state::Popup::Extract(t))), open);
-        let trigger = if has_audio { tip(trigger, "notes from this audio: melody to shape, or drums") } else { trigger };
-        r = r.push(container(anchored(trigger, self.extract, Align::End, Message::Dismiss)).id(EXTRACT_ID));
-        let rec_tip = if self.recording { "recording: click to cancel the take" } else { "record into this track" };
-        r = r.push(container(crate::ui::head_buttons::rec(self.rec_open, self.recording, crate::app::record::toggle(t), rec_tip)).id(REC_ID));
-        let solo = Message::Mix(crate::app::mixer::MixMsg::Solo(crate::model::mix::Channel::Audio(t)));
-        r = r.push(crate::ui::head_buttons::mute_solo(self.muted, self.soloed, msg(AudioMsg::Mute(t)), solo));
-        r = r.push(tip(menu::icon_button(Icon::Trash, 13.0, Some(msg(AudioMsg::Remove(t))), false), "remove this audio track (undo brings it back)"));
+        let (empty, extract, loop_open) = (self.empty, self.extract, self.loop_open);
+        let ch = crate::model::mix::Channel::Audio(t);
+        r = r.push(veil(self.strength, move || {
+            let mut r = row![].spacing(8).align_y(Alignment::Center);
+            if empty {
+                r = r.push(choose_button(t));
+            }
+            let pick = menu::icon_button(Icon::LoopPick, 14.0, has_audio.then(|| Message::Loop(crate::app::loop_dialog::LoopMsg::Open(t))), loop_open);
+            let pick = if has_audio { tip(pick, "pick a loop from this file") } else { pick };
+            r = r.push(container(pick).id(LOOP_ID));
+            let open = extract.is_some();
+            let trigger = menu::icon_button(Icon::Extract, 14.0, has_audio.then_some(Message::Toggle(crate::state::Popup::Extract(t))), open);
+            let trigger = if has_audio { tip(trigger, "notes from this audio: melody to shape, or drums") } else { trigger };
+            r = r.push(container(anchored(trigger, extract, Align::End, Message::Dismiss)).id(EXTRACT_ID));
+            let delete = (msg(AudioMsg::Remove(t)), "remove this audio track (undo brings it back)");
+            r.push(crate::ui::head_buttons::delete_duplicate(Some(delete), Message::Mix(MixMsg::DuplicateTrack(ch)))).into()
+        }));
+        // Record, directly left of solo and mute; armed or recording it stays.
+        let (rec_open, recording) = (self.rec_open, self.recording);
+        let rec_tip = if recording { "recording: click to cancel the take" } else { "record into this track" };
+        let rec = veil(crate::ui::head_buttons::rec_strength(self.strength, rec_open, recording), move || {
+            crate::ui::head_buttons::rec(rec_open, recording, crate::app::record::toggle(t), rec_tip)
+        });
+        let solo_mute = crate::ui::head_buttons::solo_mute(self.muted, self.soloed, msg(AudioMsg::Mute(t)), Message::Mix(MixMsg::Solo(ch)));
+        let r = crate::ui::head_buttons::line(r, container(rec).id(REC_ID).into(), solo_mute);
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         iced::widget::column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
@@ -112,7 +126,7 @@ impl<'a> Header<'a> {
 mod tests {
     use iced::advanced::widget::{Id, Operation};
 
-    /// In the window, an audio track's header: extract first, then record (by mute and solo).
+    /// In the window, an audio track's header: extract first, then record (by solo and mute).
     #[test]
     fn in_the_window_extract_comes_before_record() {
         let Ok(mut l) = crate::look::Look::new(crate::app::Tangents::boot(None)) else {

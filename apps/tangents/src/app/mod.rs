@@ -226,6 +226,7 @@ mod timing;
 mod tips;
 pub mod physics;
 mod tools;
+mod track_heads;
 mod transpose;
 mod tune;
 pub mod variance;
@@ -448,7 +449,7 @@ pub enum Message {
     ToggleAutorepeatOff,
     /// Drawing past the arrangement's end wraps round to its start, or not (the settings).
     ToggleWrapDraw,
-    /// The piano rolls' autorepeat toggle (their headers').
+    /// Autorepeat in the piano rolls, on or off (the settings', the large roll's).
     ToggleRollAutorepeat,
     SetCanvasTool(CanvasTool),
     /// The smoothing new brush strokes get (the brush's slider); `BrushSmoothDone` keeps it.
@@ -621,6 +622,8 @@ pub enum Message {
     /// The pointer on or off the toolbar's add button or its menu, or the button pressed (see
     /// `add_hover`).
     AddHover(add_hover::AddHoverMsg),
+    /// The pointer came over this track's header or lane, or over none (see `track_heads`).
+    TrackHover(Option<u64>),
     /// The projects as tiles: the dropdown and the welcome screen.
     Gallery(gallery::GalleryMsg),
     /// A control's automation menu, its recording helper and curve editor.
@@ -857,6 +860,8 @@ pub struct Tangents {
     pub(crate) super_ui: super_matrix::SuperUi,
     /// The toolbar's add menu opening on hover (see `add_hover`).
     add_hover: add_hover::AddHover,
+    /// The track headers' controls, shown under the pointer (see `track_heads`).
+    pub(crate) heads: track_heads::TrackHeads,
     /// Drum variance: the player's table and what feeds it (see `variance`).
     variance: variance::VarianceState,
     /// The editors' column's height at the last layout (for "fit"; see `zoom`).
@@ -2367,6 +2372,7 @@ impl Tangents {
             mx: matrix_window::MatrixUi::new(matrix_place),
             super_ui,
             add_hover: add_hover::AddHover::default(),
+            heads: track_heads::TrackHeads::default(),
             variance,
             editors_h: std::cell::Cell::new(0.0),
             lanes_scroll: std::cell::Cell::new(false),
@@ -2484,6 +2490,7 @@ impl Tangents {
         self.slide_follow(welcomed, roomed);
         self.settings_side_follow();
         self.head_name_follow();
+        self.heads_follow();
         self.nav_after(screen_before);
         if let Some(m) = &control {
             self.movement_after(m);
@@ -2896,6 +2903,7 @@ impl Tangents {
             Message::Wall(m) => return self.wall_msg(m),
             Message::Loop(m) => return self.loop_msg(m),
             Message::AddHover(m) => return self.add_hover_msg(m),
+            Message::TrackHover(t) => self.heads.over = t,
             Message::Gallery(m) => return self.gallery_msg(m),
             Message::Move(m) => return self.move_msg(m),
             Message::Auto(m) => self.auto_msg(m),
@@ -2933,6 +2941,7 @@ impl Tangents {
             ("zoom glide", self.zoom_gliding()),
             ("draw edge scroll", self.wrap_scrolling()),
             ("scroll fade", self.scroll_fading()),
+            ("track heads", self.heads_fading()),
             ("slide", self.sliding()),
             ("peek slide", self.peek_sliding()),
             ("settings slide", self.settings_side_sliding()),

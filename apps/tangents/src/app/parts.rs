@@ -506,7 +506,8 @@ impl Tangents {
         Some((words, !v.tiled()))
     }
 
-    /// The label and pass steps in track `t`'s roll header, if it shows a part.
+    /// The label and pass steps (under the pointer, see `track_heads`) in track `t`'s roll header,
+    /// if it shows a part.
     pub(super) fn part_badge(&self, t: TrackId) -> Option<Element<'_, Message>> {
         let (words, paged) = self.part_label(t)?;
         let id = t.0;
@@ -516,14 +517,17 @@ impl Tangents {
             let v = self.part_view(t)?;
             let playing = self.player.is_playing();
             let step = |by: i64, ok: bool| (ok && !playing).then_some(Message::Part(PartMsg::Page(id, by)));
-            r = r.push(crate::ui::audio_header::tip(
-                crate::ui::menu::icon_button(crate::ui::icons::Icon::ChevronLeft, 12.0, step(-1, v.page > 0), false),
-                "the loop's previous pass (while playing the roll follows the playhead)",
-            ));
-            r = r.push(crate::ui::audio_header::tip(
-                crate::ui::menu::icon_button(crate::ui::icons::Icon::ChevronRight, 12.0, step(1, v.page + 1 < v.pages()), false),
-                "the loop's next pass",
-            ));
+            r = r.push(crate::ui::veil::veil(self.head_strength(id), || {
+                let back = crate::ui::audio_header::tip(
+                    crate::ui::menu::icon_button(crate::ui::icons::Icon::ChevronLeft, 12.0, step(-1, v.page > 0), false),
+                    "the loop's previous pass (while playing the roll follows the playhead)",
+                );
+                let on = crate::ui::audio_header::tip(
+                    crate::ui::menu::icon_button(crate::ui::icons::Icon::ChevronRight, 12.0, step(1, v.page + 1 < v.pages()), false),
+                    "the loop's next pass",
+                );
+                row![back, on].spacing(2).align_y(Alignment::Center).into()
+            }));
         }
         Some(r.into())
     }

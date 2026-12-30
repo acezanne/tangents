@@ -397,14 +397,22 @@ impl Tangents {
         sp::group("theme", rows)
     }
 
-    /// Drawing: autorepeat (see `autorepeat`) on the drum grids and the canvas, or off (the
-    /// piano roll has its own toggle beside its bar buttons); and wrapping drawing round (see
+    /// Drawing: autorepeat (see `autorepeat`) on the drum grids and the canvas, and in the piano
+    /// rolls, each on or off; and wrapping drawing round (see
     /// `wrap_draw`), on (the default) or off; shapes from notes as curves (the default) or steps
     /// (see `stairs`).
     fn drawing_group(&self) -> Element<'_, Message> {
         let on = !self.ar.off;
         let autorepeat = controls::group_sm(
             [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then_some(Message::ToggleAutorepeatOff))).collect(),
+            sp::SMALL,
+        );
+        let rolls = self.ar.roll_on;
+        let in_rolls = controls::group_sm(
+            [(true, "on"), (false, "off")]
+                .into_iter()
+                .map(|(v, w)| (w.to_string(), rolls == v, (rolls != v).then_some(Message::ToggleRollAutorepeat)))
+                .collect(),
             sp::SMALL,
         );
         let wraps = self.wraps();
@@ -428,11 +436,12 @@ impl Tangents {
             "drawing",
             vec![
                 sp::setting("autorepeat", autorepeat),
+                sp::setting("in piano rolls", in_rolls),
                 self.tldr(
                     "autorepeat",
-                    "on the drum grids and the canvas, what you draw repeats as dashed ghosts; tab fills them.",
+                    "what you draw on the drum grids, the canvas and in piano rolls repeats as dashed ghosts; tab fills them.",
                     "draw a hit, a note or a shape: dashed ghosts repeat it to the bar's end. tab fills them, \
-                     tab again fills every bar after. the piano roll's toggle is under its bar buttons.",
+                     tab again fills every bar after. piano rolls have a switch of their own.",
                 ),
                 sp::setting("wrap round", wrap),
                 sp::note("draw on past the end: a faint extension follows, and on release what lies past the end wraps round to the start."),

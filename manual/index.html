@@ -406,7 +406,7 @@
 
 <section id="window-lanes">
 <h4>Track lanes</h4>
-<p>Each lane has a header with a chevron, a colour dot and the name of the track.</p>
+<p>Each lane has a header with a chevron, a colour dot, the name of the track and what it holds. Solo and mute are always shown at the right. The other controls appear while the pointer is over the track, on its header or its lane: record, duplicate and delete, and those of the kind of track. The first drum track cannot be deleted.</p>
 <table>
 <caption>Actions on the chevron, dot or name of a lane</caption>
 <thead><tr><th>Action</th><th>Result</th></tr></thead>
@@ -819,7 +819,7 @@
 <h5>Shapes that pass the end</h5>
 <p>If <b class="ui nb">wrap round</b> is on in the settings (default), a shape can be drawn past the end of the arrangement. The part after the end is moved to the start when the shape is finished.</p>
 <h5 id="drawing-autorepeat">Autorepeat</h5>
-<p>If <b class="ui nb">autorepeat</b> is on in the settings (default), dashed outlines suggest repeats of a new shape. They are not played. <kbd>tab</kbd> creates the repeats within the bar, and pressed again the repeats in the following bars. A short shape in the second half of a bar is repeated in every bar at once. <kbd>esc</kbd> dismisses them.</p>
+<p>If <b class="ui nb">autorepeat</b> is on in the settings (default), dashed outlines suggest repeats of a new shape. They are not played. <kbd>tab</kbd> creates the repeats within the bar, and pressed again the repeats in the following bars. A short shape in the second half of a bar is repeated in every bar at once. <kbd>esc</kbd> dismisses them. Notes drawn in a piano roll repeat in the same way, unless <b class="ui nb">in piano rolls</b> is off in the settings.</p>
 </section>
 
 <section id="drawing-selection">
@@ -1152,7 +1152,6 @@
 <tbody>
 <tr><td>Scale chooser</td><td>The key and scale of this track. By default they follow the project.</td></tr>
 <tr><td>Snap to scale</td><td>On: notes and live input sound at the nearest pitch of the scale. The notes stay as written.</td></tr>
-<tr><td>Autorepeat</td><td>Off by default. On: a note just drawn shows dashed repeats up to the end of the bar. <kbd>tab</kbd> fills them in, and pressed again fills every bar after it.</td></tr>
 <tr><td>Caps lock mark</td><td>Shows that the computer keyboard plays notes. See <a href="#computer-keyboard">Computer keyboard</a>.</td></tr>
 <tr><td><b class="ui nb">extract to shapes</b></td><td>Creates a canvas instrument with these notes as shapes. The track itself stays.</td></tr>
 <tr><td>Record</td><td>Records from the MIDI inputs and the computer keyboard</td></tr>
@@ -1273,7 +1272,7 @@
 <tr><td><b class="ui nb">tg-live</b></td><td>An acoustic drum kit</td></tr>
 <tr><td><b class="ui nb">custom</b></td><td>A kit made from own samples</td></tr>
 </tbody></table>
-<p>The kit can also be chosen in the header of the track. A click on a sound in the inspector shows its <span class="nb"><b class="ui nb">lp</b>,</span> <span class="nb"><b class="ui nb">tune</b>,</span> <span class="nb"><b class="ui nb">attack</b>,</span> <span class="nb"><b class="ui nb">decay</b>,</span> <span class="nb"><b class="ui nb">pan</b>,</span> <b class="ui nb">level</b> and <span class="nb"><b class="ui nb">hp</b>.</span> Some kits offer several recordings of a sound, which are selected there too.</p>
+<p>The header of the track shows the name of the kit. While the pointer is over the track, the kit can be chosen there too. A click on a sound in the inspector shows its <span class="nb"><b class="ui nb">lp</b>,</span> <span class="nb"><b class="ui nb">tune</b>,</span> <span class="nb"><b class="ui nb">attack</b>,</span> <span class="nb"><b class="ui nb">decay</b>,</span> <span class="nb"><b class="ui nb">pan</b>,</span> <b class="ui nb">level</b> and <span class="nb"><b class="ui nb">hp</b>.</span> Some kits offer several recordings of a sound, which are selected there too.</p>
 </section>
 
 <section id="drum-chains">

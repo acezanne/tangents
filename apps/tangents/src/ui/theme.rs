@@ -193,10 +193,29 @@ pub fn hardest_background() -> Color {
     if current().gradient != Gradient::Plain && contrast(text(), b) < contrast(text(), a) { b } else { a }
 }
 
+thread_local! {
+    static VEIL: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// Runs `f` with every ink, the accent and the record colours at `strength` (0 … 1) of their own
+/// alpha: what `f` builds or draws is that much fainter over whatever is behind it (see
+/// `ui::veil`). The palette and its generation stay.
+pub fn veiled<R>(strength: f32, f: impl FnOnce() -> R) -> R {
+    let old = VEIL.with(|v| v.replace(v.get() * strength.clamp(0.0, 1.0)));
+    let r = f();
+    VEIL.with(|v| v.set(old));
+    r
+}
+
+/// `c` as the veil it is drawn under leaves it.
+fn under_veil(c: Color) -> Color {
+    fade(c, VEIL.with(Cell::get))
+}
+
 /// The text and icon ink at `alpha` (0–255): white in dark mode, a warm black in light mode. The
 /// one ingredient of every surface, hairline and secondary text.
 pub fn ink(alpha: u8) -> Color {
-    with_alpha(by_mode(Color::WHITE, LIGHT_INK), alpha)
+    under_veil(with_alpha(by_mode(Color::WHITE, LIGHT_INK), alpha))
 }
 
 /// Primary text.
@@ -355,7 +374,7 @@ pub fn line_tabs() -> Color {
 }
 
 pub fn accent() -> Color {
-    current().accent
+    under_veil(current().accent)
 }
 
 /// The colour modulation curves are drawn in (see `model::theme::CurveColour`): readable on
@@ -1135,12 +1154,12 @@ pub fn pill_primary(theme: &Theme, status: button::Status) -> button::Style {
 
 /// The session record while it runs: a restrained red, the one recording colour.
 pub fn rec() -> Color {
-    by_mode(Color::from_rgb8(0xff, 0x8a, 0x94), Color::from_rgb8(0xc0, 0x2a, 0x3c))
+    under_veil(by_mode(Color::from_rgb8(0xff, 0x8a, 0x94), Color::from_rgb8(0xc0, 0x2a, 0x3c)))
 }
 
 /// The session record button's dot: the saturated signal red of a tape deck's record lamp.
 pub fn rec_lamp() -> Color {
-    Color::from_rgb8(0xf2, 0x2a, 0x1f)
+    under_veil(Color::from_rgb8(0xf2, 0x2a, 0x1f))
 }
 
 /// The wash under a chosen chord block lit in `tint` (its root's note colour) at `glow`.

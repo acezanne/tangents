@@ -146,9 +146,10 @@ fn escape_an_edit_or_a_tool_dismisses_and_zoom_or_ticks_do_not() {
 }
 
 #[test]
-fn the_piano_roll_is_off_until_its_toggle() {
+fn the_piano_roll_repeats_unless_its_setting_is_off() {
     let mut a = drums(2);
-    assert!(!a.ar.roll_on, "off by default");
+    assert!(a.ar.roll_on, "on by default");
+    let _ = a.update(Message::ToggleRollAutorepeat);
     let draw = |a: &mut Tangents, pitch: u8, t: i64| {
         let v = a.view.roll();
         let at = Point::new(v.vp.x_of(t) + 2.0, v.y_of(pitch) + 2.0);
@@ -157,7 +158,7 @@ fn the_piano_roll_is_off_until_its_toggle() {
     };
     let _ = a.update(Message::SetTool(Tool::Draw));
     draw(&mut a, 60, 0);
-    assert!(a.roll_ghosts().is_empty(), "the toggle is off");
+    assert!(a.roll_ghosts().is_empty(), "the setting is off");
     let _ = a.update(Message::Roll(crate::ui::piano_roll::RollInput::AutoRepeat));
     assert!(a.ar.roll_on);
     draw(&mut a, 64, Q / 2);
@@ -253,15 +254,15 @@ fn a_long_shape_repeats_every_bars_it_takes_and_a_stab_by_beats_first() {
 
 #[test]
 fn the_settings_travel_in_the_preferences() {
-    let p = crate::model::project::Prefs { autorepeat_roll: true, autorepeat_off: true, ..Default::default() };
+    let p = crate::model::project::Prefs { autorepeat_roll_off: true, autorepeat_off: true, ..Default::default() };
     let text = serde_json::to_string(&p).unwrap();
     let back: crate::model::project::Prefs = serde_json::from_str(&text).unwrap();
     let r = super::AutoRepeat::new(Some(&back));
-    assert!(r.roll_on && r.off);
+    assert!(!r.roll_on && r.off);
     let d = super::AutoRepeat::new(Some(&crate::model::project::Prefs::default()));
-    assert!(!d.roll_on && !d.off, "roll off, drums and canvas on");
-    let old: crate::model::project::Prefs = serde_json::from_str("{}").unwrap();
-    assert!(!old.autorepeat_roll && !old.autorepeat_off, "old files read");
+    assert!(d.roll_on && !d.off, "on everywhere");
+    let old: crate::model::project::Prefs = serde_json::from_str(r#"{"autorepeat_roll":false}"#).unwrap();
+    assert!(super::AutoRepeat::new(Some(&old)).roll_on, "an old file's off was the old default");
     // Off for drums: no suggestion.
     let mut a = drums(1);
     let _ = a.update(Message::ToggleAutorepeatOff);
