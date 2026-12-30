@@ -1,3 +1,5 @@
+//! Off unless the prefs file says `chime` (no setting).
+//!
 //! The completion sound: a to-do marked done (the ripples' trigger, see `todo_pick`) plays a soft
 //! glissando up the project's key, on the voice the key panel's scale preview uses: auditions
 //! (`audition`) on the preview's instrument (the inspected one, else the arrangement's first),
@@ -90,10 +92,10 @@ pub fn run(root: u8, mode: &str, grand: bool) -> Vec<Note> {
 }
 
 impl Tangents {
-    /// A to-do marked done (`grand`: the last open one): its run starts, unless the pref is off,
-    /// nothing has the preview's voice, or a take or a session records.
+    /// A to-do marked done (`grand`: the last open one): its run starts, if the pref is on (it is
+    /// off, with no setting), something has the preview's voice, and no take or session records.
     pub(super) fn chime_start(&mut self, grand: bool) {
-        if self.look.prefs.chime_off || self.roll_rec.take.is_some() || self.sess.live.as_ref().is_some_and(|l| l.recording()) {
+        if !self.look.prefs.chime || self.roll_rec.take.is_some() || self.sess.live.as_ref().is_some_and(|l| l.recording()) {
             return;
         }
         let Some(track) = self.preview_track() else { return };

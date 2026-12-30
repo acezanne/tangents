@@ -76,10 +76,6 @@ pub enum LookMsg {
     SelectionColour(crate::model::theme::CurveColour),
     /// The welcome screen's glow pad (see `ui::glow`).
     Glow(crate::ui::glow_pad::PadInput),
-    /// The ripples of a to-do marked done on or off (see `todo_pick`).
-    Ripples(bool),
-    /// The completion sound: on or off.
-    Chime(bool),
     /// Shapes from notes as curves (true) or steps (see `model::fit_curve`).
     ShapesAsCurves(bool),
     /// The canvas' ghost notes' opacity (0..1) while the slider is dragged; kept on release.
@@ -234,25 +230,12 @@ impl Tangents {
                 self.movement.menu = None;
                 self.save_look();
             }
-            LookMsg::Ripples(on) => {
-                self.look.prefs.ripples_off = !on;
-                if !on {
-                    self.todo.sets.clear();
-                }
-                self.save_look();
-            }
             LookMsg::ShapesAsCurves(on) => {
                 self.look.prefs.shapes_as_steps = !on;
                 self.save_look();
             }
             LookMsg::Ghost(v) => self.look.prefs.ghost_opacity = Some((v.clamp(0.0, 1.0) * 100.0).round() as u8),
             LookMsg::GhostDone => self.save_look(),
-            LookMsg::Chime(on) => {
-                self.look.prefs.chime_off = !on;
-                if !on {
-                    self.chime_stop();
-                }
-                self.save_look();
             }
             LookMsg::CurveColour(c) => {
                 self.look.prefs.curve_colour = c;
@@ -342,8 +325,8 @@ impl Tangents {
         }
     }
 
-    /// The look & feel tab: mode and colours, note colours, drawing, automation, timing, a to-do
-    /// done, and (folded) the typography trial.
+    /// The look & feel tab: mode and colours, note colours, drawing, automation, timing, the
+    /// transitions, and (folded) the typography trial.
     pub(super) fn look_section(&self) -> Element<'_, Message> {
         sp::groups(vec![
             self.colours_group(),
@@ -351,7 +334,6 @@ impl Tangents {
             self.drawing_group(),
             self.automation_group(),
             self.timing_section(),
-            self.ripples_section(),
             self.transitions_section(),
             self.typography_section(),
         ])
@@ -485,26 +467,6 @@ impl Tangents {
         rows.push(sp::setting_valued("curve colour", swatches, now.name(dark)));
         rows.push(sp::note("canvas shapes made modulation curves are drawn dotted in it."));
         sp::group("automation", rows)
-    }
-
-    /// A to-do marked done: its ripples (see `todo_pick`) and its sound (see `chime`), each on
-    /// (the default) or off.
-    fn ripples_section(&self) -> Element<'_, Message> {
-        let line = |label: &'static str, on: bool, msg: fn(bool) -> LookMsg| {
-            let switch = controls::group_sm(
-                [(true, "on"), (false, "off")].into_iter().map(|(v, w)| (w.to_string(), on == v, (on != v).then(|| Message::Look(msg(v))))).collect(),
-                sp::SMALL,
-            );
-            sp::setting(label, switch)
-        };
-        sp::group(
-            "to-do done",
-            vec![
-                line("ripples", !self.look.prefs.ripples_off, LookMsg::Ripples),
-                line("sound", !self.look.prefs.chime_off, LookMsg::Chime),
-                sp::note("calm rings across the window and a soft run up the key, on the scale preview's instrument."),
-            ],
-        )
     }
 
     /// The transitions between screens: their speed and easing (sliders, live; kept on

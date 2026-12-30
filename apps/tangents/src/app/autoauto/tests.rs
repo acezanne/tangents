@@ -29,7 +29,7 @@ fn with_the_app_not_having_it_a_prefs_file_asking_for_it_leaves_it_off() {
         gesture(&mut a);
         assert!(a.auto.lane.is_none(), "no lane");
         assert!(!a.look_auto("slider:stopped"), "nor made up");
-        let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::Ripples(false)));
+        let _ = a.update(Message::Look(crate::app::look_feel::LookMsg::ShapesAsCurves(false)));
         assert_eq!(Store::new(dir.to_path_buf()).prefs().theme.auto_automate_off, off, "kept when the look is saved");
         // The feature there, the choice counts again.
         a.auto.available = true;

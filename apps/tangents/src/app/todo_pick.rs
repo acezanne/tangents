@@ -21,7 +21,7 @@
 //!
 //! **Ripples.** A to-do marked done (not undone, not deleted) sends rings across the window from
 //! its checkbox (see `ui::ripples`): a grander set when it was the last open one. At most
-//! [`MAX_SETS`] spread at once; off in the settings (look & feel), none. The panel's "show" of a
+//! [`MAX_SETS`] spread at once. Off unless the prefs file says `ripples` (no setting). The panel's "show" of a
 //! to-do's capture closes the panel and outlines its region for a moment.
 
 use crate::ui::theme::{Ruled as _, Typeset as _};
@@ -389,11 +389,11 @@ impl Tangents {
         self.todo.flash = Some((Rectangle::new(Point::new(x, y), Size::new(rw, rh)), self.todo_now()));
     }
 
-    /// A to-do was marked done: ripples from its checkbox (grander when no open one is left).
+    /// A to-do was marked done: where the prefs have them on (off, with no setting), ripples from its checkbox (grander when no open one is left).
     pub(super) fn todo_done_ripples(&mut self) {
         let grand = !self.projects.meta.todos.iter().any(|t| !t.done);
         self.chime_start(grand);
-        if self.look.prefs.ripples_off {
+        if !self.look.prefs.ripples {
             self.todo.spot = None;
             return;
         }
