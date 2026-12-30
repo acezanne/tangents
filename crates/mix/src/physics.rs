@@ -88,6 +88,9 @@ pub const BOUNCE: f64 = 0.5;
 pub const MARGIN: f64 = 0.5;
 /// The loop plays this many times before [`periodic_path`] keeps one.
 pub const WARM_PASSES: usize = 2;
+/// … and for at least this many beats: a short loop (a bar) has settled too, and plays as the same
+/// loop laid out several times over.
+pub const WARM_BEATS: f64 = 24.0;
 /// The most sub-steps one interval of [`Ball::advance`] takes (a longer one takes longer steps:
 /// still stable, only coarser).
 pub const MAX_SUBSTEPS: usize = 4096;
@@ -318,8 +321,8 @@ pub fn path(src: &[f32], beats_per_point: f64, p: &Physics, lo: f64, hi: f64, ou
 }
 
 /// The ball's path along a looping `src` (one cycle, points `beats_per_point` apart, the last
-/// point followed by the first): the loop played [`WARM_PASSES`] times first so the state is
-/// carried across the wrap; the settings `at(k)` for the interval ending at point `k`. All
+/// point followed by the first): the loop played [`WARM_PASSES`] times first (and [`WARM_BEATS`]) so the
+/// state is carried across the wrap; the settings `at(k)` for the interval ending at point `k`. All
 /// defaults: `src` itself.
 pub fn periodic_path(src: &[f32], beats_per_point: f64, at: impl Fn(usize) -> Physics, lo: f64, hi: f64, out: &mut [f32]) {
     let n = src.len().min(out.len());
@@ -332,12 +335,13 @@ pub fn periodic_path(src: &[f32], beats_per_point: f64, at: impl Fn(usize) -> Ph
     }
     let slope = if n > 1 { f64::from(src[1] - src[0]) / beats_per_point } else { 0.0 };
     let mut ball = Ball::riding(f64::from(src[0]), slope);
-    for pass in 0..=WARM_PASSES {
+    let warm = WARM_PASSES.max((WARM_BEATS / (n as f64 * beats_per_point).max(1e-3)).ceil().min(1000.0) as usize);
+    for pass in 0..=warm {
         for k in 0..n {
             // Point 0 of a pass follows the previous pass's last point.
             let first = pass == 0 && k == 0;
             let y = if first { ball.y } else { ball.advance(f64::from(src[k]), beats_per_point, &at(k), lo, hi) };
-            if pass == WARM_PASSES {
+            if pass == warm {
                 out[k] = y as f32;
             }
         }
