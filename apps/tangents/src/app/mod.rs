@@ -108,6 +108,7 @@ pub(crate) mod wall;
 mod bright_block;
 pub mod matrix_window;
 mod midi;
+mod midi_monitor;
 pub mod midi_drop;
 pub mod mixer;
 pub mod movement;
@@ -2196,8 +2197,11 @@ impl Tangents {
         let controls_tap = crate::controls::midi_in::tap(std::sync::Arc::clone(&ctl.controls.hub), std::sync::Arc::clone(audition.feed().ports()));
         // So do the events lane and the canvas, and the computer keyboard is heard by the same
         // (see `live_keys`).
-        let ear = std::sync::Arc::new(live_keys::Ear::new(std::sync::Arc::clone(audition.held()), std::sync::Arc::clone(&events_state.log)));
+        let ear = std::sync::Arc::new(live_keys::Ear::new(std::sync::Arc::clone(audition.held()), std::sync::Arc::clone(&events_state.log), midi_monitor::sounds(std::sync::Arc::clone(audition.feed().ports()), studio.live_targets(), std::sync::Arc::clone(&chord_state.maps))));
         let live = live_keys::LiveKeys::new(std::sync::Arc::clone(audition.feed()), audition.port(), std::sync::Arc::clone(&ear), wake.waker());
+        // And the settings' midi monitor, with what each key comes out as.
+        let monitor_tap =
+            midi_monitor::tap(std::sync::Arc::clone(&ctl.monitor), std::sync::Arc::clone(audition.feed().ports()), studio.live_targets(), std::sync::Arc::clone(&chord_state.maps));
         let waker = wake.waker();
         // The piano room's piano hears them too while it is there (see `piano_room::sound`).
         let room_link = std::sync::Arc::new(piano_room::sound::RoomLink::default());
@@ -2205,6 +2209,7 @@ impl Tangents {
         audition.feed().set_tap(Some(std::sync::Arc::new(move |port: u8, bytes: &[u8]| {
             ear.hear(port, bytes);
             controls_tap(port, bytes);
+            monitor_tap(port, bytes);
             room_tap.hear(port, bytes);
             waker.ping();
         })));
@@ -2871,6 +2876,7 @@ impl Tangents {
             Message::Moved(_) | Message::Resized(_) => {}
             Message::Matrix(m) => return self.matrix_msg(m),
             Message::Super(m) => return self.super_msg(m),
+            Message::Controls(controllers::ControlsMsg::CopyMonitor) => return iced::clipboard::write(self.ctl.monitor.report()),
             Message::Controls(m) => self.controls_msg(m),
             Message::PadKey(pad, button) => return self.pad_key(&pad, button),
             Message::CanvasInst(i) => self.canvas_inst(i),

@@ -95,6 +95,8 @@ fn transition_edit(f: &mut chords::Field, m: &ChordMsg) -> bool {
 pub struct ChordState {
     pub maps: Arc<soundcraft_mix::PitchMaps>,
     told: HashMap<TrackId, Voiced>,
+    /// What live input plays through, as last told (none: keys as struck).
+    told_live: HashMap<TrackId, [u8; 128]>,
     /// The free-clock sample the latest change waits for, while it waits.
     pub(super) at: Option<i64>,
     /// Its lead-in (see `model::chords::lead_window`): the free-clock sample it starts at, its
@@ -124,6 +126,7 @@ impl Default for ChordState {
         ChordState {
             maps: Arc::new(soundcraft_mix::PitchMaps::new()),
             told: HashMap::new(),
+            told_live: HashMap::new(),
             at: None,
             lead: None,
             last: None,
@@ -327,6 +330,26 @@ impl Tangents {
         self.settings_of(t).chord_role.unwrap_or_else(|| self.default_chord_role(t))
     }
 
+    /// What live input on piano roll instrument `t` plays through: its snap, to the scale or to
+    /// the nearest tone of the chord that sounds (none on: as struck), whatever the track's role
+    /// in the chord field. None: keys as struck.
+    pub(super) fn live_snap(&self, t: TrackId) -> Option<[u8; 128]> {
+        let s = self.settings_of(t);
+        if !(s.snap && s.snap_chord && self.studio.is_roll_track(t)) {
+            return self.roll_snap(t);
+        }
+        let (root, mode, _) = self.heard_key(t);
+        let (scale, chord) = chords::realise(self.sounding_pick()?, root, &mode, self.chord_set().voicing)?;
+        Some(chords::maps(&scale, &chord, 0, Rule::Snap, Role::Follow).weak)
+    }
+
+    /// The free-clock sample the latest change came in at, if it has within the last second.
+    pub(super) fn chord_came_in(&self) -> Option<i64> {
+        let now = self.sec_free();
+        let rate = self.studio.engine.session().sample_rate.as_f64() as i64;
+        self.chords.last.filter(|l| (0..rate).contains(&(now - l)))
+    }
+
     /// Track `t`'s role, an undo step like its other settings.
     fn set_chord_role(&mut self, t: TrackId, role: Role) {
         let mut s = self.settings_of(t);
@@ -433,9 +456,9 @@ impl Tangents {
 
     /// What every instrument track plays of the chord sounding now: the canvas instruments, then
     /// the piano roll instruments. These take their snap to scale, then the chord as their role
-    /// takes it (see `roll_tracks::roll_sound`); live input plays through the same map, so a key
-    /// sounds as the take recorded with it will play back: the take keeps the keys struck
-    /// (snapped), and only the player moves them to the chord, once. A new chord comes in on
+    /// takes it (see `roll_tracks::roll_sound`). Live input sounds as
+    /// struck unless the track snaps it, to the scale or to the chord (see [`Self::live_snap`]),
+    /// and a take is kept at the pitches heard; the role is for playback only. A new chord comes in on
     /// its beat or bar as the canvas instruments' does; a snap change at once.
     ///
     /// Under 100 % of the transposition depth, only some of the notes follow the chord, ranked
@@ -533,17 +556,21 @@ impl Tangents {
         for (t, m) in &want {
             let cur = self.chords.told.get(t).cloned().unwrap_or_else(|| Maps::identity().into());
             let led = lead.map(|(from, steps)| soundcraft_mix::PitchLead { from, steps, scale: self.lead_scale(*t), held });
-            if !cur.same_told(m) && self.chords.maps.set_noted(*t, (&depth::mixed(&m.maps), m.notes.clone()), at, led) {
+            let live = if rolls.contains(t) { self.live_snap(*t) } else { None };
+            let same = cur.same_told(m) && self.chords.told_live.get(t) == live.as_ref();
+            if !same && self.chords.maps.set_played(*t, (&depth::mixed(&m.maps), m.notes.clone()), live.as_ref(), at, led) {
                 self.chords.told.insert(*t, m.clone());
+                match live {
+                    Some(l) => self.chords.told_live.insert(*t, l),
+                    None => self.chords.told_live.remove(t),
+                };
                 changed = true;
-            }
-            if rolls.contains(t) {
-                self.chords.maps.set_live(*t, !m.is_identity());
             }
         }
         let keep: Vec<TrackId> = want.iter().map(|w| w.0).collect();
         self.chords.maps.retain(|t| keep.contains(&t));
         self.chords.told.retain(|t, _| keep.contains(t));
+        self.chords.told_live.retain(|t, _| keep.contains(t));
         if changed {
             self.chords.at = at;
             self.chords.lead = lead;

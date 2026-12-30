@@ -14,8 +14,9 @@
 //!   played, repeated across the part or once (the lane's "repeat"; see
 //!   `model::rec_take::overdub`).
 //!
-//! The notes keep the timing they were played with (no quantise); snapping to the scale, the
-//! track keeps the pitches heard. The events are the engine's record pass
+//! The notes keep the timing they were played with (no quantise); snapping to the scale or
+//! the chord, the track keeps the pitches heard. Its chord role is for playback only: following the
+//! chords, it plays the take moved to them as it does any note. The events are the engine's record pass
 //! (`MidiFeed::begin_pass` → `capture_midi` on the audio thread → `take_recorded`), stamped
 //! with where the timeline was and marked where the loop went round, so the take runs straight
 //! on while the arrangement loops under it. The track takes its MIDI input's devices and the
@@ -64,8 +65,19 @@ pub struct RollTake {
     pub(super) uncollected: u64,
     /// Stopped: the pass's number, and when the wait for the audio thread gives up.
     stopping: Option<(u64, Instant)>,
+    /// What live keys played through, from which sample of the straight count on (see
+    /// `chords::Tangents::live_snap`): the take keeps the pitches heard.
+    heard: Vec<(i64, Option<[u8; 128]>)>,
     /// What it was planned against (the bar, the arrangement): a change calls it off.
     plan: (i64, i64),
+}
+
+impl RollTake {
+    /// The pitch key `key`, struck at `at` (the straight count), was heard at.
+    fn pitch_heard(&self, at: i64, key: u8) -> u8 {
+        let map = self.heard.iter().rev().find(|h| h.0 <= at).or(self.heard.first()).and_then(|h| h.1.as_ref());
+        map.map_or(key, |m| m[usize::from(key & 0x7F)])
+    }
 }
 
 /// The recording side of the piano roll instruments.
@@ -166,7 +178,7 @@ impl Tangents {
         self.player.set_recording(true);
         let start = self.timeline_now();
         let (a, b) = if self.studio.looping { self.studio.lap_range() } else { self.studio.loop_range() };
-        self.roll_rec.take = Some(RollTake { track: t, start, wrap: b - a, events: Vec::new(), uncollected: 0, stopping: None, plan: self.roll_plan() });
+        self.roll_rec.take = Some(RollTake { track: t, start, wrap: b - a, events: Vec::new(), uncollected: 0, stopping: None, heard: vec![(start, self.chords.maps.live_map(t))], plan: self.roll_plan() });
         self.roll_rec.note = None;
         let origin = self.studio.ticks_at(start) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let add = if drums { !self.midi_rec_of(t).drum_replace } else { self.midi_rec_of(t).add };
@@ -220,6 +232,21 @@ impl Tangents {
         (rec_take::played(&midi_rec::sustained(&picked), take.wrap, now), gaps)
     }
 
+    /// Follows what live keys play through while the take runs. A chord came in at its beat or
+    /// bar, a little before this tick saw it: from there.
+    fn take_hears(&mut self) {
+        let beat = self.rec_lane_beat();
+        let spb = self.samples_per_beat().max(1.0);
+        let ago = self.chord_came_in().map_or(0, |at| self.sec_free() - at);
+        let Some(take) = &mut self.roll_rec.take else { return };
+        let map = self.chords.maps.live_map(take.track);
+        if take.heard.last().is_none_or(|l| l.1 != map) {
+            let now = take.start + (beat * spb).round() as i64;
+            let from = take.heard.last().map_or(take.start, |l| l.0);
+            take.heard.push(((now - ago).max(from), map));
+        }
+    }
+
     /// Every tick: a take's events collected and shown in its lane, its stop and its handing over.
     pub(super) fn roll_rec_tick(&mut self) {
         let Some(take) = &self.roll_rec.take else { return };
@@ -248,6 +275,7 @@ impl Tangents {
             self.stop_roll_take();
             return;
         }
+        self.take_hears();
         let beat = self.rec_lane_beat();
         if self.roll_rec.take.as_ref().is_some_and(|t| self.is_drum_track(t.track)) {
             self.drum_capture_tick(beat);
@@ -257,10 +285,8 @@ impl Tangents {
         let spb = self.samples_per_beat().max(1.0);
         let now = take.start + (beat * spb).round() as i64;
         let (played, _) = self.take_played(take, &take.events, now);
-        // Snapping to its scale, shown at the pitches heard.
-        let map = self.roll_snap(take.track);
-        let pitch = |p: u8| map.map_or(p, |m| m[usize::from(p & 0x7F)]);
-        let notes = played.iter().map(|p| ((p.start - take.start) as f64 / spb, (p.end - take.start) as f64 / spb, pitch(p.pitch))).collect();
+        // Snapping, shown at the pitches heard.
+        let notes = played.iter().map(|p| ((p.start - take.start) as f64 / spb, (p.end - take.start) as f64 / spb, take.pitch_heard(p.start, p.pitch))).collect();
         self.rec_lane_capture(beat, Some(notes));
     }
 
@@ -283,16 +309,15 @@ impl Tangents {
             self.finish_drum_capture(&take, confirmed);
             return;
         }
-        let t = take.track;
         let spb = self.samples_per_beat().max(1.0);
         let end = self.rec.lane.as_ref().map_or(0.0, |l| l.cap.end());
         let (played, gaps) = self.take_played(&take, &take.events, take.start + (end * spb).round() as i64);
         let ticks = |s: i64| self.studio.ticks_at(s);
         let mut notes: Vec<(NoteKey, u8)> =
-            played.iter().map(|p| (NoteKey { pitch: p.pitch, start: ticks(p.start), length: (ticks(p.end) - ticks(p.start)).max(1) }, p.velocity)).collect();
-        // Snapping to its scale, the track keeps what was heard: the corrected pitches.
-        if let Some(m) = self.roll_snap(t) {
-            notes = super::roll_tracks::snapped_pitches(notes, &m);
+            played.iter().map(|p| (NoteKey { pitch: take.pitch_heard(p.start, p.pitch), start: ticks(p.start), length: (ticks(p.end) - ticks(p.start)).max(1) }, p.velocity)).collect();
+        // Snapping, the track keeps what was heard: keys that sounded as one pitch are one note.
+        if take.heard.iter().any(|h| h.1.is_some()) {
+            notes = super::roll_tracks::merged(notes);
         }
         let incomplete = gaps > 0 || take.uncollected > 0 || !confirmed;
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;

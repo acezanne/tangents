@@ -40,20 +40,45 @@ pub struct Ear {
     held: Arc<Held>,
     lane: Arc<InLog>,
     canvas: InLog,
+    /// What a key struck now sounds at, for the events lane.
+    sounds: Sounds,
+    /// The keys down that sound at another pitch: (port, channel, key, pitch).
+    moved: Mutex<Vec<(u8, u8, u8, u8)>>,
 }
 
+/// The pitch a key (port, channel 0..16, key) comes out at, by the track's snap.
+pub type Sounds = Box<dyn Fn(u8, u8, u8) -> u8 + Send + Sync>;
+
 impl Ear {
-    pub fn new(held: Arc<Held>, lane: Arc<InLog>) -> Ear {
+    pub fn new(held: Arc<Held>, lane: Arc<InLog>, sounds: Sounds) -> Ear {
         let canvas = InLog::default();
         canvas.set_kept(true, false);
-        Ear { held, lane, canvas }
+        Ear { held, lane, canvas, sounds, moved: Mutex::default() }
     }
 
     /// A message played on `port`, now.
     pub fn hear(&self, port: u8, bytes: &[u8]) {
         self.held.hear(port, bytes);
-        self.lane.hear(port, bytes);
+        self.lane_hears(port, bytes);
         self.canvas.hear(port, bytes);
+    }
+
+    /// The events lane keeps notes at the pitches heard, as a take does: a key snapped to the
+    /// scale or the chord by the pitch it came out at, its release by the same.
+    fn lane_hears(&self, port: u8, bytes: &[u8]) {
+        let &[status, key, velocity, ..] = bytes else { return self.lane.hear(port, bytes) };
+        let (kind, channel, key) = (status & 0xF0, status & 0x0F, key & 0x7F);
+        if kind != 0x80 && kind != 0x90 {
+            return self.lane.hear(port, bytes);
+        }
+        let mut moved = self.moved.lock().unwrap_or_else(PoisonError::into_inner);
+        let was = moved.iter().position(|m| (m.0, m.1, m.2) == (port, channel, key)).map(|i| moved.swap_remove(i).3);
+        let pitch = if kind == 0x90 && velocity > 0 { (self.sounds)(port, channel, key) } else { was.unwrap_or(key) };
+        if kind == 0x90 && velocity > 0 && pitch != key && moved.len() < 128 {
+            moved.push((port, channel, key, pitch));
+        }
+        drop(moved);
+        self.lane.hear(port, &[status, pitch, velocity]);
     }
 
     /// The notes waiting for the canvas' round.

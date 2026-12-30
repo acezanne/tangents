@@ -278,6 +278,7 @@ fn the_live_display_names_what_is_held_and_offers_its_key() {
     a.audition.key_down(ch, 42, 100);
     a.roll_live_tick();
     assert_eq!(a.rolls_ui.live.pitches, [41]);
+    assert_eq!(a.rolls_ui.live.keys, [42], "and the key it came from");
 }
 
 #[test]
@@ -338,8 +339,8 @@ fn a_new_piano_roll_instrument_follows_the_chords_as_a_canvas_instrument_does() 
     // The lane shows where they sound, faintly, beside the notes as written.
     let written = notes_of(&a, t);
     assert_eq!(a.sounding_notes(t, &written).iter().map(|n| n.pitch).collect::<Vec<_>>(), [59, 62]);
-    // Live input plays through the same map: a key sounds as a take of it will play back.
-    assert!(a.chords.maps.live_map(t).is_some_and(|m| m[64] == 62));
+    // Keys played live are not moved to it.
+    assert!(a.chords.maps.live_map(t).is_none());
     // Its role, an undo step: ignore, then root only; undo, back.
     let _ = a.update(Message::Chords(ChordMsg::Role(t.0, Role::Ignore)));
     assert_eq!(a.settings_of(t).chord_role, Some(Role::Ignore));

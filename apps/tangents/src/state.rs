@@ -192,6 +192,8 @@ pub enum Popup {
     RollInput(u64),
     /// The same, in its recording helper.
     RollRecInput(u64),
+    /// A piano roll instrument's snap chooser, the scale or the chord (by track id).
+    RollSnap(u64),
     /// A track's MIDI out port chooser (by track id).
     MidiOutPort(u64),
     /// An instrument track's plug-in chooser, from its instrument switch (by track id).
