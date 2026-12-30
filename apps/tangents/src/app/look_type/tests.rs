@@ -48,7 +48,7 @@ fn old_prefs_load_with_todays_typography_and_new_ones_round_trip() {
     assert!(old.typography.is_default());
     assert!(!serde_json::to_string(&old).unwrap().contains("typography"), "the default is not written");
     let p = ThemePrefs {
-        typography: Typography { face: Face::Clash, size: 85, weight: Weight::Semibold, spacing: -3, kerning: true },
+        typography: Typography { face: Face::Clash, size: 85, weight: Weight::Semibold },
         ..ThemePrefs::default()
     };
     let back: ThemePrefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
@@ -92,7 +92,7 @@ fn by_default_and_after_a_reset_the_window_is_exactly_todays() {
         return;
     };
     let today = look.pixels();
-    step(&mut look, "msg=type:font=quicksand,size=120,weight=medium,kerning=on");
+    step(&mut look, "msg=type:font=quicksand,size=120,weight=medium");
     let other = look.pixels();
     assert_ne!(other.2, today.2, "the trial's settings change the picture");
     step(&mut look, "msg=type:reset");
@@ -133,13 +133,13 @@ fn the_size_reaches_widget_text_and_canvas_text() {
 fn extreme_settings_draw_every_screen() {
     let settings = [
         "type:size=75",
-        "type:font=quicksand,size=135,weight=semibold,kerning=on",
-        "type:font=clash-quicksand,size=135,weight=light,spacing=15",
-        "type:font=clash,size=75,weight=medium,spacing=-5",
+        "type:font=quicksand,size=135,weight=semibold",
+        "type:font=clash-quicksand,size=135,weight=light",
+        "type:font=clash,size=75,weight=medium",
         "type:font=satoshi,size=100",
         "type:font=karma,size=135",
         "type:font=roundo,size=100,weight=semibold",
-        "type:font=sora,size=135,weight=light,kerning=on",
+        "type:font=sora,size=135,weight=light",
         "type:font=synonym,size=75",
     ];
     for scene in [Scene::Populated, Scene::Menu] {

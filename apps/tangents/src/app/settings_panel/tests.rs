@@ -156,7 +156,7 @@ fn the_typography_starts_folded() {
     let Some(mut l) = open(SettingsTab::LookFeel) else { return };
     let all = panel(&mut l);
     assert!(all.iter().any(|(t, _)| t == "typography"));
-    assert!(!all.iter().any(|(t, _)| t == "kerning" || t == "reset typography"), "folded");
+    assert!(!all.iter().any(|(t, _)| t == "weight" || t == "reset typography"), "folded");
     // (A tall window: the group is the tab's last.)
     l.step("size=1440x2400").unwrap();
     let all = panel(&mut l);
@@ -165,7 +165,7 @@ fn the_typography_starts_folded() {
     assert!(l.app.look.type_open, "a click unfolds it");
     l.settle(&[]);
     let all = panel(&mut l);
-    assert!(all.iter().any(|(t, _)| t == "kerning") && all.iter().any(|(t, _)| t == "reset typography"), "unfolded");
+    assert!(all.iter().any(|(t, _)| t == "weight") && all.iter().any(|(t, _)| t == "reset typography"), "unfolded");
 }
 
 #[test]

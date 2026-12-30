@@ -22,7 +22,7 @@ Notes can have the colour of their track or a colour for each pitch. The key {n}
 | [colour by] | [track] or [note]
 
 == display-type | Transitions and typography
-[speed] and [easing] change the movement between screens. Under [typography], the typeface, size, weight and spacing of all text can be changed. A large size can make text in narrow places too long.
+[speed] and [easing] change the movement between screens. Under [typography], the typeface, size and weight of all text can be changed. {cmd +} and {cmd -} change the size by the same step on every screen. A large size can make text in narrow places too long.
 
 == display-background | Background
 The button at the lower left of the main window changes the picture behind the editors: spectrum, waveform, drift or none. The button with the beetle places a dancing figure over the window. The slider below it sets how much it moves. Neither affects the sound.

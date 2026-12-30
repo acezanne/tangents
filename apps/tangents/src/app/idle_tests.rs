@@ -691,7 +691,7 @@ fn both_themes_rest() {
 
 #[test]
 fn a_typography_change_rests() {
-    rests("typography", |l| msg(l, "type:font=quicksand,size=120,weight=medium,kerning=on"));
+    rests("typography", |l| msg(l, "type:font=quicksand,size=120,weight=medium"));
     rests("typography reset", |l| msg(l, "type:reset"));
 }
 

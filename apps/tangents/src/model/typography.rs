@@ -1,5 +1,5 @@
 //! The typography trial's choices as `prefs.json` keeps them (inside the theme): the typeface,
-//! the text size, the base weight, letter spacing and kerning. The default: satoshi at 100 %,
+//! the text size and the base weight. The default: satoshi at 100 %,
 //! regular, no extra spacing, unkerned (see `ui::fonts` for how they are applied, what stands in
 //! where satoshi is not installed, and what the text engine does not offer).
 //!
@@ -101,9 +101,6 @@ pub const SIZE_MAX: u16 = 135;
 pub const SIZE_STEP: u16 = 5;
 /// How large 100 % is, a factor of the sizes the code asks for (`theme::TEXT_SM` and so on).
 pub const BASE: f32 = 1.05;
-/// Letter spacing's range, in percent of the font size.
-pub const SPACING_MIN: i8 = -5;
-pub const SPACING_MAX: i8 = 15;
 
 /// The typography.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,17 +110,13 @@ pub struct Typography {
     /// The text size in percent of [`BASE`] (75 … 135; the settings step it by 5).
     pub size: u16,
     pub weight: Weight,
-    /// Letter spacing in percent of the font size (-5 … 15). Kept, not applied: the text engine
-    /// as iced uses it does not take it (see `ui::fonts`).
-    pub spacing: i8,
-    /// The fonts' own kerning (full text shaping); off: unkerned (see `ui::fonts`).
-    pub kerning: bool,
 }
 
 /// [`Kept::rev`] of what is written now.
 const REV: u8 = 1;
 
-/// The typography as `prefs.json` has it.
+/// The typography as `prefs.json` has it (older ones also hold a letter spacing and a kerning,
+/// which are no more: not read).
 #[derive(Serialize, Deserialize)]
 struct Kept {
     /// 0 (none): from when 100 % was smaller and the system's typeface the default.
@@ -135,16 +128,12 @@ struct Kept {
     size: Option<u16>,
     #[serde(default)]
     weight: Weight,
-    #[serde(default)]
-    spacing: i8,
-    #[serde(default)]
-    kerning: bool,
 }
 
 impl From<Kept> for Typography {
     fn from(k: Kept) -> Typography {
         let d = Typography::default();
-        let t = Typography { face: k.face.unwrap_or(d.face), size: k.size.unwrap_or(d.size), weight: k.weight, spacing: k.spacing, kerning: k.kerning };
+        let t = Typography { face: k.face.unwrap_or(d.face), size: k.size.unwrap_or(d.size), weight: k.weight };
         if k.rev >= REV {
             return t.clamped();
         }
@@ -160,13 +149,13 @@ impl From<Kept> for Typography {
 
 impl From<Typography> for Kept {
     fn from(t: Typography) -> Kept {
-        Kept { rev: REV, face: Some(t.face), size: Some(t.size), weight: t.weight, spacing: t.spacing, kerning: t.kerning }
+        Kept { rev: REV, face: Some(t.face), size: Some(t.size), weight: t.weight }
     }
 }
 
 impl Default for Typography {
     fn default() -> Self {
-        Typography { face: Face::Satoshi, size: 100, weight: Weight::Regular, spacing: 0, kerning: false }
+        Typography { face: Face::Satoshi, size: 100, weight: Weight::Regular }
     }
 }
 
@@ -177,7 +166,7 @@ impl Typography {
 
     /// The same, every value inside its range (a hand-edited prefs file may hold anything).
     pub fn clamped(self) -> Typography {
-        Typography { size: self.size.clamp(SIZE_MIN, SIZE_MAX), spacing: self.spacing.clamp(SPACING_MIN, SPACING_MAX), ..self }
+        Typography { size: self.size.clamp(SIZE_MIN, SIZE_MAX), ..self }
     }
 
     /// The text size at the next step up (`up`) or down, within its range.
@@ -191,8 +180,8 @@ impl Typography {
         BASE * f32::from(self.clamped().size) / 100.0
     }
 
-    /// Applies one look step's `key=value` (see `look`): `font`, `size`, `weight`, `spacing`,
-    /// `kerning`; false if it is not one.
+    /// Applies one look step's `key=value` (see `look`): `font`, `size`, `weight`;
+    /// false if it is not one.
     pub fn set(&mut self, key: &str, value: &str) -> bool {
         match key {
             "font" | "face" => match Face::parse(value) {
@@ -207,11 +196,6 @@ impl Typography {
                 Some(w) => self.weight = w,
                 None => return false,
             },
-            "spacing" => match value.trim_end_matches('%').parse::<i8>() {
-                Ok(v) => self.spacing = v,
-                Err(_) => return false,
-            },
-            "kerning" => self.kerning = matches!(value, "on" | "true" | "1"),
             _ => return false,
         }
         *self = self.clamped();
@@ -247,7 +231,7 @@ mod tests {
         let sizes = [80, 95, 100, 105, 115, 120, 140].map(|s| read(&format!(r#"{{"face":"system","size":{s},"weight":"medium"}}"#)).size);
         assert_eq!(sizes, [76, 90, 95, 100, 110, 114, 133]);
         // A weight alone was a change too: the typeface and the size of then stay.
-        assert_eq!(read(r#"{"face":"system","weight":"medium"}"#), Typography { face: Face::System, size: 95, weight: Weight::Medium, ..Typography::default() });
+        assert_eq!(read(r#"{"face":"system","weight":"medium"}"#), Typography { face: Face::System, size: 95, weight: Weight::Medium });
     }
 
     #[test]
@@ -272,9 +256,17 @@ mod tests {
 
     #[test]
     fn prefs_round_trip() {
-        let t = Typography { face: Face::ClashQuicksand, size: 120, weight: Weight::Medium, spacing: 4, kerning: true };
+        let t = Typography { face: Face::ClashQuicksand, size: 120, weight: Weight::Medium };
         let s = serde_json::to_string(&t).unwrap();
         assert_eq!(serde_json::from_str::<Typography>(&s).unwrap(), t);
+    }
+
+    #[test]
+    fn a_kept_spacing_and_kerning_are_let_go_and_the_rest_stays() {
+        let t = read(r#"{"rev":1,"face":"sora","size":110,"weight":"medium","spacing":4,"kerning":true}"#);
+        assert_eq!(t, Typography { face: Face::Sora, size: 110, weight: Weight::Medium });
+        let s = serde_json::to_string(&t).unwrap();
+        assert!(!s.contains("spacing") && !s.contains("kerning"), "{s}");
     }
 
     #[test]
@@ -288,21 +280,20 @@ mod tests {
             t = t.stepped(false);
         }
         assert_eq!(t.size, SIZE_MIN);
-        assert_eq!(Typography { size: 0, spacing: -100, ..t }.clamped().size, SIZE_MIN);
+        assert_eq!(Typography { size: 0, ..t }.clamped().size, SIZE_MIN);
         assert_eq!(Typography { size: u16::MAX, ..t }.clamped().size, SIZE_MAX);
         // From between two steps (a size carried over): to the next one.
         assert_eq!([true, false].map(|up| Typography { size: 114, ..t }.stepped(up).size), [115, 110]);
         assert_eq!([true, false].map(|up| Typography { size: 100, ..t }.stepped(up).size), [105, 95]);
-        assert_eq!(Typography { spacing: 100, ..t }.clamped().spacing, SPACING_MAX);
     }
 
     #[test]
     fn look_steps_set_each_value() {
         let mut t = Typography::default();
-        for (k, v) in [("font", "quicksand"), ("size", "120"), ("weight", "medium"), ("spacing", "4"), ("kerning", "on")] {
+        for (k, v) in [("font", "quicksand"), ("size", "120"), ("weight", "medium")] {
             assert!(t.set(k, v), "{k}={v}");
         }
-        assert_eq!(t, Typography { face: Face::Quicksand, size: 120, weight: Weight::Medium, spacing: 4, kerning: true });
+        assert_eq!(t, Typography { face: Face::Quicksand, size: 120, weight: Weight::Medium });
         assert!(!t.set("font", "comic"));
         assert!(!t.set("colour", "red"));
     }

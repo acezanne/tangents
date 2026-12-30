@@ -110,7 +110,7 @@ pub struct ThemePrefs {
     /// becoming curves (see `model::fit_curve`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub shapes_as_steps: bool,
-    /// The typography trial: typeface, text size, weight, spacing, kerning (see `ui::fonts`).
+    /// The typography trial: typeface, text size, weight (see `ui::fonts`).
     #[serde(default, skip_serializing_if = "crate::model::typography::Typography::is_default")]
     pub typography: crate::model::typography::Typography,
     /// The screens' transitions: their speed and easing (see `app::slide`).
