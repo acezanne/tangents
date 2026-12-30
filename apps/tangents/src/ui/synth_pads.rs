@@ -82,11 +82,37 @@ impl Which {
     }
 }
 
+/// The filter a pad's curve is of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Poles {
+    /// The clean two-pole one.
+    #[default]
+    Two,
+    /// The same with two more poles after it (24 dB an octave).
+    Four,
+    /// tg-synth's ladder, 24 dB an octave when `steep`, else 12.
+    Ladder { steep: bool },
+}
+
+impl Poles {
+    /// The level (dB) at `f` over the cutoff, with resonance travel `r`.
+    fn response_db(self, f: f32, r: f32) -> f32 {
+        match self {
+            Poles::Two => response_db(f, r),
+            // The second pair: flat to the cutoff, 3 dB down there.
+            Poles::Four => response_db(f, r) - 10.0 * (1.0 + f.powi(4)).log10(),
+            Poles::Ladder { steep } => soundcraft_dsp::plugins::synth::ladder_response_db(f, r, steep),
+        }
+    }
+}
+
 pub struct Pad {
     pub which: Which,
     /// Travel 0..1 of the two parameters (across, up).
     pub x: f32,
     pub y: f32,
+    /// The filter behind a filter pad (the others: as it is by default).
+    pub poles: Poles,
     /// The filter envelope's decay and sustain (travel 0..1), for its shape.
     pub decay: f32,
     pub sustain: f32,
@@ -126,7 +152,7 @@ impl Pad {
             for i in 0..=steps {
                 let u = i as f32 / steps as f32;
                 let ratio = 2f32.powf((u - self.x) * octaves);
-                let db = response_db(ratio, self.y).clamp(lo, hi);
+                let db = self.poles.response_db(ratio, self.y).clamp(lo, hi);
                 let p = Point::new(fl.x + fl.width * u, fl.y + fl.height * (hi - db) / (hi - lo));
                 if i == 0 { b.move_to(p) } else { b.line_to(p) }
             }
@@ -359,5 +385,15 @@ mod tests {
         assert!(response_db(4.0, 0.0) < -20.0);
         assert!(response_db(1.0, 1.0) > 15.0, "{}", response_db(1.0, 1.0));
         assert!(response_db(1.0, 0.0) < -5.0);
+    }
+
+    #[test]
+    fn the_curve_falls_as_steeply_as_the_filter_chosen() {
+        let octave = |p: Poles| p.response_db(16.0, 0.3) - p.response_db(32.0, 0.3);
+        for (p, slope) in [(Poles::Two, 12.0), (Poles::Four, 24.0), (Poles::Ladder { steep: false }, 12.0), (Poles::Ladder { steep: true }, 24.0)] {
+            assert!((octave(p) - slope).abs() < 1.0, "{p:?}: {}", octave(p));
+        }
+        let peak = |r: f32| Poles::Ladder { steep: true }.response_db(1.0, r);
+        assert!(peak(0.9) > peak(0.0) + 20.0);
     }
 }

@@ -67,8 +67,9 @@ fn applied_notes_light_the_tracks_header_curves_their_control_else_its_automatio
     assert_eq!(marks(&l), [Mark::Track(t.0)]);
     let (rects, _) = l.app.lit_shows();
     assert!(rects.len() == 1 && rects[0].width > 300.0, "its header: {rects:?}");
-    // The level's slider in the inspector.
-    let Some(mut l) = look("1440x900") else { return };
+    // The level's slider in the inspector (a taller window: a test's instrument switch has a line
+    // more than the app's, see `inst_switch`).
+    let Some(mut l) = look("1440x960") else { return };
     if !l.app.view.synth_open {
         let _ = l.app.update(Message::ToggleSynthPane);
     }

@@ -6,8 +6,8 @@ use soundcraft_dsp::{ParamInfo, Unit};
 
 /// The groups of the subtractive synth, with the short label of each knob.
 pub const GROUPS: [(&str, &[(&str, &str)]); 5] = [
-    ("oscillators", &[("osc2_semitones", "pitch"), ("osc2_detune", "detune"), ("osc_mix", "mix")]),
-    ("filter", &[("cutoff", "cutoff"), ("resonance", "reso"), ("filter_env_amount", "env")]),
+    ("oscillators", &[("osc2_semitones", "pitch"), ("osc2_detune", "detune"), ("osc_mix", "mix"), ("sub", "sub"), ("drift", "drift")]),
+    ("filter", &[("cutoff", "cutoff"), ("resonance", "reso"), ("filter_env_amount", "env"), ("drive", "drive")]),
     ("filter envelope", &[("filter_attack", "attack"), ("filter_decay", "decay"), ("filter_sustain", "sustain"), ("filter_release", "release")]),
     ("amp envelope", &[("amp_attack", "attack"), ("amp_decay", "decay"), ("amp_sustain", "sustain"), ("amp_release", "release")]),
     ("voice", &[("glide", "glide"), ("velocity", "velocity"), ("level", "level")]),
@@ -19,12 +19,16 @@ pub const WAVES: [(&str, &str); 2] = [("osc1_wave", "osc 1"), ("osc2_wave", "osc
 /// The voice switch (poly or mono), shown with the voice's faders.
 pub const VOICE: (&str, &str) = ("voice", "voice");
 
+/// The filter's switches (clean or ladder, 12 or 24 dB an octave), shown under its pad.
+pub const FILTER: [(&str, &str); 2] = [("filter_type", "type"), ("filter_slope", "slope")];
+
 /// The group and short knob label of a subtractive-synth parameter.
 pub fn param_label(id: &str) -> Option<(&'static str, &'static str)> {
     GROUPS
         .iter()
         .find_map(|(g, ks)| ks.iter().find(|k| k.0 == id).map(|k| (*g, k.1)))
         .or_else(|| WAVES.iter().find(|w| w.0 == id).map(|w| ("oscillators", w.1)))
+        .or_else(|| FILTER.iter().find(|f| f.0 == id).map(|f| ("filter", f.1)))
         .or_else(|| (id == VOICE.0).then_some(("voice", VOICE.1)))
 }
 
@@ -55,12 +59,12 @@ pub fn readout(info: &ParamInfo, v: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{GROUPS, VOICE, WAVES, readout};
+    use super::{FILTER, GROUPS, VOICE, WAVES, readout};
 
     #[test]
     fn every_synth_parameter_has_a_control_and_short_readouts() {
         let info = soundcraft_dsp::plugin_info(crate::studio::SYNTH).unwrap();
-        let shown: Vec<&str> = GROUPS.iter().flat_map(|g| g.1.iter().map(|k| k.0)).chain(WAVES.iter().map(|w| w.0)).chain([VOICE.0]).collect();
+        let shown: Vec<&str> = GROUPS.iter().flat_map(|g| g.1.iter().map(|k| k.0)).chain(WAVES.iter().map(|w| w.0)).chain(FILTER.iter().map(|f| f.0)).chain([VOICE.0]).collect();
         for p in info.params {
             assert!(shown.contains(&p.id), "{} has no control", p.id);
         }
