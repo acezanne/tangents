@@ -176,8 +176,10 @@ pub fn gained(vel: u8, gain: u16) -> u8 {
 
 struct Slot {
     track: AtomicU64,
-    /// Live input plays through the maps too (the weak one), not only the clips.
-    live: AtomicBool,
+    /// Beside each set, what live input plays through (its own map, not the clips' maps), and
+    /// whether it does: it comes in when the set does.
+    live: [AtomicBool; 2],
+    live_maps: [Vec<AtomicU8>; 2],
     /// Which of the two sets plays.
     cur: AtomicU8,
     /// From when (free clock) the other one plays; `NONE`: no change waits.
@@ -198,7 +200,8 @@ impl Default for Slot {
         let identity = || (0..SET).map(|i| AtomicU8::new((i % 128) as u8)).collect();
         Slot {
             track: AtomicU64::new(FREE),
-            live: AtomicBool::new(false),
+            live: [AtomicBool::new(false), AtomicBool::new(false)],
+            live_maps: std::array::from_fn(|_| (0..128u8).map(AtomicU8::new).collect()),
             cur: AtomicU8::new(0),
             next_at: AtomicI64::new(NONE),
             sets: [identity(), identity()],
@@ -214,6 +217,17 @@ impl Default for Slot {
 impl Slot {
     fn set_of(&self, i: u8) -> &[AtomicU8] {
         &self.sets[usize::from(i & 1)]
+    }
+
+    /// What live input plays through beside set `i` becomes `map` (none: keys as struck).
+    fn put_live(&self, i: u8, map: Option<&[u8; 128]>) {
+        let i = usize::from(i & 1);
+        if let Some(m) = map {
+            for (to, p) in self.live_maps[i].iter().zip(m) {
+                to.store(*p & 0x7F, Ordering::Relaxed);
+            }
+        }
+        self.live[i].store(map.is_some(), Ordering::Release);
     }
 
     /// Set `i`'s single notes become `notes` (the old table is let go here, by the app).
@@ -397,7 +411,13 @@ impl PitchMaps {
     }
 
     /// [`Self::set_led`] with single notes over the maps (see [`NoteSounds`]).
-    pub fn set_noted(&self, track: TrackId, (maps, notes): (&Maps, Option<Arc<NoteSounds>>), at: Option<i64>, lead: Option<Lead>) -> bool {
+    pub fn set_noted(&self, track: TrackId, clips: (&Maps, Option<Arc<NoteSounds>>), at: Option<i64>, lead: Option<Lead>) -> bool {
+        self.set_played(track, clips, None, at, lead)
+    }
+
+    /// [`Self::set_noted`] with what live input on the track plays through (the app's snap; none:
+    /// keys as struck). The clips' maps never move a live key; its own map comes in with them.
+    pub fn set_played(&self, track: TrackId, (maps, notes): (&Maps, Option<Arc<NoteSounds>>), live: Option<&[u8; 128]>, at: Option<i64>, lead: Option<Lead>) -> bool {
         let lead = lead.filter(|l| at.is_some_and(|a| l.from < a));
         let slot = match self.slot(track) {
             Some(s) => s,
@@ -411,7 +431,8 @@ impl PitchMaps {
                 s.put_notes(0, None);
                 s.put_notes(1, None);
                 s.next_at.store(NONE, Ordering::Release);
-                s.live.store(false, Ordering::Release);
+                s.put_live(0, None);
+                s.put_live(1, None);
                 if s.track.compare_exchange(FREE, track.0, Ordering::AcqRel, Ordering::Acquire).is_err() {
                     return false;
                 }
@@ -431,6 +452,7 @@ impl PitchMaps {
         let other = slot.cur.load(Ordering::Acquire) ^ 1;
         write(slot.set_of(other), maps);
         slot.put_notes(other, notes);
+        slot.put_live(other, live);
         if let Some(l) = lead {
             slot.lead_steps.store(l.steps.max(1), Ordering::Release);
             slot.lead_scale.store(l.scale, Ordering::Release);
@@ -441,26 +463,18 @@ impl PitchMaps {
         true
     }
 
-    /// Live input on `track` plays through its maps (the weak one, the latest) too, or not
-    /// (the default). False when the track has no maps.
-    pub fn set_live(&self, track: TrackId, on: bool) -> bool {
-        let Some(s) = self.slot(track) else { return false };
-        s.live.store(on, Ordering::Release);
-        true
-    }
-
-    /// The map live input on `track` plays through, when it does ([`Self::set_live`]). Each
-    /// key keeps the pitch it was struck at (see `live_midi`).
+    /// The map live input on `track` plays through now, when it does ([`Self::set_played`]): a
+    /// change that waits for its moment is not in it yet. Each key keeps the pitch it was struck
+    /// at (see `live_midi`).
     pub fn live_map(&self, track: TrackId) -> Option<[u8; 128]> {
-        self.live_map_at(track, self.depth())
-    }
-
-    fn live_map_at(&self, track: TrackId, d: PitchDepth) -> Option<[u8; 128]> {
         let s = self.slot(track)?;
-        if !s.live.load(Ordering::Acquire) {
-            return None;
+        let mut set = s.cur.load(Ordering::Acquire);
+        // Told to come in at once, and no block has played since.
+        if s.next_at.load(Ordering::Acquire) == i64::MIN {
+            set ^= 1;
         }
-        Some(std::array::from_fn(|p| self.sound_at(track, (p as u8, None), false, None, d).0))
+        let i = usize::from(set & 1);
+        s.live[i].load(Ordering::Acquire).then(|| std::array::from_fn(|p| s.live_maps[i].get(p).map_or(p as u8, |v| v.load(Ordering::Relaxed))))
     }
 
     /// Frees the slots of the tracks `keep` says no to.
@@ -580,7 +594,7 @@ impl PitchesAt<'_> {
 
     /// See [`PitchMaps::live_map`].
     pub fn live_map(&self, track: TrackId) -> Option<[u8; 128]> {
-        self.maps.live_map_at(track, self.depth)
+        self.maps.live_map(track)
     }
 
     pub(crate) fn held_lead(&self, track: TrackId) -> bool {

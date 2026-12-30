@@ -89,7 +89,8 @@ impl LiveTargets {
     }
 
     /// Whether an event from the device named `device` reaches `track`; None: the routes decide.
-    fn device_reaches(&self, device: Option<&str>, track: TrackId) -> Option<bool> {
+    /// (tangents fork: the app's midi monitor asks too.)
+    pub fn device_reaches(&self, device: Option<&str>, track: TrackId) -> Option<bool> {
         let to = self.devices.load(Ordering::Relaxed);
         if to == ROUTES {
             return None;

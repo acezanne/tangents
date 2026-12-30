@@ -401,6 +401,7 @@ impl Tangents {
             self.audio_files_group(),
             group("midi", midi),
             group("midi inputs", vec![self.midi_inputs_section()]),
+            group("midi monitor", vec![self.midi_monitor_section()]),
             group("gamepads", vec![self.gamepads_section()]),
             group("phone / browser remote", remote),
         ])

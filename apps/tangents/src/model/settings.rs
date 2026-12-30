@@ -164,6 +164,10 @@ pub struct TrackSettings {
     /// notes stay as written (see `app::roll_tracks`). An undo step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snap: bool,
+    /// The snap's mode: on, live input goes to the nearest tone of the chord that sounds instead
+    /// of the scale's (the notes written are the chord role's to move). An undo step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap_chord: bool,
     /// A piano roll instrument's take that ran longer than the arrangement, kept whole: it
     /// plays through, or a window of it loops (see `app::roll_take`). An undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]

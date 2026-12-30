@@ -38,6 +38,10 @@ pub enum ControlsMsg {
     ApplePads,
     /// A gamepad's general controls (d-pad, face buttons) on or off, by its name.
     PadKeys(String),
+    /// The midi monitor's notes to the clipboard (see `midi_monitor`; done in `update`).
+    CopyMonitor,
+    /// The midi monitor emptied.
+    ClearMonitor,
 }
 
 pub struct CtlState {
@@ -50,6 +54,8 @@ pub struct CtlState {
     pub learned: Vec<Control>,
     /// What the controls thread found, as last read.
     pub status: Status,
+    /// The last notes the MIDI devices sent, and what they came out as.
+    pub monitor: Arc<super::midi_monitor::Monitor>,
 }
 
 impl CtlState {
@@ -61,7 +67,7 @@ impl CtlState {
             Some(p) => Controls::manual(settings_of(p)),
             None => Controls::manual(Settings::default()),
         };
-        CtlState { controls, cells: HashMap::new(), history: HashMap::new(), learned: Vec::new(), status: Status::default() }
+        CtlState { controls, cells: HashMap::new(), history: HashMap::new(), learned: Vec::new(), status: Status::default(), monitor: Arc::default() }
     }
 }
 
@@ -202,6 +208,8 @@ impl Tangents {
                 self.ctl.controls.set_settings(s);
                 self.keep_controls_prefs();
             }
+            ControlsMsg::CopyMonitor => {}
+            ControlsMsg::ClearMonitor => self.ctl.monitor.clear(),
         }
     }
 

@@ -325,22 +325,51 @@ fn snapping_to_the_scale_records_the_pitches_heard_and_shows_them_as_played() {
 }
 
 #[test]
-fn a_take_with_a_chord_on_keeps_the_keys_struck_so_it_plays_back_as_heard() {
+fn a_take_under_a_chord_keeps_the_pitches_heard_and_leaves_the_role_alone() {
+    use crate::app::chords::ChordMsg;
+    use crate::model::chords::{Kind, Role};
+    // Snap off: as struck. To the chord (g b d): e goes to d. The role is playback's alone.
+    for (chord, kept) in [(false, 64), (true, 62)] {
+        let mut r = rig(false);
+        let _ = r.a.update(Message::SetRoot(0));
+        let _ = r.a.update(Message::SetMode("major".into()));
+        let (t, bar, q) = (r.t, r.bar, r.q);
+        if chord {
+            let _ = r.a.update(Message::OnRoll(t.0, RollMsg::SnapTo(true)));
+        }
+        let _ = r.a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Triad)))));
+        assert_eq!(r.a.chords.maps.live_map(t).map_or(64, |m| m[64]), kept);
+        for role in [Role::Ignore, Role::Follow] {
+            let _ = r.a.update(Message::Chords(ChordMsg::Role(t.0, role)));
+            assert_eq!(r.a.chords.maps.live_map(t).map_or(64, |m| m[64]), kept, "{role:?}: the same for live keys");
+        }
+        r.start(bar);
+        r.to(bar + bar / 2);
+        r.stop(vec![r.ev(bar, true, 64), r.ev(bar + bar / 4, false, 64)]);
+        assert!(r.a.rec_lane_enter());
+        assert_eq!(r.notes(), [(0, kept, q)]);
+        assert_eq!((r.a.chord_role_of(t), r.a.chords.maps.map(t, 64, true, None)), (Role::Follow, 62));
+    }
+}
+
+#[test]
+fn a_take_over_a_chord_change_keeps_each_key_at_the_pitch_it_was_heard_at() {
+    use crate::app::chords::ChordMsg;
+    use crate::model::chords::Kind;
     let mut r = rig(false);
     let _ = r.a.update(Message::SetRoot(0));
     let _ = r.a.update(Message::SetMode("major".into()));
-    let _ = r.a.update(Message::Chords(crate::app::chords::ChordMsg::Pick(Some((4, crate::model::chords::Kind::Triad)))));
-    let (bar, q) = (r.bar, r.q);
-    // E4 struck: heard as D4 through the chord, live.
-    let t = r.t;
-    assert!(r.a.chords.maps.live_map(t).is_some_and(|m| m[64] == 62));
+    let (t, bar, q) = (r.t, r.bar, r.q);
+    let _ = r.a.update(Message::OnRoll(t.0, RollMsg::SnapTo(true)));
     r.start(bar);
-    r.to(bar + bar / 2);
-    r.stop(vec![r.ev(bar, true, 64), r.ev(bar + bar / 4, false, 64)]);
+    r.to(bar + bar / 4);
+    // From the second beat on, g b d.
+    let _ = r.a.update(Message::Chords(ChordMsg::Pick(Some((4, Kind::Triad)))));
+    r.to(bar + bar / 4);
+    r.to(bar + bar * 3 / 4);
+    r.stop(vec![r.ev(bar, true, 64), r.ev(bar + bar / 4, false, 64), r.ev(bar + bar / 2, true, 64), r.ev(bar + bar * 3 / 4, false, 64)]);
     assert!(r.a.rec_lane_enter());
-    // Kept as struck (not moved twice): the player moves it to D once, as it was heard.
-    assert_eq!(r.notes(), [(0, 64, q)]);
-    assert_eq!(r.a.chords.maps.map(t, 64, true, None), 62);
+    assert_eq!(r.notes(), [(0, 64, q), (2 * q, 62, q)]);
 }
 
 /// A take on the rig's track, begun half a bar in: what is played shows in the lane as it
