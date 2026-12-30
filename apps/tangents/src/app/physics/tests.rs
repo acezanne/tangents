@@ -154,3 +154,36 @@ fn physics_demo_renders() {
     assert!(look_step(&mut a, "tangent:cutoff:0,0.75,0.1,0.6"));
     a.studio.bounce(&dir.join("physics-2-notes-and-cutoff.wav")).expect("bounced");
 }
+
+/// A bar with a filter curve derived from its shape, and "+1": the copy is linked, so the matrix
+/// has the one row and the filter moves in the new bar as it does in the first; unlinked, the
+/// copy has a row of its own.
+#[test]
+fn a_bar_added_plays_the_same_filter_curve_from_the_same_row_until_it_is_unlinked() {
+    use crate::model::bars::BarStep;
+    let mut a = drawn();
+    a.studio.action("bars", |s, k| s.set_bars(k, 1)).unwrap();
+    let inst = a.studio.active;
+    let pts = [(0.0, 0.0), (1.0, 7.0), (2.5, 2.0), (3.5, 9.0)];
+    a.edit_shapes("draw", vec![Shape::new(inst, pts.iter().map(|&(t, d)| Anchor::corner(Pt::new(t, d))).collect())]);
+    a.view.shape_sel = vec![0];
+    assert!(look_step(&mut a, "tangent:cutoff:0,0.5,0.2,1"));
+    let _ = a.update(Message::Phys(PhysMsg::Order(a.canvas.shapes[0].tangents[0].id, 1)));
+    let rows = a.projects.meta.matrix.rows.clone();
+    let one = a.row_signal(&rows[0]).unwrap();
+    for (step, times) in [(BarStep::Add, 2), (BarStep::Add, 3), (BarStep::Double, 6)] {
+        let _ = a.update(Message::Canvas(CanvasInput::Bars(step)));
+        assert_eq!((a.canvas.shapes.len(), a.studio.bars()), (times, times as i64));
+        assert_eq!(a.projects.meta.matrix.rows, rows, "{step:?}: the one row");
+        let all = a.row_signal(&rows[0]).unwrap();
+        for k in 0..one.len() * times {
+            let at = |s: &[f32], n: usize| soundcraft_mix::sample_signal(s, k as f64 / (one.len() * n) as f64);
+            let (x, y) = (at(&all, times), at(&one, 1));
+            assert!((x - y).abs() < 0.03, "{step:?} at {k}: {x} for {y}");
+        }
+    }
+    let _ = a.update(Message::Canvas(CanvasInput::Unlink(1)));
+    assert_eq!(tangent_rows(&a), 2, "unlinked: a row of its own");
+    let _ = a.update(Message::Undo);
+    assert_eq!(a.projects.meta.matrix.rows, rows);
+}

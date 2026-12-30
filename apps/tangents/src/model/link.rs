@@ -151,8 +151,9 @@ pub fn refreshed(lead: &Shape, own: Shape) -> Shape {
 
 /// An edit's result `new` with the edit carried to the edited shapes' linked copies (see the
 /// module notes). `old`: the shapes before it. Shapes are told by their ids; pieces of a cut
-/// have the id of the shape they were. Physics tangents a copy gets have ids and rows of their
-/// own in `m`.
+/// have the id of the shape they were. Physics tangents a copy gets are the lead's own (one
+/// tangent, see `model::physics`), but on another instrument, where they get ids and rows of
+/// their own in `m`.
 pub fn follow(old: &[Shape], new: &mut Vec<Shape>, m: &mut Matrix) {
     if old.iter().all(|s| s.link == 0) {
         return;
@@ -208,7 +209,10 @@ impl Led<'_> {
             }
             let off = place(o).sub(place(self.was));
             let mut s = carried(&self.now, &new[k], off);
-            self.own_tangents(o, &mut s, m);
+            // On the lead's instrument it shares the lead's (see `model::physics`).
+            if !crate::model::physics::shares(self.was, o) || !self.was.tangents.iter().zip(&o.tangents).all(|(a, b)| a.id == b.id) {
+                self.own_tangents(o, &mut s, m);
+            }
             let pieces: Vec<Shape> = self.pieces.iter().map(|p| Shape { link: p.link, ..carried(p, &s, off) }).collect();
             new[k] = s;
             new.extend(pieces);

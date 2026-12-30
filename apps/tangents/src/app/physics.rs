@@ -11,7 +11,8 @@
 //! the others stand says so in its tip. Each slider drag is one undo step; adding, removing and
 //! retargeting are one each.
 //!
-//! **Rows.** Each target of a tangent is a matrix row (`Source::Tangent`): it shows in the matrix
+//! **Rows.** Each target of a tangent is a matrix row (`Source::Tangent`; one for all of a shape's
+//! linked copies, which share the tangent): it shows in the matrix
 //! window and in the control's modulation list, and has its speed, depth, gain and range like any
 //! row; removing the last one there removes the tangent, unless the notes follow it (and removing
 //! the tangent its rows; the panel's own removal of a target keeps the tangent). Any row
@@ -197,15 +198,17 @@ impl Tangents {
 
     /// Tangent `id`'s ball over one pass of the arrangement (`n` points), as its row reads it.
     pub(super) fn tangent_source(&self, id: u64, n: usize, depth: u8) -> Option<Vec<f32>> {
-        let (i, t) = phys::find(&self.canvas.shapes, id)?;
+        let (_, t) = phys::find(&self.canvas.shapes, id)?;
+        let on: Vec<&Shape> = phys::carriers(&self.canvas.shapes, id).collect();
         let beats = self.arrangement_beats();
         // Its own curve: read as drawn (no ball, nothing to drive).
         if let Some(c) = &t.curve {
-            return Some(phys::curve_signal(&self.canvas.shapes[i], c, beats, n));
+            return Some(phys::curve_signal(&on, c, beats, n));
         }
         let drive = self.physics_drive(id, t.settings, 1.0, n, depth);
         let base = t.settings.physics();
-        Some(phys::tangent_signal(&self.canvas.shapes[i], t.order, beats, n, |k| drive.as_ref().map_or(base, |d| d[k])))
+        let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        Some(phys::tangent_signal(&on, t.order, (beats, bar), n, |k| drive.as_ref().map_or(base, |d| d[k])))
     }
 
     /// `signal` (one cycle of row `row`, `beats` long as drawn) through the row's physics
@@ -335,8 +338,10 @@ impl Tangents {
                 });
             }
         };
+        // Linked copies' once, on the first of them.
+        let mut seen = std::collections::HashSet::new();
         for (i, s) in self.canvas.shapes.iter().enumerate() {
-            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| !t.notes) {
+            for (k, t) in s.tangents.iter().enumerate().filter(|(_, t)| !t.notes && seen.insert(t.id)) {
                 push(format!("{} · tangent {}", self.source_label(&Source::Shape { index: i }), k + 1), t.id);
             }
         }
