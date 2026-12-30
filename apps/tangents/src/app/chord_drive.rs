@@ -105,7 +105,7 @@ impl Tangents {
         match which {
             What::Chord if self.projects.meta.lane_scratch => 1 + self.projects.meta.scratchpad.len(),
             What::Chord => {
-                let (root, mode) = self.key_of_active();
+                let (root, mode) = self.chord_key();
                 let borrow = self.projects.meta.chords.borrow.clone();
                 1 + chords::Scale::of(root, borrow.as_deref().unwrap_or(&mode)).map_or(0, |s| s.len())
             }
@@ -124,7 +124,7 @@ impl Tangents {
                 a.map_or_else(|| "gone".into(), |a| self.chord_scale().and_then(|s| a.numeral(&s)).unwrap_or_else(|| a.symbol()))
             }
             What::Chord => {
-                let (root, mode) = self.key_of_active();
+                let (root, mode) = self.chord_key();
                 let borrow = self.projects.meta.chords.borrow.clone();
                 chords::Scale::of(root, borrow.as_deref().unwrap_or(&mode)).map_or_else(|| format!("{}", k + 1), |s| s.numeral(k))
             }

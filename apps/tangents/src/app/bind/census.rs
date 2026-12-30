@@ -107,7 +107,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("super_panel.rs", "controls::group(", 2, "ui only: the chord sheet's columns' first root, and its names' colour (auto, high contrast, fixed)"),
     ("super_panel.rs", "controls::group_sm(", 1, "ui only: the chord sheet's names' weights"),
     ("super_panel.rs", "slider(", 1, "ui only: the chord sheet's display options (dimming, shades, font size, dark tint, flip threshold; kept in the prefs)"),
-    ("key_panel.rs", "controls::group_sm(", 1, "ui only: the key's notes on a staff or as tablature (the chord sheet's narrow form)"),
+    ("key_panel.rs", "controls::group_sm(", 2, "ui only: what the panel chooses, the project's key or a modulation; the key's notes on a staff or as tablature (the chord sheet's narrow form)"),
     ("piano_room/panel.rs", "xy::view(", 2, "ui only: the piano room's candles and floor (kept in the prefs)"),
     ("rec_lane.rs", "toggle_in(", 1, "ui only: a take lane's repeat (its pick's playback)"),
     ("rig.rs", "controls::stepper(", 1, "settings: a device's midi channel"),

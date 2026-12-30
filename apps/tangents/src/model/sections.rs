@@ -37,6 +37,18 @@ pub struct Sounding {
     pub own: Option<Own>,
 }
 
+impl Sounding {
+    pub fn key(&self) -> (u8, &str) {
+        (self.root, &self.mode)
+    }
+}
+
+/// Whether a line of stretches says its keys where the chords are off (else those are gaps): it
+/// changes key, or is all in another one than `home`, the project's.
+pub fn in_keys<'a>(sounds: impl IntoIterator<Item = &'a Sounding>, home: (u8, &str)) -> bool {
+    sounds.into_iter().any(|s| s.key() != home)
+}
+
 /// From beat `at` on (beats into the section), what sounds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
@@ -57,6 +69,12 @@ pub struct Section {
 }
 
 impl Section {
+    /// Whether its stretches without a chord are shown as their keys (see [`in_keys`]): also where
+    /// it has no chord at all, the key being all it is.
+    pub fn in_keys(&self, home: (u8, &str)) -> bool {
+        in_keys(self.steps.iter().map(|s| &s.sound), home) || self.steps.iter().all(|s| s.sound.pick.is_none())
+    }
+
     /// The stretches as blocks: what sounds, and for how many beats.
     pub fn blocks(&self) -> Vec<(Sounding, f64)> {
         self.segments().into_iter().map(|(a, b, s)| (s.clone(), b - a)).collect()

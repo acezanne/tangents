@@ -335,6 +335,10 @@ impl Abs {
 pub struct Field {
     /// None: off, every note as written.
     pub pick: Option<Pick>,
+    /// The modulation: the key and scale (root pitch class, mode) the tracks in the project's key
+    /// are moved to, with the chord or without one. None: the project's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<(u8, String)>,
     /// Which chord tone is lowest: 0 root position, 1 first inversion, …
     pub inversion: usize,
     /// The mode the matrix borrows from (none: the track's own).
@@ -378,6 +382,7 @@ impl Default for Field {
     fn default() -> Self {
         Field {
             pick: None,
+            key: None,
             inversion: 0,
             borrow: None,
             rule: Rule::Snap,
@@ -1046,6 +1051,7 @@ mod tests {
     fn the_field_saves_and_reads_back() {
         let f = Field {
             everywhere: true,
+            key: Some((7, "major".into())),
             pick: Some(Pick { degree: 4, kind: Kind::Thirteenth, mode: Some("minor".into()), abs: None }),
             inversion: 1,
             borrow: Some("minor".into()),

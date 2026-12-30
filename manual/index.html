@@ -1524,6 +1524,17 @@
 <p>Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless snap to scale is on. While the panel is open, drum and audio tracks are shown folded.</p>
 </section>
 
+<section id="key-modulate">
+<h4>Modulating to another key</h4>
+<p>The switch in the key panel sets what a click on a root or a scale does.</p>
+<ul>
+<li><b class="ui nb">project key</b> sets the key of the project, in which the notes are written.</li>
+<li><b class="ui nb">modulate</b> moves the tracks to the chosen key and scale. The notes and the key of the project stay as they are.</li>
+</ul>
+<p>A modulation is chosen like a chord. During playback it waits for the next beat or bar, depending on the setting <span class="nb"><b class="ui nb">timing</b>,</span> and it is not an undo step. It works with a chord or without one; the chord row then shows the chords of the new key. <b class="ui nb">back to</b> with the key returns to the key of the project.</p>
+<p>All tracks that use the key of the project and do not ignore the chords are moved, by the shorter way to the new root. The events lane keeps the modulation, so <a href="#parts-record">song parts</a> can be made of keys alone.</p>
+</section>
+
 <section id="key-override">
 <h4>A key for one instrument</h4>
 <p>The switch <b class="ui nb">overrides</b> below the name of a track in the inspector opens settings that replace those of the project for this track only: key, scale, grid, shuffle and chord role. Its light is on while at least one of them is set. Drum tracks have only grid and shuffle.</p>
@@ -1698,17 +1709,18 @@
 </section>
 <section class="chapter written" id="song-parts">
 <h3>Song parts</h3>
-<p>A song part is a chord progression with a length of its own. While it plays, the arrangement repeats and follows its chords, keys and scales. Parts are named A, B, C and so on.</p>
+<p>A song part is a sequence of chords, keys or both, with a length of its own. While it plays, the arrangement repeats and follows its chords, keys and scales. Parts are named A, B, C and so on.</p>
 
 <section id="parts-record">
 <h4>Making a part</h4>
 <p>A part is made from chords that were played, or from a progression row.</p>
 <ol>
-<li>Start playback and select chords in the chord row. The <a href="#events-lane">events lane</a> keeps them, and changes of key and scale too.</li>
-<li>Drag over these chords in the events lane. The upper half selects beats, the lower half bars. The section repeats.</li>
-<li>Click <span class="nb"><b class="ui nb">apply</b>.</span> If the section contains only chords, they become the next part. Otherwise, select <span class="nb"><b class="ui nb">chords → part A</b>;</span> the entry has the letter of the next part.</li>
+<li>Start playback and select chords in the chord row, or keys with <a href="#key-modulate">modulate</a> in the key panel. The <a href="#events-lane">events lane</a> keeps both.</li>
+<li>Drag over these chords or keys in the events lane. The upper half selects beats, the lower half bars. The section repeats.</li>
+<li>Click <span class="nb"><b class="ui nb">apply</b>.</span> If the section contains only chords and keys, they become the next part. Otherwise, select <span class="nb"><b class="ui nb">chords → part A</b>;</span> the entry has the letter of the next part.</li>
 </ol>
-<p>Making the part is one undo step. The arrow at a progression row makes a part as well.</p>
+<p>Making the part is one undo step. The arrow at a progression row makes a part as well, and so does <b class="ui nb">+ part</b> in <a href="#parts-tab">Parts and structures</a>.</p>
+<p>A part without chords is shown by its keys.</p>
 </section>
 
 <section id="parts-play">
@@ -1718,7 +1730,7 @@
 <li>During playback, the part starts at the next bar, or as set by <span class="nb"><b class="ui nb">timing</b>.</span></li>
 <li>When stopped, playback starts at once.</li>
 <li>The cross beside the parts, or <kbd>alt</kbd> and the key at the left of <span class="nb"><kbd>1</kbd>,</span> stops the part. The arrangement continues without chords.</li>
-<li>Choosing a chord by hand also stops the part.</li>
+<li>Choosing a chord or a modulation by hand also stops the part.</li>
 </ul>
 <p>A right-click offers <b class="ui nb">rename</b> and <span class="nb"><b class="ui nb">delete</b>.</span></p>
 </section>
@@ -1734,6 +1746,8 @@
 <ul>
 <li>Drag chords from the matrix or the scratchpad into a part or row, or from one to another. Length and transition are kept.</li>
 <li>Click a chord to hear it and to give it its own transition (see <a href="#chord-transition">Transitions</a>).</li>
+<li><b class="ui nb">+ part</b> adds a part as long as the arrangement, in the key and with the chord chosen now.</li>
+<li>The plus at a part adds a bar in the key chosen now, without a chord.</li>
 <li><b class="ui nb">+ row</b> and <b class="ui nb">+ structure</b> add an element. The arrow at a row makes it a part.</li>
 <li>The small curve at a part shows how many automations are tied to it. A click lists them.</li>
 </ul>

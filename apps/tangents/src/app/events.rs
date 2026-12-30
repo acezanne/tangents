@@ -300,21 +300,21 @@ impl Tangents {
         self.events_refresh();
     }
 
-    /// The key or scale changed.
-    pub(super) fn events_key(&mut self) {
+    /// The project's key or scale changed; `before` sounded until then.
+    pub(super) fn events_key(&mut self, before: Sounding) {
         if !self.events.mem.is_on(Cat::Chords) {
             return;
         }
         let b = self.events_beat();
         let secs = self.events_secs();
-        let (root, mode) = self.studio.key();
+        // (A modulation chosen by hand sounds on.)
+        let (root, mode) = self.hand_key();
         if self.events.mem.chords.ring.is_empty() {
-            // The first thing kept: what sounded, in the new key.
-            let s = Sounding { pick: self.projects.meta.chords.pick.clone(), root, mode: mode.clone(), own: None };
-            self.events.mem.chords.ring.push(b, secs, s);
-        } else {
-            self.events.mem.chords.key(b, secs, root, &mode);
+            // The first thing kept: what sounded until now, from a bar back.
+            let bar = self.events_bar().0;
+            self.events.mem.chords.ring.push(b - bar, secs, before);
         }
+        self.events.mem.chords.key(b, secs, root, &mode);
         self.events.mem.serial += 1;
         self.events_refresh();
     }
@@ -476,20 +476,19 @@ impl Tangents {
         let voicing = self.projects.meta.chords.voicing;
         let steps = self.events.mem.chords.steps(win.0, win.1);
         let first_key = steps.first().map(|s| (s.sound.root, s.sound.mode.clone()));
+        let home = self.studio.key();
+        let keyed = crate::model::sections::in_keys(steps.iter().map(|s| &s.sound), (home.0, &home.1));
         steps
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let (_, mut name) = super::sections::sounding_words(&s.sound, voicing);
-                if first_key.as_ref().is_some_and(|k| (k.0, &k.1) != (s.sound.root, &s.sound.mode)) {
-                    let root = crate::model::scales::NOTE_NAMES[usize::from(s.sound.root % 12)].to_lowercase();
-                    name = format!("{name} · {root} {}", s.sound.mode);
-                }
+                let first = first_key.as_ref().map(|k| (k.0, k.1.as_str()));
+                let name = super::sections::stretch_words(&s.sound, voicing, keyed, first);
                 let to = steps.get(i + 1).map_or(end.max(s.at), |n| n.at);
                 ChordSpan {
                     from: s.at.max(win.0) - win.0,
                     to: to.min(win.1) - win.0,
-                    ink: self.sounding_ink(&s.sound),
+                    ink: self.stretch_ink(&s.sound, keyed),
                     name,
                     tones: self.sounding_tones(&s.sound),
                 }
@@ -703,7 +702,18 @@ impl Tangents {
 
     /// The chords of the loop as a part's steps (none: no chords in it).
     fn events_loop_steps(&self, r: Region) -> Vec<crate::model::sections::Step> {
-        if self.events.mem.is_on(Cat::Chords) { self.events.mem.chords.part(r) } else { Vec::new() }
+        if !self.events.mem.is_on(Cat::Chords) {
+            return Vec::new();
+        }
+        let steps = self.events.mem.chords.part(r);
+        if !steps.is_empty() || self.events_loop_more(r) {
+            return steps;
+        }
+        // Nothing changed there: what sounded all through it (before the first thing kept, that;
+        // with nothing kept, what does now), so a part in the key it began in can be made too.
+        let first = self.events.mem.chords.ring.first().map(|s| s.v.clone());
+        let sound = first.unwrap_or_else(|| self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding()));
+        vec![crate::model::sections::Step { at: 0.0, sound }]
     }
 
     /// ✓: the loop applied. Only chords in it: they become the next part (one undo step); more

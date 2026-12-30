@@ -104,6 +104,10 @@ impl<T> Ring<T> {
         self.items.iter()
     }
 
+    pub fn first(&self) -> Option<&Stamped<T>> {
+        self.items.front()
+    }
+
     pub fn last(&self) -> Option<&Stamped<T>> {
         self.items.back()
     }

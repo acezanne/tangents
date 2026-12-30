@@ -1182,3 +1182,90 @@ fn a_tiny_dot_is_bright_where_something_came_and_faint_where_off() {
     let _ = a.update(Message::Events(EventsMsg::Toggle(Cat::Notes.index())));
     assert_eq!(a.events_dot_ink(Cat::Notes), theme::fade(theme::text_faint(), 0.5));
 }
+
+/// Two parts without a chord, a modulation apart, and a structure of them: made from the lane as
+/// chords are, they move the notes from the key they are written in, which stays the project's.
+#[test]
+fn key_changes_alone_make_parts_and_structures_as_chords_do() {
+    use crate::app::key_panel::KeyMsg;
+    use crate::app::sections::SectionMsg;
+    use crate::model::structures::{Item, PartRef, Structure};
+    let mut a = rig();
+    let mut field = a.projects.meta.chords.clone();
+    field.timing = crate::model::chords::Timing::Bar;
+    a.projects.set_chords(field);
+    let lead = a.studio.synth;
+    let c4 = |a: &Tangents, b: f64| a.chords.maps.map(lead, 60, true, Some(F0 + (b * a.samples_per_beat()).round() as i64));
+    let undo = a.studio.engine.undo_history().len();
+    let _ = a.update(Message::KeyPanel(KeyMsg::Toggle));
+    let _ = a.update(Message::KeyPanel(KeyMsg::Modulate(true)));
+    at(&mut a, 6.5);
+    let _ = a.update(Message::KeyPanel(KeyMsg::Root(9)));
+    assert_eq!(a.studio.key(), (0, "major".into()), "the notes are still written in c");
+    assert_eq!(a.studio.engine.undo_history().len(), undo, "no undo step, as a chord");
+    assert_eq!((c4(&a, 7.9), c4(&a, 8.0)), (60, 57), "it comes in on the bar");
+    at(&mut a, 16.0);
+    // (The bar before the change was in c: nothing had been kept there.)
+    for (from, to) in [(4.0, 8.0), (8.0, 12.0)] {
+        a.events.region = Some(Region { from, to, unit: 4.0 });
+        let _ = a.update(Message::Events(EventsMsg::Apply));
+    }
+    let keys: Vec<Vec<(f64, u8)>> = a.projects.meta.sections.iter().map(|s| s.steps.iter().map(|s| (s.at, s.sound.root)).collect()).collect();
+    assert_eq!(keys, [vec![(0.0, 0)], vec![(0.0, 9)]]);
+    assert!(a.events.body.chords.iter().any(|c| c.name == "a major" && c.ink.is_some()), "the lane shows the key");
+    // Each played, and both in a structure; then stopped: in the project's key again.
+    let heard = |a: &mut Tangents, m: SectionMsg, b: f64| {
+        let _ = a.update(Message::Section(m));
+        [b + 4.0, b + 8.0].map(|b| {
+            at(a, b - 0.05);
+            at(a, b);
+            c4(a, b)
+        })
+    };
+    assert_eq!(heard(&mut a, SectionMsg::Play(1), 16.0), [60, 60]);
+    assert_eq!(heard(&mut a, SectionMsg::Play(2), 24.0), [57, 57]);
+    let items = [1, 2].map(|id| Item { part: PartRef::Part(id), times: 1 }).to_vec();
+    a.projects.set_structures(vec![Structure { id: 1, name: "structure 1".into(), items }]);
+    assert_eq!(heard(&mut a, SectionMsg::PlayStructure(1), 32.0), [60, 57]);
+    let _ = a.update(Message::Section(SectionMsg::Cancel));
+    assert_eq!(c4(&a, 48.0), 60);
+}
+
+#[test]
+fn a_key_chosen_by_hand_stops_a_part_and_a_chord_is_chosen_in_it() {
+    use crate::app::sections::SectionMsg;
+    let mut a = rig();
+    let _ = a.update(Message::Section(SectionMsg::New));
+    let _ = a.update(Message::Section(SectionMsg::Play(1)));
+    assert_eq!(a.part_playing(), Some(1));
+    let to = |a: &mut Tangents, k: Option<(u8, &str)>| {
+        let _ = a.update(Message::Chords(ChordMsg::Modulate(k.map(|k| (k.0, k.1.to_string())))));
+    };
+    to(&mut a, Some((7, "major")));
+    assert_eq!(a.part_playing(), None);
+    pick(&mut a, Some(0));
+    assert_eq!(a.chosen_abs().map(|c| c.root), Some(7), "I of g");
+    // A part gets a stretch in it; an undo takes it out.
+    let _ = a.update(Message::Section(SectionMsg::AddKey(1)));
+    let steps = |a: &Tangents| a.projects.meta.sections[0].steps.iter().map(|s| (s.at, s.sound.root, s.sound.pick.is_some())).collect::<Vec<_>>();
+    assert_eq!(steps(&a), [(0.0, 0, false), (32.0, 7, false)]);
+    let _ = a.update(Message::Undo);
+    assert_eq!(steps(&a).len(), 1);
+    // The project's own key is no modulation, chosen here or as the project's.
+    to(&mut a, Some((0, "major")));
+    assert_eq!(a.projects.meta.chords.key, None);
+    to(&mut a, Some((7, "major")));
+    let _ = a.update(Message::SetRoot(7));
+    assert_eq!(a.projects.meta.chords.key, None);
+}
+
+/// A change of the project's key keeps what sounded before it.
+#[test]
+fn the_first_change_of_the_projects_key_leaves_the_bars_before_it_in_the_old_one() {
+    let mut a = rig();
+    at(&mut a, 8.0);
+    let _ = a.update(Message::SetRoot(7));
+    at(&mut a, 12.0);
+    let root = |a: &Tangents, from: f64| a.events_loop_steps(Region { from, to: from + 4.0, unit: 4.0 }).iter().map(|s| s.sound.root).collect::<Vec<_>>();
+    assert_eq!((root(&a, 4.0), root(&a, 8.0)), (vec![0], vec![7]));
+}

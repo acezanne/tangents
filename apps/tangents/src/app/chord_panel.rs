@@ -503,7 +503,7 @@ impl Tangents {
     /// The key the panel reads the matrix in: the active instrument's (its root, the mode
     /// borrowed or its own).
     pub(super) fn panel_key(&self) -> (u8, String) {
-        let (root, mode) = self.key_of_active();
+        let (root, mode) = self.chord_key();
         (root, self.projects.meta.chords.borrow.clone().unwrap_or(mode))
     }
 
@@ -512,9 +512,9 @@ impl Tangents {
         self.chord_scale().and_then(|s| s.chord(degree, kind, self.chord_set().voicing)).map(|c| Abs::of(&c))
     }
 
-    /// The chord sounding now, absolute (in the active instrument's key).
+    /// The chord sounding now, absolute (in the key the active instrument hears).
     pub(super) fn chosen_abs(&self) -> Option<Abs> {
-        let (root, mode) = self.key_of_active();
+        let (root, mode, _) = self.heard_key(self.studio.synth);
         self.sounding_pick().and_then(|p| p.absolute(root, &mode, self.chord_set().voicing))
     }
 
@@ -1267,7 +1267,7 @@ impl Tangents {
 
     fn options_note(&self) -> &'static str {
         let field = self.shown_set();
-        let (root, mode) = self.key_of_active();
+        let (root, mode, _) = self.heard_key(self.studio.synth);
         let chosen = self.sounding_pick().and_then(|p| chords::realise(p, root, &mode, field.voicing));
         if field.rule != Rule::Shift && chosen.as_ref().is_some_and(|(s, c)| s.covered_by(c)) {
             "every scale note is a chord tone: snap changes nothing"
@@ -1481,6 +1481,8 @@ impl Tangents {
                 self.projects.set_lane_scratch(true);
             } else if p == "parts" {
                 self.look_parts();
+            } else if p == "keyed" {
+                self.look_keyed();
             } else if p == "tied" {
                 self.chords.panel.auto_open = Some(1);
             } else if p == "global" {
