@@ -25,6 +25,11 @@ tg-synth plays up to 16 notes at once. Two oscillators are mixed and go through 
 | [pitch], [detune] | The pitch of oscillator 2 in semitones and in cents
 | [mix] | The balance of the oscillators
 | [level] | The output level
+| [clean], [ladder] | The type of the filter. Clean adds nothing of its own. The ladder saturates, keeps its low end, and sounds by itself at full resonance.
+| [12], [24 db] | How steeply the filter falls above the cutoff, per octave
+| [drive] | How hard the ladder is driven. It is shown when [ladder] is selected.
+| [sub] | A square wave one octave below oscillator 1
+| [drift] | Small movements of pitch and cutoff, different for each note
 | [filter env], [amp env] | Attack, decay, sustain and release for the filter and the volume
 
 == tg-mid | tg-mid
