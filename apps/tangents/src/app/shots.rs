@@ -338,7 +338,7 @@ fn panel(app: &mut Tangents, scene: Scene) {
             if let Some(id) = fx("limit").or_else(|| fx("comp")) {
                 let _ = app.dispatch(Message::Mix(MixMsg::AddFx(id)));
             }
-            app.view.fx_open = None;
+            app.view.fx_open.clear();
         }
         Scene::PanelFxMenu => {
             let _ = app.dispatch(Message::Mix(MixMsg::Tab(Channel::Drums)));
@@ -351,7 +351,7 @@ fn panel(app: &mut Tangents, scene: Scene) {
                     let _ = app.dispatch(Message::Mix(MixMsg::AddFx(id)));
                 }
             }
-            app.view.fx_open = Some(1);
+            app.view.fx_open = [1].into();
             app.view.synth_open = true;
         }
     }

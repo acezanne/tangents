@@ -49,7 +49,7 @@ fn effects_go_to_their_section_and_the_brick_stays_in_the_mastering() {
     let (mut a, _d) = app();
     send(&mut a, MixMsg::AddFx("eq_1band".into()));
     assert_eq!(sections(&a.studio), of(&["eq_1band"], &["tg-brick"]), "an insert by default");
-    assert_eq!(a.view.fx_open, Some(0), "the new one is the one open");
+    assert_eq!(a.view.fx_open, [0].into(), "the new one is the one open");
     send(&mut a, MixMsg::AddMastering("saturator".into()));
     assert_eq!(sections(&a.studio), of(&["eq_1band"], &["tg-brick", "saturator"]));
     send(&mut a, MixMsg::AddFx("tg-brick".into()));

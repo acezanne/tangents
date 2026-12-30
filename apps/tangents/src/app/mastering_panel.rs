@@ -169,7 +169,7 @@ impl Tangents {
         Scoped::set_alt(&mut self.player, None);
         Scoped::set_alt(&mut self.meters, None);
         Scoped::set_alt(&mut self.fx_seen, None);
-        self.view.fx_open = None;
+        self.view.fx_open.clear();
         self.view.tuners.clear();
     }
 
@@ -355,7 +355,7 @@ impl Tangents {
         for m in [MixMsg::Tab(Channel::Main), MixMsg::AddFx("eq_1band".into()), MixMsg::AddMastering("trim".into())] {
             let _ = self.dispatch(Message::Mix(m));
         }
-        self.view.fx_open = None;
+        self.view.fx_open.clear();
         self.studio.main_inserts() == 1
     }
 }

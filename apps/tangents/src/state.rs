@@ -405,7 +405,10 @@ pub struct View {
     /// The descriptions unfolded under their info icons (see `ui::info`), by key. Not saved.
     pub info_open: std::collections::BTreeSet<&'static str>,
     pub pad: usize,
-    pub fx_open: Option<usize>,
+    /// The effects shown open, by slot (not those open until folded: see `Tangents::default_open`),
+    /// and the fx tab's round through its folds (see `app::fx_folds`). The view's, not saved.
+    pub fx_open: std::collections::BTreeSet<usize>,
+    pub fx_folds: Option<crate::app::fx_folds::Round>,
     /// The tg-stack panels whose tuner row is open (channel, slot): the view's, not saved.
     pub tuners: Vec<(crate::model::mix::Channel, usize)>,
     /// The tg-basics shown on their send side (see `app::basics::Path`), by channel and slot.
@@ -517,7 +520,8 @@ impl Default for View {
             peek: crate::app::inspector_tabs::Peek::default(),
             info_open: std::collections::BTreeSet::new(),
             pad: 0,
-            fx_open: None,
+            fx_open: std::collections::BTreeSet::new(),
+            fx_folds: None,
             tuners: Vec::new(),
             basics_send: Vec::new(),
             chain_b: Vec::new(),

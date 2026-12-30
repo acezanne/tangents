@@ -120,14 +120,17 @@ fn the_section_switch_is_laid_out_in_thirds() {
         let p = look.app.room_panel_rect();
         assert!(x0 >= p.x && x0 + w <= p.x + p.width, "{size}: the row inside the panel: {x0}, {w} in {p:?}");
         assert!(w > p.width - place::CHROME - 20.0, "{size}: the row across the column: {w} in {}", p.width);
-        // Each word's third is a target; between them, both, where two columns fit.
+        // Each word is a target; between them, both, where two columns fit.
         let mut to = |x: f32| {
             look.step(&format!("click={x},{}", l.center_y())).unwrap();
             look.settle(&[]);
             look.app.room.panel.rest
         };
         assert_eq!([to(r.center_x()), to(l.center_x())], [Rest::Right, Rest::Left], "{size}");
-        assert_eq!(to((l.center_x() + r.center_x()) / 2.0), if size == "960x640" { Rest::Left } else { Rest::Middle });
+        let mid = (l.center_x() + r.center_x()) / 2.0;
+        // (Where they do not, each tab is one up to the crossing.)
+        let want = if size == "960x640" { [Rest::Right, Rest::Left] } else { [Rest::Middle; 2] };
+        assert_eq!([to(mid + 10.0), to(mid - 10.0)], want, "{size}");
     }
 }
 

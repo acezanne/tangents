@@ -197,7 +197,7 @@ fn count(s: &Seen, word: &str) -> usize {
 
 #[test]
 fn the_sound_tab_has_the_sound_and_the_fx_tab_the_effects_for_every_kind_of_track() {
-    let Some(mut look) = window("1440x900") else {
+    let Some(mut look) = window(LOW) else {
         eprintln!("no GPU: skipped");
         return;
     };
@@ -227,7 +227,8 @@ fn the_sound_tab_has_the_sound_and_the_fx_tab_the_effects_for_every_kind_of_trac
         let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
         let s = seen(&mut look);
         assert_eq!(count(&s, sound_word), 0, "{setup}: not in the fx tab");
-        assert!(count(&s, "FX") == 1 && count(&s, "fx") >= 1, "{setup}: the effects' chooser under the tab");
+        assert_eq!((count(&s, "FX"), count(&s, "add fx")), (1, 1), "{setup}: the effects' chooser under the tab");
+        assert_eq!(count(&s, "fx"), usize::from(setup == "msg=inspect:drums"), "{setup}: a caption only beside the chains' switch");
         assert_eq!(count(&s, "tg-space"), usize::from(with_fx), "{setup}: its effect, once");
         // Two columns: both, each once, each in its own scrollable.
         let _ = look.app.update(Message::Insp(InspMsg::TwoColumns));
@@ -619,7 +620,7 @@ fn in_two_columns_the_switch_spans_both_and_each_word_is_centred_over_its_column
     let centre = |c: Rectangle| c.x + (c.width - R) / 2.0;
     assert!((word("INSTRUMENT").center_x() - centre(left)).abs() < 1.5, "INSTRUMENT over the sound column: {} vs {}", word("INSTRUMENT").center_x(), centre(left));
     assert!((word("FX").center_x() - centre(right)).abs() < 1.5, "FX over the fx column: {} vs {}", word("FX").center_x(), centre(right));
-    assert_eq!(count(&s, "fx"), 1, "no heading over the fx column: only the chain's own caption");
+    assert_eq!(count(&s, "fx"), 0, "no heading over the fx column");
 }
 
 #[test]
@@ -724,36 +725,145 @@ fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_waves_level_by_mi
     assert_eq!(order, Some(vec!["osc2_semitones", "osc2_detune", "osc_mix", "level"]), "level next to mix");
 }
 
-/// In the window: each word's whole third is a target, the middle one is none; no tip on any.
+/// In the window: a tab is a target over all of it, from the panel's edge to the crossing.
 #[test]
-fn each_third_of_the_tabs_is_a_target_over_its_whole_area() {
+fn each_tab_is_a_target_over_its_whole_area() {
     use crate::ui::section_tabs::HEIGHT;
-    let Some(mut look) = window("1440x900") else {
+    let Some(mut look) = window(LOW) else {
         eprintln!("no GPU: skipped");
         return;
     };
-    let _ = look.app.update(Message::Insp(InspMsg::Tab(InspTab::Fx)));
-    let s = seen(&mut look);
-    let (l, r) = (*find(&s, "INSTRUMENT").unwrap_or_else(|| panic!("INSTRUMENT")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
-    let y = l.center_y();
-    let mid = (l.center_x() + r.center_x()) / 2.0;
-    for x in [l.center_x(), mid, r.center_x()] {
-        step(&mut look, &format!("move={x},{y}"));
-        assert!(!look.texts().iter().any(|t| t.contains("sound or fx")), "no tip at {x}");
+    for two in [false, true] {
+        let ends = |look: &mut Look| {
+            if two {
+                insp(&mut look.app, InspMsg::Columns(true));
+            }
+            let s = seen(look);
+            let (l, r) = (*find(&s, "INSTRUMENT").unwrap_or_else(|| panic!("INSTRUMENT")), *find(&s, "FX").unwrap_or_else(|| panic!("FX")));
+            let x0 = look.app.view.window_w - crate::ui::theme::OUTER - look.app.view.pane_w;
+            (l, r, x0, x0 + look.app.view.pane_w)
+        };
+        let (l, r, x0, x1) = ends(&mut look);
+        // (The panel's own edge, a drag's, takes the first points.)
+        let mid = if two { (x0 + x1) / 2.0 } else { (l.center_x() + r.center_x()) / 2.0 };
+        for (x, y) in [(x0 + 12.0, 0.0), (l.center_x(), HEIGHT / 2.0 - 2.0), (mid - 14.0, 0.0)] {
+            ends(&mut look);
+            insp(&mut look.app, InspMsg::Tab(InspTab::Fx));
+            look.settle(&[]);
+            step(&mut look, &format!("click={x},{}", l.center_y() + y));
+            assert_eq!(look.app.insp_rest(), Rest::Left, "two {two}: the left tab at {x}");
+        }
+        for (x, y) in [(mid + 14.0, 0.0), (r.center_x(), 2.0 - HEIGHT / 2.0), (x1 - 12.0, 0.0)] {
+            ends(&mut look);
+            insp(&mut look.app, InspMsg::Tab(InspTab::Sound));
+            look.settle(&[]);
+            step(&mut look, &format!("click={x},{}", l.center_y() + y));
+            assert_eq!(look.app.insp_rest(), Rest::Right, "two {two}: the right tab at {x}");
+        }
     }
-    // Off the words, near the row's foot and top.
-    step(&mut look, &format!("click={},{}", l.x - 4.0, y + HEIGHT / 2.0 - 2.0));
-    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Left, InspTab::Sound), "the left third");
-    step(&mut look, &format!("click={},{}", r.x + r.width + 25.0, y - HEIGHT / 2.0 + 2.0));
-    assert_eq!((look.app.insp_rest(), look.app.view.insp_tab), (Rest::Right, InspTab::Fx), "the right third");
-    step(&mut look, &format!("click={},{}", mid - 20.0, y + 4.0));
-    assert!(!look.app.two_cols() && look.app.insp_rest() == Rest::Right, "between them: nothing");
-    step(&mut look, "msg=insp:two");
-    // A word over its column: that side alone again.
+}
+
+// ---- sound over fx, and the fx tab's round of folds ------------------------------------------
+
+/// Too low for sound and fx one over the other; high enough for both, their effects folded.
+const LOW: &str = "1440x640";
+const HIGH: &str = "1440x1500";
+
+/// The inspected channel's effects: open or not.
+fn folds(a: &Tangents) -> Vec<bool> {
+    a.chain_shown(a.tab()).iter().map(|f| a.fx_shown_open(a.tab(), f.slot)).collect()
+}
+
+#[test]
+fn a_high_panel_has_sound_over_fx_until_they_do_not_fit() {
+    let Some(mut look) = window(LOW) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for fx in ["tg-space", "tg-dub", "tg-chop"] {
+        step(&mut look, &format!("msg=add-fx:i0:{fx}"));
+    }
+    step(&mut look, "msg=inspect:i0");
+    look.app.view.fx_open.clear();
+    let shows = |look: &mut Look| {
+        let s = seen(look);
+        (count(&s, "oscillators") == 1, count(&s, "tg-dub") == 1)
+    };
+    insp(&mut look.app, InspMsg::Tab(InspTab::Sound));
+    assert_eq!(shows(&mut look), (true, false), "low: the tab's alone");
+    step(&mut look, &format!("size={HIGH}"));
+    assert_eq!(shows(&mut look), (true, true), "high: both");
     let s = seen(&mut look);
-    let l = *find(&s, "INSTRUMENT").unwrap_or_else(|| panic!("INSTRUMENT"));
-    step(&mut look, &format!("click={},{}", l.center_x(), l.center_y()));
-    assert_eq!((look.app.insp_rest(), look.app.two_cols()), (Rest::Left, false));
+    let y = |w: &str| find(&s, w).unwrap_or_else(|| panic!("{w}")).center_y();
+    assert!(y("INSTRUMENT") < y("oscillators") && y("oscillators") < y("FX") && y("FX") < y("tg-dub"), "each under its own head");
+    // The fx's head: all folded already, so all open; they do not fit then: the tabs, on fx (the
+    // side the press was in).
+    let fx = *find(&s, "FX").unwrap_or_else(|| panic!("FX"));
+    step(&mut look, &format!("click={},{}", fx.center_x() - 80.0, fx.center_y()));
+    assert_eq!(folds(&look.app), [true; 3]);
+    assert_eq!((shows(&mut look), look.app.view.insp_tab), ((false, true), InspTab::Fx));
+    let s = seen(&mut look);
+    let (l, r) = row_centres(&s, "INSTRUMENT", "FX").unwrap_or_else(|| panic!("the tabs in one row"));
+    assert!(l < r);
+    // Back as they were: both again.
+    let fx = *find(&s, "FX").unwrap_or_else(|| panic!("FX"));
+    step(&mut look, &format!("click={},{}", fx.center_x(), fx.center_y()));
+    assert_eq!(folds(&look.app), [false; 3]);
+    assert_eq!(shows(&mut look), (true, true));
+    // Main has its own two, and no tabs.
+    step(&mut look, "msg=tab:main");
+    let s = seen(&mut look);
+    assert_eq!((count(&s, "FX"), count(&s, "inserts"), count(&s, "aux sends")), (0, 1, 1));
+}
+
+/// In the window: the sections stay as they stand while a press is held, whatever the heights.
+#[test]
+fn a_held_press_keeps_both_sections_in_their_places() {
+    let Some(mut look) = window(HIGH) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    for fx in ["tg-space", "tg-dub", "tg-chop"] {
+        step(&mut look, &format!("msg=add-fx:i0:{fx}"));
+    }
+    step(&mut look, "msg=inspect:i0");
+    look.app.view.fx_open.clear();
+    let both = |look: &mut Look| {
+        let s = seen(look);
+        count(&s, "oscillators") == 1 && count(&s, "tg-dub") == 1
+    };
+    assert!(both(&mut look));
+    let at = seen(&mut look);
+    let fx = *find(&at, "add fx").unwrap_or_else(|| panic!("add fx"));
+    let _ = look.press_messages(iced::Point::new(fx.center_x(), fx.center_y()));
+    look.app.view.fx_open = look.app.chain_shown(Channel::Inst(0)).iter().map(|f| f.slot).collect();
+    assert!(both(&mut look), "held: as they stood");
+    look.release_away();
+    assert!(!both(&mut look), "let go: the tabs");
+}
+
+/// The fx tab clicked while it shows: all folded, all open, as before (tg-basics, kept with the
+/// project, too); a click that comes from the other tab only shows it.
+#[test]
+fn the_fx_tab_clicked_again_goes_round_its_effects_folds() {
+    let mut a = laid_out(1600.0);
+    for fx in ["tg-basics", "tg-space", "tg-dub"] {
+        let _ = a.update(Message::Mix(MixMsg::AddFx(fx.into())));
+    }
+    insp(&mut a, InspMsg::Tab(InspTab::Sound));
+    let was = folds(&a);
+    assert!(was.contains(&true) && was.contains(&false), "{was:?}");
+    insp(&mut a, InspMsg::Show(InspTab::Fx));
+    assert_eq!(folds(&a), was, "shown, no more");
+    let (none, all) = (vec![false; was.len()], vec![true; was.len()]);
+    for want in [&none, &all, &was, &none, &all] {
+        insp(&mut a, InspMsg::Show(InspTab::Fx));
+        assert_eq!(&folds(&a), want);
+    }
+    // One folded by hand leaves the others open.
+    let slot = a.chain_shown(a.tab())[1].slot;
+    let _ = a.update(Message::Mix(MixMsg::Expand(slot)));
+    assert_eq!(folds(&a).iter().filter(|o| **o).count(), was.len() - 1);
 }
 
 /// A project from when the voice was a row of its own: its hotspot is the oscillators' (once),

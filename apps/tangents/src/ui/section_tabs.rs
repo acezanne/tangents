@@ -4,15 +4,18 @@
 //! closed all round, on the secondary background, and the chosen one is open to what is under
 //! it. Both sections shown side by side: each tab's line comes down to the crossing, no ground.
 //!
-//! A click on a word's third chooses its side; the middle one is only room, or (`Tabs::both`)
-//! chooses both. The lines are only drawn, from edge to edge of the room given. The words are the
+//! A click anywhere on a tab, up to the crossing, chooses its side; with `Tabs::both` the middle
+//! third chooses both. The lines are only drawn, from edge to edge of the room given. The words are the
 //! one place the app's labels are not lowercase.
+//!
+//! One section over another ([`head`]): its word in the middle under a line across.
 //!
 //! More than two ([`many`]): the same lines, the chosen one's sweeping down on both its sides.
 //!
 //! Used by the inspector (`app::inspector_tabs`), the settings (`app::settings_panel`) and the piano room's panel
 //! (`app::piano_room::panel`), with the same room over them ([`ABOVE`]).
 
+use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::widget::{button, container, row, space, text};
@@ -21,6 +24,8 @@ use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Renderer, Them
 /// The words' row's height, and their size (capitals: a little smaller than the text round them).
 pub const HEIGHT: f32 = 26.0;
 const WORDS: f32 = theme::TEXT_SM - 1.0;
+/// The whole row's height.
+const ROW_H: f32 = HEIGHT + 2.0 * PAD[0];
 /// The room over the tabs.
 pub const ABOVE: f32 = 2.0 * theme::CARD_GAP;
 /// The row's padding round its words (above and below, at the ends).
@@ -29,6 +34,9 @@ const PAD: [f32; 2] = [1.0, 6.0];
 const REACH: f32 = 28.0;
 /// The id of [`over`]'s row (what the window's geometry tests measure).
 pub const ROW_ID: &str = "section-tabs.row";
+/// A word's mark's size, and the room before it.
+const MARK: f32 = 12.0;
+const MARK_GAP: f32 = 6.0;
 /// A word's cell in [`over`] (its word centred in it).
 const WORD_CELL: f32 = 96.0;
 
@@ -50,19 +58,53 @@ pub struct Tabs<'a> {
     pub rest: Rest,
     /// A click between the words chooses both.
     pub both: bool,
+    /// An icon after the right one's word (which keeps its place).
+    pub mark: Option<Icon>,
 }
 
 /// The tabs' words in thirds of the row: each centred in its own, the middle one between them.
-pub fn thirds<'a, M: Clone + 'a>(t: Tabs<'a>, on: impl Fn(Rest) -> M) -> Element<'a, M> {
-    container(parts(t, [(Length::FillPortion(1), 0.0); 2], on)).padding(PAD).into()
+/// `reach`: how far the tabs go on past the row's ends, as targets too.
+pub fn thirds<'a, M: Clone + 'a>(t: Tabs<'a>, reach: (f32, f32), on: impl Fn(Rest) -> M) -> Element<'a, M> {
+    if t.both {
+        return container(parts(t, [(Length::FillPortion(1), 0.0); 2], on)).padding(PAD).into();
+    }
+    let cell = (Length::FillPortion(2), Length::FillPortion(1), 0.0);
+    container(whole(&t, [cell; 2], (reach.0 + PAD[1], reach.1 + PAD[1]), on)).padding([0.0, PAD[1]]).into()
 }
 
-/// The tabs' words across two columns, `left` and `right` wide: each centred over its own. A
-/// word's target runs from the row's end to the middle.
-pub fn over<'a, M: Clone + 'a>(t: Tabs<'a>, left: f32, right: f32, on: impl Fn(Rest) -> M) -> Element<'a, M> {
+/// The two tabs, each a target over its whole half of the row and `reach` past its end. A word
+/// is centred in its cell, `cells[i].0` wide, `cells[i].2` in from the row's end; the rest of its
+/// half is `cells[i].1`.
+fn whole<'a, M: Clone + 'a>(t: &Tabs<'a>, cells: [(Length, Length, f32); 2], reach: (f32, f32), on: impl Fn(Rest) -> M) -> Element<'a, M> {
+    let half = |w: &str, r: Rest, (cell, rest, lead): (Length, Length, f32)| -> Element<'a, M> {
+        let mark = t.mark.filter(|_| r == Rest::Right);
+        let word = container(worded(w, ink(t, r), mark)).center_x(cell).center_y(Length::Fill);
+        let (words, pad, out) = if r == Rest::Left {
+            (row![word, space().width(rest)], Padding { left: reach.0 + lead, ..Padding::ZERO }, Padding { left: -reach.0, ..Padding::ZERO })
+        } else {
+            (row![space().width(rest), word], Padding { right: reach.1 + lead, ..Padding::ZERO }, Padding { right: -reach.1, ..Padding::ZERO })
+        };
+        let tab = button(words).padding(pad).width(Length::Fill).height(ROW_H).style(bare).on_press(on(r));
+        container(tab).padding(out).width(Length::FillPortion(1)).into()
+    };
+    row![half(t.left, Rest::Left, cells[0]), half(t.right, Rest::Right, cells[1])].into()
+}
+
+/// A section's head where the sections stand one over the other: `w` (and its mark) in the
+/// middle of the room between the `pad`s, a line across over it, the whole of it the target
+/// `on` (None: none). As high as the tabs' row.
+pub fn head<'a, M: Clone + 'a>(w: &str, mark: Option<Icon>, pad: (f32, f32), on: Option<M>) -> Element<'a, M> {
+    let words = container(worded(w, theme::text(), mark)).center(Length::Fill);
+    let b = button(words).padding(Padding { left: pad.0, right: pad.1, ..Padding::ZERO }).width(Length::Fill).height(ROW_H).style(bare).on_press_maybe(on);
+    under(b.into(), Lines { n: 1, chosen: Some(0), pad: (0.0, 0.0) })
+}
+
+/// The tabs' words across two columns, `left` and `right` wide: each centred over its own.
+/// `reach` as [`thirds`]'.
+pub fn over<'a, M: Clone + 'a>(t: Tabs<'a>, left: f32, right: f32, reach: (f32, f32), on: impl Fn(Rest) -> M) -> Element<'a, M> {
     let lead = |col: f32| (col / 2.0 - WORD_CELL / 2.0).max(0.0);
-    let cell = |col: f32| (Length::Fixed(lead(col) + WORD_CELL), lead(col));
-    container(parts(t, [cell(left), cell(right)], on)).padding([PAD[0], 0.0]).width(Length::Fill).id(iced::advanced::widget::Id::new(ROW_ID)).into()
+    let cell = |col: f32| (Length::Fixed(WORD_CELL), Length::Fill, lead(col));
+    container(whole(&t, [cell(left), cell(right)], reach, on)).width(Length::Fill).id(iced::advanced::widget::Id::new(ROW_ID)).into()
 }
 
 /// The tabs in a room `w` wide with their lines, crossing `cross` into it: a word each side of
@@ -85,11 +127,23 @@ fn parts<'a, M: Clone + 'a>(t: Tabs<'a>, cells: [(Length, f32); 2], on: impl Fn(
 
 /// The word of side `r` in its cell.
 fn word<'a, M: Clone + 'a>(t: &Tabs<'a>, w: &str, r: Rest, (width, out): (Length, f32), on: &impl Fn(Rest) -> M) -> Element<'a, M> {
-    // The other side's word dim (readable, not faint: it is a choice, not disabled).
-    let ink = if t.rest == r || t.rest == Rest::Middle { theme::text() } else { theme::text_dim() };
-    let words = container(text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None)).center(Length::Fill);
+    let words = container(worded(w, ink(t, r), None)).center(Length::Fill);
     let pad = if r == Rest::Left { Padding { left: out, ..Padding::ZERO } } else { Padding { right: out, ..Padding::ZERO } };
     button(words).padding(pad).width(width).height(HEIGHT).style(bare).on_press(on(r)).into()
+}
+
+/// The other side's word dim (readable, not faint: it is a choice, not disabled).
+fn ink(t: &Tabs<'_>, r: Rest) -> iced::Color {
+    if t.rest == r || t.rest == Rest::Middle { theme::text() } else { theme::text_dim() }
+}
+
+/// A word, and `mark` after it (as much room before it: the word stays in the middle).
+fn worded<'a, M: 'a>(w: &str, ink: iced::Color, mark: Option<Icon>) -> Element<'a, M> {
+    let words = text(label(w)).type_size(WORDS).color(ink).wrapping(text::Wrapping::None);
+    match mark {
+        Some(m) => row![space().width(MARK), words, icon(m, MARK, theme::text_dim())].spacing(MARK_GAP).align_y(Alignment::Center).into(),
+        None => words.into(),
+    }
 }
 
 /// A word as shown: in capitals.

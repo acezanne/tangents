@@ -432,9 +432,7 @@ impl Tangents {
             MixMsg::RemoveFx(slot) => {
                 let ch = self.tab();
                 self.remove_effect(ch, slot);
-                if self.view.fx_open == Some(slot) {
-                    self.view.fx_open = None;
-                }
+                self.view.fx_open.remove(&slot);
             }
             MixMsg::Bypass(slot) => {
                 let ch = self.tab();
@@ -449,10 +447,12 @@ impl Tangents {
                     self.contraption.open = None;
                 }
             }
-            MixMsg::Expand(slot) => match self.default_open(self.tab(), slot) {
-                Some(open) => self.set_folded(self.tab(), slot, open),
-                None => self.view.fx_open = if self.view.fx_open == Some(slot) { None } else { Some(slot) },
-            },
+            // Each on its own: the others stay as they are.
+            MixMsg::Expand(slot) => {
+                let open = self.fx_shown_open(self.tab(), slot);
+                self.view.fx_folds = None;
+                self.set_fx_open(self.tab(), &[(slot, !open)]);
+            }
             MixMsg::FxFilter(s) => self.view.fx_filter = s,
             MixMsg::FxEditor(slot) => {
                 let r = self.open_fx_editor(slot);
@@ -631,7 +631,7 @@ impl Tangents {
         });
         match added {
             Ok(slot) => {
-                self.view.fx_open = Some(slot);
+                self.view.fx_open = [slot].into();
                 self.con_show(super::contraption::Seat { ch, slot: Some(slot) });
                 // A plugin with a window of its own shows it at once.
                 if let Some(t) = self.studio.channel_track(ch) {
@@ -695,7 +695,7 @@ impl Tangents {
             return;
         }
         if self.view.tab != ch {
-            self.view.fx_open = None;
+            self.view.fx_open.clear();
         }
         match ch {
             Channel::Inst(i) => self.set_active(i),
@@ -895,14 +895,27 @@ impl Tangents {
         Some(!(self.projects.meta.folded.contains(&key) || (brick && self.projects.meta.brick_folded)))
     }
 
-    /// Folds or opens `ch`'s insert `slot` (see [`Self::default_open`]).
-    fn set_folded(&mut self, ch: Channel, slot: usize, folded: bool) {
+    /// Whether `ch`'s insert `slot` shows open in the inspector.
+    pub(super) fn fx_shown_open(&self, ch: Channel, slot: usize) -> bool {
+        self.default_open(ch, slot).unwrap_or_else(|| self.view.fx_open.contains(&slot))
+    }
+
+    /// Opens or folds `ch`'s inserts: each slot, whether it is to show open.
+    pub(super) fn set_fx_open(&mut self, ch: Channel, to: &[(usize, bool)]) {
         let Some(t) = self.studio.channel_track(ch) else { return };
         let mut set = self.projects.meta.folded.clone();
-        if folded {
-            set.insert(fold_key(t, slot));
-        } else {
-            set.remove(&fold_key(t, slot));
+        let mut kept = false;
+        for &(slot, open) in to {
+            // (Those open until folded are kept with the project: see `default_open`.)
+            match (self.default_open(ch, slot).is_some(), open) {
+                (true, true) => kept |= set.remove(&fold_key(t, slot)) || self.projects.meta.brick_folded,
+                (true, false) => kept |= set.insert(fold_key(t, slot)),
+                (false, true) => _ = self.view.fx_open.insert(slot),
+                (false, false) => _ = self.view.fx_open.remove(&slot),
+            }
+        }
+        if !kept {
+            return;
         }
         self.projects.set_folded(set);
         // The old switch (main's tg-brick) gives way to the set.
@@ -1363,11 +1376,11 @@ mod tests {
         assert!(a.studio.drum_param(level).unwrap() < -1.0);
         let fx = crate::mixer::builtin_effects()[0].id.clone();
         let _ = a.update(Message::Mix(MixMsg::AddFx(fx)));
-        assert_eq!((a.studio.effects(a.tab()).len(), a.view.fx_open), (1, Some(0)));
+        assert_eq!((a.studio.effects(a.tab()).len(), &a.view.fx_open), (1, &[0].into()));
         let _ = a.update(Message::Mix(MixMsg::Bypass(0)));
         assert!(a.studio.effects(a.tab())[0].bypass);
         let _ = a.update(Message::Mix(MixMsg::RemoveFx(0)));
-        assert!(a.studio.effects(a.tab()).is_empty() && a.view.fx_open.is_none());
+        assert!(a.studio.effects(a.tab()).is_empty() && a.view.fx_open.is_empty());
     }
 
     #[test]

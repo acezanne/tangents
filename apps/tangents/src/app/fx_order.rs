@@ -148,7 +148,7 @@ impl Tangents {
     fn follow_view(&mut self, t: TrackId, to: &[usize]) {
         let at = |slot: usize| to.get(slot).copied().unwrap_or(slot);
         if self.studio.channel_track(self.tab()) == Some(t) {
-            self.view.fx_open = self.view.fx_open.map(at);
+            self.view.fx_open = self.view.fx_open.iter().map(|s| at(*s)).collect();
         }
         let tracks: Vec<Option<TrackId>> = self.view.tuners.iter().map(|(ch, _)| self.studio.channel_track(*ch)).collect();
         for ((_, slot), track) in self.view.tuners.iter_mut().zip(tracks) {

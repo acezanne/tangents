@@ -129,10 +129,10 @@ mod tests {
         let mut a = app(Studio::new_project().unwrap());
         crate::app::scoped::Scoped::set_main(&mut a.projects, Projects::new(Some(store.clone()), ProjectFile::new("n".into(), 1), a.studio.engine.revision));
         let _ = a.update(Message::Mix(MixMsg::Tab(Channel::Main)));
-        assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open), (Some(true), None), "open, though not chosen");
+        assert_eq!((a.default_open(Channel::Main, 0), a.view.fx_open.is_empty()), (Some(true), true), "open, though not chosen");
         // Another effect opened beside it (an insert, before it) leaves it open.
         let _ = a.update(Message::Mix(MixMsg::AddFx(DUB_INFO.id.into())));
-        assert_eq!((a.default_open(Channel::Main, 1), a.view.fx_open), (Some(true), Some(0)));
+        assert_eq!((a.default_open(Channel::Main, 1), &a.view.fx_open), (Some(true), &[0].into()));
         let _ = a.update(Message::Mix(MixMsg::Expand(1)));
         let main = crate::app::mixer::fold_key(a.studio.main_track().unwrap(), 1);
         assert_eq!((a.default_open(Channel::Main, 1), a.projects.meta.folded.contains(&main)), (Some(false), true), "folded by the user");

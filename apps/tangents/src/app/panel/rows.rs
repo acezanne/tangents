@@ -158,7 +158,7 @@ impl Tangents {
         let meta = &self.projects.meta;
         match kind {
             _ if s.hot => (!meta.hot_folded.contains(&key), Message::Hot(HotMsg::HotFold(key))),
-            RowKind::Fx(slot, _) => (self.default_open(s.ch, *slot).unwrap_or(self.view.fx_open == Some(*slot)), Message::Mix(MixMsg::Expand(*slot))),
+            RowKind::Fx(slot, _) => (self.fx_shown_open(s.ch, *slot), Message::Mix(MixMsg::Expand(*slot))),
             RowKind::Aux(n) => (self.view.aux_open == Some(*n), Message::Mix(MixMsg::ExpandAux(*n))),
             _ => (!meta.rows_folded.contains(&key), Message::Hot(HotMsg::Fold(key))),
         }

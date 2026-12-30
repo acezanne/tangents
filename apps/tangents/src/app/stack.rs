@@ -114,7 +114,7 @@ mod tests {
         let mut a = crate::app::roll::tests_support::app();
         let ch = Channel::Inst(0);
         let slot = add_amp(&mut a, ch);
-        a.view.fx_open = Some(slot);
+        a.view.fx_open = [slot].into();
         let v = |a: &crate::app::Tangents, id: &str| a.studio.fx_param(ch, slot, id).unwrap();
         let look = |a: &mut crate::app::Tangents| {
             for p in [Palette::DARK, Palette::LIGHT] {
@@ -236,7 +236,7 @@ mod tests {
         let mut a = crate::app::roll::tests_support::app();
         let ch = Channel::Inst(0);
         let slot = add_amp(&mut a, ch);
-        a.view.fx_open = Some(slot);
+        a.view.fx_open = [slot].into();
         let steps = a.studio.engine.undo_history().len();
         let _ = a.update(Message::Mix(MixMsg::Tuner(ch, slot)));
         assert_eq!(a.view.tuners, vec![(ch, slot)]);
@@ -267,7 +267,7 @@ mod tests {
         let mut a = crate::app::roll::tests_support::app();
         let ch = Channel::Inst(0);
         let slot = add_amp(&mut a, ch);
-        a.view.fx_open = Some(slot);
+        a.view.fx_open = [slot].into();
         let target = Target::Fx(ch, slot);
         for i in [KnobInput::Begin, KnobInput::Drag { dy: -100.0, fine: false }, KnobInput::End] {
             let _ = a.update(Message::Mix(MixMsg::Param(target, "condition", i)));
