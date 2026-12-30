@@ -522,6 +522,10 @@ impl Tangents {
     /// A key in the matrix window: the transport and undo as in the main window, escape, and
     /// the curve tools. Nothing else acts here.
     fn matrix_key(&mut self, e: &iced::keyboard::Event) -> Task<Message> {
+        if let Some(up) = keys::type_size_key(e) {
+            self.type_msg(super::look_type::TypeMsg::Size(up));
+            return Task::none();
+        }
         match keys::shortcut(e) {
             Some(m @ (Message::TogglePlay | Message::ToStart | Message::ToggleLoop | Message::Undo | Message::Redo)) => self.update(m),
             Some(Message::Escape) => {

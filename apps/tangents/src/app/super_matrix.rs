@@ -641,6 +641,10 @@ impl Tangents {
             self.super_ui.mods = *m;
             self.super_resize();
         }
+        if let Some(up) = keys::type_size_key(e) {
+            self.type_msg(super::look_type::TypeMsg::Size(up));
+            return Task::none();
+        }
         match keys::shortcut(e) {
             Some(Message::Escape) if self.movement.sheet && self.move_escape() => Task::none(),
             Some(Message::Escape) => {

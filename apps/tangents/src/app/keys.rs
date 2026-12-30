@@ -3,7 +3,8 @@
 //!
 //! space play/pause · home or cmd ← the playhead to the start · a the add menu (instrument, drums, audio) · cmd z undo · shift cmd z / ctrl y redo · d draw · v select · cmd a select
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
-//! ↑/↓ a semitone (shift: an octave) · cmd +/− zoom · 1…9, 0 mute or unmute drum rows 1…10
+//! ↑/↓ a semitone (shift: an octave) · alt +/− zoom, shift alt +/− up
+//! and down · cmd +/− the text size, a step of the typography settings' (on every screen) · 1…9, 0 mute or unmute drum rows 1…10
 //! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
 //! 1…9 the chord field's basic chord of degree 1…9 (the scratchpad's chord in that place while
 //! the chord lane shows the scratchpad), shift ` the field off · alt 1…9 the song part in that
@@ -100,8 +101,10 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         _ if cmd && latin == Some('z') => Some(if shift { Message::Redo } else { Message::Undo }),
         _ if modifiers.control() && latin == Some('y') => Some(Message::Redo),
         _ if cmd && latin.and_then(|c| cmd_letter(c, shift)).is_some() => latin.and_then(|c| cmd_letter(c, shift)),
-        _ if cmd && matches!(key.as_ref(), Key::Character("=" | "+")) => Some(Message::Zoom(1.25)),
-        _ if cmd && matches!(key.as_ref(), Key::Character("-")) => Some(Message::Zoom(0.8)),
+        _ if !cmd && !modifiers.control() && modifiers.alt() && plus_minus(key).is_some() => plus_minus(key).map(|up| {
+            let by = if up { 1.25 } else { 0.8 };
+            if shift { Message::ZoomVBy(by) } else { Message::Zoom(by) }
+        }),
         _ if !cmd && !modifiers.control() && modifiers.alt() && !shift => part_key(physical_key),
         _ if !cmd && !modifiers.control() && !modifiers.alt() => {
             // Shift and 1…9: the chord field's basic chords; shift and `: off.
@@ -146,6 +149,21 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
         }
         _ => None,
     }
+}
+
+/// The + key (true) or the − key, whatever alt and shift turn it into (macOS types ≠ ± – — then).
+fn plus_minus(key: &Key) -> Option<bool> {
+    match key.as_ref() {
+        Key::Character("=" | "+" | "≠" | "±") => Some(true),
+        Key::Character("-" | "_" | "−" | "–" | "—") => Some(false),
+        _ => None,
+    }
+}
+
+/// Cmd (ctrl off macOS) and + or −: the text size a step up (true) or down, held keys too.
+pub fn type_size_key(e: &keyboard::Event) -> Option<bool> {
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = e else { return None };
+    (modifiers.command() && !modifiers.alt()).then(|| plus_minus(key)).flatten()
 }
 
 /// Alt and 1…9 (by the key's place): that song part; alt and `: none.
@@ -300,6 +318,43 @@ mod tests {
         assert_eq!(n(Modifiers::SHIFT), Nudge { steps: 0, beats: 0, semitones: 12 });
         let left = named(key::Named::ArrowLeft, Code::ArrowLeft, Modifiers::SHIFT);
         assert!(matches!(left, Some(Message::Nudge(Nudge { steps: 0, beats: -1, semitones: 0 }))));
+    }
+
+    #[test]
+    fn plus_and_minus_size_the_text_with_cmd_and_zoom_with_alt() {
+        use super::type_size_key;
+        use key::Code;
+        let (alt, up_down) = (Modifiers::ALT, Modifiers::ALT | Modifiers::SHIFT);
+        // As macOS types them with alt (and shift) too; "+" and "-" are the number pad's.
+        for (keys, code, up) in [(["=", "+", "≠", "±"], Code::Equal, true), (["-", "_", "–", "—"], Code::Minus, false)] {
+            for k in keys {
+                assert!(matches!(ch(k, code, alt), Some(Message::Zoom(f)) if (f > 1.0) == up), "alt {k}");
+                assert!(matches!(ch(k, code, up_down), Some(Message::ZoomVBy(f)) if (f > 1.0) == up), "shift alt {k}");
+                let cmd = press(Key::Character(k.into()), code, Modifiers::COMMAND);
+                assert!(type_size_key(&cmd) == Some(up) && shortcut(&cmd).is_none(), "cmd {k}");
+                assert!(type_size_key(&press(Key::Character(k.into()), code, alt)).is_none());
+                assert!(ch(k, code, Modifiers::empty()).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn cmd_plus_and_minus_step_the_text_size_on_every_screen_and_keep_it() {
+        let root = crate::tempdir::TempDir::new("tangents-type-keys");
+        let store = || crate::model::project::Store::new(root.to_path_buf());
+        let mut a = crate::app::Tangents::boot(Some(store()));
+        let size = |a: &crate::app::Tangents| a.look.prefs.typography.size;
+        let was = (size(&a), a.view.vp);
+        let key = |a: &mut crate::app::Tangents, k: &str, code| {
+            let _ = a.update(Message::Key(press(Key::Character(k.into()), code, Modifiers::COMMAND)));
+        };
+        key(&mut a, "=", key::Code::Equal);
+        assert_eq!((size(&a), a.view.vp), (was.0 + 5, was.1), "a step, and no zoom");
+        assert_eq!(store().prefs().theme.typography.size, was.0 + 5);
+        a.room.open = true;
+        key(&mut a, "-", key::Code::Minus);
+        key(&mut a, "-", key::Code::Minus);
+        assert_eq!(size(&a), was.0 - 5, "in the piano room too");
     }
 
     #[test]

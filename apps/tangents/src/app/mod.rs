@@ -296,6 +296,8 @@ pub enum Message {
     Group(bool),
     Nudge(keys::Nudge),
     Zoom(f32),
+    /// Zoom up and down by a factor (shift alt + / −).
+    ZoomVBy(f32),
     /// The zoom sliders (each 0 to 1 along its travel), and "fit".
     ZoomH(f32),
     ZoomV(f32),
@@ -2637,6 +2639,11 @@ impl Tangents {
                     self.quick_escape();
                     return Task::none();
                 }
+                // The text size, on every screen and over every dialog.
+                if let Some(up) = keys::type_size_key(&event) {
+                    self.type_msg(look_type::TypeMsg::Size(up));
+                    return Task::none();
+                }
                 // The keys between the screens, on every screen (see `nav`).
                 if let Some(n) = nav::nav_key(&event).filter(|_| !self.repeat_holds(&event)) {
                     return self.nav_pressed(n);
@@ -2893,7 +2900,7 @@ impl Tangents {
             Message::Auto(m) => self.auto_msg(m),
             Message::InRow(_, m) => return self.handle(*m),
             Message::Bound(e) => return self.bound_msg(*e),
-            Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomFit => self.zoom_msg(&message),
+            Message::ZoomH(_) | Message::ZoomV(_) | Message::ZoomVBy(_) | Message::ZoomFit => self.zoom_msg(&message),
             Message::Edge(m) => self.edge_msg(m),
             Message::ToStart => self.jump_to_start(),
             Message::ToggleLoop => self.toggle_loop(),

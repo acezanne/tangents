@@ -14,7 +14,9 @@ On Windows and Linux, {ctrl} takes the place of {cmd}. The keys apply to the edi
 | {n} | Track or note colours
 | {s} | Snap on and off
 | {h} | Hotspots
-| {cmd +}, {cmd -} | Zoom
+| {cmd +}, {cmd -} | Text size, larger and smaller
+| {alt +}, {alt -} | Zoom in time
+| {shift alt +}, {shift alt -} | Zoom vertically
 | {ctrl tab}, {ctrl shift tab} | Next or previous channel
 | {shift cmd t} | Create a to-do
 | {cmd ,} | Settings
