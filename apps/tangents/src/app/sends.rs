@@ -85,24 +85,23 @@ pub fn plays_notes(studio: &Studio, t: TrackId) -> bool {
     studio.is_drum_track(t) || studio.is_roll_track(t) || studio.instruments().iter().any(|i| i.track == t)
 }
 
-/// The shape `source` sends the notes of, as it renders them (none: not a shape's, or gone).
-fn sender(source: &Source, shapes: &[Shape]) -> Option<Shape> {
-    let mut s = match source {
-        Source::Shape { index } => shapes.get(*index)?.clone(),
-        // The tangent's ball plays: as if the shape's notes followed it.
-        Source::Tangent { id } => {
-            let (i, _) = crate::model::physics::find(shapes, *id)?;
-            let mut s = shapes.get(i)?.clone();
-            for t in &mut s.tangents {
-                t.notes = t.id == *id;
-            }
-            s
-        }
-        Source::Curve { .. } | Source::Control { .. } => return None,
+/// The shapes `source` sends the notes of, as it renders them (none: not a shape's, or gone;
+/// several: linked copies, which share a tangent).
+fn senders(source: &Source, shapes: &[Shape]) -> Vec<Shape> {
+    let mut all: Vec<Shape> = match source {
+        Source::Shape { index } => shapes.get(*index).cloned().into_iter().collect(),
+        Source::Tangent { id } => crate::model::physics::carriers(shapes, *id).cloned().collect(),
+        Source::Curve { .. } | Source::Control { .. } => Vec::new(),
     };
-    s.mod_curve = false;
-    s.silent = false;
-    Some(s)
+    for s in &mut all {
+        // The tangent's ball plays: as if the shape's notes followed it.
+        if let Source::Tangent { id } = source {
+            s.tangents.iter_mut().for_each(|t| t.notes = t.id == *id);
+        }
+        s.mod_curve = false;
+        s.silent = false;
+    }
+    all
 }
 
 /// Whether `source` is a shape whose own instrument is track `t`, which plays its notes already.
@@ -126,9 +125,8 @@ impl Sends {
                 if !plays_notes(studio, to) || own(studio, &r.source, shapes, to) {
                     continue;
                 }
-                if let Some(shape) = sender(&r.source, shapes).filter(|s| crate::model::group::audible(s, muted, soloed)) {
-                    list.push(Send { shape, to });
-                }
+                let heard = senders(&r.source, shapes).into_iter().filter(|s| crate::model::group::audible(s, muted, soloed));
+                list.extend(heard.map(|shape| Send { shape, to }));
             }
         }
         let mut auto = if list.is_empty() { Automation::new() } else { auto.clone() };

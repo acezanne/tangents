@@ -96,7 +96,7 @@ fn an_unedited_tangent_is_read_drawn_and_played_exactly_as_solved() {
     let s = &a.canvas.shapes[0];
     let n = crate::model::matrix::points_for(a.arrangement_beats());
     let p = t.settings.physics();
-    assert_eq!(signal(&a, id), phys::tangent_signal(s, 0, a.arrangement_beats(), n, |_| p));
+    assert_eq!(signal(&a, id), phys::tangent_signal(&[s], 0, (a.arrangement_beats(), 4.0), n, |_| p));
     // Drawn as solved, point for point; its anchors are the fit of that path, close to it.
     let paths = a.ball_paths();
     assert_eq!(paths.len(), 1);
@@ -271,7 +271,7 @@ fn settings_moved_under_a_curve_keep_it_and_reset_solves_from_them_and_undo_brin
     let s = &a.canvas.shapes[0];
     let n = crate::model::matrix::points_for(a.arrangement_beats());
     let p = tangent(&a, id).settings.physics();
-    assert_eq!(signal(&a, id), phys::tangent_signal(s, 0, a.arrangement_beats(), n, |_| p));
+    assert_eq!(signal(&a, id), phys::tangent_signal(&[s], 0, (a.arrangement_beats(), 4.0), n, |_| p));
     assert!(!a.ball_paths()[0].edited);
     let _ = a.update(Message::Undo);
     assert_eq!(tangent(&a, id).curve, Some(c), "undo: the curve back");
@@ -322,8 +322,9 @@ fn copies_moves_and_transforms_carry_the_curve() {
     let (mut a, id) = swinging();
     edit(&mut a);
     let c = tangent(&a, id).curve.unwrap();
-    // Duplicated: the copy's tangent gets an id and a row of its own, the same curve.
+    // Duplicated and unlinked: the copy's tangent gets an id and a row of its own, the same curve.
     let _ = a.update(Message::Duplicate);
+    let _ = a.update(Message::Canvas(CanvasInput::Unlink(1)));
     assert_eq!(a.canvas.shapes.len(), 2);
     let copy = a.canvas.shapes[1].tangents[0].clone();
     assert_ne!(copy.id, id);
@@ -350,9 +351,9 @@ fn a_curve_signal_turns_with_its_shape() {
     let s = zigzag(0);
     let c = phys::solved_curve(&s, &phys::Tangent { settings: phys::Settings { inertia: 0.5, friction: 0.2, ..Default::default() }, ..phys::Tangent::new(0, false) }).unwrap();
     let (beats, n) = (16.0, 256usize);
-    let sig = phys::curve_signal(&s, &c, beats, n);
+    let sig = phys::curve_signal(&[&s], &c, beats, n);
     let shift = 40usize;
-    let turned = phys::curve_signal(&s.shifted(beats * shift as f64 / n as f64, 0.0), &c, beats, n);
+    let turned = phys::curve_signal(&[&s.shifted(beats * shift as f64 / n as f64, 0.0)], &c, beats, n);
     for k in 0..n {
         assert!((turned[(k + shift) % n] - sig[k]).abs() < 1e-4, "at {k}");
     }

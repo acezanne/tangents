@@ -182,7 +182,7 @@ fn steps_on_and_off_reach_every_copy_where_it_is() {
 }
 
 #[test]
-fn physics_tangents_are_carried_with_ids_and_rows_of_their_own() {
+fn a_physics_tangent_is_one_on_every_copy() {
     let mut a = three();
     a.physics_edit("add", |m, shapes| {
         let id = m.next_id();
@@ -190,7 +190,7 @@ fn physics_tangents_are_carried_with_ids_and_rows_of_their_own() {
     });
     let ids = |a: &Tangents| a.canvas.shapes.iter().map(|s| s.tangents.iter().map(|t| t.id).collect::<Vec<_>>()).collect::<Vec<_>>();
     let got = ids(&a);
-    assert!(got.iter().all(|t| t.len() == 1) && got[0] != got[1] && got[1] != got[2] && got[0] != got[2], "{got:?}");
+    assert!(got.iter().all(|t| t.len() == 1 && *t == got[0]), "{got:?}");
     let _ = a.update(Message::Nudge(crate::app::keys::Nudge { steps: 0, beats: 1, semitones: 0 }));
     assert_eq!(ids(&a), got, "kept through edits");
 }

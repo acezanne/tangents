@@ -1078,6 +1078,7 @@ impl Store {
         // A file from before shapes had ids: they get theirs, in order (saved with the next save).
         crate::model::shapes::assign_ids(&mut meta.shapes);
         crate::model::link::dissolve_singles(&mut meta.shapes);
+        crate::model::physics::joined(&mut meta.matrix, &mut meta.shapes);
         Ok(meta)
     }
 

@@ -12,7 +12,7 @@
 //! do); a shape that then starts past the arrangement's end is dropped, and one drawn by hand
 //! that crosses the end goes round it (`model::wrap`). Everything a shape carries comes along:
 //! its note marks, smoothing, steps, velocity, transform, its going round; copies of a group
-//! are a group of their own; a physics tangent's copy gets its own id and rows. They are
+//! are a group of their own; a physics tangent's copy gets its own id and rows, but on a linked copy (one tangent, see `model::physics`). They are
 //! linked copies of what was copied (see `model::link`), but plain ones in the bar that is in; a shape cut and pasted has moved: it
 //! keeps the linked copies it had. A shape that is already there exactly (the same instrument,
 //! the same place) is not pasted again.

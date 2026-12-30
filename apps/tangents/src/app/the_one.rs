@@ -214,9 +214,9 @@ impl Tangents {
         // it turns with its shape, unless the shape is cut in two at the new start.
         let q = soundcraft_time::TICKS_PER_QUARTER as f64;
         let cut = |id: u64| {
-            crate::model::physics::find(&self.canvas.shapes, id).is_some_and(|(i, t)| {
-                t.curve.is_some() && self.canvas.shapes[i].bounds().is_some_and(|b| b.0 < off as f64 / q - 1e-9 && b.1 > off as f64 / q + 1e-9)
-            })
+            let across = |s: &Shape| s.bounds().is_some_and(|b| b.0 < off as f64 / q - 1e-9 && b.1 > off as f64 / q + 1e-9);
+            crate::model::physics::find(&self.canvas.shapes, id).is_some_and(|(_, t)| t.curve.is_some())
+                && crate::model::physics::carriers(&self.canvas.shapes, id).any(across)
         };
         if m.rows.iter().any(|r| r.enabled && !r.targets.is_empty() && matches!(r.source, Source::Tangent { id } if cut(id))) {
             return Err("a tangent drawn by hand would be cut in two at the new start".into());
