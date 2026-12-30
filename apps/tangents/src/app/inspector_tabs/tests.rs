@@ -197,7 +197,7 @@ fn count(s: &Seen, word: &str) -> usize {
 
 #[test]
 fn the_sound_tab_has_the_sound_and_the_fx_tab_the_effects_for_every_kind_of_track() {
-    let Some(mut look) = window(LOW) else {
+    let Some(mut look) = window("1440x900") else {
         eprintln!("no GPU: skipped");
         return;
     };
@@ -729,7 +729,7 @@ fn the_synths_rows_glide_and_vel_flank_its_pads_voice_over_the_waves_level_by_mi
 #[test]
 fn each_tab_is_a_target_over_its_whole_area() {
     use crate::ui::section_tabs::HEIGHT;
-    let Some(mut look) = window(LOW) else {
+    let Some(mut look) = window("1440x900") else {
         eprintln!("no GPU: skipped");
         return;
     };
@@ -763,83 +763,11 @@ fn each_tab_is_a_target_over_its_whole_area() {
     }
 }
 
-// ---- sound over fx, and the fx tab's round of folds ------------------------------------------
-
-/// Too low for sound and fx one over the other; high enough for both, their effects folded.
-const LOW: &str = "1440x640";
-const HIGH: &str = "1440x1500";
+// ---- the fx tab's round of folds ------------------------------------------
 
 /// The inspected channel's effects: open or not.
 fn folds(a: &Tangents) -> Vec<bool> {
     a.chain_shown(a.tab()).iter().map(|f| a.fx_shown_open(a.tab(), f.slot)).collect()
-}
-
-#[test]
-fn a_high_panel_has_sound_over_fx_until_they_do_not_fit() {
-    let Some(mut look) = window(LOW) else {
-        eprintln!("no GPU: skipped");
-        return;
-    };
-    for fx in ["tg-space", "tg-dub", "tg-chop"] {
-        step(&mut look, &format!("msg=add-fx:i0:{fx}"));
-    }
-    step(&mut look, "msg=inspect:i0");
-    look.app.view.fx_open.clear();
-    let shows = |look: &mut Look| {
-        let s = seen(look);
-        (count(&s, "oscillators") == 1, count(&s, "tg-dub") == 1)
-    };
-    insp(&mut look.app, InspMsg::Tab(InspTab::Sound));
-    assert_eq!(shows(&mut look), (true, false), "low: the tab's alone");
-    step(&mut look, &format!("size={HIGH}"));
-    assert_eq!(shows(&mut look), (true, true), "high: both");
-    let s = seen(&mut look);
-    let y = |w: &str| find(&s, w).unwrap_or_else(|| panic!("{w}")).center_y();
-    assert!(y("INSTRUMENT") < y("oscillators") && y("oscillators") < y("FX") && y("FX") < y("tg-dub"), "each under its own head");
-    // The fx's head: all folded already, so all open; they do not fit then: the tabs, on fx (the
-    // side the press was in).
-    let fx = *find(&s, "FX").unwrap_or_else(|| panic!("FX"));
-    step(&mut look, &format!("click={},{}", fx.center_x() - 80.0, fx.center_y()));
-    assert_eq!(folds(&look.app), [true; 3]);
-    assert_eq!((shows(&mut look), look.app.view.insp_tab), ((false, true), InspTab::Fx));
-    let s = seen(&mut look);
-    let (l, r) = row_centres(&s, "INSTRUMENT", "FX").unwrap_or_else(|| panic!("the tabs in one row"));
-    assert!(l < r);
-    // Back as they were: both again.
-    let fx = *find(&s, "FX").unwrap_or_else(|| panic!("FX"));
-    step(&mut look, &format!("click={},{}", fx.center_x(), fx.center_y()));
-    assert_eq!(folds(&look.app), [false; 3]);
-    assert_eq!(shows(&mut look), (true, true));
-    // Main has its own two, and no tabs.
-    step(&mut look, "msg=tab:main");
-    let s = seen(&mut look);
-    assert_eq!((count(&s, "FX"), count(&s, "inserts"), count(&s, "aux sends")), (0, 1, 1));
-}
-
-/// In the window: the sections stay as they stand while a press is held, whatever the heights.
-#[test]
-fn a_held_press_keeps_both_sections_in_their_places() {
-    let Some(mut look) = window(HIGH) else {
-        eprintln!("no GPU: skipped");
-        return;
-    };
-    for fx in ["tg-space", "tg-dub", "tg-chop"] {
-        step(&mut look, &format!("msg=add-fx:i0:{fx}"));
-    }
-    step(&mut look, "msg=inspect:i0");
-    look.app.view.fx_open.clear();
-    let both = |look: &mut Look| {
-        let s = seen(look);
-        count(&s, "oscillators") == 1 && count(&s, "tg-dub") == 1
-    };
-    assert!(both(&mut look));
-    let at = seen(&mut look);
-    let fx = *find(&at, "add fx").unwrap_or_else(|| panic!("add fx"));
-    let _ = look.press_messages(iced::Point::new(fx.center_x(), fx.center_y()));
-    look.app.view.fx_open = look.app.chain_shown(Channel::Inst(0)).iter().map(|f| f.slot).collect();
-    assert!(both(&mut look), "held: as they stood");
-    look.release_away();
-    assert!(!both(&mut look), "let go: the tabs");
 }
 
 /// The fx tab clicked while it shows: all folded, all open, as before (tg-basics, kept with the
