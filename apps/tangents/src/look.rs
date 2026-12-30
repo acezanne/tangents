@@ -613,6 +613,11 @@ impl Look {
             self.frame(&[]);
             self.frame(&[]);
         }
+        // And the track headers' controls, in or out.
+        if self.app.heads_fading() {
+            self.app.finish_heads();
+            self.frame(&[]);
+        }
         // So does a slide between the screens (unless held part way: `msg=slide:...`).
         if self.app.slide.is_some_and(|s| s.frozen.is_none()) {
             self.app.finish_slide();

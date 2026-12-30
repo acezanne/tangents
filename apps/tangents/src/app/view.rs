@@ -820,28 +820,34 @@ impl Tangents {
         let (audio, mut natural) = self.audio_rows(unit);
         let (rolls, roll_h) = self.roll_rows(unit);
         natural += roll_h;
-        let mut col = Column::with_children(audio).extend(rolls);
+        // Whose each of the column's rows is (see `track_heads`).
+        let (mut of, rows): (Vec<u64>, Vec<_>) = audio.into_iter().chain(rolls).unzip();
+        let mut col = Column::with_children(rows);
         for d in &tracks {
             let t = d.track;
             let rows = self.drum_rows(t);
             natural += crate::model::drums::HEADER_H + self.lane_h(t);
             let head = self.headed(Some(t), self.drum_header(t), unit);
             col = col.push(head.map(move |m| Message::OnDrums(t.0, Box::new(m))));
+            of.push(t.0);
             // The recording helper under the header, as wide as the grid (as a piano roll's).
             if self.roll_rec.open == Some(t) {
                 natural += super::audio_view::HELPER_H;
                 let (left, w) = super::audio_view::helper_span(unit);
                 let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
                 col = col.push(row![space().width(left), container(self.drum_rec_helper(t)).width(w), space().width(rest)]);
+                of.push(t.0);
             }
             let folded = self.drum_folded(t.0);
             let grid = self.track_area(t.0, folded, self.drum_grid(t, rows).map(move |m| Message::OnDrums(t.0, Box::new(m))));
             col = col.push(self.with_auto_strip(t.0, grid, folded));
+            of.push(t.0);
         }
+        let col = crate::ui::track_hover::track_hover(of, self.heads.over, Message::TrackHover, col);
         let scrolls = self.view.resizing.map_or(natural > room + super::fit_lanes::SLACK, |r| r.scrolls);
         self.lanes_scroll.set(scrolls);
         if !scrolls {
-            return (col.into(), natural);
+            return (col, natural);
         }
         (theme::scroll(col).id(super::pad_keys::LANES).height(room).into(), room)
     }
@@ -881,6 +887,7 @@ impl Tangents {
             kit_missing: self.missing_kit(t),
             rec_open: self.roll_rec.open == Some(t),
             recording: self.rec.lane.as_ref().is_some_and(|l| l.track == t),
+            strength: self.head_strength(t.0),
         }
         .view()
     }

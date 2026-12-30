@@ -86,7 +86,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("look_type.rs", "controls::stepper(", 2, "ui only: the typography trial (text size; letter spacing, shown disabled)"),
     ("events.rs", "controls::group_sm(", 2, "settings: the events lane shown or hidden; audio in's channels"),
     ("events.rs", "controls::stepper(", 2, "settings: audio in's threshold and hold"),
-    ("look_feel.rs", "controls::group_sm(", 10, "settings: look & feel (mode; the background's gradient; drawing: autorepeat, wrap round, shapes from notes; auto-automate; timing; note colours by; a to-do done: ripples, sound)"),
+    ("look_feel.rs", "controls::group_sm(", 11, "settings: look & feel (mode; the background's gradient; drawing: autorepeat (twice), wrap round, shapes from notes; auto-automate; timing; note colours by; a to-do done: ripples, sound)"),
     ("matrix_view.rs", "controls::group(", 3, "the matrix window: a stick's mode, the picker's filters (ui only)"),
     ("matrix_view.rs", "controls::toggle(", 2, "the matrix window: a row's own tangent and rate shaping (not a target)"),
     ("movement.rs", "controls::group(", 4, "ui only: the move menu's own options (wait, length, detail, modes)"),

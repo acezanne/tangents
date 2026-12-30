@@ -24,6 +24,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::menu;
 use crate::ui::piano_roll::{Caches, LaneControl, PianoRoll, RollInput};
 use crate::ui::theme;
+use crate::ui::veil::veil;
 use iced::widget::{button, canvas, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Size};
 use soundcraft_engine::model::TrackId;
@@ -37,11 +38,13 @@ pub const LANE_ID: &str = "roll.lane";
 /// the grid).
 pub const STRIP_H: f32 = 20.0;
 /// A header's width besides its scale's words and what may come and go (estimated, a little
-/// generous): name, the keys' button, snap, repeat, the input, record, extract, mute, remove,
+/// generous): name, the keys' button, snap, the input, extract, delete, duplicate, record, solo, mute,
 /// paddings; a part's badge; a caption's letter.
 const SNAP_ROW_REST: f32 = 380.0;
 const PART_BADGE_W: f32 = 60.0;
 const CAPTION_CH: f32 = 5.8;
+/// A header narrower than this has its controls closer together.
+const NARROW: f32 = 560.0;
 /// How long the live display keeps what was played after the keys went up.
 pub const LINGER: std::time::Duration = std::time::Duration::from_millis(1200);
 /// The rows a default view shows: an octave and its top note, three to spare on each side.
@@ -591,28 +594,30 @@ impl Tangents {
     }
 
     /// The piano roll instruments' headers and lanes, top to bottom, and their natural height.
-    pub(super) fn roll_rows(&self, unit: f32) -> (Vec<Element<'_, Message>>, f32) {
+    /// Each row with its track.
+    pub(super) fn roll_rows(&self, unit: f32) -> (Vec<(u64, Element<'_, Message>)>, f32) {
         let mut out = Vec::new();
         let mut natural = 0.0;
         for inst in self.studio.roll_tracks() {
             let t = inst.track;
             let folded = self.rolls_ui.folded.contains(&t.0);
             natural += crate::model::drums::HEADER_H + if folded { 0.0 } else { self.lane_h(t) };
-            out.push(self.headed(Some(t), self.roll_header(t, folded, unit), unit));
+            out.push((t.0, self.headed(Some(t), self.roll_header(t, folded, unit), unit)));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
                 natural += super::audio_view::HELPER_H;
                 let (left, w) = super::audio_view::helper_span(unit);
                 let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
-                out.push(row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into());
+                out.push((t.0, row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into()));
             }
             // Folded or not, one widget: a fold mid-drag (see `fit_lanes`) keeps the tracks
             // below where they were in the column, their handles' presses held.
             if folded {
                 natural += crate::model::drums::OVERVIEW_H;
-                out.push(super::context::object(self.roll_folded(t, inst.clip)));
+                out.push((t.0, super::context::object(self.roll_folded(t, inst.clip))));
             } else {
-                out.push(column![self.roll_strip(t, inst.clip), self.with_auto_strip(t.0, self.track_area(t.0, false, self.roll_lane(t, inst.clip)), false)].into());
+                let lane = self.with_auto_strip(t.0, self.track_area(t.0, false, self.roll_lane(t, inst.clip)), false);
+                out.push((t.0, column![self.roll_strip(t, inst.clip), lane].into()));
             }
         }
         (out, natural)
@@ -649,35 +654,42 @@ impl Tangents {
         let hint = (keys && self.studio.synth == t).then(|| self.keys_hint());
         // What the rest of the row takes (estimated), so the scale's words leave it its room.
         let taken = SNAP_ROW_REST + if badged { PART_BADGE_W } else { 0.0 } + hint.as_ref().map_or(0.0, |h| theme::text_w(h, theme::CAPTION) + 8.0);
-        if let Some(h) = hint {
-            r = r.push(text(h).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
-        }
-        r = r.push(crate::ui::audio_header::tip(
-            menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
-            "caps lock turns note input on: the letter rows play the scale, ↑ ↓ octave, ← → velocity, held with a note alt repeats it on the grid, ctrl at half the rate, shift in triplets",
-        ));
-        r = r.push(self.snap_toggle(t, ((width - taken) / CAPTION_CH).floor().max(8.0) as usize));
-        r = r.push(self.repeat_toggle());
-        r = r.push(self.input_chooser(t, false));
+        // Only under the pointer (see `track_heads`): the choosers, extract, delete, duplicate.
+        let strength = self.head_strength(id);
+        let ch = crate::model::mix::Channel::Roll(id);
+        r = r.push(veil(strength, || {
+            // Closer together in a narrow header.
+            let mut r = row![].spacing(if width < NARROW { 2 } else { 8 }).align_y(Alignment::Center);
+            if let Some(h) = hint {
+                r = r.push(text(h).type_size(theme::CAPTION).color(theme::text_dim()).wrapping(text::Wrapping::None));
+            }
+            r = r.push(crate::ui::audio_header::tip(
+                menu::icon_button(Icon::Typing, 14.0, Some(msg(RollMsg::Keys)), keys),
+                "caps lock turns note input on: the letter rows play the scale, ↑ ↓ octave, ← → velocity, held with a note alt repeats it on the grid, ctrl at half the rate, shift in triplets",
+            ));
+            r = r.push(self.snap_toggle(t, ((width - taken) / CAPTION_CH).floor().max(8.0) as usize));
+            r = r.push(self.input_chooser(t, false));
+            r = r.push(crate::ui::audio_header::tip(
+                menu::icon_button(Icon::Extract, 14.0, Some(msg(RollMsg::Extract)), false),
+                "extract to shapes: a canvas shape instrument with these notes (this track stays)",
+            ));
+            let delete = (msg(RollMsg::Remove), "remove this piano roll instrument (undo brings it back)");
+            r.push(crate::ui::head_buttons::delete_duplicate(Some(delete), Message::Mix(super::mixer::MixMsg::DuplicateTrack(ch)))).into()
+        }));
+        // Record directly left of solo and mute; armed or recording it stays.
         let rec_open = self.roll_rec.open == Some(t);
         let recording = self.rec.lane.as_ref().is_some_and(|l| l.track == t);
-        r = r.push(crate::ui::audio_header::tip(
-            menu::icon_button(Icon::Extract, 14.0, Some(msg(RollMsg::Extract)), false),
-            "extract to shapes: a canvas shape instrument with these notes (this track stays)",
-        ));
-        // Record directly left of mute and solo.
-        r = r.push(crate::ui::head_buttons::rec(
-            rec_open,
-            recording,
-            super::roll_record::toggle(id),
-            "record from the midi inputs and the computer keyboard: at once; again stops, then keeps the piece picked",
-        ));
-        let solo = Message::Mix(super::mixer::MixMsg::Solo(crate::model::mix::Channel::Roll(id)));
-        r = r.push(crate::ui::head_buttons::mute_solo(muted, self.studio.soloed(t), msg(RollMsg::Mute), solo));
-        r = r.push(crate::ui::audio_header::tip(
-            menu::icon_button(Icon::Trash, 13.0, Some(msg(RollMsg::Remove)), false),
-            "remove this piano roll instrument (undo brings it back)",
-        ));
+        let rec = veil(crate::ui::head_buttons::rec_strength(strength, rec_open, recording), || {
+            crate::ui::head_buttons::rec(
+                rec_open,
+                recording,
+                super::roll_record::toggle(id),
+                "record from the midi inputs and the computer keyboard: at once; again stops, then keeps the piece picked",
+            )
+        });
+        let solo = Message::Mix(super::mixer::MixMsg::Solo(ch));
+        let solo_mute = crate::ui::head_buttons::solo_mute(muted, self.studio.soloed(t), msg(RollMsg::Mute), solo);
+        let r = crate::ui::head_buttons::line(r, rec, solo_mute);
         let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
         column![line, container(r).padding([0.0, theme::HEADER_PAD_X]).height(crate::model::drums::HEADER_H - 1.0).align_y(Alignment::Center)].into()
     }
@@ -864,27 +876,6 @@ impl Tangents {
         .spacing(0)
         .align_y(Alignment::Center)
         .into()
-    }
-
-    /// The header's autorepeat toggle (see `autorepeat`): its LED and "repeat", one for every
-    /// piano roll (a preference, off at first).
-    fn repeat_toggle(&self) -> Element<'_, Message> {
-        let on = self.ar.roll_on;
-        let toggle = button(
-            row![
-                crate::ui::controls::led(on, theme::accent(), true),
-                text("repeat").type_size(theme::CAPTION).color(if on { theme::text() } else { theme::text_dim() })
-            ]
-            .spacing(5)
-            .align_y(Alignment::Center),
-        )
-        .padding([2, 4])
-        .style(theme::trigger(false))
-        .on_press(Message::ToggleRollAutorepeat);
-        crate::ui::audio_header::tip(
-            toggle.into(),
-            "autorepeat: a note drawn shows dashed ghosts repeating it to the bar's end; tab fills them, tab again every bar after",
-        )
     }
 
     /// The header's MIDI input chooser: "all inputs", each port, "none" (`rec`: the recording

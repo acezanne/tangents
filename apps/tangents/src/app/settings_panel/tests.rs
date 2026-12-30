@@ -200,7 +200,7 @@ fn the_rows_share_one_label_column_and_sub_options_sit_one_step_in() {
     l.settle(&[]);
     let all = panel(&mut l);
     let labels =
-        ["mode", "depth", "colour by", "autorepeat", "wrap round", "events lane", "marks", "scroll", "ripples", "sound", "font", "kerning"];
+        ["mode", "depth", "colour by", "autorepeat", "in piano rolls", "wrap round", "events lane", "marks", "scroll", "ripples", "sound", "font", "kerning"];
     let x = find(&all, "mode").x;
     for s in labels {
         assert!((find(&all, s).x - x).abs() < 0.5, "{s} on the label column: {} vs {x}", find(&all, s).x);

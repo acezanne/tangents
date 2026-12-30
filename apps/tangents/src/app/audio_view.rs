@@ -42,8 +42,8 @@ impl Tangents {
     }
 
     /// The audio tracks' headers and lanes, top to bottom, and their height together. The first
-    /// header has "+ audio".
-    pub(super) fn audio_rows(&self, unit: f32) -> (Vec<Element<'_, Message>>, f32) {
+    /// header has "+ audio". Each row with its track.
+    pub(super) fn audio_rows(&self, unit: f32) -> (Vec<(u64, Element<'_, Message>)>, f32) {
         let mut out = Vec::new();
         let mut natural = 0.0;
         for a in &self.audio {
@@ -64,14 +64,15 @@ impl Tangents {
                 recording: self.rec.lane.as_ref().is_some_and(|l| l.track == t),
                 extract: self.extract_open(t.0).then(|| self.extract_panel(t.0)),
                 loop_open: self.loops.dialog.as_ref().is_some_and(|d| matches!(d.origin, super::loop_dialog::Origin::Track(x) if x == t)),
+                strength: self.head_strength(t.0),
             };
-            out.push(self.headed(Some(t), header.view(), unit));
+            out.push((t.0, self.headed(Some(t), header.view(), unit)));
             // The recording helper under the header, over the waveform, as wide as the lane.
             if self.rec.open == Some(t) {
                 natural += HELPER_H;
-                out.push(self.rec_helper_placed(t, unit));
+                out.push((t.0, self.rec_helper_placed(t, unit)));
             }
-            out.push(self.with_auto_strip(t.0, self.track_area(t.0, folded, self.audio_lane(a, folded)), folded));
+            out.push((t.0, self.with_auto_strip(t.0, self.track_area(t.0, folded, self.audio_lane(a, folded)), folded)));
         }
         (out, natural)
     }

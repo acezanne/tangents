@@ -1,5 +1,5 @@
 //! Autorepeat in the editors (see `model::autorepeat` for the rules): a note drawn (a drum hit,
-//! a piano roll note while the roll's toggle is on) or a canvas shape finished shows its
+//! a piano roll note) or a canvas shape finished shows its
 //! repeats as ghosts (dashed outlines, never played, saved or hit); tab fills them in (one undo
 //! step) and selects the source and the fills, so micro-timing, velocity or a drag act on all.
 //! Stage 1 fills the bar; tab again fills stage 2 (the bar's pattern in every bar after it). A
@@ -15,9 +15,9 @@
 //! smooth, block chord…) with a fresh id, and, as a duplicate's copy, rows of its own on the
 //! matrix when the source has rows.
 //!
-//! On by default on the drum grids and the canvas (a setting turns it off); off in the piano
-//! roll until its toggle (in the roll's button column) turns it on. Both are kept in the app's
-//! preferences.
+//! On by default on the drum grids, the canvas and in the piano rolls. Two settings turn it off,
+//! one for the grids and the canvas, one for the piano rolls (the large roll's button column has
+//! that one too); both are kept in the app's preferences.
 
 use super::Tangents;
 use crate::model::autorepeat::{self as ar, Ctx, Note};
@@ -76,8 +76,7 @@ pub struct AutoRepeat {
     pending: Option<u64>,
     /// The shapes' ids as last seen (a new one is a shape made).
     ids: Vec<u64>,
-    /// The piano roll's toggle (off by default), and the drum grids' and canvas' setting
-    /// turned off.
+    /// On in the piano rolls (the default), and the drum grids' and canvas' setting turned off.
     pub roll_on: bool,
     pub off: bool,
 }
@@ -85,7 +84,7 @@ pub struct AutoRepeat {
 impl AutoRepeat {
     /// From the app's preferences.
     pub fn new(prefs: Option<&crate::model::project::Prefs>) -> AutoRepeat {
-        AutoRepeat { roll_on: prefs.is_some_and(|p| p.autorepeat_roll), off: prefs.is_some_and(|p| p.autorepeat_off), ..AutoRepeat::default() }
+        AutoRepeat { roll_on: prefs.is_none_or(|p| !p.autorepeat_roll_off), off: prefs.is_some_and(|p| p.autorepeat_off), ..AutoRepeat::default() }
     }
 }
 
@@ -476,7 +475,7 @@ impl Tangents {
         }
     }
 
-    /// The roll's toggle: autorepeat on or off in the piano roll (kept in the preferences).
+    /// The setting: autorepeat on or off in the piano rolls (kept in the preferences).
     pub(super) fn toggle_roll_autorepeat(&mut self) {
         self.ar.roll_on = !self.ar.roll_on;
         if !self.ar.roll_on && self.ar.suggest.as_ref().is_some_and(|s| matches!(s.place, Place::Roll(_))) {
@@ -558,7 +557,7 @@ impl Tangents {
     fn write_autorepeat_prefs(&mut self) {
         if let Some(store) = &self.projects.store {
             let mut prefs = store.prefs();
-            prefs.autorepeat_roll = self.ar.roll_on;
+            prefs.autorepeat_roll_off = !self.ar.roll_on;
             prefs.autorepeat_off = self.ar.off;
             let r = store.write_prefs(&prefs);
             self.report(r);
