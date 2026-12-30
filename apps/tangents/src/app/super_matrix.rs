@@ -1301,8 +1301,11 @@ impl Tangents {
 
     fn super_follow_driven(&mut self) {
         let Some(id) = self.row_driving() else { return };
-        // (A structure stays chosen while the song is stopped, as a part does.)
-        let stays = self.sec_playing() || matches!(id, Line::Structure(_));
+        // (A structure stays chosen while the song is stopped, as a part does; and a row the
+        // project was left playing, until the song starts: see `resume`.)
+        let playing = self.sec_playing();
+        self.sections.row_waits &= !playing;
+        let stays = playing || self.sections.row_waits || matches!(id, Line::Structure(_));
         match self.line_section(id).filter(|_| stays) {
             Some(s) => self.row_play_changed(id, &s),
             None => self.row_play_stop(),

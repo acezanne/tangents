@@ -654,6 +654,13 @@ pub struct ProjectFile {
     /// The structures put together under them (see `model::structures`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structures: Vec<crate::model::structures::Structure>,
+    /// What played the chords with the song when it was left: a part, a progression row or a
+    /// structure (none: the chord chosen by hand, in `chords`), and where the playhead was, in
+    /// ticks. It opens so again (see `Tangents::resume`). Not undo steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playing: Option<crate::model::structures::Line>,
+    #[serde(default, skip_serializing_if = "is_start")]
+    pub playhead: i64,
     /// The linked copies of notes and drum hits (see `model::note_link`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub note_links: Vec<crate::model::note_link::Group>,
@@ -769,6 +776,10 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+fn is_start(tick: &i64) -> bool {
+    *tick == 0
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -860,6 +871,8 @@ impl ProjectFile {
             scratchpad: Vec::new(),
             progressions: Vec::new(),
             structures: Vec::new(),
+            playing: None,
+            playhead: 0,
             note_links: Vec::new(),
             lane_scratch: false,
             extract_grid: true,

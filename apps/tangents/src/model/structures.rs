@@ -29,7 +29,8 @@ pub enum PartRef {
 
 /// A line that plays, by its id: a progression row or a structure (of the chord sheet), or a song
 /// part (`model::sections`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Line {
     Row(u64),
     Part(u64),

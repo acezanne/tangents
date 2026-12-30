@@ -733,6 +733,7 @@ impl Tangents {
 
     pub(super) fn leave_current(&mut self) -> bool {
         self.finish_typing();
+        self.note_left_off();
         let r = self.projects.save(&mut self.studio);
         let ok = r.is_ok();
         self.report(r);
@@ -860,8 +861,10 @@ impl Tangents {
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
         self.stretch_tick();
-        if !handed {
-            self.player.locate(0);
+        if handed {
+            self.sections.noted = true;
+        } else {
+            self.resume();
         }
         // Centre the roll on the new notes, the canvas on its shapes.
         let size = self.view.roll_size;
