@@ -130,7 +130,7 @@ fn the_matrix_the_folds_the_hotspots_and_the_gamepad_follow_the_effect() {
         m.add_row(Source::Curve { id: c }, vec![target.clone()]);
     });
     // The saturator open, in the hotspots, tg-dub on a gamepad (a made-up one).
-    a.view.fx_open = Some(sat);
+    a.view.fx_open = [sat].into();
     let key = row_key(&a.chan_key(CH), &RowKind::Fx(sat, "saturator".into()));
     let _ = a.update(Message::Hot(HotMsg::Flame(key.clone())));
     assert!(a.projects.meta.hotspots.contains(&key));
@@ -153,7 +153,7 @@ fn the_matrix_the_folds_the_hotspots_and_the_gamepad_follow_the_effect() {
         _ => usize::MAX,
     };
     assert_eq!(row_slot(&a), sat2, "the matrix row still moves the saturator");
-    assert_eq!(a.view.fx_open, Some(sat2), "the open row stays open");
+    assert_eq!(a.view.fx_open, [sat2].into(), "the open row stays open");
     assert!(a.projects.meta.hotspots.contains(&row_key(&a.chan_key(CH), &RowKind::Fx(sat2, "saturator".into()))));
     assert_eq!(usize::from(a.projects.meta.pad_devices[0].slot), dub2, "the gamepad holds tg-dub still");
     if let Some(b) = basics {
@@ -166,12 +166,12 @@ fn the_matrix_the_folds_the_hotspots_and_the_gamepad_follow_the_effect() {
     let _ = a.update(Message::Undo);
     assert_eq!((at(&a, "saturator"), at(&a, "tg-dub")), (sat, dub));
     assert_eq!(row_slot(&a), sat);
-    assert_eq!(a.view.fx_open, Some(sat));
+    assert_eq!(a.view.fx_open, [sat].into());
     assert!(a.projects.meta.hotspots.contains(&key));
     assert_eq!(usize::from(a.projects.meta.pad_devices[0].slot), dub);
     let _ = a.update(Message::Redo);
     assert_eq!(row_slot(&a), sat2);
-    assert_eq!(a.view.fx_open, Some(sat2));
+    assert_eq!(a.view.fx_open, [sat2].into());
 }
 
 #[test]

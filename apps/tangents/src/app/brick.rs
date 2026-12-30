@@ -159,7 +159,7 @@ mod tests {
         // Added with its parameters stored (so lanes on them play), off and centred.
         assert_eq!(a.studio.fx_param(Channel::Main, slot, "amount"), Some(0.0));
         assert_eq!(a.studio.fx_param(Channel::Main, slot, "character"), Some(0.5));
-        assert_eq!(a.view.fx_open, Some(slot), "it opens");
+        assert_eq!(a.view.fx_open, [slot].into(), "it opens");
         let _ = a.update(Message::Mix(MixMsg::Brick(slot, XyInput::Begin(Some((0.25, 0.5))))));
         let _ = a.update(Message::Mix(MixMsg::Brick(slot, XyInput::Drag { dx: 0.25, dy: -0.25, fine: false })));
         let _ = a.update(Message::Mix(MixMsg::Brick(slot, XyInput::End)));

@@ -75,12 +75,12 @@ fn the_chain_shown_is_the_one_added_to_ordered_and_emptied() {
     mix(&mut a, MixMsg::ShowChain(CH, false));
     mix(&mut a, MixMsg::RemoveFx(first));
     let space = slot(&a, true, "tg-space");
-    a.view.fx_open = Some(space);
+    a.view.fx_open = [space].into();
     let serial = a.studio.engine.stack_serials().0.len();
     add(&mut a, true, "saturator");
     assert_eq!(chain(&a, true), ["phaser", "tg-space", "saturator"]);
     assert_eq!(chain(&a, false), ["eq_1band"]);
-    assert_eq!(a.view.fx_open, Some(slot(&a, true, "saturator")), "the new one is open");
+    assert_eq!(a.view.fx_open, [slot(&a, true, "saturator")].into(), "the new one is open");
     assert_eq!(a.studio.engine.stack_serials().0.len(), serial + 1, "one undo step");
     // Its order, by a drag of the chain shown and by the menu (whichever shows).
     mix(&mut a, MixMsg::MoveFx(CH, 2, 0));

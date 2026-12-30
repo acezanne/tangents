@@ -146,6 +146,10 @@ pub enum Icon {
     ModCurve,
     /// A tuner: a tuning fork, its two tines over a short stem.
     Fork,
+    /// The fx tab's effects, stacked bars: all folded (thin ones), all open (tall ones), or some.
+    StackFolded,
+    StackOpen,
+    StackMixed,
     /// Search: a magnifier, its lens a ring, its handle down to the right.
     Search,
     /// Close: a thin cross.
@@ -382,6 +386,21 @@ fn shape(icon: Icon) -> (Path, bool) {
             for x in [6.0, 10.5, 15.0] {
                 poly(b, &[(x, 12.0), (x + 2.5, 12.0)]);
             }
+        }
+        Icon::StackFolded => {
+            for y in [6.5, 12.0, 17.5] {
+                poly(b, &[(4.0, y), (20.0, y)]);
+            }
+        }
+        Icon::StackOpen => {
+            for y in [4.0, 14.0] {
+                b.rounded_rectangle(p(4.0, y), Size::new(16.0, 6.0), 1.5.into());
+            }
+        }
+        Icon::StackMixed => {
+            poly(b, &[(4.0, 4.0), (20.0, 4.0)]);
+            b.rounded_rectangle(p(4.0, 8.0), Size::new(16.0, 8.0), 1.5.into());
+            poly(b, &[(4.0, 20.0), (20.0, 20.0)]);
         }
         Icon::Trash => {
             poly(b, &[(5.0, 7.0), (19.0, 7.0)]);

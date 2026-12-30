@@ -308,7 +308,7 @@ impl Tangents {
         let p = &self.room.panel;
         let win = self.room_win();
         let rest = p.rest_shown(win);
-        let tabs = section_tabs::thirds(Tabs { left: "sound", right: "look & feel", rest, both: place::two_fit(win.w) }, |r| Message::Room(RoomMsg::Card(PanelMsg::Section(r))));
+        let tabs = section_tabs::thirds(Tabs { left: "sound", right: "look & feel", rest, both: place::two_fit(win.w), mark: None }, (0.0, 0.0), |r| Message::Room(RoomMsg::Card(PanelMsg::Section(r))));
         // (Inside the panel's own hairline.)
         let (left, right) = (CORNER_W + PAD_LEFT - 1.0, PAD_RIGHT - 1.0);
         let row = container(tabs).padding(iced::Padding { left, right, ..iced::Padding::ZERO }).width(Length::Fill);

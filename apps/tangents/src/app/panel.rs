@@ -390,23 +390,31 @@ impl Tangents {
 
     /// One column: the head, then (scrolling together, so a short window leaves a control's
     /// auto-automate lane room: see `autoauto::reveal_offset`) its rows, the tabs and the shown
-    /// tab's content; the other tab's slot is empty (the tree keeps its shape). Main has no
+    /// tab's content, or both one over the other where they fit (see `ui::sticky`). Main has no
     /// switch: its inserts, then its aux sends (its sound side) under them.
     fn tabbed_inspector(&self) -> Element<'_, Message> {
-        use super::inspector_tabs::InspTab;
-        let empty = || -> Element<'_, Message> { container(space()).height(0).width(Length::Fill).into() };
-        let main = self.tab() == Channel::Main;
-        let (sound, fx) = match self.view.insp_tab {
-            _ if main => (self.fx_content(), column![rule(), self.sound_content()].spacing(theme::CARD_GAP).into()),
-            InspTab::Sound => (self.sound_content(), empty()),
-            InspTab::Fx => (empty(), self.fx_content()),
-        };
-        let switch: Element<'_, Message> = if main { empty() } else { over_tabs(self.insp_switch_row((INSPECTOR_LEFT, INSPECTOR_RIGHT))) };
+        use super::inspector_tabs::{InspMsg, InspTab};
+        use crate::ui::sticky::{Two, sticky};
+        let lead = section_tabs::ABOVE - theme::CARD_GAP;
+        let above = self.head_rows(true).into();
         // The list reaches over the panel's left margin (its rows inside it as before), so that
         // the tabs' lines run from edge to edge.
         // The tabs stay at the list's top once it is scrolled past them (see `ui::sticky`).
-        let under = column![sound, fx].spacing(theme::CARD_GAP).into();
-        let list = crate::ui::sticky::sticky(self.head_rows(true).into(), switch, under, theme::CARD_GAP, section_tabs::ABOVE - theme::CARD_GAP);
+        let list = if self.tab() == Channel::Main {
+            let under = column![self.fx_content(), rule(), self.sound_content()].spacing(theme::CARD_GAP);
+            sticky(above, container(space()).height(0).width(Length::Fill).into(), under.into(), theme::CARD_GAP, lead)
+        } else {
+            let pad = (INSPECTOR_LEFT, INSPECTOR_RIGHT);
+            let two = Two {
+                heads: self.insp_heads(pad).map(over_tabs),
+                bodies: [self.sound_content(), self.fx_content()],
+                side: usize::from(self.view.insp_tab == InspTab::Fx),
+                // An auto-automate lane comes and goes by itself: it moves nothing.
+                hold: self.auto.lane.is_some(),
+                pressed: Box::new(|side| Message::Insp(InspMsg::Side(if side == 1 { InspTab::Fx } else { InspTab::Sound }))),
+            };
+            two.under(above, over_tabs(self.insp_switch_row(pad)), theme::CARD_GAP, lead)
+        };
         let list = container(list).padding(Padding { left: INSPECTOR_LEFT, ..Padding::ZERO });
         let list = theme::scroll(list).style(theme::inspector_scroller).id(super::autoauto::INSPECTOR_SCROLL).height(Length::Fill);
         column![self.head_block(false), hang(list, INSPECTOR_LEFT, 0.0)].spacing(theme::CARD_GAP).into()
@@ -1249,9 +1257,10 @@ impl Tangents {
         // Their headers drag them into another order (see `fx_order`).
         if ch != Channel::Main {
             let rows = crate::ui::fx_chain::chain(self.inspector_rows(&s, &kinds), None, move |from, to, _| mix(MixMsg::MoveFx(ch, from, to)), on_menu);
-            // A drum track has two chains, one shown (see `drum_fx`).
-            let head = if matches!(ch, Channel::Drums | Channel::DrumTrack(_)) { self.chain_head(ch) } else { caption("fx") };
-            return column![head, self.fx_input(ch), container(rows).padding(space), self.add_fx_row(false)].spacing(6).into();
+            // A drum track has two chains, one shown (see `drum_fx`): its head says which. The
+            // tab names the others' one.
+            let head = matches!(ch, Channel::Drums | Channel::DrumTrack(_)).then(|| self.chain_head(ch));
+            return column![].push(head).extend([self.fx_input(ch), container(rows).padding(space).into(), self.add_fx_row(false)]).spacing(6).into();
         }
         let place = |from, to, mastering| mix(MixMsg::PlaceFx(from, to, mastering));
         // A mixdown's own chain is mastering only (see `mastering_panel`).

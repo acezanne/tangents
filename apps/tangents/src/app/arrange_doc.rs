@@ -343,7 +343,7 @@ impl Tangents {
         }
         if let Some(l) = self.sess.arr.as_mut().and_then(|v| v.live.as_mut()) {
             if l.tab != ch {
-                self.view.fx_open = None;
+                self.view.fx_open.clear();
             }
             l.tab = ch;
         }
@@ -392,7 +392,7 @@ impl Tangents {
         Scoped::set_alt(&mut self.projects, Some(projects));
         Scoped::set_alt(&mut self.meters, Some(super::mixer::Meters::default()));
         Scoped::set_alt(&mut self.fx_seen, Some(None));
-        self.view.fx_open = None;
+        self.view.fx_open.clear();
         Live { driver: Arc::new(Mutex::new(driver)), rev, saved: rev, changed: None, out_rate, tab, kept_tab: self.view.tab, gesture: None }
     }
 
@@ -420,7 +420,7 @@ impl Tangents {
         Scoped::set_alt(&mut self.player, None);
         Scoped::set_alt(&mut self.meters, None);
         Scoped::set_alt(&mut self.fx_seen, None);
-        self.view.fx_open = None;
+        self.view.fx_open.clear();
         self.view.tuners.clear();
         // The toolbar's tempo is the project's again.
         self.tempo_drag = None;

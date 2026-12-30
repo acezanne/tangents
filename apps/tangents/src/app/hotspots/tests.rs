@@ -240,9 +240,9 @@ fn inspector_folds_are_the_rows_and_the_effects_keep_their_own_opening() {
     assert!(a.projects.meta.rows_folded.is_empty());
     // An effect opens as it did: the one chosen (here, the one just added).
     let slot = add_fx(&mut a, Channel::Inst(0), "tg-dub");
-    assert_eq!(a.view.fx_open, Some(slot));
+    assert_eq!(a.view.fx_open, [slot].into());
     let _ = a.update(Message::Mix(MixMsg::Expand(slot)));
-    assert_eq!(a.view.fx_open, None);
+    assert!(a.view.fx_open.is_empty());
 }
 
 /// Through the window's real widgets: a pad in the hotspots panel drags at the first press,

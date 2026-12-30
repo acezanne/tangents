@@ -159,7 +159,7 @@ struct Saved {
     synth: (TrackId, soundcraft_engine::model::ClipId, usize),
     drums: (TrackId, soundcraft_engine::model::ClipId),
     lane: (String, bool, Vec<i64>, Option<TrackId>),
-    open: (Option<usize>, Option<usize>),
+    open: (std::collections::BTreeSet<usize>, Option<usize>),
     automated: Vec<String>,
 }
 
@@ -335,7 +335,7 @@ impl Tangents {
             synth: (s.synth, s.synth_clip, s.active),
             drums: (s.drums, s.drum_clip),
             lane: (self.view.lane_param.clone(), self.view.lane_open, self.view.lane_selection.clone(), s.lane_track),
-            open: (self.view.fx_open, self.view.aux_open),
+            open: (self.view.fx_open.clone(), self.view.aux_open),
             automated: self.automated.clone(),
         };
         match ch {

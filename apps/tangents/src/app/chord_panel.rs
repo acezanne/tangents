@@ -1002,7 +1002,7 @@ impl Tangents {
         let share = if w < TABS_WIDE { 0.5 } else { 0.4 };
         let msg = |r: Rest| Message::Chords(ChordMsg::Panel(PanelMsg::PartsTab(r == Rest::Right)));
         let cross = (w * share).round();
-        let tabs = section_tabs::split(Tabs { left, right, rest, both: false }, cross, w, msg);
+        let tabs = section_tabs::split(Tabs { left, right, rest, both: false, mark: None }, cross, w, msg);
         container(tabs).width(w).height(TABS_H).into()
     }
 

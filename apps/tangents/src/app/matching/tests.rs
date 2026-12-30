@@ -132,7 +132,7 @@ fn it_lands_in_front_of_the_limiter_and_is_always_mastering() {
     mix(&mut a, MixMsg::AddFx("tg-match".into()));
     assert_eq!(sections(&a.studio), of(&["eq_1band"], &["tg-match", "tg-brick", "saturator"]));
     let slot = slot_of(&a.studio, "tg-match");
-    assert_eq!(a.view.fx_open, Some(slot), "the new one is the one open");
+    assert_eq!(a.view.fx_open, [slot].into(), "the new one is the one open");
     assert!(a.studio.in_mastering(MAIN, slot));
     // It does not go to the inserts.
     let rev = a.studio.engine.revision;
@@ -151,7 +151,7 @@ fn it_lands_in_front_of_the_limiter_and_is_always_mastering() {
     let offered: Vec<&str> = crate::app::matrix::plugin_params("tg-match").iter().map(|p| p.id).collect();
     assert_eq!(offered, soundcraft_dsp::plugins::matching::SETTINGS);
     // Its panel builds, with nothing analysed.
-    a.view.fx_open = Some(slot_of(&a.studio, "tg-match"));
+    a.view.fx_open = [slot_of(&a.studio, "tg-match")].into();
     let _ = a.view();
 }
 
@@ -202,7 +202,7 @@ fn a_reference_and_a_listening_are_a_step_each_and_come_back_without_the_file() 
     }
     assert_eq!(plan(&a.studio, slot).shape, matched.shape);
     // Its panel builds with the match in it.
-    a.view.fx_open = Some(slot);
+    a.view.fx_open = [slot].into();
     let _ = a.view();
     // Saved; the reference file gone; opened again from disk.
     let kept = a.studio.insert(MAIN, slot).unwrap();
@@ -357,7 +357,7 @@ fn a_cancelled_analysis_or_listening_leaves_nothing() {
     a.match_spawn(place, Side::Reference, Some("x.wav".into()), false, spin).unwrap();
     a.match_tick();
     assert!(a.matching.busy(), "still going");
-    a.view.fx_open = Some(slot);
+    a.view.fx_open = [slot].into();
     let _ = a.view();
     send(&mut a, MatchMsg::Cancel);
     a.match_wait();

@@ -76,6 +76,7 @@ pub mod drum_record;
 mod dub;
 mod duck;
 mod duplicate;
+pub mod fx_folds;
 mod fx_order;
 mod edit;
 pub mod export;
@@ -1811,7 +1812,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             for id in ["saturator", "eq_1band", "phaser"] {
                 let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
             }
-            app.view.fx_open = None;
+            app.view.fx_open.clear();
             return true;
         }
         // The synth's effects with tg-chop on; busy: its pads off centre, a 1/16 repeat
@@ -1860,7 +1861,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 let _ = app.update(Message::Mix(mixer::MixMsg::AddFx(id.into())));
             }
             let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == id).map(|f| f.slot) else { return false };
-            app.view.fx_open = Some(slot);
+            app.view.fx_open = [slot].into();
             if name == "stack-busy" {
                 let r = app.studio.action("look", |s, k| {
                     let set = [("master", 0.45), ("normal", 0.85), ("brite", 0.6), ("bass", 0.7), ("mid", 0.25), ("treble", 0.75), ("presence", 0.8)];
@@ -1945,7 +1946,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
                 let _ = app.update(Message::Mix(mixer::MixMsg::AddFx("tg-basics".into())));
             }
             let Some(slot) = app.studio.effects(ch).iter().find(|f| f.plugin == "tg-basics").map(|f| f.slot) else { return false };
-            app.view.fx_open = Some(slot);
+            app.view.fx_open = [slot].into();
             if name == "basics-busy" {
                 let r = app.studio.action("look", |s, k| {
                     for (id, v) in [
@@ -2763,6 +2764,8 @@ impl Tangents {
             Message::Project(m) => return self.project_panel_msg(m),
             Message::Todo(m) => return self.todo_msg(m),
             Message::Lit(since, found) => self.lit_found(since, &found),
+            // (The fx tab's round opened it: the list stays where it is.)
+            Message::Unfolded(key) if self.opened_by_round(&key) => {}
             Message::Unfolded(key) => return crate::ui::unfold::reveal(&key),
             Message::Quick(m) => return self.quick_msg(m),
             Message::CloseRequested => return self.close_requested(),

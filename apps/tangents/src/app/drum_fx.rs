@@ -138,7 +138,7 @@ impl Tangents {
             let _ = self.update(Message::Mix(MixMsg::PadChain(t.0, row, true)));
         }
         self.show_chain(ch, state == "-b");
-        self.view.fx_open = self.studio.chain(ch, true).first().map(|f| f.slot);
+        self.view.fx_open = self.studio.chain(ch, true).first().map(|f| f.slot).into_iter().collect();
         if state == "-pad" {
             self.view.pad = 1;
             let _ = self.update(Message::Insp(super::inspector_tabs::InspMsg::Tab(super::inspector_tabs::InspTab::Sound)));

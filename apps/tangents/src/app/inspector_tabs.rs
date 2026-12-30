@@ -2,10 +2,16 @@
 //! (`ui::section_tabs`, in thirds of the row), the sound's ("audio" on an audio track,
 //! "instrument" on every other: the sound
 //! chooser, the instrument's or drum sampler's panels, an audio track's playback, a group's
-//! submixer, main's aux returns) and "fx" (the channel's effects); with one chosen only that
-//! side's content is built (the other's slot an empty one, so the widget tree keeps its
-//! shape). The side shown is one choice for every channel, kept in the prefs (as the tab
+//! submixer, main's aux returns) and "fx" (the channel's effects); both sides' content is
+//! built, one shown. The side shown is one choice for every channel, kept in the prefs (as the tab
 //! and the two columns always were: `fx` is the right tab, `two_columns` both).
+//!
+//! **The fx tab clicked while it shows** folds all its effects, then opens all, then has them as
+//! they were (see `fx_folds`); its icon says how they are.
+//!
+//! **One over the other**: where the list is high enough for sound and fx as they are folded
+//! now, both show, each under its own head (see `ui::sticky`, which measures them); the side
+//! last pressed in is the tab shown once they no longer fit.
 //!
 //! **Both: two columns** (the panel's left edge dragged out a little; dragged back in: one, see
 //! `ui::pane_snap`; a click on a tab: that side alone): the panel twice as wide, the head across both (the track's
@@ -78,6 +84,10 @@ pub enum InspMsg {
     TwoColumns,
     /// A tab clicked: that side, in one column (the hotspots' column kept).
     Show(InspTab),
+    /// A press in this side while both stand one over the other.
+    Side(InspTab),
+    /// The fx's head clicked there (or its tab, while it shows): all folded, all open, as before.
+    FxFolds,
     /// The panel's edge dragged: two columns, or one.
     Columns(bool),
     HotColumn,
@@ -178,6 +188,14 @@ impl Tangents {
                 self.fit_pane();
                 self.save_inspector_prefs();
             }
+            InspMsg::Side(t) => {
+                if self.view.insp_tab != t {
+                    self.view.insp_tab = t;
+                    self.save_inspector_prefs();
+                }
+            }
+            InspMsg::FxFolds => self.fx_folds_next(),
+            InspMsg::Show(InspTab::Fx) if self.insp_rest() == Rest::Right => self.fx_folds_next(),
             InspMsg::Show(to) => return self.insp_switch(to),
             InspMsg::Columns(two) => {
                 if two && !self.two_fits() {
@@ -277,7 +295,7 @@ impl Tangents {
 
     fn insp_tabs(&self) -> Tabs<'static> {
         let ch = self.tab();
-        Tabs { left: InspTab::Sound.label(ch), right: InspTab::Fx.label(ch), rest: self.insp_rest(), both: false }
+        Tabs { left: InspTab::Sound.label(ch), right: InspTab::Fx.label(ch), rest: self.insp_rest(), both: false, mark: (self.insp_rest() == Rest::Right).then(|| self.fx_folds_icon()) }
     }
 
     /// The tabs, full width (their thirds: sound, between them, fx), and in two columns the
@@ -285,18 +303,28 @@ impl Tangents {
     /// `pad` inside the room their lines run through.
     pub(super) fn insp_switch_row(&self, pad: (f32, f32)) -> Element<'_, Message> {
         const GAP: f32 = 6.0;
-        let tabs = section_tabs::thirds(self.insp_tabs(), tab_msg);
         let two = self.two_cols();
+        let tabs = section_tabs::thirds(self.insp_tabs(), (pad.0, if two { 0.0 } else { pad.1 }), tab_msg);
         let hot: Element<'_, Message> = if two { row![space().width(GAP), self.hot_toggle()].align_y(Alignment::Center).into() } else { space().width(0).into() };
         let row = Row::new().push(container(tabs).width(Length::Fill)).push(hot).align_y(Alignment::Center);
         let beside = if two { GAP + TOGGLE } else { 0.0 };
         section_tabs::lined(container(row).padding(sides(pad)).into(), self.insp_rest(), (pad.0, pad.1 + beside))
     }
 
+    /// The sound's and the fx's heads where they stand one over the other; `pad` as
+    /// [`Self::insp_switch_row`]'s, the hotspots' column's flame on the sound's.
+    pub(super) fn insp_heads(&self, pad: (f32, f32)) -> [Element<'_, Message>; 2] {
+        let ch = self.tab();
+        let sound = section_tabs::head(InspTab::Sound.label(ch), None, pad, None);
+        let flame = self.two_cols().then(|| container(self.hot_toggle()).padding(sides((0.0, pad.1))).align_right(Length::Fill).center_y(Length::Fill));
+        let fx = section_tabs::head(InspTab::Fx.label(ch), Some(self.fx_folds_icon()), pad, Some(Message::Insp(InspMsg::FxFolds)));
+        [iced::widget::stack![sound].push(flame).into(), fx]
+    }
+
     /// Sound beside fx: the tabs across both columns (`left` and `right` their contents'
     /// widths), each word over its own column; `pad` as [`Self::insp_switch_row`]'s.
     pub(super) fn insp_switch_wide(&self, left: f32, right: f32, pad: (f32, f32)) -> Element<'_, Message> {
-        let tabs = section_tabs::over(self.insp_tabs(), left, right, tab_msg);
+        let tabs = section_tabs::over(self.insp_tabs(), left, right, pad, tab_msg);
         section_tabs::lined(container(tabs).padding(sides(pad)).into(), self.insp_rest(), pad)
     }
 
@@ -454,13 +482,14 @@ impl Tangents {
 }
 
 /// The look's steps (see `look`): `insp:sound`, `insp:fx` (the tab shown), `insp:two` (two
-/// columns toggled), `insp:hot` (the hotspots' column toggled), `status:<words>` (an action's
+/// columns toggled), `insp:folds` (the fx tab clicked while it shows), `insp:hot` (the hotspots' column toggled), `status:<words>` (an action's
 /// message, see `events`), `peek` (the panel folded, full
 /// screen, peeking as after a rest at the edge).
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
     let m = match name {
         "insp:sound" => InspMsg::Tab(InspTab::Sound),
         "insp:fx" => InspMsg::Tab(InspTab::Fx),
+        "insp:folds" => InspMsg::FxFolds,
         "insp:two" => InspMsg::TwoColumns,
         // (An action's message over the events lane, beside the inspector's: see `events`.)
         st if st.starts_with("status:") => return Some(super::events::look::status(app, st)),
