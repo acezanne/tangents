@@ -157,6 +157,7 @@ fn a_new_version_takes_the_open_todos_captures_and_reopening_shows_them() {
 fn ripples_start_on_done_only_grander_for_the_last_capped_and_never_when_off() {
     use super::super::project_panel::PanelMsg;
     let (mut a, _d) = app();
+    a.look.prefs.ripples = true;
     for w in ["a", "b", "c", "d", "e", "f"] {
         a.projects.edit_jottings(|m| {
             jottings::add_todo(&mut m.todos, w, 1);
@@ -186,9 +187,9 @@ fn ripples_start_on_done_only_grander_for_the_last_capped_and_never_when_off() {
     toggle(&mut a, ids[5]);
     assert!(a.projects.meta.todos.iter().all(|t| t.done));
     assert!(a.todo.sets.last().unwrap().grand);
-    // Off in the settings: the sets go, and no new ones come.
-    let _ = a.update(Message::Look(super::super::look_feel::LookMsg::Ripples(false)));
-    assert!(a.todo.sets.is_empty());
+    // Off, as they are by default: no new ones come.
+    a.look.prefs.ripples = false;
+    a.todo.sets.clear();
     toggle(&mut a, ids[5]);
     toggle(&mut a, ids[5]);
     assert!(a.todo.sets.is_empty());
@@ -196,8 +197,25 @@ fn ripples_start_on_done_only_grander_for_the_last_capped_and_never_when_off() {
 }
 
 #[test]
+fn a_todo_done_is_quiet_and_still_also_where_both_were_on_before() {
+    // Prefs of before say nothing where both were on, and hold these where they were off.
+    for kept in ["{}", r#"{"ripples_off":true,"chime_off":true}"#] {
+        let (mut a, _d) = app();
+        a.look.prefs = serde_json::from_str(kept).unwrap();
+        a.projects.edit_jottings(|m| {
+            jottings::add_todo(&mut m.todos, "a", 1);
+        });
+        let id = a.projects.meta.todos[0].id;
+        panel(&mut a, super::super::project_panel::PanelMsg::TodoToggle(id));
+        assert!(a.projects.meta.todos[0].done);
+        assert!(a.todo.sets.is_empty() && a.todo.chimes.is_empty(), "{kept}");
+    }
+}
+
+#[test]
 fn ripples_end_after_their_last_ring_and_ask_for_no_more_frames() {
     let (mut a, _d) = app();
+    a.look.prefs.ripples = true;
     a.projects.edit_jottings(|m| {
         jottings::add_todo(&mut m.todos, "a", 1);
     });
@@ -414,6 +432,7 @@ fn a_todo_done_plays_a_soft_run_up_the_key_on_the_preview_voice_and_lets_every_n
     use super::super::chime::{self, MAX_RUNS};
     use super::super::project_panel::PanelMsg;
     let (mut a, _d) = app();
+    (a.look.prefs.ripples, a.look.prefs.chime) = (true, true);
     for w in ["a", "b", "c"] {
         a.projects.edit_jottings(|m| {
             jottings::add_todo(&mut m.todos, w, 1);
@@ -469,13 +488,13 @@ fn a_todo_done_plays_a_soft_run_up_the_key_on_the_preview_voice_and_lets_every_n
     let _ = a.update(Message::NewProject);
     assert!(a.todo.chimes.is_empty());
     assert!(sounding(&a).is_empty(), "{:?}", sounding(&a));
-    // Off in the settings: silent, the ripples still come.
+    // The sound alone off: silent, the ripples still come.
     a.projects.edit_jottings(|m| {
         jottings::add_todo(&mut m.todos, "x", 1);
         jottings::add_todo(&mut m.todos, "y", 1);
     });
     let x = a.projects.meta.todos[0].id;
-    let _ = a.update(Message::Look(super::super::look_feel::LookMsg::Chime(false)));
+    a.look.prefs.chime = false;
     a.todo.sets.clear();
     panel(&mut a, PanelMsg::TodoToggle(x));
     assert!(a.todo.chimes.is_empty() && sounding(&a).is_empty());

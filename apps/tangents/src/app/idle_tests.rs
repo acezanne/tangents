@@ -1042,11 +1042,13 @@ fn pick_mode_waiting_for_a_drag_rests() {
 #[test]
 fn a_completion_sound_rests_once_its_run_is_played_and_its_notes_end() {
     rests_driven("completion sound", |l, d| {
+        l.app.look.prefs.chime = true;
         msg(l, "todo-chime");
         assert!(l.app.chime_live());
         sound(l, d, 0.3);
     });
     rests_driven("completion sound: two runs, the grand one", |l, d| {
+        l.app.look.prefs.chime = true;
         msg(l, "todo-chime");
         msg(l, "todo-chime:grand");
         sound(l, d, 0.3);

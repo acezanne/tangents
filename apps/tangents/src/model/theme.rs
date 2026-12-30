@@ -98,14 +98,13 @@ pub struct ThemePrefs {
     /// the centre is none (written as such; the default is a little off it).
     #[serde(default, skip_serializing_if = "GlowPos::is_default")]
     pub glow: GlowPos,
-    /// The ripples of a to-do marked done switched off (they are on unless switched off; see
-    /// `app::todo_pick`).
+    /// The ripples of a to-do marked done (see `app::todo_pick`) and its completion sound (see
+    /// `app::chime`): off, with no setting for them. (Older prefs hold `ripples_off` and
+    /// `chime_off`, from when both were on unless switched off: not read.)
     #[serde(default, skip_serializing_if = "is_false")]
-    pub ripples_off: bool,
-    /// The completion sound of a to-do marked done switched off (on unless switched off; see
-    /// `app::chime`).
+    pub ripples: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub chime_off: bool,
+    pub chime: bool,
     /// Shapes made from notes (MIDI and audio extract, the canvas margin) stay steps instead of
     /// becoming curves (see `model::fit_curve`).
     #[serde(default, skip_serializing_if = "is_false")]
@@ -313,8 +312,8 @@ mod tests {
             curve_colour: CurveColour::Cyan,
             selection_colour: CurveColour::Amber,
             glow: GlowPos { x: 600, y: -250 },
-            ripples_off: true,
-            chime_off: true,
+            ripples: true,
+            chime: true,
             shapes_as_steps: true,
             typography: crate::model::typography::Typography::default(),
             transitions: Transitions { speed: 150, easing: 80 },

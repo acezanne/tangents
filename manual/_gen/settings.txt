@@ -25,7 +25,6 @@ Colours, note colours, transitions and typography are described in <#display:Dis
 | [audio in], [threshold], [hold] | The input for the events lane, the level at which it starts, and how long it waits after the sound
 | [curve colour] | The colour of modulation curves on the canvas
 | [marks], [scroll] | The marks for micro-timing, and the direction of the wheel
-| [ripples], [sound] | The effects when a to-do is done
 
 == settings-help | Help & credits
 This tab lists the most important keys, the version and the licence. [open data folder] and [open log folder] show the folders. [setup…] opens the page described in <#installation:Installation and setup>.

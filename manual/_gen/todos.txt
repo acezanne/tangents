@@ -9,4 +9,4 @@ A to-do is a short task saved with the project. It can have a picture of the pla
 Playback continues meanwhile. On the page of a session, [add a to-do] creates one that can refer to a time in the recording.
 
 == todo-done | Working with to-dos
-To-dos are listed in the <#project-panel:project panel>. [show] outlines the place in the window for a moment. The box marks a to-do as done. Rings then spread over the window and a short sound plays. Both can be switched off in the settings under [to-do done].
+To-dos are listed in the <#project-panel:project panel>. [show] outlines the place in the window for a moment. The box marks a to-do as done.
