@@ -219,6 +219,29 @@ fn the_transitions_speed_and_easing_are_kept_on_release_and_reset() {
 }
 
 #[test]
+fn the_playhead_opacity_is_kept_and_runs_from_nothing_to_solid() {
+    use crate::ui::timeline::{head_line, head_mark};
+    let root = crate::tempdir::TempDir::new("tangents-playhead-opacity");
+    let store = || Store::new(root.to_path_buf());
+    let mut a = Tangents::boot(Some(store()));
+    let all = || [head_line(true).a, head_line(false).a, head_mark().a];
+    let default = all();
+    assert!(default[0] < default[1] && default[1] < default[2], "fainter playing than parked: {default:?}");
+    let _ = a.update(look(LookMsg::Playhead(0.6)));
+    assert!(all().iter().zip(default).all(|(now, was)| *now > was && *now < 1.0), "{:?}", all());
+    assert_eq!(store().prefs().theme.playhead_opacity, None, "not kept while dragged");
+    let _ = a.update(look(LookMsg::PlayheadDone));
+    assert_eq!(store().prefs().theme.playhead_opacity, Some(60));
+    let _ = a.update(look(LookMsg::Playhead(1.0)));
+    assert_eq!(all(), [1.0; 3]);
+    let _ = a.update(look(LookMsg::Playhead(0.0)));
+    assert_eq!(all(), [0.0; 3]);
+    // The next start draws with what was kept.
+    let _ = Tangents::boot(Some(store()));
+    assert!(all().iter().all(|v| *v > 0.0 && *v < 1.0), "{:?}", all());
+}
+
+#[test]
 fn the_ghost_note_opacity_is_kept_and_zero_hides_the_ghosts() {
     let root = crate::tempdir::TempDir::new("tangents-ghost-opacity");
     let boot = || Tangents::boot(Some(Store::new(root.to_path_buf())));

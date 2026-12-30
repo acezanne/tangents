@@ -119,14 +119,23 @@ pub struct Head {
 }
 
 /// The playhead's line: faint (the notes lighting up show where it is), a little fainter while
-/// playing than parked. Every editor's, the canvas' too.
+/// playing than parked. Every editor's, the canvas' too. As strong as the look & feel settings say.
 pub fn head_line(playing: bool) -> Color {
-    theme::ink(if playing { 40 } else { 56 })
+    head_ink(if playing { 40 } else { 56 })
+}
+
+/// The ink of a part of the playhead drawn with `alpha` at the default opacity: fainter below
+/// it down to nothing at 0 %, stronger above it up to solid at 100 %.
+fn head_ink(alpha: u8) -> Color {
+    let (a, d) = (f32::from(alpha) / 255.0, f32::from(crate::model::theme::HEAD_DEFAULT) / 100.0);
+    let o = theme::playhead_opacity();
+    let a = if o <= d { a * o / d } else { a + (1.0 - a) * (o - d) / (1.0 - d) };
+    theme::ink((a * 255.0).round() as u8)
 }
 
 /// The playhead's small marker at the top of an editor (in its ruler).
 pub fn head_mark() -> Color {
-    theme::ink(150)
+    head_ink(150)
 }
 
 /// The playhead (see [`head_line`]), its marker at `y0` if it has one.

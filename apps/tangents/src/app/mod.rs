@@ -2179,6 +2179,7 @@ impl Tangents {
         crate::ui::note_colour::install(look.prefs.note_colours);
         // The typography (the trial fonts loaded once, if they are there: see `ui::fonts`).
         theme::install_type(look.prefs.typography);
+        theme::install_playhead(look.prefs.playhead());
         let custom_colors = crate::ui::palette::customs_from(&projects.store.as_ref().map(|s| s.prefs().custom_colors).unwrap_or_default());
         let mut chord_state = chords::ChordState::default();
         chord_state.open = projects.store.as_ref().is_some_and(|s| chords::open_from_prefs(&s.prefs()));

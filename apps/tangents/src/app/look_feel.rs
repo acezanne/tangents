@@ -81,6 +81,9 @@ pub enum LookMsg {
     /// The canvas' ghost notes' opacity (0..1) while the slider is dragged; kept on release.
     Ghost(f32),
     GhostDone,
+    /// The editors' playhead's opacity, alike.
+    Playhead(f32),
+    PlayheadDone,
     /// The typography trial (see `look_type`).
     Type(super::look_type::TypeMsg),
     /// A long explanation's tldr; expanded to its full text, or folded back (see
@@ -236,7 +239,11 @@ impl Tangents {
             }
             LookMsg::Ghost(v) => self.look.prefs.ghost_opacity = Some((v.clamp(0.0, 1.0) * 100.0).round() as u8),
             LookMsg::GhostDone => self.save_look(),
+            LookMsg::Playhead(v) => {
+                self.look.prefs.playhead_opacity = Some((v.clamp(0.0, 1.0) * 100.0).round() as u8);
+                theme::install_playhead(self.look.prefs.playhead());
             }
+            LookMsg::PlayheadDone => self.save_look(),
             LookMsg::CurveColour(c) => {
                 self.look.prefs.curve_colour = c;
                 self.save_look();
@@ -414,6 +421,10 @@ impl Tangents {
             .step(0.01_f32)
             .on_release(Message::Look(LookMsg::GhostDone))
             .style(theme::thin_slider);
+        let playhead = iced::widget::slider(0.0..=1.0, self.look.prefs.playhead(), |v| Message::Look(LookMsg::Playhead(v)))
+            .step(0.01_f32)
+            .on_release(Message::Look(LookMsg::PlayheadDone))
+            .style(theme::thin_slider);
         sp::group(
             "drawing",
             vec![
@@ -433,6 +444,8 @@ impl Tangents {
                 sp::note("the canvas selection's dotted box, its grips and the marquee."),
                 sp::setting_valued("ghost note opacity", ghost, format!("{:.0} %", self.look.prefs.ghost() * 100.0)),
                 sp::note("the faint notes a shape plays, drawn flat under it. 0 hides them."),
+                sp::setting_valued("playhead opacity", playhead, format!("{:.0} %", self.look.prefs.playhead() * 100.0)),
+                sp::note("the playhead's line in the editors and their lanes. 0 hides it."),
             ],
         )
     }

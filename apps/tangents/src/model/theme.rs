@@ -55,11 +55,19 @@ impl ModeColors {
 /// The canvas' ghost notes' opacity unless set (percent): about the strength the filled and
 /// outlined notes had before they went flat.
 pub const GHOST_DEFAULT: u8 = 45;
+/// The editors' playhead's opacity unless set (percent): the parked line's (see
+/// `ui::timeline::head_line`).
+pub const HEAD_DEFAULT: u8 = 22;
 
 impl ThemePrefs {
     /// The canvas' ghost notes' opacity, 0 to 1.
     pub fn ghost(&self) -> f32 {
         f32::from(self.ghost_opacity.unwrap_or(GHOST_DEFAULT).min(100)) / 100.0
+    }
+
+    /// The editors' playhead's opacity, 0 to 1.
+    pub fn playhead(&self) -> f32 {
+        f32::from(self.playhead_opacity.unwrap_or(HEAD_DEFAULT).min(100)) / 100.0
     }
 }
 
@@ -119,6 +127,9 @@ pub struct ThemePrefs {
     /// only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ghost_opacity: Option<u8>,
+    /// The editors' playhead's opacity, percent (none: [`HEAD_DEFAULT`]; 0 hides it). UI only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playhead_opacity: Option<u8>,
 }
 
 /// How the screens change (UI only): the speed, in percent of the designed durations' pace (50
@@ -318,6 +329,7 @@ mod tests {
             typography: crate::model::typography::Typography::default(),
             transitions: Transitions { speed: 150, easing: 80 },
             ghost_opacity: Some(30),
+            playhead_opacity: Some(60),
         };
         let p = crate::model::project::Prefs { theme: t.clone(), ..crate::model::project::Prefs::default() };
         let text = serde_json::to_string(&p).unwrap();

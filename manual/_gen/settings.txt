@@ -21,6 +21,7 @@ Colours, note colours, transitions and typography are described in <#display:Dis
 | [wrap round] | Shapes drawn beyond the end continue at the start
 | [shapes from notes] | Whether extracted and played notes become a smooth [curve] or [steps]
 | [selection colour], [ghost note opacity] | The display of the selection and of the notes of a shape
+| [playhead opacity] | How strongly the playhead is drawn in the editors and lanes. 0 hides it.
 | [events lane] | Shows or hides the <#events-lane:events lane>
 | [audio in], [threshold], [hold] | The input for the events lane, the level at which it starts, and how long it waits after the sound
 | [curve colour] | The colour of modulation curves on the canvas

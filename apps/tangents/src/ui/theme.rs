@@ -128,6 +128,23 @@ pub fn invalidate() {
     GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
 }
 
+thread_local! {
+    static HEAD: Cell<f32> = const { Cell::new(crate::model::theme::HEAD_DEFAULT as f32 / 100.0) };
+}
+
+/// The editors' playhead's opacity (0 to 1) installed from the prefs; cached drawings are
+/// redrawn if it changed.
+pub fn install_playhead(opacity: f32) {
+    if HEAD.with(|c| c.replace(opacity)) != opacity {
+        invalidate();
+    }
+}
+
+/// The installed opacity of the editors' playhead.
+pub fn playhead_opacity() -> f32 {
+    HEAD.with(Cell::get)
+}
+
 /// Runs `f` with `p` installed, then puts the palette back, without moving the generation: for
 /// measuring a palette (see `theme_rules`), never for drawing.
 pub fn scoped<R>(p: Palette, f: impl FnOnce() -> R) -> R {
