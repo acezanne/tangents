@@ -461,7 +461,8 @@ impl Tangents {
 }
 
 /// The look's steps (see `look`): `insp:sound`, `insp:fx` (the tab shown), `insp:two` (two
-/// columns toggled), `insp:folds` (the fx tab clicked while it shows), `insp:hot` (the hotspots' column toggled), `status:<words>` (an action's
+/// columns toggled), `insp:folds` (the fx tab clicked while it shows), `insp:hot` (the hotspots' column toggled),
+/// `insp:input` (an audio track's input section opened or folded), `status:<words>` (an action's
 /// message, see `events`), `peek` (the panel folded, full
 /// screen, peeking as after a rest at the edge).
 pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
@@ -477,6 +478,11 @@ pub(super) fn look_step(app: &mut Tangents, name: &str) -> Option<bool> {
         "oneshot" => {
             let crate::model::mix::Channel::Audio(t) = app.tab() else { return Some(false) };
             let _ = app.update(Message::Audio(super::audio::AudioMsg::SetMode(t, crate::model::audio::Mode::OneShot)));
+            return Some(true);
+        }
+        // The inspected audio track's input section, opened or folded (see `audio_view`).
+        "insp:input" => {
+            let _ = app.update(Message::Rec(super::record::RecMsg::Fold));
             return Some(true);
         }
         // A description unfolded under its info icon (see `ui::info`).

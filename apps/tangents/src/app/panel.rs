@@ -242,7 +242,7 @@ pub(super) const HEAD_H: f32 = xy::HEIGHT;
 const MIDI_DETAIL_GAP: f32 = 8.0;
 /// The "midi out" toggle's words sit this far inside its ground (its padding): pulled out by as
 /// much, they end on the words' column's right edge, beside the sends pad.
-const TOGGLE_INSET: f32 = 6.0;
+pub(super) const TOGGLE_INSET: f32 = 6.0;
 /// Mute and solo on the name's line, about as wide as they show (see `Tangents::mute_solo`): a
 /// long name is cut short to them.
 const MUTE_SOLO_W: f32 = 96.0;
@@ -358,7 +358,7 @@ impl Tangents {
         let mut list = Column::new().spacing(theme::CARD_GAP);
         // An audio track's line is words, not a button: on the inspector's own edge.
         if let Some(r) = self.audio_row() {
-            list = list.push(container(r).padding(Padding { top: -4.0, ..Padding::ZERO }));
+            list = list.push(container(r).padding(Padding { top: -4.0, right: INSPECTOR_RIGHT, ..Padding::ZERO }));
         }
         if let Some(r) = self.track_head(switch) {
             list = list.push(row_edge(r, -4.0));

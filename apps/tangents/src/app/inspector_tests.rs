@@ -1018,3 +1018,33 @@ fn a_section_unfolded_scrolls_into_view_as_far_as_it_must_and_folded_scrolls_not
         assert!(section(&mut look, &keys[0]).3 <= was, "{size}: nothing scrolls by itself");
     }
 }
+
+#[test]
+fn an_audio_tracks_input_opens_from_the_end_of_its_info_line() {
+    let Some(mut look) = window("960x640") else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let _ = look.app.update(Message::AddAudio);
+    let t = look.app.audio.first().map(|a| a.track).unwrap();
+    tab(&mut look, Channel::Audio(t.0));
+    let find = |look: &mut Look, words: &str| where_(look).texts.into_iter().find(|(s, _)| s == words).map(|(_, r)| r);
+    let input = find(&mut look, "input").expect("the input head");
+    assert!(find(&mut look, "stereo").is_none(), "folded at first");
+    // On the info line's height, right of it and the monitor dot between them.
+    let info = look.app.audio_words(t).and_then(|w| find(&mut look, &w)).expect("the info line");
+    assert!((info.center_y() - input.center_y()).abs() < 1.5 && info.x < input.x, "{info:?} {input:?}");
+    for on in [true, false] {
+        look.step(&format!("click={},{}", input.x - 12.0, input.center_y())).unwrap();
+        assert!(look.app.monitoring(t) == on && !look.app.view.input_open, "the dot switches monitoring, nothing else");
+    }
+    look.step(&format!("click={},{}", input.center_x(), input.center_y())).unwrap();
+    assert!(look.app.view.input_open);
+    // The helper's controls, all inside the panel's narrowest inspector.
+    let (list, _) = where_(&mut look).list.unwrap();
+    let right = list.x + list.width - super::panel::INSPECTOR_RIGHT;
+    for words in ["mono", "stereo", "multi", "+0 db", "monitor"] {
+        let r = find(&mut look, words).unwrap_or_else(|| panic!("{words}"));
+        assert!(r.y > input.y && r.x + r.width <= right + 0.5, "{words}: {r:?} in {right}");
+    }
+}
