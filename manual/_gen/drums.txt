@@ -77,6 +77,13 @@ Several files of one instrument are its variations. Their order in the dialog gi
 
 A click on a sample still plays it.
 
+=== Adding a sample from another kit
+- Right-click a sample in the switcher of the drum's sounds in the inspector. It works in the built-in kits and in custom kits.
+- Under [add to kit], choose a custom kit. The sample becomes the last one of the same drum there. Nothing is replaced.
+- [new kit with this sound…] asks for a name and creates a kit with this one sample.
+
+The kit gets a copy of the sample without the level, tune, decay, pan and filters set on the track. The track stays on its kit. To take the sample out again, open that kit with [create/edit…]: undo does not change kits.
+
 Changing a kit changes it in every project that uses it. If a kit is missing, the track is silent and its header says so.
 
 == drum-record | Recording hits

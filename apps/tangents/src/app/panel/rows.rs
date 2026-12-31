@@ -629,8 +629,10 @@ impl Tangents {
         let count = names.len();
         let first_if_none = move |v: usize| if v < count { v } else { 0 };
         let own = first_if_none(self.studio.param_of(s.track, id).unwrap_or(0.0).round().max(0.0) as usize);
-        let rows = controls::group_rows(&names, 8.0, self.pane_w() - super::INSPECTOR_CHROME);
+        let rows = controls::group_rows(&names, 8.0, self.pane_w() - super::INSPECTOR_CHROME - super::PAD_WELL_CHROME);
         let track = s.track.0;
+        // (A tip would lie over an open menu.)
+        let tips = self.ctx.menu.is_none();
         let seg = self.bound_segments(
             self.inst_axes(s.ch, &[id]),
             None,
@@ -640,7 +642,13 @@ impl Tangents {
                     .iter()
                     .enumerate()
                     .map(|(i, n)| {
-                        let tip = if i == 0 { format!("{n}: the pad's own sound") } else { format!("{n}: another take of it, from the next hit") };
+                        let tip = if !tips {
+                            String::new()
+                        } else if i == 0 {
+                            format!("{n}: the pad's own sound")
+                        } else {
+                            format!("{n}: another take of it, from the next hit")
+                        };
                         ((*n).to_string(), i == driven.unwrap_or(own), Some(pick(i)), tip)
                     })
                     .collect();
@@ -651,7 +659,9 @@ impl Tangents {
                         _ => controls::Mark::None,
                     })
                     .collect();
-                controls::group_tipped_marked(options, [2.0, 8.0], &rows, &marks)
+                // A right click on one: into a kit, and the choice's own menu (see `kit_add`).
+                let around = |v, b| crate::app::kit_add::sound_area(crate::app::kit_add::SoundAt { track: s.track, row: at, var: v }, b);
+                controls::group_tipped_marked_around(options, [2.0, 8.0], &rows, &marks, around)
             },
             move |i| Message::Mix(MixMsg::DrumChoice(track, id, i as f32)),
         );

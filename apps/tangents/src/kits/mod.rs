@@ -280,6 +280,38 @@ impl Store {
         Ok(())
     }
 
+    /// Adds `source` (it came as `file`) to stored kit `id` as the last variation on `row` (so
+    /// the numbers of those there stay), and writes the kit. Refused, the kit as it was: a full
+    /// row, or a sound the row has already.
+    pub fn add_sample(&self, id: &str, row: usize, file: &str, source: &Source) -> Result<Kit, String> {
+        let role = ROLES.get(row).ok_or("no such drum")?;
+        let mut kit = self.load(id)?;
+        let bytes = source.read()?;
+        decode(file, &bytes)?;
+        let stored = |s: &str| self.sample_path(id, s).map(Source::File).ok_or_else(|| format!("{s}: not a sample name"));
+        let there = kit.on_row(row).map(|i| i.samples.clone()).unwrap_or_default();
+        if there.len() >= MAX_VARIATIONS {
+            return Err(format!("{MAX_VARIATIONS} sounds at most for one drum"));
+        }
+        for s in &there {
+            let s = stored(s)?;
+            if s.len() == bytes.len() as u64 && s.read().is_ok_and(|b| b == bytes) {
+                return Err(format!("its {role} has this sound already"));
+            }
+        }
+        let taken: Vec<String> = kit.instruments.iter().flat_map(|i| i.samples.iter().cloned()).collect();
+        let name = sample_file_name(file, &taken);
+        match kit.instruments.iter_mut().find(|i| i.row == row) {
+            Some(i) => i.samples.push(name.clone()),
+            None => kit.instruments.push(Instrument { name: (*role).into(), alias: ROWS[row].into(), row, samples: vec![name.clone()] }),
+        }
+        kit.tidy();
+        let of = |s: &String| if *s == name { Ok(Source::Bytes(Arc::clone(&bytes))) } else { stored(s) };
+        let sources = kit.instruments.iter().map(|i| i.samples.iter().map(of).collect()).collect::<Result<Vec<Vec<Source>>, String>>()?;
+        self.save(&kit, &sources)?;
+        Ok(kit)
+    }
+
     /// Deletes kit `id` (projects using it then say it is missing).
     pub fn delete(&self, id: &str) -> Result<(), String> {
         if !is_id(id) {
