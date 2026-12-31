@@ -8,7 +8,8 @@
 //! are kept, heard and applied in the time things were captured in.
 //!
 //! **The cycle offered.** The last complete round of the arrangement (or the loop region) that
-//! holds anything is selected by itself. It is not heard and does not hold the lane still; a drag
+//! holds anything is selected by itself. A round that ends while the lane stands still is not
+//! offered: what was selected when it stopped stays. The piece is not heard and does not hold the lane still; a drag
 //! or a press picks another piece as ever, its handles make it the hand's. Applied or let go, the
 //! next one offered begins after it.
 //!
@@ -206,8 +207,10 @@ impl Tangents {
         }
         e.span.looked = Some(of);
         let since = e.span.done.max(e.mem.oldest().unwrap_or(f64::INFINITY) - e.mem.laps.longest());
-        let spans = &e.span.passages;
-        let holds = |a: f64, b: f64| spans.iter().rev().take_while(|s| s.1 >= a).any(|s| s.0 < b);
+        let (spans, folds) = (&e.span.passages, &e.span.folds);
+        // (One that ended in idle time left out: the lane stood still by then, nothing new is
+        // offered on it.)
+        let holds = |a: f64, b: f64| !folds.hides(b) && spans.iter().rev().take_while(|s| s.1 >= a).any(|s| s.0 < b);
         e.span.offered = e.mem.laps.last_cycle(since, holds).map(|(from, to)| Region { from, to, unit: bar });
     }
 

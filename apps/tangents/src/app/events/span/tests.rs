@@ -212,13 +212,40 @@ fn idle_time_hidden_the_lane_stands_still_and_goes_on_with_the_next_thing() {
 }
 
 #[test]
+fn no_cycle_is_offered_while_the_lane_stands_still() {
+    let mut a = hidden();
+    let r = a.studio.action("bars", |s, k| s.set_bars(k, 4));
+    a.report(r);
+    play(&mut a, 0.0, 13.0);
+    note(&mut a, 14.0);
+    play(&mut a, 15.0, 16.75);
+    let first = a.events.span.offered.expect("the round played through");
+    // Into the next round, then nothing: it goes round again with the lane standing still.
+    note(&mut a, 17.0);
+    play(&mut a, 18.0, 49.0);
+    assert_eq!(a.events.span.offered, Some(first), "the same as when it stopped");
+    // Going on, what ended meanwhile is not offered either; the next round is.
+    note(&mut a, 62.0);
+    assert_eq!(a.events.span.offered, Some(first));
+    play(&mut a, 63.0, 65.0);
+    assert!(a.events.span.offered.is_some_and(|r| (r.from - first.from - 48.0).abs() < 1e-3), "{:?}", a.events.span.offered);
+    // Let go, then a round begun and left: nothing comes up.
+    let _ = a.update(Message::Escape);
+    note(&mut a, 66.0);
+    play(&mut a, 67.0, 100.0);
+    assert!(a.events_sel().is_none(), "{:?}", a.events_sel());
+}
+
+#[test]
 fn what_is_applied_is_the_same_with_idle_time_shown_or_hidden() {
     let rows = |idle: bool| {
         let mut a = rig();
         a.events.prefs.idle = idle;
         play(&mut a, 0.0, 1.0);
         move_chord_settings(&mut a);
-        play(&mut a, 10.0, 33.0);
+        play(&mut a, 10.0, 28.0);
+        note(&mut a, 29.0);
+        play(&mut a, 30.0, 33.0);
         let r = a.events.span.offered.expect("offered");
         assert!((r.beats() - 32.0).abs() < 1e-6);
         assert_eq!(a.events_to_lane(r).beats() < 31.0, !idle, "shown shorter only");
