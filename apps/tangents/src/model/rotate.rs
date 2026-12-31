@@ -28,6 +28,15 @@ pub fn turned_note(start: i64, length: i64, off: i64, len: i64, split: bool) -> 
     if split && rest > 0 { vec![head, (0, rest)] } else { vec![head] }
 }
 
+/// A note put in by hand or played (`start`, `length`), turned by `off` as [`turned_note`] turns
+/// it, but for one struck less than `early` ticks before the new start and held into it: played
+/// for the beat, a hair ahead of it. That one starts on it, whole, rather than as a blip at the
+/// end and a second strike.
+pub fn turned_hand(start: i64, length: i64, off: i64, len: i64, early: i64) -> Vec<(i64, i64)> {
+    let ahead = off - start;
+    if ahead > 0 && ahead < early && length > ahead { vec![(0, length - ahead)] } else { turned_note(start, length, off, len, true) }
+}
+
 /// Canvas shapes (beats; the arrangement `len` beats long) turned by `off` beats. A shape plays
 /// only inside the arrangement, so each is moved whole: a shape after the cut by `-off`, one
 /// before it by `len - off`. One across it that is drawn by hand and lies inside the
@@ -168,7 +177,7 @@ pub fn turned_curve(strokes: &[Shape], phase: f64) -> Vec<Shape> {
 
 #[cfg(test)]
 mod tests {
-    use super::{lane_value, turned, turned_curve, turned_lane, turned_note, turned_shapes};
+    use super::{lane_value, turned, turned_curve, turned_hand, turned_lane, turned_note, turned_shapes};
     use crate::model::matrix::curve_signal;
     use crate::model::shapes::{Anchor, Pt, Shape};
 
@@ -182,6 +191,15 @@ mod tests {
         assert_eq!(turned(4, 5, 16), 15);
         assert_eq!(turned(15, 5, 16), 10);
         assert_eq!(turned(0, 5, 16), 11);
+    }
+
+    #[test]
+    fn a_note_struck_a_hair_before_the_new_start_lands_on_it_whole() {
+        assert_eq!(turned_hand(958, 250, 960, 3840, 60), vec![(0, 248)]);
+        // Well before it, or let go before it: turned as any note.
+        for (start, length) in [(720, 480), (900, 480), (950, 8), (960, 250)] {
+            assert_eq!(turned_hand(start, length, 960, 3840, 60), turned_note(start, length, 960, 3840, true));
+        }
     }
 
     #[test]
