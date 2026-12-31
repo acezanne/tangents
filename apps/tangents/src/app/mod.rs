@@ -1586,7 +1586,8 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         "session-made-old" => return app.look_session_made(false, false),
         "session-made-limited" => return app.look_session_made(true, true),
         // A mixdown's mastering panel folded or open; main's two sections with an effect in each.
-        "session-mastering-fold" => Message::Sess(sessions::SessMsg::Master(mastering_panel::MasterMsg::Fold)),
+        // (`-plate`: tg-plate added to it.)
+        "session-mastering-fold" | "session-mastering-plate" => return app.look_mastering(name),
         "main-sections" => return app.look_main_sections(),
         "project-panel" => return app.look_project_panel(),
         // The 3D object experiment (see `object::look_object`).

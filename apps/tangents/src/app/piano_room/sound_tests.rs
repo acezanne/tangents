@@ -365,3 +365,62 @@ fn the_hd_switch_answers_on_the_rooms_piano() {
     let _ = a.update(Message::Room(RoomMsg::Card(PanelMsg::Expand)));
     let _ = a.room_panel();
 }
+
+/// tg-plate's model pops out over the room, there and not in the project: a click on it is heard
+/// through the room's own plate, one on a pickup's mark moves it, the keys shake it, the project
+/// stays as it was; escape puts it away before it leaves the room, and leaving lets go of it.
+#[test]
+fn a_plates_model_floats_in_the_room_and_is_played_there() {
+    use crate::app::contraption::{ConMsg, Whose};
+    use soundcraft_dsp::plugins::plate::PLATE_ID;
+    let mut a = app(None);
+    enter(&mut a);
+    let before = project_state(&a);
+    inner(&mut a, Message::Mix(MixMsg::AddFx(PLATE_ID.into())));
+    let seat = a.in_room(|a| a.con_seat()).flatten().expect("shown as it is added");
+    assert!(a.con_seat().is_none() && a.con_layer().is_none(), "not over the project");
+    inner(&mut a, Message::Contraption(ConMsg::PopOut(seat)));
+    assert!(a.in_room(|a| a.con_seat()).flatten().is_none(), "the panel's row hides it");
+    inner(&mut a, Message::Contraption(ConMsg::PopOut(seat)));
+    assert_eq!(a.in_room(|a| a.con_seat()).flatten(), Some(seat), "and shows it");
+    let _ = render(&mut a, 48_000);
+
+    // Clicked where it is seen, in the window.
+    let Ok(mut l) = crate::look::Look::new(a) else { return };
+    for s in ["scale=1", "size=1280x800"] {
+        l.step(s).unwrap();
+    }
+    l.settle(&[]);
+    let on = |l: &mut crate::look::Look, at: [f32; 2]| {
+        let (_, c) = l.app.in_room(|a| a.con_now(seat)).flatten().unwrap();
+        crate::ui::contraption3d::seen_from_home(&c, iced::Rectangle::with_size(iced::Size::new(1280.0, 800.0)), 0, at)
+    };
+    let p = on(&mut l, [0.7, 0.75]);
+    l.step(&format!("click={},{}", p.x, p.y)).unwrap();
+    let heard = render(&mut l.app, 24_000);
+    assert!(peak(&heard) > 0.001, "the click is heard: {}", peak(&heard));
+
+    // A mark dragged: the room's plate's parameter.
+    let place = |a: &mut Tangents| a.in_room(|a| a.studio.fx_param(seat.ch, seat.slot.unwrap(), "pickup1_x")).flatten().unwrap();
+    let was = place(&mut l.app);
+    for i in [crate::ui::xy::XyInput::Begin(None), crate::ui::xy::XyInput::Drag { dx: 0.2, dy: 0.0, fine: false }, crate::ui::xy::XyInput::End] {
+        inner(&mut l.app, Message::Contraption(ConMsg::Mark(crate::app::contraption::place("pickup1_x").unwrap(), i)));
+    }
+    assert!(place(&mut l.app) > was, "the pickup went along");
+
+    // The keys shake it: what it does is read from the room's player.
+    let _ = l.app.update(Message::Room(RoomMsg::Pointer(Input::Down(60, 100))));
+    let _ = render(&mut l.app, 12_000);
+    l.app.room_tick(Instant::now());
+    let _ = l.app.update(Message::Room(RoomMsg::Pointer(Input::Up(60))));
+    let read = Scoped::alt(&l.app.meters).unwrap().fx.contraptions.values().flatten().flatten().any(|(_, r)| r.shake > 0.0);
+    assert!(read, "the model is told of the sound");
+    assert_eq!(project_state(&l.app), before, "the project as it was");
+
+    l.step("key=escape").unwrap();
+    assert!(l.app.room.open && l.app.contraption.open.is_none(), "escape puts it away first");
+    inner(&mut l.app, Message::Contraption(ConMsg::PopOut(seat)));
+    assert!(l.app.contraption.open.is_some());
+    leave(&mut l.app);
+    assert!(l.app.contraption.open.is_none() && l.app.contraption.whose == Whose::Project, "gone with the room");
+}

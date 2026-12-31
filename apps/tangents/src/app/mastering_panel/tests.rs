@@ -254,3 +254,50 @@ fn a_missing_effect_is_said() {
     export(&mut a, "x.wav");
     assert!(a.status.as_ref().unwrap().0.contains("not available here"), "{:?}", a.status);
 }
+
+/// tg-plate's model floats over the page, the mixdown's and not the project's: clicked while the
+/// mixdown plays it is heard through the mixdown's own plate; escape puts it away before it
+/// leaves the page, and leaving puts it away too.
+#[test]
+fn a_plates_model_floats_over_the_page_and_is_played_there() {
+    use crate::app::contraption::{ConMsg, Seat};
+    use crate::ui::contraption3d::Hand;
+    use soundcraft_dsp::plugins::plate::PLATE_ID;
+    let (mut a, _d) = app();
+    let project = a.studio.engine.session().to_json().unwrap();
+    record(&mut a);
+    let con = |a: &mut Tangents, m: ConMsg| {
+        let _ = a.update(inner(Message::Contraption(m)));
+    };
+    in_panel(&mut a, MixMsg::AddMastering(PLATE_ID.into()));
+    let slot = Scoped::alt(&a.studio).unwrap().effects(MAIN).last().map(|f| f.slot);
+    let seat = Seat { ch: MAIN, slot };
+    let shown = |a: &Tangents| a.master_float().is_some();
+    assert!(shown(&a) && a.contraption.whose == Whose::Page, "shown as it is added");
+    assert!(a.con_seat().is_none(), "not the project's");
+    con(&mut a, ConMsg::PopOut(seat));
+    assert!(!shown(&a), "the panel's row hides it");
+    con(&mut a, ConMsg::PopOut(seat));
+    assert!(shown(&a), "and shows it");
+
+    // The driver by hand, silence in: a knock comes out.
+    let driver = Arc::clone(&a.sess.page.as_ref().unwrap().doc.as_ref().unwrap().driver);
+    let peak = || {
+        let mut io = vec![0.0f32; 24_000];
+        driver.lock().unwrap().feed(&mut io);
+        io.iter().fold(0.0f32, |m, x| m.max(x.abs()))
+    };
+    driver.lock().unwrap().feed_start(0);
+    assert!(peak() < 1e-6, "silent until it is struck");
+    con(&mut a, ConMsg::Hand(Hand::Knock { body: 0, at: [0.6, 0.3], strength: 1.0 }));
+    let loud = peak();
+    assert!(loud > 0.001, "the knock is heard: {loud}");
+    assert_eq!(a.studio.engine.session().to_json().unwrap(), project);
+
+    let _ = a.update(Message::Escape);
+    assert!(a.sess.page.is_some() && !shown(&a), "escape puts it away first");
+    con(&mut a, ConMsg::PopOut(seat));
+    let _ = a.update(Message::Escape);
+    let _ = a.update(Message::Escape);
+    assert!(a.sess.page.is_none() && a.contraption.open.is_none() && a.contraption.whose == Whose::Project, "gone with the page");
+}

@@ -27,7 +27,7 @@ use super::pop::{gpa, hz, loss, material_of, material_row};
 use super::{First, Tangents, param_fader};
 use crate::app::Message;
 use crate::app::bind::pad_press;
-use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, marks, place};
+use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, Whose, marks, place};
 use crate::app::mixer::MixMsg;
 use crate::model::theme::CurveColour;
 use crate::state::Popup;
@@ -429,7 +429,12 @@ impl Tangents {
             .width(AURA_W)
             .on_release(Message::Contraption(ConMsg::AuraDone))
             .style(theme::thin_slider);
-        let aura = crate::ui::audio_header::tip(aura.into(), "how far the arrangement round it is dimmed");
+        let round = match self.contraption.whose {
+            Whose::Room => "how far the room round it is dimmed",
+            Whose::Page => "how far the page round it is dimmed",
+            Whose::Project | Whose::Arrangement => "how far the arrangement round it is dimmed",
+        };
+        let aura = crate::ui::audio_header::tip(aura.into(), round);
         let on = self.contraption.animate;
         let notes = crate::ui::controls::toggle("animate notes", on, Some(Message::Contraption(ConMsg::Animate(!on))));
         let notes = crate::ui::audio_header::tip(notes, "whether the notes that strike it move the exciters here");
