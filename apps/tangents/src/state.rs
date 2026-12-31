@@ -404,6 +404,9 @@ pub struct View {
     pub peek: crate::app::inspector_tabs::Peek,
     /// The descriptions unfolded under their info icons (see `ui::info`), by key. Not saved.
     pub info_open: std::collections::BTreeSet<&'static str>,
+    /// An audio track's input section in the inspector, open (every audio track's alike). Not
+    /// saved: opening it opens the input device.
+    pub input_open: bool,
     pub pad: usize,
     /// The effects shown open, by slot (not those open until folded: see `Tangents::default_open`),
     /// and the fx tab's round through its folds (see `app::fx_folds`). The view's, not saved.
@@ -519,6 +522,7 @@ impl Default for View {
             col_w: 0.0,
             peek: crate::app::inspector_tabs::Peek::default(),
             info_open: std::collections::BTreeSet::new(),
+            input_open: false,
             pad: 0,
             fx_open: std::collections::BTreeSet::new(),
             fx_folds: None,

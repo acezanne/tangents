@@ -21,7 +21,7 @@ impl Tangents {
             self.phone_rec_apply(track, a);
         }
         let view = self.phone_rec_view();
-        let meter = self.rec.open.filter(|_| self.rec.recorder.is_some()).map(|_| [self.rec.meter.level, self.rec.meter.peak]);
+        let meter = self.rec.open.filter(|_| self.rec.recorder.is_some()).map(|_| [self.rec.levels.meter.level, self.rec.levels.meter.peak]);
         if let Some(s) = &self.phone.server {
             s.publish_rec(view.as_ref(), meter);
         }
