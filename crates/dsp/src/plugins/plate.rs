@@ -19,8 +19,9 @@
 
 use super::contraption::bodies::Form;
 use super::contraption::presets::PLATE;
+use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
-    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Spot, Stuff, TIP_NAMES,
+    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Sensor, Spot, Stuff, TIP_NAMES,
     Transducer,
 };
 use crate::params::{Params, choice, lin, log, param_plumbing};
@@ -32,6 +33,8 @@ pub const PLATE_ID: &str = "tg-plate";
 pub static STUFFS: [&str; 9] = ["rubber", "plastic", "wood", "glass", "steel", "copper", "aluminum", "gold", "cork"];
 /// One or two of something.
 pub static COUNTS: [&str; 2] = ["one", "two"];
+/// How many sensors sit on the sheet.
+pub static SENSOR_COUNTS: [&str; 3] = ["none", "one", "two"];
 
 /// What pitch notes have: the sheet's own tones, or each its own.
 pub static PITCHES: [&str; 2] = ["free", "tuned"];
@@ -44,7 +47,7 @@ const ECO_SHARE: usize = 3;
 
 const P: Contraption = PLATE;
 
-static PLATE_PARAMS: [ParamInfo; 40] = [
+static PLATE_PARAMS: [ParamInfo; 49] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -86,6 +89,15 @@ static PLATE_PARAMS: [ParamInfo; 40] = [
     KNOCKED[3],
     choice("pitch", "Pitch", &PITCHES, 0),
     choice("eco", "Eco", &ECOS, 0),
+    choice("sensors", "Sensors", &SENSOR_COUNTS, 0),
+    lin("sensor1_x", "Sensor 1 X", 0.0, 1.0, Sensor::APART[0].at.x, Unit::None),
+    lin("sensor1_y", "Sensor 1 Y", 0.0, 1.0, Sensor::APART[0].at.y, Unit::None),
+    lin("sensor1_smooth", "Sensor 1 Smoothing", 0.0, 1.0, Sensor::NONE.smooth, Unit::None),
+    lin("sensor1_scale", "Sensor 1 Scale", 0.0, SCALE_MAX, Sensor::NONE.scale, Unit::None),
+    lin("sensor2_x", "Sensor 2 X", 0.0, 1.0, Sensor::APART[1].at.x, Unit::None),
+    lin("sensor2_y", "Sensor 2 Y", 0.0, 1.0, Sensor::APART[1].at.y, Unit::None),
+    lin("sensor2_smooth", "Sensor 2 Smoothing", 0.0, 1.0, Sensor::NONE.smooth, Unit::None),
+    lin("sensor2_scale", "Sensor 2 Scale", 0.0, SCALE_MAX, Sensor::NONE.scale, Unit::None),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -106,6 +118,7 @@ const SOURCE: usize = 32;
 const NOTE: usize = 33;
 const PITCH: usize = 38;
 const ECO: usize = 39;
+const SENSORS: usize = 40;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -163,6 +176,10 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     }
     if pick(EXCITERS) == 0 {
         c.exciters[1] = Exciter::NONE;
+    }
+    for (i, s) in c.sensors.iter_mut().enumerate().take(pick(SENSORS)) {
+        let at = SENSORS + 1 + 4 * i;
+        *s = Sensor { at: Spot::on(0, v(at), v(at + 1)), smooth: v(at + 2), scale: v(at + 3) };
     }
     c
 }
@@ -309,7 +326,7 @@ macro_rules! rigged {
         }
 
         fn contraption_reading(&self) -> Option<crate::ContraptionReading> {
-            Some(self.rig.machine().reading())
+            Some(self.rig.reading())
         }
 
         fn tail_samples(&self) -> usize {
@@ -343,7 +360,11 @@ mod tests {
     #[test]
     fn every_parameter_but_the_source_moves_the_contraption_or_the_mix() {
         // (With two of everything, or the second's would rightly change nothing.)
-        let two = |i: usize| if PLATE_PARAMS[i].id == "exciters" { 1.0 } else { PLATE_PARAMS[i].default };
+        let two = |i: usize| match PLATE_PARAMS[i].id {
+            "exciters" => 1.0,
+            "sensors" => 2.0,
+            _ => PLATE_PARAMS[i].default,
+        };
         let was = contraption(two);
         for (i, p) in
             PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "pitch"].contains(&p.id) && !super::super::contraption::is_link(p.id))

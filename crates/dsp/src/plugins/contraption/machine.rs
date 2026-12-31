@@ -19,6 +19,7 @@
 use super::super::pop::{ENERGY, ceiling, model, pulse_share};
 use super::bank::{Bank, CHUNK, FADE, Pushes, SHAKEN, SOURCES};
 use super::bodies::{Form, GAP, Mode, Modes, Reach};
+use super::sway::Sway;
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
     BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SEEN, SPLIT, Sense, Spot,
@@ -135,6 +136,8 @@ pub struct Machine {
     /// A hand on what no note tunes.
     hushed: bool,
     seen: ContraptionReading,
+    /// How it is seen to move, for its sensors.
+    sway: Sway,
 }
 
 impl Default for Machine {
@@ -179,6 +182,7 @@ impl Machine {
             fade: 1.0,
             hushed: false,
             seen: ContraptionReading::default(),
+            sway: Sway::new(),
         };
         m.prepare(48_000.0);
         m
@@ -206,9 +210,14 @@ impl Machine {
         self.seen.shake = 0.0;
     }
 
-    /// What it was seen to do.
+    /// What it was seen to do, and what its sensors read.
     pub fn reading(&self) -> ContraptionReading {
-        self.seen
+        ContraptionReading { sensors: self.sway.sensed(), ..self.seen }
+    }
+
+    /// How it is seen to move.
+    pub fn sway(&self) -> &Sway {
+        &self.sway
     }
 
     /// Nothing moves any more.
@@ -219,6 +228,7 @@ impl Machine {
             v.note = None;
         });
         self.pulses = [Pulse::default(); PULSES];
+        self.sway.clear();
     }
 
     /// Whatever is being gone over to is there now.
@@ -270,7 +280,7 @@ impl Machine {
     /// How long the slowest mode takes to fall to a thousandth (at most 20 seconds), in samples.
     pub fn tail_samples(&self) -> usize {
         let least = self.rings.iter().flatten().filter(|r| r.0 > TAU * SWAY).map(|r| r.1).fold(f64::MAX, f64::min);
-        ((13.8 / least.max(1e-3)).min(20.0) / self.dt) as usize
+        ((13.8 / least.max(1e-3)).max(f64::from(self.sway.lasts())).min(20.0) / self.dt) as usize
     }
 
     /// Modes in use, tied and free.
@@ -317,6 +327,7 @@ impl Machine {
         self.level.set(if now.there(&t.at) { 10f32.powf(t.level / 20.0) } else { 0.0 });
         self.low.set(FilterType::HighPass, t.low_cut, 0.707, 0.0, self.sr);
         self.high.set(FilterType::LowPass, t.high_cut, 0.707, 0.0, self.sr);
+        self.sway.set(&now, self.sr);
     }
 
     fn fill_modes(&mut self) {
@@ -731,6 +742,7 @@ impl Machine {
         if strength <= 0.0 {
             return;
         }
+        self.swayed(&h.exciter, h.strength as f32);
         match h.exciter.way {
             Way::None => {}
             Way::Pluck => self.pluck(&h, strength),
@@ -750,6 +762,27 @@ impl Machine {
                     }
                 }
             }
+        }
+    }
+
+    /// What `exciter` does at `strength` (0 … 1) is seen to move its body. (As the picture has
+    /// it: a strike is seen whatever its force, a pull by its force.)
+    fn swayed(&mut self, exciter: &Exciter, strength: f32) {
+        let (Some(b), at, force) = (exciter.at.body, [exciter.at.x, exciter.at.y], exciter.force.clamp(0.0, 1.0)) else { return };
+        match exciter.way {
+            Way::None => {}
+            Way::Pluck => self.sway.twang(b, at, strength * force),
+            Way::Strike => self.sway.knock(b, at, strength * (0.4 + 0.6 * force)),
+        }
+    }
+
+    /// Notes set off the exciters `strikes` says on this contraption's copy in tune: this one is
+    /// seen to move as if they had struck it.
+    pub fn sway_by(&mut self, strikes: [bool; EXCITERS], velocity: u8) {
+        self.build_now();
+        let c = self.c;
+        for (exciter, _) in c.exciters.iter().zip(strikes).filter(|(x, on)| *on && c.there(&x.at)) {
+            self.swayed(exciter, f32::from(velocity.clamp(1, 127)) / 127.0);
         }
     }
 
@@ -828,6 +861,8 @@ impl Machine {
         self.since = self.since.saturating_add(n);
         let mut signal = [[0.0f32; CHUNK]; SOURCES];
         let shaken = self.shaken(n, input, &mut signal[SHAKEN]);
+        let t = self.c.transducer.at;
+        self.sway.run(n, t.body.filter(|_| self.seen.shake > 0.0).map(|b| (b, [t.x, t.y], self.seen.shake)));
         if !shaken && self.at_rest() {
             self.arrive();
             return;
