@@ -248,6 +248,21 @@ pub fn group_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, 
 }
 
 fn group_sized<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: [f32; 2], marks: &[Mark], size: f32) -> Element<'a, M> {
+    group_with(options, pad, marks, size, |_, b| b)
+}
+
+/// [`group`], option `i`'s button wrapped by `around(i, button)` (a right click of its own).
+pub fn group_around<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, around: impl Fn(usize, Element<'a, M>) -> Element<'a, M>) -> Element<'a, M> {
+    group_with(options, [2.0, 9.0], &[], theme::CAPTION, around)
+}
+
+fn group_with<'a, M: Clone + 'a>(
+    options: Vec<(String, bool, Option<M>)>,
+    pad: [f32; 2],
+    marks: &[Mark],
+    size: f32,
+    around: impl Fn(usize, Element<'a, M>) -> Element<'a, M>,
+) -> Element<'a, M> {
     let n = options.len();
     let live = options.iter().any(|o| o.2.is_some());
     let lit: Vec<bool> = options.iter().map(|o| o.1).collect();
@@ -256,7 +271,7 @@ fn group_sized<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>)>, pad: 
     for (i, (label, on, press)) in options.into_iter().enumerate() {
         let b = button(text(label).type_size(size).wrapping(text::Wrapping::None)).padding(pad);
         let mark = marks.get(i).copied().unwrap_or_default();
-        r = r.push(b.style(option_style_mark(on, live, mark)).on_press_maybe(press));
+        r = r.push(around(i, b.style(option_style_mark(on, live, mark)).on_press_maybe(press).into()));
         if i + 1 < n {
             r = r.push(between(lit[i] || lit[i + 1], size));
         }
@@ -302,7 +317,7 @@ pub fn group_rows(labels: &[&str], pad_x: f32, room: f32) -> Vec<usize> {
     vec![1; n]
 }
 
-/// [`group_padded`] with a tip under each option (label, chosen, press, tip), in capsules one
+/// [`group_padded`] with a tip under each option (label, chosen, press, tip; empty: none), in capsules one
 /// under the other, `rows` options each (see [`group_rows`]).
 pub fn group_tipped<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, String)>, pad: [f32; 2], rows: &[usize]) -> Element<'a, M> {
     group_tipped_marked(options, pad, rows, &[])
@@ -310,6 +325,17 @@ pub fn group_tipped<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, St
 
 /// [`group_tipped`] with each option's [`Mark`] (`marks[i]`, none past its end).
 pub fn group_tipped_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option<M>, String)>, pad: [f32; 2], rows: &[usize], marks: &[Mark]) -> Element<'a, M> {
+    group_tipped_marked_around(options, pad, rows, marks, |_, b| b)
+}
+
+/// [`group_tipped_marked`], option `i`'s button wrapped by `around(i, button)` (see [`group_around`]).
+pub fn group_tipped_marked_around<'a, M: Clone + 'a>(
+    options: Vec<(String, bool, Option<M>, String)>,
+    pad: [f32; 2],
+    rows: &[usize],
+    marks: &[Mark],
+    around: impl Fn(usize, Element<'a, M>) -> Element<'a, M>,
+) -> Element<'a, M> {
     let live = options.iter().any(|o| o.2.is_some());
     let lit: Vec<bool> = options.iter().map(|o| o.1).collect();
     let pad = option_pad(pad);
@@ -323,6 +349,11 @@ pub fn group_tipped_marked<'a, M: Clone + 'a>(options: Vec<(String, bool, Option
             }
             let mark = marks.get(k).copied().unwrap_or_default();
             let b = button(text(label).type_size(theme::CAPTION).wrapping(text::Wrapping::None)).padding(pad).style(option_style_mark(on, live, mark)).on_press_maybe(press);
+            let b = around(k, b.into());
+            if tip.is_empty() {
+                r = r.push(b);
+                continue;
+            }
             let words = container(text(tip).type_size(theme::CAPTION)).padding([4, 8]).max_width(280).style(theme::popover);
             r = r.push(iced::widget::tooltip(b, words, iced::widget::tooltip::Position::Bottom).gap(4));
         }

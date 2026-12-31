@@ -90,6 +90,7 @@ pub mod keys;
 pub mod nav;
 pub mod quick_tool;
 pub mod key_panel;
+pub mod kit_add;
 pub mod kits;
 mod kits_view;
 mod knife;

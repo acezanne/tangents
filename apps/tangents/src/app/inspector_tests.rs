@@ -576,6 +576,7 @@ fn context_menus_are_as_wide_as_their_content_and_stay_in_the_window() {
             MenuKind::Head { ticks: 0 },
             MenuKind::Todo,
             MenuKind::Fx { ch: Channel::Inst(0), slot: 0 },
+            MenuKind::DrumSound { sound: super::kit_add::SoundAt { track: look.app.studio.drums, row: 0, var: 0 }, name: None },
         ];
         let mut row = Vec::new();
         for kind in kinds {

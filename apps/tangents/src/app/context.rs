@@ -38,9 +38,9 @@ use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Element, Length, Point, Task};
 
 /// The menu's width.
-const MENU_W: f32 = 250.0;
+pub(super) const MENU_W: f32 = 250.0;
 /// The longest target name shown in the modulation list (characters).
-const NAME_MAX: usize = 30;
+pub(super) const NAME_MAX: usize = 30;
 
 #[derive(Default)]
 pub struct CtxState {
@@ -88,6 +88,9 @@ pub enum MenuKind {
     OneAsk { off: i64 },
     /// A note handle's length (see `note_len`): the shape, and its note's reading time.
     NoteLen { shape: usize, from: f64 },
+    /// A drum sound in the inspector's switch: into a kit; `name`, a new kit's being typed (see
+    /// `kit_add`).
+    DrumSound { sound: super::kit_add::SoundAt, name: Option<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -502,6 +505,7 @@ impl Tangents {
             MenuKind::Todo => self.todo_menu(),
             MenuKind::Fx { ch, slot } => self.fx_menu(*ch, *slot),
             MenuKind::OneAsk { off } => self.one_ask(*off),
+            MenuKind::DrumSound { sound, name } => self.sound_menu(*sound, name.as_deref(), menu.at),
             MenuKind::NoteLen { shape, from } => self.note_len_menu(*shape, *from),
         };
         // Never taller than the window: an over-tall menu scrolls (the thin scrollbar).
