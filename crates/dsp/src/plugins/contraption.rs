@@ -3,8 +3,8 @@
 //! A [`Contraption`] is a plain value that says what there is and where: up to [`BODIES`] things
 //! that ring (a plate, a bar, a standing stick, a string, each of a size and a stuff), the
 //! [`Joint`]s between them, felt [`Damper`]s, the [`Exciter`]s that strike or pull them when a
-//! note comes, a [`Transducer`] that shakes one of them with the incoming sound, and the
-//! [`Pickup`]s that listen. There is no code per contraption: tg-plate and tg-workshop's presets
+//! note comes, a [`Transducer`] that shakes one of them with the incoming sound, the
+//! [`Pickup`]s that listen, and the [`Sensor`]s that say how the place they sit on moves (see `sway`). There is no code per contraption: tg-plate and tg-workshop's presets
 //! are values of this type (see `presets`), and [`Machine`] runs any of them.
 //!
 //! **How it sounds.** Every body is a bank of damped modes whose frequencies, shapes and losses
@@ -32,6 +32,7 @@ pub mod bodies;
 mod machine;
 pub mod presets;
 mod rig;
+pub mod sway;
 #[cfg(test)]
 mod tests;
 mod tied;
@@ -45,6 +46,7 @@ pub const JOINTS: usize = 3;
 pub const DAMPERS: usize = 2;
 pub const EXCITERS: usize = 2;
 pub const PICKUPS: usize = 2;
+pub const SENSORS: usize = 2;
 
 /// What a body is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -315,6 +317,26 @@ impl Pickup {
     pub const NONE: Pickup = Pickup { at: Spot::NONE, sense: Sense::Velocity, level: 0.0 };
 }
 
+/// A sensor: a chip that says how the place it sits on moves as the contraption sways (how high
+/// it is and how it leans, see `sway`), for whatever follows it. `smooth` 0 … 1 is how slowly its
+/// readings follow (none … [`sway::SMOOTH_MAX`] seconds), `scale` how far they go (1: the hardest
+/// strike takes about the whole range).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sensor {
+    pub at: Spot,
+    pub smooth: f32,
+    pub scale: f32,
+}
+
+impl Sensor {
+    pub const NONE: Sensor = Sensor { at: Spot::NONE, smooth: 0.15, scale: 1.0 };
+
+    /// No sensors, each with the place it waits at: apart, so that two switched on do not lie
+    /// one on the other.
+    pub const APART: [Sensor; SENSORS] =
+        [Sensor { at: Spot { body: None, x: 0.82, y: 0.8 }, ..Sensor::NONE }, Sensor { at: Spot { body: None, x: 0.18, y: 0.8 }, ..Sensor::NONE }];
+}
+
 /// The devices' `source` when they are struck by hand only: no track's notes, only the hand (see
 /// `rig`) and its knocks kept as notes ([`KNOCK`]). Every other value is what it always was (0 the
 /// device's own track, else a track's id); this is the parameter's last, which no track has.
@@ -344,11 +366,19 @@ pub struct ContraptionReading {
     pub struck: [(Spot, f32); SEEN],
     /// How loud the transducer is: the peak of what it plays, falling off in a tenth of a second.
     pub shake: f32,
+    /// What each sensor reads (see [`sway::READ_NAMES`]): 0 … 1, a half at rest and where there is none.
+    pub sensors: [[f32; sway::READS]; SENSORS],
 }
 
 impl Default for ContraptionReading {
     fn default() -> Self {
-        ContraptionReading { exciters: [(0, 0.0); EXCITERS], places: 0, struck: [(Spot::NONE, 0.0); SEEN], shake: 0.0 }
+        ContraptionReading {
+            exciters: [(0, 0.0); EXCITERS],
+            places: 0,
+            struck: [(Spot::NONE, 0.0); SEEN],
+            shake: 0.0,
+            sensors: [[0.5; sway::READS]; SENSORS],
+        }
     }
 }
 
@@ -417,6 +447,7 @@ pub struct Contraption {
     pub exciters: [Exciter; EXCITERS],
     pub transducer: Transducer,
     pub pickups: [Pickup; PICKUPS],
+    pub sensors: [Sensor; SENSORS],
     /// The first pickup left and the second right (1) … both in the middle (0).
     pub width: f32,
     pub notes: Notes,
@@ -440,6 +471,7 @@ impl Contraption {
         exciters: [Exciter::NONE; EXCITERS],
         transducer: Transducer::NONE,
         pickups: [Pickup::NONE; PICKUPS],
+        sensors: Sensor::APART,
         width: 1.0,
         notes: Notes::Both,
         tuned: None,

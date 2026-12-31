@@ -391,3 +391,110 @@ fn nothing_sent_breaks_it() {
         }
     }
 }
+
+/// tg-plate's sheet with a sensor near a corner.
+fn sensed(smooth: f32, scale: f32) -> Contraption {
+    let mut c = PLATE;
+    c.sensors[0] = Sensor { at: Spot::on(0, 0.85, 0.8), smooth, scale };
+    c
+}
+
+/// How far from rest the first sensor's readings get at the most over `seconds`.
+fn swing(r: &mut Rig, seconds: f32) -> [f32; sway::READS] {
+    let mut most = [0.0f32; sway::READS];
+    for _ in 0..(seconds * SR / 256.0) as usize {
+        run(r, 256.0 / SR, SR, |_| 0.0);
+        let now = r.reading().sensors[0];
+        most = std::array::from_fn(|k| most[k].max((now[k] - 0.5).abs()));
+    }
+    most
+}
+
+#[test]
+fn a_sensor_rests_at_a_half_moves_with_a_strike_and_comes_back() {
+    let mut r = rig(sensed(0.0, 1.0), SR, 1.0);
+    run(&mut r, 0.1, SR, |_| 0.0);
+    assert_eq!(r.reading().sensors, [[0.5; sway::READS]; SENSORS], "at rest, and where no sensor is");
+    r.note_on(0, 60, 127);
+    let most = swing(&mut r, 1.0);
+    assert!(most.iter().all(|m| *m > 0.05), "its height and both its tilts are read: {most:?}");
+    assert_eq!(r.reading().sensors[1], [0.5; sway::READS], "the sensor that is not there reads nothing");
+    run(&mut r, 20.0, SR, |_| 0.0);
+    assert_eq!(r.reading().sensors[0], [0.5; sway::READS], "exactly at rest again");
+    assert!(!r.machine().sway().moving());
+}
+
+#[test]
+fn a_sensor_is_scaled_and_smoothed_as_it_says() {
+    let most = |smooth: f32, scale: f32| {
+        let mut r = rig(sensed(smooth, scale), SR, 1.0);
+        r.note_on(0, 60, 100);
+        swing(&mut r, 1.5)
+    };
+    let (plain, small, slow) = (most(0.0, 1.0), most(0.0, 0.25), most(0.6, 1.0));
+    for k in 0..sway::READS {
+        assert!(small[k] < 0.5 * plain[k], "scaled down: {small:?} against {plain:?}");
+        assert!(slow[k] < 0.8 * plain[k], "smoothed: {slow:?} against {plain:?}");
+    }
+    assert_eq!(most(0.0, 0.0), [0.0; sway::READS], "scaled to nothing");
+}
+
+#[test]
+fn sensors_change_nothing_that_is_heard_and_nothing_moves_for_none() {
+    let heard = |c: Contraption| {
+        let mut r = rig(c, SR, 1.0);
+        r.note_on(0, 60, 100);
+        let out = run(&mut r, 0.5, SR, pink(3));
+        (out, r.machine().sway().moving())
+    };
+    let ((with, moving), (without, still)) = (heard(sensed(0.2, 1.0)), heard(PLATE));
+    assert_eq!(with, without);
+    assert!(moving && !still, "kept moving only where a sensor is");
+}
+
+/// A bounce renders in other blocks than the device played in: the sensors must say the same.
+#[test]
+fn sensors_read_the_same_in_blocks_of_any_length() {
+    let read = |block: usize| {
+        let mut r = rig(sensed(0.1, 1.0), SR, 1.0);
+        r.note_on(40, 60, 110);
+        let mut at = 0;
+        while at < 24_000 {
+            let k = block.min(24_000 - at);
+            let mut io = vec![vec![0.0f32; k]; 2];
+            r.process(&mut io, k);
+            at += k;
+        }
+        r.reading().sensors[0]
+    };
+    let (a, b) = (read(64), read(1000));
+    assert!(a.iter().all(|v| (v - 0.5).abs() > 1e-3), "still moving: {a:?}");
+    assert_eq!(a, b);
+}
+
+/// The sound through the transducer shivers the sheet, and a sensor on it.
+#[test]
+fn the_sound_shaking_the_sheet_moves_its_sensors() {
+    let mut r = rig(sensed(0.0, 1.0), SR, 1.0);
+    let mut noise = pink(9);
+    let mut most = 0.0f32;
+    for _ in 0..200 {
+        run(&mut r, 256.0 / SR, SR, &mut noise);
+        most = most.max((r.reading().sensors[0][0] - 0.5).abs());
+    }
+    assert!(most > 0.01, "{most}");
+}
+
+/// Notes in tune strike the sheet's copy: the sheet that is seen moves all the same.
+#[test]
+fn notes_in_tune_move_the_sensors_too() {
+    use crate::plugins::plate::Plate;
+    let mut p = Plate::new();
+    p.set_param("sensors", 1.0);
+    p.set_param("pitch", 1.0);
+    p.note_on(0, 60, 120);
+    let mut io = vec![vec![0.0f32; 4800]; 2];
+    p.process(&mut io, 4800);
+    let read = p.contraption_reading().unwrap().sensors[0];
+    assert!(read.iter().any(|v| (v - 0.5).abs() > 0.02), "{read:?}");
+}
