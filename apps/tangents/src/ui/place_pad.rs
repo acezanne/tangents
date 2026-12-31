@@ -17,6 +17,8 @@ pub enum Mark {
     Exciter,
     Damper,
     Joint,
+    /// A sensor, the first or the second.
+    Sensor(u8),
 }
 
 pub struct Pad {
@@ -41,7 +43,8 @@ pub fn view<'a, M: 'a>(pad: Pad, on: impl Fn(XyInput) -> M + 'a) -> Element<'a, 
 }
 
 /// `mark` drawn at `p`, `r` large: a square for the transducer, a ring for a pickup, a filled dot
-/// for an exciter, a dashed ring for a damper, a cross for a joint.
+/// for an exciter, a dashed ring for a damper, a cross for a joint, a chip (a small square, its
+/// die a dot in it) for a sensor.
 fn draw(f: &mut Frame, mark: Mark, p: Point, r: f32, c: Color) {
     let line = Stroke::default().with_width(1.25).with_color(c);
     match mark {
@@ -55,6 +58,12 @@ fn draw(f: &mut Frame, mark: Mark, p: Point, r: f32, c: Color) {
             for (dx, dy) in [(r, r), (r, -r)] {
                 f.stroke(&Path::line(Point::new(p.x - dx, p.y - dy), Point::new(p.x + dx, p.y + dy)), line);
             }
+        }
+        Mark::Sensor(_) => {
+            let half = 0.72 * r;
+            f.stroke(&Path::rectangle(Point::new(p.x - half, p.y - half), Size::new(2.0 * half, 2.0 * half)), line);
+            let die = 0.3 * r;
+            f.fill_rectangle(Point::new(p.x - die, p.y - die), Size::new(2.0 * die, 2.0 * die), c);
         }
     }
 }

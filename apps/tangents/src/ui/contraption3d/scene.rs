@@ -14,7 +14,7 @@
 //! scale, so a string is still a string beside a plate three metres long.
 
 use super::gpu::Scene;
-use super::mesh::{BRUSHED, CASE, CONE, FELT, Mesh, POLISHED, SHEET, TINTED, Vertex};
+use super::mesh::{BRUSHED, CASE, CHIP, CHIP_2, CONE, FELT, Mesh, POLISHED, SHEET, TINTED, Vertex};
 use super::sim::{BUMPS, Motion};
 use crate::ui::object3d::mesh::{cross, dot, len};
 use crate::ui::place_pad::Mark;
@@ -122,23 +122,8 @@ impl Shape {
     }
 }
 
-/// The bump `k` of a body of `kind` at (`x`, `y`), −1 … 1 each way: the likes of its lowest
-/// shapes (a free sheet's twist, saddle and rings; a free bar's bends; a string's halves).
-pub fn bump(kind: Kind, k: usize, x: f32, y: f32) -> f32 {
-    use std::f32::consts::PI;
-    match (kind, k) {
-        (Kind::String, k) => ((k as f32 + 1.0) * PI * 0.5 * (x + 1.0)).sin(),
-        (Kind::Stick | Kind::None, _) => 0.0,
-        (Kind::Bar, 0) => 1.5 * x * x - 0.6,
-        (Kind::Bar, 1) => 1.6 * x * x * x - x,
-        (Kind::Bar, 2) => (2.0 * PI * x).cos() * 0.7,
-        (Kind::Bar, _) => (2.5 * PI * x).sin() * 0.5,
-        (Kind::Plate, 0) => x * y,
-        (Kind::Plate, 1) => 0.8 * (x * x - y * y),
-        (Kind::Plate, 2) => 0.8 * (0.5 - (x * x + y * y)).clamp(-1.2, 0.5),
-        (Kind::Plate, _) => 0.6 * (PI * 1.5 * x).sin() * (PI * y).cos(),
-    }
-}
+// (A body's bumps and the place a motion takes for `at` are the device's own: see `sway`.)
+pub use soundcraft_dsp::plugins::contraption::sway::{about, bump};
 
 /// Where everything is at rest.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -452,6 +437,10 @@ impl Beater {
     }
 }
 
+/// A sensor's chip: half its side, and how thick it is.
+const CHIP_HALF: f32 = 0.052;
+const CHIP_HIGH: f32 = 0.011;
+
 /// How large what is placed is: how far out and how high.
 fn size(mark: Mark) -> [f32; 2] {
     match mark {
@@ -558,6 +547,16 @@ fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater
             );
         }
         Mark::Joint => {}
+        Mark::Sensor(n) => {
+            // A flat chip of glass, lying square to the body's length.
+            let e = if h.at[0] > 0.5 { -0.04 } else { 0.04 };
+            let Some(beside) = l.over(poses, h.body, [h.at[0] + e, h.at[1]], 0.0) else { return };
+            let way = scale(sub(beside, foot), e.signum());
+            let flat = sub(way, scale(axis, dot(way, axis)));
+            if len(flat) > 1e-6 {
+                m.slab(foot, axis, unit(flat), [CHIP_HALF; 2], CHIP_HIGH, if n == 0 { CHIP } else { CHIP_2 });
+            }
+        }
     }
 }
 
@@ -710,6 +709,15 @@ pub fn wires(c: &Contraption, l: &Layout, handles: &[Handle]) -> Vec<Vec<V3>> {
             out.push((0..=20).map(facing).map(|(s, c)| add(foot, [b.head * c, head + b.head * s, 0.0])).collect());
             out.push(vec![add(foot, [0.0, head + b.head, 0.0]), add(foot, [0.0, end, 0.0])]);
             out.push(wound(add(foot, [0.0, low, 0.0]), add(foot, [0.0, top, 0.0]), COIL_R).into_iter().step_by(3).collect());
+        } else if let Mark::Sensor(_) = h.mark {
+            // A chip: its outline and its die's.
+            let square = |half: f32| -> Vec<V3> {
+                [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0]]
+                    .iter()
+                    .map(|[x, z]| add(foot, [half * x, CHIP_HIGH, half * z]))
+                    .collect()
+            };
+            out.extend([square(CHIP_HALF), square(0.3 * CHIP_HALF)]);
         } else {
             let [r, high] = size(h.mark);
             if r > 0.0 {
@@ -831,9 +839,4 @@ pub fn pull(l: &Layout, b: usize, sight: &Sight, height: f32) -> [f32; 2] {
 /// How the pose of a body's motion is drawn: a tilt and a lift.
 pub fn pose_of(tilt: [f32; 2], lift: f32) -> Pose {
     Pose { tilt: tilt.map(|t| t.clamp(-1.0, 1.0) * MAX_TILT), lift: lift.clamp(-1.0, 1.0) * MAX_LIFT, ..Pose::default() }
-}
-
-/// The place of `at` as a body's motion takes it: −1 … 1 along and away from the eye.
-pub fn about(at: [f32; 2]) -> [f32; 2] {
-    at.map(|v| 2.0 * v - 1.0)
 }
