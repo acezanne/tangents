@@ -2127,6 +2127,7 @@ impl Tangents {
         let mut app = Tangents::with(studio, projects);
         app.apply_chords(false);
         app.resume();
+        app.float_again();
         // A portable or pointed-to folder passed over is said once (see `portable`, `setup`).
         let said: Vec<String> = [crate::portable::notice(), crate::setup::notice(), note].into_iter().flatten().collect();
         if !said.is_empty() {

@@ -682,3 +682,74 @@ fn looped_knocks_follow_the_plates_settings() {
         assert!(peak(&heard(&mut a)) < 1e-4, "insert {insert}: muted");
     }
 }
+
+/// The view a project is left with floats again when it opens, turned, moved and scaled as it was; it
+/// does not float in another project, and one put away stays away.
+#[test]
+fn a_project_opens_with_the_view_it_was_left_with() {
+    for step in ["plate-open", "plate-fx-open", "workshop-open", "pop-open"] {
+        let dir = crate::tempdir::TempDir::new("tangents-left-floating");
+        let store = Store::new(dir.to_path_buf());
+        let (app, _d) = devices::driven(|| Tangents::boot(Some(store.clone())));
+        let Ok(mut l) = Look::new(app) else { return };
+        let begin = Instant::now();
+        let mut k = 0;
+        // Frames until the view rests.
+        let mut rest = |l: &mut Look| {
+            for _ in 0..300 {
+                k += 1;
+                if l.after_redraw(begin + Duration::from_millis(16 * k)).0.is_none() {
+                    break;
+                }
+            }
+        };
+        for s in ["scale=1", "size=1280x800", &format!("msg={step}")] {
+            l.step(s).unwrap();
+        }
+        rest(&mut l);
+        let home = l.app.contraption.eye.now().expect("it was drawn");
+        l.step("wheel=640,420,10").unwrap();
+        rest(&mut l);
+        let near = l.app.contraption.eye.now().unwrap();
+        assert!(near.distance < home.distance, "{step}: nearer");
+        let left =
+            Floating { stand: Some(crate::model::project::Stand { turn: [0.7, 0.2], pan: [0.3, -0.2], ..near }), ..l.app.floating_now().unwrap() };
+        l.app.contraption.eye.ask(left.stand);
+        rest(&mut l);
+        let same = |now: Option<Floating>, what: &str| {
+            let (now, was) = (now.expect(what), left.stand.unwrap());
+            let stand = now.stand.expect(what);
+            assert_eq!((now.track, now.slot, stand.turn, stand.pan), (left.track, left.slot, was.turn, was.pan), "{step}: {what}");
+            assert!((stand.distance - was.distance).abs() < 1e-3, "{step}: {what}");
+        };
+        let id = l.app.projects.meta.id.clone();
+        let _ = l.app.update(Message::NewProject);
+        assert_eq!(l.app.floating_now(), None, "{step}: not in another project");
+        rest(&mut l);
+        let _ = l.app.update(Message::OpenProject(id.clone()));
+        rest(&mut l);
+        same(l.app.floating_now(), "opened again");
+        let _ = l.app.update(Message::CloseRequested);
+        drop(l);
+        let (app, _d) = devices::driven(|| Tangents::boot(Some(store.clone())));
+        let Ok(mut l) = Look::new(app) else { return };
+        rest(&mut l);
+        same(l.app.floating_now(), "started again");
+        l.step("key=escape").unwrap();
+        let _ = l.app.update(Message::CloseRequested);
+        assert_eq!(store.read(&id).unwrap().floating, None, "{step}: put away");
+    }
+}
+
+/// A view whose device is no longer there does not float.
+#[test]
+fn a_view_of_a_device_since_gone_does_not_float() {
+    let (mut a, seat) = app(PLATE_ID, true);
+    let left = a.floating_now().unwrap();
+    a.projects.meta.floating = Some(left);
+    a.float_again();
+    assert_eq!(a.con_seat(), Some(seat));
+    a.projects.meta.floating = Some(Floating { slot: Some(9), ..left });
+    a.float_again();
+    assert_eq!((a.contraption.open, a.pop.open), (None, None));
+}

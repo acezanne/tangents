@@ -112,6 +112,7 @@ fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, ()> {
         aura: 0.0,
         room: [0.0; 4],
         back: Color::BLACK,
+        eye: None,
         on_hand: |_| (),
         on_mark: Box::new(|_, _| ()),
     }

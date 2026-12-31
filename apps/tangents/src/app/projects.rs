@@ -379,6 +379,14 @@ impl Projects {
         }
     }
 
+    /// The 3D view that floats now (see `ProjectFile::floating`; not an undo step). How it stands
+    /// alone does not ask for a save, as the playhead does not.
+    pub fn set_floating(&mut self, now: Option<crate::model::project::Floating>) {
+        let whose = |f: Option<crate::model::project::Floating>| f.map(|f| (f.track, f.slot));
+        self.meta_dirty |= whose(self.meta.floating) != whose(now);
+        self.meta.floating = now;
+    }
+
     /// The linked copies of notes and hits changed (as [`Self::set_progressions`]).
     pub fn set_note_links(&mut self, all: Vec<crate::model::note_link::Group>) {
         if self.meta.note_links != all {
