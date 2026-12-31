@@ -21,6 +21,8 @@
 //! variations; choosing one sets it for that hit, or for every selected hit of that row when the
 //! hit is selected (one undo step).
 //!
+//! **A sound into a kit** from the inspector's switch of a drum's sounds: see `kit_add`.
+//!
 //! **Missing kits.** A track whose kit is not in the kits folder keeps its reference, plays
 //! silence, and its header says the kit is missing.
 
@@ -51,6 +53,8 @@ pub struct KitsState {
     pending_at: Option<Instant>,
     /// The drum grid's variation menu, open.
     pub menu: Option<HitMenu>,
+    /// Held by the thread decoding a kit.
+    turn: std::sync::Arc<std::sync::Mutex<()>>,
     /// Kits are decoded on the calling thread (tests), not on one of their own.
     pub sync: bool,
 }
@@ -181,6 +185,8 @@ pub enum KitMsg {
     /// The grid's menu: a variation chosen; closed.
     SetVariation(u8),
     CloseMenu,
+    /// A right click on a sound in the inspector's switch, and its menu's choices (see `kit_add`).
+    Sound(super::kit_add::SoundMsg),
 }
 
 fn ed_sample(label: String, file: String, source: Source) -> EdSample {
@@ -381,8 +387,12 @@ impl Tangents {
                 self.report(Err(format!("kit {}: {e}", kit.name)));
             }
         } else {
+            // One at a time, each the kit as it is stored by then: of two changes in a row, the
+            // later is the one heard.
+            let turn = std::sync::Arc::clone(&self.kits.turn);
             std::thread::spawn(move || {
-                kits::publish(&store, &kit);
+                let _turn = turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                kits::publish(&store, &store.load(&kit.id).unwrap_or(kit));
             });
         }
     }
@@ -554,11 +564,7 @@ impl Tangents {
         }
         kits::withdraw(soundcraft_dsp::plugins::drum_sampler::PREVIEW_KIT);
         self.kits.editor = None;
-        self.kits.list = store.list();
-        kits::remember(&kit);
-        // Heard from now on, in every project using it.
-        self.kits.published.retain(|n| *n != kit.number);
-        self.publish_kit(&kit, false);
+        self.kit_stored(&store, &kit);
         let on_it = self.kit_ref(t).is_some_and(|r| r.id == kit.id) && self.on_custom(t);
         if self.studio.is_drum_track(t) && (!on_it || self.kit_ref(t).is_some_and(|r| r.name != kit.name)) {
             self.set_track_kit(t, Some(&kit), CUSTOM_KIT);
@@ -570,6 +576,13 @@ impl Tangents {
             self.report(r);
         }
         self.status = Some((format!("kit \"{}\" saved", kit.name), Instant::now()));
+    }
+
+    /// After `kit` was written: listed, and heard from now on in every project using it.
+    pub(super) fn kit_stored(&mut self, store: &Store, kit: &Kit) {
+        self.kits.list = store.list();
+        kits::remember(kit);
+        self.publish_kit(kit, false);
     }
 
     fn delete_kit(&mut self) {
@@ -661,6 +674,7 @@ impl Tangents {
                 }
             }
             KitMsg::CloseMenu => self.kits.menu = None,
+            KitMsg::Sound(m) => return self.sound_msg(m),
             KitMsg::Save => self.save_kit(),
             KitMsg::Cancel => {
                 self.kits.editor = None;
@@ -1003,7 +1017,7 @@ pub(super) mod tests {
     }
 
     /// The middle of the button that says `label` (a chip's name).
-    fn chip_at(l: &mut crate::look::Look, label: &str) -> Point {
+    pub(crate) fn chip_at(l: &mut crate::look::Look, label: &str) -> Point {
         struct Texts(Vec<(String, iced::Rectangle)>);
         impl iced::advanced::widget::Operation for Texts {
             fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {

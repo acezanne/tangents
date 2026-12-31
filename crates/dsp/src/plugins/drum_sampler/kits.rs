@@ -59,9 +59,9 @@ pub(crate) fn kits() -> &'static Kits {
     KITS.get_or_init(|| Kits { hits: FILES.iter().map(|bytes| decode_wav(bytes).unwrap_or_default()).collect() })
 }
 
-/// The bytes of kit `kit`'s pad `pad`'s variation `var` (tests).
-#[cfg(test)]
-pub(crate) fn file(kit: usize, pad: usize, var: usize) -> Option<&'static [u8]> {
+/// The WAV file of kit `kit`'s pad `pad`'s variation `var`, as bundled (tangents fork: a host
+/// copies it into a kit of the user's). `kit` is a value of the `kit` parameter.
+pub fn file(kit: usize, pad: usize, var: usize) -> Option<&'static [u8]> {
     let (_, f) = pads(kit)?.get(pad)?.get(var)?;
     FILES.get(*f).copied()
 }

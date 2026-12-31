@@ -44,7 +44,7 @@ mod shape;
 mod table;
 
 pub use custom::{CustomKit, is_published as custom_kit_published, publish as publish_custom_kit};
-pub use kits::variation_names;
+pub use kits::{file as variation_file, variation_names};
 pub use shape::{ATTACK_MAX_MS, attack_ms};
 pub use table::MAX_VARIATIONS;
 
