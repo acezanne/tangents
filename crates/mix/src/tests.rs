@@ -3554,7 +3554,7 @@ fn a_contraptions_sensor_moves_its_targets_live_as_offline() {
         driven: None,
         scope: ModScope::default(),
     };
-    let sensor = ModSensor { track: t, slot: crate::INSTRUMENT_SLOT, sensor: 0, read: 0, cell: Arc::clone(&cell) };
+    let sensor = ModSensor::new(t, crate::INSTRUMENT_SLOT, 0, 0, Arc::clone(&cell));
     let table = Arc::new(Modulation::new(0, 1920, vec![conn(&cell)]).with_sensors(vec![sensor]));
     let live = |block: usize, table: &Arc<Modulation>| {
         let mut eng = MixEngine::new(48_000.0, block);
@@ -3590,4 +3590,17 @@ fn a_contraptions_sensor_moves_its_targets_live_as_offline() {
     }
     assert!(far(&off[..48_000], &want[0]) < 1e-5, "offline as live");
     assert_eq!(live_value(&cell), 1.0, "and leaves the live cell alone");
+    // A physics transformer on the sensor's row: the ball follows the reading, here too (no
+    // controls thread serves a sensor), the same in any block size; all defaults, it is the
+    // reading itself.
+    // (A table each time: its sensor's ball starts on the reading.)
+    let with = |p: crate::physics::Physics| {
+        let sensor = ModSensor::new(t, crate::INSTRUMENT_SLOT, 0, 0, Arc::clone(&cell)).with_physics(Some((p, 2.0)));
+        Arc::new(Modulation::new(0, 1920, vec![conn(&cell)]).with_sensors(vec![sensor]))
+    };
+    let heavy = crate::physics::Physics { inertia: 1.0, friction: 0.0, ..Default::default() };
+    let ball = live(480, &with(heavy));
+    assert!(far(&ball[0], &want[0]) > 0.01, "a heavy ball goes its own way");
+    assert!(far(&live(100, &with(heavy))[0], &ball[0]) < 1e-5, "the same in blocks of any length");
+    assert!(far(&live(480, &with(Default::default()))[0], &want[0]) < 1e-5, "all defaults: the reading itself");
 }

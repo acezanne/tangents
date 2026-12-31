@@ -9,7 +9,8 @@
 //! it, though, and the controls thread does not serve it: the engine itself writes the row's
 //! cell from what the device reads (see `soundcraft_mix::ModSensor`), at each cell of the
 //! matrix's grid, so what a sensor moves in the mixer is heard the same in a bounce. A row's
-//! slew and rate are not for it (the sensor has its own smoothing and scale). What the app itself
+//! slew and rate are not for it (the sensor has its own smoothing and scale); its physics
+//! transformer is, and the engine runs that ball too. What the app itself
 //! moves by a row (a shape, a physics setting, the chord) follows the cell as it follows any
 //! controller's, while the engine runs.
 //!
@@ -103,6 +104,7 @@ impl Tangents {
     /// module text). Call after the rows have their cells (`serve_controls`).
     pub(super) fn sensors_built(&self) -> Vec<ModSensor> {
         let rows = self.projects.meta.matrix.rows.iter().filter(|r| r.enabled);
+        let bps = (self.studio.bpm() / 60.0) as f32;
         rows.filter_map(|r| {
             let Source::Control { control: c @ Control::Sensor { track, slot, sensor, read } } = &r.source else { return None };
             self.sensor_status(c).is_none().then_some(())?;
@@ -110,7 +112,10 @@ impl Tangents {
                 Slot::Instrument => INSTRUMENT_SLOT,
                 Slot::Insert { slot, .. } => usize::from(*slot),
             };
-            Some(ModSensor { track: TrackId(*track), slot, sensor: *sensor, read: *read, cell: Arc::clone(self.ctl.cells.get(&r.id)?) })
+            // The row's physics runs in beats: the tempo now (as a controller's does, see
+            // `controllers`).
+            let physics = r.physics().map(|p| (p.physics(), bps));
+            Some(ModSensor::new(TrackId(*track), slot, *sensor, *read, Arc::clone(self.ctl.cells.get(&r.id)?)).with_physics(physics))
         })
         .collect()
     }
