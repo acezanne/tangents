@@ -181,7 +181,46 @@ impl Tangents {
         if a.missing {
             r = r.push(text("file missing").type_size(theme::CAPTION).color(theme::mute()));
         }
-        r.into()
+        let line = row![container(r).width(Length::Fill).clip(true), self.input_head(t)].spacing(8).align_y(Alignment::Center);
+        let open = self.view.input_open;
+        column![line].push(open.then(|| self.input_section(t))).spacing(HELPER_GAP).into()
+    }
+
+    /// The input section's head, at the right of the track's line: the monitor dot, "input" and
+    /// the chevron that opens the section.
+    fn input_head(&self, t: TrackId) -> Element<'_, Message> {
+        use super::record::RecMsg as R;
+        let open = self.view.input_open;
+        let on = self.monitoring(t);
+        let color = theme::track_ink(self.audio_color(t));
+        let dot = button(controls::led(on, color, true)).padding(DOT_PAD).style(controls::toggle_style(on)).on_press(Message::Rec(R::Monitor(t.0)));
+        let dot = crate::ui::audio_header::tip(dot.into(), "monitor: hear the input through this track");
+        let ink = if open { theme::text() } else { theme::text_dim() };
+        let words = row![
+            text("input").type_size(theme::CAPTION).color(ink),
+            crate::ui::chevron::fold("audio.input", open, theme::CHEVRON, theme::text_dim())
+        ];
+        let fold = button(words.spacing(4).align_y(Alignment::Center)).padding(iced::Padding { top: 3.0, bottom: 3.0, left: 4.0, right: 0.0 });
+        let line = row![dot, fold.style(theme::bare).on_press(Message::Rec(R::Fold))].align_y(Alignment::Center);
+        // The chevron's arms (not its box) on the inspector's right edge.
+        super::panel::hang(line, 0.0, super::panel::CHEVRON_MARGIN)
+    }
+
+    /// The input section: the recording helper's controls for track `t`, on two lines (what is
+    /// taken; its gain and monitoring), and why there is no input.
+    fn input_section(&self, t: TrackId) -> Element<'_, Message> {
+        let c = self.input_controls(t, &self.rec.side, PICKS_PER_LINE);
+        // (A toggle's words on the inspector's right edge.)
+        let end = |e| super::panel::hang(e, 0.0, super::panel::TOGGLE_INSET);
+        let mut body = column![
+            row![c.source, space().width(Length::Fill), end(c.multi)].spacing(8).align_y(Alignment::Center),
+            row![text("gain").type_size(theme::CAPTION).color(theme::text_dim()), c.gain, space().width(Length::Fill), end(c.monitor)].spacing(8).align_y(Alignment::Center)
+        ]
+        .spacing(HELPER_GAP);
+        if let Some(n) = &self.rec.note {
+            body = body.push(text(n.as_str()).type_size(theme::CAPTION).color(theme::text_faint()));
+        }
+        body.width(Length::Fill).into()
     }
 
     /// What audio track `t` is, in words.
@@ -393,6 +432,20 @@ impl Tangents {
     }
 }
 
+/// The room round the monitor dot that presses it too.
+const DOT_PAD: f32 = 5.0;
+/// The multitrack picks side by side in the inspector; more go on another line.
+const PICKS_PER_LINE: usize = 8;
+
+/// A track's input controls, the same in the recording helper and in the inspector.
+struct InputControls<'a> {
+    /// The input channel with mono or stereo; in multitrack, the channels to pick.
+    source: Element<'a, Message>,
+    multi: Element<'a, Message>,
+    gain: Element<'a, Message>,
+    monitor: Element<'a, Message>,
+}
+
 /// The recording helper's height: the input row, the take's lane under it.
 pub const HELPER_H: f32 = HELPER_ROW_H + HELPER_GAP + super::rec_lane::LANE_H + 2.0 * HELPER_PAD;
 pub(super) const HELPER_ROW_H: f32 = 24.0;
@@ -418,10 +471,8 @@ impl Tangents {
         row![space().width(left), container(self.rec_helper(t)).width(w), space().width(rest)].into()
     }
 
-    /// The recording helper of audio track `t`: the input (channel, mono or stereo, multitrack,
-    /// the gain lying down with its meter, monitoring) and the take's words; under them the
-    /// take's lane (see `rec_lane`).
-    fn rec_helper(&self, t: TrackId) -> Element<'_, Message> {
+    /// Track `t`'s input controls, metered by `levels`, the multitrack picks `per_line` to a line.
+    fn input_controls(&self, t: TrackId, levels: &super::record::Levels, per_line: usize) -> InputControls<'_> {
         use super::record::RecMsg as R;
         let id = t.0;
         let rec = self.rec_of(t);
@@ -429,32 +480,41 @@ impl Tangents {
         let color = crate::ui::theme::track_ink(self.audio_color(t));
         let toggle = |label: &'static str, on: bool, r: R| controls::toggle_in(label, on, color, Some(m(r)));
         let n = self.input_channels();
-        let input = controls::stepper(super::record::inputs_text(&rec, n), 46.0, Some(m(R::Channel(id, false))), Some(m(R::Channel(id, true))));
-        let channels = controls::group(vec![
-            ("mono".into(), !rec.stereo, (rec.stereo).then(|| m(R::Stereo(id)))),
-            ("stereo".into(), rec.stereo, (!rec.stereo).then(|| m(R::Stereo(id)))),
-        ]);
+        let source = if rec.multi {
+            // Multitrack: the input channels to pick instead of one (or a pair).
+            self.picks_row(t, &rec, color, &levels.chans, per_line)
+        } else {
+            let input = controls::stepper(super::record::inputs_text(&rec, n), 46.0, Some(m(R::Channel(id, false))), Some(m(R::Channel(id, true))));
+            let channels = controls::group(vec![
+                ("mono".into(), !rec.stereo, (rec.stereo).then(|| m(R::Stereo(id)))),
+                ("stereo".into(), rec.stereo, (!rec.stereo).then(|| m(R::Stereo(id)))),
+            ]);
+            row![input, channels].spacing(8).align_y(Alignment::Center).into()
+        };
         let mut gain = Fader::new(
             ((rec.gain_db - super::record::GAIN_RANGE.0) / (super::record::GAIN_RANGE.1 - super::record::GAIN_RANGE.0)) as f32,
             format!("{:+.0} db", rec.gain_db),
         );
         (gain.origin, gain.color, gain.width, gain.height, gain.horizontal) = (0.5, color, 112.0, HELPER_ROW_H, true);
-        gain.meter = Some(self.rec.meter);
+        gain.meter = Some(levels.meter);
         let gain = row![
             fader::view(gain, move |i| Message::Rec(R::Gain(id, i))),
             container(text(format!("{:+.0} db", rec.gain_db)).type_size(theme::CAPTION).color(theme::text_dim())).width(38)
         ]
         .spacing(4)
         .align_y(Alignment::Center);
-        let monitor = toggle("monitor", rec.monitor, R::Monitor(id));
+        let monitor = toggle("monitor", self.monitoring(t), R::Monitor(id));
         let multi = toggle("multi", rec.multi, R::Multi(id));
+        InputControls { source, multi, gain: gain.into(), monitor }
+    }
+
+    /// The recording helper of audio track `t`: the input (channel, mono or stereo, multitrack,
+    /// the gain lying down with its meter, monitoring) and the take's words; under them the
+    /// take's lane (see `rec_lane`).
+    fn rec_helper(&self, t: TrackId) -> Element<'_, Message> {
+        let c = self.input_controls(t, &self.rec.levels, usize::MAX);
         let words = self.rec_words(t, self.rec.note.as_deref());
-        // Multitrack: the input channels to pick instead of one (or a pair).
-        let first = if rec.multi {
-            row![label("input"), self.picks_row(t, &rec, color), multi, gain, monitor, words]
-        } else {
-            row![label("input"), input, channels, multi, gain, monitor, words]
-        };
+        let first = row![label("input"), c.source, c.multi, c.gain, c.monitor, words];
         let first = first.spacing(8).align_y(Alignment::Center).height(HELPER_ROW_H);
         let body = column![first, self.rec_lane_view(t)].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
         container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::secondary_card).into()
@@ -463,14 +523,19 @@ impl Tangents {
 
 impl Tangents {
     /// The multitrack picks: a small toggle per input channel ("1", "2", ...), lit when picked,
-    /// a hairline under its number showing what comes in.
-    fn picks_row(&self, t: TrackId, rec: &crate::model::settings::Rec, color: iced::Color) -> Element<'_, Message> {
+    /// a hairline under its number showing what comes in (`levels`); `per_line` to a line.
+    fn picks_row(&self, t: TrackId, rec: &crate::model::settings::Rec, color: iced::Color, levels: &[Option<f32>], per_line: usize) -> Element<'_, Message> {
         use super::record::RecMsg as R;
         let n = self.input_channels().min(crate::multitrack::MAX_PICKS);
+        let mut lines = Column::new().spacing(2);
         let mut r = Row::new().spacing(1).align_y(Alignment::Center);
         for i in 0..n {
+            if i > 0 && i % per_line == 0 {
+                let full = std::mem::replace(&mut r, Row::new().spacing(1).align_y(Alignment::Center));
+                lines = lines.push(container(full).padding(1).style(controls::capsule));
+            }
             let on = rec.picks & (1 << i) != 0;
-            let level = self.rec.chan_levels.get(i).copied().flatten().map_or(0.0, crate::model::mix::db_to_pos);
+            let level = levels.get(i).copied().flatten().map_or(0.0, crate::model::mix::db_to_pos);
             let lit = (level * 1000.0).round() as u16;
             let meter = row![
                 container(space()).width(Length::FillPortion(lit.max(1))).height(1.5).style(theme::hairline(if lit > 0 {
@@ -484,7 +549,7 @@ impl Tangents {
             let body = column![container(words).center_x(Length::Fill), meter].spacing(1).width(Length::Fill);
             r = r.push(button(body).width(20).padding([1, 2]).style(controls::option_style(on)).on_press(Message::Rec(R::Pick(t.0, i))));
         }
-        container(r).padding(1).style(controls::capsule).into()
+        lines.push(container(r).padding(1).style(controls::capsule)).into()
     }
 }
 

@@ -225,16 +225,17 @@ impl Tangents {
                 self.roll_rec.note = Some(e);
             }
         } else {
-            let before = self.rec.open.replace(t);
+            if let Some(o) = self.rec.open.take() {
+                self.helper_closed(o);
+            }
+            self.helper_opens(t);
+            self.rec.open = Some(t);
             self.rec.note = None;
             if let Err(e) = self.start_take(t) {
                 self.rec.note = Some(e);
             }
-            // A monitoring track hears its input only while its helper is open.
-            for o in [before, Some(t)].into_iter().flatten() {
-                if self.rec_of(o).monitor {
-                    self.route_monitor(o);
-                }
+            if self.rec_of(t).monitor {
+                self.route_monitor(t);
             }
         }
     }
@@ -567,6 +568,8 @@ impl Tangents {
             return;
         }
         let words = l.kept.clone();
+        // The track plays the take from now on, not its input.
+        self.rec.heard_before = false;
         self.rec_lane_mute(false);
         self.rec_lane_close(words);
     }
@@ -611,10 +614,8 @@ impl Tangents {
         self.roll_rec.open = None;
         self.rec.note = None;
         self.roll_rec.note = None;
-        if let Some(t) = audio
-            && self.rec_of(t).monitor
-        {
-            self.route_monitor(t);
+        if let Some(t) = audio {
+            self.helper_closed(t);
         }
         if let Some(n) = note.filter(|_| lane.is_some()) {
             self.status = Some((n, Instant::now()));

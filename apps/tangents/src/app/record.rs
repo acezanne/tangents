@@ -42,7 +42,10 @@ pub enum RecMsg {
     Channel(u64, bool),
     Stereo(u64),
     Gain(u64, KnobInput),
+    /// The input heard through the track or not, its helper open or not.
     Monitor(u64),
+    /// The inspector's input section opened or folded.
+    Fold,
     /// Multitrack on or off, and an input channel picked or not (see `crate::multitrack`).
     Multi(u64),
     Pick(u64, usize),
@@ -78,14 +81,43 @@ pub struct RecState {
     pub lane: Option<super::rec_lane::RecLane>,
     /// A quiet word in the helper: why there is no input.
     pub note: Option<String>,
-    pub meter: Meter,
+    /// The helper's track's input, metered.
+    pub levels: Levels,
     /// The gain fader being dragged: its travel.
     gain_drag: Option<f32>,
-    /// Each input channel's level for the multitrack picks, dB (none: silent).
-    pub chan_levels: Vec<Option<f32>>,
+    /// The same for the input section in the inspector (its track need not be the helper's).
+    pub side: Levels,
+    /// The helper's track was heard already when the helper opened (switched on in the
+    /// inspector): so it is again once the helper closes, unless a take was kept.
+    pub(super) heard_before: bool,
     last_meter: Option<Instant>,
     /// For tests and `--smoke`: the free clock now, and when it was heard (none: the player's).
     pub fake_clock: Option<(i64, u64)>,
+}
+
+/// What comes in, as metered: the input's level, and each input channel's (dB; none: silent).
+#[derive(Default)]
+pub struct Levels {
+    pub meter: Meter,
+    pub chans: Vec<Option<f32>>,
+}
+
+/// Moves the meter of a track that takes the channels `ins`, `gain` dB up, `dt` on by the input
+/// channels' `peaks`, and each channel's own,
+/// for the multitrack picks: up at once, falling back slowly. Returns the loudest with its gain.
+fn step_levels(ins: &[usize], gain: f32, peaks: &[f32], dt: f32, levels: &mut Levels) -> f32 {
+    let db = |p: f32| (p > 0.0).then(|| 20.0 * p.log10() + gain);
+    let peak = ins.iter().filter_map(|i| peaks.get(*i)).fold(0.0f32, |a, b| a.max(*b));
+    levels.meter.step(db(peak), dt);
+    levels.chans.resize(peaks.len(), None);
+    for (l, now) in levels.chans.iter_mut().zip(peaks.iter().map(|p| db(*p))) {
+        let fallen = l.map(|x| x - 30.0 * dt).filter(|x| *x > crate::model::mix::DB_LOW);
+        *l = match (fallen, now) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    peak * 10f32.powf(gain / 20.0)
 }
 
 /// The input channels a take records: one, or it and the next (within the device's `n`); in
@@ -159,9 +191,14 @@ impl Tangents {
                 self.input_changed(TrackId(t));
             }
             RecMsg::Gain(t, input) => self.gain_input(TrackId(t), input),
-            RecMsg::Monitor(t) => {
-                self.set_rec(TrackId(t), |r| r.monitor = !r.monitor);
-                self.route_monitor(TrackId(t));
+            RecMsg::Monitor(t) => self.monitor_pressed(TrackId(t)),
+            RecMsg::Fold => {
+                self.view.input_open = !self.view.input_open;
+                // Its channels and its meter are the open device's.
+                if self.view.input_open {
+                    self.rec.note = None;
+                    self.open_input();
+                }
             }
             RecMsg::Multi(t) => {
                 let n = self.input_channels();
@@ -253,11 +290,80 @@ impl Tangents {
         self.rec.recorder = Some(r);
     }
 
-    /// Track `t` hears its input while its helper is open and monitoring is on (an undo step
-    /// when it changes, as the engine keeps it).
+    /// Whether track `t` is monitoring: with its helper open, as set there; without it, as it is
+    /// heard now (a kept take or a file placed on the track ends it).
+    pub(super) fn monitoring(&self, t: TrackId) -> bool {
+        if self.rec.open == Some(t) { self.rec_of(t).monitor } else { self.hears_input(t) }
+    }
+
+    /// Whether the engine sends `t` (a group: any of its channels) its input.
+    fn hears_input(&self, t: TrackId) -> bool {
+        let s = self.studio.engine.session();
+        let on = |t: TrackId| s.track(t).is_some_and(|x| x.mixer.input_monitor);
+        if self.studio.is_group(t) { self.studio.members(t).into_iter().any(on) } else { on(t) }
+    }
+
+    /// The monitor toggle, in the helper or the inspector: heard at once, or no more.
+    fn monitor_pressed(&mut self, t: TrackId) {
+        let on = !self.monitoring(t);
+        let helper = self.rec.open == Some(t);
+        if on && !helper {
+            self.rec.note = None;
+            self.open_input();
+            if self.rec.recorder.is_none() {
+                let why = self.rec.note.clone().unwrap_or_else(|| "no audio input".into());
+                self.status = Some((why, Instant::now()));
+                return;
+            }
+        }
+        if !on && helper {
+            self.rec.heard_before = false;
+        }
+        self.set_rec(t, |r| r.monitor = on);
+        self.hear_input(t, on);
+        if on && !helper && !self.hears_input(t) {
+            self.status = Some(("the picked inputs have no channels in this group yet: they are heard after a take".into(), Instant::now()));
+        }
+    }
+
+    /// Track `t`'s helper opens: whether its input was heard already is kept for its close.
+    pub(super) fn helper_opens(&mut self, t: TrackId) {
+        self.rec.heard_before = self.hears_input(t);
+    }
+
+    /// Track `t`'s helper closed: its input is heard on only if it was before the helper opened
+    /// and no take was kept (the track plays the take then).
+    pub(super) fn helper_closed(&mut self, t: TrackId) {
+        let before = std::mem::take(&mut self.rec.heard_before) && self.studio.engine.session().track(t).is_some();
+        // (Picking a piece put it on the track, its input unheard: thrown away, heard again.)
+        if before || self.hears_input(t) {
+            self.hear_input(t, before);
+        }
+    }
+
+    /// Whether anything needs the input device open: a helper, the input section in the
+    /// inspector, a track monitoring.
+    pub(super) fn wants_input(&self) -> bool {
+        self.rec.open.is_some() || self.input_shown().is_some() || self.audio.iter().any(|a| self.hears_input(a.track))
+    }
+
+    /// The audio track whose input section is open in the inspector.
+    pub(super) fn input_shown(&self) -> Option<TrackId> {
+        match self.tab() {
+            crate::model::mix::Channel::Audio(t) if self.view.input_open => Some(TrackId(t)),
+            _ => None,
+        }
+    }
+
+    /// Track `t`'s input as set now, heard if it is monitoring.
     pub(super) fn route_monitor(&mut self, t: TrackId) {
+        self.hear_input(t, self.monitoring(t));
+    }
+
+    /// Track `t` hears its input, as set, or not (naming another input is an undo
+    /// step, as the engine keeps it).
+    fn hear_input(&mut self, t: TrackId, on: bool) {
         let rec = self.rec_of(t);
-        let on = rec.monitor && self.rec.open == Some(t);
         let mut ins = inputs(&rec, self.input_channels());
         // A group hears each picked input through its channel (see `app::multitrack`).
         if self.studio.is_group(t) {
@@ -406,22 +512,21 @@ impl Tangents {
         let dt = self.rec.last_meter.map_or(0.0, |l| now.duration_since(l).as_secs_f32()).min(0.25);
         self.rec.last_meter = Some(now);
         let mut level = None;
-        if let (Some(t), Some(r)) = (self.rec.open, &self.rec.recorder) {
-            let rec = self.rec_of(t);
-            let peaks = r.take_peaks();
-            let peak = inputs(&rec, r.channels).iter().filter_map(|i| peaks.get(*i)).fold(0.0f32, |a, b| a.max(*b));
-            level = Some(peak * 10f32.powf(rec.gain_db as f32 / 20.0));
-            let db = (peak > 0.0).then(|| 20.0 * peak.log10() + rec.gain_db as f32);
-            self.rec.meter.step(db, dt);
-            // Each channel's own, for the multitrack picks: up at once, falling back slowly.
-            let levels: Vec<Option<f32>> = peaks.iter().map(|p| (*p > 0.0).then(|| 20.0 * p.log10() + rec.gain_db as f32)).collect();
-            self.rec.chan_levels.resize(levels.len(), None);
-            for (l, now) in self.rec.chan_levels.iter_mut().zip(levels) {
-                let fallen = l.map(|x| x - 30.0 * dt).filter(|x| *x > crate::model::mix::DB_LOW);
-                *l = match (fallen, now) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
-                    (a, b) => a.or(b),
-                };
+        let shown = self.input_shown();
+        if shown.is_none() {
+            self.rec.side = Levels::default();
+        }
+        let n = self.input_channels();
+        if (self.rec.open.is_some() || shown.is_some())
+            && let Some(peaks) = self.rec.recorder.as_ref().map(Recorder::take_peaks)
+        {
+            if let Some(t) = self.rec.open {
+                let rec = self.rec_of(t);
+                level = Some(step_levels(&inputs(&rec, n), rec.gain_db as f32, &peaks, dt, &mut self.rec.levels));
+            }
+            if let Some(t) = shown {
+                let rec = self.rec_of(t);
+                step_levels(&inputs(&rec, n), rec.gain_db as f32, &peaks, dt, &mut self.rec.side);
             }
         }
         let Some(take) = &self.rec.take else { return };

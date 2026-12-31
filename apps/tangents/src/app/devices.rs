@@ -388,7 +388,7 @@ impl Tangents {
         }
         if (output || input) && self.rec.recorder.is_some() {
             self.rec.recorder = None;
-            if self.rec.open.is_some() {
+            if self.wants_input() {
                 self.open_input();
             }
         }
@@ -554,7 +554,7 @@ impl Tangents {
         self.reopen_output(Some(rule));
         if self.rec.recorder.is_some() {
             self.rec.recorder = None;
-            if self.rec.open.is_some() {
+            if self.wants_input() {
                 self.open_input();
             }
         }

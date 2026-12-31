@@ -154,7 +154,7 @@ impl Tangents {
         Ok(Group { chans })
     }
 
-    /// Track `t`'s inputs heard while its helper is open and monitoring is on: a group hears
+    /// Group `t`'s inputs heard (`on`: see `Tangents::monitoring`) or not: a group hears
     /// each picked input through its channel recorded from it (a picked input with no channel
     /// yet is not heard until its first take). One undo step when it changes, as the engine
     /// keeps it.

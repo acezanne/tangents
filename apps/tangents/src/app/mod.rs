@@ -2969,10 +2969,11 @@ impl Tangents {
     /// What only shows the sound and is still moving while the transport rests and nothing is
     /// played live: the reasons for the [`AMBIENT_TICK`], empty when nothing does.
     pub(crate) fn ambient_reasons(&self) -> Vec<&'static str> {
+        let input = ("input section", self.input_shown().is_some() && self.rec.side.meter.live());
         if self.lively() {
-            return Vec::new();
+            return if input.1 { vec![input.0] } else { Vec::new() };
         }
-        [("spectrum", self.spectrum.live()), ("meters", self.meters.live())].into_iter().filter_map(|(n, on)| on.then_some(n)).collect()
+        [("spectrum", self.spectrum.live()), ("meters", self.meters.live()), input].into_iter().filter_map(|(n, on)| on.then_some(n)).collect()
     }
 
     /// Whether the transport plays, or did (or something was played live) within

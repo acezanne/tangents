@@ -292,3 +292,46 @@ fn a_second_take_from_a_stopped_transport_draws_as_it_comes_in() {
     // The second take, on the track with the first's audio: playback starts again with it.
     records_live(&mut r, &mut driver, "second take");
 }
+
+/// Track `t`'s input reaches it in the engine.
+fn hears(r: &Rig) -> bool {
+    r.a.studio.engine.session().track(r.t).unwrap().mixer.input_monitor
+}
+
+#[test]
+fn the_inspectors_monitor_is_heard_without_the_helper_until_a_take_is_kept() {
+    let mut r = rig();
+    let press = |r: &mut Rig| drop(r.a.update(Message::Rec(RecMsg::Monitor(r.t.0))));
+    press(&mut r);
+    assert!(hears(&r) && r.a.monitoring(r.t) && r.a.rec.open.is_none(), "heard, no helper opened");
+    press(&mut r);
+    assert!(!hears(&r) && !r.a.monitoring(r.t));
+    // On, then a take thrown away: heard on.
+    press(&mut r);
+    r.take();
+    assert!(r.a.rec_escape());
+    assert!(r.a.rec.open.is_none() && hears(&r), "as before the take");
+    // A take kept: the track plays it, not its input.
+    r.take();
+    r.a.rec_lane_keep();
+    assert!(r.source().is_some() && !hears(&r) && !r.a.monitoring(r.t));
+    // Monitoring is still on for the next take, and only for it.
+    let _ = r.start();
+    assert!(hears(&r));
+    assert!(r.a.rec_escape());
+    assert!(!hears(&r), "only while its helper was open");
+}
+
+#[test]
+fn the_inspectors_input_section_meters_its_own_track_beside_an_open_helper() {
+    let mut r = rig();
+    let _ = r.a.update(Message::AddAudio);
+    let other = r.a.audio.iter().map(|a| a.track).find(|t| *t != r.t).unwrap();
+    let _ = r.a.update(Message::Mix(crate::app::mixer::MixMsg::Tab(crate::model::mix::Channel::Audio(other.0))));
+    let start = r.start();
+    r.feed(start + r.bar / 8);
+    assert!(r.a.rec.levels.meter.live() && !r.a.rec.side.meter.live(), "the section folded: the helper's alone");
+    let _ = r.a.update(Message::Rec(RecMsg::Fold));
+    r.feed(start + r.bar / 4);
+    assert!(r.a.rec.levels.meter.live() && r.a.rec.side.meter.live(), "both");
+}
