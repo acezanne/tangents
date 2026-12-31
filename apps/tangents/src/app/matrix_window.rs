@@ -795,6 +795,8 @@ impl Tangents {
             }
         }
         out.push(item(SourcePick::Motion, "device motion: not available on this computer".into(), "controllers · device motion"));
+        // The sensors on tg-plates and tg-workshops (see `sensors`).
+        out.extend(self.sensor_items());
         out
     }
 

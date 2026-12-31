@@ -360,6 +360,7 @@ impl Tangents {
     pub(super) fn ctx_escape(&mut self) -> bool {
         self.ctx.axes.clear();
         self.phys.picking = None;
+        self.contraption.aim = None;
         self.ctx.len = None;
         self.ctx.menu.take().is_some() | self.ctx.picking.take().is_some()
     }
@@ -375,6 +376,14 @@ impl Tangents {
     fn connect_shape(&mut self, i: usize, targets: Vec<Target>) -> Task<Message> {
         self.ctx.picking = None;
         self.ctx.axes.clear();
+        // Picking for a contraption's sensor: a row each (see `sensors`); no window opens.
+        if i == super::sensors::NO_SHAPE {
+            if !targets.is_empty() {
+                self.connect_sensor(targets);
+            }
+            self.contraption.aim = None;
+            return Task::none();
+        }
         if i >= self.canvas.shapes.len() || targets.is_empty() {
             self.phys.picking = None;
             return Task::none();
@@ -518,7 +527,8 @@ impl Tangents {
     pub(super) fn pick_hint(&self) -> Option<Element<'_, Message>> {
         let shape = self.ctx.picking?;
         let body: Element<'_, Message> = if self.ctx.axes.is_empty() {
-            let mut words = match self.phys.picking.and_then(|id| self.tangent_label(id)) {
+            let mut words = match self.sensor_hint().or_else(|| self.phys.picking.and_then(|id| self.tangent_label(id))) {
+                Some(t) if shape == super::sensors::NO_SHAPE => t,
                 Some(t) => format!("click a fader, pad, chord or part to target with {}, or a track to send notes · esc cancels", t.rsplit(" · ").next().unwrap_or("the tangent")),
                 None => String::from("click a fader, pad, chord or part to connect, or a track to send notes · esc cancels"),
             };

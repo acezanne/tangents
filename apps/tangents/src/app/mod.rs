@@ -171,6 +171,7 @@ mod panel_parts;
 pub mod parts;
 pub mod pattern;
 pub mod sends;
+mod sensors;
 pub mod perf;
 pub mod watchdog;
 pub mod loop_dialog;
