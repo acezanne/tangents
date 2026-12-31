@@ -1442,6 +1442,8 @@ impl Tangents {
                 // The corner's settings panel, open over the room, closes first.
                 if self.view.popup.is_some() {
                     self.view.popup = None;
+                } else if self.con_leave_room() {
+                    // (The contraption floating in the room is put away.)
                 } else if self.room.making.is_some() {
                     self.room_making_cancel();
                 } else if self.room.file.is_some() {
@@ -1798,7 +1800,7 @@ impl Tangents {
         } else {
             super::view::window_drag(Length::Fill, theme::TOOLBAR_TOP + theme::TOOLBAR_H)
         };
-        let all = stack![room, drag, roll, panel, self.window_corner_with(false, true), self.find_view()].width(Length::Fill).height(Length::Fill);
+        let all = stack![room, drag, roll, self.room_float(), panel, self.window_corner_with(false, true), self.find_view()].width(Length::Fill).height(Length::Fill);
         let outside = self.room.find.open.then(|| (Message::Room(RoomMsg::Find(library_view::FindMsg::Close)), self.find_zones()));
         crate::ui::catch::catch(all, self.find_keys(), outside).into()
     }

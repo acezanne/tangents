@@ -1,7 +1,8 @@
 //! The room's own document: a studio and a project file of its own (one instrument channel and
 //! its effects), with its own player, sitting beside the project's while the room has its sound
 //! (see `scoped`). The panel's sound section shows the inspector's own controls on it: the
-//! instrument switch, the instrument's rows, the channel's effects and its fader, built with the
+//! instrument switch, the instrument's rows, the channel's effects and its fader (and, over the
+//! room, the contraption popped out of one: [`Tangents::room_float`]), built with the
 //! switch on ([`Tangents::room_scope`]) and their messages handled with it on
 //! ([`Tangents::room_inner`]), so they read and edit the room's document and never the project's.
 //!
@@ -22,7 +23,8 @@ use crate::app::{Message, Tangents};
 use crate::model::mix::Channel;
 use crate::model::project::{META_FILE, ProjectFile, SESSION_FILE, Store};
 use crate::studio::Studio;
-use iced::Task;
+use crate::ui::theme;
+use iced::{Element, Task};
 use soundcraft_dsp::plugins::piano::{HD_PARAM, PIANO_ID};
 use soundcraft_engine::model::TrackId;
 use std::path::PathBuf;
@@ -117,6 +119,20 @@ impl Tangents {
         }
     }
 
+    /// The room's floating layer: a contraption of its instrument's or an effect's (see
+    /// `contraption`), its bar over the roll and beside the panel, on the side with more space.
+    pub(super) fn room_float(&self) -> Element<'_, Message> {
+        let _g = self.room_scope();
+        let (win, panel) = (self.room_win(), self.room_panel_rect());
+        let (before, after) = (panel.x, win.w - panel.x - panel.width);
+        let (left, right) = if before >= after { (0.0, win.w - panel.x) } else { (panel.x + panel.width, 0.0) };
+        let edges = [left + theme::OUTER, theme::TOOLBAR_TOP + theme::TOOLBAR_H, right + theme::OUTER, self.room.roll_h + theme::OUTER];
+        match self.con_float(edges, self.contraption.aura, self.room_ground()) {
+            Some(e) => e.map(|m| Message::Room(super::RoomMsg::Inner(Box::new(m)))),
+            None => iced::widget::space().width(0).height(0).into(),
+        }
+    }
+
     /// The audition that reaches the studio in place: the room's in its scope.
     pub(in crate::app) fn audition_now(&mut self) -> &mut crate::app::audition::Audition {
         if self.room_scoped()
@@ -170,6 +186,7 @@ impl Tangents {
         Scoped::set_alt(&mut self.studio, Some(studio));
         Scoped::set_alt(&mut self.player, Some(player));
         Scoped::set_alt(&mut self.projects, Some(projects));
+        Scoped::set_alt(&mut self.meters, Some(crate::app::mixer::Meters::default()));
         Scoped::set_alt(&mut self.fx_seen, Some(None));
         self.in_room(|a| a.want_piano_hd());
         Some(sound)
@@ -181,6 +198,7 @@ impl Tangents {
         if self.page_doc() || self.arr_live() {
             return;
         }
+        self.con_leave_room();
         self.room_save();
         if let Some(p) = Scoped::alt_mut(&mut self.player) {
             p.close_editors();
@@ -189,6 +207,7 @@ impl Tangents {
         Scoped::set_alt(&mut self.projects, None);
         Scoped::set_alt(&mut self.player, None);
         Scoped::set_alt(&mut self.studio, None);
+        Scoped::set_alt(&mut self.meters, None);
         Scoped::set_alt(&mut self.fx_seen, None);
     }
 
@@ -270,6 +289,10 @@ impl Tangents {
     pub(super) fn room_doc_tick(&mut self, now: Instant) {
         if let Some(p) = Scoped::alt_mut(&mut self.player) {
             let _ = p.idle();
+        }
+        // What the effects' displays and the floating contraption show of the sound.
+        if let (Some(m), Some(p)) = (Scoped::alt_mut(&mut self.meters), Scoped::alt(&self.player)) {
+            m.tick(p, now);
         }
         // A sound picked in tg-mid's list, heard for a moment.
         if let Some(s) = &mut self.room.sound {

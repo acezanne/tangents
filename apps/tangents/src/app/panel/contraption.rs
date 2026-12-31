@@ -404,7 +404,8 @@ impl Tangents {
             .width(AURA_W)
             .on_release(Message::Contraption(ConMsg::AuraDone))
             .style(theme::thin_slider);
-        let aura = crate::ui::audio_header::tip(aura.into(), "how far the arrangement round it is dimmed");
+        let round = if self.contraption.in_room { "how far the room round it is dimmed" } else { "how far the arrangement round it is dimmed" };
+        let aura = crate::ui::audio_header::tip(aura.into(), round);
         let on = self.contraption.animate;
         let notes = crate::ui::controls::toggle("animate notes", on, Some(Message::Contraption(ConMsg::Animate(!on))));
         let notes = crate::ui::audio_header::tip(notes, "whether the notes that strike it move the exciters here");
