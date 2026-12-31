@@ -44,7 +44,6 @@ The knife ({k}) halves a note. Micro-timing works as on the canvas (see <#handle
 || Control | Function
 | Scale chooser | The key and scale of this track. By default they follow the project.
 | Snap to scale | On: notes and live input sound at the nearest pitch of the scale. The notes stay as written.
-| Autorepeat | Off by default. On: a note just drawn shows dashed repeats up to the end of the bar. {tab} fills them in, and pressed again fills every bar after it.
 | Caps lock mark | Shows that the computer keyboard plays notes. See <#computer-keyboard:Computer keyboard>.
 | [extract to shapes] | Creates a canvas instrument with these notes as shapes. The track itself stays.
 | Record | Records from the MIDI inputs and the computer keyboard

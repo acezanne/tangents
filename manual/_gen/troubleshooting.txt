@@ -18,6 +18,7 @@ While the audio load is heavy, a dog face appears in the toolbar before the reco
 == trouble-devices | Devices and plug-ins
 || Problem | Cause and remedy
 | A MIDI device does not play | It is switched off under [midi inputs], or the track has another input
+| A MIDI keyboard plays wrong or repeated pitches | The track snaps to its scale or to the chord: switch off [snap] in its header. Otherwise the [midi monitor] in the settings shows whether the keyboard sent the right keys.
 | A letter plays a note instead of a shortcut | Caps lock is on
 | A gamepad row has no effect | A device holds the gamepad. Switch off its gamepad button.
 | A gamepad is read incorrectly | Switch off [apple game controller support]
