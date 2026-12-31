@@ -18,11 +18,49 @@ pub struct Kind {
     pub left_out: &'static [&'static str],
 }
 
-/// tg-plate's parameters that name tracks of a tangents project.
-const PLATE_TRACKS: [&str; 6] = ["source", "note", "knocks1", "knocks2", "knocks3", "knocks4"];
+/// tg-plate's parameters that name tracks of a tangents project, and its sensors': what they
+/// read moves targets of tangents' matrix, which a host does not have.
+const PLATE_TRACKS: [&str; 15] = [
+    "source",
+    "note",
+    "knocks1",
+    "knocks2",
+    "knocks3",
+    "knocks4",
+    "sensors",
+    "sensor1_x",
+    "sensor1_y",
+    "sensor1_smooth",
+    "sensor1_scale",
+    "sensor2_x",
+    "sensor2_y",
+    "sensor2_smooth",
+    "sensor2_scale",
+];
 /// Those, and what only a sound coming in is for.
-const PLATE_PLAYED: [&str; 12] =
-    ["source", "note", "knocks1", "knocks2", "knocks3", "knocks4", "mix", "drive", "low_cut", "high_cut", "shake_x", "shake_y"];
+const PLATE_PLAYED: [&str; 21] = [
+    "source",
+    "note",
+    "knocks1",
+    "knocks2",
+    "knocks3",
+    "knocks4",
+    "sensors",
+    "sensor1_x",
+    "sensor1_y",
+    "sensor1_smooth",
+    "sensor1_scale",
+    "sensor2_x",
+    "sensor2_y",
+    "sensor2_smooth",
+    "sensor2_scale",
+    "mix",
+    "drive",
+    "low_cut",
+    "high_cut",
+    "shake_x",
+    "shake_y",
+];
 
 /// Every plugin of the library, in the order hosts are told them.
 pub static KINDS: [Kind; 2] = [
