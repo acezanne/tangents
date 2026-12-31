@@ -4,8 +4,8 @@
 const DOWNLOADS = {
   version: '0.79 beta',
   macos: { label: 'macos', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-macos-universal.zip', note: 'universal · 227 mb' },
-  windows: { label: 'windows', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-windows-x86_64.zip', note: 'x86_64 · 112 mb' },
-  linux: { label: 'linux', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-linux-x86_64.tar.gz', note: 'x86_64 · 119 mb' },
+  windows: { label: 'windows', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-windows-x86_64.zip', note: 'x86_64 · 113 mb' },
+  linux: { label: 'linux', href: 'https://github.com/acezanne/tangents/releases/download/v0.79-beta/tangents-linux-x86_64.tar.gz', note: 'x86_64 · 120 mb' },
 };
 
 // One line runs through the site: the wordmark's. "tangents" is drawn as the app draws it
