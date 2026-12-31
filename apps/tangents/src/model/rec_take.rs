@@ -12,6 +12,10 @@
 //! that bar). Audio: from the first bar line of the take to its last; under a bar, the whole
 //! beats; under a beat, nothing.
 //!
+//! **The arrangement's cycle** ([`Lap`]): in an arrangement (or loop region) longer than a bar, a
+//! take that ran through a whole round of it offers the last complete one instead ([`last_cycle`];
+//! of notes: the last with any in it).
+//!
 //! **Kept as a part** ([`replaced`]): the selection, `l` ticks long, starting on song tick `s0`
 //! (counted straight on from the arrangement's start), becomes a part that long: a note played
 //! on song tick `x` lands at `(x - s0) mod l`. A note struck a hair before the selection's start
@@ -123,6 +127,46 @@ pub fn default_pick(c: &Capture, notes: Option<&[(f64, f64)]>) -> Option<Region>
         }
     }
     None
+}
+
+/// The round the transport goes while a take records: where on the song it begins, how long it
+/// is (beats).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lap {
+    pub from: f64,
+    pub len: f64,
+}
+
+impl Lap {
+    /// The first of its boundaries at or after capture beat 0 of `c`, less a hair (`early`).
+    fn first(&self, c: &Capture, early: f64) -> f64 {
+        let at = self.from - c.origin;
+        at + ((-early - at) / self.len).ceil().max(0.0) * self.len
+    }
+
+    /// Where it went round in take `c` (capture beats; none: it is no longer than a bar).
+    pub fn lines(&self, c: &Capture) -> Vec<f64> {
+        if self.len <= c.bar + 1e-6 {
+            return Vec::new();
+        }
+        let first = self.first(c, 0.0);
+        (0..).map(|k| first + f64::from(k) * self.len).skip_while(|l| *l < 1e-6).take_while(|l| *l <= c.end() + 1e-9).collect()
+    }
+}
+
+/// The last complete cycle of `lap` in take `c` (`notes`: with a note struck in it, as
+/// [`default_pick`]'s). None: the take holds none, or the arrangement is a bar or less.
+pub fn last_cycle(c: &Capture, lap: Lap, notes: Option<&[(f64, f64)]>) -> Option<Region> {
+    if lap.len <= c.bar + 1e-6 {
+        return None;
+    }
+    // (Notes a hair before it are in it; audio has to be there.)
+    let early = EARLY * c.bar;
+    let first = lap.first(c, if notes.is_some() { early } else { 0.02 });
+    let done = ((c.end() - first) / lap.len + 1e-6).floor() as i64;
+    let cycles = (0..done).rev().map(|k| first + k as f64 * lap.len);
+    let mut held = cycles.filter(|a| notes.is_none_or(|n| n.iter().any(|n| n.0 >= a - early && n.0 < a + lap.len - early)));
+    held.next().map(|from| Region { from, to: from + lap.len, unit: c.bar })
 }
 
 /// A part made of notes: its notes (ticks from its start), its length and where its start
