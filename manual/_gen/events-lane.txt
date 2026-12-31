@@ -22,7 +22,7 @@ If the arrangement is longer than one bar, thin vertical lines show where it sta
 The lane keeps the last 10 minutes and shows up to 16 bars. The wheel scrolls back; a click on [now] returns. When playback is stopped, time continues in the tempo of the project. Nothing is saved with the project.
 
 == events-apply | Using a section
-The last complete cycle of the arrangement in which something was kept is selected automatically. {return} applies the selection to the whole project, {cmd return} its curves to the song part that plays, {esc} lets it go. To select something else:
+The last complete cycle of the arrangement in which something was kept is selected automatically. A cycle that ends while the lane stands still is not selected. {return} applies the selection to the whole project, {cmd return} its curves to the song part that plays, {esc} lets it go. To select something else:
 
 1. Drag over a section of the lane. The upper half selects beats, the lower half bars. Chords and movements in it are heard at once.
 2. Adjust the ends or drag the section as a whole.
