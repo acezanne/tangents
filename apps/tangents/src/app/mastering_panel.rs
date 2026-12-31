@@ -13,9 +13,13 @@
 //! What has no place here is inert, as in the piano room: automation, the hotspots' flame, a
 //! gamepad's mapping, the effects' menu.
 //!
+//! A contraption popped out of one floats over the page ([`Tangents::master_float`]); a knock on it
+//! is heard while the mixdown plays, as its other effects are.
+//!
 //! A mixdown recorded before there was a mastering preview has none of this: its mastering is in
 //! the file.
 
+use super::contraption::Whose;
 use super::scoped::{Scope, Scoped};
 use super::session_page::Page;
 use super::sessions::SessMsg;
@@ -50,6 +54,8 @@ const FOLD_UNDER: f32 = 1200.0;
 /// and since when a change waits to be written.
 pub struct Doc {
     driver: Arc<Mutex<Driver>>,
+    /// What the hand does to a contraption among its effects, on the way to its player.
+    pub(super) audition: super::audition::Audition,
     rev: u64,
     changed: Option<Instant>,
 }
@@ -128,6 +134,8 @@ impl Tangents {
         };
         let (player, driver) = Player::driven(studio.engine.session_arc());
         player.set_click(Some(false));
+        player.set_live_targets(studio.live_targets());
+        let audition = super::audition::Audition::new(&player, None);
         player.update_session(studio.engine.session_arc());
         let rev = studio.engine.revision;
         let file = crate::model::project::ProjectFile::new("mixdown".into(), crate::model::project::now());
@@ -140,7 +148,7 @@ impl Tangents {
         Scoped::set_alt(&mut self.fx_seen, Some(None));
         let narrow = self.view.window_w > 0.0 && self.view.window_w < FOLD_UNDER;
         if let Some(p) = &mut self.sess.page {
-            p.doc = Some(Doc { driver: Arc::new(Mutex::new(driver)), rev, changed: None });
+            p.doc = Some(Doc { driver: Arc::new(Mutex::new(driver)), audition, rev, changed: None });
             p.folded = narrow;
         }
     }
@@ -150,6 +158,7 @@ impl Tangents {
         if !self.page_doc() {
             return;
         }
+        self.con_leave(Whose::Page);
         if keep {
             self.master_save();
         }
@@ -342,6 +351,15 @@ impl Tangents {
         container(panel).padding(Padding { right: theme::OUTER, bottom: theme::OUTER, ..Padding::ZERO }).height(Length::Fill).into()
     }
 
+    /// A contraption among the chain's effects floating over the page, its bar beside the panel.
+    pub(super) fn master_float(&self) -> Option<Element<'_, Message>> {
+        let page = self.sess.page.as_ref().filter(|p| p.doc.is_some())?;
+        let panel = if page.folded { FOLDED_W } else { PANEL_W };
+        let edges = [theme::OUTER, theme::TOOLBAR_TOP + theme::TOOLBAR_H, panel + 2.0 * theme::OUTER, theme::OUTER];
+        let _g = Scope::enter(&self.scope_on);
+        Some(self.con_float(edges, self.contraption.aura, theme::background())?.map(inner))
+    }
+
     /// Whether the hosted effect in `slot` of `ch` could not be made (sound passes through it).
     pub(super) fn fx_absent(&self, ch: Channel, slot: usize) -> bool {
         self.studio.channel_track(ch).is_some_and(|t| self.player.absent(t, slot))
@@ -349,6 +367,18 @@ impl Tangents {
 }
 
 impl Tangents {
+    /// Screenshots: a mixdown's panel folded or open, or tg-plate added to it.
+    pub(super) fn look_mastering(&mut self, name: &str) -> bool {
+        let m = if name == "session-mastering-plate" {
+            let id = soundcraft_dsp::plugins::plate::PLATE_ID;
+            MasterMsg::Inner(Box::new(Message::Mix(super::mixer::MixMsg::AddMastering(id.into()))))
+        } else {
+            MasterMsg::Fold
+        };
+        let _ = self.update(Message::Sess(SessMsg::Master(m)));
+        true
+    }
+
     /// Screenshots: main inspected, an effect in its inserts and another in its mastering preview.
     pub(super) fn look_main_sections(&mut self) -> bool {
         use super::mixer::MixMsg;

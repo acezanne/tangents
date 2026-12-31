@@ -133,14 +133,15 @@ impl Tangents {
         }
     }
 
-    /// The audition that reaches the studio in place: the room's in its scope.
+    /// The audition that reaches the studio in place: the room's in its scope, a mixdown's in its.
     pub(in crate::app) fn audition_now(&mut self) -> &mut crate::app::audition::Audition {
-        if self.room_scoped()
-            && let Some(s) = &mut self.room.sound
-        {
-            return &mut s.audition;
-        }
-        &mut self.audition
+        let (page, room) = (self.page_scoped(), self.room_scoped());
+        let beside = if page {
+            self.sess.page.as_mut().and_then(|p| p.doc.as_mut()).map(|d| &mut d.audition)
+        } else {
+            self.room.sound.as_mut().filter(|_| room).map(|s| &mut s.audition)
+        };
+        beside.unwrap_or(&mut self.audition)
     }
 
     /// The room's channel (its one instrument).
@@ -198,7 +199,7 @@ impl Tangents {
         if self.page_doc() || self.arr_live() {
             return;
         }
-        self.con_leave_room();
+        self.con_leave(crate::app::contraption::Whose::Room);
         self.room_save();
         if let Some(p) = Scoped::alt_mut(&mut self.player) {
             p.close_editors();

@@ -371,7 +371,7 @@ fn the_hd_switch_answers_on_the_rooms_piano() {
 /// stays as it was; escape puts it away before it leaves the room, and leaving lets go of it.
 #[test]
 fn a_plates_model_floats_in_the_room_and_is_played_there() {
-    use crate::app::contraption::ConMsg;
+    use crate::app::contraption::{ConMsg, Whose};
     use soundcraft_dsp::plugins::plate::PLATE_ID;
     let mut a = app(None);
     enter(&mut a);
@@ -422,5 +422,5 @@ fn a_plates_model_floats_in_the_room_and_is_played_there() {
     inner(&mut l.app, Message::Contraption(ConMsg::PopOut(seat)));
     assert!(l.app.contraption.open.is_some());
     leave(&mut l.app);
-    assert!(l.app.contraption.open.is_none() && !l.app.contraption.in_room, "gone with the room");
+    assert!(l.app.contraption.open.is_none() && l.app.contraption.whose == Whose::Project, "gone with the room");
 }

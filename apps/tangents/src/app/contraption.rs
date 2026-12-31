@@ -187,12 +187,25 @@ pub(crate) const BY_PLACE: f32 = Notes::Place as usize as f32;
 /// The aura until it is set.
 const AURA: f32 = 0.5;
 
+/// The document a contraption is of: the project's, or the one beside it (see `scoped`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    #[default]
+    Project,
+    /// The piano room's.
+    Room,
+    /// A mixdown's own mastering, on its page.
+    Page,
+    /// A session's arrangement: its view shows none.
+    Arrangement,
+}
+
 #[derive(Debug, Default)]
 pub struct ContraptionState {
     /// The track and slot whose contraption floats in the window.
     pub open: Option<(TrackId, Option<usize>)>,
-    /// Whether that is the piano room's track, not the project's: it floats in the room then.
-    pub in_room: bool,
+    /// Whose track that is: it floats there.
+    pub whose: Whose,
     pub tab: PlateTab,
     pub bench: Bench,
     /// How far the app round it is dimmed, 0 … 1.
@@ -333,15 +346,22 @@ impl Tangents {
         format!("{name} on {}", self.channel_name(ch))
     }
 
-    /// Whether the piano room's document stands in for the project's (a mixdown's or an
-    /// arrangement's is no room's).
-    fn con_in_room(&self) -> bool {
-        self.room_scoped() && !self.page_doc() && !self.arr_live()
+    /// Whose document is in place now.
+    fn con_whose(&self) -> Whose {
+        if !self.room_scoped() {
+            Whose::Project
+        } else if self.arr_live() {
+            Whose::Arrangement
+        } else if self.page_doc() {
+            Whose::Page
+        } else {
+            Whose::Room
+        }
     }
 
     /// Whether what floats, if anything, is of the document in place now.
     fn con_here(&self) -> bool {
-        self.contraption.in_room == self.con_in_room()
+        self.contraption.whose == self.con_whose()
     }
 
     /// Whether the contraption of the device at `seat` floats.
@@ -351,9 +371,13 @@ impl Tangents {
 
     /// The contraption of the device at `seat` floats (any other device: nothing changes).
     pub(super) fn con_show(&mut self, seat: Seat) {
+        let whose = self.con_whose();
+        if whose == Whose::Arrangement {
+            return;
+        }
         if let (Some(_), Some(t)) = (self.con_info(seat), self.studio.channel_track(seat.ch)) {
             self.contraption.open = Some((t, seat.slot));
-            self.contraption.in_room = self.con_in_room();
+            self.contraption.whose = whose;
             // One thing floats at a time.
             self.object.open = false;
             self.pop.open = None;
@@ -384,8 +408,8 @@ impl Tangents {
             }
             ConMsg::Mark(ids, input) => {
                 if let Some(seat) = self.con_seat() {
-                    // (The room has one channel, always the inspected one.)
-                    if self.contraption.in_room {
+                    // (The room and a mixdown have one channel, always the inspected one.)
+                    if self.contraption.whose != Whose::Project {
                         let _ = self.handle(seat.pad(ids, input));
                         return;
                     }
@@ -530,13 +554,14 @@ impl Tangents {
                 (hand::PLUCK, n),
             ],
         };
+        let project = self.con_whose() == Whose::Project;
         let audition = self.audition_now();
         audition.control(ch, hand::DEVICE, device);
         for (c, v) in done {
             audition.control(ch, *c, *v);
         }
         // (The events lane is the project's.)
-        if !self.con_in_room() {
+        if project {
             self.con_keep(t, slot, h);
         }
     }
@@ -564,10 +589,14 @@ impl Tangents {
         self.contraption.open.take().is_some()
     }
 
-    /// Escape in the piano room, or the room let go: what floats there is put away (the project's
-    /// stays). Whether something was.
-    pub(super) fn con_leave_room(&mut self) -> bool {
-        std::mem::take(&mut self.contraption.in_room) && self.con_escape()
+    /// Escape in the piano room or on a mixdown's page, or the document let go: what floats of
+    /// `whose` is put away (the project's stays). Whether something was.
+    pub(super) fn con_leave(&mut self, whose: Whose) -> bool {
+        if self.contraption.whose != whose {
+            return false;
+        }
+        self.contraption.whose = Whose::Project;
+        self.con_escape()
     }
 
     /// What is placed on `c` as its view draws it.
@@ -607,8 +636,12 @@ impl Tangents {
         shown.contraptions.get(&track)?.iter().flatten().find(|(s, _)| *s == slot).map(|(_, r)| *r)
     }
 
-    /// The window's floating layer, while a contraption of the project's is out.
+    /// The window's floating layer, while a contraption of the project's, or of the open
+    /// mixdown's mastering, is out.
     pub(super) fn con_layer(&self) -> Option<Element<'_, Message>> {
+        if self.contraption.whose == Whose::Page {
+            return self.master_float();
+        }
         // (A session's page has no arrangement to dim.)
         let arranging = self.sess.arr.is_none() && self.sess.page.is_none();
         self.con_float(self.con_room(), if arranging { self.contraption.aura } else { 0.0 }, theme::background())
@@ -643,8 +676,8 @@ impl Tangents {
             }),
         };
         // Its messages are its channel's, whichever is inspected (as a mark's are).
-        // (The piano room has the one.)
-        let one = self.contraption.in_room;
+        // (The piano room and a mixdown have the one.)
+        let one = self.contraption.whose != Whose::Project;
         let bar = self.con_bar(seat, room).map(move |m| if one { m } else { super::hotspots::via(seat.ch, m) });
         let edges = room.map(|v| v + 6.0);
         Some(float::float(contraption3d::view(view), iced::widget::opaque(bar), scene::Layout::of(&c), edges).into())

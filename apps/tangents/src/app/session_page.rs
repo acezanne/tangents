@@ -219,6 +219,7 @@ impl Tangents {
             Message::TempoStep(d) if arr => self.arr_tempo_step(*d),
             Message::TempoDrag(dy, fine) if arr => self.arr_tempo_drag(*dy, *fine),
             Message::TempoDone | Message::TempoDragEnd if arr => self.arr_tempo_done(),
+            Message::Escape if self.con_leave(super::contraption::Whose::Page) => {}
             Message::Escape => self.close_session_page(),
             Message::TogglePlay => {
                 let _ = self.page_msg(SessMsg::Listen);
