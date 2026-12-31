@@ -15,6 +15,11 @@ pub const POLISHED: f32 = 11.0;
 pub const CASE: f32 = 12.0;
 pub const TINTED: f32 = 13.0;
 pub const CONE: f32 = 14.0;
+/// A sensor's chip, the first's and the second's: clear glass, its circuit inside.
+pub const CHIP: f32 = 15.0;
+pub const CHIP_2: f32 = 16.0;
+/// What the second of a chip's side's `uv` is: an edge of the glass (its top's run −1 … 1).
+pub const CHIP_EDGE: f32 = 3.0;
 /// Added to the surface of a sheet or a bar: what is placed on it throws its shadow there and is
 /// mirrored in it.
 pub const SHEET: f32 = 32.0;
@@ -128,6 +133,27 @@ impl Mesh {
             }
             far += long;
             self.strip(first, first + n, n);
+        }
+    }
+
+    /// A flat block standing on `foot`: `axis` (unit) up from it, `along` (unit, square to the
+    /// axis) the way of its length, `half` how far out along and across, `high` how far up. Its
+    /// top's `uv` runs −1 … 1 along and across; its sides' second is [`CHIP_EDGE`].
+    pub fn slab(&mut self, foot: V3, axis: V3, along: V3, half: [f32; 2], high: f32, part: f32) {
+        let across = cross(axis, along);
+        let corner = |[x, z]: [f32; 2], up: f32| add(foot, add(add(scale(along, x * half[0]), scale(across, z * half[1])), scale(axis, up)));
+        let ring = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+        let face = |m: &mut Mesh, four: [Vertex; 4]| {
+            let first = m.vertices.len() as u32;
+            m.vertices.extend(four);
+            m.indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        };
+        face(self, ring.map(|c| Vertex { pos: corner(c, high), normal: axis, along, uv: c, part }));
+        for k in 0..4 {
+            let (a, b) = (ring[k], ring[(k + 1) % 4]);
+            let out = unit(add(scale(along, a[0] + b[0]), scale(across, a[1] + b[1])));
+            let side = [(a, 0.0), (b, 0.0), (b, high), (a, high)];
+            face(self, side.map(|(c, up)| Vertex { pos: corner(c, up), normal: out, along: axis, uv: [c[0] + c[1], CHIP_EDGE], part }));
         }
     }
 

@@ -215,13 +215,15 @@ impl ContraptionState {
 }
 
 /// Every place tg-plate and tg-workshop have, as the pair of parameters it is.
-pub static PLACES: [[&str; 2]; 14] = [
+pub static PLACES: [[&str; 2]; 16] = [
     ["shake_x", "shake_y"],
     ["pickup1_x", "pickup1_y"],
     ["pickup2_x", "pickup2_y"],
     ["exciter1_x", "exciter1_y"],
     ["exciter2_x", "exciter2_y"],
     ["transducer_x", "transducer_y"],
+    ["sensor1_x", "sensor1_y"],
+    ["sensor2_x", "sensor2_y"],
     ["damper1_x", "damper1_y"],
     ["damper2_x", "damper2_y"],
     ["joint1_from_x", "joint1_from_y"],
@@ -253,6 +255,7 @@ pub fn marks(c: &Contraption, plate: bool, insert: bool) -> Vec<(Mark, Spot, &'s
         out.push((Mark::Transducer, c.transducer.at, if plate { "shake_x" } else { "transducer_x" }));
     }
     out.extend(c.pickups.iter().zip(["pickup1_x", "pickup2_x"]).map(|(p, id)| (Mark::Pickup, p.at, id)));
+    out.extend(c.sensors.iter().zip([(0, "sensor1_x"), (1, "sensor2_x")]).map(|(s, (n, id))| (Mark::Sensor(n), s.at, id)));
     out.extend(c.exciters.iter().zip(["exciter1_x", "exciter2_x"]).filter(|(e, _)| e.way != Way::None).map(|(e, id)| (Mark::Exciter, e.at, id)));
     out.into_iter().filter(|(_, at, _)| c.there(at)).filter_map(|(m, at, id)| Some((m, at, place(id)?))).collect()
 }
