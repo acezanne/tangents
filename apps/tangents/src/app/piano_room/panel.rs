@@ -180,17 +180,20 @@ impl Tangents {
         use crate::model::scales::{NOTE_NAMES, mode_names, pitch_classes};
         use crate::state::Popup;
         let r = &self.room;
-        let lit = pitch_classes(r.root, &r.scale);
-        let octave: Element<'_, u8> = iced::widget::canvas(Octave { root: r.root, lit }).width(card::OCTAVE_W).height(card::OCTAVE_H).into();
+        let (at, scale) = r.key_now();
+        let lit = pitch_classes(at, &scale);
+        let octave: Element<'_, u8> = iced::widget::canvas(Octave { root: at, lit }).width(card::OCTAVE_W).height(card::OCTAVE_H).into();
         let octave = tip(octave.map(|pc| Message::Room(RoomMsg::Root(pc))), "the room's key: its scale's notes lit, its root ringed (click a key: the root)");
-        let root = NOTE_NAMES[usize::from(r.root % 12)].to_lowercase();
-        let roots = (0..12u8).map(|i| (NOTE_NAMES[usize::from(i)].to_lowercase(), RoomMsg::Root(i), i == r.root)).collect();
-        let scales = mode_names().into_iter().map(|m| (m.to_string(), RoomMsg::Scale(m.to_string()), m == r.scale)).collect();
+        let root = NOTE_NAMES[usize::from(at % 12)].to_lowercase();
+        let roots = (0..12u8).map(|i| (NOTE_NAMES[usize::from(i)].to_lowercase(), RoomMsg::Root(i), i == at)).collect();
+        let scales = mode_names().into_iter().map(|m| (m.to_string(), RoomMsg::Scale(m.to_string()), m == scale)).collect();
         let root = tip(self.room_chooser_bare(root, Popup::RoomRoot, roots, 90.0), "the key's root");
-        let scale = tip(self.room_chooser_bare(r.scale.clone(), Popup::RoomScale, scales, 200.0), "the key's scale");
+        let scale = tip(self.room_chooser_bare(scale, Popup::RoomScale, scales, 200.0), "the key's scale");
         let magnet = icon_toggle(Icon::Magnet, r.snap_live, Message::Room(RoomMsg::SnapLive(true)));
         let magnet = tip(magnet, "snap played notes: clicked, typed and midi notes go to the nearest note of the key");
-        row![octave, root, scale, space().width(Length::Fill), crate::ui::toolbar::sheet_button(self.super_window().is_some(), crate::ui::toolbar::CENTRE_COMPACT.round), magnet].spacing(8).align_y(Alignment::Center).into()
+        let follow = switch_row("follow chord sheet", r.moves.follow, RoomMsg::FollowSheet, "the key is the one the chord sheet has sounding, and the snap with it (a change made there switches this on, a key chosen here off)");
+        let key = row![octave, root, scale, space().width(Length::Fill), crate::ui::toolbar::sheet_button(self.super_window().is_some(), crate::ui::toolbar::CENTRE_COMPACT.round), magnet].spacing(8).align_y(Alignment::Center);
+        column![key, follow].spacing(6).into()
     }
 
     /// The time: the tempo, the signature, the bar's beats, the pendulum (the metronome).

@@ -95,6 +95,21 @@ fn transition_edit(f: &mut chords::Field, m: &ChordMsg) -> bool {
     true
 }
 
+impl ChordState {
+    /// The player told of one track alone, at full depth (a project taking over from the piano
+    /// room), or of none: whatever it was told before is gone.
+    pub(super) fn tell_alone(&mut self, track: Option<(TrackId, Maps)>) {
+        self.maps.retain(|t| track.as_ref().is_some_and(|k| k.0 == t));
+        self.told.clear();
+        self.told_live.clear();
+        if let Some((t, m)) = track {
+            self.maps.set_depth(depth::Depth::default().now());
+            let _ = self.maps.set_played(t, (&depth::mixed(&m), None), None, None, None);
+            self.told.insert(t, m.into());
+        }
+    }
+}
+
 /// The player's pitch maps and what the app last told them.
 pub struct ChordState {
     pub maps: Arc<soundcraft_mix::PitchMaps>,

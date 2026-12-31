@@ -413,6 +413,16 @@ impl Tangents {
         self.play_cued(&s, row, self.hand_sounding(), false);
     }
 
+    /// The project just handed over by the piano room, playing: its line goes on `into` beats
+    /// into it from the project's first bar.
+    pub(super) fn resume_handed(&mut self, into: f64) {
+        self.sections.noted = true;
+        let Some(line) = self.projects.meta.playing else { return };
+        let Some(s) = self.line_section(line) else { return };
+        let row = (!matches!(line, Line::Part(_))).then_some(line);
+        self.play_cued_at(&s, row, self.hand_sounding(), true, Some(-into));
+    }
+
     // ---- recording ------------------------------------------------------------------------
 
     /// A chord chosen by hand is about to be told: a part playing stops (the hand takes over).
@@ -804,6 +814,11 @@ impl Tangents {
     /// while the song plays, on the bar line there when it does not (or `at_once`); `before`
     /// holds until then.
     fn play_cued(&mut self, s: &Section, row: Option<Line>, before: Sounding, at_once: bool) {
+        self.play_cued_at(s, row, before, at_once, None);
+    }
+
+    /// The same; `begun`: the song beat its cycle began at, where it goes on from another player.
+    fn play_cued_at(&mut self, s: &Section, row: Option<Line>, before: Sounding, at_once: bool, begun: Option<f64>) {
         let playing = self.sec_playing();
         let pos = self.sec_beat();
         let tpq = soundcraft_time::TICKS_PER_QUARTER as f64;
@@ -826,6 +841,7 @@ impl Tangents {
                 Timing::Now => (bar_line, song),
             }
         };
+        let anchor = begun.unwrap_or(anchor);
         let turns = row.map(|l| self.line_turns(l)).unwrap_or_default();
         let cued = Cued { id: row.is_none().then_some(s.id), row, run: Run { turns, ..Run::of(s, anchor) } };
         if from <= song + 1e-9 {
@@ -1098,7 +1114,7 @@ impl Tangents {
 
     /// Whether part `s` shows its keys where its chords are off.
     pub(super) fn part_keyed(&self, s: &Section) -> bool {
-        let home = self.studio.key();
+        let home = if self.super_in_room() { self.room.home_key() } else { self.studio.key() };
         s.in_keys((home.0, &home.1))
     }
 

@@ -202,7 +202,11 @@ impl Tangents {
     /// not once with the old widths and then again.
     fn super_body(&self, room: iced::Size) -> Element<'_, Message> {
         let inner = self.super_inner_in(room.width);
-        let lower = column![self.super_played_row(inner), self.super_pad(inner), self.super_progressions(inner), self.super_structures(inner)].spacing(10);
+        let lower = column![self.super_played_row(inner), self.super_pad(inner)]
+            .push(self.super_parts(inner))
+            .push(self.super_progressions(inner))
+            .push(self.super_structures(inner))
+            .spacing(10);
         let lower = container(theme::scroll(container(lower).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO })))
             .padding(Padding { top: 10.0, right: SIDE, bottom: SIDE, left: SIDE })
             .max_height((room.height - TITLE_H) * LOWER_SHARE)
@@ -321,7 +325,7 @@ impl Tangents {
         let (root, mode) = self.super_key();
         let scale = Scale::of(root, &mode);
         let held = self.midi_held();
-        let mut head = Row::new().spacing(gap).push(space().width(LABEL_W));
+        let mut head = Row::new().spacing(gap).push(self.super_off_button());
         // (The plain major chord's name is its root's, written as the key writes it.)
         for c in self.super_ui.cells.first().into_iter().flatten() {
             let name = c.name.clone().unwrap_or_default().to_lowercase();
@@ -344,6 +348,20 @@ impl Tangents {
             head = head.push(container(both).center_x(cw));
         }
         container(head).height(HEAD_H).center_y(HEAD_H).into()
+    }
+
+    /// "off", over the row labels.
+    fn super_off_button(&self) -> Element<'_, Message> {
+        let (on, can) = self.super_is_off();
+        let ink = if !can { theme::text_faint() } else if on { theme::text() } else { theme::text_dim() };
+        let words = container(text("off").type_size(theme::CAPTION).color(ink)).center(Length::Fill);
+        let b = button(words).width(LABEL_W - 10.0).height(HEAD_H).padding(0).style(theme::trigger(on && can)).on_press_maybe(can.then_some(msg(SuperMsg::Off)));
+        let words = match (self.super_in_room(), can) {
+            (true, true) => "the loop as it was played: no chord, its own key",
+            (true, false) => "choose bars to loop in the room's roll: the chords and keys chosen here then transpose them",
+            (false, _) => "no chord: every note as written",
+        };
+        container(tip(b, words, Position::Bottom)).width(LABEL_W).into()
     }
 
     /// The grid in a room `w` wide and `h` high: its rows fill it.
@@ -480,11 +498,7 @@ impl Tangents {
         let play = play_button(on, some.then_some(SuperMsg::Play(id)));
         let name = self.super_name(Line::Row(id), &r.name, on, SuperMsg::Rename(id), room.name);
         let kept = !self.super_meta().progressions.is_empty();
-        let part: Element<'_, Message> = if self.super_in_room() {
-            space().into()
-        } else {
-            tip(controls::action(if room.panel { "→" } else { "→ part" }, some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top)
-        };
+        let part = tip(controls::action(if room.panel { "→" } else { "→ part" }, some.then_some(msg(SuperMsg::ToPart(id)))), "a new song part with this progression", Position::Top);
         let trash = tip(menu::icon_button(Icon::Trash, 12.0, kept.then_some(msg(SuperMsg::DeleteRow(id))), false), "delete the row", Position::Top);
         let tools = row![space().width(Length::Fill), part, trash].spacing(4).align_y(Alignment::Center).width(room.tools);
         room.line(play, name, self.super_lane(PartRef::Row(id), r, room.lane, scale, at), tools.into())
@@ -676,7 +690,7 @@ pub(super) fn here(m: Message) -> Message {
 }
 
 /// So, in the piano room: the edits are its document's; nothing there can be automated.
-fn in_room(m: Message) -> Message {
+pub(super) fn in_room(m: Message) -> Message {
     match m {
         Message::Chords(ChordMsg::Panel(PanelMsg::HoverPlay)) => m,
         Message::Bound(e) if e.spot().is_none() => e.apply.map_or_else(|| msg(SuperMsg::Nothing), |a| in_room(*a)),

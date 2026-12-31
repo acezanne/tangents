@@ -9,6 +9,7 @@
 //! numbers, and a thin strip along the top where a range of bars is chosen to loop. A faint
 //! baseline, a fade at both edges. Its top edge drags to resize it.
 
+use super::moves::Lane;
 use super::timeline::{self, HEAD_GRAB};
 use crate::ui::theme;
 use iced::mouse;
@@ -24,6 +25,8 @@ const EASE: f32 = 0.35;
 pub const GRIP: f32 = 8.0;
 /// The strip under it where bars are chosen to loop (with the metronome on).
 pub const STRIP: f32 = 12.0;
+/// The chord lane under it, there while bars loop (see `moves`).
+pub const LANE: f32 = 15.0;
 /// The fade at either edge (points).
 const FADE: f32 = 120.0;
 /// Most bars kept (the oldest go first): hours of dense playing.
@@ -152,6 +155,8 @@ pub enum RollInput {
     Wheel { dx: f32, dy: f32, zoom: bool },
     /// The bar strip pressed, dragged, let go at a time on the timeline.
     Strip(Phase, f64),
+    /// The chord lane, the same.
+    Lane(Phase, f64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +201,8 @@ pub struct RollView {
     pub gaps: Vec<Gap>,
     /// The notes' colours by pitch ("note colours in roll"; none: the accent).
     pub colours: Option<Box<[Color; 128]>>,
+    /// The chords over the bars looped (none: no loop).
+    pub lane: Option<Lane>,
 }
 
 impl RollView {
@@ -216,6 +223,7 @@ enum Hold {
     Pane,
     Head,
     Strip,
+    Lane,
 }
 
 #[derive(Default)]
@@ -237,6 +245,62 @@ impl RollView {
         timeline::x_of(t, self.head, self.zoom, self.playhead, w)
     }
 
+    /// The chord lane's top.
+    fn lane_y(&self) -> f32 {
+        GRIP + if self.strip { STRIP } else { 2.0 }
+    }
+
+    /// Whether `p` is on the chord lane, over the bars looped.
+    fn on_lane(&self, p: Point, w: f32) -> bool {
+        let y = self.lane_y();
+        let over = self.band.is_some_and(|(a, b)| p.x >= self.x_of(a, w) && p.x <= self.x_of(b, w));
+        self.lane.is_some() && over && p.y > y && p.y <= y + LANE
+    }
+
+    fn draw_lane(&self, f: &mut Frame, w: f32, at: Option<Point>) {
+        let Some(lane) = &self.lane else { return };
+        let (y, h) = (self.lane_y() + 1.0, LANE - 2.0);
+        for b in &lane.blocks {
+            let (x0, x1) = (self.x_of(b.from, w).max(0.0) + 0.5, self.x_of(b.to, w).min(w) - 0.5);
+            if x1 <= x0 {
+                continue;
+            }
+            let shape = Path::rounded_rectangle(Point::new(x0, y), Size::new(x1 - x0, h), 3.0.into());
+            if let Some(ink) = b.ink {
+                f.fill(&shape, theme::fade(ink, if b.on { 0.55 } else { 0.28 }));
+            } else {
+                f.stroke(&shape, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, 0.18)));
+            }
+            let words = crate::ui::toolbar::cut_in(&b.words, (x1 - x0 - 8.0).max(0.0), |s| theme::text_w(s, 9.0));
+            f.fill_text(Text {
+                content: words,
+                position: Point::new(x0 + 4.0, y + h / 2.0),
+                color: theme::fade(self.ink, if b.ink.is_none() { 0.45 } else if b.on { 1.0 } else { 0.75 }),
+                size: iced::Pixels(9.0),
+                align_y: iced::alignment::Vertical::Center,
+                ..Text::default()
+            });
+        }
+        let outline = |f: &mut Frame, x0: f32, x1: f32, a: f32| {
+            let (x0, x1) = (x0.max(0.0) + 0.5, x1.min(w) - 0.5);
+            if x1 > x0 {
+                let shape = Path::rounded_rectangle(Point::new(x0, y), Size::new(x1 - x0, h), 3.0.into());
+                f.stroke(&shape, Stroke::default().with_width(1.0).with_color(theme::fade(self.ink, a)));
+            }
+        };
+        if let Some((a, b)) = lane.picked {
+            outline(f, self.x_of(a, w), self.x_of(b, w), 0.9);
+        }
+        if let (Some(p), Some((a, b))) = (at.filter(|p| self.on_lane(*p, w)), self.band) {
+            // The bar under the pointer.
+            let t = self.t_at(p.x, w);
+            let edges = || self.grid.iter().filter(|g| g.bar).map(|g| g.t);
+            let from = edges().filter(|x| *x <= t).fold(a, f64::max);
+            let to = edges().filter(|x| *x > t).fold(b, f64::min);
+            outline(f, self.x_of(from, w), self.x_of(to, w), 0.35);
+        }
+    }
+
     /// What a press at `p` (in the roll) takes.
     fn hit(&self, p: Point, w: f32) -> Hold {
         if p.y <= GRIP {
@@ -245,6 +309,8 @@ impl RollView {
             Hold::Head
         } else if self.strip && p.y <= GRIP + STRIP {
             Hold::Strip
+        } else if self.on_lane(p, w) {
+            Hold::Lane
         } else {
             Hold::Pane
         }
@@ -274,6 +340,7 @@ impl canvas::Program<RollInput> for RollView {
                     Hold::Pane => RollInput::Grab(p.x),
                     Hold::Head => RollInput::Head((p.x / w).clamp(0.0, 1.0)),
                     Hold::Strip => RollInput::Strip(Phase::Press, self.t_at(p.x, w)),
+                    Hold::Lane => RollInput::Lane(Phase::Press, self.t_at(p.x, w)),
                 };
                 Some(Action::publish(msg).and_capture())
             }
@@ -288,6 +355,7 @@ impl canvas::Program<RollInput> for RollView {
                     Hold::Pane => RollInput::Move(x),
                     Hold::Head => RollInput::Head((x / w).clamp(0.0, 1.0)),
                     Hold::Strip => RollInput::Strip(Phase::Drag, self.t_at(x.clamp(0.0, w), w)),
+                    Hold::Lane => RollInput::Lane(Phase::Drag, self.t_at(x.clamp(0.0, w), w)),
                 };
                 Some(Action::publish(msg).and_capture())
             }
@@ -299,6 +367,7 @@ impl canvas::Program<RollInput> for RollView {
                     Hold::Pane => RollInput::Let(x),
                     Hold::Head => RollInput::HeadDone,
                     Hold::Strip => RollInput::Strip(Phase::Let, self.t_at(x.clamp(0.0, w), w)),
+                    Hold::Lane => RollInput::Lane(Phase::Let, self.t_at(x.clamp(0.0, w), w)),
                 };
                 Some(Action::publish(msg).and_capture())
             }
@@ -327,7 +396,7 @@ impl canvas::Program<RollInput> for RollView {
         if hot {
             line(&mut f, 0.0, 0.5, w, 0.5, 0.35);
         }
-        let top = GRIP + if self.strip { STRIP } else { 2.0 };
+        let top = self.lane_y() + if self.lane.is_some() { LANE } else { 0.0 };
         let edge = |x: f32| (x / FADE).min((w - x) / FADE).clamp(0.0, 1.0);
         // The bars chosen to loop: a soft band, a handle at each end in the strip.
         if let Some((a, b)) = self.band {
@@ -363,6 +432,7 @@ impl canvas::Program<RollInput> for RollView {
         if self.strip {
             line(&mut f, 0.0, GRIP + STRIP, w, GRIP + STRIP, 0.05);
         }
+        self.draw_lane(&mut f, w, over);
         let (lo, hi) = (self.lo, self.hi.max(self.lo + 1.0));
         let row = (h - top - 4.0).max(1.0) / (hi - lo);
         let bar_h = (row * 0.8).clamp(1.5, 10.0);
@@ -405,14 +475,14 @@ impl canvas::Program<RollInput> for RollView {
     fn mouse_interaction(&self, state: &RollState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         match state.hold {
             Some(Hold::Resize(_)) => return mouse::Interaction::ResizingVertically,
-            Some(Hold::Strip) => return mouse::Interaction::Pointer,
+            Some(Hold::Strip | Hold::Lane) => return mouse::Interaction::Pointer,
             Some(Hold::Pane | Hold::Head) => return mouse::Interaction::ResizingHorizontally,
             None => {}
         }
         let Some(p) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
         match self.hit(p, bounds.width.max(1.0)) {
             Hold::Resize(_) => mouse::Interaction::ResizingVertically,
-            Hold::Strip => mouse::Interaction::Pointer,
+            Hold::Strip | Hold::Lane => mouse::Interaction::Pointer,
             Hold::Pane | Hold::Head => mouse::Interaction::ResizingHorizontally,
         }
     }

@@ -765,7 +765,7 @@ impl Tangents {
         self.preview_stop();
         self.chime_stop();
         // (A project the piano room handed over already plays: its player is left as it is.)
-        let handed = self.room.handing;
+        let handed = self.room.handing.is_some();
         if !handed {
             self.player.stop();
             // The project left leaves no effect tails ringing into the next one.
@@ -867,8 +867,8 @@ impl Tangents {
         self.last_rev = self.studio.engine.revision;
         self.player.update_session(self.studio.engine.session_arc());
         self.stretch_tick();
-        if handed {
-            self.sections.noted = true;
+        if let Some(into) = self.room.handing {
+            self.resume_handed(into);
         } else {
             self.resume();
         }

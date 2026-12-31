@@ -22,6 +22,8 @@ const DRUMS: u8 = 9;
 pub const LEAD_IN: f64 = 0.25;
 /// How often the player thread looks at the time.
 const STEP: Duration = Duration::from_millis(1);
+/// Notes moved onto one pitch this close (seconds) are struck once.
+const TOGETHER: f64 = 0.03;
 
 /// A message to send: (seconds from the start, status kind 0x80/0x90/0xB0, data 1, data 2).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,6 +237,22 @@ impl Schedule {
         out
     }
 
+    /// Where each event's note ends (its own time for all but a note on).
+    fn ends(&self) -> Vec<f64> {
+        let mut out: Vec<f64> = self.events.iter().map(|e| e.at).collect();
+        let mut open: [Option<usize>; 128] = [None; 128];
+        for (i, e) in self.events.iter().enumerate().filter(|(_, e)| matches!(e.kind, 0x80 | 0x90)) {
+            let slot = &mut open[usize::from(e.d1 & 0x7f)];
+            if let Some(on) = slot.take() {
+                out[on] = e.at;
+            }
+            if e.kind == 0x90 {
+                *slot = Some(i);
+            }
+        }
+        out
+    }
+
     /// How long it plays (seconds).
     pub fn length(&self) -> f64 {
         self.events.last().map_or(0.0, |e| e.at)
@@ -261,7 +279,31 @@ impl Out {
             0x80 | 0x90 => self.link.snap.off(self.from, d1),
             _ => Some(d1),
         };
-        let Some(d1) = d1 else { return };
+        if let Some(d1) = d1 {
+            self.pass(kind, d1, d2);
+        }
+    }
+
+    /// Event `e` of a schedule, a note on that lasts to `end`: moved as the loop's chords have it
+    /// (see `moves`), the loop gone round `wraps` times. A note moved onto a pitch that sounds
+    /// for one struck before it strikes it again.
+    fn play(&self, e: &Event, end: f64, wraps: u64, last: &mut [f64; 128]) {
+        let moves = if e.kind == 0x90 && e.d2 > 0 { self.link.moves() } else { None };
+        let Some(moves) = moves else { return self.send(e.kind, e.d1, e.d2) };
+        let s = self.link.snap.on_through(self.from, e.d1, |p| moves.heard(p, e.at, end, wraps));
+        let last = &mut last[usize::from(s.pitch)];
+        if s.sounds {
+            if !s.moved || (e.at - *last).abs() < TOGETHER {
+                return;
+            }
+            self.pass(0x80, s.pitch, 0);
+        }
+        *last = e.at;
+        self.pass(0x90, s.pitch, e.d2);
+    }
+
+    /// A message as it is to the instrument, the keys and the capture.
+    fn pass(&self, kind: u8, d1: u8, d2: u8) {
         self.link.tap(self.from, kind, d1, d2);
         let b = [kind | (self.channel.clamp(1, 16) - 1), d1 & 0x7f, d2 & 0x7f];
         self.feed.receive(self.port, &b);
@@ -406,6 +448,9 @@ impl Drop for FilePlay {
 
 fn run(s: &Schedule, out: &Out, flags: &Flags) {
     let mut sounding: Vec<u8> = Vec::new();
+    let ends = s.ends();
+    let end_of = |i: usize| ends.get(i).copied().unwrap_or(0.0);
+    let mut struck = [f64::NEG_INFINITY; 128];
     let (mut played, mut last, mut i) = (0.0f64, Instant::now(), 0usize);
     let mut was_paused = false;
     while !flags.stop.load(Ordering::Relaxed) {
@@ -432,7 +477,7 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
                     } else if e.kind == 0x80 {
                         sounding.retain(|p| *p != e.d1);
                     }
-                    out.send(e.kind, e.d1, e.d2);
+                    out.play(e, end_of(i), flags.wraps.load(Ordering::Relaxed), &mut struck);
                     i += 1;
                 }
                 out.quiet(&mut sounding);
@@ -462,7 +507,7 @@ fn run(s: &Schedule, out: &Out, flags: &Flags) {
                 0x80 => sounding.retain(|p| *p != e.d1),
                 _ => {}
             }
-            out.send(e.kind, e.d1, e.d2);
+            out.play(e, end_of(i), flags.wraps.load(Ordering::Relaxed), &mut struck);
             i += 1;
         }
         let looping = f64::from_bits(flags.loop_to.load(Ordering::Relaxed)).is_finite();

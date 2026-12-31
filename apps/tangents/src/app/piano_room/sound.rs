@@ -140,6 +140,21 @@ impl Default for SnapState {
     }
 }
 
+/// A note on, through the snap: the pitch it strikes, whether that sounds already for another
+/// key, whether it was moved past the snap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Struck {
+    pub pitch: u8,
+    pub sounds: bool,
+    pub moved: bool,
+}
+
+impl Struck {
+    fn then_strike(self) -> Option<u8> {
+        (!self.sounds).then_some(self.pitch)
+    }
+}
+
 impl Snap {
     fn state(&self) -> std::sync::MutexGuard<'_, SnapState> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -154,11 +169,16 @@ impl Snap {
 
     /// A note on from `from`: the pitch to strike, or None (it sounds already for another key).
     pub fn on(&self, from: u8, pitch: u8) -> Option<u8> {
+        self.on_through(from, pitch, |p| p).then_strike()
+    }
+
+    /// The same, the pitch it would strike moved by `then` (the loop's chords, see `moves`).
+    pub fn on_through(&self, from: u8, pitch: u8, then: impl Fn(u8) -> u8) -> Struck {
         let mut s = self.state();
         let p = pitch & 0x7f;
         if let Some(&(_, _, out)) = s.struck.iter().find(|t| t.0 == from && t.1 == p) {
             // The same key again before its release: struck again.
-            return Some(out);
+            return Struck { pitch: out, sounds: false, moved: false };
         }
         let map = if from == FROM_REPLAY || from == FROM_CHORDS {
             None
@@ -167,11 +187,12 @@ impl Snap {
         } else {
             s.live
         };
-        let out = map.map_or(p, |m| m[usize::from(p)]);
+        let plain = map.map_or(p, |m| m[usize::from(p)]);
+        let out = then(plain) & 0x7f;
         s.struck.push((from, p, out));
         let h = &mut s.holders[usize::from(out)];
         *h = h.saturating_add(1);
-        (*h == 1).then_some(out)
+        Struck { pitch: out, sounds: *h > 1, moved: out != plain }
     }
 
     /// A note off from `from`: the pitch to let go, or None (another key still holds it).
@@ -217,6 +238,8 @@ pub struct RoomLink {
     /// What reached the piano (but a file's and the room's own playback), while tapping: the
     /// capture's ears.
     tap: Mutex<Vec<Tapped>>,
+    /// What moves the notes of the bars looped, played back (see `moves`).
+    moves: Mutex<Option<Arc<super::moves::LoopPlan>>>,
     tapping: std::sync::atomic::AtomicBool,
 }
 
@@ -297,6 +320,14 @@ impl RoomLink {
         if t.len() < TAP_MAX {
             t.push(Tapped { at: std::time::Instant::now(), from, kind, d1: d1 & 0x7f, d2: d2 & 0x7f });
         }
+    }
+
+    pub fn set_moves(&self, moves: Option<Arc<super::moves::LoopPlan>>) {
+        *self.moves.lock().unwrap_or_else(PoisonError::into_inner) = moves;
+    }
+
+    pub fn moves(&self) -> Option<Arc<super::moves::LoopPlan>> {
+        self.moves.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// What was heard since the last look.

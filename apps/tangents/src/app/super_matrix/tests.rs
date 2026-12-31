@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::piano_room::RoomMsg;
 use crate::app::Projects;
 use crate::app::piano_room::sound::SUSTAIN;
 use crate::app::roll::tests_support::app;
