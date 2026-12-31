@@ -395,6 +395,10 @@ fn the_variations_row_is_one_row_high_its_chevron_unfolds_it_and_the_chosen_one_
         assert!(folded.len() > 3 && folded.len() < 24, "{size}: {folded:?}");
         let y0 = folded[0].1.y;
         assert!(folded.iter().all(|(_, r)| (r.y - y0).abs() < 0.5), "{size}: one row high");
+        // It ends before the chevron, inside the sound's panel (its option's padding and frame after the words).
+        let content = look.app.view.window_w - crate::ui::theme::OUTER - crate::ui::theme::PANEL_PAD - crate::ui::theme::WELL_PAD;
+        let ends = |s: &[(String, Rectangle)]| s.iter().map(|(_, r)| r.x + r.width + 9.0 + 1.0).fold(0.0, f32::max);
+        assert!(ends(&folded) <= content - 20.0, "{size}: {} past {}", ends(&folded), content - 20.0);
         // The chosen one past the fold is shown.
         let _ = look.app.update(super::drum_variations::choose(0, 20));
         look.settle(&[]);

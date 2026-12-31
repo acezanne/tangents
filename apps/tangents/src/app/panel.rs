@@ -1169,7 +1169,7 @@ impl Tangents {
         let open = self.view.lists_open.contains(&key);
         let fold_name = key.clone();
         let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let fold = variation_fold(&refs, active, self.pane_w() - INSPECTOR_CHROME - LIST_CHEVRON_W, open);
+        let fold = variation_fold(&refs, active, self.pane_w() - INSPECTOR_CHROME - PAD_WELL_CHROME - LIST_CHEVRON_W, open);
         let option = |v: usize| (labels[v].clone(), v == active, Some(super::drum_variations::choose(row, u8::try_from(v).unwrap_or(0))));
         let list: Element<'_, Message> = match &fold {
             Fold::All(rows) | Fold::Open(rows) => {
@@ -2605,6 +2605,8 @@ mod summary;
 
 /// The inspector's row width less its content's: the panel's margins, the scroll room.
 const INSPECTOR_CHROME: f32 = 40.0;
+/// The chosen drum pad's panel's own margins, inside those (see `rows::drum_pad_well`).
+const PAD_WELL_CHROME: f32 = 2.0 * theme::WELL_PAD;
 /// A one-row list's chevron (see `variation_switch_of`).
 const LIST_CHEVRON_W: f32 = 20.0;
 /// A [`controls::group`]'s height, about: one capsule row.
