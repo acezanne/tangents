@@ -1032,7 +1032,7 @@ pub(super) fn plugin_name(id: &str) -> String {
 }
 
 fn same_sensors(a: &[ModSensor], b: &[ModSensor]) -> bool {
-    let same = |x: &ModSensor, y: &ModSensor| (x.track, x.slot, x.sensor, x.read) == (y.track, y.slot, y.sensor, y.read) && Arc::ptr_eq(&x.cell, &y.cell);
+    let same = |x: &ModSensor, y: &ModSensor| (x.track, x.slot, x.sensor, x.read, x.physics) == (y.track, y.slot, y.sensor, y.read, y.physics) && Arc::ptr_eq(&x.cell, &y.cell);
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
 }
 

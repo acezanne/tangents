@@ -105,6 +105,15 @@ fn the_engine_is_given_the_rows_cell_and_only_while_the_sensor_is_there() {
         "which its target follows"
     );
     assert!(a.studio.engine.modulation.is_some(), "the engine has the table");
+    // A physics transformer on the row goes to the engine with it (no thread serves a sensor),
+    // in beats at the project's tempo; taken off the row, off the table.
+    assert_eq!(sensors[0].physics, None);
+    let heavy = crate::model::physics::Settings { inertia: 0.8, ..Default::default() };
+    a.edit_matrix("heavy", |m| m.row_mut(row).unwrap().set_physics(Some(heavy)));
+    let bps = (a.studio.bpm() / 60.0) as f32;
+    assert_eq!(a.matrix.table.as_ref().unwrap().sensors()[0].physics, Some((heavy.physics(), bps)));
+    a.edit_matrix("light", |m| m.row_mut(row).unwrap().set_physics(None));
+    assert_eq!(a.matrix.table.as_ref().unwrap().sensors()[0].physics, None);
     // The matrix window's picker offers the sensor's three readings, and no more.
     let offered = |a: &Tangents| a.source_items().into_iter().filter(|i| i.group == "controllers · sensors").count();
     assert_eq!(offered(&a), 3);

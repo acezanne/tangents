@@ -784,7 +784,7 @@ impl MixEngine {
             // (Sensors that move nothing in the engine are still read, once a block: the app
             // follows their cells.)
             if let Some(table) = self.modulation.as_ref().filter(|m| !m.sensors().is_empty()).map(Arc::clone) {
-                self.sense(&table);
+                self.sense(&table, frames);
             }
             self.mod_live = false;
             return self.render_piece(s, pos, frames, out, 0);
@@ -827,7 +827,7 @@ impl MixEngine {
             let (cell, cell_clock) = (p.saturating_sub(back), self.free_clock.map(|k| k.saturating_sub(back)));
             if back == 0 {
                 // A new cell: the sensors say what their devices read by the end of the last.
-                self.sense(&table);
+                self.sense(&table, MOD_STEP as usize);
             }
             let region_back = self.region_back;
             let time = |pos: Samples, k: Option<Samples>| table.time_at(s, pos, k, k.map(|k| k.saturating_add(region_back)));
@@ -849,12 +849,14 @@ impl MixEngine {
         (self.free_clock, self.out_ns, self.midi_lost) = (clock0, out_ns, lost);
     }
 
-    /// The table's sensors take what their devices read by the end of the last piece rendered.
-    fn sense(&self, table: &Modulation) {
+    /// The table's sensors take what their devices read by the end of the last piece rendered,
+    /// `frames` after they last did (what a row's physics moves on by).
+    fn sense(&self, table: &Modulation, frames: usize) {
+        let seconds = frames as f32 / self.sample_rate;
         for sensor in table.sensors() {
             // (A split drum track's second chain has its own readings; no slot is on both.)
             let held = self.meters.get(&sensor.track).map(|m| m.contraptions.iter().chain(&m.chain_b.contraptions));
-            sensor.take(held.and_then(|mut c| c.find_map(|c| c.as_ref().filter(|(slot, _)| *slot == sensor.slot))).map(|(_, r)| r));
+            sensor.take(held.and_then(|mut c| c.find_map(|c| c.as_ref().filter(|(slot, _)| *slot == sensor.slot))).map(|(_, r)| r), seconds);
         }
     }
 
