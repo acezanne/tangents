@@ -7,7 +7,7 @@ Audio is recorded into an audio track, against the running arrangement. The part
 3. Set the input in the helper below the header. A change of the input starts the take again.
 4. Play or sing. The recording appears in the lane of the helper. The existing audio of the track is muted meanwhile.
 5. Press {space}, click the record button or click in the lane to stop.
-6. Select the piece to keep. The whole bars recorded are selected first. The upper half of the lane selects beats, the lower half bars. With {alt} held, the ends move freely.
+6. Select the piece to keep. The last complete cycle of the arrangement is selected first, or the whole bars recorded if there is none or the arrangement has one bar. {return} during the recording stops it and keeps the last complete cycle. The upper half of the lane selects beats, the lower half bars. With {alt} held, the ends move freely.
 7. Press {return} to keep the piece as a loop, or {esc} to discard the take.
 
 The selected piece is heard at once with the arrangement. Keeping it is one undo step.
@@ -19,6 +19,8 @@ The selected piece is heard at once with the arrangement. Keeping it is one undo
 | Gain and meter | The level of the recording
 | [monitor] | Makes the input audible
 | [multi] | Records several channels at once
+
+The same settings are in the inspector of the track. Click [input] below the aux pad to open them. The dot beside it is [monitor]: it makes the input audible without recording. While the input is heard, the track does not play its loop. Keeping a take switches [monitor] off, so that the take is heard.
 
 == record-multi | Recording several channels
 1. Click [multi] in the helper and select the input channels.
