@@ -45,6 +45,15 @@
 //! control moving ([`PerfSlot::shown`]). Everything here is atomics and fixed arrays: no lock,
 //! no allocation. An offline render keeps the drivers (a frozen table plays the automation).
 //!
+//! **Sensors** (a contraption's, see `soundcraft_dsp::plugins::contraption::sway`). A table may
+//! name [`ModSensor`]s: readings of a sensor on a track's contraption, each with a live cell.
+//! The engine itself writes those cells, at the first sample of each grid cell, with what the
+//! device read by the end of the cell before (so a reading moves its targets one cell late); a
+//! connection follows a sensor by having that cell as its live value. Unlike the controllers'
+//! cells these are not frozen for an offline render: a render's table has cells of its own
+//! ([`Modulation::frozen`]), which its engine fills from the devices it renders, so a bounce
+//! plays the sensors as they move in it.
+//!
 //! **Parts** (the app's song parts). A connection or driver may be tied to one or more parts
 //! ([`ModScope`]): it counts only while one of them is the part playing, and while any tied one
 //! counts on a target the untied ones there wait. Which part plays, and from when on the
@@ -348,6 +357,27 @@ impl PerfSlot {
     }
 }
 
+/// One reading of a sensor on a contraption (see the module notes): the device in `slot` of
+/// `track` ([`crate::INSTRUMENT_SLOT`]: its instrument), which of its sensors, which of that
+/// sensor's readings, and the cell the engine writes it to.
+#[derive(Clone, Debug)]
+pub struct ModSensor {
+    pub track: TrackId,
+    pub slot: usize,
+    pub sensor: u8,
+    pub read: u8,
+    pub cell: Arc<AtomicU32>,
+}
+
+impl ModSensor {
+    /// Takes its reading out of what the device in its slot read (none: no such device now, so
+    /// it is at rest).
+    pub fn take(&self, read: Option<&soundcraft_dsp::ContraptionReading>) {
+        let v = read.and_then(|r| r.sensors.get(usize::from(self.sensor))?.get(usize::from(self.read)).copied()).unwrap_or(0.5);
+        self.cell.store(unit(v, 0.5).to_bits(), Ordering::Relaxed);
+    }
+}
+
 /// A live value's cell, at `v`.
 pub fn live_cell(v: f32) -> Arc<AtomicU32> {
     Arc::new(AtomicU32::new(v.to_bits()))
@@ -401,6 +431,8 @@ pub struct Modulation {
     drivers: Vec<ModDriver>,
     /// By slot number (at most [`MAX_SLOTS`]).
     slots: Vec<PerfSlot>,
+    /// The sensors whose cells the engine keeps (see the module notes).
+    sensors: Vec<ModSensor>,
     /// The part playing (see the module notes).
     part: Arc<PartCell>,
     /// Main's aux solo where nothing else decides it (no connection on it, no lane): the host's
@@ -470,7 +502,19 @@ impl Modulation {
                 scope: c.scope,
             })
             .collect();
-        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), part: Arc::default(), aux_solo: false }
+        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), sensors: Vec::new(), part: Arc::default(), aux_solo: false }
+    }
+
+    /// This table with `sensors` kept by the engine (see the module notes; at most
+    /// [`MAX_CONNECTIONS`]).
+    pub fn with_sensors(mut self, mut sensors: Vec<ModSensor>) -> Modulation {
+        sensors.truncate(MAX_CONNECTIONS);
+        self.sensors = sensors;
+        self
+    }
+
+    pub fn sensors(&self) -> &[ModSensor] {
+        &self.sensors
     }
 
     /// This table with `drivers` on `slots` (see the module notes; slots past [`MAX_SLOTS`]
@@ -556,16 +600,25 @@ impl Modulation {
 
     /// Whether a connection reads a live value.
     pub fn is_live(&self) -> bool {
-        self.conns.iter().any(|c| c.live.is_some())
+        self.conns.iter().any(|c| c.live.is_some()) || !self.sensors.is_empty()
     }
 
-    /// This table with every live value held where it is now (for an offline render).
+    /// This table with every live value held where it is now (for an offline render). The
+    /// sensors are not held: they have cells of their own here, at rest, for the render's engine
+    /// to fill.
     pub fn frozen(&self) -> Modulation {
+        let sensors: Vec<ModSensor> = self.sensors.iter().map(|s| ModSensor { cell: live_cell(0.5), ..s.clone() }).collect();
+        let sensed = |cell: &Arc<AtomicU32>| self.sensors.iter().position(|s| Arc::ptr_eq(&s.cell, cell)).map(|i| Arc::clone(&sensors[i].cell));
         let conns = self
             .conns
             .iter()
             .map(|c| match &c.live {
-                Some(cell) => Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
+                Some(cell) => match sensed(cell) {
+                    Some(own) => Conn { signal: Arc::clone(&c.signal), live: Some(own), scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
+                    None => {
+                        Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, scope: c.scope.clone(), targets: c.targets.clone(), ..*c }
+                    }
+                },
                 None => Conn { signal: Arc::clone(&c.signal), live: None, scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
             })
             .collect();
@@ -578,6 +631,7 @@ impl Modulation {
             targets: self.targets.clone(),
             drivers: self.drivers.clone(),
             slots,
+            sensors,
             part: Arc::clone(&self.part),
             aux_solo: self.aux_solo,
         }
