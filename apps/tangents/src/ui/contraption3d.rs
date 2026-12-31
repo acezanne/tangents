@@ -33,7 +33,7 @@ mod tests;
 pub mod waves;
 
 use crate::ui::knob::Spot;
-use crate::ui::object3d::camera::{self, Camera, FOV_Y};
+use crate::ui::object3d::camera::{self, Camera, Eye, FOV_Y};
 use crate::ui::object3d::gpu::Frame;
 use crate::ui::object3d::{self, rgb};
 use crate::ui::place_pad::Mark;
@@ -92,6 +92,8 @@ pub struct View<'a, M> {
     pub aura: f32,
     pub room: [f32; 4],
     pub back: Color,
+    /// Where how it stands is kept, if it is.
+    pub eye: Option<&'a Eye>,
     pub on_hand: fn(Hand) -> M,
     /// A drag on `handles[i]`, as its pad says one.
     pub on_mark: Box<dyn Fn(usize, XyInput) -> M + 'a>,
@@ -408,6 +410,9 @@ impl<M> View<'_, M> {
         let (camera, sim) = (state.view.camera.moving(), state.sim.moving());
         if camera {
             state.view.camera.step(now);
+        }
+        if let Some(eye) = self.eye {
+            eye.frame(&mut state.view.camera, first());
         }
         if sim {
             state.sim.step(now, &feel);

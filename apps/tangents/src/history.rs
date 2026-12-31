@@ -711,9 +711,10 @@ fn volatile_cleared(meta: &ProjectFile) -> ProjectFile {
         lineage: None,
         agent: false,
         artifacts: Vec::new(),
-        // Nor is what was playing, and where, when it was saved.
+        // Nor is what was playing, and where, and what floated, when it was saved.
         playing: None,
         playhead: 0,
+        floating: None,
         // The project's own words (tags, notes, to-dos) are not part of its music's states.
         tags: Vec::new(),
         notes: String::new(),
