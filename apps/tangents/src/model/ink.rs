@@ -252,8 +252,8 @@ pub fn length_factor(e: f32) -> f64 {
 }
 
 /// The mean thickness of the path from `t0` to `t1` beats, where it is at each moment latest
-/// along it (as the renderer reads pitches); `thick` is [`along`]'s.
-fn over(pts: &[Pt], thick: &[f32], t0: f64, t1: f64) -> f32 {
+/// along it (as the renderer reads pitches); `thick` is [`along`]'s. None where the path is not.
+fn over(pts: &[Pt], thick: &[f32], t0: f64, t1: f64) -> Option<f32> {
     const STEPS: usize = 8;
     let (mut sum, mut n) = (0.0_f32, 0usize);
     for k in 0..STEPS {
@@ -266,28 +266,57 @@ fn over(pts: &[Pt], thick: &[f32], t0: f64, t1: f64) -> f32 {
             n += 1;
         }
     }
-    if n == 0 { 0.0 } else { sum / n as f32 }
+    (n > 0).then(|| sum / n as f32)
 }
 
 /// The notes `shape` rendered (`notes`, its own only), changed by its ink: as they are when it
 /// has none that shows. Lengths follow the thickness under each note; a note never runs past
 /// the next one on its pitch nor past `total` ticks, and keeps at least a tick.
+///
+/// A shape that goes round the arrangement's end (`Shape::wrap`) has its ink under what plays
+/// from the start on too, and a note it holds across the end (two notes, one each side) takes
+/// one length for both, as the one note it is: the second is what is left of it, if any.
 pub fn express(shape: &Shape, notes: &[NoteKey], total: i64) -> Vec<NoteKey> {
     let (Some(ink), Some(thick)) = (shape.ink.as_deref(), along(shape)) else { return notes.to_vec() };
     let pts = shape.flatten();
     let q = soundcraft_time::TICKS_PER_QUARTER as f64;
+    let round = total as f64 / q;
+    let turns = crate::model::render::turns_of(&pts, shape.wrap, round);
+    let under = |start: i64, length: i64, turn: f64| over(&pts, &thick, start as f64 / q + turn, (start + length) as f64 / q + turn);
+    // How far on along the shape a note is read (see `render::turns_of`).
+    let turn_of = |n: &NoteKey| turns.iter().copied().find(|t| under(n.start, n.length, *t).is_some()).unwrap_or(0.0);
+    // The rest, from the start on, of a note held up to the end (its index).
+    let begun = |t: f64| shape.anchors.iter().any(|a| a.note.is_some_and(|m| m.start) && (a.at.t - t).abs() < 1e-6);
+    let holds = shape.wrap && !shape.per_step && shape.euclid.is_none() && !shape.free;
+    let rest_of = |n: &NoteKey, turn: f64| {
+        let on = holds && n.end() == total && !begun(turn + round);
+        on.then(|| notes.iter().position(|m| m.start == 0 && n.start > 0 && m.pitch == n.pitch && (turn_of(m) - turn - round).abs() < 1e-6)).flatten()
+    };
     match ink.target {
         Target::Length => {
-            let mut out: Vec<NoteKey> = notes
+            let mut rests: Vec<(usize, i64)> = Vec::new();
+            let mut out: Vec<Option<NoteKey>> = notes
                 .iter()
                 .map(|n| {
-                    let e = over(&pts, &thick, n.start as f64 / q, n.end() as f64 / q);
-                    let len = ((n.length as f64 * length_factor(e)).round() as i64).max(1);
+                    let turn = turn_of(n);
+                    let rest = rest_of(n, turn);
+                    let held = n.length + rest.map_or(0, |i| notes[i].length);
+                    let e = under(n.start, held, turn).unwrap_or(0.0);
+                    let len = ((held as f64 * length_factor(e)).round() as i64).max(1);
+                    if let Some(i) = rest {
+                        rests.push((i, n.start + len - total));
+                    }
                     let next = notes.iter().filter(|m| m.pitch == n.pitch && m.start > n.start).map(|m| m.start).min().unwrap_or(i64::MAX);
                     let end = (n.start + len).min(next).min(total.max(n.start + 1));
-                    NoteKey { length: (end - n.start).max(1), ..*n }
+                    Some(NoteKey { length: (end - n.start).max(1), ..*n })
                 })
                 .collect();
+            for (i, left) in rests {
+                let n = notes[i];
+                let next = notes.iter().filter(|m| m.pitch == n.pitch && m.start > n.start).map(|m| m.start).min().unwrap_or(total);
+                out[i] = (left > 0).then(|| NoteKey { length: left.min(next - n.start).max(1), ..n });
+            }
+            let mut out: Vec<NoteKey> = out.into_iter().flatten().collect();
             out.sort();
             out
         }
