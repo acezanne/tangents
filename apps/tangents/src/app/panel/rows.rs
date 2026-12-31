@@ -629,7 +629,7 @@ impl Tangents {
         let count = names.len();
         let first_if_none = move |v: usize| if v < count { v } else { 0 };
         let own = first_if_none(self.studio.param_of(s.track, id).unwrap_or(0.0).round().max(0.0) as usize);
-        let rows = controls::group_rows(&names, 8.0, self.pane_w() - super::INSPECTOR_CHROME);
+        let rows = controls::group_rows(&names, 8.0, self.pane_w() - super::INSPECTOR_CHROME - super::PAD_WELL_CHROME);
         let track = s.track.0;
         let seg = self.bound_segments(
             self.inst_axes(s.ch, &[id]),
