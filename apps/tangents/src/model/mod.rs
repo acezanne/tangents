@@ -23,6 +23,7 @@ pub mod derive;
 pub mod events;
 pub mod cut;
 pub mod knife;
+pub mod loop_moves;
 pub mod loop_pick;
 pub mod draw_aids;
 pub mod drum_select;
