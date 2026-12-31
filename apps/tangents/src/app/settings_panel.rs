@@ -22,6 +22,7 @@
 use super::look_feel::{LookMsg, SettingsTab};
 use super::{Message, Tangents};
 use crate::state::Popup;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, Typeset as _};
 use iced::advanced::text::Paragraph as _;
@@ -196,7 +197,7 @@ fn quiet(_: &Theme, status: button::Status) -> button::Style {
 /// summary, another folds it again. `id` names it in [`LookState::notes`](super::look_feel::LookState).
 pub fn tldr<'a>(open: bool, id: &'static str, summary: &'static str, full: &'static str) -> Element<'a, Message> {
     let mark = text("tldr;").type_size(TLDR).font(theme::name()).color(theme::text()).wrapping(text::Wrapping::None);
-    let chevron = container(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 9.0, if open { theme::text_dim() } else { theme::text_faint() }))
+    let chevron = container(chevron::fold(("tldr", id), open, 9.0, if open { theme::text_dim() } else { theme::text_faint() }))
         .padding(Padding { top: 4.0, ..Padding::ZERO });
     let words = row![text(summary).type_size(BODY).color(theme::text_dim()).width(Length::Fill), chevron].spacing(8);
     let mut body = Column::new().spacing(8).width(Length::Fill).push(words);
@@ -210,11 +211,11 @@ pub fn tldr<'a>(open: bool, id: &'static str, summary: &'static str, full: &'sta
     super::panel::unfolding(format!("tldr.{id}"), open, b)
 }
 
-/// A folding group's heading: a chevron (right: folded, down: open), its words, the hairline.
+/// A folding group's heading: its chevron, its words, the hairline.
 pub fn disclosure<'a>(words: &'static str, open: bool, press: Message) -> Element<'a, Message> {
     let rule = container(space().height(1)).width(Length::Fill).height(1).style(theme::hairline(theme::line()));
     let r = row![
-        icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_dim()),
+        chevron::fold(words, open, 10.0, theme::text_dim()),
         text(words).type_size(SMALL).font(theme::heading()).color(if open { theme::text_dim() } else { theme::text_faint() }),
         rule
     ]

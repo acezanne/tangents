@@ -18,6 +18,7 @@ use crate::model::mix::Channel;
 use crate::studio::SYNTH;
 use crate::ui::controls;
 use crate::ui::flame::{Flame, flame};
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::knob::KnobEvent;
 use crate::ui::menu::caption;
@@ -87,9 +88,9 @@ pub(in crate::app) fn row_head<'a>(
     fold: Message,
     under: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    let chevron = chevron::fold(&key, open, HEAD_GLYPH, theme::text_dim());
     let f = flame(if hot { Flame::On } else { Flame::Off(theme::text_faint()) }, HEAD_GLYPH);
     let f = tip(glyph(f, Message::Hot(HotMsg::Flame(key))), if hot { "remove from hotspots" } else { "add to hotspots" });
-    let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, HEAD_GLYPH, theme::text_dim());
     let chevron = tip(container(container(chevron).center(HEAD_GLYPH)).padding(HEAD_PAD), if open { "collapse" } else { "expand" });
     let mut r = row![lead, hairline()].spacing(6).height(HEAD_H).align_y(Alignment::Center);
     for e in extras {
@@ -681,7 +682,7 @@ impl Tangents {
                 .padding([1, 4])
                 .style(theme::icon_button(false))
                 .on_press(Message::Hot(HotMsg::Jump(ch)));
-            let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, HEAD_GLYPH, theme::text_dim());
+            let chevron = chevron::fold(("hot.group", &chan), open, HEAD_GLYPH, theme::text_dim());
             let chevron = tip(glyph(chevron, Message::Hot(HotMsg::HotFold(chan))), if open { "collapse" } else { "expand" });
             let line = container(space()).width(Length::Fill).height(1).style(theme::hairline(theme::fade(color, 0.5)));
             let head = hang(row![tip(name, "open its inspector"), line, chevron].spacing(6).align_y(Alignment::Center), 4.0, HEAD_PAD);

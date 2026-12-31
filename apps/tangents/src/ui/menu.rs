@@ -176,10 +176,15 @@ pub fn trigger_with<'a>(cap: Option<&'a str>, value: String, open: bool, on: Mes
 
 /// A round icon button.
 pub fn icon_button<'a>(which: Icon, size: f32, on: Option<Message>, pressed: bool) -> Element<'a, Message> {
-    let d = size + 14.0;
     let color = if on.is_some() { theme::text_dim() } else { theme::fade(theme::text_dim(), crate::ui::controls::DISABLED) };
     let color = if pressed { theme::text() } else { color };
-    button(container(icon(which, size, color)).center(Length::Fill))
+    round_button(icon(which, size, color), size, on, pressed)
+}
+
+/// [`icon_button`] round a glyph `size` square of its own.
+pub fn round_button<'a>(glyph: Element<'a, Message>, size: f32, on: Option<Message>, pressed: bool) -> Element<'a, Message> {
+    let d = size + 14.0;
+    button(container(glyph).center(Length::Fill))
         .width(d)
         .height(d)
         .padding(0)

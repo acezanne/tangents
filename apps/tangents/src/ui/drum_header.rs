@@ -75,7 +75,7 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                theme::fold_chevron(self.collapsed),
+                theme::fold_chevron(self.track, self.collapsed),
                 theme::dot(self.color, 6.0),
                 text(self.name.clone()).type_size(theme::TEXT_MD).font(theme::name())
             ]

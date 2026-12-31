@@ -164,7 +164,7 @@ impl Tangents {
         };
         if r.curve.is_some() {
             let open = self.mx.curve_open == Some(r.id);
-            let b = button(icon(if open { Icon::ChevronDown } else { Icon::Pencil }, 11.0, if open { theme::text() } else { theme::text_faint() }))
+            let b = button(icon(if open { Icon::ChevronUp } else { Icon::Pencil }, 11.0, if open { theme::text() } else { theme::text_faint() }))
                 .padding(2)
                 .style(theme::icon_button(open))
                 .on_press(msg(MatrixMsg::ToggleCurve(r.id)));

@@ -294,7 +294,6 @@ impl Tangents {
         let ports = self.rig_ports();
         let pads = &self.ctl.status.pads;
         let browser_on = self.phone.server.is_some();
-        let chevron = if self.rig.folded { crate::ui::icons::Icon::ChevronRight } else { crate::ui::icons::Icon::ChevronDown };
         // Folded, a problem still shows beside the caption: a dot and a word in the error tint
         // (always there, empty when all is well, so the head keeps its shape).
         let alert = if self.rig.folded { self.rig_alert() } else { None };
@@ -304,7 +303,7 @@ impl Tangents {
             ..Default::default()
         });
         let caption_row = row![
-            crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
+            crate::ui::chevron::fold("rig", !self.rig.folded, 10.0, theme::text_faint()),
             caption("connected gear"),
             text(format!("({})", self.rig_count(&ports))).type_size(CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None),
             row![dot, container(text(alert.unwrap_or("")).type_size(CAPTION).color(theme::error()).wrapping(text::Wrapping::None)).clip(true)]

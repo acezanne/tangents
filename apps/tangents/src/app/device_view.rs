@@ -157,10 +157,9 @@ impl Tangents {
             let open = !words.is_empty() || (by_default != self.gear.open.contains(&name));
             let set = shown.iter().filter(|p| m.values.contains_key(&p.key())).count();
             let count = if set > 0 { format!("{} · {set} set", shown.len()) } else { shown.len().to_string() };
-            let chevron = if open { crate::ui::icons::Icon::ChevronDown } else { crate::ui::icons::Icon::ChevronRight };
             let header = button(
                 row![
-                    crate::ui::icons::icon(chevron, 10.0, theme::text_faint()),
+                    crate::ui::chevron::fold(("device", t.0, &name), open, 10.0, theme::text_faint()),
                     text(name.to_lowercase()).type_size(TEXT_SM).color(theme::text_dim()),
                     small(count, theme::text_faint())
                 ]

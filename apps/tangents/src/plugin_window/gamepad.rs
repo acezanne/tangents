@@ -15,6 +15,7 @@ use crate::app::plate_pad::{BRING_IN, FIRST, HEADS, LONGEST, MATERIAL, Moves, Pu
 use crate::controls::pads::canonical;
 use crate::controls::thread::{Controls, Settings};
 use crate::controls::{Control, Hub, PadButton, PadInput};
+use crate::ui::chevron;
 use crate::ui::contraption3d::Hand;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
@@ -249,7 +250,7 @@ impl Window {
         let said = pad.said.clone().filter(|_| pad.on() && pad.name.is_some());
         let status = column![quiet(words, ink)].push(said.map(|said| quiet(said, theme::text_faint())));
         let switch = controls::toggle("on", pad.on(), Some(Msg::Pad(PadMsg::On(!pad.on()))));
-        let fold = button(icon(if pad.open { Icon::ChevronDown } else { Icon::ChevronRight }, 12.0, theme::text_dim()))
+        let fold = button(chevron::fold("gamepad", pad.open, 12.0, theme::text_dim()))
             .padding(3)
             .style(theme::icon_button(false))
             .on_press(Msg::Pad(PadMsg::Open(!pad.open)));

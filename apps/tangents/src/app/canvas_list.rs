@@ -42,6 +42,7 @@ use crate::model::shapes::Shape;
 use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, Viewport, floor_of, grid_room};
 use crate::state::CanvasTool;
 use crate::ui::theme;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon, icon_thin};
 use iced::widget::{Column, button, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Padding};
@@ -371,7 +372,7 @@ impl Tangents {
         if folded {
             let open = self.view.groups_open;
             let line = row![
-                icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint()),
+                chevron::fold("groups", open, 10.0, theme::text_faint()),
                 text("groups").type_size(NAME_SIZE).color(theme::text_dim()).wrapping(text::Wrapping::None),
                 text(ids.len().to_string()).type_size(NAME_SIZE).color(theme::text_faint()),
             ]

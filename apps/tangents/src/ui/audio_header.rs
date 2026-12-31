@@ -10,6 +10,7 @@ use crate::app::Message;
 use crate::app::audio::AudioMsg;
 use crate::app::mixer::MixMsg;
 use crate::model::drums::HEADER_H;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption};
 use crate::ui::popover::{Align, anchored};
@@ -69,7 +70,7 @@ impl<'a> Header<'a> {
         let t = self.track;
         let chevron = button(
             row![
-                icon(if self.collapsed { Icon::ChevronRight } else { Icon::ChevronDown }, theme::CHEVRON, theme::text_dim()),
+                chevron::fold(("track", t), !self.collapsed, theme::CHEVRON, theme::text_dim()),
                 theme::dot(self.color, 6.0),
                 text(self.name).type_size(theme::TEXT_MD).font(theme::name()).wrapping(text::Wrapping::None)
             ]

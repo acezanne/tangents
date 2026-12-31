@@ -45,6 +45,7 @@ use super::{Message, Tangents};
 use crate::model::autoauto::{self as aa, Capture, Region};
 use crate::model::events::{self as ev, Cat, EventMemory, EventPrefs, Now};
 use crate::model::sections::Sounding;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::scope_lane::{self, Body, ChordSpan, EventsBody, Lane, LaneInput};
 use crate::ui::theme;
@@ -998,7 +999,7 @@ impl Tangents {
     /// The chevron: a lane per category, or one.
     fn events_chevron(&self) -> Element<'_, Message> {
         let open = self.events.prefs.open;
-        let btn = button(container(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text())).center(16))
+        let btn = button(container(chevron::fold("events", open, 11.0, theme::text())).center(16))
             .padding(2)
             .style(theme::icon_button(false))
             .on_press(Message::Events(EventsMsg::Open));

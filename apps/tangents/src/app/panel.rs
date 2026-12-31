@@ -33,6 +33,7 @@ use crate::state::Popup;
 use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
 use crate::ui::flame::{Flame, flame};
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::{self, caption, item};
 use crate::ui::pads;
@@ -1185,7 +1186,7 @@ impl Tangents {
         let mut r = row![container(list).width(Length::Fill)].align_y(Alignment::Start);
         if !matches!(fold, Fold::All(_)) {
             let words = if open { "fewer" } else { "all of them" };
-            let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_dim());
+            let chevron = chevron::fold(&key, open, 11.0, theme::text_dim());
             let b = button(container(chevron).center(Length::Fill))
                 .width(LIST_CHEVRON_W)
                 .height(LIST_ROW_H)

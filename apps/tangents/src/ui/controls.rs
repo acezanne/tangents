@@ -408,9 +408,9 @@ pub fn stepper<'a, M: Clone + 'a>(value: impl Into<String>, w: f32, down: Option
     row![chevron(Icon::ChevronLeft, down), v, chevron(Icon::ChevronRight, up)].align_y(Alignment::Center).into()
 }
 
-/// A chooser's caret, after its label.
+/// A chooser's caret, after its label: down, and up while its popover is open.
 pub fn caret<'a, M: 'a>(open: bool) -> Element<'a, M> {
-    icon(Icon::ChevronDown, 9.0, if open { theme::text() } else { text_faint() })
+    crate::ui::chevron::placed(open, 9.0, if open { theme::text() } else { text_faint() })
 }
 
 /// A chooser's content: `label` (an element) and the caret.

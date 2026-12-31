@@ -16,7 +16,7 @@ use super::tips::TipMsg;
 use super::{Message, Tangents};
 use crate::model::shape_xf::{Field, Xf};
 use crate::model::shapes::Shape;
-use crate::ui::icons::{Icon, icon};
+use crate::ui::chevron;
 use crate::ui::theme;
 use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element};
@@ -91,7 +91,7 @@ impl Tangents {
         if moved {
             body = body.push(theme::dot(theme::accent(), 4.0));
         }
-        let body = body.push(text("transform").type_size(theme::CAPTION).color(ink)).push(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint()));
+        let body = body.push(text("transform").type_size(theme::CAPTION).color(ink)).push(chevron::fold("transform", open, 10.0, theme::text_faint()));
         let b = button(body).padding([4, 6]).style(theme::trigger(open)).on_press(Message::Tip(TipMsg::XfFold));
         crate::ui::audio_header::tip(b.into(), "offset and scale, laid over the shape as drawn; the shape as steps")
     }

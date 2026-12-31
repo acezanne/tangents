@@ -643,7 +643,7 @@ impl Tangents {
         let name = self.studio.engine.session().track(t).map_or_else(|| "keys".into(), |x| x.name.to_lowercase());
         let chevron = button(
             row![
-                theme::fold_chevron(folded),
+                theme::fold_chevron(id, folded),
                 theme::dot(crate::ui::theme::track_ink(self.roll_color(t)), 6.0),
                 text(name).type_size(theme::TEXT_MD).font(theme::name()).wrapping(text::Wrapping::None)
             ]

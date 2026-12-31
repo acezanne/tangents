@@ -38,6 +38,7 @@ use crate::model::shapes::{self, Anchor, Pt, Shape};
 use crate::model::viewport::GUTTER;
 use crate::state::{CANVAS_TOOLS, CanvasTool, Editor, Focus};
 use crate::ui::auto_strip::{AutoStrip, Edited, Heard, MINI_W, Mini, Minis, PAD, StripInput};
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::matrix::{CurveInput, Plot, PlotSnap, curve_pick};
 use crate::ui::piano_roll::Layer;
@@ -1066,7 +1067,7 @@ impl Tangents {
         let msg = move |m: AutoMsg| Message::Autos(key, m);
         let ink = crate::ui::drums::row_name_ink();
         let (minis, dotted, word) = self.auto_grip_shows(key, open);
-        let mut words = row![icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, GRIP_CHEVRON, ink)].spacing(5);
+        let mut words = row![chevron::fold(("autos", key), open, GRIP_CHEVRON, ink)].spacing(5);
         if dotted {
             words = words.push(icon(Icon::ModCurve, 15.0, theme::text_dim()));
         } else if !minis.is_empty() {

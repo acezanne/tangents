@@ -7,6 +7,7 @@ use crate::app::Message;
 use crate::model::automation::HEADER_H;
 use crate::state::Popup;
 use crate::ui::controls;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::caption;
 use crate::ui::popover::{Align, anchored};
@@ -36,7 +37,7 @@ impl<'a> Header<'a> {
     pub fn view(mut self) -> Element<'a, Message> {
         let chevron = button(
             row![
-                icon(if self.open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::CHEVRON, theme::text_dim()),
+                chevron::fold("canvas.lane", self.open, theme::CHEVRON, theme::text_dim()),
                 text("automation").type_size(theme::TEXT_MD).font(theme::name())
             ]
             .spacing(6)

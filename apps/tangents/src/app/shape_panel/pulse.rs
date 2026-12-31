@@ -9,6 +9,7 @@ use crate::app::{Message, Tangents};
 use crate::model::grid::GRIDS;
 use crate::model::pulse::{Euclid, MOST, PICKS, Pulse};
 use crate::state::Popup;
+use crate::ui::chevron;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::shape_glyph::Steps;
@@ -119,7 +120,7 @@ impl Tangents {
         };
         // (Unlocked: kept for when it is locked again, without effect now.)
         let ink = if live && self.pulse_locked() != Some(false) { theme::text() } else { theme::text_faint() };
-        let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint());
+        let chevron = chevron::fold("pulse", open, 10.0, theme::text_faint());
         let line = row![words("pulse", theme::text_dim()), Space::new().width(Length::Fill), words(value, ink), chevron]
             .spacing(5)
             .align_y(Alignment::Center);

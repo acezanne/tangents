@@ -19,6 +19,7 @@ use crate::model::matrix::{Link, Row, Source};
 use crate::model::physics::{self as phys, Tangent};
 use crate::model::shapes::Shape;
 use crate::ui::audio_header::tip;
+use crate::ui::chevron;
 use crate::ui::controls;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::matrix::Trace;
@@ -118,7 +119,7 @@ impl Tangents {
         let line = row![
             sketch(s, t, color, false, (LINE_W, LINE_H - 4.0)),
             container(words(what, if open { theme::text() } else { theme::text_dim() })).width(Length::Fill).clip(true),
-            icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_faint())
+            chevron::fold(("derivative", s.id, t.id), open, 10.0, theme::text_faint())
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -227,7 +228,7 @@ impl Tangents {
             _ => theme::text_dim(),
         };
         let name = text(word).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
-        let chevron = icon(if self.phys.target == Some(at) { Icon::ChevronDown } else { Icon::ChevronRight }, 9.0, theme::text_faint());
+        let chevron = chevron::fold(("derivative.target", at), self.phys.target == Some(at), 9.0, theme::text_faint());
         let body = row![container(name).width(Length::Fill).clip(true), chevron].spacing(3).align_y(Alignment::Center);
         let b = button(container(body).center_y(Length::Fill))
             .width(Length::Fill)

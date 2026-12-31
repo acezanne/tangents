@@ -19,6 +19,7 @@ pub mod level_line;
 pub mod links;
 pub mod lit;
 pub mod note_links;
+pub mod chevron;
 pub mod chop;
 pub mod code;
 pub mod color_picker;

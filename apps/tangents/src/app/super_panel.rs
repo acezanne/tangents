@@ -17,7 +17,7 @@ use crate::model::super_chords::{InkMode, Knob, NameWeight, SheetLook};
 use crate::ui::chord_sheet;
 use crate::ui::color_picker;
 use crate::ui::controls;
-use crate::ui::icons::{Icon, icon};
+use crate::ui::chevron;
 use crate::ui::menu;
 use crate::ui::popover::{Align, anchored};
 use crate::ui::theme::{self, Typeset as _};
@@ -109,7 +109,7 @@ impl Tangents {
         let head = text("display").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
         let first = |absolute: bool, words: &str| (words.to_string(), u.look.absolute == absolute, Some(msg(SuperMsg::Absolute(absolute))));
         let first = tip(controls::group(vec![first(false, "relative"), first(true, "absolute")]), "the first column: the key's root, or always c", Position::Top);
-        let chevron = icon(if u.advanced { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, theme::text_dim());
+        let chevron = chevron::fold(ADVANCED, u.advanced, 10.0, theme::text_dim());
         let words = row![chevron, text("advanced").type_size(theme::CAPTION).color(theme::text_dim())].spacing(5).align_y(Alignment::Center);
         let advanced = button(words).padding([3, 6]).style(theme::trigger(false)).on_press(msg(SuperMsg::Advanced));
         // (Its chevron on the names' left edge.)

@@ -13,6 +13,7 @@
 
 use super::{Message, Tangents};
 use crate::model::theme::CurveColour;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::object3d::{self, Material};
 use crate::ui::theme::{self, Typeset as _};
@@ -76,7 +77,7 @@ impl Tangents {
         ]
         .spacing(7)
         .align_y(Alignment::Center);
-        let chevron = icon(if o.section_open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
+        let chevron = chevron::fold("object", o.section_open, 11.0, theme::text_faint());
         let fold = button(row![label, space().width(Length::Fill), chevron].align_y(Alignment::Center))
             .padding([4, 6])
             .width(Length::Fill)

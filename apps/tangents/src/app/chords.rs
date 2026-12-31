@@ -24,6 +24,7 @@ use crate::model::depth::{self, Voiced};
 use crate::model::chords::{self, Abs, Kind, LeadIn, Maps, Pick, Role, Rule, Timing, Voicing};
 use crate::model::sections::Label;
 use crate::ui::controls;
+use crate::ui::chevron;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::menu::caption;
 use crate::ui::fader;
@@ -829,7 +830,7 @@ impl Tangents {
             }
         }
         let chevron = button(
-            container(icon(if self.chords.open { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint())).center(Length::Fill),
+            container(chevron::fold("chords", self.chords.open, 11.0, theme::text_faint())).center(Length::Fill),
         )
         .width(CHEVRON)
         .height(CHEVRON)

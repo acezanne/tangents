@@ -170,7 +170,7 @@ impl Tangents {
         };
         let voices = text(voices).type_size(CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None);
         let open = self.room.panel.expanded;
-        let chevron = menu::icon_button(if open { Icon::ChevronUp } else { Icon::ChevronDown }, 16.0, Some(msg(PanelMsg::Expand)), false);
+        let chevron = menu::round_button(crate::ui::chevron::fold("room.panel", open, 16.0, theme::text_dim()), 16.0, Some(msg(PanelMsg::Expand)), false);
         let chevron = tip(chevron, if open { "condense to the card" } else { "expand: sound, look & feel" });
         row![name, voices, space().width(Length::Fill), chevron].spacing(10).align_y(Alignment::Center).into()
     }

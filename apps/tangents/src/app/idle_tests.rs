@@ -1054,3 +1054,30 @@ fn a_completion_sound_rests_once_its_run_is_played_and_its_notes_end() {
         sound(l, d, 0.3);
     });
 }
+
+/// What folds turns its chevron in the window (also where opening builds what it is in anew: the
+/// events lanes), asking for frames while it does and no longer.
+#[test]
+fn a_chevron_turns_as_something_opens_and_then_asks_for_nothing() {
+    use crate::app::events::EventsMsg;
+    let Some(mut l) = look() else { return };
+    let mut now = settle(&mut l, None);
+    let folds: [(&str, fn() -> Message); 2] = [("the drums", || Message::ToggleDrums), ("the events lanes", || Message::Events(EventsMsg::Open))];
+    for (what, fold) in folds {
+        for _ in 0..2 {
+            let mut asks = |still: bool| {
+                crate::ui::chevron::still(still);
+                let _ = l.app.update(fold());
+                // (The first redraw answers what opening itself sends.)
+                now += STEP;
+                let _ = l.after_redraw(now);
+                let turning = l.after_redraw(now + STEP).0.is_some();
+                now += SETTLE;
+                let _ = l.after_redraw(now);
+                (turning, l.after_redraw(now).0.is_some())
+            };
+            assert_eq!(asks(false), (true, false), "{what}");
+            assert_eq!(asks(true), (false, false), "{what}: nothing but the chevron asked");
+        }
+    }
+}

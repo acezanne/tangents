@@ -19,6 +19,7 @@
 
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
+use crate::ui::chevron;
 use crate::ui::icons::Icon;
 use crate::ui::menu::caption;
 use crate::ui::theme::{self, CAPTION, TEXT_MD, TEXT_SM};
@@ -348,7 +349,7 @@ impl Tangents {
     fn crates_section(&self) -> Element<'_, Message> {
         let list = crates(CRATES);
         let on = self.credits.crates;
-        let chevron = crate::ui::icons::icon(if on { Icon::ChevronDown } else { Icon::ChevronRight }, 11.0, theme::text_faint());
+        let chevron = chevron::fold("credits.crates", on, 11.0, theme::text_faint());
         let head = button(row![chevron, text(format!("{} open source crates", list.len())).type_size(TEXT_SM)].spacing(6).align_y(Alignment::Center))
             .padding([3, 6])
             .style(theme::menu_item(false))

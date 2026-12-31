@@ -318,6 +318,8 @@ impl Look {
             block_on(<iced::Renderer as Headless>::new(iced::Font::DEFAULT, iced::Pixels(16.0), None)).ok_or("no GPU for offscreen drawing")?;
         let main = window::Id::unique();
         app.set_main_window(main);
+        // (A picture taken as something folds shows its chevron there.)
+        crate::ui::chevron::still(true);
         let size = Size::new(1440.0, 900.0);
         let _ = app.update(Message::In(main, Box::new(Message::Resized(size))));
         Ok(Look { app, renderer, size, scale: 2.0, main, window: main, cache: None, cursor: Point::new(-1.0, -1.0) })
