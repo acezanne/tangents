@@ -34,7 +34,6 @@ use super::super_structures::StructureMsg;
 use super::look_feel::LookMsg;
 use super::matrix_window;
 use super::nav::Screen;
-use super::piano_room::RoomMsg;
 use super::piano_room::midi_play::{Event, FilePlay, Out, Schedule};
 use super::piano_room::sound::{FROM_CHORDS, RoomLink};
 use super::scoped::Scoped;
@@ -184,6 +183,12 @@ pub enum SuperMsg {
     Play(u64),
     /// A row made a new part.
     ToPart(u64),
+    /// In the piano room: the loop's chords made a part; a part played, deleted.
+    LoopPart,
+    PlayPart(u64),
+    DeletePart(u64),
+    /// No chord (see [`Tangents::super_off`]).
+    Off,
     Structure(StructureMsg),
 }
 
@@ -376,7 +381,7 @@ impl Tangents {
     }
 
     pub(super) fn super_key(&self) -> (u8, String) {
-        if self.super_in_room() { (self.room.root, self.room.scale.clone()) } else { self.studio.key() }
+        if self.super_in_room() { self.room.sheet_key() } else { self.studio.key() }
     }
 
     /// Quarters a minute, and a beat's and a bar's length in quarters.
@@ -420,6 +425,11 @@ impl Tangents {
         self.report(r);
     }
 
+    /// The scale an edge held keeps (it was pressed at).
+    pub(super) fn super_edge_scale(&self) -> Option<f32> {
+        self.super_ui.edge.as_ref().map(|e| e.per_beat)
+    }
+
     /// The rows as shown: without any, an empty first one (made when a chord is dropped in it).
     pub(super) fn super_rows(&self) -> Vec<Progression> {
         let rows = &self.super_meta().progressions;
@@ -446,6 +456,15 @@ impl Tangents {
     pub(super) fn super_lit(&self) -> Option<Abs> {
         match &self.super_ui.solo {
             Some(s) => s.chord().cloned(),
+            None if self.room_looped() => {
+                // (By hand what is chosen, whether it is in yet or not.)
+                let s = self.room.line_on().and_then(|_| self.room.sounding());
+                let voicing = self.super_meta().chords.voicing;
+                match s {
+                    Some(s) => s.pick.as_ref().and_then(|p| p.absolute(s.root, &s.mode, voicing)),
+                    None => self.room.moves.hand.shown().pick.as_ref().and_then(|p| p.abs.clone()),
+                }
+            }
             None if self.super_in_room() => None,
             None => self.chosen_abs(),
         }
@@ -474,6 +493,9 @@ impl Tangents {
         if let Some(s) = &self.super_ui.solo {
             return s.row.map(|r| (r, s.beat()));
         }
+        if self.super_in_room() {
+            return self.room.line_beat();
+        }
         let (line, beat) = self.sections.play.as_ref().filter(|p| !p.preview).and_then(|p| p.row_now())?;
         let beats = match line {
             Line::Row(id) => self.super_row(id)?.beats(),
@@ -485,7 +507,8 @@ impl Tangents {
 
     /// Whether `line` plays or is about to.
     pub(super) fn super_line_on(&self, line: Line) -> bool {
-        self.super_ui.solo.as_ref().is_some_and(|s| s.row == Some(line)) || self.row_driving() == Some(line)
+        let driving = if self.super_in_room() { self.room.line_on() } else { self.row_driving() };
+        self.super_ui.solo.as_ref().is_some_and(|s| s.row == Some(line)) || driving == Some(line)
     }
 
     /// `line` as a section of the song's (see `sections::ROW_PART`; none: it is gone, or has
@@ -788,7 +811,7 @@ impl Tangents {
             SuperMsg::RenamePart(id) => {
                 if let Some(s) = self.super_meta().sections.iter().find(|s| s.id == id) {
                     self.super_ui.renaming = Some((Line::Part(id), s.name.clone()));
-                    return keys::select_all_in(keys::MAIN_ROOT, NAME_ID);
+                    return keys::select_all_in(if self.super_in_room() { keys::SUPER_ROOT } else { keys::MAIN_ROOT }, NAME_ID);
                 }
             }
             SuperMsg::Name(n) => {
@@ -815,9 +838,13 @@ impl Tangents {
             }
             SuperMsg::Play(id) => self.super_play(Line::Row(id)),
             SuperMsg::Structure(m) => return self.structure_msg(m),
+            SuperMsg::LoopPart => self.room_new_part(),
+            SuperMsg::PlayPart(id) => self.super_play(Line::Part(id)),
+            SuperMsg::DeletePart(id) => self.super_delete_part(id),
+            SuperMsg::Off => self.super_off(),
             SuperMsg::ToPart(id) => {
-                if let Some(s) = self.line_section(Line::Row(id)).filter(|_| !self.super_in_room()) {
-                    let (_, name) = self.new_part(s.beats, s.steps);
+                if let Some(s) = self.line_section(Line::Row(id)) {
+                    let name = self.super_new_part(&s);
                     self.status = Some((format!("{} is part {name}", s.name), Instant::now()));
                 }
             }
@@ -894,6 +921,7 @@ impl Tangents {
         match m {
             ChordMsg::Inversion(i) => field.inversion = i,
             ChordMsg::Voicing(v) => field.voicing = v,
+            ChordMsg::Rule(r) => field.rule = r,
             _ => return,
         }
         p.set_chords(field);
@@ -940,7 +968,6 @@ impl Tangents {
     fn super_key_msg(&mut self, k: KeyMsg) -> Task<Message> {
         let names = scales::mode_names();
         let (root, mode) = self.super_key();
-        let set = |room: bool, m: Message, r: RoomMsg| if room { Message::Room(r) } else { m };
         let room = self.super_in_room();
         match k {
             KeyMsg::Toggle => {
@@ -955,10 +982,20 @@ impl Tangents {
                 self.super_ui.look.key_view = p;
                 self.keep_super_look();
             }
-            KeyMsg::Root(r) if r % 12 != root => return self.update(set(room, Message::SetRoot(r % 12), RoomMsg::Root(r % 12))),
+            KeyMsg::Root(r) if r % 12 != root => {
+                if room {
+                    self.room_sheet_key((r % 12, mode));
+                } else {
+                    return self.update(Message::SetRoot(r % 12));
+                }
+            }
             KeyMsg::Mode(i) => {
                 if let Some(m) = names.get(i).filter(|m| **m != mode) {
-                    return self.update(set(room, Message::SetMode((*m).into()), RoomMsg::Scale((*m).into())));
+                    if room {
+                        self.room_sheet_key((root, (*m).into()));
+                    } else {
+                        return self.update(Message::SetMode((*m).into()));
+                    }
                 }
             }
             KeyMsg::StepRoot(by) => return self.super_key_msg(KeyMsg::Root(key_panel::step_root(root, by))),
@@ -1116,15 +1153,40 @@ impl Tangents {
     // ---- sound -----------------------------------------------------------------------------
 
     /// A chord clicked.
-    fn super_choose(&mut self, a: Abs) {
+    pub(super) fn super_choose(&mut self, a: Abs) {
         self.super_ui.last = Some(a.clone());
         self.super_ui.dwell = None;
         self.super_ui.solo = None;
         if self.super_in_room() {
-            self.super_strike(a);
+            let looped = self.room_looped();
+            if looped {
+                self.room_chord(a.clone());
+            }
+            // (Over a loop that plays, the loop says it.)
+            if !looped || !self.room.looping() {
+                self.super_strike(a);
+            }
         } else {
             self.chord_click(ChordMsg::Abs(a), true);
         }
+    }
+
+    /// "off": no chord; in the piano room the loop as it was played.
+    fn super_off(&mut self) {
+        self.super_ui.solo = None;
+        if self.super_in_room() {
+            self.room_off();
+        } else {
+            let _ = self.update(Message::Chords(ChordMsg::Pick(None)));
+        }
+    }
+
+    /// Whether "off" is what is chosen, and can be (in the piano room there has to be a loop).
+    pub(super) fn super_is_off(&self) -> (bool, bool) {
+        if self.super_in_room() {
+            return (self.room_is_off() && self.super_ui.solo.is_none(), self.room_looped());
+        }
+        (self.sounding_pick().is_none() && self.row_driving().is_none() && self.part_playing().is_none(), true)
     }
 
     /// `a` struck once, for about a beat as a preview is.
@@ -1166,6 +1228,11 @@ impl Tangents {
 
     /// `line` plays, or stops if it does.
     pub(super) fn super_play(&mut self, line: Line) {
+        if self.room_looped() {
+            self.super_ui.solo = None;
+            self.room_line(line);
+            return;
+        }
         if self.super_line_on(line) {
             self.super_silence();
             return;
@@ -1392,6 +1459,8 @@ impl Tangents {
                     let _ = self.super_msg(SuperMsg::Key(KeyMsg::Toggle));
                 }
                 "structures" => self.look_structures(""),
+                // (In the piano room: what is over the loop.)
+                "loop-part" => self.room_new_part(),
                 "rename" => {
                     let Some(id) = self.super_rows().first().map(|r| r.id) else { return false };
                     let _ = self.super_msg(SuperMsg::Rename(id));

@@ -103,6 +103,7 @@ pub mod matrix;
 mod matrix_view;
 pub mod super_matrix;
 mod super_panel;
+mod super_parts;
 mod super_played;
 mod super_structures;
 mod super_view;

@@ -48,6 +48,7 @@ pub mod library_view;
 pub mod code_play;
 pub mod doc;
 mod metronome;
+pub mod moves;
 pub mod midi_play;
 mod panel;
 pub mod place;
@@ -155,6 +156,8 @@ pub enum RoomMsg {
     Scale(String),
     /// The snap switches (true: pressed; the release does nothing): notes played live, a file's.
     SnapLive(bool),
+    /// "Follow chord sheet" switched (see `moves`).
+    FollowSheet(bool),
     SnapFile(bool),
     /// The hatching switches (true: pressed; the release does nothing): the piano's, the floor's.
     HatchPiano(bool),
@@ -443,6 +446,8 @@ pub struct RoomState {
     pub replay: Option<FilePlay>,
     wheel_at: Option<Instant>,
     pub loaded: Option<String>,
+    /// What the chord sheet makes of the bars looped (see `moves`).
+    pub moves: moves::Moves,
     epoch: Instant,
     /// Time & key (see `metronome`): the signature, the metronome on, its click's level, its
     /// place on the floor (all kept), where its clock's bar 1 is (the room's clock), the bars
@@ -499,7 +504,7 @@ pub struct RoomState {
     /// A project being made from the bars chosen (see `made`).
     pub making: Option<handover::Making>,
     /// The project's player is left playing while the editor opens the project (see `handover`).
-    pub handing: bool,
+    pub handing: Option<f64>,
     /// The sound and look & feel presets (see `presets`).
     pub presets: presets::Presets,
 }
@@ -593,6 +598,7 @@ impl RoomState {
             replay: None,
             wheel_at: None,
             loaded: None,
+            moves: moves::Moves::default(),
             epoch: Instant::now(),
             meter: saved.and_then(|s| s.meter).filter(|m| (1..=12).contains(&m.0) && metronome::DENOMINATORS.contains(&m.1)).unwrap_or(metronome::METER),
             metronome: saved.is_some_and(|s| s.metronome),
@@ -626,7 +632,7 @@ impl RoomState {
             roll_colours: saved.is_some_and(|s| s.roll_colours),
             to_main: false,
             making: None,
-            handing: false,
+            handing: None,
             presets: presets::Presets::default(),
         }
     }
@@ -684,7 +690,8 @@ impl RoomState {
 
     /// What the code plays now (its text, tempo, the room's key).
     pub fn code_setup(&self) -> code_play::Setup {
-        code_play::Setup { text: self.code.text.clone(), bpm: self.code.bpm, root: self.root, scale: self.scale.clone() }
+        let (root, scale) = self.key_now();
+        code_play::Setup { text: self.code.text.clone(), bpm: self.code.bpm, root, scale }
     }
 
     /// Something plays back: a file not paused, or the code.
@@ -699,7 +706,8 @@ impl RoomState {
 
     /// The snap maps now (live, file): the room's scale's where its switch is on.
     pub fn snap_maps(&self) -> (Option<[u8; 128]>, Option<[u8; 128]>) {
-        let map = crate::model::harmony::snap_map(self.root, &self.scale);
+        let (root, scale) = self.key_now();
+        let map = crate::model::harmony::snap_map(root, &scale);
         (self.snap_live.then_some(map), self.snap_file.then_some(map))
     }
 
@@ -794,7 +802,7 @@ impl RoomState {
     pub fn note_rgb(&self, pitch: u8, mode: Mode) -> iced::Color {
         match self.note_scale {
             Some(s) => {
-                let [r, g, b] = s.rgb((pitch + 12 - self.root % 12) % 12);
+                let [r, g, b] = s.rgb((pitch + 12 - self.home_key().0 % 12) % 12);
                 iced::Color::from_rgb(r, g, b)
             }
             None => self.colour(RoomColour::Note, mode).0,
@@ -940,16 +948,14 @@ impl Tangents {
             RoomMsg::Floor(i) => self.room_floor(i),
             RoomMsg::Root(r) => {
                 self.view.popup = None;
-                self.room.root = r % 12;
-                self.room_key_changed();
+                self.room_key_by_hand(Some(r), None);
             }
             RoomMsg::Scale(m) => {
                 self.view.popup = None;
-                if crate::model::scales::is_mode(&m) {
-                    self.room.scale = m;
-                }
-                self.room_key_changed();
+                self.room_key_by_hand(None, Some(m));
             }
+            RoomMsg::FollowSheet(true) => self.room_follow_sheet(),
+            RoomMsg::FollowSheet(false) => {}
             RoomMsg::SnapLive(true) => {
                 self.room.snap_live = !self.room.snap_live;
                 self.room_key_changed();
@@ -1171,6 +1177,8 @@ impl Tangents {
         self.room.schedule = None;
         (self.room.timed, self.room.file_grid) = (None, grid::Regions::default());
         (self.room.view, self.room.loaded) = (None, None);
+        self.room.moves = moves::Moves::default();
+        self.room.link.set_moves(None);
         (self.room.regions, self.room.live_regions, self.room.click) = (grid::Regions::default(), None, None);
         self.room_save_prefs();
     }
@@ -1236,6 +1244,7 @@ impl Tangents {
         self.room_capture_tick(now);
         self.room_found_tick();
         self.room_glide(now);
+        self.room_moves(false);
         self.room_click_sync();
         self.room_making_tick();
         let r = &mut self.room;
@@ -1319,7 +1328,8 @@ impl Tangents {
         let rate = r.speed();
         let file_t = r.file.as_ref().map(|f| f.position() / rate);
         let ahead: Vec<Ahead> = if r.file.is_some() && r.roll_mod != RollMod::Off {
-            r.ahead.iter().map(|a| Ahead { on: a.on / rate, off: a.off / rate, sound: a.sound / rate, ..*a }).collect()
+            let heard = |a: &Ahead| if a.pitch < 0.0 { a.pitch } else { f32::from(r.heard(a.pitch as u8, a.on, a.off)) };
+            r.ahead.iter().map(|a| Ahead { pitch: heard(a), on: a.on / rate, off: a.off / rate, sound: a.sound / rate, ..*a }).collect()
         } else {
             Vec::new()
         };
@@ -1477,12 +1487,13 @@ impl Tangents {
 
     fn room_typed(&mut self, code: Code, repeat: bool) {
         use crate::app::computer_keys::{KeyAct, act, pitch};
+        let (root, scale) = self.room.key_now();
         let r = &mut self.room;
         match act(code) {
             None => {}
             Some(KeyAct::Note { .. } | KeyAct::Octave(_)) if repeat => {}
             Some(KeyAct::Note { octave, step }) => {
-                let Some(pitch) = pitch(r.root, &r.scale, r.feel.octave + octave, step) else { return };
+                let Some(pitch) = pitch(root, &scale, r.feel.octave + octave, step) else { return };
                 if r.typed.iter().any(|t| t.0 == code) {
                     return;
                 }
@@ -1492,7 +1503,7 @@ impl Tangents {
             }
             Some(a) => {
                 r.feel.step(a);
-                self.status = Some((r.feel.words(r.root), Instant::now()));
+                self.status = Some((r.feel.words(root), Instant::now()));
             }
         }
     }
@@ -1558,6 +1569,7 @@ impl Tangents {
         f.set_speed(self.room.speed());
         self.room.file = Some(f);
         self.room_apply_loop();
+        self.room_moves_again();
     }
 
     /// The pane shows the file's notes up to where it is, as if heard (those sounding there
@@ -1773,6 +1785,7 @@ impl Tangents {
             strip: self.room_strip_on(),
             gaps: self.room_gaps(),
             colours: self.room_note_colours(),
+            lane: self.room_lane(),
         };
         let roll: Element<'_, roll::RollInput> = canvas(view).width(Length::Fill).height(r.roll_h).into();
         let corner = container(crate::ui::shift::shift(self.room_roll_corner(), if ui < 0.5 { -1.0e5 } else { 0.0 }, ui < 0.5)).padding(Padding { left: 16.0, bottom: 6.0, ..Padding::ZERO }).align_bottom(r.roll_h);
@@ -1895,6 +1908,7 @@ impl Tangents {
     /// `piano-room:open:<midi|file|code|captures>` (a source's drawer open),
     /// `piano-room:found`, `piano-room:found-loop` (free playing, its bars found; two chosen),
     /// `piano-room:make` (a tune on the metronome's bars, two chosen: "make project"),
+    /// `piano-room:chords` (the same with a chord of the chord sheet over each of them),
     /// `piano-room:making` (the project on its way), `piano-room:made` (it took over: the editor).
     /// The presets' choosers: see `presets::look_room_presets`.
     pub(super) fn look_room(&mut self, what: &str) -> bool {
@@ -1993,6 +2007,7 @@ impl Tangents {
                 (self.room.band, self.room.band_file) = (Some((a, b)), self.room.shows_file());
                 return true;
             }
+            "piano-room:chords" => return self.look_room_make("piano-room:make") && self.look_room_chords(),
             "piano-room:make" | "piano-room:making" | "piano-room:made" => return self.look_room_make(what),
             "piano-room:captures" => {
                 let made = |name: &str, secs: f64, notes: usize| capture::Entry { path: std::path::PathBuf::from(format!("/look/{name}.jsonl")), name: format!("{name} · {} · {notes} notes", panel::clock(secs)), secs, notes };

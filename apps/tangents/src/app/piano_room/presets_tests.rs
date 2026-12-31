@@ -265,6 +265,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("Floor", "look"),
     ("Root", "not: the card's key"),
     ("Scale", "not: the card's key"),
+    ("FollowSheet", "not: the card's key"),
     ("SnapLive", "not: the card's key"),
     ("SnapFile", "not: a source (file)"),
     ("HatchPiano", "look"),

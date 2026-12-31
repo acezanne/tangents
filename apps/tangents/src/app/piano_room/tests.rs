@@ -889,6 +889,7 @@ fn the_playhead_drags_anywhere_across_and_is_kept() {
     // The playhead's grab zone wins over the pane's.
     use iced::widget::canvas::Program as _;
     let view = super::roll::RollView {
+        lane: None,
         notes: Vec::new(),
         head: 0.0,
         zoom: 60.0,

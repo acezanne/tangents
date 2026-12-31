@@ -105,7 +105,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("super_view.rs", "controls::toggle(", 3, "ui only: the chord sheet's grid lit by the notes held, its bright fills and dimming of off-scale chords"),
     ("super_view.rs", "group_padded(", 1, "ui only: the chord sheet's columns' order"),
     ("wall/view.rs", "controls::group(", 1, "ui only: which plugins' editors the plugin wall shows (instruments, fx or both)"),
-    ("super_panel.rs", "controls::group(", 2, "ui only: the chord sheet's columns' first root, and its names' colour (auto, high contrast, fixed)"),
+    ("super_panel.rs", "controls::group(", 3, "ui only: the chord sheet's columns' first root, and its names' colour (auto, high contrast, fixed); in the piano room, how a chord takes the loop's notes along, a setting of its own document, where nothing can be automated"),
     ("super_panel.rs", "controls::group_sm(", 1, "ui only: the chord sheet's names' weights"),
     ("super_panel.rs", "slider(", 1, "ui only: the chord sheet's display options (dimming, shades, font size, dark tint, flip threshold; kept in the prefs)"),
     ("key_panel.rs", "controls::group_sm(", 2, "ui only: what the panel chooses, the project's key or a modulation; the key's notes on a staff or as tablature (the chord sheet's narrow form)"),
