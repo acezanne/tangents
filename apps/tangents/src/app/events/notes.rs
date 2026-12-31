@@ -205,7 +205,7 @@ impl Tangents {
     /// The menu's notes entries: the loop's notes on a new piano roll instrument (`into` none)
     /// or in place of piano roll instrument `into`'s; or so its knocks. One undo step.
     pub(in crate::app) fn events_notes_apply(&mut self, into: Option<TrackId>, knocks: bool) {
-        let Some(r) = self.events.region else { return };
+        let Some(r) = self.events_sel() else { return };
         self.events.menu = false;
         let (notes, part) = self.events_notes_part(r, knocks);
         if notes.is_empty() {
@@ -352,7 +352,7 @@ impl Tangents {
         use super::super::Message;
         use super::EventsMsg;
         use crate::ui::menu::item;
-        let Some(r) = self.events.region else { return Vec::new() };
+        let Some(r) = self.events_sel() else { return Vec::new() };
         let m = |e: EventsMsg| Message::Events(e);
         // While a part plays: where the curves (and with a new part the chords) go.
         let mut items = self.events_scope_items(r);

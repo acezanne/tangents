@@ -19,6 +19,8 @@ pub(super) fn rig() -> Tangents {
     field.timing = crate::model::chords::Timing::Now;
     a.projects.set_chords(field);
     a.events.fake_secs = Some(0.0);
+    // Idle time shown: the lane's time is the capture's (hidden: see `span::tests`).
+    a.events.prefs.idle = true;
     // The key set up above is kept too: let it go.
     a.events.mem.chords.ring.clear();
     at(&mut a, 0.0);
@@ -36,11 +38,11 @@ pub(super) fn at(a: &mut Tangents, b: f64) {
     a.events_tick();
 }
 
-fn pick(a: &mut Tangents, degree: Option<usize>) {
+pub(super) fn pick(a: &mut Tangents, degree: Option<usize>) {
     let _ = a.update(Message::Chords(ChordMsg::Pick(degree.map(|d| (d, Kind::Triad)))));
 }
 
-fn lane(a: &mut Tangents, i: LaneInput) {
+pub(super) fn lane(a: &mut Tangents, i: LaneInput) {
     let _ = a.update(Message::Events(EventsMsg::Lane(i)));
 }
 
@@ -200,7 +202,7 @@ fn idle_capture_makes_nothing_new_to_show_and_asks_for_no_frames() {
 const DEV: u8 = 5;
 
 /// The device plays `bytes`, kept at song beat `b` (the tick drains it).
-fn midi(a: &mut Tangents, b: f64, bytes: &[u8]) {
+pub(super) fn midi(a: &mut Tangents, b: f64, bytes: &[u8]) {
     a.events.log.hear(DEV, bytes);
     at(a, b);
 }
@@ -505,7 +507,7 @@ fn chord_control(a: &mut Tangents, p: crate::model::chord_params::ChordParam, in
 }
 
 /// The depth swept down and the rule stepped, over song beats 4 to 8.
-fn move_chord_settings(a: &mut Tangents) {
+pub(super) fn move_chord_settings(a: &mut Tangents) {
     use crate::app::bind::BoundInput;
     use crate::model::chord_params::ChordParam;
     use crate::model::chords::Rule;
@@ -518,6 +520,7 @@ fn move_chord_settings(a: &mut Tangents) {
     depth(a, KnobInput::End);
     at(a, 6.0);
     chord_control(a, ChordParam::Rule, BoundInput::Pick(1), ChordMsg::Rule(Rule::Shift));
+    at(a, 8.0);
     at(a, 10.0);
 }
 
@@ -702,6 +705,8 @@ fn the_wheel_over_the_drawn_lane_scrolls_it_back() {
     };
     l.step("size=1440x900").unwrap();
     l.step("msg=events").unwrap();
+    // (With idle time left out all of it fits.)
+    let _ = l.app.update(Message::Events(EventsMsg::Idle));
     let mut hit = Vec::new();
     for y in (100..=200).step_by(10) {
         l.step(&format!("wheel=900,{y},3")).unwrap();

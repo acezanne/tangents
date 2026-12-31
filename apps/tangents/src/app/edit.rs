@@ -73,6 +73,7 @@ impl Tangents {
                 Focus::Notes | Focus::Roll => self.view.selection.clear(),
                 Focus::Autos => self.view.focus = Focus::Notes,
             }
+            self.events_offer_escape();
         }
     }
 
@@ -106,7 +107,9 @@ impl Tangents {
             Message::Undo | Message::Redo => self.history(matches!(message, Message::Redo)),
             Message::Escape => self.escape(),
             Message::Enter if self.rec_lane_enter() || self.sections_enter() => {}
-            Message::Enter if self.view.editor == Editor::Canvas => self.finish_curve(),
+            Message::Enter if self.view.editor == Editor::Canvas && self.curve_open() => self.finish_curve(),
+            // The events lane's selection applied (see `events::span`).
+            Message::Enter if self.events_enter() => {}
             // Enter with nothing to end, in another editor.
             Message::Enter => {}
             Message::SetEditor(e) => self.set_editor(e),
@@ -447,7 +450,7 @@ impl Tangents {
     fn set_key(&mut self, root: Option<u8>, mode: Option<String>) {
         let (r0, m0) = self.studio.key();
         let (root, mode) = (root.unwrap_or(r0), mode.unwrap_or(m0));
-        let before = self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding());
+        let before = self.hand_sounding();
         self.rendered_action("key", |s, k| s.set_key(k, root, &mode));
         // A modulation to what is the project's key now is none.
         if self.projects.meta.chords.key.as_ref() == Some(&self.studio.key()) {
