@@ -5,7 +5,7 @@
 //! Notes keep everything (velocity, release velocity, which carries a hit's variation, and the
 //! channel, which is the layer) and their manual timing offsets. A note across the cut is two
 //! notes, one each side (struck again at the new start: nothing reaches past the arrangement's
-//! end); a drum hit across it is cut at the end. A piano roll part's clip plays its own window
+//! end), but one struck a hair before the new start lands on it whole; a drum hit across it is cut at the end. A piano roll part's clip plays its own window
 //! and is turned by its start instead (see `app::parts`), so it is left alone here; the rendered
 //! and generated layers are the app's to render again.
 
@@ -60,6 +60,8 @@ impl Studio {
             return Ok(());
         }
         let nudges = self.nudges_of(clip);
+        // How far before the new start a note was struck for it: a quarter of a sixteenth.
+        let early = self.ticks_per_bar() / 64;
         let indices: Vec<usize> = hand.iter().map(|h| h.0).collect();
         self.merged(key, "midi.note_delete", &json!({"clip": clip.0, "indices": indices}))?;
         // The old places' offsets cleared, the new ones given them (the first piece's).
@@ -70,7 +72,9 @@ impl Studio {
             }
         }
         for &(_, pitch, velocity, release, ch, start, length) in &hand {
-            for (k, (s, l)) in rotate::turned_note(start, length, off, len, split).into_iter().enumerate() {
+            let pieces =
+                if split { rotate::turned_hand(start, length, off, len, early) } else { rotate::turned_note(start, length, off, len, false) };
+            for (k, (s, l)) in pieces.into_iter().enumerate() {
                 let p = json!({
                     "clip": clip.0, "pitch": pitch, "start_ticks": s, "length_ticks": l.max(1),
                     "velocity": velocity, "channel": ch, "release_velocity": release,

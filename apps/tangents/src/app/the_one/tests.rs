@@ -452,3 +452,69 @@ fn a_tangent_drawn_by_hand_clear_of_the_cut_turns_with_its_shape() {
     let err = (0..n).map(|j| (after[j] - before[(j + k) % n]).abs()).fold(0.0, f32::max);
     assert!(err < 0.02, "turned with its shape ({err})");
 }
+
+/// A key played for the beat but a hair ahead of it is one strike on the new 1, not a blip at
+/// the end and a second strike.
+#[test]
+fn a_key_struck_a_hair_early_is_one_note_on_the_new_1() {
+    let mut a = app();
+    let clip = a.studio.instruments()[0].clip;
+    a.studio.action("note", |s, k| s.add_note(k, &NoteKey { pitch: 64, start: 3 * Q - 2, length: Q / 4 })).unwrap();
+    one(&mut a, 3 * Q);
+    assert!(a.status.is_none(), "{:?}", a.status);
+    let got: Vec<NoteKey> = a.studio.hand_notes_of(clip).into_iter().map(|n| n.0).filter(|n| n.pitch == 64).collect();
+    assert_eq!(got, vec![NoteKey { pitch: 64, start: 0, length: Q / 4 - 2 }]);
+}
+
+/// Linked bars drawn with the brush: the ink makes notes longer and shorter, some ringing past
+/// their bar's end.
+fn inked(bars: usize) -> Tangents {
+    use crate::model::ink::{Ink, Target};
+    let mut a = app();
+    a.studio.action("bars", |s, k| s.set_bars(k, bars as i64)).unwrap();
+    let pts = [(0.0, -3.0), (0.7, 1.0), (1.3, 1.2), (2.2, 5.0), (3.1, 0.6), (4.0, 0.9)];
+    let shapes = (0..bars).map(|b| {
+        let pts: Vec<(f64, f64)> = pts.iter().map(|&(t, d)| (t + 4.0 * b as f64, d)).collect();
+        let speed = vec![0.4, -0.7, 0.2, -0.9, -0.3, 0.6, -0.8, 0.9];
+        Shape { ink: Some(Box::new(Ink { speed, amount: 1.0, nib: Some(135.0), aspect: 0.16, target: Target::Length })), ..line(0, &pts) }
+    });
+    a.edit_shapes("shapes", shapes.collect());
+    a.status = None;
+    a.sync();
+    a
+}
+
+/// Brush strokes turn at any grid place, also through a note, and again when turned already.
+/// Every note starts where it did; only one at an end of the arrangement may differ in length.
+#[test]
+fn brush_strokes_turn_at_every_grid_place_and_again() {
+    let mut a = inked(2);
+    let len = a.studio.total_ticks();
+    let played = |a: &Tangents| -> Vec<NoteKey> {
+        let mut v: Vec<NoteKey> = a.studio.rendered().into_iter().map(|r| r.key).collect();
+        v.sort_by_key(|n| (n.start, n.pitch, n.length));
+        v
+    };
+    assert!(played(&a).iter().any(|n| n.end() == len) && played(&a).iter().any(|n| n.length % (Q / 4) != 0), "the ink shows");
+    for off in (1..len * 4 / Q).map(|k| k * Q / 4) {
+        let before = played(&a);
+        one(&mut a, off);
+        let why = a.status.take().map(|s| s.0).unwrap_or_default();
+        assert!(!why.starts_with("can't"), "{off}: {why}");
+        let after = played(&a);
+        for n in &before {
+            let start = crate::model::rotate::turned(n.start, off, len);
+            let Some(now) = after.iter().find(|m| (m.start, m.pitch) == (start, n.pitch)) else {
+                // The rest of a note the old end cut: one with its beginning again.
+                assert!(n.start == 0 && after.iter().any(|m| m.pitch == n.pitch && m.start < start && m.end() >= start), "{off}: {n:?} is gone");
+                continue;
+            };
+            let at_an_end = n.end() == len || start + n.length > len;
+            assert!(at_an_end || now.length == n.length, "{off}: {n:?} became {now:?}");
+        }
+        if off % (3 * Q / 4) != 0 {
+            let _ = a.update(Message::Undo);
+            assert_eq!(played(&a), before, "undo");
+        }
+    }
+}

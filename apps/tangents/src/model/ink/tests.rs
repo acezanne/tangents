@@ -155,3 +155,29 @@ fn shapes_without_ink_keep_their_json_and_ink_round_trips() {
     assert!(!text.contains("target"), "the default target is not written");
     assert_eq!(serde_json::from_str::<Shape>(&text).unwrap(), inked);
 }
+
+/// A stroke that goes round the arrangement's end has its ink on both sides of it, and a note
+/// held across the end is as long, both sides together, as where the stroke lies inside.
+#[test]
+fn ink_reaches_past_the_end_of_a_stroke_that_goes_round() {
+    let total = 4 * Q;
+    let grid = crate::model::grid::Steps::per_cycle(crate::model::grid::CYCLE / (Q / 4));
+    let ink = Ink { speed: vec![-0.9, -0.6, -0.8, -0.5], amount: 1.0, nib: None, aspect: 1.0, target: Target::Length };
+    let at = |t: f64| {
+        let pts = [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (1.75, 2.0)];
+        Shape { ink: Some(Box::new(ink.clone())), ..Shape::new(0, pts.iter().map(|&(x, d)| Anchor::corner(Pt::new(x + t, d))).collect()) }
+    };
+    let play = |s: &Shape| {
+        let keys: Vec<NoteKey> = render(std::slice::from_ref(s), &ScaleMap::new(0, "major"), grid, total).into_iter().map(|r| r.key).collect();
+        express(s, &keys, total)
+    };
+    let inside = play(&at(0.0));
+    let round = |t: f64| play(&Shape { wrap: true, ..at(t) });
+    let sum = |v: &[NoteKey], pitch: u8| v.iter().filter(|n| n.pitch == pitch).map(|n| n.length).sum::<i64>();
+    // The end between the two notes, in the first near its start, and past what the ink leaves.
+    for t in [3.0, 3.75, 3.25] {
+        let v = round(t);
+        assert!(inside.iter().all(|n| sum(&v, n.pitch) == n.length), "{t}: {inside:?} {v:?}");
+    }
+    assert_eq!(round(3.75).len(), 2 + usize::from(sum(&inside, 48) > Q / 4));
+}

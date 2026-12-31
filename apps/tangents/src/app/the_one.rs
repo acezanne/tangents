@@ -10,10 +10,12 @@
 //!   moved whole; one across the cut is kept twice, once each side (itself and a copy at the
 //!   end, each standing out past the arrangement's start or end where it is silent; see
 //!   `model::rotate::turned_shapes`), so every shape stays editable as drawn. A note held across
-//!   the cut is two notes, one each side (nothing reaches past the arrangement's end);
+//!   the cut is two notes, one each side (nothing reaches past the arrangement's end; one that
+//!   only rings on past it, by its ink or a length of its own, stops there, and the status
+//!   line says so);
 //! - **hand-drawn notes and drum hits** of every instrument and drum track, with velocity,
-//!   variation and manual timing (`Studio::turn_notes`); a note across the cut is split, a hit
-//!   cut at the end;
+//!   variation and manual timing (`Studio::turn_notes`); a note across the cut is split (one
+//!   struck a hair before it lands on it whole), a hit cut at the end;
 //! - **automation lanes** of every track (`Studio::turn_lanes`), to the sample;
 //! - **piano roll parts and audio loops**: their start (see `parts`), so no notes or audio
 //!   move; a piano roll take kept whole lets go (its notes are the track's own, turned);
@@ -64,15 +66,50 @@
 
 use super::Tangents;
 use crate::model::matrix::{self, Matrix, Source};
-use crate::model::notes::NoteKey;
 use crate::model::rotate;
 use crate::model::settings::{self, Detail, Details};
 use crate::model::shapes::Shape;
 use soundcraft_engine::model::TrackId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 type Res<T> = Result<T, String>;
+
+/// Rendered notes as compared: (instrument, start, pitch, length).
+type Played = BTreeSet<(usize, i64, u8, i64)>;
+
+/// `notes` with those that meet at `seam` on one pitch as one: the halves of a held note the
+/// arrangement's old end cut.
+fn healed(notes: &Played, seam: i64) -> Played {
+    let mut out = notes.clone();
+    for &(inst, start, pitch, length) in notes.iter().filter(|n| n.1 + n.3 == seam) {
+        let rest = notes.iter().find(|n| (n.0, n.1, n.2) == (inst, seam, pitch));
+        if let Some(rest) = rest {
+            out.remove(&(inst, start, pitch, length));
+            out.remove(rest);
+            out.insert((inst, start, pitch, length + rest.3));
+        }
+    }
+    out
+}
+
+/// How many notes of `want` ring past the new end (`len`) and are cut there in `got`; none if
+/// anything else differs than that and notes that ring on over `seam`, where the old end was.
+fn tails_cut(want: &Played, got: &Played, seam: i64, len: i64) -> Option<usize> {
+    let mut longer: Vec<_> = got.difference(want).collect();
+    let mut cut = 0;
+    for &(inst, start, pitch, length) in want.difference(got) {
+        let rings_on = |g: &&(usize, i64, u8, i64)| (g.0, g.1, g.2) == (inst, start, pitch) && start + length == seam && g.3 > length;
+        if let Some(i) = longer.iter().position(rings_on) {
+            longer.swap_remove(i);
+        } else if start == 0 && got.iter().any(|g| g.0 == inst && g.2 == pitch && g.1 + g.3 == len) {
+            cut += 1;
+        } else {
+            return None;
+        }
+    }
+    longer.is_empty().then_some(cut)
+}
 
 /// What the turn will set, worked out (and checked) before anything changes.
 struct Plan {
@@ -84,6 +121,8 @@ struct Plan {
     starts: Vec<(TrackId, i64)>,
     /// Audio one-shots: (track, new start in bars).
     shots: Vec<(TrackId, f64)>,
+    /// Notes that rang on past the new end, cut there (see [`Tangents::same_notes`]).
+    tails: usize,
 }
 
 impl Tangents {
@@ -124,6 +163,7 @@ impl Tangents {
             return;
         }
         let key = self.studio.gesture("make-the-1");
+        let tails = plan.tails;
         let r = self.turn_in(&key, plan);
         self.studio.end_gesture();
         if r.is_ok() {
@@ -142,6 +182,11 @@ impl Tangents {
             if self.status.is_none() {
                 self.status = Some(("physics re-solved".into(), std::time::Instant::now()));
             }
+        }
+        if tails > 0 && self.status.is_none() {
+            let what = if tails == 1 { "a note that rang".into() } else { format!("{tails} notes that rang") };
+            self.status =
+                Some((format!("{what} past the new end {}", if tails == 1 { "stops there" } else { "stop there" }), std::time::Instant::now()));
         }
         if self.player.is_playing() {
             // The session just handed over; the transport follows the music back.
@@ -185,10 +230,10 @@ impl Tangents {
         };
         let shapes = rotate::turned_shapes(&self.canvas.shapes, off_b, len_b, span);
         let tracks = self.turned_tracks(off, len)?;
-        self.same_notes(&shapes, &tracks, off, len)?;
+        let tails = self.same_notes(&shapes, &tracks, off, len)?;
         let matrix = self.turned_matrix(off_b, len_b)?;
         let (starts, shots) = self.turned_audio(off, len)?;
-        Ok(Plan { off, shapes, matrix, tracks, starts, shots })
+        Ok(Plan { off, shapes, matrix, tracks, starts, shots, tails })
     }
 
     /// Why the arrangement cannot be turned by `off` (see the module notes), if so.
@@ -274,27 +319,41 @@ impl Tangents {
     }
 
     /// Checks the turned shapes render the old notes turned (a held note across the cut in two).
-    fn same_notes(&self, shapes: &[Shape], tracks: &settings::Tracks, off: i64, len: i64) -> Res<()> {
-        let key = |n: &NoteKey, inst: usize| (inst, n.start, n.pitch, n.length);
-        let mut want: Vec<(usize, i64, u8, i64)> =
-            super::canvas::render_for(&self.studio, &self.canvas.shapes, self.view.grid, &self.projects.meta.tracks)
+    /// Only what the arrangement's end does to a note may differ, as nothing reaches past it:
+    /// two halves the old end made may be one note again, one that rang into it (by its ink or
+    /// a length of its own) may ring on, and one that rings past the new end is cut there.
+    /// Returns how many are.
+    fn same_notes(&self, shapes: &[Shape], tracks: &settings::Tracks, off: i64, len: i64) -> Res<usize> {
+        let both = |old: &[Shape], new: &[Shape]| -> (Played, Played) {
+            let played = |shapes: &[Shape], tracks: &settings::Tracks| super::canvas::render_for(&self.studio, shapes, self.view.grid, tracks);
+            let want = played(old, &self.projects.meta.tracks)
                 .iter()
                 .flat_map(|r| {
-                    rotate::turned_note(r.key.start, r.key.length, off, len, true)
-                        .into_iter()
-                        .map(move |(s, l)| key(&NoteKey { pitch: r.key.pitch, start: s, length: l }, r.inst))
+                    let (inst, pitch) = (r.inst, r.key.pitch);
+                    rotate::turned_note(r.key.start, r.key.length, off, len, true).into_iter().map(move |(s, l)| (inst, s, pitch, l))
                 })
                 .collect();
-        let mut got: Vec<(usize, i64, u8, i64)> =
-            super::canvas::render_for(&self.studio, shapes, self.view.grid, tracks).iter().map(|r| key(&r.key, r.inst)).collect();
-        want.sort_unstable();
-        want.dedup();
-        got.sort_unstable();
-        got.dedup();
-        if want != got {
-            return Err("a shape would play otherwise there (it stands out past the ends, or off its grid)".into());
+            (want, played(new, tracks).iter().map(|r| (r.inst, r.key.start, r.key.pitch, r.key.length)).collect())
+        };
+        let (want, got) = both(&self.canvas.shapes, shapes);
+        if want == got {
+            return Ok(0);
         }
-        Ok(())
+        // As the grid has them, without ink and lengths of their own: the same.
+        let bare = |v: &[Shape]| -> Vec<Shape> {
+            let mut v = v.to_vec();
+            for s in &mut v {
+                s.ink = None;
+                s.anchors.iter_mut().filter_map(|a| a.note.as_mut()).for_each(|m| m.len = None);
+            }
+            v
+        };
+        let seam = len - off;
+        let (a, b) = both(&bare(&self.canvas.shapes), &bare(shapes));
+        let same = a == b || healed(&a, seam) == healed(&b, seam);
+        let cut =
+            same.then(|| tails_cut(&want, &got, seam, len).or_else(|| tails_cut(&healed(&want, seam), &healed(&got, seam), seam, len))).flatten();
+        cut.ok_or_else(|| "a shape would play otherwise there (it stands out past the ends, or off its grid)".into())
     }
 
     /// The matrix turned: each curve by where its rows read it, each auto-automate loop by its
