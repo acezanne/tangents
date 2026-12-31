@@ -10,7 +10,7 @@
 //! instrument's `bend_x` and `bend_z` (and the height it was held at), one undo step; every note
 //! after that is pulled that way. The line over the contraption says so and clears it.
 //!
-//! UI state only (not saved): which track's contraption floats. It takes the floating object's
+//! Which track's contraption floats is kept with the project (see `contraption`). It takes the floating object's
 //! layer in the window's stack (see `object`), so the stack's shape never changes.
 
 use super::{Message, Tangents};
@@ -203,6 +203,7 @@ impl Tangents {
             inlay: theme::curve_ink(CurveColour::Pink),
             dark: theme::is_dark(),
             kick,
+            eye: &self.contraption.eye,
             on: |h| Message::Pop(PopMsg::Hand(h)),
         };
         let stored = bend != [0.0, 0.0];

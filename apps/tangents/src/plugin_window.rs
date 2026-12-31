@@ -234,6 +234,7 @@ impl Window {
                 // (The bar lies over its foot.)
                 room: [0.0, 0.0, 0.0, BAR_ROOM],
                 back: theme::background(),
+                eye: None,
                 on_hand: Msg::Hand,
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
             })

@@ -553,6 +553,25 @@ pub struct AutoView {
     pub no_gain: bool,
 }
 
+/// How a 3D view stands: turned (about the upright axis, tilted), panned, and from how far.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stand {
+    pub turn: [f32; 2],
+    pub pan: [f32; 2],
+    pub distance: f32,
+}
+
+/// The 3D view that floats over the window: whose it is (a track, and the slot of its insert; no
+/// slot: its instrument's), and how it stands (none: at home).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Floating {
+    pub track: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand: Option<Stand>,
+}
+
 /// The tangents file of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectFile {
@@ -662,6 +681,10 @@ pub struct ProjectFile {
     pub playing: Option<crate::model::structures::Line>,
     #[serde(default, skip_serializing_if = "is_start")]
     pub playhead: i64,
+    /// The 3D view that floated when it was left (tg-plate's, tg-workshop's or tg-pop's); it
+    /// floats again so (see `Tangents::float_again`). Not an undo step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floating: Option<Floating>,
     /// The linked copies of notes and drum hits (see `model::note_link`). Undoable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub note_links: Vec<crate::model::note_link::Group>,
@@ -874,6 +897,7 @@ impl ProjectFile {
             structures: Vec::new(),
             playing: None,
             playhead: 0,
+            floating: None,
             note_links: Vec::new(),
             lane_scratch: false,
             extract_grid: true,

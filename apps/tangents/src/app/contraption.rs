@@ -17,7 +17,8 @@
 //! **Presets** (tg-workshop's): the toolkit's own and the user's (see `crate::contraptions`);
 //! choosing one sets every parameter of the contraption in one undo step.
 //!
-//! What floats, the tab and the bench's part shown and the name being typed are UI state only (not saved).
+//! What floats and how it stands are kept with the project ([`Tangents::float_again`]); the tab and
+//! the bench's part shown and the name being typed are UI state only (not saved).
 
 use super::mixer::{MixMsg, Target};
 use super::plate_pad::PlatePad;
@@ -25,10 +26,11 @@ use super::{Message, Tangents};
 use crate::contraptions::{self, Saved};
 use crate::model::matrix::Target as Axis;
 use crate::model::mix::Channel;
-use crate::model::project::Prefs;
+use crate::model::project::{Floating, Prefs};
 use crate::model::theme::CurveColour;
 use crate::ui::contraption3d::{self, Hand, Handle, float, scene};
 use crate::ui::knob::{KnobEvent, KnobInput};
+use crate::ui::object3d::camera::Eye;
 use crate::ui::place_pad::Mark;
 use crate::ui::synth_pads::Which;
 use crate::ui::theme;
@@ -206,6 +208,8 @@ pub struct ContraptionState {
     pub open: Option<(TrackId, Option<usize>)>,
     /// Whose track that is: it floats there.
     pub whose: Whose,
+    /// How the floating view stands, tg-pop's too (one thing floats at a time).
+    pub eye: Eye,
     pub tab: PlateTab,
     pub bench: Bench,
     /// How far the app round it is dimmed, 0 … 1.
@@ -389,6 +393,34 @@ impl Tangents {
         let (t, slot) = self.contraption.open.filter(|_| self.con_here())?;
         let seat = Seat { ch: self.channel_of_track(t)?, slot };
         self.con_info(seat).map(|_| seat)
+    }
+
+    /// The 3D view that floats now: a contraption's or tg-pop's.
+    pub(super) fn floating_now(&self) -> Option<Floating> {
+        let (track, slot) = match self.con_seat() {
+            Some(_) => self.contraption.open?,
+            None => (self.pop_track()?, None),
+        };
+        Some(Floating { track: track.0, slot, stand: self.contraption.eye.now() })
+    }
+
+    /// The project just opened: the 3D view it was left with floats again, as it stood (its
+    /// device since gone: none does).
+    pub(super) fn float_again(&mut self) {
+        (self.contraption.open, self.pop.open) = (None, None);
+        let Some(f) = self.projects.meta.floating else { return };
+        if f.slot.is_none() {
+            self.pop.open = Some(f.track);
+        }
+        if self.pop_track().is_none() {
+            self.pop.open = None;
+            self.contraption.open = Some((TrackId(f.track), f.slot));
+            self.contraption.whose = Whose::Project;
+            if self.con_seat().is_none() {
+                self.contraption.open = None;
+            }
+        }
+        self.contraption.eye.ask(f.stand);
     }
 
     pub(super) fn con_msg(&mut self, m: ConMsg) {
@@ -669,6 +701,7 @@ impl Tangents {
             aura,
             room,
             back,
+            eye: Some(&self.contraption.eye),
             on_hand: |h| Message::Contraption(ConMsg::Hand(h)),
             on_mark: Box::new(move |i, input| match axes.get(i) {
                 Some((ids, axes)) => super::bind::mark_msg(axes.clone(), input, Message::Contraption(ConMsg::Mark(ids, input))),

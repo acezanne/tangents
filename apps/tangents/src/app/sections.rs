@@ -390,7 +390,8 @@ impl Tangents {
 
     // ---- left and opened again ---------------------------------------------------------------
 
-    /// What plays the chords with the song now, and where the playhead is, noted in the project.
+    /// What plays the chords with the song now, where the playhead is, and the 3D view that
+    /// floats, noted in the project.
     pub(super) fn note_left_off(&mut self) {
         if !self.sections.noted {
             return;
@@ -398,6 +399,8 @@ impl Tangents {
         let playing = self.part_playing().map(Line::Part).or_else(|| self.row_driving());
         let playhead = self.studio.ticks_at(self.timeline_now()).max(0);
         self.projects.set_left_off(playing, playhead);
+        let floating = self.floating_now();
+        self.projects.set_floating(floating);
     }
 
     /// The project just opened as it was left: the playhead where it was, and the part, row or

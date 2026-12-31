@@ -6,7 +6,9 @@
 //!
 //! Matrices are column-major `[f32; 16]`, as WGSL reads them; depth runs 0..1 (wgpu).
 
+use crate::model::project::Stand;
 use crate::model::zoom_glide::{TAUS, rest};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 pub const HOME_YAW: f32 = -0.5;
@@ -89,6 +91,18 @@ impl Camera {
     pub fn at_distance(self, d: f32) -> Camera {
         let ln = f64::from(d).ln();
         Camera { dist_ln: ln, aim_ln: ln, target_ln: ln, ..self }
+    }
+
+    /// How it stands (a zoom under way: where it goes).
+    pub fn stand(&self) -> Stand {
+        Stand { turn: [self.yaw, self.pitch], pan: self.pan, distance: self.target_ln.exp() as f32 }
+    }
+
+    /// The same view standing so, as far as it goes, nothing under way.
+    pub fn standing(self, s: Stand) -> Camera {
+        let [yaw, pitch] = s.turn;
+        let pan = [0, 1].map(|k| s.pan[k].clamp(-self.reach[k], self.reach[k]));
+        Camera { yaw, pitch: pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT), pan, ..self }.at_distance(s.distance.clamp(self.range[0], self.range[1]))
     }
 
     #[cfg(test)]
@@ -210,6 +224,36 @@ impl Camera {
     /// Where the eye is (the view looks down −z at the origin).
     pub fn eye(&self) -> [f32; 3] {
         [0.0, 0.0, self.distance()]
+    }
+}
+
+/// How a floating view stands, between the app (which keeps it with the project) and the view (whose
+/// camera is its own).
+#[derive(Debug, Default)]
+pub struct Eye {
+    /// Asked for: it is to stand so (none: at home) from the next frame.
+    asked: Cell<Option<Option<Stand>>>,
+    now: Cell<Option<Stand>>,
+}
+
+impl Eye {
+    pub fn ask(&self, s: Option<Stand>) {
+        self.asked.set(Some(s));
+        self.now.set(s);
+    }
+
+    /// How the view stood at its last frame.
+    pub fn now(&self) -> Option<Stand> {
+        self.now.get()
+    }
+
+    /// A frame of the view whose camera is `cam` and which starts as `first`: what was asked for
+    /// is done, and how it stands noted.
+    pub fn frame(&self, cam: &mut Camera, first: Camera) {
+        if let Some(s) = self.asked.take() {
+            *cam = s.map_or(first, |s| first.standing(s));
+        }
+        self.now.set(Some(cam.stand()));
     }
 }
 

@@ -875,6 +875,8 @@ impl Tangents {
         } else {
             self.resume();
         }
+        // The 3D view it was left with; the one of the project left goes.
+        self.float_again();
         // Centre the roll on the new notes, the canvas on its shapes.
         let size = self.view.roll_size;
         self.roll_input(crate::ui::piano_roll::RollInput::Resized(size));

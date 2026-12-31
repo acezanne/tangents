@@ -21,7 +21,7 @@ pub mod sim;
 #[cfg(test)]
 mod tests;
 
-use crate::ui::object3d::camera::{self, Camera, FOV_Y};
+use crate::ui::object3d::camera::{self, Camera, Eye, FOV_Y};
 use crate::ui::object3d::gpu::Frame;
 use crate::ui::object3d::{self, rgb};
 use iced::widget::shader::{self, Action};
@@ -48,7 +48,7 @@ pub enum Hand {
 
 /// The widget: what it looks like and how it moves (from the instrument's settings), the
 /// theme's colours, and what to say when the hand does something.
-pub struct Pop<M> {
+pub struct Pop<'a, M> {
     pub look: Look,
     pub feel: Feel,
     pub body: Color,
@@ -56,16 +56,18 @@ pub struct Pop<M> {
     pub dark: bool,
     /// The newest pluck from elsewhere (a note played): when, and its pull.
     pub kick: Option<(Instant, [f32; 2])>,
+    /// Where how it stands is kept.
+    pub eye: &'a Eye,
     pub on: fn(Hand) -> M,
 }
 
-impl<M> Clone for Pop<M> {
+impl<M> Clone for Pop<'_, M> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<M> Copy for Pop<M> {}
+impl<M> Copy for Pop<'_, M> {}
 
 /// Where the view starts, and goes home to.
 const HOME_YAW: f32 = -0.62;
@@ -95,29 +97,26 @@ pub struct State {
     alt: bool,
 }
 
+/// The view's first camera.
+fn first() -> Camera {
+    Camera::homed(HOME_YAW, HOME_PITCH)
+}
+
 impl Default for State {
     fn default() -> Self {
-        State {
-            view: object3d::State::new(Camera::homed(HOME_YAW, HOME_PITCH)),
-            sim: Sim::default(),
-            grab: None,
-            seen: None,
-            last: None,
-            pace: 0.0,
-            alt: false,
-        }
+        State { view: object3d::State::new(first()), sim: Sim::default(), grab: None, seen: None, last: None, pace: 0.0, alt: false }
     }
 }
 
 /// The contraption, `w` × `h` points.
-pub fn view<'a, M: 'a>(pop: Pop<M>, w: f32, h: f32) -> Element<'a, M> {
+pub fn view<'a, M: 'a>(pop: Pop<'a, M>, w: f32, h: f32) -> Element<'a, M> {
     shader::Shader::new(pop).width(Length::Fixed(w)).height(Length::Fixed(h)).into()
 }
 
 /// Where a point of the contraption is seen in `bounds`, from the view's home.
 #[cfg(test)]
 pub fn seen_from_home(look: &Look, bounds: Rectangle, p: [f32; 3]) -> Point {
-    let cam = Camera::homed(HOME_YAW, HOME_PITCH);
+    let cam = first();
     let m = camera::mul(&cam.view_proj(bounds.width / bounds.height), &look.model(&cam));
     let q = camera::apply(&m, p);
     Point::new(bounds.x + (q[0] + 1.0) * 0.5 * bounds.width, bounds.y + (1.0 - q[1]) * 0.5 * bounds.height)
@@ -205,7 +204,7 @@ impl State {
     }
 }
 
-impl<M> Pop<M> {
+impl<M> Pop<'_, M> {
     pub fn frame(&self, cam: &Camera, size: Size) -> Frame {
         let model = self.look.model(cam);
         Frame {
@@ -274,6 +273,7 @@ impl<M> Pop<M> {
         if camera {
             state.view.camera.step(now);
         }
+        self.eye.frame(&mut state.view.camera, first());
         if sim {
             state.sim.step(now, &self.feel);
         }
@@ -309,7 +309,7 @@ impl<M> Pop<M> {
     }
 }
 
-impl<M> shader::Program<M> for Pop<M> {
+impl<M> shader::Program<M> for Pop<'_, M> {
     type State = State;
     type Primitive = gpu::Draw;
 
