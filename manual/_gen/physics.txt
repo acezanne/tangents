@@ -12,6 +12,8 @@ FIG derivatives | A derivative that moves the cutoff | The shape panel with an o
 
 Each line shows a small picture of the curve, its kind and its target. The kind is [og], [1st], [2nd] or [3rd], [physics] for the curve of the shape with physics, or [by hand] for a curve that was edited on the canvas. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.
 
+Linked copies of a shape on the same instrument share its derivatives and their targets. A copy that is unlinked gets its own. See <#groups-links:Groups and linked copies>.
+
 == derivatives-math | The curve
 The row at the top of the settings selects the curve that the derivative follows.
 

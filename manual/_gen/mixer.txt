@@ -49,6 +49,8 @@ A new project has a <#tg-brick:tg-brick> in the mastering preview.
 - A click on the header, except on its buttons, folds or opens the controls. The arrow does the same. The flame adds them to the <#hotspots:hotspots>.
 - The bin removes the effect.
 
+Each effect folds on its own. A new effect opens and folds the others, except tg-basics. While the effects are shown, a click on the tab [FX] changes all of them at once: the first click folds them, the second opens them, the third returns them to how they were. The small stack beside [FX] shows whether all are folded, all are open, or only some.
+
 Automation stays with an effect when it is moved. Removing the effect removes its automation in the same undo step.
 
 == inspector-folded | Folded sections

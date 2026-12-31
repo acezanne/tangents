@@ -81,7 +81,7 @@ The model floats over the window when tg-plate is selected or added. [show model
 || Action | Result
 | Click the plate | Strikes it. A faster approach of the pointer strikes harder; {alt} strikes softly.
 | Click the spring of an exciter | Sets the exciter off
-| Drag an exciter, a pickup or the transducer | Moves it on the plate
+| Drag an exciter, a pickup, a sensor or the transducer | Moves it on the plate
 | Wheel | Changes the size of the view
 | Drag beside the plate | Turns the view; with {shift}, moves it. Double-click resets it.
 
@@ -92,12 +92,15 @@ The bar below the model has the most important settings:
 | Row of balls | The material of the head of each exciter
 | [on] | Adds or removes exciter 2
 | [pickups] | One or two pickups
+| [sensor 1], [sensor 2] | Sensors whose readings move other controls, see below
 | [aura] | How far the window around the model is dimmed
 | [animate notes] | Whether the exciters move when notes strike
 | [reduce motion] | Shows the plate moving less
 | [snap back] | For a gamepad, see below. Only shown while a gamepad is switched on.
 
 [aura], [animate notes] and [reduce motion] do not affect the sound. If an enlarged plate reaches the bar, it pushes the bar down; the bar then stays there until the view is changed.
+
+The model also floats in the piano room and on the page of a session, when tg-plate is used there. {esc} closes the model first and leaves the screen when pressed again. In the piano room, a click on the plate plays the sound of the room, but is not kept among the captures. On the page of a session, strikes are heard only during playback, slightly late, and are not part of the export.
 
 === Plate
 The tab [PLATE] is called [PLATE & TRANSDUCER] in the effect.
@@ -128,6 +131,26 @@ A line below shows how long the plate rings and how fast it sways.
 | [left], [right] | The places of the pickups
 | [level], [mix] | The output level. [mix] is present in the effect only.
 
+=== Sensors
+A sensor is a small glass chip on the plate that moves along as the plate sways. It reads three values: its [height], its [tilt x] and its [tilt y]. Each can move other controls. The plate can have two sensors. They do not change its sound.
+
+FIG sensors | Two sensors on the plate. The height of the first moves the size. | A plate with two small glass chips floating over the window, and below it the panel with the readings of both sensors and the control they move
+
+1. In the bar below the model, switch [on] under [sensor 1] or [sensor 2].
+2. Click the target button beside one of its readings.
+3. Click the control to move. {esc} cancels.
+
+The connection is shown under the sensors after [moves]. A click on it opens its row in the matrix, where range, depth and gain are set. The cross removes it. A reading can move several controls, each with a row of its own.
+
+A plate at rest gives the middle of the range. The control therefore moves around the middle of its range, not around the value it was set to.
+
+^ Settings in the section [sensors] of the tab with the pickups
+|| Control | Function
+| [how many] | None, one or two sensors
+| [sensor 1], [sensor 2] | Their places on the plate
+| [smoothing] | How slowly the readings follow the plate, from none to 2 seconds
+| [scale] | How strongly the readings respond, up to ×4
+
 === Knocks
 Clicks on the plate and on the exciters are kept in the <#events-lane:events lane>. A section of them can be repeated.
 
@@ -151,4 +174,4 @@ The gamepad button connects the first gamepad to the plate.
 
 Exciters and size stay where they are when the stick or trigger is released. With [snap back] on, they return to where they were. If there is only one exciter, the right bumper or the right stick adds the second.
 
-! Note. tg-plate is also available as an experimental plug-in for other programs, in the formats CLAP, VST3 and, on Apple computers, Audio Units. A local install can place it in the folders of the system (see <#install-plugins:tg-plate as a plug-in>). It has a window of its own with the model and its controls. With [animate notes] on, the exciters in it show which notes strike.
+! Note. tg-plate is also available as an experimental plug-in for other programs, in the formats CLAP, VST3 and, on Apple computers, Audio Units. A local install can place it in the folders of the system (see <#install-plugins:tg-plate as a plug-in>). It has a window of its own with the model and its controls. With [animate notes] on, the exciters in it show which notes strike. The plug-in has no sensors.

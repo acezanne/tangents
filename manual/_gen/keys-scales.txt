@@ -16,7 +16,7 @@ FIG key-panel | The key panel | The key panel over the editors, with the roots a
 | {shift ↑}, {shift ↓} | Previous or next root
 | {esc} | Closes the panel
 
-Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless snap to scale is on. While the panel is open, drum and audio tracks are shown folded.
+Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless the track snaps to its scale. While the panel is open, drum and audio tracks are shown folded.
 
 == key-modulate | Modulating to another key
 The switch in the key panel sets what a click on a root or a scale does.

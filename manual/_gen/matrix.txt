@@ -19,7 +19,7 @@ Each row is one connection and is read from left to right.
 | Targets | The controls moved, each with its range. Dragging the start beyond the end reverses the direction.
 | [+ target] | Adds a target
 
-If several rows move the same control, the first one sets the value within its range. Each further row adds its distance from the middle of its own range. A project can have up to 64 rows.
+If several rows move the same control, the first one sets the value within its range. Each further row adds its distance from the middle of its own range. Linked copies of a shape have one row together, which follows each of them in turn. A project can have up to 64 rows.
 
 For a controller, the speed is replaced by a glide time, and the tangent by [rate], the speed of the movement.
 
@@ -35,6 +35,7 @@ For a controller, the speed is replaced by a glide time, and the tangent by [rat
 | Shapes | A canvas shape. It gives its height over time and still plays its notes.
 | Controllers | MIDI, gamepads, the performance panel and motion sensors, where present
 | Derivatives | Calculated from a shape. See <#physics:Derivatives and physics>.
+| Sensors | The movement of a plate, under [controllers · sensors]. See <#tg-plate:tg-plate>.
 
 ^ Targets
 || Target | Effect

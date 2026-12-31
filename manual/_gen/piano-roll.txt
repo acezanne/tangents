@@ -40,10 +40,12 @@ While notes are selected, a small panel above them has a slider for the velocity
 The knife ({k}) halves a note. Micro-timing works as on the canvas (see <#handles-timing:Micro-timing>).
 
 == roll-header | The header
+At rest, the header shows the track with solo and mute. The other controls appear while the pointer is over the track.
+
 ^ Controls of a piano roll track
 || Control | Function
 | Scale chooser | The key and scale of this track. By default they follow the project.
-| Snap to scale | On: notes and live input sound at the nearest pitch of the scale. The notes stay as written.
+| [snap] | A click on the light switches it on or off. The word beside it selects the scale or the chord. With the scale, notes and live input sound at its nearest pitch. With the chord, only live input is moved, to the nearest note of the current chord. The notes stay as written.
 | Caps lock mark | Shows that the computer keyboard plays notes. See <#computer-keyboard:Computer keyboard>.
 | [extract to shapes] | Creates a canvas instrument with these notes as shapes. The track itself stays.
 | Record | Records from the MIDI inputs and the computer keyboard

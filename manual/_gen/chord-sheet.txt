@@ -1,10 +1,10 @@
 = chord-sheet | Chord sheet
-The chord sheet is a separate window with a large table of chords. The button with coloured dots in the toolbar opens it. The piano room can also have one, with its own content.
+The chord sheet is a separate window with a large table of chords. The button with coloured dots in the toolbar opens it. The piano room can also have one, with its own content. There it moves the bars that repeat (see <#room-chords:Changing the chords of a loop>).
 
 FIG chord-sheet | The chord sheet with its side panel. The advanced display settings are open. | The chord sheet window: a table of chords by root and quality, below it the rows played, scratchpad, progressions and structures, at the right the side panel
 
 == sheet-table | The table
-Each column is a root, each row a kind of chord. A click selects a chord as in the chord row.
+Each column is a root, each row a kind of chord. A click selects a chord as in the chord row. [off] at the top left switches the chords off.
 
 || Control | Function
 | [fifths], [chromatic] | The order of the columns: by fifths or by semitones

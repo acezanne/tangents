@@ -10,6 +10,7 @@ The gear in the toolbar or {cmd ,} opens the settings. {esc} closes them. They a
 | [copy dropped audio into the project] | Copies dropped files into the folder of the project. On by default.
 | [collect files into project] | Copies all audio files used by the project into its folder
 | [midi], [midi inputs] | The MIDI outputs and inputs that are used
+| [midi monitor] | The last keys received from MIDI devices, each with the pitch it played. See <#midi-in:Inputs>.
 | [gamepads] | Gamepads, their general functions and the [dead zone]
 | [phone / browser remote] | See <#phone:Phone remote>
 
@@ -18,6 +19,7 @@ Colours, note colours, transitions and typography are described in <#display:Dis
 
 || Setting | Function
 | [autorepeat] | Suggests repeats of drawn hits and shapes
+| [in piano rolls] | Suggests repeats of notes drawn in a piano roll too. On by default.
 | [wrap round] | Shapes drawn beyond the end continue at the start
 | [shapes from notes] | Whether extracted and played notes become a smooth [curve] or [steps]
 | [selection colour], [ghost note opacity] | The display of the selection and of the notes of a shape
