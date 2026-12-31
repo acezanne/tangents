@@ -90,6 +90,7 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Message::Escape),
         Key::Named(Named::Tab) => tab_key(*modifiers, *repeat),
+        Key::Named(Named::Enter) if !*repeat && cmd && !shift && !modifiers.alt() => Some(Message::Events(super::events::EventsMsg::PartKey)),
         Key::Named(Named::Enter) if !*repeat => Some(Message::Enter),
         Key::Named(Named::Delete | Named::Backspace) => Some(Message::DeleteSelection),
         Key::Named(Named::ArrowLeft) if !cmd => nudge(-1, 0),
@@ -376,6 +377,14 @@ mod tests {
         assert!(matches!(ch("n", Code::KeyN, Modifiers::empty()), Some(Message::ToggleNoteColours)));
         assert!(!matches!(ch("n", Code::KeyN, Modifiers::COMMAND), Some(Message::ToggleNoteColours)), "not with cmd");
         assert!(!matches!(ch("n", Code::KeyN, Modifiers::SHIFT), Some(Message::ToggleNoteColours)), "nor with shift");
+    }
+
+    #[test]
+    fn enter_with_the_command_key_applies_the_events_lanes_loop_to_the_part() {
+        use key::Code;
+        let enter = |m| shortcut(&press(Key::Named(key::Named::Enter), Code::Enter, m));
+        assert!(matches!(enter(Modifiers::COMMAND), Some(Message::Events(crate::app::events::EventsMsg::PartKey))));
+        assert!(matches!(enter(Modifiers::SHIFT), Some(Message::Enter)));
     }
 
     #[test]

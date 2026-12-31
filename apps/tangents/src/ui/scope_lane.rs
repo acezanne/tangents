@@ -14,6 +14,10 @@
 //! lower half bars ([`LaneInput::Pick`]); the picked loop shows a start and an end handle (drag:
 //! resize on its grid, alt: freely) and its body drags to shift it ([`LaneInput::Grip`]); a beam
 //! runs through it while it is previewed.
+//!
+//! Where the arrangement went round ([`Lane::loops`]) a thin line in the accent colour crosses
+//! the lane. Where idle time is left out of it ([`IdleMark`], the events lane) two short strokes
+//! break the axis, how long it was beside them: a press on them shows it, and hides it again.
 
 use crate::model::autoauto::{self as aa, Capture, Grip, Region};
 use crate::ui::piano_roll::label;
@@ -30,6 +34,10 @@ const STRIP: f32 = 11.0;
 const INSET_X: f32 = 6.0;
 /// How near (points) a press must be to a region's end to take its handle.
 const HANDLE_GRAB: f32 = 5.0;
+/// How near an idle mark's strokes (points).
+const IDLE_GRAB: f32 = 5.0;
+/// Lines of the arrangement's rounds closer than this (points) are left out.
+const LOOP_LEAST: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LaneInput {
@@ -54,6 +62,29 @@ pub enum LaneInput {
     Now,
     /// The pointer over the lane, or not.
     Hover(bool),
+    /// The idle time marked by [`Lane::idle`]'s mark of this place in the list shown, or hidden.
+    Idle(usize),
+}
+
+/// Idle time left out of the lane at capture beat `at` (`open`: shown by hand, from there on),
+/// `bars` long (none: it is not over).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IdleMark {
+    pub at: f64,
+    pub bars: Option<i64>,
+    pub open: bool,
+}
+
+impl IdleMark {
+    /// What it says.
+    fn words(&self) -> String {
+        match (self.open, self.bars) {
+            (true, _) => "hide idle".into(),
+            (false, None) => "idle".into(),
+            (false, Some(1)) => "1 bar idle".into(),
+            (false, Some(n)) => format!("{n} bars idle"),
+        }
+    }
 }
 
 /// What the inner lane draws.
@@ -128,6 +159,15 @@ pub struct Lane<'a> {
     /// while the pointer is over it or a pick or drag is under way. Its strips scale with its
     /// height (it is lower than [`HEIGHT`]), and it takes picks at any height.
     pub quiet: bool,
+    /// Where the arrangement went round (capture beats).
+    pub loops: Vec<f64>,
+    /// The idle time left out.
+    pub idle: Vec<IdleMark>,
+    /// Whether the idle marks say how long it was (one lane of several that share them does).
+    pub idle_words: bool,
+    /// The region was picked by the app, not by hand: a press inside it picks anew (its handles
+    /// are taken as ever).
+    pub offered: bool,
 }
 
 /// The words a lane scrolled back shows in its hint's place.
@@ -195,6 +235,19 @@ impl Lane<'_> {
         cursor.position_in(bounds).is_some_and(|p| p.x >= self.hint_left(bounds.size()) && p.y >= bounds.height - self.strip(bounds.height) - 4.0)
     }
 
+    /// How wide an idle mark's words are (points; none said: 0).
+    fn idle_w(&self, m: &IdleMark) -> f32 {
+        if self.idle_words { m.words().chars().count() as f32 * (theme::CAPTION - 3.0) * 0.56 + 8.0 } else { 0.0 }
+    }
+
+    /// The idle mark at `p` (lane points): on its strokes or its words, left of them.
+    fn idle_at(&self, p: Point, size: Size) -> Option<usize> {
+        self.idle.iter().position(|m| {
+            let x = self.x(m.at, size.width);
+            m.at >= self.span.0 && m.at <= self.span.1 && p.x <= x + IDLE_GRAB && p.x >= x - IDLE_GRAB - self.idle_w(m)
+        })
+    }
+
     /// What a press at `p` (lane points) takes.
     fn grab(&self, p: Point, size: Size) -> Drag {
         let at = self.at(p.x, size.width);
@@ -207,7 +260,7 @@ impl Lane<'_> {
                 return Drag::Grip { grip: Grip::End, at0: at };
             }
             let (top, ih) = self.inner(size.height);
-            if p.x > xf && p.x < xt && p.y >= top - 2.0 && p.y <= top + ih + 2.0 {
+            if !self.offered && p.x > xf && p.x < xt && p.y >= top - 2.0 && p.y <= top + ih + 2.0 {
                 return Drag::Grip { grip: Grip::Body, at0: at };
             }
         }
@@ -238,6 +291,12 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.scroll == Some(true) && self.on_now(cursor, bounds) => {
                 publish(LaneInput::Now)
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if cursor.position_in(bounds).is_some_and(|p| self.idle_at(p, bounds.size()).is_some()) =>
+            {
+                let i = self.idle_at(cursor.position_in(bounds)?, bounds.size())?;
+                publish(LaneInput::Idle(i))
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.pick && (self.quiet || bounds.height > HEIGHT * 0.8) => {
                 let p = cursor.position_in(bounds)?;
@@ -272,7 +331,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
         }
     }
 
-    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, state: &State, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let mut f = Frame::new(renderer, bounds.size());
         if bounds.height < 2.0 || self.alpha <= 0.01 {
             return vec![f.into_geometry()];
@@ -287,6 +346,7 @@ impl canvas::Program<LaneInput> for Lane<'_> {
         if let Some(r) = self.region {
             self.loop_region(&mut f, bounds.size(), r, state.drag);
         }
+        self.rounds(&mut f, bounds.size());
         match self.body {
             Body::Trace => self.traces(&mut f, bounds.size()),
             Body::Wave(w) => self.wave(&mut f, bounds.size(), w),
@@ -294,6 +354,8 @@ impl canvas::Program<LaneInput> for Lane<'_> {
             Body::Chords(c) => self.chords(&mut f, bounds.size(), c),
             Body::Events(e, cats) => self.events(&mut f, bounds.size(), e, cats),
         }
+        let hot = cursor.position_in(bounds).and_then(|p| self.idle_at(p, bounds.size()));
+        self.idle_marks(&mut f, bounds.size(), hot);
         self.words(&mut f, bounds.size());
         vec![f.into_geometry()]
     }
@@ -310,6 +372,9 @@ impl canvas::Program<LaneInput> for Lane<'_> {
         }
         let Some(p) = cursor.position_in(bounds) else { return mouse::Interaction::default() };
         if self.scroll == Some(true) && self.on_now(cursor, bounds) {
+            return mouse::Interaction::Pointer;
+        }
+        if self.idle_at(p, bounds.size()).is_some() {
             return mouse::Interaction::Pointer;
         }
         match self.grab(p, bounds.size()) {
@@ -360,6 +425,39 @@ impl Lane<'_> {
         let mid = (top + ih / 2.0).round() + 0.5;
         let faint = Stroke { line_dash: LineDash { segments: &[1.0, 5.0], offset: 0 }, ..line(1.0, self.a(ink(12))) };
         f.stroke(&Path::line(Point::new(x0, mid), Point::new(x0 + aw, mid)), faint);
+    }
+
+    /// Where the arrangement went round: thin lines across the lane.
+    fn rounds(&self, f: &mut Frame, s: Size) {
+        let mut last = f32::NEG_INFINITY;
+        for at in self.loops.iter().filter(|a| **a > self.span.0 && **a < self.span.1) {
+            let x = self.x(*at, s.width).round() + 0.5;
+            if x - last < LOOP_LEAST {
+                continue;
+            }
+            last = x;
+            f.stroke(&Path::line(Point::new(x, 1.0), Point::new(x, s.height - 1.0)), line(1.0, self.a(fade(theme::accent(), 0.6))));
+        }
+    }
+
+    /// The idle time left out: two short strokes across the axis, how long it was left of them
+    /// (`hot`: the one under the pointer, brighter).
+    fn idle_marks(&self, f: &mut Frame, s: Size, hot: Option<usize>) {
+        let mid = s.height / 2.0;
+        let size = theme::CAPTION - 3.0;
+        for (i, m) in self.idle.iter().enumerate().filter(|(_, m)| m.at >= self.span.0 && m.at <= self.span.1) {
+            let c = self.a(if hot == Some(i) { theme::text() } else { theme::text_dim() });
+            let x = self.x(m.at, s.width);
+            let h = (s.height * 0.16).clamp(3.0, 6.0);
+            for dx in [-1.5, 1.5] {
+                f.stroke(&Path::line(Point::new(x + dx - 1.5, mid + h), Point::new(x + dx + 1.5, mid - h)), line(1.0, c));
+            }
+            if self.idle_words {
+                // Over the hairline or the rail, clear of both.
+                let y = mid - if self.quiet { 6.0 } else { 0.0 };
+                label(f, &m.words(), Point::new(x - 6.0, y), size, c, Alignment::Right);
+            }
+        }
     }
 
     /// Beats along the top edge, bars along the bottom (their numbers while the song plays).

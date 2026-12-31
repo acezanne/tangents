@@ -432,7 +432,12 @@ fn a_take_longer_than_the_arrangement_begins_at_the_top() {
     ];
     r.stop(events);
     let reg = r.lane().region.unwrap();
-    assert_eq!((reg.from, reg.to), (2.0, 18.0), "bar 2 to the end of the third round's first bar");
+    assert_eq!((reg.from, reg.to), (6.0, 14.0), "the last complete round of the arrangement is picked");
+    // All of it picked by hand: bar 2 to the end of the third round's first bar.
+    let _ = r.a.update(Message::RecLane(RecLaneMsg::Lane(LaneInput::Pick { a: 2.5, b: 17.5, bars: true })));
+    let _ = r.a.update(Message::RecLane(RecLaneMsg::Lane(LaneInput::Release)));
+    let reg = r.lane().region.unwrap();
+    assert_eq!((reg.from, reg.to), (2.0, 18.0));
     assert_eq!(r.notes(), [(0, 60, q), (bt + q, 64, q), (3 * bt + 2 * q, 67, q)]);
     let part = r.a.settings_of(r.t).part.unwrap();
     assert_eq!((part.len, part.window, part.anchor, part.start()), (4 * bt, 4 * bt, 0, 0));

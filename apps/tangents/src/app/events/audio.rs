@@ -611,7 +611,7 @@ impl Tangents {
     /// The menu's audio entries: the loop's audio on a new audio track (two with "1+2
     /// separate"), or in place of audio track `into`'s loop. One undo step.
     pub(in crate::app) fn events_audio_apply(&mut self, into: Option<TrackId>) {
-        let Some(r) = self.events.region else { return };
+        let Some(r) = self.events_sel() else { return };
         self.events.menu = false;
         match self.events_audio_place(r, into) {
             Ok((n, made)) => {

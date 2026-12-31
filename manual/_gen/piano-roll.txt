@@ -76,7 +76,7 @@ While a linked copy is selected, dotted lines connect the copies. The scissors o
 2. Select the input and [add] or [replace]. With [add], the existing notes keep playing. With [replace], they are muted while recording.
 3. Play. Notes appear in the lane of the helper. The take runs on while the arrangement repeats.
 4. Press {space} or click the record button to stop.
-5. Select the piece to keep. The whole bars played are selected first. A drag in the upper half of the lane selects beats, in the lower half bars. The piece is heard at once with the arrangement.
+5. Select the piece to keep. The last complete cycle of the arrangement is selected first, or the whole bars played if there is none or the arrangement has one bar. {return} during the recording stops it and keeps the last complete cycle. A drag in the upper half of the lane selects beats, in the lower half bars. The piece is heard at once with the arrangement.
 6. Press {return} to keep it, or {esc} to discard the take.
 
 The notes keep the timing with which they were played. The sustain pedal lengthens notes. Other controllers are not recorded. With [add], [repeat] repeats a short piece across the part.

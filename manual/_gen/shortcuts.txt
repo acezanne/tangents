@@ -24,6 +24,8 @@ On Windows and Linux, {ctrl} takes the place of {cmd}. The keys apply to the edi
 | {cmd delete}, {shift cmd delete} | Back towards the welcome screen, forward again
 | Key at the left of {1}, held | Only the aux returns
 | {esc} | Closes a panel or clears the selection
+| {return} | Apply the selection of the events lane, keep a recording
+| {cmd return} | Apply the selection of the events lane to the song part that plays
 
 == keys-tools | Tools
 || Key | Function

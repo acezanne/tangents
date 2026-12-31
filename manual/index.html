@@ -1192,7 +1192,7 @@
 <li>Select the input and <b class="ui nb">add</b> or <span class="nb"><b class="ui nb">replace</b>.</span> With <span class="nb"><b class="ui nb">add</b>,</span> the existing notes keep playing. With <span class="nb"><b class="ui nb">replace</b>,</span> they are muted while recording.</li>
 <li>Play. Notes appear in the lane of the helper. The take runs on while the arrangement repeats.</li>
 <li>Press <kbd>space</kbd> or click the record button to stop.</li>
-<li>Select the piece to keep. The whole bars played are selected first. A drag in the upper half of the lane selects beats, in the lower half bars. The piece is heard at once with the arrangement.</li>
+<li>Select the piece to keep. The last complete cycle of the arrangement is selected first, or the whole bars played if there is none or the arrangement has one bar. <kbd>return</kbd> during the recording stops it and keeps the last complete cycle. A drag in the upper half of the lane selects beats, in the lower half bars. The piece is heard at once with the arrangement.</li>
 <li>Press <kbd>return</kbd> to keep it, or <kbd>esc</kbd> to discard the take.</li>
 </ol>
 <p>The notes keep the timing with which they were played. The sustain pedal lengthens notes. Other controllers are not recorded. With <span class="nb"><b class="ui nb">add</b>,</span> <b class="ui nb">repeat</b> repeats a short piece across the part.</p>
@@ -1430,7 +1430,7 @@
 <li>Set the input in the helper below the header. A change of the input starts the take again.</li>
 <li>Play or sing. The recording appears in the lane of the helper. The existing audio of the track is muted meanwhile.</li>
 <li>Press <span class="nb"><kbd>space</kbd>,</span> click the record button or click in the lane to stop.</li>
-<li>Select the piece to keep. The whole bars recorded are selected first. The upper half of the lane selects beats, the lower half bars. With <kbd>alt</kbd> held, the ends move freely.</li>
+<li>Select the piece to keep. The last complete cycle of the arrangement is selected first, or the whole bars recorded if there is none or the arrangement has one bar. <kbd>return</kbd> during the recording stops it and keeps the last complete cycle. The upper half of the lane selects beats, the lower half bars. With <kbd>alt</kbd> held, the ends move freely.</li>
 <li>Press <kbd>return</kbd> to keep the piece as a loop, or <kbd>esc</kbd> to discard the take.</li>
 </ol>
 <p>The selected piece is heard at once with the arrangement. Keeping it is one undo step.</p>
@@ -2028,22 +2028,25 @@
 <table>
 <thead><tr><th>Category</th><th>Content</th></tr></thead>
 <tbody>
-<tr><td><b class="ui nb">chords</b></td><td>Chosen chords and changes of key and scale</td></tr>
+<tr><td><b class="ui nb">chords</b></td><td>Chords, keys and scales chosen by hand, not those of a song part or structure that plays</td></tr>
 <tr><td><b class="ui nb">controls</b></td><td>Movements of controls and switches, including the mutes of drum rows</td></tr>
 <tr><td><b class="ui nb">controllers</b></td><td>Data from MIDI controllers</td></tr>
 <tr><td><b class="ui nb">notes in</b></td><td>Notes from MIDI devices, from the computer keyboard and from knocks on a plate (see <a href="#tg-plate">tg-plate</a>)</td></tr>
 <tr><td><b class="ui nb">audio in</b></td><td>Sound at the chosen input, above a threshold. Off by default.</td></tr>
 </tbody></table>
+<p>While nothing is played or changed, the lane stands still. At least one empty bar stays between two passages; two short strokes with the number of bars show where idle time was left out. A click on them shows this stretch, another click hides it again. In the opened lane, <b class="ui nb">idle</b> shows or hides all idle time. This changes only the display.</p>
+<p>If the arrangement is longer than one bar, thin vertical lines show where it started again.</p>
 <p>The lane keeps the last 10 minutes and shows up to 16 bars. The wheel scrolls back; a click on <b class="ui nb">now</b> returns. When playback is stopped, time continues in the tempo of the project. Nothing is saved with the project.</p>
 </section>
 
 <section id="events-apply">
 <h4>Using a section</h4>
+<p>The last complete cycle of the arrangement in which something was kept is selected automatically. A cycle that ends while the lane stands still is not selected. <kbd>return</kbd> applies the selection to the whole project, <span class="nb"><kbd>cmd</kbd> <kbd>return</kbd></span> its curves to the song part that plays, <kbd>esc</kbd> lets it go. To select something else:</p>
 <ol>
 <li>Drag over a section of the lane. The upper half selects beats, the lower half bars. Chords and movements in it are heard at once.</li>
 <li>Adjust the ends or drag the section as a whole.</li>
 <li>Click <span class="nb"><b class="ui nb">apply</b>,</span> or <b class="ui nb">cancel</b> to let it go.</li>
-<li>If the section contains more than chords, select what to use.</li>
+<li>If the section contains more than one kind of content, select what to use. <b class="ui nb">more</b> always shows all entries.</li>
 </ol>
 <table>
 <thead><tr><th>Entry</th><th>Result</th></tr></thead>
@@ -2054,7 +2057,7 @@
 <tr><td><b class="ui nb">controls → automation</b></td><td>Curves that repeat with the length of the section</td></tr>
 <tr><td><b class="ui nb">controllers → automation</b></td><td>The same for controllers that are connected in the matrix</td></tr>
 </tbody></table>
-<p>If a song part plays, the menu for curves offers to tie them to this part, to a new part, or to use them in the whole project. Each entry is one undo step.</p>
+<p>Curves alone are used in the whole project at once. If a song part plays, <b class="ui nb">to part</b> and its name ties them to this part, and <b class="ui nb">more</b> also offers a new part. Each entry is one undo step.</p>
 <p>Notes played live on a canvas instrument also appear on the canvas as a suggestion. See <a href="#computer-keyboard">Computer keyboard</a>.</p>
 </section>
 </section>
@@ -3359,6 +3362,8 @@
 <tr><td><span class="nb"><kbd>cmd</kbd> <kbd>delete</kbd>,</span> <span class="nb"><kbd>shift</kbd> <kbd>cmd</kbd> <kbd>delete</kbd></span></td><td>Back towards the welcome screen, forward again</td></tr>
 <tr><td>Key at the left of <span class="nb"><kbd>1</kbd>,</span> held</td><td>Only the aux returns</td></tr>
 <tr><td><kbd>esc</kbd></td><td>Closes a panel or clears the selection</td></tr>
+<tr><td><kbd>return</kbd></td><td>Apply the selection of the events lane, keep a recording</td></tr>
+<tr><td><span class="nb"><kbd>cmd</kbd> <kbd>return</kbd></span></td><td>Apply the selection of the events lane to the song part that plays</td></tr>
 </tbody></table>
 </section>
 

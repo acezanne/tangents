@@ -153,3 +153,20 @@ fn the_envelope_follows_the_loudest_channel() {
     assert_eq!(e[0].0, -1.0);
     assert_eq!(e[2], (1.0, 0.8));
 }
+
+#[test]
+fn the_last_complete_cycle_is_the_newest_with_notes_in_it() {
+    // An arrangement of two bars; the take begins a bar in and runs 20 beats: rounds at 4, 12, 20.
+    let mut c = Capture::new(1, [0.0; 2], 4.0, true, 8.0, 4.0, 1.0);
+    c.push(0.0, [0.0; 2]);
+    c.push(21.0, [0.0; 2]);
+    let lap = Lap { from: 0.0, len: 8.0 };
+    assert_eq!(lap.lines(&c), [4.0, 12.0, 20.0]);
+    let of = |notes: Option<&[(f64, f64)]>| last_cycle(&c, lap, notes).map(|r| (r.from, r.to));
+    assert_eq!(of(None), Some((12.0, 20.0)));
+    assert_eq!(of(Some(&[(5.0, 6.0), (20.5, 21.0)])), Some((4.0, 12.0)), "the round begun at 20 is not over");
+    assert_eq!(of(Some(&[(11.9, 13.0)])), Some((12.0, 20.0)), "a hair early belongs to it");
+    assert_eq!(of(Some(&[(1.0, 2.0)])), None, "played before the first whole round");
+    let one = Lap { from: 0.0, len: 4.0 };
+    assert!(one.lines(&c).is_empty() && last_cycle(&c, one, None).is_none(), "a bar: whole bars as ever");
+}

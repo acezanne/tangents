@@ -535,7 +535,7 @@ impl Tangents {
                 }
                 Task::none()
             }
-            Some(Message::Enter) => {
+            Some(Message::Enter | Message::Events(super::events::EventsMsg::PartKey)) => {
                 self.finish_placing();
                 Task::none()
             }

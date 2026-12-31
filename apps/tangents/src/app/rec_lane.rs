@@ -12,12 +12,16 @@
 //! its bottom, the whole take always across the lane (it compresses leftwards as time passes).
 //!
 //! **Stopping.** Space, the rec button, or a press in the lane (which then picks at once). The
-//! take is then the lane's: a pick is made (the whole bars played, see
-//! `model::rec_take::default_pick`) and sounds at once, looping against the arrangement; a
+//! take is then the lane's: a pick is made (the last complete cycle of the arrangement, where it
+//! is longer than a bar and one was recorded, see `model::rec_take::last_cycle`; else, and on a
+//! drum track, whose passes add up, the whole bars played, see `default_pick`) and sounds at once, looping against the arrangement; a
 //! press or drag in the upper half picks beats, in the lower half bars; the handles resize it
 //! (alt: freely), its body moves it; each change is heard when the pointer lets go. A piano roll
 //! overdub shorter than the track's part shows "repeat" beside ✓ and ✕: across the part (the
 //! default where the pick divides it, remembered app-wide) or once, where it was played.
+//!
+//! The cycle is marked while the take still records: enter stops it there and keeps that cycle at
+//! once. Thin accent lines show where the arrangement went round.
 //!
 //! **The preview is the edit.** What sounds is the take placed on the track as ✓ would keep it,
 //! one undo step, taken back (and the next one placed) whenever the pick changes. ✓ (enter, or
@@ -95,6 +99,12 @@ pub struct RecLane {
     pub cap: Capture,
     pub stage: Stage,
     pub region: Option<Region>,
+    /// The region is the cycle offered, not one picked by hand; the round it is a cycle of (none:
+    /// the loop is off).
+    pub offered: bool,
+    pub lap: Option<rec_take::Lap>,
+    /// Kept as soon as its last input is in (enter while it recorded).
+    keep_when_in: bool,
     /// What is drawn: an audio take's peaks (beat, 0…1), a piano roll take's notes (start, end,
     /// pitch), capture beats.
     pub wave: Vec<(f64, f32)>,
@@ -146,6 +156,14 @@ impl RecLane {
 
     pub fn capturing(&self) -> bool {
         self.stage == Stage::Capturing
+    }
+
+    /// The last complete cycle recorded, for a take that offers it.
+    fn cycle(&self) -> Option<Region> {
+        // (A drum track's passes are layers, a phone keeps all it recorded.)
+        let lap = self.lap.filter(|_| !self.drums && !self.phone)?;
+        let notes: Vec<(f64, f64)> = self.notes.iter().map(|n| (n.0, n.1)).collect();
+        rec_take::last_cycle(&self.cap, lap, self.roll.then_some(notes.as_slice()))
     }
 
     /// "ROLLING"'s reel angle while the take records (see `ui::rolling`); none after.
@@ -253,6 +271,8 @@ impl Tangents {
         let _ = song.beats(self.timeline_beat());
         let span = cap.span();
         let drums = roll && self.is_drum_track(t);
+        let (from, to) = fold.unwrap_or((0.0, self.arrangement_beats()));
+        let lap = self.studio.looping.then_some(rec_take::Lap { from, len: to - from });
         let period = if drums { self.studio.total_ticks().max(1) } else if roll { self.roll_period(t).0 } else { 0 };
         self.rec.lane = Some(RecLane {
             track: t,
@@ -262,6 +282,9 @@ impl Tangents {
             cap,
             stage: Stage::Capturing,
             region: None,
+            offered: false,
+            lap,
+            keep_when_in: false,
             wave: Vec::new(),
             notes: Vec::new(),
             played: Vec::new(),
@@ -376,6 +399,9 @@ impl Tangents {
         if let Some(n) = notes {
             l.notes = n;
         }
+        // The last cycle complete is offered while the take runs on.
+        l.region = l.cycle();
+        l.offered = l.region.is_some();
         if l.cap.full {
             self.rec_lane_stop();
         }
@@ -442,13 +468,18 @@ impl Tangents {
     fn rec_lane_ready(&mut self) {
         let Some(l) = &mut self.rec.lane else { return };
         l.stage = Stage::Picking;
+        // (Offered again: all it recorded is in now.)
+        if l.region.is_none() || l.offered {
+            l.region = l.cycle();
+            l.offered = l.region.is_some();
+        }
         // Nothing played on a piano roll: nothing picked (a piece picked by hand still replaces).
         if l.region.is_none() && !(l.roll && l.notes.is_empty()) {
             let notes: Vec<(f64, f64)> = l.notes.iter().map(|n| (n.0, n.1)).collect();
             l.region = rec_take::default_pick(&l.cap, l.roll.then_some(notes.as_slice()));
         }
         l.dirty = l.region.is_some();
-        let keep = l.phone;
+        let keep = l.phone || l.keep_when_in;
         self.rec_lane_apply();
         self.rec_lane_mute(false);
         if keep {
@@ -552,7 +583,7 @@ impl Tangents {
             // Stopped but not in yet: kept as soon as it is.
             (Stage::Stopping, _) => {
                 if let Some(l) = &mut self.rec.lane {
-                    l.phone = true;
+                    l.keep_when_in = true;
                 }
                 return;
             }
@@ -665,8 +696,14 @@ impl Tangents {
         })
     }
 
-    /// Enter: a picked take kept. Whether it took the key.
+    /// Enter: a picked take kept; one still recording that has a cycle to offer stops and that is
+    /// kept. Whether it took the key.
     pub(super) fn rec_lane_enter(&mut self) -> bool {
+        if let Some(l) = self.rec.lane.as_mut().filter(|l| l.capturing() && l.offered) {
+            l.keep_when_in = true;
+            self.rec_lane_stop();
+            return true;
+        }
         if !self.rec.lane.as_ref().is_some_and(|l| l.stage == Stage::Picking) {
             return false;
         }
@@ -695,12 +732,12 @@ impl Tangents {
     fn rec_lane_input(&mut self, input: LaneInput) {
         let Some(l) = &self.rec.lane else { return };
         // A press while recording stops it (and picks).
-        if l.capturing() && matches!(input, LaneInput::Pick { .. }) {
+        if l.capturing() && matches!(input, LaneInput::Pick { .. } | LaneInput::Grip { .. }) {
             self.rec_lane_stop();
         }
         let Some(l) = self.rec.lane.as_mut().filter(|l| !l.capturing()) else { return };
         match input {
-            LaneInput::Hover(_) | LaneInput::Scroll(_) | LaneInput::Now => {}
+            LaneInput::Hover(_) | LaneInput::Scroll(_) | LaneInput::Now | LaneInput::Idle(_) => {}
             LaneInput::Release => {
                 l.drag_from = None;
                 if l.dirty {
@@ -710,14 +747,14 @@ impl Tangents {
             LaneInput::Pick { a, b, bars } => {
                 let unit = if bars { l.cap.bar } else { l.cap.beat };
                 l.region = Some(aa::span_pick(&l.cap, a, b, unit));
-                l.dirty = true;
+                (l.offered, l.dirty) = (false, true);
             }
             LaneInput::Grip { grip, to, free } => {
                 let Some(r) = l.region else { return };
                 // The body moves from where it was when the drag began.
                 let r = if grip == aa::Grip::Body { *l.drag_from.get_or_insert(r) } else { r };
                 l.region = Some(aa::moved(&l.cap, r, grip, to, free));
-                l.dirty = true;
+                (l.offered, l.dirty) = (false, true);
             }
         }
     }
@@ -747,6 +784,7 @@ impl Tangents {
         });
         let picking = l.stage == Stage::Picking;
         let hint = match (l.stage, l.region) {
+            (Stage::Capturing, Some(_)) => Some("recording · enter keeps the last cycle · space stops · esc throws away".to_string()),
             (Stage::Capturing, _) => Some("recording · space stops · esc throws away".to_string()),
             (Stage::Stopping, _) => Some("…".to_string()),
             (Stage::Picking, Some(r)) => Some(length_words(r, l.cap.bar)),
@@ -768,6 +806,11 @@ impl Tangents {
             rolling: l.rolling(Instant::now()),
             scroll: None,
             quiet: false,
+            loops: l.lap.map_or_else(Vec::new, |p| p.lines(&l.cap)),
+            idle: Vec::new(),
+            idle_words: false,
+            // (While it records, a press inside it stops and picks as anywhere.)
+            offered: l.capturing(),
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::RecLane(RecLaneMsg::Lane(i)));
         let keep = picking && l.region.is_some();
