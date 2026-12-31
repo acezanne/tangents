@@ -294,6 +294,7 @@ impl Tangents {
             }
             Phase::Drag => {
                 let Some(d) = &mut r.strip else { return };
+                let new = !d.moved && d.edge.is_none();
                 d.moved = true;
                 let d = *d;
                 let span = match (d.edge, r.loop_span()) {
@@ -303,6 +304,10 @@ impl Tangents {
                 };
                 let file = r.shows_file();
                 (r.band, r.band_file) = (Some(span), file);
+                if new {
+                    // Other bars begin as they were played (see `moves`).
+                    self.room_moves_end();
+                }
                 self.room_apply_loop();
             }
             Phase::Let => {

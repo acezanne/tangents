@@ -482,7 +482,8 @@ impl Tangents {
         let listening = r.replay.as_ref().is_some_and(|p| !p.paused());
         let key = (e.from, e.d1);
         match e.kind {
-            0x90 if listening => {
+            // (A chord tried over a loop is not a note of the timeline: see `moves`.)
+            0x90 if listening || (e.from == sound::FROM_CHORDS && r.loop_span().is_some()) => {
                 r.aside.push(key);
                 true
             }

@@ -45,8 +45,18 @@ pub struct Making {
     pub at: Option<u64>,
     /// Why the project opens at the loop's end instead (no switch in time).
     pub fallback: Option<String>,
+    /// The beat of the loop's song (see `moves`) the switch is at.
+    song: f64,
     /// The open project's shuffle, as it was (the players share one).
     swing: f32,
+}
+
+impl Making {
+    /// The new track and the beat of the loop's song it goes on from, once its player waits.
+    pub fn takes_over(&self) -> Option<(TrackId, f64)> {
+        self.at?;
+        self.built.as_ref().map(|b| (b.1, self.song))
+    }
 }
 
 /// The room's loop on the output clock: where it had played to and when, its bars, speed and
@@ -123,18 +133,11 @@ impl Tangents {
         let Some(take) = self.room_take() else { return };
         if self.room_loop().is_none() {
             let from = take.span.0;
-            match &self.room.file {
-                Some(f) => {
-                    f.seek(from);
-                    f.set_paused(false);
-                }
-                None => self.room_replay(from),
-            }
-            self.room_apply_loop();
+            self.room_loop_play(from);
         }
         let fitted = made::fit(&take);
         let swing = Scoped::main(&self.studio).swing();
-        self.room.making = Some(Making { take, fitted, built: None, at: None, fallback: None, swing });
+        self.room.making = Some(Making { take, fitted, built: None, at: None, fallback: None, song: 0.0, swing });
     }
 
     /// Upkeep while a project is made (each tick).
@@ -198,7 +201,8 @@ impl Tangents {
         let at = end + Scoped::alt(&self.player).map_or(0, heard_after);
         let note_mutes = Scoped::main(&self.studio).note_mutes();
         let swing = Scoped::main(&self.studio).swing_arc();
-        let Some((studio, _)) = self.room.making.as_mut().and_then(|m| m.built.as_mut()) else { return };
+        let Some((studio, track)) = self.room.making.as_mut().and_then(|m| m.built.as_mut()) else { return };
+        let track = *track;
         studio.share_note_mutes(note_mutes);
         studio.share_swing(swing);
         let base = studio.base_drums;
@@ -211,6 +215,10 @@ impl Tangents {
         p.silence();
         p.close_editors();
         p.anew();
+        // The chords as they are at the switch, there before its first note.
+        let song = wrap as f64 * self.room.moves.loop_beats();
+        self.room_tell_main(track, song);
+        let p = Scoped::main(&self.player);
         p.update_session(session);
         p.play_at(from, None, Some(soundcraft_time::Range::new(from, to)), at);
         if let Some(l) = self.room_loop() {
@@ -220,7 +228,7 @@ impl Tangents {
         self.room.click_until = Some(at.saturating_sub(CLICK_EARLY));
         self.room_click_sync();
         if let Some(m) = &mut self.room.making {
-            m.at = Some(at);
+            (m.at, m.song) = (Some(at), song);
         }
     }
 
@@ -236,10 +244,10 @@ impl Tangents {
 
     /// The switch is heard: the editor opens the project its player already plays.
     fn room_switch(&mut self) {
-        let Some(Making { take, fitted, built: Some((studio, track)), .. }) = self.room.making.take() else { return };
-        self.room.handing = true;
+        let Some(Making { take, fitted, built: Some((studio, track)), song, .. }) = self.room.making.take() else { return };
+        self.room.handing = Some(self.room_into(song));
         let r = self.room_open_made(studio, track, &take, &fitted);
-        self.room.handing = false;
+        self.room.handing = None;
         if let Err(e) = r {
             self.status = Some((format!("no project made: {e}"), Instant::now()));
         }
@@ -277,6 +285,9 @@ impl Tangents {
             let s = Scoped::main(&self.studio);
             s.set_swing(m.swing);
             s.apply_row_mutes();
+            // The open project's chords again.
+            self.chords.tell_alone(None);
+            self.apply_chords(false);
         }
         // The click again where the room's timeline is.
         if self.room.click_until.take().is_some() {

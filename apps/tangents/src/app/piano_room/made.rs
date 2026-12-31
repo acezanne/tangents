@@ -22,6 +22,11 @@
 //! The room's tempo counts the signature's beats (an eighth in 6/8); the project's counts
 //! quarter notes, so it is the room's × 4 / the denominator (the same in 4/4).
 //!
+//! **The chords** come along: the scratchpad, the parts, the rows and the structures as they are.
+//! The notes stay as played; what moves the loop is chosen in the project: the line that plays
+//! over it, or, for chords and keys chosen by hand, a new part made of them (see
+//! `moves::room_along`).
+//!
 //! The capture gets a `made` line (the span, how many bars, the tempo, the project's name).
 
 use super::beats::TempoMap;
@@ -59,6 +64,19 @@ impl Bars {
         }
     }
 
+    /// The time `into` beats into bar `bar` (the inverse of [`Self::position`], within the bars
+    /// a map has).
+    pub fn time(&self, bar: i64, into: f64) -> f64 {
+        match self {
+            Bars::Clock(c) => c.bar_start(bar) + into * c.beat_len(),
+            Bars::Map(m) => {
+                let most = m.bar_starts.len().saturating_sub(1);
+                let k = usize::try_from(bar).unwrap_or(0).min(most);
+                let on = (bar - k as i64) as f64 * f64::from(m.beats_per_bar.max(1));
+                m.time_of_beat(m.bar_starts.get(k).map_or(0.0, |s| *s as f64) + on + into)
+            }
+        }
+    }
 }
 
 /// What the bars chosen hold, as the room has them.
@@ -214,35 +232,44 @@ fn file_map(s: &super::midi_play::Schedule, at: f64) -> Option<(TempoMap, u8)> {
 }
 
 impl Tangents {
+    /// The bars at `span` of the timeline shown, and their signature.
+    pub(super) fn room_bars(&self, span: (f64, f64)) -> Option<(Bars, (u8, u8))> {
+        let r = &self.room;
+        if r.shows_file() {
+            let (map, den) = file_map(r.timed.as_ref()?, span.0)?;
+            let meter = (map.beats_per_bar, den);
+            return Some((Bars::Map(map), meter));
+        }
+        // On the grid where the bars begin: that part's own clock (see `grid`).
+        if let Some(c) = r.grid_at(span.0) {
+            return Some((Bars::Clock(c), (c.num, c.den)));
+        }
+        let m = r.found_map()?.clone();
+        let meter = (m.beats_per_bar, r.meter.1);
+        Some((Bars::Map(m), meter))
+    }
+
     /// What the bars chosen hold (see the module notes); none without bars chosen.
     pub(super) fn room_take(&self) -> Option<Take> {
         let r = &self.room;
         let span = r.loop_span()?;
-        let key = (r.root, r.scale.clone());
-        let quarter = |bpm: f64, den: u8| tenth(bpm * 4.0 / f64::from(den.max(1)));
+        let (bars, meter) = self.room_bars(span)?;
+        let bpm = match &bars {
+            Bars::Clock(c) => c.bpm,
+            Bars::Map(m) => m.bpm(Some(span)),
+        };
+        let bpm = tenth(bpm * 4.0 / f64::from(meter.1.max(1)));
+        // The notes as they were played, and the key they were played in (see `moves`).
+        let (key, notes) = (r.home_key(), r.timeline_notes());
+        let mut pedal = Vec::new();
         if r.shows_file() {
-            let (map, den) = file_map(r.timed.as_ref()?, span.0)?;
-            let bpm = quarter(map.bpm(Some(span)), den);
-            let meter = (map.beats_per_bar, den);
-            let notes = r.timeline_notes();
-            let mut pedal = Vec::new();
             for a in r.ahead.iter().filter(|a| a.pitch < 0.0) {
                 pedal.extend([(a.on, 127), (a.off, 0)]);
             }
-            return Some(Take { span, bars: Bars::Map(map), notes, pedal, bpm, meter, key });
+        } else {
+            pedal.clone_from(&r.roll.pedal);
         }
-        let now = f64::from(r.time);
-        let notes = r.roll.bars.iter().map(|b| (b.pitch, b.start, b.end.unwrap_or(now), b.vel)).collect();
-        let pedal = r.roll.pedal.clone();
-        // On the grid where the bars begin: that part's own clock (see `grid`).
-        if let Some(c) = r.grid_at(span.0) {
-            let bpm = quarter(c.bpm, c.den);
-            return Some(Take { span, bars: Bars::Clock(c), notes, pedal, bpm, meter: (c.num, c.den), key });
-        }
-        let m = r.found_map()?.clone();
-        let bpm = quarter(m.bpm(Some(span)), r.meter.1);
-        let meter = (m.beats_per_bar, r.meter.1);
-        Some(Take { span, bars: Bars::Map(m), notes, pedal, bpm, meter, key })
+        Some(Take { span, bars, notes, pedal, bpm, meter, key })
     }
 
     /// The room's channel (see [`Channel`]).
@@ -287,12 +314,12 @@ impl Tangents {
         }
         let name = Self::made_name();
         let n = name.clone();
-        // The room's scratchpad, progression rows and structures come along (the rows as rows).
-        let (pad, rows, structures) =
-            Scoped::alt(&self.projects).map(|p| (p.meta.scratchpad.clone(), p.meta.progressions.clone(), p.meta.structures.clone())).unwrap_or_default();
+        let along = self.room_along();
         self.install_new(studio, move |m| {
             m.name = n;
-            (m.scratchpad, m.progressions, m.structures) = (pad, rows, structures);
+            (m.scratchpad, m.sections, m.progressions, m.structures) = (along.pad, along.parts, along.rows, along.structures);
+            (m.chords.inversion, m.chords.voicing, m.chords.rule) = (along.field.inversion, along.field.voicing, along.field.rule);
+            m.playing = along.playing;
             let mut s = crate::model::settings::of(&m.tracks, track.0);
             (s.roll, s.roll_chords) = (true, true);
             crate::model::settings::put(&mut m.tracks, track.0, s);

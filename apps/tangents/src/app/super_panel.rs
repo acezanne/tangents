@@ -3,7 +3,7 @@
 //! transition block (`Tangents::chord_info`, `Tangents::transition`: the same controls on the
 //! same bound settings), and the sheet's display options (but the three in its title;
 //! most are folded under "advanced"). It scrolls where the window is short.
-//! In the piano room, which has no transition, that block is left out.
+//! In the piano room, which has no transition, that block is the rule alone, for its loop.
 
 use super::chord_panel::{TRANS_INSET, Trans};
 use super::key_panel::{self, KeyShow};
@@ -65,6 +65,8 @@ impl Tangents {
         let mut col = column![self.side_key(), rule(), section(self.side_info())];
         if !self.super_in_room() {
             col = col.push(rule()).push(section(self.side_transition()));
+        } else {
+            col = col.push(rule()).push(section(self.side_rule()));
         }
         let col = col.push(rule()).push(section(self.side_display()));
         let col = container(col).padding(Padding { right: theme::SCROLL_GUTTER, ..Padding::ZERO });
@@ -94,6 +96,18 @@ impl Tangents {
         let w = chord_sheet::MOST_W;
         let size = Size::new(w, info.height(w, false, f32::MAX));
         container(self.chord_info(info, size, false)).center_x(Length::Fill).into()
+    }
+
+    /// In the piano room: how a chord takes the loop's notes along.
+    fn side_rule(&self) -> Element<'_, Message> {
+        use crate::app::chords::ChordMsg;
+        use crate::model::chords::Rule;
+        let rule = self.super_meta().chords.rule;
+        let option = |r: Rule, words: &str| (words.to_string(), rule == r, Some(msg(SuperMsg::RoomChords(ChordMsg::Rule(r)))));
+        let group = controls::group(vec![option(Rule::Snap, "snap"), option(Rule::Shift, "shift"), option(Rule::ShiftSnap, "shift + snap strong")]);
+        let group = tip(group, "snap: each note to the chord's nearest; shift: along the scale, as far as the chord is from the key", Position::Top);
+        let head = text("over the loop").type_size(theme::TEXT_SM).font(theme::heading()).color(theme::text_dim());
+        column![head, line(label("rule", true), group)].spacing(4).into()
     }
 
     fn side_transition(&self) -> Element<'_, Message> {

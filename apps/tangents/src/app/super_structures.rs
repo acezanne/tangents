@@ -1,6 +1,6 @@
 //! The chord sheet's "structures", under its progression rows: parts put one after the other,
 //! each played as often as it says (see `model::structures`). The parts are the sheet's
-//! progression rows and, on a project, its song parts; in the piano room the rows alone.
+//! progression rows and the song parts (in the piano room its own, see `super_parts`).
 //!
 //! A structure is a line of chips. The plus after the last adds a part from a list; a chip is
 //! dragged to another place (or into another structure), and has, while the pointer is on it,

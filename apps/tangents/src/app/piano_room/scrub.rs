@@ -68,7 +68,7 @@ impl super::RoomState {
         }
     }
 
-    /// Every note of the timeline shown: (pitch, start, end, velocity).
+    /// Every note of the timeline shown, as played: (pitch, start, end, velocity).
     pub fn timeline_notes(&self) -> Vec<(u8, f64, f64, u8)> {
         if self.shows_file() {
             return self.ahead.iter().filter(|a| a.pitch >= 0.0).map(|a| (a.pitch.clamp(0.0, 127.0) as u8, a.on, a.off, a.vel)).collect();
@@ -86,7 +86,7 @@ impl super::RoomState {
                 .ahead
                 .iter()
                 .filter(|n| n.pitch >= 0.0 && n.on <= b && n.off >= a)
-                .map(|n| Shown { pitch: n.pitch.clamp(0.0, 127.0) as u8, start: n.on, end: n.off, held: n.on <= head && head < n.off })
+                .map(|n| Shown { pitch: self.heard(n.pitch.clamp(0.0, 127.0) as u8, n.on, n.off), start: n.on, end: n.off, held: n.on <= head && head < n.off })
                 .collect();
         }
         let now = f64::from(self.time);
@@ -94,7 +94,7 @@ impl super::RoomState {
             .bars
             .iter()
             .filter(|n| n.start <= b && n.end.unwrap_or(now) >= a)
-            .map(|n| Shown { pitch: n.pitch, start: n.start, end: n.end.unwrap_or(now), held: n.end.is_none() })
+            .map(|n| Shown { pitch: self.heard(n.pitch, n.start, n.end.unwrap_or(now)), start: n.start, end: n.end.unwrap_or(now), held: n.end.is_none() })
             .collect()
     }
 
@@ -186,6 +186,7 @@ impl Tangents {
                 self.room_move_head(to, d.abs() / dt, now);
             }
             RollInput::Strip(phase, t) => self.room_strip(phase, t),
+            RollInput::Lane(phase, t) => self.room_lane_press(phase, t),
         }
     }
 
@@ -212,6 +213,7 @@ impl Tangents {
         self.room_click_scrub(from, at);
         for i in crossed {
             let (p, s, e, v) = notes[i];
+            let p = self.room.heard(p, s, e);
             self.room_strike(p, timeline::damped(v, damper), timeline::scrub_len(e - s, speed), secs);
         }
         if self.room.file.is_some() {
@@ -351,6 +353,7 @@ impl Tangents {
         events.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.kind.cmp(&b.kind)));
         let Some(out) = self.room_out(sound::FROM_REPLAY) else { return };
         super::trace::say(format_args!("what was played plays again from {from:.3} s ({} notes)", events.len() / 2));
+        self.room_moves_again();
         let p = FilePlay::start(Schedule { events, beats: Vec::new(), source: None }, out);
         p.seek(from);
         p.set_loop(self.room_loop_span());
