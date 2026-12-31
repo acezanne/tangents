@@ -656,7 +656,7 @@ impl Tangents {
         let now = self.auto_now();
         let Some(l) = self.auto.lane.as_mut().filter(|l| l.closing.is_none()) else { return };
         match input {
-            LaneInput::Scroll(_) | LaneInput::Now => return,
+            LaneInput::Scroll(_) | LaneInput::Now | LaneInput::Idle(_) => return,
             LaneInput::Hover(on) => {
                 l.hover = on;
                 // Leaving it starts the fade's wait again.
@@ -873,6 +873,10 @@ impl Tangents {
             rolling: None,
             scroll: None,
             quiet: false,
+            loops: Vec::new(),
+            idle: Vec::new(),
+            idle_words: false,
+            offered: false,
         };
         let scope = scope_lane::view(lane, scope_lane::HEIGHT, |i| Message::Auto(AutoMsg::Lane(i)));
         let keep = stopped && l.region.is_some();

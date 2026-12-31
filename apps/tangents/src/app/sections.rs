@@ -690,7 +690,7 @@ impl Tangents {
         }
         let Some(t) = self.sections.take.as_mut().filter(|t| t.stage == Stage::Picking) else { return };
         match input {
-            LaneInput::Hover(_) | LaneInput::Scroll(_) | LaneInput::Now => {}
+            LaneInput::Hover(_) | LaneInput::Scroll(_) | LaneInput::Now | LaneInput::Idle(_) => {}
             LaneInput::Release => {
                 t.drag_from = None;
                 if t.dirty {
@@ -798,6 +798,11 @@ impl Tangents {
     /// Whether something in the lane's right plays: a part, a row or a structure (its ✕ shows).
     pub(super) fn parts_playing(&self) -> bool {
         self.part_playing().is_some() || self.row_driving().is_some()
+    }
+
+    /// The beats until the part, row or structure cued comes in (none waiting: 0).
+    pub(super) fn parts_wait(&self) -> f64 {
+        self.sections.play.as_ref().and_then(|p| p.next.as_ref().map(|n| (n.0 - p.beat).max(0.0))).unwrap_or(0.0)
     }
 
     /// Part `s` (or, with `row`, that progression row or structure) cued: at the chords' timing
@@ -1143,6 +1148,10 @@ impl Tangents {
             rolling: (t.stage == Stage::Capturing).then(|| crate::ui::rolling::angle(Instant::now().saturating_duration_since(t.opened))),
             scroll: None,
             quiet: false,
+            loops: Vec::new(),
+            idle: Vec::new(),
+            idle_words: false,
+            offered: false,
         };
         let scope = scope_lane::view(lane, LANE_H, |i| Message::Section(SectionMsg::Lane(i)));
         let keep = format!("keep the piece as part {next} (enter)");

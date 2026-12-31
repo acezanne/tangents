@@ -1,5 +1,6 @@
 //! The look steps (`msg=events`, `events:open`, `events:menu`, `events:pick` (a loop picked),
-//! `events:apply-<chords|notes|curves>` (and applied: lit), `events:chords[-menu]`): the lane with made-up content
+//! `events:apply-<chords|notes|curves>` (and applied: lit), `events:chords[-menu]`,
+//! `events:cycle[-open]` (played round, idle time between, the last cycle marked)): the lane with made-up content
 //! in every category, stopped, on a made-up wall clock.
 
 use super::super::{Message, Tangents};
@@ -17,7 +18,7 @@ fn cc(n: u8) -> crate::controls::Control {
 
 /// Whether `name` was one of the events lane's look steps (and it was done).
 pub fn look(app: &mut Tangents, name: &str) -> bool {
-    if !matches!(name, "events" | "events:open" | "events:menu" | "events:pick" | "events:apply-chords" | "events:apply-notes" | "events:apply-curves" | "events:chords" | "events:chords-menu") {
+    if !matches!(name, "events" | "events:open" | "events:menu" | "events:pick" | "events:apply-chords" | "events:apply-notes" | "events:apply-curves" | "events:chords" | "events:chords-menu" | "events:cycle" | "events:cycle-open") {
         return false;
     }
     app.events.fake_secs = Some(0.0);
@@ -25,12 +26,16 @@ pub fn look(app: &mut Tangents, name: &str) -> bool {
     if name.starts_with("events:chords") {
         fill_chord_settings(app);
     }
-    app.events.prefs.open = name == "events:open";
+    if name.starts_with("events:cycle") {
+        fill_cycles(app);
+    }
+    app.events.prefs.open = matches!(name, "events:open" | "events:cycle-open");
     app.events.shown = None;
     app.events_refresh();
     if name.ends_with("menu") || name == "events:pick" || name.starts_with("events:apply") {
-        let (o, end) = (app.events.cap.origin, app.events.mem.newest().unwrap_or(0.0));
-        let (a, b) = (end - 30.0 - o, end - 14.0 - o);
+        let end = app.events.mem.newest().unwrap_or(0.0);
+        let at = app.events_to_lane(crate::model::autoauto::Region { from: end - 30.0, to: end - 14.0, unit: 4.0 });
+        let (a, b) = (at.from, at.to);
         let _ = app.update(Message::Events(EventsMsg::Lane(LaneInput::Pick { a, b, bars: true })));
         let _ = app.update(Message::Events(EventsMsg::Lane(LaneInput::Release)));
         let apply = match name {
@@ -45,6 +50,24 @@ pub fn look(app: &mut Tangents, name: &str) -> bool {
         app.lit_ago(std::time::Duration::from_millis(900));
     }
     true
+}
+
+/// A phrase, nine bars of nothing, then curves, over an arrangement of four bars going round.
+fn fill_cycles(app: &mut Tangents) {
+    let mem = &mut app.events.mem;
+    mem.chords = Default::default();
+    mem.audio = Default::default();
+    mem.notes = Default::default();
+    for (i, step) in [0u8, 4, 7, 12, 11, 7, 4, 2].into_iter().enumerate() {
+        let n = Note { pitch: 60 + step, vel: 90, ch: 0, port: 5, len: Some(0.8), song: None, knock: None };
+        mem.notes.on(20.0 + i as f64, 0.0, n);
+    }
+    for i in 0..=96 {
+        mem.laps.played(f64::from(i), f64::from(i % 16), 16.0);
+    }
+    mem.serial += 1;
+    app.events.span.anew();
+    app.events_tick();
 }
 
 /// The chords and the chord field's settings alone: the depth coming up and down again, the rule,

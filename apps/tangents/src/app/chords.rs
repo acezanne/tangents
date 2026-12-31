@@ -195,6 +195,8 @@ impl Tangents {
         // A chord chosen by hand (a chord, or off): what sounded until it comes in.
         let mut hand: Option<(bool, crate::model::sections::Sounding)> = None;
         let before = self.sections.sounding.clone().unwrap_or_else(|| self.hand_sounding());
+        // (The events lane keeps the hand's choices alone, not what a part plays.)
+        let by_hand = self.hand_sounding();
         match m {
             ChordMsg::Pick(p) => {
                 field.pick = p.map(|(degree, kind)| Pick { degree, kind, mode: borrow, abs: None });
@@ -287,8 +289,8 @@ impl Tangents {
         self.put_chord_field(field, hand.is_none());
         self.apply_chords(timed);
         if let Some((chord, before)) = hand {
-            self.sections_chosen(chord, at, before.clone(), begin);
-            self.events_chord(at, before);
+            self.sections_chosen(chord, at, before, begin);
+            self.events_chord(at, by_hand);
         }
     }
 

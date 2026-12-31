@@ -868,7 +868,8 @@ impl Tangents {
                     self.view.focus = Focus::Notes;
                 }
             }
-            Message::Enter => self.finish_placing(),
+            // (Nothing being placed: the events lane may take it.)
+            Message::Enter if self.mx.curve.placing.is_some() => self.finish_placing(),
             Message::SelectAll => {
                 self.mx.curve.selected = None;
                 self.autos.span = Some((0.0, self.studio.total_ticks() as f64));

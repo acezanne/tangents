@@ -192,7 +192,7 @@ impl Tangents {
     /// The menu's curves entries: the loop's curves of `cat` kept as auto-automate keeps a loop
     /// (one undo step).
     pub(in crate::app) fn events_curves_apply(&mut self, cat: Cat) {
-        let Some(r) = self.events.region else { return };
+        let Some(r) = self.events_sel() else { return };
         self.events.menu = false;
         let (takes, _) = self.events_loop_takes(r, cat);
         if takes.is_empty() {
@@ -208,7 +208,7 @@ impl Tangents {
     }
 
     /// The loop's curves of both kinds (controls, and controllers that are mapped).
-    fn events_all_takes(&self, r: Region) -> Vec<LoopTake> {
+    pub(super) fn events_all_takes(&self, r: Region) -> Vec<LoopTake> {
         [Cat::Controls, Cat::Controllers].into_iter().flat_map(|c| self.events_loop_takes(r, c).0).collect()
     }
 
@@ -224,7 +224,7 @@ impl Tangents {
     }
 
     /// The part loop `r`'s curves may be tied to: the one playing, or a structure's.
-    fn events_part(&self, r: Region) -> Option<u64> {
+    pub(super) fn events_part(&self, r: Region) -> Option<u64> {
         self.part_playing().or_else(|| self.sections.play.as_ref().filter(|p| !p.preview).and_then(|_| self.events_part_place(r)).map(|p| p.0))
     }
 
@@ -232,7 +232,7 @@ impl Tangents {
     /// with the loop's chords as a new part they are tied to, or everywhere. One undo step.
     pub(in crate::app) fn events_scoped_apply(&mut self, to: super::ApplyTo) {
         use super::ApplyTo;
-        let Some(r) = self.events.region else { return };
+        let Some(r) = self.events_sel() else { return };
         self.events.menu = false;
         let mut takes = self.events_all_takes(r);
         let n = takes.len();

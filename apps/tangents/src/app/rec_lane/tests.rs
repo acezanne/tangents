@@ -292,3 +292,23 @@ fn a_second_take_from_a_stopped_transport_draws_as_it_comes_in() {
     // The second take, on the track with the first's audio: playback starts again with it.
     records_live(&mut r, &mut driver, "second take");
 }
+
+#[test]
+fn enter_while_recording_keeps_the_last_complete_cycle_of_the_arrangement() {
+    let mut r = rig();
+    let done = r.a.studio.action("bars", |s, k| s.set_bars(k, 2));
+    r.a.report(done);
+    // (Its take begins half a bar in.)
+    let start = r.start();
+    r.feed(start + r.bar);
+    assert!(r.lane().region.is_none() && !r.a.rec_lane_enter(), "no cycle yet: enter is not taken");
+    let lap = r.lane().lap.expect("a loop").len;
+    r.feed(start + 2 * (lap / 4.0) as i64 * r.bar);
+    let reg = r.lane().region.expect("offered while it records");
+    assert!((reg.beats() - lap).abs() < 1e-6 && r.lane().capturing());
+    assert!(r.a.rec_lane_enter());
+    r.a.rec_tick();
+    assert!(r.a.rec.lane.is_none(), "kept as soon as it is in: {:?}", r.a.status);
+    assert_eq!(r.status(), format!("kept {} bars", lap / 4.0));
+    assert!(r.source().is_some());
+}

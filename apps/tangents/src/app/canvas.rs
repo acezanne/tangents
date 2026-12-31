@@ -979,6 +979,11 @@ impl Tangents {
         crate::model::tidy::tidy(&drawn, Some(self.view.brush_smooth), None)
     }
 
+    /// Whether a curve is being placed (enter ends it).
+    pub(super) fn curve_open(&self) -> bool {
+        self.canvas.curve.is_some() || self.view.wrap_ext.is_some() || matches!(self.canvas.drag, Some(CanvasDrag::Pull { .. }))
+    }
+
     /// Ends the curve being placed: a shape if it has two anchors or more.
     pub(super) fn finish_curve(&mut self) {
         if matches!(self.canvas.drag, Some(CanvasDrag::Pull { .. })) {
