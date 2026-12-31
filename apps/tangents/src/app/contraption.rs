@@ -191,6 +191,8 @@ const AURA: f32 = 0.5;
 pub struct ContraptionState {
     /// The track and slot whose contraption floats in the window.
     pub open: Option<(TrackId, Option<usize>)>,
+    /// Whether that is the piano room's track, not the project's: it floats in the room then.
+    pub in_room: bool,
     pub tab: PlateTab,
     pub bench: Bench,
     /// How far the app round it is dimmed, 0 … 1.
@@ -331,15 +333,27 @@ impl Tangents {
         format!("{name} on {}", self.channel_name(ch))
     }
 
+    /// Whether the piano room's document stands in for the project's (a mixdown's or an
+    /// arrangement's is no room's).
+    fn con_in_room(&self) -> bool {
+        self.room_scoped() && !self.page_doc() && !self.arr_live()
+    }
+
+    /// Whether what floats, if anything, is of the document in place now.
+    fn con_here(&self) -> bool {
+        self.contraption.in_room == self.con_in_room()
+    }
+
     /// Whether the contraption of the device at `seat` floats.
     pub(super) fn con_is_out(&self, seat: Seat) -> bool {
-        self.contraption.open.is_some() && self.contraption.open == self.studio.channel_track(seat.ch).map(|t| (t, seat.slot))
+        self.con_here() && self.contraption.open.is_some() && self.contraption.open == self.studio.channel_track(seat.ch).map(|t| (t, seat.slot))
     }
 
     /// The contraption of the device at `seat` floats (any other device: nothing changes).
     pub(super) fn con_show(&mut self, seat: Seat) {
         if let (Some(_), Some(t)) = (self.con_info(seat), self.studio.channel_track(seat.ch)) {
             self.contraption.open = Some((t, seat.slot));
+            self.contraption.in_room = self.con_in_room();
             // One thing floats at a time.
             self.object.open = false;
             self.pop.open = None;
@@ -348,7 +362,7 @@ impl Tangents {
 
     /// Where the floating contraption stands, while it is there.
     pub(super) fn con_seat(&self) -> Option<Seat> {
-        let (t, slot) = self.contraption.open?;
+        let (t, slot) = self.contraption.open.filter(|_| self.con_here())?;
         let seat = Seat { ch: self.channel_of_track(t)?, slot };
         self.con_info(seat).map(|_| seat)
     }
@@ -370,6 +384,11 @@ impl Tangents {
             }
             ConMsg::Mark(ids, input) => {
                 if let Some(seat) = self.con_seat() {
+                    // (The room has one channel, always the inspected one.)
+                    if self.contraption.in_room {
+                        let _ = self.handle(seat.pad(ids, input));
+                        return;
+                    }
                     // As if its channel were inspected (the instrument's pads are the inspected one's).
                     let _ = self.hot_msg(super::hotspots::HotMsg::Via(seat.ch, Box::new(seat.pad(ids, input))));
                 }
@@ -511,11 +530,15 @@ impl Tangents {
                 (hand::PLUCK, n),
             ],
         };
-        self.audition.control(ch, hand::DEVICE, device);
+        let audition = self.audition_now();
+        audition.control(ch, hand::DEVICE, device);
         for (c, v) in done {
-            self.audition.control(ch, *c, *v);
+            audition.control(ch, *c, *v);
         }
-        self.con_keep(t, slot, h);
+        // (The events lane is the project's.)
+        if !self.con_in_room() {
+            self.con_keep(t, slot, h);
+        }
     }
 
     /// What the hand struck, kept in the events lane as the note it would be (see `events::notes`):
@@ -539,6 +562,12 @@ impl Tangents {
     /// Escape puts the floating contraption away: whether it did.
     pub(super) fn con_escape(&mut self) -> bool {
         self.contraption.open.take().is_some()
+    }
+
+    /// Escape in the piano room, or the room let go: what floats there is put away (the project's
+    /// stays). Whether something was.
+    pub(super) fn con_leave_room(&mut self) -> bool {
+        std::mem::take(&mut self.contraption.in_room) && self.con_escape()
     }
 
     /// What is placed on `c` as its view draws it.
@@ -578,16 +607,21 @@ impl Tangents {
         shown.contraptions.get(&track)?.iter().flatten().find(|(s, _)| *s == slot).map(|(_, r)| *r)
     }
 
-    /// The window's floating layer, while a contraption is out.
+    /// The window's floating layer, while a contraption of the project's is out.
     pub(super) fn con_layer(&self) -> Option<Element<'_, Message>> {
+        // (A session's page has no arrangement to dim.)
+        let arranging = self.sess.arr.is_none() && self.sess.page.is_none();
+        self.con_float(self.con_room(), if arranging { self.contraption.aura } else { 0.0 }, theme::background())
+    }
+
+    /// The floating contraption, its bar kept `room` in from the window's edges, what is round it
+    /// dimmed to `back` as far as `aura` says.
+    pub(super) fn con_float(&self, room: [f32; 4], aura: f32, back: iced::Color) -> Option<Element<'_, Message>> {
         let seat = self.con_seat()?;
         let (info, c) = self.con_now(seat)?;
         let track = self.studio.channel_track(seat.ch)?;
         let (plate, insert) = (info.id == PLATE_ID, seat.slot.is_some());
         let axes: Vec<_> = marks(&c, plate, insert).iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
-        let room = self.con_room();
-        // (A session's page has no arrangement to dim.)
-        let arranging = self.sess.arr.is_none() && self.sess.page.is_none();
         let view = contraption3d::View {
             contraption: c,
             springs: !plate,
@@ -599,9 +633,9 @@ impl Tangents {
             animate: self.contraption.animate,
             calm: self.contraption.calm,
             set_off: self.contraption.pad.struck,
-            aura: if arranging { self.contraption.aura } else { 0.0 },
+            aura,
             room,
-            back: theme::background(),
+            back,
             on_hand: |h| Message::Contraption(ConMsg::Hand(h)),
             on_mark: Box::new(move |i, input| match axes.get(i) {
                 Some((ids, axes)) => super::bind::mark_msg(axes.clone(), input, Message::Contraption(ConMsg::Mark(ids, input))),
@@ -609,7 +643,9 @@ impl Tangents {
             }),
         };
         // Its messages are its channel's, whichever is inspected (as a mark's are).
-        let bar = self.con_bar(seat, room).map(move |m| super::hotspots::via(seat.ch, m));
+        // (The piano room has the one.)
+        let one = self.contraption.in_room;
+        let bar = self.con_bar(seat, room).map(move |m| if one { m } else { super::hotspots::via(seat.ch, m) });
         let edges = room.map(|v| v + 6.0);
         Some(float::float(contraption3d::view(view), iced::widget::opaque(bar), scene::Layout::of(&c), edges).into())
     }
