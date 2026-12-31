@@ -30,7 +30,7 @@ use crate::model::matrix::{self, Link, Matrix, Row, Slot, Source, Target, What};
 use soundcraft_dsp::{ParamInfo, Taper, Unit};
 use soundcraft_engine::model::{Route, Track, TrackId, TrackKind};
 use crate::model::chord_params::ChordParam;
-use soundcraft_mix::{ModScope, INSTRUMENT_SLOT, ModConnection, ModDriver, ModLink, ModParam, ModRange, ModTarget, Modulation, PerfSlot};
+use soundcraft_mix::{ModScope, INSTRUMENT_SLOT, ModConnection, ModDriver, ModLink, ModParam, ModRange, ModSensor, ModTarget, Modulation, PerfSlot};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
@@ -39,7 +39,7 @@ use std::sync::atomic::AtomicU32;
 #[derive(Default)]
 pub struct MatrixState {
     /// What the last table was built from, to skip rebuilding an equal one.
-    built: Option<(i64, Vec<ModConnection>, Vec<ModDriver>, Vec<(u64, u8)>)>,
+    built: Option<(i64, Vec<ModConnection>, Vec<ModDriver>, Vec<(u64, u8)>, Vec<ModSensor>)>,
     /// The table last handed over.
     pub table: Option<Arc<Modulation>>,
     /// The performance controls' axes as driven slots (see `soundcraft_mix::PerfSlot`), kept
@@ -540,6 +540,8 @@ impl Tangents {
             Source::Control { control } => match control {
                 crate::controls::Control::Panel { id, .. } => self.projects.meta.matrix.perf_control(*id).is_none().then_some("control gone"),
                 crate::controls::Control::Motion { .. } => Some("not available on this computer"),
+                // A contraption's sensor: its device there, the sensor on (see `sensors`).
+                c @ crate::controls::Control::Sensor { .. } => self.sensor_status(c),
                 // A device panel holds its pad: every other mapping of it waits.
                 c @ crate::controls::Control::Pad { .. } if self.held_by(c).is_some() => self.held_by(c),
                 // Not connected: it rests where it was (or where it starts) until it is.
@@ -614,6 +616,7 @@ impl Tangents {
                 Some(p) => p.name.clone(),
                 None => "control gone".into(),
             },
+            Control::Sensor { .. } => self.sensor_label(c),
             c => c.label(),
         }
     }
@@ -910,6 +913,8 @@ impl Tangents {
         self.warp_follow();
         let len = self.studio.total_ticks();
         let Built { conns, drivers, slots } = self.matrix_built();
+        // The sensors the rows read: the engine keeps their cells (see `sensors`).
+        let sensors = self.sensors_built();
         // Main's aux solo where nothing else decides it travels with the table (see `aux_solo`).
         let solo = self.aux_solo_rest();
         let same = self.matrix.solo == solo
@@ -917,17 +922,18 @@ impl Tangents {
                 .matrix
                 .built
                 .as_ref()
-                .is_some_and(|(l, c, d, s)| *l == len && same_connections(c, &conns) && same_drivers(d, &drivers) && *s == slots);
+                .is_some_and(|(l, c, d, s, n)| *l == len && same_connections(c, &conns) && same_drivers(d, &drivers) && *s == slots && same_sensors(n, &sensors));
         if same {
             return;
         }
         self.matrix.generation += 1;
         let cells: Vec<PerfSlot> = slots.iter().map(|k| self.matrix.slots.entry(*k).or_default().clone()).collect();
-        let table = Arc::new(Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells).with_part(Arc::clone(&self.matrix.part)).with_aux_solo(solo));
-        self.matrix.built = Some((len, conns, drivers, slots));
+        let table = Modulation::new(0, len, conns.clone()).with_drivers(drivers.clone(), cells).with_part(Arc::clone(&self.matrix.part)).with_aux_solo(solo);
+        let table = Arc::new(table.with_sensors(sensors.clone()));
+        self.matrix.built = Some((len, conns, drivers, slots, sensors));
         self.matrix.solo = solo;
         self.player.set_modulation(Arc::clone(&table));
-        self.studio.engine.modulation = (!table.is_empty() || solo).then(|| Arc::clone(&table));
+        self.studio.engine.modulation = (!table.is_empty() || solo || !table.sensors().is_empty()).then(|| Arc::clone(&table));
         self.matrix.table = Some(table);
     }
 
@@ -1023,6 +1029,11 @@ pub(super) fn plugin_name(id: &str) -> String {
         .map(|i| i.short_name.to_lowercase())
         .or_else(|| soundcraft_engine::cmd::plugin_info(id).map(|i| i.name.to_lowercase()))
         .unwrap_or_else(|| id.to_lowercase())
+}
+
+fn same_sensors(a: &[ModSensor], b: &[ModSensor]) -> bool {
+    let same = |x: &ModSensor, y: &ModSensor| (x.track, x.slot, x.sensor, x.read, x.physics) == (y.track, y.slot, y.sensor, y.read, y.physics) && Arc::ptr_eq(&x.cell, &y.cell);
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
 }
 
 fn same_connections(a: &[ModConnection], b: &[ModConnection]) -> bool {

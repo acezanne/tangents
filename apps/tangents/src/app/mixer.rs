@@ -227,7 +227,14 @@ impl Displays {
 
     fn step(&mut self, dt: f32) {
         // (Fed again while it plays; what stopped falls silent.)
-        self.shaking().for_each(|r| r.shake = if r.shake > 1.0e-4 { r.shake * (-8.0 * dt).exp() } else { 0.0 });
+        self.shaking().for_each(|r| {
+            r.shake = if r.shake > 1.0e-4 { r.shake * (-8.0 * dt).exp() } else { 0.0 };
+            // (So what its sensors read: back to their rest.)
+            for v in r.sensors.iter_mut().flatten() {
+                let off = *v - 0.5;
+                *v = if off.abs() > 1.0e-3 { 0.5 + off * (-8.0 * dt).exp() } else { 0.5 };
+            }
+        });
         self.dubs.values_mut().for_each(|d| d.step(dt));
         self.ducks.values_mut().for_each(|d| d.step(dt));
         self.bricks.values_mut().for_each(|d| d.step(dt));
@@ -240,7 +247,7 @@ impl Displays {
 
     /// Anything still moving.
     fn live(&self) -> bool {
-        self.contraptions.values().flatten().flatten().any(|(_, r)| r.shake > 0.003)
+        self.contraptions.values().flatten().flatten().any(|(_, r)| r.shake > 0.003 || r.sensors.iter().flatten().any(|v| (v - 0.5).abs() > 0.003))
             || self.bricks.values().any(crate::ui::brick::Display::live)
             || self.tunes.values().any(crate::ui::tune::Trace::live)
             || self.dubs.values().any(crate::ui::dub::Display::live)

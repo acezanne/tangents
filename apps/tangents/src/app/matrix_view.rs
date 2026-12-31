@@ -265,7 +265,13 @@ double-click: as it comes",
             Position::Bottom,
         );
         let gain = gain_row(id, r.st.gain, 64.0);
-        let mut side = column![small(format!("depth {:+.2}", r.st.depth), theme::text()), rate, slew, gain].spacing(2);
+        // (A contraption's sensor has its own smoothing, and the engine keeps its value: no rate, no
+        // slew, see `sensors`.)
+        let mut side = if let Control::Sensor { .. } = c {
+            column![small(format!("depth {:+.2}", r.st.depth), theme::text()), gain].spacing(2)
+        } else {
+            column![small(format!("depth {:+.2}", r.st.depth), theme::text()), rate, slew, gain].spacing(2)
+        };
         if let Control::Pad { input: PadInput::Stick { mode, .. }, .. } = c {
             let pick = |label: &str, m: StickMode| (label.to_string(), *mode == m, Some(msg(MatrixMsg::StickMode(id, m))));
             let modes = controls::group(vec![pick("position", StickMode::Position), pick("nudge", StickMode::Nudge)]);

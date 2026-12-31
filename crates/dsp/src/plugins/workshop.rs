@@ -11,6 +11,7 @@
 
 use super::contraption::presets::PLATE;
 use super::contraption::{BODIES, Contraption, DETAIL_MAX, HOLDS, Hold, KINDS, KNOCK, Kind, MANUALLY, NOTES, Notes, Rig, SENSES, Sense, Spot, TIP_NAMES, WAYS, Way};
+use super::contraption::sway::SCALE_MAX;
 use super::plate::{KNOCKED, by_source, rigged};
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
@@ -104,6 +105,18 @@ macro_rules! pickup {
     };
 }
 
+macro_rules! sensor {
+    ($n:literal, $i:literal) => {
+        [
+            choice(concat!("sensor", $n, "_on"), concat!("Sensor ", $n, " On"), &ON, on(&D.sensors[$i].at)),
+            lin(concat!("sensor", $n, "_x"), concat!("Sensor ", $n, " X"), 0.0, 1.0, D.sensors[$i].at.x, Unit::None),
+            lin(concat!("sensor", $n, "_y"), concat!("Sensor ", $n, " Y"), 0.0, 1.0, D.sensors[$i].at.y, Unit::None),
+            lin(concat!("sensor", $n, "_smooth"), concat!("Sensor ", $n, " Smoothing"), 0.0, 1.0, D.sensors[$i].smooth, Unit::None),
+            lin(concat!("sensor", $n, "_scale"), concat!("Sensor ", $n, " Scale"), 0.0, SCALE_MAX, D.sensors[$i].scale, Unit::None),
+        ]
+    };
+}
+
 const ALL: [ParamInfo; 6] = [
     lin("width", "Width", 0.0, 1.0, D.width, Unit::None),
     choice("notes", "Notes", &NOTES, D.notes as usize),
@@ -125,7 +138,7 @@ const SHAKER: [ParamInfo; 6] = [
 /// The table's parts, in order: [`each`] goes through a contraption the same way.
 const OWN: [ParamInfo; 2] = [lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db), lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent)];
 const KEY: [ParamInfo; 2] = [lin("source", "Source", 0.0, MANUALLY, 0.0, Unit::None), lin("note", "Note", -1.0, 127.0, -1.0, Unit::None)];
-const PARTS: [&[ParamInfo]; 17] = [
+const PARTS: [&[ParamInfo]; 19] = [
     &OWN,
     &ALL,
     &body!("1", 0),
@@ -141,6 +154,8 @@ const PARTS: [&[ParamInfo]; 17] = [
     &SHAKER,
     &pickup!("1", 0),
     &pickup!("2", 1),
+    &sensor!("1", 0),
+    &sensor!("2", 1),
     &KEY,
     &KNOCKED,
 ];
@@ -256,6 +271,9 @@ fn each(c: &mut Contraption, mut f: impl FnMut(&mut dyn Value)) {
     all(&mut [&mut t.at.body, &mut t.at.x, &mut t.at.y, &mut t.level, &mut t.low_cut, &mut t.high_cut]);
     for p in &mut c.pickups {
         all(&mut [&mut p.at.body, &mut p.at.x, &mut p.at.y, &mut p.sense, &mut p.level]);
+    }
+    for s in &mut c.sensors {
+        all(&mut [&mut s.at.body, &mut s.at.x, &mut s.at.y, &mut s.smooth, &mut s.scale]);
     }
 }
 

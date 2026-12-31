@@ -21,7 +21,7 @@
 
 use super::super::pop::{self, soft};
 use super::bank::CHUNK;
-use super::{Contraption, Kind, Machine, PICKUPS, Spot, Way};
+use super::{Contraption, ContraptionReading, Kind, Machine, PICKUPS, SENSORS, Sensor, Spot, Way};
 use crate::util::{Smoother, frames_in, sane_channels, sane_sr};
 use std::f64::consts::TAU;
 
@@ -171,12 +171,18 @@ impl Rig {
     pub fn set_tuned(&mut self, c: Option<Contraption>) {
         self.in_tune = c.is_some() && self.tuned.is_some();
         if let (Some(t), Some(c)) = (&mut self.tuned, c) {
-            t.set(c);
+            // (The sensors sit on the contraption that is seen: the copy has none.)
+            t.set(Contraption { sensors: [Sensor::NONE; SENSORS], ..c });
         }
     }
 
     pub fn machine(&self) -> &Machine {
         &self.machine
+    }
+
+    /// What it was seen to do, and what its sensors read.
+    pub fn reading(&self) -> ContraptionReading {
+        self.machine.reading()
     }
 
     fn all(&mut self, mut f: impl FnMut(&mut Machine)) {
@@ -273,7 +279,11 @@ impl Rig {
         match ev {
             Ev::On(note, velocity) | Ev::Key(note, velocity) => {
                 let strikes = match &mut self.tuned {
-                    Some(t) if self.in_tune => t.note_on(note, velocity),
+                    Some(t) if self.in_tune => {
+                        let strikes = t.note_on(note, velocity);
+                        self.machine.sway_by(strikes, velocity);
+                        strikes
+                    }
                     _ => self.machine.note_on(note, velocity),
                 };
                 self.machine.see(strikes, velocity);

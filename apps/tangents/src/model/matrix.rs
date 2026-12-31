@@ -208,6 +208,14 @@ impl Source {
             _ => None,
         }
     }
+
+    /// The device whose sensor it reads (its track and slot), if it reads one.
+    pub fn sensor(&self) -> Option<(u64, &Slot)> {
+        match self {
+            Source::Control { control: crate::controls::Control::Sensor { track, slot, .. } } => Some((*track, slot)),
+            _ => None,
+        }
+    }
 }
 
 /// What a performance control is: an xy pad (two sources, across and up) or a slider (one).
@@ -593,6 +601,8 @@ impl Matrix {
     /// with none.
     pub fn drop_insert(&mut self, track: u64, slot: u8) {
         self.drop_targets(|t| t.track == track && matches!(&t.what, What::Param { slot: Slot::Insert { slot: s, .. }, .. } if *s == slot));
+        // The rows that read a sensor of that effect go too: there is nothing left to read.
+        self.rows.retain(|r| !matches!(r.source.sensor(), Some((t, Slot::Insert { slot: s, .. })) if t == track && *s == slot));
     }
 
     /// Track `track`'s effects were put in another order (`to[old slot]`: its new slot; see
@@ -600,6 +610,17 @@ impl Matrix {
     /// Whether anything moved.
     pub fn follow_inserts(&mut self, track: u64, to: &[usize]) -> bool {
         let mut moved = false;
+        // (So do the rows that read a sensor of one of them.)
+        for r in &mut self.rows {
+            if let Source::Control { control: crate::controls::Control::Sensor { track: t, slot: Slot::Insert { slot, .. }, .. } } = &mut r.source
+                && *t == track
+                && let Some(new) = to.get(usize::from(*slot)).and_then(|n| u8::try_from(*n).ok())
+                && new != *slot
+            {
+                *slot = new;
+                moved = true;
+            }
+        }
         for link in self.rows.iter_mut().flat_map(|r| r.targets.iter_mut()) {
             if link.target.track != track {
                 continue;

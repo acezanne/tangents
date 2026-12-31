@@ -6,17 +6,17 @@
 //!
 //! It rests: once every swing is too small to see it is exactly still ([`Sim::moving`] is false).
 
-use super::scene::{about, along, bump, pose_of};
+use super::scene::{about, bump, pose_of};
 use crate::ui::pop3d::scene::Pose;
 use crate::ui::pop3d::sim::Swing;
+// (How a body moves, the shapes it ripples in and their rates are the device's own: its sensors
+// read the same likeness, see `sway`.)
+pub use soundcraft_dsp::plugins::contraption::sway::{BUMPS, Feel};
+use soundcraft_dsp::plugins::contraption::sway::{RATES, TILT_RATES, TIP_RATES};
 use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, EXCITERS, Kind, Way};
 use std::f32::consts::TAU;
 use std::time::Instant;
 
-/// The shapes a body ripples in.
-pub const BUMPS: usize = 4;
-/// Their rates against the first's.
-const RATES: [f32; BUMPS] = [1.0, 1.42, 1.9, 2.6];
 /// The longest step taken at once, seconds.
 const MAX_STEP: f32 = 0.05;
 /// A beater's way back up.
@@ -57,37 +57,6 @@ impl Motion {
 
     fn still(&self) -> bool {
         self.held.is_some() || self.swings().all(|s| s.at == 0.0 && s.speed == 0.0)
-    }
-}
-
-/// How a body moves (see the module text).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Feel {
-    pub kind: Kind,
-    /// Its first ripple (or a stick's swing), a second, and how long it lasts.
-    pub hz: f32,
-    pub tau: f32,
-    /// Its bounce on its springs, how long that lasts and how far it goes (0 … 1).
-    pub bounce_hz: f32,
-    pub bounce_tau: f32,
-    pub give: f32,
-}
-
-impl Feel {
-    pub fn of(c: &Contraption) -> [Feel; BODIES] {
-        c.bodies.map(|b| {
-            // The pitch of its lowest shape goes as this does.
-            let pitch = b.thickness / (b.size * b.size).max(1e-6) * (b.stuff.stiffness / b.stuff.density.max(1.0)).max(0.0).sqrt();
-            let dead = along(b.stuff.loss, 0.000_5, 0.3).max(0.8 * along(c.air, 0.3, 40.0));
-            Feel {
-                kind: b.kind,
-                hz: 1.8 + 3.4 * along(pitch, 1.0e-6, 1.0e-2),
-                tau: 1.7 * 0.07f32.powf(dead),
-                bounce_hz: 0.9 + 2.2 * along(b.springs.stiffness, 20.0, 200_000.0),
-                bounce_tau: 1.6 * 0.1f32.powf(along(b.springs.loss, 0.001, 1.0)),
-                give: 1.0 - 0.9 * along(b.springs.stiffness, 20.0, 200_000.0),
-            }
-        })
     }
 }
 
@@ -207,14 +176,14 @@ impl Sim {
     pub fn advance(&mut self, dt: f32, feel: &[Feel; BODIES]) {
         for (m, f) in self.bodies.iter_mut().zip(feel) {
             m.lift.step(0.0, f.bounce_hz, f.bounce_tau, dt);
-            for (t, rate) in m.tilt.iter_mut().zip([1.3, 1.45]) {
+            for (t, rate) in m.tilt.iter_mut().zip(TILT_RATES) {
                 t.step(0.0, f.bounce_hz * rate, f.bounce_tau, dt);
             }
             for (s, rate) in m.bumps.iter_mut().zip(RATES) {
                 s.step(0.0, f.hz * rate, f.tau / rate, dt);
             }
             if m.held.is_none() {
-                for (t, rate) in m.tip.iter_mut().zip([1.0, 0.94]) {
+                for (t, rate) in m.tip.iter_mut().zip(TIP_RATES) {
                     t.step(0.0, f.hz * rate, f.tau, dt);
                 }
             }

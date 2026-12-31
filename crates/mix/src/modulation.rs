@@ -45,6 +45,16 @@
 //! control moving ([`PerfSlot::shown`]). Everything here is atomics and fixed arrays: no lock,
 //! no allocation. An offline render keeps the drivers (a frozen table plays the automation).
 //!
+//! **Sensors** (a contraption's, see `soundcraft_dsp::plugins::contraption::sway`). A table may
+//! name [`ModSensor`]s: readings of a sensor on a track's contraption, each with a live cell.
+//! The engine itself writes those cells, at the first sample of each grid cell, with what the
+//! device read by the end of the cell before (so a reading moves its targets one cell late); a
+//! connection follows a sensor by having that cell as its live value. Unlike the controllers'
+//! cells these are not frozen for an offline render: a render's table has cells of its own
+//! ([`Modulation::frozen`]), which its engine fills from the devices it renders, so a bounce
+//! plays the sensors as they move in it. A physics transformer on a sensor's row is run here
+//! too ([`ModSensor::physics`]): no controls thread stands between the device and the cell.
+//!
 //! **Parts** (the app's song parts). A connection or driver may be tied to one or more parts
 //! ([`ModScope`]): it counts only while one of them is the part playing, and while any tied one
 //! counts on a target the untied ones there wait. Which part plays, and from when on the
@@ -57,6 +67,7 @@
 //! automation lane on it are ignored while it is connected, and come back when the last
 //! connection goes.
 
+use super::physics::{Ball, MARGIN, Physics};
 use super::{Samples, Session};
 use soundcraft_model::TrackId;
 use std::sync::Arc;
@@ -348,6 +359,69 @@ impl PerfSlot {
     }
 }
 
+/// One reading of a sensor on a contraption (see the module notes): the device in `slot` of
+/// `track` ([`crate::INSTRUMENT_SLOT`]: its instrument), which of its sensors, which of that
+/// sensor's readings, and the cell the engine writes it to.
+#[derive(Clone, Debug)]
+pub struct ModSensor {
+    pub track: TrackId,
+    pub slot: usize,
+    pub sensor: u8,
+    pub read: u8,
+    pub cell: Arc<AtomicU32>,
+    /// A physics transformer on its row: the settings and the tempo (beats a second). The ball
+    /// follows the reading and the cell gets the ball, as a controller's row has it (see
+    /// [`crate::physics`]); the engine runs it, so a render does too.
+    pub physics: Option<(Physics, f32)>,
+    /// That ball between two readings (where it is, its speed, the reading then, as bits; no
+    /// number: it has not started).
+    ball: Arc<[AtomicU64; 3]>,
+}
+
+fn no_ball() -> Arc<[AtomicU64; 3]> {
+    Arc::new([f64::NAN, 0.0, 0.0].map(|v| AtomicU64::new(v.to_bits())))
+}
+
+impl ModSensor {
+    pub fn new(track: TrackId, slot: usize, sensor: u8, read: u8, cell: Arc<AtomicU32>) -> ModSensor {
+        ModSensor { track, slot, sensor, read, cell, physics: None, ball: no_ball() }
+    }
+
+    /// This sensor with its row's physics transformer (none: the reading as it is).
+    pub fn with_physics(mut self, physics: Option<(Physics, f32)>) -> ModSensor {
+        self.physics = physics;
+        self
+    }
+
+    /// This sensor with a cell and a ball of its own, at rest (a render's, see
+    /// [`Modulation::frozen`]).
+    fn afresh(&self) -> ModSensor {
+        ModSensor { cell: live_cell(0.5), ball: no_ball(), ..self.clone() }
+    }
+
+    /// Takes its reading out of what the device in its slot read (none: no such device now, so
+    /// it is at rest), `seconds` after the last one taken.
+    pub fn take(&self, read: Option<&soundcraft_dsp::ContraptionReading>, seconds: f32) {
+        let v = unit(read.and_then(|r| r.sensors.get(usize::from(self.sensor))?.get(usize::from(self.read)).copied()).unwrap_or(0.5), 0.5);
+        let out = match self.physics.filter(|(p, _)| !p.is_default()) {
+            Some((p, bps)) => {
+                let [y, speed, c] = [0, 1, 2].map(|i| f64::from_bits(self.ball[i].load(Ordering::Relaxed)));
+                let mut ball = if y.is_nan() { Ball::riding(f64::from(v), 0.0) } else { Ball { y, v: speed, c } };
+                let out = ball.advance(f64::from(v), f64::from(seconds.max(0.0) * bps.max(0.01)), &p, -MARGIN, 1.0 + MARGIN);
+                for (cell, x) in self.ball.iter().zip([ball.y, ball.v, ball.c]) {
+                    cell.store(x.to_bits(), Ordering::Relaxed);
+                }
+                out as f32
+            }
+            None => {
+                self.ball[0].store(f64::NAN.to_bits(), Ordering::Relaxed);
+                v
+            }
+        };
+        self.cell.store(unit(out, 0.5).to_bits(), Ordering::Relaxed);
+    }
+}
+
 /// A live value's cell, at `v`.
 pub fn live_cell(v: f32) -> Arc<AtomicU32> {
     Arc::new(AtomicU32::new(v.to_bits()))
@@ -401,6 +475,8 @@ pub struct Modulation {
     drivers: Vec<ModDriver>,
     /// By slot number (at most [`MAX_SLOTS`]).
     slots: Vec<PerfSlot>,
+    /// The sensors whose cells the engine keeps (see the module notes).
+    sensors: Vec<ModSensor>,
     /// The part playing (see the module notes).
     part: Arc<PartCell>,
     /// Main's aux solo where nothing else decides it (no connection on it, no lane): the host's
@@ -470,7 +546,19 @@ impl Modulation {
                 scope: c.scope,
             })
             .collect();
-        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), part: Arc::default(), aux_solo: false }
+        Modulation { start, len: len.max(1), conns, targets, drivers: Vec::new(), slots: Vec::new(), sensors: Vec::new(), part: Arc::default(), aux_solo: false }
+    }
+
+    /// This table with `sensors` kept by the engine (see the module notes; at most
+    /// [`MAX_CONNECTIONS`]).
+    pub fn with_sensors(mut self, mut sensors: Vec<ModSensor>) -> Modulation {
+        sensors.truncate(MAX_CONNECTIONS);
+        self.sensors = sensors;
+        self
+    }
+
+    pub fn sensors(&self) -> &[ModSensor] {
+        &self.sensors
     }
 
     /// This table with `drivers` on `slots` (see the module notes; slots past [`MAX_SLOTS`]
@@ -556,16 +644,25 @@ impl Modulation {
 
     /// Whether a connection reads a live value.
     pub fn is_live(&self) -> bool {
-        self.conns.iter().any(|c| c.live.is_some())
+        self.conns.iter().any(|c| c.live.is_some()) || !self.sensors.is_empty()
     }
 
-    /// This table with every live value held where it is now (for an offline render).
+    /// This table with every live value held where it is now (for an offline render). The
+    /// sensors are not held: they have cells of their own here, at rest, for the render's engine
+    /// to fill.
     pub fn frozen(&self) -> Modulation {
+        let sensors: Vec<ModSensor> = self.sensors.iter().map(ModSensor::afresh).collect();
+        let sensed = |cell: &Arc<AtomicU32>| self.sensors.iter().position(|s| Arc::ptr_eq(&s.cell, cell)).map(|i| Arc::clone(&sensors[i].cell));
         let conns = self
             .conns
             .iter()
             .map(|c| match &c.live {
-                Some(cell) => Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
+                Some(cell) => match sensed(cell) {
+                    Some(own) => Conn { signal: Arc::clone(&c.signal), live: Some(own), scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
+                    None => {
+                        Conn { signal: Arc::from([live_value(cell)].as_slice()), live: None, ratio: 1.0, scope: c.scope.clone(), targets: c.targets.clone(), ..*c }
+                    }
+                },
                 None => Conn { signal: Arc::clone(&c.signal), live: None, scope: c.scope.clone(), targets: c.targets.clone(), ..*c },
             })
             .collect();
@@ -578,6 +675,7 @@ impl Modulation {
             targets: self.targets.clone(),
             drivers: self.drivers.clone(),
             slots,
+            sensors,
             part: Arc::clone(&self.part),
             aux_solo: self.aux_solo,
         }

@@ -12,14 +12,16 @@
 //! - *exciters*: one or two, whose notes strike with them and which, where each strikes, and
 //!   each one's material, weight and force.
 //! - *pickups & output*: one or two, what they read, how wide the two are set, and where each is;
-//!   level and mix.
+//!   level and mix. Its sensors: how many, where each sits, its smoothing and its scale (what
+//!   they move is picked under the floating plate, see `app::sensors`).
 //!
 //! **tg-workshop** is a bench: one part of the contraption at a time ([`Bench`]), every number of it
-//! a control; its presets, the toolkit's own and the user's, are the first part.
+//! a control; its presets, the toolkit's own and the user's, are the first part, its sensors the
+//! last.
 //!
 //! Every control of a parameter is a bound control. A body's material buttons are shortcuts that
 //! set three parameters in one step. A few of the controls are under the floating model too
-//! ([`Tangents::con_bar`]).
+//! ([`Tangents::con_bar`]), and the sensors' target icons are only there.
 
 use super::pop::{gpa, hz, loss, material_of, material_row};
 use super::{First, Tangents, param_fader};
@@ -42,7 +44,8 @@ use crate::ui::theme::{self, Ruled as _, Typeset as _};
 use iced::widget::{Column, Row, button, column, container, row, space, stack, text, text_input};
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, Way};
+use soundcraft_dsp::plugins::contraption::sway::{READ_NAMES, smoothing};
+use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, SENSORS, Way};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::{pop, workshop};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
@@ -99,6 +102,13 @@ fn part_words(id: &str, v: f32) -> String {
         "springs" => force(v),
         "level" => format!("{v:+.1} db"),
         "low_cut" | "high_cut" => hz(v),
+        // A sensor's: how long its reading takes to follow, and how much it makes of what it reads.
+        "smooth" => match smoothing(v) {
+            t if t < 0.001 => "none".into(),
+            t if t < 1.0 => format!("{:.0} ms", t * 1000.0),
+            t => format!("{t:.1} s"),
+        },
+        "scale" => format!("×{v:.2}"),
         _ => format!("{:.0}%", v * 100.0),
     }
 }
@@ -128,6 +138,21 @@ fn faint<'a>(words: String) -> Element<'a, Message> {
 
 fn quiet<'a>(words: &str) -> iced::widget::Text<'a> {
     text(words.to_string()).type_size(theme::CAPTION).color(theme::text_faint()).wrapping(text::Wrapping::None)
+}
+
+/// A sensor's reading under the floating model: the target icon that aims it (lit while pick
+/// mode looks for its target), its name, and where it is now about its rest.
+fn reading<'a>(name: &str, v: f32, ink: iced::Color, aiming: bool, press: Message) -> Element<'a, Message> {
+    const WIDE: f32 = 30.0;
+    let v = v.clamp(0.0, 1.0);
+    let (from, far) = (v.min(0.5) * WIDE, ((v - 0.5).abs() * WIDE).max(1.0));
+    let fill = move |_: &iced::Theme| container::Style { background: Some(ink.into()), ..container::Style::default() };
+    let ground = |_: &iced::Theme| container::Style { background: Some(theme::fade(theme::text(), 0.12).into()), ..container::Style::default() };
+    let meter = container(row![space().width(from), container(space()).width(far).height(3).style(fill)]).width(WIDE).height(3).style(ground);
+    let glyph = crate::ui::icons::icon(Icon::Target, 12.0, if aiming { theme::accent() } else { theme::text_dim() });
+    let words = column![quiet(name).color(if aiming { theme::text() } else { theme::text_dim() }), meter].spacing(2);
+    let b = button(row![glyph, words].spacing(4).align_y(Alignment::Center)).padding([2, 5]).style(theme::icon_button(aiming)).on_press(press);
+    crate::app::tools::tipped(b, format!("target: click this, then any control the matrix reaches,\nfor the sensor's {name} to move"))
 }
 
 /// A control under the floating model, behind its label.
@@ -380,7 +405,7 @@ impl Tangents {
     }
 
     /// The controls under the floating model: what it is made of, how many pickups and exciters
-    /// it has, what the exciters' heads are, and the aura.
+    /// it has, what the exciters' heads are, its sensors and what they move, and the aura.
     pub(in crate::app) fn con_bar(&self, seat: Seat, room: [f32; 4]) -> Element<'_, Message> {
         use crate::ui::plate_bar;
         let Some(d) = self.desk(seat) else { return space().into() };
@@ -417,6 +442,7 @@ impl Tangents {
         }
         let last = last.push(bar_line("aura", aura)).push(notes).push(calm);
         let id = iced::advanced::widget::Id::new(BAR_ID);
+        let sensors = self.con_sensors(&d);
         if !plate {
             // The workshop's bodies and heads keep their word switches.
             let switch = |id: &str| self.con_switch(&d, id, inner - BAR_LABEL_W);
@@ -433,7 +459,7 @@ impl Tangents {
             }
             let ends = ends.push(how).push(pad).push(close);
             let last = row![container(last.wrap().vertical_spacing(6)).width(Length::Fill), ends].spacing(10).align_y(Alignment::End);
-            return container(col.push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(plate_bar::plain).into();
+            return container(col.push(sensors).push(last)).id(id).width(inner + 24.0).padding([8, 12]).style(plate_bar::plain).into();
         }
         // What the plate is made of, standing over the bar's edge; then its exciters, each with
         // its switch and its head's materials.
@@ -457,8 +483,67 @@ impl Tangents {
             let balls = self.con_picked(&d, id, move |options, chosen, own| plate_bar::balls(options, chosen, own, there));
             heads = heads.push(plate_bar::exciter(name, on, balls));
         }
-        let rest = Column::new().spacing(4).push(heads.wrap().vertical_spacing(4)).push(last);
+        let rest = Column::new().spacing(4).push(heads.wrap().vertical_spacing(4)).push(sensors).push(last);
         container(plate_bar::frame(top.into(), rest.into(), inner + 24.0)).id(id).into()
+    }
+
+    /// The sensors under the floating model: each with its switch and, while it is on, its three
+    /// readings, each a target icon that aims it (see `sensors`); under them what the readings
+    /// move, a chip each (a click: its row in the matrix; its ×: the row removed).
+    fn con_sensors(&self, d: &Desk) -> Element<'_, Message> {
+        use crate::app::context::CtxMsg;
+        use crate::app::matrix_window::MatrixMsg;
+        let seat = d.seat;
+        let plate = d.info.id == PLATE_ID;
+        let read = self.studio.channel_track(seat.ch).and_then(|t| self.con_sounds(t, seat));
+        let ink = self.channel_color(seat.ch);
+        let mut line = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
+        let mut chips: Vec<Element<'_, Message>> = Vec::new();
+        for n in 0..SENSORS {
+            // (tg-plate has them by their number, "sensors: two"; the workshop each by the body it is on.)
+            let on = if plate {
+                self.con_picked(d, "sensors", move |options, chosen, _| {
+                    let other = options.get(if chosen > n { n } else { n + 1 }).map(|o| o.1.clone());
+                    controls::toggle("on", chosen > n, other)
+                })
+            } else {
+                self.con_picked(d, ["sensor1_on", "sensor2_on"][n], |options, chosen, _| {
+                    let other = options.get(usize::from(chosen == 0)).map(|o| o.1.clone());
+                    controls::toggle("on", chosen > 0, other)
+                })
+            };
+            let head = Column::new().spacing(3).push(quiet(&format!("sensor {}", n + 1))).push(on);
+            let mut group = Row::new().spacing(5).align_y(Alignment::Center).push(head);
+            if d.c.there(&d.c.sensors[n].at) {
+                for (k, name) in READ_NAMES.iter().enumerate() {
+                    let aiming = self.sensor_control(seat, n, k).is_some_and(|c| self.sensor_aimed() == Some(&c));
+                    let v = read.map_or(0.5, |r| r.sensors[n][k]);
+                    group = group.push(reading(name, v, ink, aiming, Message::Contraption(ConMsg::SensorAim(seat, n, k))));
+                }
+            }
+            line = line.push(group);
+            for (r, k) in self.sensor_rows(seat, n) {
+                let Some(first) = r.targets.first() else { continue };
+                let label = self.target_label(&first.target);
+                let more = if r.targets.len() > 1 { format!(" +{}", r.targets.len() - 1) } else { String::new() };
+                let said = format!("{} {} → {}{more}", n + 1, READ_NAMES.get(k).copied().unwrap_or(""), label.rsplit(" · ").next().unwrap_or(""));
+                let dim = !r.enabled || self.source_status(&r.source).is_some() || self.target_status(&first.target).is_some();
+                let word = text(said).type_size(theme::CAPTION).color(if dim { theme::text_faint() } else { theme::text() }).wrapping(text::Wrapping::None);
+                let open = button(word).padding([1, 5]).style(theme::menu_item(false)).on_press(Message::Ctx(CtxMsg::ShowRow(r.id)));
+                let drop = button(text("×").type_size(theme::CAPTION).color(theme::text_dim()))
+                    .padding([1, 4])
+                    .style(theme::menu_item(false))
+                    .on_press(Message::Matrix(MatrixMsg::Remove(r.id)));
+                let about = format!("sensor {} · {} moves {label}\nclick: its row in the matrix (range, depth, gain) · ×: remove it", n + 1, READ_NAMES.get(k).copied().unwrap_or(""));
+                chips.push(crate::app::tools::tipped(row![open, drop].align_y(Alignment::Center), about));
+            }
+        }
+        let mut col = Column::new().spacing(4).push(line.wrap().vertical_spacing(4));
+        if !chips.is_empty() {
+            let moves = Row::with_children(chips).spacing(4).align_y(Alignment::Center);
+            col = col.push(row![quiet("moves"), moves.wrap().vertical_spacing(2)].spacing(7).align_y(Alignment::Center));
+        }
+        col.into()
     }
 
     /// tg-plate's snap back switch, while a gamepad plays it or is waited for (see `plate_pad`).
@@ -498,7 +583,8 @@ impl Tangents {
             PlateTab::Pickups => {
                 let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_slider(d, "level", "level"));
                 let out = if insert { col.push(self.con_slider(d, "mix", "mix")) } else { col };
-                column![self.plate_pickups(d), column![caption("output"), out].spacing(6)].spacing(PART_GAP).into()
+                let sensors = column![caption("sensors"), self.plate_sensors(d)].spacing(6);
+                column![self.plate_pickups(d), column![caption("output"), out].spacing(6), sensors].spacing(PART_GAP).into()
             }
         };
         column![tabs, body].spacing(PART_GAP).into()
@@ -532,6 +618,21 @@ impl Tangents {
             .push(self.con_slider(d, "width", "width"))
             .push(pads::pair(first, self.con_pad(d, "right", Mark::Pickup, "pickup2_x", two)))
             .into()
+    }
+
+    /// tg-plate's sensors: how many, where each sits, and each one's smoothing and scale.
+    fn plate_sensors(&self, d: &Desk) -> Element<'_, Message> {
+        let there = [0, 1].map(|n| d.c.there(&d.c.sensors[n].at));
+        let mut col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "how many", "sensors"));
+        let first = self.con_pad(d, "sensor 1", Mark::Sensor(0), "sensor1_x", there[0]);
+        col = col.push(pads::pair(first, self.con_pad(d, "sensor 2", Mark::Sensor(1), "sensor2_x", there[1])));
+        for (name, ids) in [("sensor 1", ["sensor1_smooth", "sensor1_scale"]), ("sensor 2", ["sensor2_smooth", "sensor2_scale"])].into_iter().zip(there).filter(|(_, on)| *on).map(|(s, _)| s) {
+            if there[1] {
+                col = col.push(caption(name));
+            }
+            col = col.push(self.con_slider(d, "smoothing", ids[0])).push(self.con_slider(d, "scale", ids[1]));
+        }
+        col.push(faint("each reads its height and its two tilts as the plate sways · what they move: the target icons under the floating plate".into())).into()
     }
 
     fn plate_exciters(&self, d: &Desk) -> Element<'_, Message> {
@@ -585,6 +686,7 @@ impl Tangents {
             Bench::Dampers => self.bench_dampers(d),
             Bench::Exciters => self.bench_exciters(d),
             Bench::Sound => self.bench_sound(d),
+            Bench::Sensors => self.bench_sensors(d),
         };
         column![parts, body].spacing(PART_GAP).into()
     }
@@ -722,6 +824,21 @@ impl Tangents {
         col.push(last).into()
     }
 
+    /// The sensors: which body each sits on and where, its smoothing and its scale.
+    fn bench_sensors(&self, d: &Desk) -> Element<'_, Message> {
+        let mut col = Column::new().spacing(PART_GAP);
+        for (i, sensor) in d.c.sensors.iter().enumerate() {
+            let id = |what: &str| format!("sensor{}{what}", i + 1);
+            let mut part = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, &format!("sensor {}", i + 1), &id("_on")));
+            if sensor.at.body.is_some() {
+                let pad = self.con_pad(d, "place", Mark::Sensor(i as u8), &id("_x"), d.c.there(&sensor.at));
+                part = part.push(self.con_beside(d, pad, &[("smoothing", &id("_smooth")), ("scale", &id("_scale"))]));
+            }
+            col = col.push(part);
+        }
+        col.push(faint("each reads its height and its two tilts as its body sways · what they move: the target icons under the floating model".into())).into()
+    }
+
     fn bench_sound(&self, d: &Desk) -> Element<'_, Message> {
         let insert = d.seat.slot.is_some();
         let mut col = Column::new().spacing(PART_GAP);
@@ -774,5 +891,8 @@ mod tests {
         assert_eq!(say(&WORKSHOP_INFO, "pickup1_level", 6.0), "+6.0 db");
         assert_eq!(say(&WORKSHOP_INFO, "transducer_low_cut", 80.0), "80.0 hz");
         assert_eq!(say(&WORKSHOP_INFO, "body1_density", 7850.0), "7.85");
+        assert_eq!(say(&PLATE_INFO, "sensor1_scale", 1.5), "×1.50");
+        assert_eq!(say(&WORKSHOP_INFO, "sensor2_smooth", 0.5), "500 ms");
+        assert_eq!(say(&PLATE_INFO, "sensor2_smooth", 0.0), "none");
     }
 }

@@ -535,6 +535,47 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             let base = mix(vec3<f32>(0.42, 0.42, 0.43), vec3<f32>(0.36, 0.36, 0.37), dark) * (1.0 + 0.5 * g);
             c = base * light + base * pow(1.0 - nv, 2.5) * irradiance(wn) * 0.7;
         }
+        // A sensor's chip: clear glass with its circuit inside, a dark die, gold traces fanning out from
+        // it to pads near the rim, and a dot of the channel's colour in a corner (two on the second).
+        case 15, 16: {
+            let a = schlick(vec3<f32>(0.045), nv);
+            // (What it mirrors is held down: under a studio's lamp its circuit would be lost in the glare.)
+            let over = min(encode(tone(around(i.p, r, 0.02) * a * 1.3)), vec3<f32>(0.22));
+            let flank = i.uv.y > 2.0;
+            let edge = select(pow(1.0 - nv, 2.5), 1.0, flank);
+            let glass = mix(vec3<f32>(0.62, 0.76, 0.74), vec3<f32>(0.12, 0.44, 0.37), edge) * mix(0.75, 0.55, dark);
+            var under = encode(tone(glass * light * mix(1.0, 0.8, edge)));
+            var see = mix(0.20, 0.86, edge);
+            if (!flank) {
+                let q = i.uv;
+                let px = max(i.w.x, i.w.y);
+                // How far out, squarely, and where along the nearer side.
+                let out = max(abs(q.x), abs(q.y));
+                let fan = 1.0 + 1.2 * smoothstep(0.34, 0.66, out);
+                let lane = select(q.y, q.x, abs(q.y) > abs(q.x)) / fan;
+                let off = abs(fract(lane / 0.14) - 0.5) * 0.14 * fan;
+                let lanes = 1.0 - smoothstep(0.28, 0.28 + px, abs(lane));
+                let between = smoothstep(0.26, 0.26 + px, out) * (1.0 - smoothstep(0.80, 0.80 + px, out));
+                let trace = (1.0 - smoothstep(0.020, 0.020 + px, off)) * lanes * between;
+                let rim = smoothstep(0.70, 0.70 + px, out) * (1.0 - smoothstep(0.86, 0.86 + px, out));
+                let pad = (1.0 - smoothstep(0.050, 0.050 + px, off)) * lanes * rim;
+                let gold = max(trace, pad);
+                let die = 1.0 - smoothstep(0.28, 0.28 + px, out);
+                var lamp = 1.0 - smoothstep(0.075, 0.075 + px, length(q - vec2<f32>(0.84, 0.84)));
+                if (part == 16) {
+                    lamp = max(lamp, 1.0 - smoothstep(0.075, 0.075 + px, length(q - vec2<f32>(-0.84, 0.84))));
+                }
+                let lit = min(light, vec3<f32>(1.1));
+                let metal_c = vec3<f32>(1.0, 0.70, 0.27) * (lit * 0.5 + min(around(i.p, r, 0.25), vec3<f32>(1.2)) * 0.4);
+                let die_c = vec3<f32>(0.030, 0.031, 0.036) * lit + min(around(i.p, r, 0.3), vec3<f32>(1.0)) * 0.03;
+                var inner = mix(metal_c, die_c, die);
+                inner = mix(inner, u.body.rgb * (0.35 + lit), lamp);
+                let there = max(max(gold, die), lamp);
+                under = mix(under, encode(tone(inner)), there);
+                see = mix(see, 1.0, there);
+            }
+            return vec4<f32>(min(under * see + over, vec3<f32>(1.0)), clamp(see + dot(over, vec3<f32>(0.33)), 0.0, 1.0));
+        }
         case 10: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
         case 11: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
         case 14: {
