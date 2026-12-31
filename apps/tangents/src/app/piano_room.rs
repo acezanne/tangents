@@ -1442,7 +1442,7 @@ impl Tangents {
                 // The corner's settings panel, open over the room, closes first.
                 if self.view.popup.is_some() {
                     self.view.popup = None;
-                } else if self.con_leave_room() {
+                } else if self.con_leave(super::contraption::Whose::Room) {
                     // (The contraption floating in the room is put away.)
                 } else if self.room.making.is_some() {
                     self.room_making_cancel();

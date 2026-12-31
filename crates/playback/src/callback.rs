@@ -1206,8 +1206,17 @@ impl AudioState {
     /// See `Driver::feed`.
     pub(crate) fn feed(&mut self, io: &mut [f32]) {
         self.drain();
+        // What the hand did to its effects meanwhile (a contraption knocked), at the next block.
+        if let Some(midi) = &self.midi {
+            while let Some((_, e)) = midi.next() {
+                if e.status != midi::RecordedMidi::LOST && self.midi_pending.len() < self.midi_pending.capacity() {
+                    self.midi_pending.push((0, e));
+                }
+            }
+        }
         for part in io.chunks_mut(BLOCK * 2) {
             let n = part.len() / 2;
+            self.due_midi(n);
             if let Some([l, r]) = self.mix.feed.as_deref_mut() {
                 for (f, (l, r)) in part.as_chunks::<2>().0.iter().zip(l.iter_mut().zip(r)) {
                     (*l, *r) = (f[0], f[1]);
