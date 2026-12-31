@@ -17,12 +17,20 @@
 //!
 //! **The window** ([`window`]): the lane shows the last [`VIEW_BARS`] bars up to the bar line
 //! after the newest thing.
+//!
+//! **Beyond the clock** ([`axis`]): where the arrangement went round, and the idle time the lane
+//! leaves out.
+//!
+//! **Chords by hand only.** The chord category keeps what was chosen by hand. While a part, a row
+//! or a structure plays ([`Led`]) the chords are its own: they are not kept, and the hand's chord
+//! does not sound on through it.
 
 use crate::model::autoauto::{Region, Unwrap};
 use crate::model::sections::{Sounding, Step, from_take};
 use std::collections::VecDeque;
 
 pub mod audio;
+pub mod axis;
 
 /// How long the memory keeps anything (wall seconds).
 pub const MEMORY_SECS: f64 = 600.0;
@@ -256,19 +264,74 @@ pub fn window(end: f64, bar: f64) -> (f64, f64) {
     (to - VIEW_BARS * bar, to)
 }
 
-/// The chord category: what sounded from when.
+/// A stretch a part, a row or a structure had the chords (no end: it still has them); `resumes`:
+/// the chord chosen by hand before it sounded on after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Led {
+    pub from: f64,
+    pub to: Option<f64>,
+    pub resumes: bool,
+}
+
+/// How many of them are remembered.
+const LED_CAP: usize = 512;
+
+/// The chord category: what the hand chose, from when.
 #[derive(Clone, Debug)]
 pub struct Chords {
     pub ring: Ring<Sounding>,
+    led: VecDeque<Led>,
 }
 
 impl Default for Chords {
     fn default() -> Self {
-        Chords { ring: Ring::new(CHORDS_CAP) }
+        Chords { ring: Ring::new(CHORDS_CAP), led: VecDeque::new() }
     }
 }
 
 impl Chords {
+    /// Whether a part has the chords now, by what was told last.
+    pub fn is_led(&self) -> bool {
+        self.led.back().is_some_and(|l| l.to.is_none())
+    }
+
+    /// A part has the chords from capture beat `at` on.
+    pub fn led_from(&mut self, at: f64) {
+        if !self.is_led() {
+            self.led.push_back(Led { from: at, to: None, resumes: false });
+            while self.led.len() > LED_CAP {
+                self.led.pop_front();
+            }
+        }
+    }
+
+    /// It let go of them at capture beat `at`; `now`: the hand's choice that sounds
+    /// on since (none: a new one stopped it).
+    pub fn led_to(&mut self, at: f64, now: Option<&Sounding>) {
+        // Called off before it came in: it never had them.
+        if self.led.back().is_some_and(|l| l.to.is_none() && l.from >= at - 1e-9) {
+            self.led.pop_back();
+            return;
+        }
+        let resumes = now.is_some_and(|now| now.pick.is_some() && self.ring.last().is_some_and(|l| l.v == *now));
+        if let Some(l) = self.led.back_mut().filter(|l| l.to.is_none()) {
+            (l.to, l.resumes) = (Some(at.max(l.from)), resumes);
+        }
+    }
+
+    /// Whether at capture beat `a` a part had the chords, or one had them since the choice made
+    /// at `chosen` and it did not sound on.
+    fn led_at(&self, chosen: f64, a: f64) -> bool {
+        let since = self.led.iter().rev().take_while(|l| l.to.is_none_or(|t| t > chosen + 1e-9));
+        let mut since = since.filter(|l| l.from >= chosen - 1e-9 && l.from <= a + 1e-9);
+        since.any(|l| !l.resumes || l.to.is_none_or(|t| a < t - 1e-9))
+    }
+
+    /// Whether the hand chose anything in loop `r`.
+    pub fn chosen_in(&self, r: Region) -> bool {
+        self.ring.range(r.from, r.to).next().is_some()
+    }
+
     /// A chord `now` chosen at capture beat `at`, coming in at `b` (`before` sounded until then,
     /// kept from `at` when nothing is): a chord waiting later never comes; the same as the last
     /// is no change.
@@ -277,7 +340,8 @@ impl Chords {
             self.ring.push(at.min(b), secs, before);
         }
         self.ring.cut_from(b);
-        if self.ring.last().is_some_and(|l| l.v == now) {
+        // (The same one again after a part is a choice.)
+        if self.ring.last().is_some_and(|l| l.v == now && !self.led_at(l.at, b)) {
             return;
         }
         self.ring.push(b, secs, now);
@@ -304,10 +368,36 @@ impl Chords {
         }
     }
 
-    /// The steps from the first in force at or before `a` through `b` (capture beats).
+    /// The steps from the first in force at or before `a` through `b` (capture beats): off
+    /// where a part had the chords.
     pub fn steps(&self, a: f64, b: f64) -> Vec<Step> {
+        self.stretches(a, b).into_iter().map(|(s, _)| s).collect()
+    }
+
+    /// [`Self::steps`], each with whether it is a stretch a part had (nothing of the hand's).
+    pub fn stretches(&self, a: f64, b: f64) -> Vec<(Step, bool)> {
         let first = self.ring.at_or_before(a);
-        first.into_iter().chain(self.ring.range(a + 1e-6, b)).map(|s| Step { at: s.at, sound: s.v.clone() }).collect()
+        let own: Vec<&Stamped<Sounding>> = first.into_iter().chain(self.ring.range(a + 1e-6, b)).collect();
+        let mut out = Vec::new();
+        for (i, s) in own.iter().enumerate() {
+            let end = own.get(i + 1).map_or(b, |n| n.at);
+            let step = |at: f64, led: bool| {
+                let pick = if led { None } else { s.v.pick.clone() };
+                (Step { at, sound: Sounding { pick, ..s.v.clone() } }, led)
+            };
+            out.push(step(s.at, self.led_at(s.at, s.at.max(a))));
+            // Where a part came in over it, and let go.
+            let from = s.at.max(a);
+            for l in self.led.iter().filter(|l| l.from >= s.at - 1e-9 && l.from < end) {
+                for at in std::iter::once(l.from).chain(l.to).filter(|t| *t > from + 1e-9 && *t < end - 1e-9) {
+                    let led = self.led_at(s.at, at);
+                    if out.last().is_some_and(|o| o.1 != led) {
+                        out.push(step(at, led));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// A part's steps from the loop `r` (beats into it), as a take's pick makes them.
@@ -376,6 +466,12 @@ impl Notes {
             }
             None => false,
         }
+    }
+
+    /// Where the oldest of the last notes still held began (one held longer than `most` beats, at
+    /// capture beat `now`, is taken for lost).
+    pub fn held(&self, now: f64, most: f64) -> Option<f64> {
+        self.ring.items.iter().rev().take(64).filter(|s| s.v.len.is_none() && now - s.at < most).map(|s| s.at).reduce(f64::min)
     }
 
     /// The newest capture beat a note reaches (one held: where it began).
@@ -563,6 +659,9 @@ pub struct EventPrefs {
     pub hold: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chans: Option<audio::Chans>,
+    /// Idle time shown (hidden unless switched on, see `axis`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle: bool,
 }
 
 impl EventPrefs {
@@ -611,6 +710,8 @@ pub struct EventMemory {
     pub controllers: Curves<crate::controls::Control>,
     /// Audio in (its files are removed by the app as it lets them go).
     pub audio: audio::AudioMem,
+    /// Where the arrangement went round.
+    pub laps: axis::Laps,
     /// Bumped on every change (what the lane shows is made again then).
     pub serial: u64,
 }
@@ -625,6 +726,7 @@ impl Default for EventMemory {
             controls: Curves::default(),
             controllers: Curves::default(),
             audio: audio::AudioMem::default(),
+            laps: axis::Laps::default(),
             serial: 0,
         }
     }
@@ -675,6 +777,19 @@ impl EventMemory {
             self.audio.oldest(),
         ];
         all.into_iter().flatten().reduce(f64::min)
+    }
+
+    /// The newest thing of each category: from … to (capture beats).
+    pub fn newest_spans(&self) -> impl Iterator<Item = (f64, f64)> {
+        let point = |at: Option<f64>| at.map(|a| (a, a));
+        let all = [
+            point(self.chords.ring.last().map(|s| s.at)),
+            self.notes.ring.last().map(|s| (s.at, s.at + s.v.len.unwrap_or(0.0))),
+            point(self.controls.newest()),
+            point(self.controllers.newest()),
+            self.audio.segs.back().map(|k| (k.at, k.at + k.beats)),
+        ];
+        all.into_iter().flatten()
     }
 
     /// The passages kept (see [`passages`]): what is kept, in stretches apart by `bar` beats or
