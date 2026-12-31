@@ -247,9 +247,9 @@ struct Top<'a, 'b, M> {
 }
 
 /// Whether `p` is over an open panel laid out as `l` (one overlay's bounds, or a group's
-/// children's).
+/// children's: a group is as large as the window, and one may hold others, as a tooltip's does).
 fn over_panel(l: Layout<'_>, p: Point, window: Size) -> bool {
-    if l.bounds().size() == window { l.children().any(|c| c.bounds().contains(p)) } else { l.bounds().contains(p) }
+    if l.bounds().size() == window { l.children().any(|c| over_panel(c, p, window)) } else { l.bounds().contains(p) }
 }
 
 /// The rectangle of a drag from `a` to `b`.
