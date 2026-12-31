@@ -57,7 +57,7 @@ FIG window | The main window with a canvas instrument, a drum track and the insp
 
 <section id="window-lanes">
 <h4>Track lanes</h4>
-<p>Each lane has a header with a chevron, a colour dot and the name of the track.</p>
+<p>Each lane has a header with a chevron, a colour dot, the name of the track and what it holds. Solo and mute are always shown at the right. The other controls appear while the pointer is over the track, on its header or its lane: record, duplicate and delete, and those of the kind of track. The first drum track cannot be deleted.</p>
 <table>
 <caption>Actions on the chevron, dot or name of a lane</caption>
 <thead><tr><th>Action</th><th>Result</th></tr></thead>
@@ -67,13 +67,14 @@ FIG window | The main window with a canvas instrument, a drum track and the insp
 <tr><td>Double-click</td><td>Restores the default height</td></tr>
 <tr><td><kbd>alt</kbd> click</td><td>Unfolds this lane and folds all others</td></tr>
 </tbody></table>
+<p>Everywhere in the program, a chevron that points down opens something below it. A chevron that points up closes it.</p>
 <p>When the window has too little height for all lanes, the canvas becomes smaller first. Then automation strips and the lanes that were not used for the longest time are folded. If this is not enough, the area scrolls.</p>
 </section>
 
 <section id="window-panel">
 <h4>Mixer and inspector</h4>
 <p>The panel at the right shows the mixer at the top and the inspector below it. A click on the dot under a mixer strip selects the channel for the inspector. <kbd>ctrl</kbd> <kbd>tab</kbd> selects the next channel, <kbd>shift</kbd> <kbd>ctrl</kbd> <kbd>tab</kbd> the previous one.</p>
-<p>The tabs <b class="ui">INSTRUMENT</b> and <b class="ui">FX</b> switch between the instrument and the effects of the channel. On an audio track, the first tab is called <b class="ui">AUDIO</b>.</p>
+<p>The tabs <b class="ui">INSTRUMENT</b> and <b class="ui">FX</b> switch between the instrument and the effects of the channel. On an audio track, the first tab is called <b class="ui">AUDIO</b>. A click on <b class="ui">FX</b> while the effects are shown folds or opens all of them. See <a href="#mixer-fx">The effect list</a>.</p>
 <p>The chevron at the right edge of the window folds the panel. Dragging the left edge of the panel changes its width. When it is wide enough, the inspector has two columns.</p>
 <p>When a folded section of a panel is opened, the panel scrolls until the section can be seen.</p>
 </section>

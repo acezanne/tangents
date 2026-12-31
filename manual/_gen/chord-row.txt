@@ -47,7 +47,7 @@ The scratchpad is a list of chords kept with the project. Its chords keep their 
 The block [transition] sets how a chord takes effect.
 
 || Setting | Function
-| [depth] | How many of the affected notes move. At low values, only those that land on the root; then the fifth, the third and the rest.
+| [depth] | How many of the affected notes move. At low values, only those that land on the root; then the fifth, the third and the rest. It applies to chords, not to a modulation.
 | [velocity dimming] | A note about to move plays more quietly until it has moved
 | [rule] | How a note finds its new pitch, see below
 | [pin lowest to root] | The lowest instrument plays the root

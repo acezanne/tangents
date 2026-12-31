@@ -40,7 +40,7 @@ tg-drums has these kits:
 | [tg-live] | An acoustic drum kit
 | [custom] | A kit made from own samples
 
-The kit can also be chosen in the header of the track. A click on a sound in the inspector shows its [lp], [tune], [attack], [decay], [pan], [level] and [hp]. Some kits offer several recordings of a sound, which are selected there too.
+The header of the track shows the name of the kit. While the pointer is over the track, the kit can be chosen there too. A click on a sound in the inspector shows its [lp], [tune], [attack], [decay], [pan], [level] and [hp]. Some kits offer several recordings of a sound, which are selected there too.
 
 == drum-chains | Effect chains a and b
 A drum track with a built-in kit has two effect chains. Every row goes through one of them. All rows are on chain a at first.

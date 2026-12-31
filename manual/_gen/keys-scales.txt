@@ -16,7 +16,17 @@ FIG key-panel | The key panel | The key panel over the editors, with the roots a
 | {shift ↑}, {shift ↓} | Previous or next root
 | {esc} | Closes the panel
 
-Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless snap to scale is on. While the panel is open, drum and audio tracks are shown folded.
+Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless the track snaps to its scale. While the panel is open, drum and audio tracks are shown folded.
+
+== key-modulate | Modulating to another key
+The switch in the key panel sets what a click on a root or a scale does.
+
+- [project key] sets the key of the project, in which the notes are written.
+- [modulate] moves the tracks to the chosen key and scale. The notes and the key of the project stay as they are.
+
+A modulation is chosen like a chord. During playback it waits for the next beat or bar, depending on the setting [timing], and it is not an undo step. It works with a chord or without one; the chord row then shows the chords of the new key. [back to] with the key returns to the key of the project.
+
+All tracks that use the key of the project and do not ignore the chords are moved, by the shorter way to the new root. The events lane keeps the modulation, so <#parts-record:song parts> can be made of keys alone.
 
 == key-override | A key for one instrument
 The switch [overrides] below the name of a track in the inspector opens settings that replace those of the project for this track only: key, scale, grid, shuffle and chord role. Its light is on while at least one of them is set. Drum tracks have only grid and shuffle.

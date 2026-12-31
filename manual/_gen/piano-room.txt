@@ -10,7 +10,9 @@ The piano is played with the mouse, the computer keyboard (without caps lock), a
 | Name of the instrument | Opens the sound settings
 | [level] | The volume
 | Keyboard, root and scale | The key of the room
+| Coloured dots | Opens the <#chord-sheet:chord sheet> of the room
 | Magnet | Played notes go to the nearest note of the key
+| [follow chord sheet] | The key of the room is the one that sounds in the chord sheet. A change in the sheet switches it on, a key chosen here switches it off.
 | Tempo, metre, pendulum | The metronome
 | [midi in] | The MIDI devices that play the piano
 | [file] | A MIDI file, or the library of classical pieces
@@ -27,6 +29,24 @@ Played notes move along the bottom of the room. It can be dragged to go back in 
 | {esc} | Stops a file, or leaves the room
 | {cmd u} | Searches the library, if it is installed: by words, or by notes played on the piano
 
+== room-chords | Changing the chords of a loop
+The chord sheet of the room moves the notes of the bars that repeat. The recorded notes themselves are not changed.
+
+1. Drag in the strip above the notes to select bars.
+2. Open the chord sheet with the coloured dots in the panel.
+3. Click a chord, or choose a key or a scale. While the loop plays, the change comes at the next bar.
+
+FIG room-chords | A loop of two bars with a chord over each | The lower part of the piano room: notes moving past a line, above them a selected loop of two bars and a lane with one chord for each bar
+
+- The notes are shown where they sound. A lane at the loop names the chord of each stretch.
+- To give single bars their own chord, click or drag over them in this lane first. The next choice applies to these bars only. Another click on a single selected bar ends the selection.
+- [off] at the top left of the chord sheet returns the loop to how it was played, also in its key.
+- [snap], [shift] and [shift + snap strong] in the side panel set how the notes follow. See <#chord-transition:Transitions>.
+
+Progression rows and structures can play over the loop too. They keep their own length and continue when the loop repeats. The sheet of the room also has the block [parts]: [+ part] makes a song part of what is set over the loop, and [→ part] makes one of a row.
+
+What is chosen for a loop ends with the loop. Parts, rows and structures are kept.
+
 == room-project | Making a project
 Everything played is kept automatically. A section can become a project.
 
@@ -35,3 +55,5 @@ Everything played is kept automatically. A section can become a project.
 3. Click [make project].
 
 The new project has the tempo, key and length of the section and a piano roll track with the instrument of the room. It starts playing in time at the end of the loop.
+
+The scratchpad, parts, progression rows and structures of the room are copied into the project. A part, row or structure that plays continues there. Chords or keys that were chosen by hand become a new part, which is active.

@@ -245,7 +245,8 @@
 
 <section id="welcome-manage">
 <h4>Opening and managing projects</h4>
-<p>Click a tile to open the project. A right-click on a tile, or its <b class="ui nb">…</b> button, opens a menu.</p>
+<p>Click a tile to open the project. It opens as it was left, but stopped: with the song part, structure or progression row that was playing, the playhead at the same place, and the floating model of <a href="#tg-plate">tg-plate</a> if it was shown.</p>
+<p>A right-click on a tile, or its <b class="ui nb">…</b> button, opens a menu.</p>
 <table>
 <caption>Tile menu</caption>
 <thead><tr><th>Command</th><th>Key</th><th>Function</th></tr></thead>
@@ -416,13 +417,14 @@
 <tr><td>Double-click</td><td>Restores the default height</td></tr>
 <tr><td><kbd>alt</kbd> click</td><td>Unfolds this lane and folds all others</td></tr>
 </tbody></table>
+<p>Everywhere in the program, a chevron that points down opens something below it. A chevron that points up closes it.</p>
 <p>When the window has too little height for all lanes, the canvas becomes smaller first. Then automation strips and the lanes that were not used for the longest time are folded. If this is not enough, the area scrolls.</p>
 </section>
 
 <section id="window-panel">
 <h4>Mixer and inspector</h4>
 <p>The panel at the right shows the mixer at the top and the inspector below it. A click on the dot under a mixer strip selects the channel for the inspector. <span class="nb"><kbd>ctrl</kbd> <kbd>tab</kbd></span> selects the next channel, <span class="nb"><kbd>shift</kbd> <kbd>ctrl</kbd> <kbd>tab</kbd></span> the previous one.</p>
-<p>The tabs <b class="ui nb">INSTRUMENT</b> and <b class="ui nb">FX</b> switch between the instrument and the effects of the channel. On an audio track, the first tab is called <span class="nb"><b class="ui nb">AUDIO</b>.</span></p>
+<p>The tabs <b class="ui nb">INSTRUMENT</b> and <b class="ui nb">FX</b> switch between the instrument and the effects of the channel. On an audio track, the first tab is called <span class="nb"><b class="ui nb">AUDIO</b>.</span> A click on <b class="ui nb">FX</b> while the effects are shown folds or opens all of them. See <a href="#mixer-fx">The effect list</a>.</p>
 <p>The chevron at the right edge of the window folds the panel. Dragging the left edge of the panel changes its width. When it is wide enough, the inspector has two columns.</p>
 <p>When a folded section of a panel is opened, the panel scrolls until the section can be seen.</p>
 </section>
@@ -1147,12 +1149,13 @@
 
 <section id="roll-header">
 <h4>The header</h4>
+<p>At rest, the header shows the track with solo and mute. The other controls appear while the pointer is over the track.</p>
 <table>
 <caption>Controls of a piano roll track</caption>
 <thead><tr><th>Control</th><th>Function</th></tr></thead>
 <tbody>
 <tr><td>Scale chooser</td><td>The key and scale of this track. By default they follow the project.</td></tr>
-<tr><td>Snap to scale</td><td>On: notes and live input sound at the nearest pitch of the scale. The notes stay as written.</td></tr>
+<tr><td><b class="ui nb">snap</b></td><td>A click on the light switches it on or off. The word beside it selects the scale or the chord. With the scale, notes and live input sound at its nearest pitch. With the chord, only live input is moved, to the nearest note of the current chord. The notes stay as written.</td></tr>
 <tr><td>Caps lock mark</td><td>Shows that the computer keyboard plays notes. See <a href="#computer-keyboard">Computer keyboard</a>.</td></tr>
 <tr><td><b class="ui nb">extract to shapes</b></td><td>Creates a canvas instrument with these notes as shapes. The track itself stays.</td></tr>
 <tr><td>Record</td><td>Records from the MIDI inputs and the computer keyboard</td></tr>
@@ -1318,10 +1321,10 @@
 <h5>Adding a sample from another kit</h5>
 <ul>
 <li>Right-click a sample in the switcher of the drum's sounds in the inspector. It works in the built-in kits and in custom kits.</li>
-<li>Under <b class="ui nb">add to kit</b>, choose a custom kit. The sample becomes the last one of the same drum there. Nothing is replaced.</li>
-<li><b class="ui">new kit with this sound…</b> asks for a name and creates a kit with this one sample.</li>
+<li>Under <span class="nb"><b class="ui nb">add to kit</b>,</span> choose a custom kit. The sample becomes the last one of the same drum there. Nothing is replaced.</li>
+<li><b class="ui nb">new kit with this sound…</b> asks for a name and creates a kit with this one sample.</li>
 </ul>
-<p>The kit gets a copy of the sample without the level, tune, decay, pan and filters set on the track. The track stays on its kit. To take the sample out again, open that kit with <b class="ui nb">create/edit…</b>: undo does not change kits.</p>
+<p>The kit gets a copy of the sample without the level, tune, decay, pan and filters set on the track. The track stays on its kit. To take the sample out again, open that kit with <span class="nb"><b class="ui nb">create/edit…</b>:</span> undo does not change kits.</p>
 <p>Changing a kit changes it in every project that uses it. If a kit is missing, the track is silent and its header says so.</p>
 </section>
 
@@ -1529,7 +1532,7 @@
 <tr><td><span class="nb"><kbd>shift</kbd> <kbd>↑</kbd>,</span> <span class="nb"><kbd>shift</kbd> <kbd>↓</kbd></span></td><td>Previous or next root</td></tr>
 <tr><td><kbd>esc</kbd></td><td>Closes the panel</td></tr>
 </tbody></table>
-<p>Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless snap to scale is on. While the panel is open, drum and audio tracks are shown folded.</p>
+<p>Each change is one undo step. A change moves the notes of canvas shapes, because these follow the scale. Notes of piano roll tracks stay as written unless the track snaps to its scale. While the panel is open, drum and audio tracks are shown folded.</p>
 </section>
 
 <section id="key-modulate">
@@ -1611,7 +1614,7 @@
 <table>
 <thead><tr><th>Setting</th><th>Function</th></tr></thead>
 <tbody>
-<tr><td><b class="ui nb">depth</b></td><td>How many of the affected notes move. At low values, only those that land on the root; then the fifth, the third and the rest.</td></tr>
+<tr><td><b class="ui nb">depth</b></td><td>How many of the affected notes move. At low values, only those that land on the root; then the fifth, the third and the rest. It applies to chords, not to a modulation.</td></tr>
 <tr><td><b class="ui nb">velocity dimming</b></td><td>A note about to move plays more quietly until it has moved</td></tr>
 <tr><td><b class="ui nb">rule</b></td><td>How a note finds its new pitch, see below</td></tr>
 <tr><td><b class="ui nb">pin lowest to root</b></td><td>The lowest instrument plays the root</td></tr>
@@ -1643,7 +1646,7 @@
 </section>
 <section class="chapter written" id="chord-sheet">
 <h3>Chord sheet</h3>
-<p>The chord sheet is a separate window with a large table of chords. The button with coloured dots in the toolbar opens it. The piano room can also have one, with its own content.</p>
+<p>The chord sheet is a separate window with a large table of chords. The button with coloured dots in the toolbar opens it. The piano room can also have one, with its own content. There it moves the bars that repeat (see <a href="#room-chords">Changing the chords of a loop</a>).</p>
 <figure id="fig-chord-sheet">
 <img class="on-dark" src="figures/chord-sheet-dark.png" width="2000" height="1250" alt="The chord sheet window: a table of chords by root and quality, below it the rows played, scratchpad, progressions and structures, at the right the side panel">
 <img class="on-light" src="figures/chord-sheet-light.png" width="2000" height="1250" alt="The chord sheet window: a table of chords by root and quality, below it the rows played, scratchpad, progressions and structures, at the right the side panel">
@@ -1652,7 +1655,7 @@
 
 <section id="sheet-table">
 <h4>The table</h4>
-<p>Each column is a root, each row a kind of chord. A click selects a chord as in the chord row.</p>
+<p>Each column is a root, each row a kind of chord. A click selects a chord as in the chord row. <b class="ui nb">off</b> at the top left switches the chords off.</p>
 <table>
 <thead><tr><th>Control</th><th>Function</th></tr></thead>
 <tbody>
@@ -1747,8 +1750,8 @@
 <h4>Parts and structures</h4>
 <p>The tab <b class="ui nb">PARTS &amp; STRUCTURES</b> in the chord panel shows the parts, progression rows and structures of the project.</p>
 <figure id="fig-parts-tab" style="max-width:480px">
-<img class="on-dark" src="figures/parts-tab-dark.png" width="800" height="1160" alt="The chord panel with the parts and structures tab open: parts A and B, two rows, and the automation of part A listed">
-<img class="on-light" src="figures/parts-tab-light.png" width="800" height="1160" alt="The chord panel with the parts and structures tab open: parts A and B, two rows, and the automation of part A listed">
+<img class="on-dark" src="figures/parts-tab-dark.png" width="800" height="1225" alt="The chord panel with the parts and structures tab open: parts A and B, two rows, and the automation of part A listed">
+<img class="on-light" src="figures/parts-tab-light.png" width="800" height="1225" alt="The chord panel with the parts and structures tab open: parts A and B, two rows, and the automation of part A listed">
 <figcaption>Parts, rows and structures in the chord panel</figcaption>
 </figure>
 <ul>
@@ -1893,7 +1896,7 @@
 <tr><td>Targets</td><td>The controls moved, each with its range. Dragging the start beyond the end reverses the direction.</td></tr>
 <tr><td><b class="ui nb">+ target</b></td><td>Adds a target</td></tr>
 </tbody></table>
-<p>If several rows move the same control, the first one sets the value within its range. Each further row adds its distance from the middle of its own range. A project can have up to 64 rows.</p>
+<p>If several rows move the same control, the first one sets the value within its range. Each further row adds its distance from the middle of its own range. Linked copies of a shape have one row together, which follows each of them in turn. A project can have up to 64 rows.</p>
 <p>For a controller, the speed is replaced by a glide time, and the tangent by <span class="nb"><b class="ui nb">rate</b>,</span> the speed of the movement.</p>
 </section>
 
@@ -1913,6 +1916,7 @@
 <tr><td>Shapes</td><td>A canvas shape. It gives its height over time and still plays its notes.</td></tr>
 <tr><td>Controllers</td><td>MIDI, gamepads, the performance panel and motion sensors, where present</td></tr>
 <tr><td>Derivatives</td><td>Calculated from a shape. See <a href="#physics">Derivatives and physics</a>.</td></tr>
+<tr><td>Sensors</td><td>The movement of a plate, under <span class="nb"><b class="ui nb">controllers · sensors</b>.</span> See <a href="#tg-plate">tg-plate</a>.</td></tr>
 </tbody></table>
 <table>
 <caption>Targets</caption>
@@ -1966,6 +1970,7 @@
 <li>Add targets.</li>
 </ol>
 <p>Each line shows a small picture of the curve, its kind and its target. The kind is <span class="nb"><b class="ui nb">og</b>,</span> <span class="nb"><b class="ui nb">1st</b>,</span> <b class="ui nb">2nd</b> or <span class="nb"><b class="ui nb">3rd</b>,</span> <b class="ui nb">physics</b> for the curve of the shape with physics, or <b class="ui nb">by hand</b> for a curve that was edited on the canvas. A click opens or closes it. The bin removes the derivative and its targets. A shape can have up to eight derivatives, block chords have none.</p>
+<p>Linked copies of a shape on the same instrument share its derivatives and their targets. A copy that is unlinked gets its own. See <a href="#groups-links">Groups and linked copies</a>.</p>
 </section>
 
 <section id="derivatives-math">
@@ -2140,6 +2145,7 @@
 <li>A click on the header, except on its buttons, folds or opens the controls. The arrow does the same. The flame adds them to the <a href="#hotspots">hotspots</a>.</li>
 <li>The bin removes the effect.</li>
 </ul>
+<p>Each effect folds on its own. A new effect opens and folds the others, except <span class="nb">tg-basics</span>. While the effects are shown, a click on the tab <b class="ui nb">FX</b> changes all of them at once: the first click folds them, the second opens them, the third returns them to how they were. The small stack beside <b class="ui nb">FX</b> shows whether all are folded, all are open, or only some.</p>
 <p>Automation stays with an effect when it is moved. Removing the effect removes its automation in the same undo step.</p>
 </section>
 
@@ -2251,8 +2257,8 @@
 <h4>tg-plate</h4>
 <p><span class="nb">tg-plate</span> is a physical model of a plate that rests on springs. As an instrument, its notes strike the plate with one or two exciters. As an effect, the sound of the track shakes the plate, as in a plate reverb, and notes can strike it as well.</p>
 <figure id="fig-plate">
-<img class="on-dark" src="figures/plate-dark.png" width="1340" height="960" alt="A steel plate floating over the main window with one exciter and two pickups, and a small panel below it">
-<img class="on-light" src="figures/plate-light.png" width="1340" height="960" alt="A steel plate floating over the main window with one exciter and two pickups, and a small panel below it">
+<img class="on-dark" src="figures/plate-dark.png" width="1340" height="980" alt="A steel plate floating over the main window with one exciter and two pickups, and a small panel below it">
+<img class="on-light" src="figures/plate-light.png" width="1340" height="980" alt="A steel plate floating over the main window with one exciter and two pickups, and a small panel below it">
 <figcaption>The model of <span class="nb">tg-plate</span> with its controls</figcaption>
 </figure>
 <h5>The model</h5>
@@ -2262,7 +2268,7 @@
 <tbody>
 <tr><td>Click the plate</td><td>Strikes it. A faster approach of the pointer strikes harder; <kbd>alt</kbd> strikes softly.</td></tr>
 <tr><td>Click the spring of an exciter</td><td>Sets the exciter off</td></tr>
-<tr><td>Drag an exciter, a pickup or the transducer</td><td>Moves it on the plate</td></tr>
+<tr><td>Drag an exciter, a pickup, a sensor or the transducer</td><td>Moves it on the plate</td></tr>
 <tr><td>Wheel</td><td>Changes the size of the view</td></tr>
 <tr><td>Drag beside the plate</td><td>Turns the view; with <span class="nb"><kbd>shift</kbd>,</span> moves it. Double-click resets it.</td></tr>
 </tbody></table>
@@ -2274,12 +2280,14 @@
 <tr><td>Row of balls</td><td>The material of the head of each exciter</td></tr>
 <tr><td><b class="ui nb">on</b></td><td>Adds or removes exciter 2</td></tr>
 <tr><td><b class="ui nb">pickups</b></td><td>One or two pickups</td></tr>
+<tr><td><span class="nb"><b class="ui nb">sensor 1</b>,</span> <b class="ui nb">sensor 2</b></td><td>Sensors whose readings move other controls, see below</td></tr>
 <tr><td><b class="ui nb">aura</b></td><td>How far the window around the model is dimmed</td></tr>
 <tr><td><b class="ui nb">animate notes</b></td><td>Whether the exciters move when notes strike</td></tr>
 <tr><td><b class="ui nb">reduce motion</b></td><td>Shows the plate moving less</td></tr>
 <tr><td><b class="ui nb">snap back</b></td><td>For a gamepad, see below. Only shown while a gamepad is switched on.</td></tr>
 </tbody></table>
 <p><span class="nb"><b class="ui nb">aura</b>,</span> <b class="ui nb">animate notes</b> and <b class="ui nb">reduce motion</b> do not affect the sound. If an enlarged plate reaches the bar, it pushes the bar down; the bar then stays there until the view is changed.</p>
+<p>The model also floats in the piano room and on the page of a session, when <span class="nb">tg-plate</span> is used there. <kbd>esc</kbd> closes the model first and leaves the screen when pressed again. In the piano room, a click on the plate plays the sound of the room, but is not kept among the captures. On the page of a session, strikes are heard only during playback, slightly late, and are not part of the export.</p>
 <h5>Plate</h5>
 <p>The tab <b class="ui nb">PLATE</b> is called <b class="ui nb">PLATE &amp; TRANSDUCER</b> in the effect.</p>
 <table>
@@ -2313,6 +2321,29 @@
 <tr><td><span class="nb"><b class="ui nb">left</b>,</span> <b class="ui nb">right</b></td><td>The places of the pickups</td></tr>
 <tr><td><span class="nb"><b class="ui nb">level</b>,</span> <b class="ui nb">mix</b></td><td>The output level. <b class="ui nb">mix</b> is present in the effect only.</td></tr>
 </tbody></table>
+<h5>Sensors</h5>
+<p>A sensor is a small glass chip on the plate that moves along as the plate sways. It reads three values: its <span class="nb"><b class="ui nb">height</b>,</span> its <b class="ui nb">tilt x</b> and its <span class="nb"><b class="ui nb">tilt y</b>.</span> Each can move other controls. The plate can have two sensors. They do not change its sound.</p>
+<figure id="fig-sensors">
+<img class="on-dark" src="figures/sensors-dark.png" width="1340" height="1020" alt="A plate with two small glass chips floating over the window, and below it the panel with the readings of both sensors and the control they move">
+<img class="on-light" src="figures/sensors-light.png" width="1340" height="1020" alt="A plate with two small glass chips floating over the window, and below it the panel with the readings of both sensors and the control they move">
+<figcaption>Two sensors on the plate. The height of the first moves the size.</figcaption>
+</figure>
+<ol>
+<li>In the bar below the model, switch <b class="ui nb">on</b> under <b class="ui nb">sensor 1</b> or <span class="nb"><b class="ui nb">sensor 2</b>.</span></li>
+<li>Click the target button beside one of its readings.</li>
+<li>Click the control to move. <kbd>esc</kbd> cancels.</li>
+</ol>
+<p>The connection is shown under the sensors after <span class="nb"><b class="ui nb">moves</b>.</span> A click on it opens its row in the matrix, where range, depth and gain are set. The cross removes it. A reading can move several controls, each with a row of its own.</p>
+<p>A plate at rest gives the middle of the range. The control therefore moves around the middle of its range, not around the value it was set to.</p>
+<table>
+<caption>Settings in the section <b class="ui nb">sensors</b> of the tab with the pickups</caption>
+<thead><tr><th>Control</th><th>Function</th></tr></thead>
+<tbody>
+<tr><td><b class="ui nb">how many</b></td><td>None, one or two sensors</td></tr>
+<tr><td><span class="nb"><b class="ui nb">sensor 1</b>,</span> <b class="ui nb">sensor 2</b></td><td>Their places on the plate</td></tr>
+<tr><td><b class="ui nb">smoothing</b></td><td>How slowly the readings follow the plate, from none to 2 seconds</td></tr>
+<tr><td><b class="ui nb">scale</b></td><td>How strongly the readings respond, up to ×4</td></tr>
+</tbody></table>
 <h5>Knocks</h5>
 <p>Clicks on the plate and on the exciters are kept in the <a href="#events-lane">events lane</a>. A section of them can be repeated.</p>
 <ol>
@@ -2335,7 +2366,7 @@
 <tr><td>Touchpad, pressed</td><td>Switches <b class="ui nb">snap back</b></td></tr>
 </tbody></table>
 <p>Exciters and size stay where they are when the stick or trigger is released. With <b class="ui nb">snap back</b> on, they return to where they were. If there is only one exciter, the right bumper or the right stick adds the second.</p>
-<p class="note"><strong>Note.</strong> <span class="nb">tg-plate</span> is also available as an experimental plug-in for other programs, in the formats CLAP, VST3 and, on <span class="name">Apple</span> computers, <span class="name">Audio Units</span>. A local install can place it in the folders of the system (see <a href="#install-plugins"><span class="nb">tg-plate</span> as a plug-in</a>). It has a window of its own with the model and its controls. With <b class="ui nb">animate notes</b> on, the exciters in it show which notes strike.</p>
+<p class="note"><strong>Note.</strong> <span class="nb">tg-plate</span> is also available as an experimental plug-in for other programs, in the formats CLAP, VST3 and, on <span class="name">Apple</span> computers, <span class="name">Audio Units</span>. A local install can place it in the folders of the system (see <a href="#install-plugins"><span class="nb">tg-plate</span> as a plug-in</a>). It has a window of its own with the model and its controls. With <b class="ui nb">animate notes</b> on, the exciters in it show which notes strike. The plug-in has no sensors.</p>
 </section>
 </section>
 <section class="chapter written" id="effects">
@@ -2474,8 +2505,8 @@
 <h4>tg-stack</h4>
 <p><span class="nb">tg-stack</span> models a tube guitar amplifier with a speaker. A gain stage and two pedals are placed before the amplifier.</p>
 <figure id="fig-stack" style="max-width:396px">
-<img class="on-dark" src="figures/stack-dark.png" width="660" height="1610" alt="The panel of tg-stack: a warning line, the gain slider, switches for auto-wah and fuzz, the pads bite, nerve, sweep and motion, and below them the pads and sliders of the amplifier">
-<img class="on-light" src="figures/stack-light.png" width="660" height="1610" alt="The panel of tg-stack: a warning line, the gain slider, switches for auto-wah and fuzz, the pads bite, nerve, sweep and motion, and below them the pads and sliders of the amplifier">
+<img class="on-dark" src="figures/stack-dark.png" width="660" height="1710" alt="The panel of tg-stack: a warning line, the gain slider, switches for auto-wah and fuzz, the pads bite, nerve, sweep and motion, and below them the pads and sliders of the amplifier">
+<img class="on-light" src="figures/stack-light.png" width="660" height="1710" alt="The panel of tg-stack: a warning line, the gain slider, switches for auto-wah and fuzz, the pads bite, nerve, sweep and motion, and below them the pads and sliders of the amplifier">
 <figcaption><span class="nb">tg-stack</span> with both pedals on</figcaption>
 </figure>
 <p class="note"><strong>Note.</strong> High settings can be very loud. The hatched red parts of the controls mark them.</p>
@@ -2920,9 +2951,9 @@
 <section id="midi-in">
 <h4>Inputs</h4>
 <p>All connected inputs are used. Single ones can be switched off in the settings under <span class="nb"><b class="ui nb">AUDIO &amp; MIDI</b>,</span> section <span class="nb"><b class="ui nb">midi inputs</b>.</span> Devices can be connected while tangents is running.</p>
-<p>The section <span class="nb"><b class="ui nb">midi monitor</b></span> below lists the last keys received. An arrow shows a key that plays another pitch, because the track snaps. <b class="ui nb">copy</b> puts the list on the clipboard.</p>
+<p>The section <b class="ui nb">midi monitor</b> below lists the last keys received. An arrow shows a key that plays another pitch, because the track snaps. <b class="ui nb">copy</b> puts the list on the clipboard.</p>
 <p>Notes go to the active instrument. A piano roll track has an input chooser in its header with <span class="nb"><b class="ui nb">all inputs</b>,</span> single inputs and <span class="nb"><b class="ui nb">none</b>.</span> Played notes are kept in the <a href="#events-lane">events lane</a>.</p>
-<p>Live notes play as struck, also while a chord is on. With <b class="ui nb">snap</b> in the header of a piano roll track they go to the nearest note of the <b class="ui nb">scale</b> or of the current <b class="ui nb">chord</b>. A click on the word beside it selects which.</p>
+<p>Live notes play as struck, also while a chord is on. With <b class="ui nb">snap</b> in the header of a piano roll track they go to the nearest note of the <b class="ui nb">scale</b> or of the current <span class="nb"><b class="ui nb">chord</b>.</span> A click on the word beside it selects which.</p>
 <p>A recording keeps the pitches that were heard. The <a href="#chord-role">chord role</a> of the track applies to playback only: on a track set to <span class="nb"><b class="ui nb">follow</b>,</span> recorded notes are moved to the chord like all its notes.</p>
 </section>
 
@@ -3070,7 +3101,9 @@
 <tr><td>Name of the instrument</td><td>Opens the sound settings</td></tr>
 <tr><td><b class="ui nb">level</b></td><td>The volume</td></tr>
 <tr><td>Keyboard, root and scale</td><td>The key of the room</td></tr>
+<tr><td>Coloured dots</td><td>Opens the <a href="#chord-sheet">chord sheet</a> of the room</td></tr>
 <tr><td>Magnet</td><td>Played notes go to the nearest note of the key</td></tr>
+<tr><td><b class="ui nb">follow chord sheet</b></td><td>The key of the room is the one that sounds in the chord sheet. A change in the sheet switches it on, a key chosen here switches it off.</td></tr>
 <tr><td>Tempo, metre, pendulum</td><td>The metronome</td></tr>
 <tr><td><b class="ui nb">midi in</b></td><td>The MIDI devices that play the piano</td></tr>
 <tr><td><b class="ui nb">file</b></td><td>A MIDI file, or the library of classical pieces</td></tr>
@@ -3092,6 +3125,29 @@
 </tbody></table>
 </section>
 
+<section id="room-chords">
+<h4>Changing the chords of a loop</h4>
+<p>The chord sheet of the room moves the notes of the bars that repeat. The recorded notes themselves are not changed.</p>
+<ol>
+<li>Drag in the strip above the notes to select bars.</li>
+<li>Open the chord sheet with the coloured dots in the panel.</li>
+<li>Click a chord, or choose a key or a scale. While the loop plays, the change comes at the next bar.</li>
+</ol>
+<figure id="fig-room-chords">
+<img class="on-dark" src="figures/room-chords-dark.png" width="1680" height="300" alt="The lower part of the piano room: notes moving past a line, above them a selected loop of two bars and a lane with one chord for each bar">
+<img class="on-light" src="figures/room-chords-light.png" width="1680" height="300" alt="The lower part of the piano room: notes moving past a line, above them a selected loop of two bars and a lane with one chord for each bar">
+<figcaption>A loop of two bars with a chord over each</figcaption>
+</figure>
+<ul>
+<li>The notes are shown where they sound. A lane at the loop names the chord of each stretch.</li>
+<li>To give single bars their own chord, click or drag over them in this lane first. The next choice applies to these bars only. Another click on a single selected bar ends the selection.</li>
+<li><b class="ui nb">off</b> at the top left of the chord sheet returns the loop to how it was played, also in its key.</li>
+<li><span class="nb"><b class="ui nb">snap</b>,</span> <b class="ui nb">shift</b> and <b class="ui nb">shift + snap strong</b> in the side panel set how the notes follow. See <a href="#chord-transition">Transitions</a>.</li>
+</ul>
+<p>Progression rows and structures can play over the loop too. They keep their own length and continue when the loop repeats. The sheet of the room also has the block <span class="nb"><b class="ui nb">parts</b>:</span> <b class="ui nb">+ part</b> makes a song part of what is set over the loop, and <b class="ui nb">→ part</b> makes one of a row.</p>
+<p>What is chosen for a loop ends with the loop. Parts, rows and structures are kept.</p>
+</section>
+
 <section id="room-project">
 <h4>Making a project</h4>
 <p>Everything played is kept automatically. A section can become a project.</p>
@@ -3101,6 +3157,7 @@
 <li>Click <span class="nb"><b class="ui nb">make project</b>.</span></li>
 </ol>
 <p>The new project has the tempo, key and length of the section and a piano roll track with the instrument of the room. It starts playing in time at the end of the loop.</p>
+<p>The scratchpad, parts, progression rows and structures of the room are copied into the project. A part, row or structure that plays continues there. Chords or keys that were chosen by hand become a new part, which is active.</p>
 </section>
 </section>
 <section class="chapter written" id="code-patterns">
@@ -3193,6 +3250,7 @@
 <tr><td><b class="ui">copy dropped audio into the project</b></td><td>Copies dropped files into the folder of the project. On by default.</td></tr>
 <tr><td><b class="ui nb">collect files into project</b></td><td>Copies all audio files used by the project into its folder</td></tr>
 <tr><td><span class="nb"><b class="ui nb">midi</b>,</span> <b class="ui nb">midi inputs</b></td><td>The MIDI outputs and inputs that are used</td></tr>
+<tr><td><b class="ui nb">midi monitor</b></td><td>The last keys received from MIDI devices, each with the pitch it played. See <a href="#midi-in">Inputs</a>.</td></tr>
 <tr><td><b class="ui nb">gamepads</b></td><td>Gamepads, their general functions and the <b class="ui nb">dead zone</b></td></tr>
 <tr><td><b class="ui nb">phone / browser remote</b></td><td>See <a href="#phone">Phone remote</a></td></tr>
 </tbody></table>
@@ -3205,6 +3263,7 @@
 <thead><tr><th>Setting</th><th>Function</th></tr></thead>
 <tbody>
 <tr><td><b class="ui nb">autorepeat</b></td><td>Suggests repeats of drawn hits and shapes</td></tr>
+<tr><td><b class="ui nb">in piano rolls</b></td><td>Suggests repeats of notes drawn in a piano roll too. On by default.</td></tr>
 <tr><td><b class="ui nb">wrap round</b></td><td>Shapes drawn beyond the end continue at the start</td></tr>
 <tr><td><b class="ui nb">shapes from notes</b></td><td>Whether extracted and played notes become a smooth <b class="ui nb">curve</b> or <b class="ui nb">steps</b></td></tr>
 <tr><td><span class="nb"><b class="ui nb">selection colour</b>,</span> <b class="ui nb">ghost note opacity</b></td><td>The display of the selection and of the notes of a shape</td></tr>
@@ -3464,7 +3523,7 @@
 <thead><tr><th>Problem</th><th>Cause and remedy</th></tr></thead>
 <tbody>
 <tr><td>A MIDI device does not play</td><td>It is switched off under <span class="nb"><b class="ui nb">midi inputs</b>,</span> or the track has another input</td></tr>
-<tr><td>A MIDI keyboard plays wrong or repeated pitches</td><td>The track snaps to its scale or to the chord: switch off <span class="nb"><b class="ui nb">snap</b></span> in its header. Otherwise the <span class="nb"><b class="ui nb">midi monitor</b></span> in the settings shows whether the keyboard sent the right keys.</td></tr>
+<tr><td>A MIDI keyboard plays wrong or repeated pitches</td><td>The track snaps to its scale or to the chord: switch off <b class="ui nb">snap</b> in its header. Otherwise the <b class="ui nb">midi monitor</b> in the settings shows whether the keyboard sent the right keys.</td></tr>
 <tr><td>A letter plays a note instead of a shortcut</td><td>Caps lock is on</td></tr>
 <tr><td>A gamepad row has no effect</td><td>A device holds the gamepad. Switch off its gamepad button.</td></tr>
 <tr><td>A gamepad is read incorrectly</td><td>Switch off <b class="ui">apple game controller support</b></td></tr>
@@ -3501,13 +3560,15 @@
 <tr><td>Loop</td><td>An audio file that repeats with the arrangement</td></tr>
 <tr><td>Matrix</td><td>The list of all connections between sources and controls</td></tr>
 <tr><td>Mixdown</td><td>An audio file calculated from the project</td></tr>
+<tr><td>Modulation</td><td>A change of key that moves the tracks and leaves the key of the project as it is</td></tr>
 <tr><td>One-shot</td><td>An audio file that plays once</td></tr>
-<tr><td>Part</td><td>A chord progression that can be played as a unit</td></tr>
+<tr><td>Part</td><td>A sequence of chords or keys that can be played as a unit</td></tr>
 <tr><td>Pass</td><td>One run through the arrangement</td></tr>
 <tr><td>Pickup</td><td>The part of <span class="nb">tg-plate</span> that listens to the plate</td></tr>
 <tr><td>Progression row</td><td>A series of chords in the chord sheet or chord panel</td></tr>
 <tr><td>Scratchpad</td><td>A list of chords kept for later</td></tr>
 <tr><td>Pulse</td><td>The setting that decides where the notes of a shape begin</td></tr>
+<tr><td>Sensor</td><td>The part of <span class="nb">tg-plate</span> that turns the movement of the plate into a source for the matrix</td></tr>
 <tr><td>Session</td><td>The recording of a performance</td></tr>
 <tr><td>Shape</td><td>A line, curve, wave or brush stroke on the canvas</td></tr>
 <tr><td>Shuffle</td><td>A regular delay of every second step</td></tr>

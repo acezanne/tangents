@@ -4,7 +4,13 @@ MIDI devices can play instruments and move controls.
 == midi-in | Inputs
 All connected inputs are used. Single ones can be switched off in the settings under [AUDIO & MIDI], section [midi inputs]. Devices can be connected while tangents is running.
 
+The section [midi monitor] below lists the last keys received. An arrow shows a key that plays another pitch, because the track snaps. [copy] puts the list on the clipboard.
+
 Notes go to the active instrument. A piano roll track has an input chooser in its header with [all inputs], single inputs and [none]. Played notes are kept in the <#events-lane:events lane>.
+
+Live notes play as struck, also while a chord is on. With [snap] in the header of a piano roll track they go to the nearest note of the [scale] or of the current [chord]. A click on the word beside it selects which.
+
+A recording keeps the pitches that were heard. The <#chord-role:chord role> of the track applies to playback only: on a track set to [follow], recorded notes are moved to the chord like all its notes.
 
 == midi-learn | Connecting a controller
 1. Open the matrix window and click [+ connect].
