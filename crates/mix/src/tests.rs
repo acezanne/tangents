@@ -3523,3 +3523,71 @@ fn a_moving_chord_depth_is_read_at_each_note_live_as_offline() {
     }
     assert!(off[..48_000] == want[..], "offline as live");
 }
+
+/// tangents fork: a sensor on a track's contraption moves what follows it, the engine itself
+/// keeping its cell: the same in any block size, and in a render with cells of its own.
+#[test]
+fn a_contraptions_sensor_moves_its_targets_live_as_offline() {
+    use crate::{ModConnection, ModLink, ModParam, ModRange, ModScope, ModSensor, ModTarget, Modulation, live_cell, live_value};
+    use soundcraft_midi::{Note, Sequence};
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    let mut seq = Sequence::default();
+    for i in 0..4i64 {
+        seq.notes.push(Note { pitch: 60, velocity: 120, release_velocity: 64, channel: 0, start: i * 480, length: 120 });
+    }
+    let cid = s.new_clip_id();
+    let tr = s.track_mut(t).unwrap();
+    tr.playlist_mut().unwrap().clips.push(Clip::midi(cid, "n", 0, 48_000, seq));
+    let mut plate = Insert::new("tg-plate");
+    plate.params.insert("sensors".into(), 1.0);
+    tr.instrument = Some(plate);
+    let cell = live_cell(0.5);
+    let target = ModTarget { track: t, param: ModParam::Pan, range: ModRange::Linear { min: -1.0, max: 1.0 }, rest: None };
+    let conn = |cell: &Arc<std::sync::atomic::AtomicU32>| ModConnection {
+        signal: Arc::from(Vec::new()),
+        ratio: 1.0,
+        depth: 1.0,
+        gain: 1.0,
+        targets: vec![ModLink::full(target.clone())],
+        live: Some(Arc::clone(cell)),
+        driven: None,
+        scope: ModScope::default(),
+    };
+    let sensor = ModSensor { track: t, slot: crate::INSTRUMENT_SLOT, sensor: 0, read: 0, cell: Arc::clone(&cell) };
+    let table = Arc::new(Modulation::new(0, 1920, vec![conn(&cell)]).with_sensors(vec![sensor]));
+    let live = |block: usize, table: &Arc<Modulation>| {
+        let mut eng = MixEngine::new(48_000.0, block);
+        eng.modulation = Some(Arc::clone(table));
+        let mut got = [Vec::new(), Vec::new()];
+        while got[0].len() < 48_000 {
+            let n = block.min(48_000 - got[0].len());
+            let mut o = vec![vec![0.0f32; n]; 2];
+            eng.free_clock = Some(got[0].len() as i64);
+            eng.render(&s, got[0].len() as i64, n, &mut o);
+            got[0].extend_from_slice(&o[0]);
+            got[1].extend_from_slice(&o[1]);
+        }
+        got
+    };
+    let want = live(480, &table);
+    assert!((live_value(&cell) - 0.5).abs() > 0.01, "the engine keeps the sensor's cell: {}", live_value(&cell));
+    // (Held where it rests, the pan stays in the middle: the sensor is what moves it.)
+    let rest = live_cell(0.5);
+    let held = live(480, &Arc::new(Modulation::new(0, 1920, vec![conn(&rest)])));
+    assert!(want[0].iter().any(|x| x.abs() > 0.01) && want != held, "the sensor pans the sheet");
+    // (To a rounding: the sheet itself is not the same to the last bit in other blocks.)
+    let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+    assert!(far(&want[0], &held[0]) > 0.01, "by more than a rounding");
+    assert!(far(&live(100, &table)[0], &want[0]) < 1e-5, "the same in blocks of any length");
+    // A render: the live cell left far off must not count, the render's own does.
+    cell.store(1.0f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let mut r = RangeRender::new(&s, None, Range::new(0, 48_000), 1024);
+    r.set_modulation(Some(Arc::new(table.frozen())));
+    let mut off = Vec::new();
+    while let Some((b, n)) = r.next_block(&s) {
+        off.extend_from_slice(&b[0][..n]);
+    }
+    assert!(far(&off[..48_000], &want[0]) < 1e-5, "offline as live");
+    assert_eq!(live_value(&cell), 1.0, "and leaves the live cell alone");
+}

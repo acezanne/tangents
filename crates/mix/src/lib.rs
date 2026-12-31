@@ -150,7 +150,7 @@ pub use midi_out::{MIDI_OUT_EVENTS, MIDI_OUT_TRACKS, MidiOut, OutFlags};
 use modulation::Mods;
 pub use modulation::{
     MAX_CONNECTIONS as MOD_MAX_CONNECTIONS, MAX_TARGETS as MOD_MAX_TARGETS, MOD_STEP, ModConnection, ModDriver, ModLink, ModParam, ModRange,
-    ModScope, ModTarget, ModTime, Modulation, PartCell, PartNow, PerfSlot, live_cell, live_value, sample_signal, shape as mod_shape,
+    ModScope, ModSensor, ModTarget, ModTime, Modulation, PartCell, PartNow, PerfSlot, live_cell, live_value, sample_signal, shape as mod_shape,
 };
 pub use note_index::{DENSE_NOTES, NoteIndex};
 pub use note_mutes::{NOTE_MUTE_TRACKS, NoteMutes};
@@ -781,6 +781,11 @@ impl MixEngine {
         let frames = frames.min(self.max_block);
         let table = self.modulation.as_ref().filter(|m| !m.is_empty()).map(Arc::clone);
         let Some(table) = table else {
+            // (Sensors that move nothing in the engine are still read, once a block: the app
+            // follows their cells.)
+            if let Some(table) = self.modulation.as_ref().filter(|m| !m.sensors().is_empty()).map(Arc::clone) {
+                self.sense(&table);
+            }
             self.mod_live = false;
             return self.render_piece(s, pos, frames, out, 0);
         };
@@ -820,6 +825,10 @@ impl MixEngine {
             // every block size sets the same values at the same samples.
             let back = c.rem_euclid(MOD_STEP);
             let (cell, cell_clock) = (p.saturating_sub(back), self.free_clock.map(|k| k.saturating_sub(back)));
+            if back == 0 {
+                // A new cell: the sensors say what their devices read by the end of the last.
+                self.sense(&table);
+            }
             let region_back = self.region_back;
             let time = |pos: Samples, k: Option<Samples>| table.time_at(s, pos, k, k.map(|k| k.saturating_add(region_back)));
             table.evaluate(time(cell, cell_clock), &mut self.mod_at);
@@ -838,6 +847,15 @@ impl MixEngine {
         self.piece_in = piece_in;
         self.piece_midi = piece_midi;
         (self.free_clock, self.out_ns, self.midi_lost) = (clock0, out_ns, lost);
+    }
+
+    /// The table's sensors take what their devices read by the end of the last piece rendered.
+    fn sense(&self, table: &Modulation) {
+        for sensor in table.sensors() {
+            // (A split drum track's second chain has its own readings; no slot is on both.)
+            let held = self.meters.get(&sensor.track).map(|m| m.contraptions.iter().chain(&m.chain_b.contraptions));
+            sensor.take(held.and_then(|mut c| c.find_map(|c| c.as_ref().filter(|(slot, _)| *slot == sensor.slot))).map(|(_, r)| r));
+        }
     }
 
     /// [`MixEngine::render`] with `bus` (not the main mix) copied into `out`.
