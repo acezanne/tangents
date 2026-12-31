@@ -252,7 +252,8 @@ impl Tangents {
     /// What pick mode would send the notes of: the shape picked for, or the physics tangent; a
     /// tangent the shape's notes follow, with no targets of its own yet, is the shape itself.
     fn pick_sender(&self) -> Option<Source> {
-        let index = self.ctx.picking?;
+        // (A sensor aimed has no notes to send: see `sensors`.)
+        let index = self.ctx.picking.filter(|i| *i != super::sensors::NO_SHAPE)?;
         let apart = self.phys.picking.filter(|id| crate::model::physics::find(&self.canvas.shapes, *id).is_some_and(|(_, t)| !t.notes || self.derivative_targets(t.id).next().is_some()));
         Some(apart.map_or(Source::Shape { index }, |id| Source::Tangent { id }))
     }

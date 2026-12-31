@@ -107,7 +107,9 @@ impl Tangents {
         for (id, control, enabled, st) in rows {
             let start = if st.tangent { 0.5 } else { self.ctl.controls.hub.latest(&control).unwrap_or_else(|| control.rest()) };
             let cell = Arc::clone(self.ctl.cells.entry(id).or_insert_with(|| soundcraft_mix::live_cell(start)));
-            if enabled {
+            // (A contraption's sensor is not the thread's to serve: the engine keeps its cell,
+            // see `sensors`.)
+            if enabled && !matches!(control, Control::Sensor { .. }) {
                 let physics = self.projects.meta.matrix.rows.iter().find(|r| r.id == id).and_then(|r| r.physics()).map(|p| (p.physics(), bps));
                 feeds.push(Feed { row: id, control, slew: st.slew, rate: st.tangent, cell, offset: 0.0, lift: None, physics });
             }

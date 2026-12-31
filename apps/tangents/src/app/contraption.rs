@@ -110,10 +110,11 @@ pub enum Bench {
     Dampers,
     Exciters,
     Sound,
+    Sensors,
 }
 
 impl Bench {
-    pub const ALL: [Bench; 6] = [Bench::Presets, Bench::Bodies, Bench::Joints, Bench::Dampers, Bench::Exciters, Bench::Sound];
+    pub const ALL: [Bench; 7] = [Bench::Presets, Bench::Bodies, Bench::Joints, Bench::Dampers, Bench::Exciters, Bench::Sound, Bench::Sensors];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -123,6 +124,7 @@ impl Bench {
             Bench::Dampers => "dampers",
             Bench::Exciters => "exciters",
             Bench::Sound => "in · out",
+            Bench::Sensors => "sensors",
         }
     }
 }
@@ -147,6 +149,9 @@ pub enum ConMsg {
     Mark(&'static [&'static str; 2], XyInput),
     /// A choice of an insert set.
     Choose(Seat, &'static str, f32),
+    /// The target icon of a sensor's reading (the sensor, the reading): pick mode for it, or out
+    /// of it (see `sensors`).
+    SensorAim(Seat, usize, usize),
     /// tg-workshop's body `i` made of `MATERIALS[k]`.
     Material(Seat, usize, usize),
     /// What a gamepad pushes on a tg-plate goes on, or is let go, and an exciter set off by one (see
@@ -202,6 +207,8 @@ pub struct ContraptionState {
     pub(super) sent: u8,
     /// tg-plate's gamepad.
     pub(super) pad: PlatePad,
+    /// The sensor's reading pick mode finds a target for, while it does (see `sensors`).
+    pub(super) aim: Option<crate::controls::Control>,
 }
 
 impl ContraptionState {
@@ -371,6 +378,7 @@ impl Tangents {
             ConMsg::PadStrike(seat, e) => self.plate_pad_strike(seat, e),
             ConMsg::PadNext(seat, id, on) => drop(self.plate_pad_next(seat, id, on)),
             ConMsg::Choose(seat, id, v) => self.con_set(seat, "contraption", &[(id, v)]),
+            ConMsg::SensorAim(seat, sensor, read) => self.sensor_aim(seat, sensor, read),
             ConMsg::Material(seat, i, k) => {
                 let ids = [
                     ["body1_stiffness", "body1_density", "body1_loss"],
@@ -565,7 +573,7 @@ impl Tangents {
     }
 
     /// What the device at `seat`, on `track`, was last heard to do (none: it has not sounded yet).
-    fn con_sounds(&self, track: TrackId, seat: Seat) -> Option<ContraptionReading> {
+    pub(super) fn con_sounds(&self, track: TrackId, seat: Seat) -> Option<ContraptionReading> {
         let (shown, slot) = seat.slot.map_or((&self.meters.fx, INSTRUMENT_SLOT), |s| (self.displays(seat.ch, s), s));
         shown.contraptions.get(&track)?.iter().flatten().find(|(s, _)| *s == slot).map(|(_, r)| *r)
     }
@@ -614,8 +622,14 @@ impl Tangents {
     /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played;
     /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held;
     /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork.
+    /// Then, on the one that floats, `plate-sensors:<n>` and the like (see `look_sensors`).
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
+        // The sensors' steps, on the contraption that floats (see `sensors::look_sensors`).
+        let sensors = what.strip_prefix("plate-").or_else(|| what.strip_prefix("workshop-"));
+        if let Some(done) = sensors.and_then(|step| self.look_sensors(step)) {
+            return done;
+        }
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
         let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
         let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));

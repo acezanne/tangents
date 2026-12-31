@@ -238,6 +238,11 @@ pub enum Control {
     Panel { id: u64, axis: u8 },
     /// Device motion (no source yet; see the module notes).
     Motion { axis: u8 },
+    /// A sensor on a contraption (tg-plate, tg-workshop: the device in `slot` of `track`): which
+    /// of its sensors, and which of that sensor's readings (its height, its tilt along, its tilt
+    /// across). No device sends it: the engine itself keeps such a row's cell (see
+    /// `app::sensors`), so a bounce plays it too.
+    Sensor { track: u64, slot: crate::model::matrix::Slot, sensor: u8, read: u8 },
 }
 
 impl Control {
@@ -245,7 +250,7 @@ impl Control {
     /// stick, motion), the bottom for the rest.
     pub fn rest(&self) -> f32 {
         match self {
-            Control::Midi { what: MidiWhat::PitchBend, .. } | Control::Motion { .. } => 0.5,
+            Control::Midi { what: MidiWhat::PitchBend, .. } | Control::Motion { .. } | Control::Sensor { .. } => 0.5,
             Control::Pad { input: PadInput::Stick { .. } | PadInput::Motion { .. }, .. } => 0.5,
             Control::Pad { input: PadInput::Touch { what: TouchWhat::X | TouchWhat::Y, .. }, .. } => 0.5,
             Control::Panel { .. } => 0.5,
@@ -323,6 +328,10 @@ impl Control {
             }
             Control::Panel { id, axis } => format!("panel {id} · {}", if *axis == 0 { "across" } else { "up" }),
             Control::Motion { axis } => format!("motion {}", ["tilt x", "tilt y", "shake"].get(usize::from(*axis)).unwrap_or(&"")),
+            Control::Sensor { sensor, read, .. } => {
+                let reads = soundcraft_dsp::plugins::contraption::sway::READ_NAMES;
+                format!("sensor {} · {}", sensor + 1, reads.get(usize::from(*read)).unwrap_or(&""))
+            }
         }
     }
 }
