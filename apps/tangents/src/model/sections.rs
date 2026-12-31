@@ -238,6 +238,12 @@ pub fn next_name(names: &[&str]) -> String {
     (0usize..).map(letters).find(|n| !names.contains(&n.as_str())).unwrap_or_default()
 }
 
+/// A new part of `beats` with `steps`, named after `all` and with an id of its own among them.
+pub fn named_next(all: &[Section], beats: f64, steps: Vec<Step>) -> Section {
+    let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
+    Section { id: all.iter().map(|s| s.id).max().unwrap_or(0) + 1, name: next_name(&names), beats, steps }
+}
+
 /// The `i`th name: A … Z, AA … AZ, BA …
 fn letters(i: usize) -> String {
     let mut n = i;
