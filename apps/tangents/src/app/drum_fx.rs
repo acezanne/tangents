@@ -3,12 +3,11 @@
 //! - The fx tab of a drum track has a small `a | b` switch by its caption: the chain it shows,
 //!   and that everything there edits (add, order, bypass, presets, remove). Which one shows is
 //!   the view's, per track, not saved. Under the switch a line says which rows the chain has.
-//! - Each row of the drum grid has an a/b mark at the left of its gutter, before its light: a
-//!   click moves the row to the other chain (one undo step). A row on b has its mark in ink, in a
-//!   frame; a row on a a faint letter. A row the device has no sound for has none.
+//! - A row on b has its name in italics in the drum grid; an alt click on a name moves the row to
+//!   the other chain (one undo step). A row the device has no sound for stays where it is.
 //! - The chosen pad's header in the inspector has the same choice.
 //!
-//! A hosted plug-in's rows cannot be split: no marks, and b is there but cannot be chosen.
+//! A hosted plug-in's rows cannot be split: an alt click does nothing, and b is there but cannot be chosen.
 
 use super::mixer::{Displays, MixMsg};
 use super::{Message, Tangents};
@@ -22,6 +21,9 @@ use crate::ui::theme::Typeset as _;
 use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Length};
 use soundcraft_engine::model::TrackId;
+
+/// The alt click as the help names it.
+pub(super) const ALT_CLICK: &str = if cfg!(target_os = "macos") { "⌥ click" } else { "alt click" };
 
 /// The options' padding (vertical, horizontal): in the fx tab, and in a pad's header.
 const PAD: [f32; 2] = [2.0, 9.0];
@@ -59,7 +61,7 @@ impl Tangents {
         }
     }
 
-    /// The rows of drum track `t` on chain b, to mark in its grid (None: it cannot be split).
+    /// The rows of drum track `t` on chain b, to show in its grid (None: it cannot be split).
     pub(super) fn chain_marks(&self, t: TrackId) -> Option<u16> {
         self.studio.has_chain_b(t).then(|| self.studio.rows_b(t))
     }
@@ -74,8 +76,11 @@ impl Tangents {
         self.report(r);
     }
 
-    /// The other chain for row `row` of drum track `t`.
+    /// The other chain for row `row` of drum track `t` (not one its device has no sound for).
     pub(super) fn toggle_row_chain(&mut self, t: TrackId, row: usize) {
+        if !self.studio.drum_map_of(t).sounds(row) {
+            return;
+        }
         self.set_row_chain(t, row, !has(self.studio.rows_b(t), row));
     }
 
@@ -85,13 +90,13 @@ impl Tangents {
         let Some(t) = self.studio.channel_track(ch) else { return space().into() };
         let (can, on_b, rows) = (self.studio.has_chain_b(t), self.shows_chain_b(ch), self.studio.rows_b(t));
         let tips = if can {
-            ["chain a: every row that is not on b".to_string(), "chain b: the rows marked b in the drum grid".to_string()]
+            ["chain a: every row that is not on b".to_string(), "chain b: the rows in italics in the drum grid".to_string()]
         } else {
             ["chain a: every row".to_string(), "only tangents' own drum kits have a chain b: a plug-in's rows cannot be split".to_string()]
         };
         let switch = a_or_b(on_b, can, PAD, tips, move |b| Message::Mix(MixMsg::ShowChain(ch, b)));
         let says = match (on_b, can) {
-            (true, _) if rows == 0 => "no row on b yet: the a/b mark before a row's name in the drum grid sends it here".to_string(),
+            (true, _) if rows == 0 => format!("no row on b yet: {ALT_CLICK} a row's name in the drum grid to send it here"),
             (true, _) => names(rows).join(" · "),
             (false, true) if rows != 0 => names(!rows).join(" · "),
             (false, false) if rows != 0 => "every row, while a plug-in plays".to_string(),

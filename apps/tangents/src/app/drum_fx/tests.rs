@@ -1,10 +1,9 @@
 use super::*;
 use crate::app::roll::tests_support::app;
 use crate::drum_fx::has;
-use crate::model::drums::{CHAIN_W, DRUM_SYNTH, DRUM_SYNTH_MAP, GM_MAP, row_top_in};
+use crate::model::drums::{DRUM_SYNTH, DRUM_SYNTH_MAP, GM_MAP};
 use crate::model::matrix::{Slot, What};
 use crate::ui::drums::DrumInput;
-use iced::Point;
 use soundcraft_engine::model::Insert;
 
 const CH: Channel = Channel::Drums;
@@ -38,12 +37,9 @@ fn slot(a: &Tangents, b: bool, plugin: &str) -> usize {
     a.studio.chain(CH, b).iter().find(|f| f.plugin == plugin).unwrap().slot
 }
 
-/// A press on the a/b mark of `row`.
+/// An alt click on the name of `row`.
 fn press_mark(a: &mut Tangents, row: usize) {
-    let (rows, h) = (a.drum_rows(a.studio.drums), a.drum_row_h_of(a.studio.drums));
-    let at = Point::new(CHAIN_W / 2.0, row_top_in(&rows, row, h).unwrap() + h / 2.0);
-    let _ = a.update(Message::Drums(DrumInput::Press { at, shift: false }));
-    let _ = a.update(Message::Drums(DrumInput::Release));
+    let _ = a.update(Message::Drums(DrumInput::Chain { row }));
 }
 
 fn bounce(a: &mut Tangents) -> Vec<Vec<f32>> {
@@ -133,7 +129,7 @@ fn the_rows_and_both_chains_are_kept() {
     a.studio.engine.session_mut().track_mut(t).unwrap().instrument = Some(Insert::new("clap:some.kit"));
     assert!(a.chain_marks(t).is_none() && !a.shows_chain_b(CH), "a shows");
     press_mark(&mut a, 3);
-    assert!(a.studio.rows_b(t) == 0b10 && a.studio.row_mutes_of(t)[3], "no mark there: the name");
+    assert!(a.studio.rows_b(t) == 0b10 && !a.studio.row_mutes_of(t)[3], "nowhere to go");
     let _ = a.update(Message::ToggleRowMute(3));
     a.studio.engine.session_mut().track_mut(t).unwrap().instrument = own;
     assert_eq!(whole(&a, t), want);

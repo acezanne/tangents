@@ -988,7 +988,11 @@ fn note(f: &mut Frame, r: Rectangle, color: Color, look: Look, alpha: f32) {
 
 /// The "+" (or "−") button in the tail.
 pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
-    f.fill_text(Text {
+    f.fill_text(label_text(s, at, size, color, align));
+}
+
+pub fn label_text(s: &str, at: Point, size: f32, color: Color, align: Alignment) -> Text {
+    Text {
         content: s.to_string(),
         position: at,
         color,
@@ -998,7 +1002,7 @@ pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: 
         align_x: align,
         align_y: Vertical::Center,
         ..Text::default()
-    });
+    }
 }
 
 impl canvas::Program<RollInput> for PianoRoll<'_> {

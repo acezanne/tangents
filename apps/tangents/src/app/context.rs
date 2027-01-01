@@ -91,6 +91,8 @@ pub enum MenuKind {
     /// A drum sound in the inspector's switch: into a kit; `name`, a new kit's being typed (see
     /// `kit_add`).
     DrumSound { sound: super::kit_add::SoundAt, name: Option<String> },
+    /// The mute hotkey of `of`; `no`: why the key just pressed cannot be it (see `mute_keys`).
+    MuteKey { of: crate::model::mute_keys::MuteAt, no: Option<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -515,6 +517,7 @@ impl Tangents {
             MenuKind::Fx { ch, slot } => self.fx_menu(*ch, *slot),
             MenuKind::OneAsk { off } => self.one_ask(*off),
             MenuKind::DrumSound { sound, name } => self.sound_menu(*sound, name.as_deref(), menu.at),
+            MenuKind::MuteKey { of, no } => self.mute_key_menu(*of, no.as_deref()),
             MenuKind::NoteLen { shape, from } => self.note_len_menu(*shape, *from),
         };
         // Never taller than the window: an over-tall menu scrolls (the thin scrollbar).

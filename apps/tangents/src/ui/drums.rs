@@ -2,7 +2,8 @@
 //! the gutter, hits as small pills in the drum track's pink. Rows the current drum instrument cannot play yet are
 //! drawn faint, with a dash before their LED. A muted row has its name faint, its LED a dark ring,
 //! and its hits drawn hollow. While the pointer is over a row's name, a small speaker at the
-//! gutter's right edge plays the row. Collapsed, it is a thin overview strip. With "hide unused"
+//! gutter's right edge plays the row. At its left edge stands the row's mute hotkey in brackets; a
+//! name in italics is on effect chain b (an alt click on it switches, see `app::drum_fx`). Collapsed, it is a thin overview strip. With "hide unused"
 //! only some rows show (`rows`), closed up. Over the grid the pointer shows where a click puts a
 //! hit (a faint ghost of one, in the cell under it); over a hit, the hit is outlined instead, as
 //! a click takes it away. With the select tool there is no ghost: selected hits are drawn as
@@ -18,7 +19,7 @@
 //! Like the piano roll it only draws and reports the pointer ([`DrumInput`]); the app decides.
 
 use crate::model::drum_select::Layout;
-use crate::model::drums::{AUDITION_W, CHAIN_W, DrumMap, GutterZone, OVERVIEW_H, ROWS, RowMutes, gutter_zone, row_at_in, row_top_in};
+use crate::model::drums::{AUDITION_W, DrumMap, GutterZone, KEY_W, OVERVIEW_H, ROW_H, ROWS, RowMutes, gutter_zone, row_at_in, row_top_in};
 use crate::model::viewport::GUTTER;
 
 /// Where a row name's LED sits (its centre), before the name: under the track header's fold
@@ -26,8 +27,10 @@ use crate::model::viewport::GUTTER;
 const LED_X: f32 = theme::CHEVRON_X;
 const NAME_X: f32 = LED_X + 6.5;
 const DASH_X: f32 = LED_X - 15.0;
+/// The least row height with words in it.
+const NAMES_H: f32 = 11.0;
 use crate::ui::icons::{self, Icon};
-use crate::ui::piano_roll::{Layer, label};
+use crate::ui::piano_roll::{Layer, label, label_text};
 use crate::ui::theme::{self, fade, ink};
 use crate::ui::timeline::{self, Head, Time, hair_h, rounded};
 use iced::keyboard;
@@ -54,6 +57,15 @@ pub enum DrumInput {
     Press {
         at: Point,
         shift: bool,
+    },
+    /// An alt click on row `row`'s name: to the other effect chain (see `app::drum_fx`).
+    Chain {
+        row: usize,
+    },
+    /// A right click on row `row`'s mute hotkey, in the window (see `app::mute_keys`).
+    KeyMenu {
+        row: usize,
+        window: Point,
     },
     /// A right click (a hit's variation menu, else the arrangement's menu): grid-local and in
     /// the window.
@@ -110,6 +122,27 @@ pub enum DrumInput {
 
 /// The names of a grid's rows (and what is styled as them: the automation strips' label).
 pub const ROW_NAME_SIZE: f32 = 10.5;
+/// How much larger the names get in tall rows, from the default height to [`NAME_FULL_H`].
+const NAME_GROWS: f32 = 0.25;
+const NAME_FULL_H: f32 = 20.0;
+
+/// The size of row name `s` in rows `row_h` high: growing with them, as far as the margin has
+/// room for the name.
+fn row_name_size(s: &str, row_h: f32) -> f32 {
+    let grown = 1.0 + NAME_GROWS * ((row_h - ROW_H) / (NAME_FULL_H - ROW_H)).clamp(0.0, 1.0);
+    let fits = (GUTTER - 2.0 - NAME_X) / theme::text_w(s, ROW_NAME_SIZE).max(1.0);
+    ROW_NAME_SIZE * grown.min(fits.max(1.0))
+}
+
+/// [`label`] in italics: slanted here, as the app's typefaces come without an italic.
+fn slanted(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
+    use iced::widget::canvas::path::lyon_path::math::Transform;
+    const SLANT: f32 = 0.24;
+    // (About the baseline, so the word begins where an upright one does.)
+    let slant = Transform::new(1.0, 0.0, -SLANT, 1.0, SLANT * (at.y + theme::sz(size) * 0.36), 0.0);
+    label_text(s, at, size, color, align).draw_with(|glyph, color| f.fill(&glyph.transform(&slant), color));
+}
+
 pub fn row_name_ink() -> Color {
     theme::text_dim()
 }
@@ -180,9 +213,10 @@ pub struct DrumGrid<'a> {
     /// The computer keyboard plays the pads (the track's recording helper is open): each row's
     /// key letter shows faintly by its name (see `model::drum_take`).
     pub keys: bool,
-    /// The rows on effect chain b (bit n: row n), each row with its a/b mark (see `app::drum_fx`);
-    /// None: the track's device cannot be split, no marks.
-    pub chains: Option<u16>,
+    /// The rows on effect chain b (bit n: row n): their names in italics (see `app::drum_fx`).
+    pub chain_b: u16,
+    /// Each row's mute hotkey (see `app::mute_keys`).
+    pub mute_keys: [Option<crate::model::mute_keys::Hotkey>; ROWS.len()],
 }
 
 /// The hits' grid in a canvas `size` big: right of the row names, to the end of the arrangement.
@@ -226,7 +260,7 @@ impl DrumGrid<'_> {
 
     /// The part of row `row`'s gutter cell at `x`.
     fn zone(&self, x: f32, row: usize) -> Option<GutterZone> {
-        gutter_zone(x, self.chain_mark(row).is_some())
+        gutter_zone(x, self.map.sounds(row))
     }
 
     /// The row whose name `p` is on.
@@ -234,9 +268,9 @@ impl DrumGrid<'_> {
         row_at_in(&self.rows, p.y, self.row_h).filter(|r| self.zone(p.x, *r) == Some(GutterZone::Name))
     }
 
-    /// Whether row `row` is on chain b (None: it has no mark; a row with no sound has none).
-    fn chain_mark(&self, row: usize) -> Option<bool> {
-        self.chains.filter(|_| self.map.sounds(row)).map(|b| crate::drum_fx::has(b, row))
+    /// The row whose mute hotkey `p` is on.
+    fn key_at(&self, p: Point) -> Option<usize> {
+        row_at_in(&self.rows, p.y, self.row_h).filter(|r| self.zone(p.x, *r) == Some(GutterZone::Key))
     }
 
     fn body_h(&self) -> f32 {
@@ -345,10 +379,12 @@ impl DrumGrid<'_> {
                 ink(80)
             };
             // Rows too low for a name keep only its marks.
-            if self.row_h >= 11.0 {
+            if self.row_h >= NAMES_H {
                 let name = self.custom.as_ref().and_then(|c| c.names[row].as_deref()).unwrap_or(name);
                 let short: String = name.chars().take(6).collect();
-                label(f, &short, Point::new(NAME_X, y + self.row_h / 2.0 + 0.5), ROW_NAME_SIZE, color, Alignment::Left);
+                let at = Point::new(NAME_X, y + self.row_h / 2.0 + 0.5);
+                let draw = if sounds && crate::drum_fx::has(self.chain_b, row) { slanted } else { label };
+                draw(f, &short, at, row_name_size(&short, self.row_h), color, Alignment::Left);
             }
             // The name's toggle (a click on it mutes the row): an LED before it, lit in the
             // track's colour while the row plays, a faint ring when muted.
@@ -363,46 +399,36 @@ impl DrumGrid<'_> {
                 // "no sound yet": a short dash before the LED.
                 f.fill_rectangle(Point::new(DASH_X, (y + self.row_h / 2.0).round()), Size::new(8.0, 1.0), ink(80));
             }
-            if let Some(b) = self.chain_mark(row) {
-                self.draw_chain_mark(f, y, b, false);
-            }
+            self.draw_mute_key(f, row, y, false);
         }
     }
 
-    /// A row's a/b mark, its top at `y`: b in ink in a thin frame, a a faint letter; brighter with
-    /// the pointer over it. A row too low for a letter keeps b's frame alone, small.
-    fn draw_chain_mark(&self, f: &mut Frame, y: f32, b: bool, hover: bool) {
-        let at = Point::new(CHAIN_W / 2.0, y + self.row_h / 2.0);
-        let letters = self.row_h >= 11.0;
-        let side = if letters { 11.0 } else { 4.0 };
-        let cell = Rectangle { x: (at.x - side / 2.0).round() + 0.5, y: (at.y - side / 2.0).round() + 0.5, width: side - 1.0, height: side - 1.0 };
-        if hover {
-            f.fill_rectangle(cell.position(), cell.size(), ink(28));
+    /// Row `row`'s mute hotkey, its top at `y`, in brackets at the margin's left edge (see
+    /// `app::mute_keys`); brighter with the pointer over it. None in a row too low for letters or
+    /// with no sound (its dash stands there).
+    fn draw_mute_key(&self, f: &mut Frame, row: usize, y: f32, hover: bool) {
+        if self.row_h < NAMES_H || !self.map.sounds(row) {
+            return;
         }
-        if b {
-            f.stroke(
-                &Path::rounded_rectangle(cell.position(), cell.size(), 2.0.into()),
-                Stroke::default().with_width(1.0).with_color(theme::text_dim()),
-            );
-        }
-        if letters {
-            let color = if b || hover { theme::text() } else { theme::text_faint() };
-            label(f, if b { "b" } else { "a" }, Point::new(cell.center_x(), at.y + 0.5), 9.0, color, Alignment::Center);
-        }
+        let key = self.mute_keys[row];
+        let (words, size) = crate::app::mute_keys::mark(key);
+        let color = if hover { theme::text() } else { crate::app::mute_keys::mark_ink(key) };
+        label(f, &words, Point::new(KEY_W / 2.0, y + self.row_h / 2.0 + 0.5), size, color, Alignment::Center);
     }
 
-    /// The mark of the row the pointer is over it.
-    fn draw_chain_hover(&self, f: &mut Frame, hover: Option<Hover>) {
-        let Some((row, Some(GutterZone::Chain))) = hover else { return };
-        if let (Some(y), Some(b)) = (self.top(row), self.chain_mark(row)) {
-            self.draw_chain_mark(f, y, b, true);
+    /// The hotkey the pointer is over.
+    fn draw_key_hover(&self, f: &mut Frame, hover: Option<Hover>) {
+        let Some((row, Some(GutterZone::Key))) = hover else { return };
+        if let Some(y) = self.top(row) {
+            f.fill_rectangle(Point::new(0.0, y + 1.0), Size::new(KEY_W, self.row_h - 2.0), ink(14));
+            self.draw_mute_key(f, row, y, true);
         }
     }
 
     /// The key letters by the row names, while the computer keyboard plays the pads: faint, in
     /// the speaker's place (a row whose speaker shows shows that instead).
     fn draw_keys(&self, f: &mut Frame, hover: Option<Hover>) {
-        if !self.keys || self.row_h < 11.0 {
+        if !self.keys || self.row_h < NAMES_H {
             return;
         }
         let speaker = self.sounding.or(hover.map(|h| h.0));
@@ -618,6 +644,13 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed && state.alt && at.is_some() && state.hit.is_some() => {
                 state.hit.map(|hit| Action::publish(DrumInput::AltPress { hit }).and_capture())
             }
+            // On a name: the row's effect chain.
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if !self.collapsed && state.alt && at.is_some_and(|p| self.name_at(p).is_some()) =>
+            {
+                let row = self.name_at(at?)?;
+                Some(Action::publish(DrumInput::Chain { row }).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if !self.collapsed => {
                 let Some(at) = at.filter(|p| p.x <= timeline::right(size.width)) else {
                     let grid = grid_rect(size);
@@ -627,6 +660,10 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
                 };
                 state.pressed = true;
                 Some(Action::publish(DrumInput::Press { at, shift: state.shift }).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !self.collapsed && at.is_some_and(|p| self.key_at(p).is_some()) => {
+                let row = self.key_at(at?)?;
+                Some(Action::publish(DrumInput::KeyMenu { row, window: cursor.position()? }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if !self.collapsed && at.is_some_and(|p| self.name_at(p).is_some()) => {
                 let row = self.name_at(at?)?;
@@ -721,7 +758,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             let hits_key = key(&|h| {
                 (self.hits, &self.generated, self.muted, self.sounding, self.row_mutes, self.selected, self.focused, self.variation, &self.custom)
                     .hash(h);
-                self.chains.hash(h);
+                (self.chain_b, self.mute_keys).hash(h);
                 self.repeats.hash(h);
                 for m in &self.timing {
                     (m.0, m.1, m.2.to_bits(), m.3).hash(h);
@@ -735,7 +772,7 @@ impl canvas::Program<DrumInput> for DrumGrid<'_> {
             self.draw_lit(&mut live, size);
             self.draw_keys(&mut live, hover);
             self.draw_audition(&mut live, hover);
-            self.draw_chain_hover(&mut live, hover);
+            self.draw_key_hover(&mut live, hover);
             if let Some(m) = self.marquee {
                 self.draw_marquee(&mut live, m);
             }

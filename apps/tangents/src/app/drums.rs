@@ -91,7 +91,9 @@ impl Tangents {
             }
             DrumInput::TimingWheel { hit, dx, dy, pixels, grid } => self.timing_wheel(Item::Hit(self.studio.drums, hit), dx, dy, pixels, grid),
             DrumInput::AltPress { hit } => self.timing_alt_press(Item::Hit(self.studio.drums, hit)),
-            DrumInput::Resized(_) => {}
+            DrumInput::Chain { row } => self.toggle_row_chain(self.studio.drums, row),
+            // (Its menu is the window's: see `view`.)
+            DrumInput::Resized(_) | DrumInput::KeyMenu { .. } => {}
         }
     }
 
@@ -136,19 +138,14 @@ impl Tangents {
         let rows = self.drum_rows(self.studio.drums);
         let Some(row) = row_at_in(&rows, at.y, self.drum_row_h_of(self.studio.drums)) else { return };
         let note = self.studio.drum_map().note(row);
-        let chain = self.chain_marks(self.studio.drums).is_some() && self.studio.drum_map().sounds(row);
-        match gutter_zone(at.x, chain) {
+        match gutter_zone(at.x, self.studio.drum_map().sounds(row)) {
             Some(GutterZone::Audition) => {
                 // Live MIDI: the row mutes filter only the clip's notes, so this always sounds.
                 self.held_row = Some(row);
                 self.audition(Part::Drums, note);
                 return;
             }
-            Some(GutterZone::Chain) => {
-                self.toggle_row_chain(self.studio.drums, row);
-                return;
-            }
-            Some(GutterZone::Name) => {
+            Some(GutterZone::Name | GutterZone::Key) => {
                 drop(self.update(self.row_mute_press(self.studio.drums, row)));
                 return;
             }

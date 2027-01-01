@@ -17,13 +17,24 @@ Each row is one sound, with the bass drum at the bottom. A column is one grid st
 
 With the draw tool, a click sets or removes a hit. Dragging along a row does the same on every step crossed. With the select tool, hits are selected, moved and copied as notes are in a piano roll (see <#roll-edit:Editing notes>). A drag moves them in steps and across rows.
 
-- A click on the name of a row mutes it. The keys {1} to {9} and {0} do the same for the first ten rows from the bottom. This is not an undo step.
+- A click on the name of a row mutes it. This is not an undo step.
+- The key in brackets at the left of the name mutes the row too. At first these are {1} to {9} and {0} for the first ten rows from the bottom. See <#drum-hotkeys:Mute hotkeys>.
 - A right-click on the name opens the automation menu of the mute. Mutes are also kept in the <#events-lane:events lane> and can be used from there as automation.
 - The loudspeaker beside the name plays the sound.
 - [hide unused rows] in the header leaves only the rows in use.
 - {tab} fills in the dashed repeats that autorepeat suggests after a hit was drawn.
 
 Copies of hits in other bars are linked, copies within a bar are not. See <#roll-links:Linked copies>.
+
+== drum-hotkeys | Mute hotkeys
+Drum rows, tracks, canvas instruments and groups can each have a key that mutes them. It is shown in brackets in the margin, for example `[1]`.
+
+1. Right-click the brackets. They are empty where no key is set.
+2. Press a key, or click one in the menu. Digits, {f1} to {f12} and the letters that are not shortcuts can be used. [no hotkey] removes the key.
+
+- The same key can be given to several rows, tracks and instruments. They then form a mute group: if any of them sounds, the key mutes all of them, otherwise it brings all of them back.
+- A click on the brackets mutes only that one.
+- Hotkeys are saved with the project.
 
 == drum-sound | Choosing the sound
 The tab [INSTRUMENT] of the inspector has the switch [sound].
@@ -46,7 +57,7 @@ The header of the track shows the name of the kit. While the pointer is over the
 A drum track with a built-in kit has two effect chains. Every row goes through one of them. All rows are on chain a at first.
 
 1. Open the tab [FX] of the drum track.
-2. Click the mark {a} or {b} at the left of a row name in the grid to move the row to the other chain. The inspector of the sound has the same choice.
+2. Click the name of a row in the grid with {alt} held to move the row to the other chain. The names of the rows on chain b are in italics. The inspector of the sound has the same choice.
 3. Select [a] or [b] in the [FX] tab. The effects below belong to this chain. A line says which rows it carries.
 
 Moving a row is one undo step. While a plug-in plays the drums, all rows use chain a.
