@@ -30,6 +30,7 @@ mod audio_view;
 mod audition;
 mod aux_solo;
 mod row_mutes;
+pub mod mute_keys;
 mod bars;
 mod basics;
 mod bend;
@@ -369,7 +370,9 @@ pub enum Message {
     SetInstrument(Part, String),
     OpenEditor(Part),
     ToggleMute(Part),
-    /// Mute or unmute a row of the default drum track (keys 1…0). Not an undo step.
+    /// The mute hotkeys: pressed, their marks and their menu (see `mute_keys`).
+    MuteKey(mute_keys::MuteKeyMsg),
+    /// Mute or unmute a row of the default drum track. Not an undo step.
     ToggleRowMute(usize),
     /// A drum track's message: edit that drum track (`studio.drums`), then do it. Each drum
     /// track's header and grid send theirs through this.
@@ -2599,6 +2602,7 @@ impl Tangents {
         match message {
             Message::Ctx(m) => return self.ctx_msg(m),
             Message::KeyPanel(m) => return self.key_msg(m),
+            Message::MuteKey(m) => return self.mute_key_msg(m),
             Message::HeadName(m) => return self.head_name_msg(m),
             Message::Mid(m) => return self.mid_msg(m),
             Message::Hot(m) => return self.hot_msg(m),
@@ -2619,7 +2623,7 @@ impl Tangents {
             Message::NoiseLift(on) => self.noise_lift(on),
             Message::Mix(m) => self.mix(m),
             // A drum header's handle is no edit: no focus.
-            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..) | Message::NoteLinks(..) | Message::Ctx(context::CtxMsg::SendNotes(_))) => return self.dispatch(*m),
+            Message::OnDrums(_, m) if matches!(*m, Message::TrackHeight(..) | Message::NoteLinks(..) | Message::MuteKey(..) | Message::Ctx(context::CtxMsg::SendNotes(_))) => return self.dispatch(*m),
             Message::OnDrums(t, m) => {
                 // A press the grid did not take is only a candidate (see `margin`): no focus.
                 if let Message::Drums(crate::ui::drums::DrumInput::Outside { at, dist, shift }) = *m {
@@ -2746,6 +2750,10 @@ impl Tangents {
                 }
                 // The context menu and pick mode take no shortcuts but escape.
                 if self.ctx.menu.is_some() || self.ctx.picking.is_some() {
+                    // (A mute hotkey's menu waits for the key.)
+                    if let Some(task) = self.mute_key_typed(&event) {
+                        return task;
+                    }
                     match keys::shortcut(&event) {
                         Some(Message::Escape) => {
                             self.ctx_escape();

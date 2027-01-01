@@ -99,7 +99,7 @@ fn name_at(a: &Tangents, t: TrackId, row: usize) -> iced::Point {
     let rows = a.drum_rows(t);
     let h = a.drum_row_h_of(t);
     let y = crate::model::drums::row_top_in(&rows, row, h).expect("shown") + h / 2.0;
-    iced::Point::new(crate::model::drums::CHAIN_W + 6.0, y)
+    iced::Point::new(crate::model::drums::KEY_W + 6.0, y)
 }
 
 #[test]

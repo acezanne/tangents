@@ -45,6 +45,7 @@ pub mod margin_play;
 pub mod matrix;
 pub mod mix;
 pub mod mode_info;
+pub mod mute_keys;
 pub mod movement;
 pub mod note_colour;
 pub mod jam;
