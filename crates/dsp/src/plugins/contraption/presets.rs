@@ -39,8 +39,8 @@ pub const POP: Contraption = Contraption {
     ],
     joints: [Joint { hold: Hold::Stand, from: Spot::on(1, 0.0, 0.5), to: Spot::on(0, 0.38, 0.44), ..Joint::NONE }, Joint::NONE, Joint::NONE],
     exciters: [
-        Exciter { way: Way::Pluck, at: Spot::on(1, 1.0, 0.5), tip: WOODEN, weight: 0.5, force: 1.0 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: WOODEN, weight: 0.5, force: 1.0 },
+        Exciter { way: Way::Pluck, at: Spot::on(1, 1.0, 0.5), tip: WOODEN, weight: 0.5, force: 1.0, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: WOODEN, weight: 0.5, force: 1.0, rebound: 0.0 },
     ],
     pickups: [Pickup { at: Spot::on(0, 0.3, 0.3), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.7, 0.3), ..Pickup::NONE }],
     notes: Notes::First,
@@ -66,8 +66,8 @@ pub const PLATE: Contraption = Contraption {
         Body::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.32, 0.68), tip: WOODEN, weight: 0.5, force: 0.7 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.7, 0.6), tip: FELT, weight: 0.5, force: 0.7 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.32, 0.68), tip: WOODEN, weight: 0.5, force: 0.7, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.7, 0.6), tip: FELT, weight: 0.5, force: 0.7, rebound: 0.0 },
     ],
     transducer: Transducer { at: Spot::on(0, 0.44, 0.42), level: 0.0, low_cut: 80.0, high_cut: 7000.0 },
     pickups: [Pickup { at: Spot::on(0, 0.18, 0.28), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.83, 0.36), ..Pickup::NONE }],
@@ -98,8 +98,8 @@ const STRINGS: Contraption = Contraption {
         Joint::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Pluck, at: Spot::on(1, 0.18, 0.5), tip: WOODEN, weight: 0.5, force: 0.8 },
-        Exciter { way: Way::Pluck, at: Spot::on(2, 0.22, 0.5), tip: WOODEN, weight: 0.5, force: 0.8 },
+        Exciter { way: Way::Pluck, at: Spot::on(1, 0.18, 0.5), tip: WOODEN, weight: 0.5, force: 0.8, rebound: 0.0 },
+        Exciter { way: Way::Pluck, at: Spot::on(2, 0.22, 0.5), tip: WOODEN, weight: 0.5, force: 0.8, rebound: 0.0 },
     ],
     transducer: Transducer { at: Spot::on(0, 0.5, 0.5), level: 0.0, low_cut: 60.0, high_cut: 9000.0 },
     pickups: [Pickup { at: Spot::on(0, 0.3, 0.7), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.75, 0.65), ..Pickup::NONE }],
@@ -124,8 +124,8 @@ const BARS: Contraption = Contraption {
         Body::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: RUBBER, weight: 0.3, force: 0.8 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.12, 0.5), tip: WOODEN, weight: 0.2, force: 0.15 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: RUBBER, weight: 0.3, force: 0.8, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.12, 0.5), tip: WOODEN, weight: 0.2, force: 0.15, rebound: 0.0 },
     ],
     pickups: [Pickup { at: Spot::on(0, 0.42, 0.5), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.58, 0.5), ..Pickup::NONE }],
     tuned: Some(0),
@@ -164,8 +164,8 @@ const SHEETS: Contraption = Contraption {
     ],
     dampers: [Damper { at: Spot::on(1, 0.95, 0.9), amount: 0.12, width: 0.4 }, Damper::NONE],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.3, 0.3), tip: WOODEN, weight: 0.4, force: 0.8 },
-        Exciter { way: Way::Strike, at: Spot::on(1, 0.6, 0.6), tip: FELT, weight: 0.8, force: 0.6 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.3, 0.3), tip: WOODEN, weight: 0.4, force: 0.8, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(1, 0.6, 0.6), tip: FELT, weight: 0.8, force: 0.6, rebound: 0.0 },
     ],
     transducer: Transducer { at: Spot::on(0, 0.4, 0.6), level: 6.0, low_cut: 60.0, high_cut: 12_000.0 },
     pickups: [
@@ -191,8 +191,8 @@ const CYMBAL: Contraption = Contraption {
         Body::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.24, 0.3), tip: WOODEN, weight: 0.1, force: 0.7 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.56, 0.47), tip: WOODEN, weight: 0.1, force: 0.7 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.24, 0.3), tip: WOODEN, weight: 0.1, force: 0.7, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.56, 0.47), tip: WOODEN, weight: 0.1, force: 0.7, rebound: 0.0 },
     ],
     transducer: PLATE.transducer,
     pickups: [

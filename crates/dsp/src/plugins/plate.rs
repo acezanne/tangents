@@ -27,7 +27,7 @@ use super::contraption::formed::{Formed, POINTS};
 use super::contraption::presets::PLATE;
 use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
-    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Sensor, Spot, Stuff,
+    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, MANUALLY, MATERIALS, NOTES, Notes, PULSE, PULSES, Pickup, Rig, SENSES, Sense, Sensor, Spot, Stuff,
     TIP_NAMES, Transducer,
 };
 use crate::params::{Params, choice, lin, log, param_plumbing};
@@ -57,7 +57,7 @@ const ECO_SHARE: usize = 3;
 const P: Contraption = PLATE;
 const FORM: Formed = Formed::USUAL;
 
-static PLATE_PARAMS: [ParamInfo; 87] = [
+static PLATE_PARAMS: [ParamInfo; 90] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -147,6 +147,10 @@ static PLATE_PARAMS: [ParamInfo; 87] = [
     lin("r6", "Point 6 Out", 0.0, 1.0, FORM.out[5], Unit::None),
     lin("r7", "Point 7 Out", 0.0, 1.0, FORM.out[6], Unit::None),
     lin("r8", "Point 8 Out", 0.0, 1.0, FORM.out[7], Unit::None),
+    // (How hard each exciter is pushed back down as it bounces, and what one that is held strikes on.)
+    lin("exciter1_rebound", "Exciter 1 Rebound", 0.0, 1.0, 0.0, Unit::None),
+    lin("exciter2_rebound", "Exciter 2 Rebound", 0.0, 1.0, 0.0, Unit::None),
+    choice("pulse", "Pulse", &PULSES, PULSE),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -173,6 +177,8 @@ const ALLOY: usize = 50;
 /// Where the curves start: nine points each of the shape, the thickness and the offset, then how far out the
 /// seven between the middle and the rim are.
 const CURVES: usize = 53;
+const REBOUND: usize = 87;
+const PULSED: usize = 89;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -238,6 +244,7 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
         let at = EXCITER + 5 * i;
         (e.tip, e.weight, e.force) = (pick(at), v(at + 1), v(at + 2));
         e.at = Spot::on(0, v(at + 3), v(at + 4));
+        e.rebound = v(REBOUND + i);
     }
     if pick(EXCITERS) == 0 {
         c.exciters[1] = Exciter::NONE;
@@ -426,6 +433,10 @@ impl Plate {
         (self.p.v(PITCH) >= 0.5).then(|| in_tune(contraption(|i| self.p.v(i))))
     }
 
+    fn pulse(&self) -> usize {
+        self.p.v(PULSED).round().max(0.0) as usize
+    }
+
     fn now(&self) -> (Contraption, f32, f32) {
         (by_source(contraption(|i| self.p.v(i)), self.p.v(SOURCE)), self.p.v(0), self.p.v(1) / 100.0)
     }
@@ -448,12 +459,17 @@ macro_rules! rigged {
         fn prepare(&mut self, sample_rate: f32, _max_block: usize, channels: usize) {
             let (c, level, mix) = self.now();
             self.rig.set_tuned(self.tuned());
+            self.rig.set_pulse(self.pulse());
             self.rig.prepare(sample_rate, channels, c, level, mix);
             self.dirty = false;
         }
 
         fn reset(&mut self) {
             self.rig.reset();
+        }
+
+        fn set_transport(&mut self, song: &crate::Transport) {
+            self.rig.transport(song);
         }
 
         fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
@@ -513,6 +529,7 @@ macro_rules! rigged {
                 let (c, level, mix) = self.now();
                 self.rig.set(c, level, mix);
                 self.rig.set_tuned(self.tuned());
+                self.rig.set_pulse(self.pulse());
             }
             self.rig.process(io, frames);
         }
@@ -586,7 +603,7 @@ mod tests {
         };
         let was = contraption(two);
         for (i, p) in
-            PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "pitch"].contains(&p.id) && !super::super::contraption::is_link(p.id))
+            PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "pitch", "pulse"].contains(&p.id) && !super::super::contraption::is_link(p.id))
         {
             let other = if two(i) == p.min { p.max } else { p.min };
             assert_ne!(contraption(|k| if k == i { other } else { two(k) }), was, "{}", p.id);

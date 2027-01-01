@@ -111,7 +111,7 @@ impl Strikes {
             }
             if cc == hand::DEVICE {
                 on = value;
-            } else if usize::from(on) == i && (hand::X..=hand::WITH).contains(&cc) {
+            } else if usize::from(on) == i && (hand::X..=hand::HELD).contains(&cc) {
                 let at = usize::try_from(e.offset).unwrap_or(0).min(blk.frames.saturating_sub(1));
                 slot.plugin.midi(at, [0xB0, cc, value]);
             }

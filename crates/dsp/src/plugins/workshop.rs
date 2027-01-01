@@ -89,6 +89,7 @@ macro_rules! exciter {
             choice(concat!("exciter", $n, "_material"), concat!("Exciter ", $n, " Material"), &TIP_NAMES, D.exciters[$i].tip),
             lin(concat!("exciter", $n, "_weight"), concat!("Exciter ", $n, " Weight"), 0.0, 1.0, D.exciters[$i].weight, Unit::None),
             lin(concat!("exciter", $n, "_force"), concat!("Exciter ", $n, " Force"), 0.0, 1.0, D.exciters[$i].force, Unit::None),
+            lin(concat!("exciter", $n, "_rebound"), concat!("Exciter ", $n, " Rebound"), 0.0, 1.0, D.exciters[$i].rebound, Unit::None),
         ]
     };
 }
@@ -265,7 +266,7 @@ fn each(c: &mut Contraption, mut f: impl FnMut(&mut dyn Value)) {
         all(&mut [&mut d.at.body, &mut d.at.x, &mut d.at.y, &mut d.amount, &mut d.width]);
     }
     for e in &mut c.exciters {
-        all(&mut [&mut e.way, &mut e.at.body, &mut e.at.x, &mut e.at.y, &mut e.tip, &mut e.weight, &mut e.force]);
+        all(&mut [&mut e.way, &mut e.at.body, &mut e.at.x, &mut e.at.y, &mut e.tip, &mut e.weight, &mut e.force, &mut e.rebound]);
     }
     let t = &mut c.transducer;
     all(&mut [&mut t.at.body, &mut t.at.x, &mut t.at.y, &mut t.level, &mut t.low_cut, &mut t.high_cut]);
@@ -330,6 +331,10 @@ impl Workshop {
     /// (Its notes tune what its own `tuned` says.)
     fn tuned(&self) -> Option<Contraption> {
         None
+    }
+
+    fn pulse(&self) -> usize {
+        super::contraption::PULSE
     }
 
     fn now(&self) -> (Contraption, f32, f32) {

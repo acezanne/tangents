@@ -33,6 +33,7 @@ pub mod cymbal;
 pub mod formed;
 mod machine;
 pub mod presets;
+mod rebound;
 mod rig;
 pub mod sway;
 #[cfg(test)]
@@ -275,18 +276,27 @@ pub struct Tip {
     pub give: f64,
     /// How hard it bounces back onto a sheet that moves up to meet it (the second hit's share).
     pub chatter: f64,
+    /// How much of its speed it has left as it leaves what it struck, for a [`Exciter::rebound`].
+    pub lively: f64,
 }
 
 /// The tips on offer, hard to soft in no order but the one asked for. A project holds one by its number:
 /// new ones go at the end.
 pub static TIPS: [Tip; 6] = [
-    Tip { name: "wood", contact: 0.000_7, give: 0.2, chatter: 0.12 },
-    Tip { name: "metal", contact: 0.000_16, give: 0.2, chatter: 0.35 },
-    Tip { name: "glass", contact: 0.000_09, give: 0.2, chatter: 0.22 },
-    Tip { name: "felt", contact: 0.003_2, give: 0.45, chatter: 0.0 },
-    Tip { name: "rubber", contact: 0.005_5, give: 0.12, chatter: 0.0 },
-    Tip { name: "cork", contact: 0.001_6, give: 0.3, chatter: 0.04 },
+    Tip { name: "wood", contact: 0.000_7, give: 0.2, chatter: 0.12, lively: 0.72 },
+    Tip { name: "metal", contact: 0.000_16, give: 0.2, chatter: 0.35, lively: 0.78 },
+    Tip { name: "glass", contact: 0.000_09, give: 0.2, chatter: 0.22, lively: 0.8 },
+    Tip { name: "felt", contact: 0.003_2, give: 0.45, chatter: 0.0, lively: 0.42 },
+    Tip { name: "rubber", contact: 0.005_5, give: 0.12, chatter: 0.0, lively: 0.64 },
+    Tip { name: "cork", contact: 0.001_6, give: 0.3, chatter: 0.04, lively: 0.52 },
 ];
+
+/// The beats a held exciter strikes on ([`hand::HELD`]): their names, and how long each is in quarter notes. A
+/// project holds one by its number.
+pub static PULSES: [&str; 7] = ["1/4", "1/4t", "1/8", "1/8t", "1/16", "1/16t", "1/32"];
+pub const PULSE_QUARTERS: [f64; 7] = [1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125];
+/// Eighths.
+pub const PULSE: usize = 2;
 
 /// The tips' names, as a parameter's choices (the same order; a test holds them together).
 pub static TIP_NAMES: [&str; 6] = ["wood", "metal", "glass", "felt", "rubber", "cork"];
@@ -301,10 +311,13 @@ pub struct Exciter {
     pub weight: f32,
     /// How hard a full velocity is (0 … 1).
     pub force: f32,
+    /// How hard it is pushed back down as it bounces off (0 … 1; 0: taken away, it strikes once; see
+    /// [`rebound`]).
+    pub rebound: f32,
 }
 
 impl Exciter {
-    pub const NONE: Exciter = Exciter { way: Way::None, at: Spot::NONE, tip: 0, weight: 0.5, force: 0.7 };
+    pub const NONE: Exciter = Exciter { way: Way::None, at: Spot::NONE, tip: 0, weight: 0.5, force: 0.7, rebound: 0.0 };
 }
 
 /// What shakes a body with the incoming sound: its level (dB) and the sound's low and high cut

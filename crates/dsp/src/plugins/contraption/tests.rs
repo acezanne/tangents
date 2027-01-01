@@ -560,3 +560,107 @@ fn notes_in_tune_move_the_sensors_too() {
     let read = p.contraption_reading().unwrap().sensors[0];
     assert!(read.iter().any(|v| (v - 0.5).abs() > 0.02), "{read:?}");
 }
+
+/// Where the plate is struck, in samples: what the pulses put in, by the steps of the sound's own energy.
+fn struck_at(rebound: [f32; 2], play: impl Fn(&mut Rig), seconds: f32) -> (Vec<(usize, f32)>, [Vec<f32>; 2]) {
+    let mut c = PLATE;
+    c.exciters[0].rebound = rebound[0];
+    c.exciters[1].rebound = rebound[1];
+    let mut r = rig(c, SR, 1.0);
+    play(&mut r);
+    let (mut hits, mut count, mut out) = (Vec::new(), r.reading().exciters[0].0, [Vec::new(), Vec::new()]);
+    for block in 0..(seconds * SR) as usize / 64 {
+        let [a, b] = run(&mut r, 64.0 / SR, SR, |_| 0.0);
+        out[0].extend(a);
+        out[1].extend(b);
+        let (now, hard) = r.reading().exciters[0];
+        if now != count {
+            hits.push((block * 64, hard));
+            count = now;
+        }
+    }
+    (hits, out)
+}
+
+fn set_off(r: &mut Rig) {
+    for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::KNOCK, 1)] {
+        r.midi(0, [0xB0, cc, v]);
+    }
+}
+
+/// An exciter pushed back down lands again and again, softer and sooner each time; pushed harder it lands
+/// sooner; not pushed it strikes once.
+#[test]
+fn a_rebound_lands_softer_and_sooner() {
+    let (none, _) = struck_at([0.0; 2], set_off, 1.5);
+    assert!(none.is_empty(), "{none:?}");
+    let mut before = usize::MAX;
+    for push in [0.1, 0.4, 0.7] {
+        let (hits, _) = struck_at([push, 0.0], set_off, 1.5);
+        assert!(hits.len() >= 3, "{push}: {hits:?}");
+        assert!(hits.windows(2).all(|w| w[1].1 < w[0].1), "{push}: {hits:?}");
+        let gaps: Vec<_> = std::iter::once(hits[0].0).chain(hits.windows(2).map(|w| w[1].0 - w[0].0)).collect();
+        assert!(gaps.windows(2).all(|w| w[1] <= w[0] + 64), "{push}: {gaps:?}");
+        assert!(hits[0].0 < before, "{push}: {hits:?}");
+        before = hits[0].0;
+    }
+}
+
+/// The push may come a moment after the hit, change while it bounces, and go: then it lands no more.
+#[test]
+fn a_rebound_follows_the_push() {
+    let mut c = PLATE;
+    let mut r = rig(c, SR, 1.0);
+    set_off(&mut r);
+    let lands = |r: &mut Rig, seconds| {
+        let was = r.reading().exciters[0].0;
+        run(r, seconds, SR, |_| 0.0);
+        r.reading().exciters[0].0 - was
+    };
+    assert_eq!(lands(&mut r, 0.03), 0);
+    c.exciters[0].rebound = 0.5;
+    r.set(c, 0.0, 1.0);
+    assert!(lands(&mut r, 0.25) >= 1, "caught in the air");
+    c.exciters[0].rebound = 0.0;
+    r.set(c, 0.0, 1.0);
+    assert_eq!(lands(&mut r, 1.0), 0, "let go");
+    c.exciters[0].rebound = 0.5;
+    r.set(c, 0.0, 1.0);
+    assert_eq!(lands(&mut r, 1.0), 0, "gone for good");
+}
+
+/// An exciter held strikes on the song's own lines while it plays, and stopped in its tempo from the knock on,
+/// whatever the blocks; let go, no more.
+#[test]
+fn an_exciter_held_strikes_on_the_beat() {
+    for playing in [true, false] {
+        for block in [64, 441, 1024] {
+            let mut r = rig(PLATE, SR, 1.0);
+            // (At 120 an eighth is 12000 samples; the song is 3000 before one.)
+            let (mut at, mut hits, mut count) = (9000usize, Vec::new(), 0);
+            set_off(&mut r);
+            r.midi(0, [0xB0, hand::HELD, 1]);
+            while at < 9000 + 60_000 {
+                let quarters = if playing { at as f64 / 24_000.0 } else { 0.0 };
+                r.transport(&crate::Transport { playing, tempo: 120.0, quarters, ..Default::default() });
+                let mut io = vec![vec![0.0; block]; 2];
+                r.process(&mut io, block);
+                let now = r.reading().exciters[0].0;
+                if now != count {
+                    assert_eq!(now, count + 1);
+                    (count, _) = (now, hits.push(at));
+                }
+                at += block;
+            }
+            let first = if playing { 24_000 } else { 21_000 };
+            for (i, hit) in hits.iter().enumerate() {
+                let line = first + i * 12_000;
+                assert!((*hit..*hit + block).contains(&line), "{playing} {block}: {hits:?}");
+            }
+            assert!(hits.len() >= 3, "{playing} {block}: {hits:?}");
+            r.midi(0, [0xB0, hand::HELD, 0]);
+            run(&mut r, 1.0, SR, |_| 0.0);
+            assert_eq!(r.reading().exciters[0].0, count, "let go");
+        }
+    }
+}

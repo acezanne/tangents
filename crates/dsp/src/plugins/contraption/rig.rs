@@ -18,10 +18,15 @@
 //! to anything but 0 (so a host sending its controllers again does nothing), and [`hand::HOLD`]
 //! above 0 is a hand laid on it; after [`hand::WITH`] a knock is an exciter set off. They are
 //! tg-pop's numbers, and a few more.
+//!
+//! **Held** ([`hand::HELD`]): an exciter held goes on striking, as hard as the last knock was, on the beats
+//! [`Rig::set_pulse`] says, each at its very sample: while the host plays on the song's own lines, and stopped
+//! from the knock on in the song's tempo ([`Rig::transport`]).
 
 use super::super::pop::{self, soft};
 use super::bank::CHUNK;
-use super::{Contraption, ContraptionReading, Kind, Machine, PICKUPS, SENSORS, Sensor, Spot, Way};
+use super::{Contraption, ContraptionReading, EXCITERS, Kind, Machine, PICKUPS, PULSE, PULSE_QUARTERS, SENSORS, Sensor, Spot, Way};
+use crate::Transport;
 use crate::util::{Smoother, frames_in, sane_channels, sane_sr};
 use std::f64::consts::TAU;
 
@@ -41,6 +46,8 @@ pub mod hand {
     pub const BODY: u8 = 27;
     /// What the next knock is: 0 the hand itself, else that exciter (1, 2) where it stands.
     pub const WITH: u8 = 28;
+    /// The exciters held down, a bit each (1: the first, 2: the second).
+    pub const HELD: u8 = 29;
 }
 
 /// Events waiting at most.
@@ -50,6 +57,13 @@ const BEND_RANGE: f32 = 2.0;
 /// The output's scale at 0 dB, and the slow sways cut from it (Hz).
 const GAIN: f32 = 0.5;
 const RUMBLE: f64 = 25.0;
+/// A beat this near after the last strike (of the time between two beats) is that strike, which came a little
+/// early.
+const SAME: f64 = 0.4;
+/// The tempo where the host says none.
+const TEMPO: f64 = 120.0;
+/// Beats in a block at most.
+const BEATS: usize = 32;
 
 #[derive(Clone, Copy)]
 enum Ev {
@@ -59,6 +73,8 @@ enum Ev {
     Knock(u8, u8, u8),
     Off(u8),
     Cc(u8, u8),
+    /// A beat an exciter is struck on if it is held still.
+    Beat(usize),
     Bend(f32),
     AllOff,
 }
@@ -80,6 +96,14 @@ pub struct Rig {
     /// Whether the hand is on this device and not on another of the track's.
     mine: bool,
     last: [u8; 2],
+    /// The exciters held: how hard, and when each struck last (samples on `clock`).
+    held: [Option<(u8, f64)>; EXCITERS],
+    pulse: f64,
+    song: Transport,
+    /// The samples played, and how far into the block it is.
+    clock: f64,
+    now: usize,
+    sr: f64,
     level: Smoother,
     mix: Smoother,
     width: Smoother,
@@ -110,6 +134,12 @@ impl Rig {
             with: 0,
             mine: true,
             last: [0; 2],
+            held: [None; EXCITERS],
+            pulse: PULSE_QUARTERS[PULSE],
+            song: Transport::default(),
+            clock: 0.0,
+            now: 0,
+            sr: 48_000.0,
             level: Smoother::new(GAIN),
             mix: Smoother::new(1.0),
             width: Smoother::new(1.0),
@@ -126,6 +156,8 @@ impl Rig {
     /// Readies it, playing `c`.
     pub fn prepare(&mut self, sample_rate: f32, channels: usize, c: Contraption, level_db: f32, mix: f32) {
         let sr = sane_sr(sample_rate);
+        self.sr = f64::from(sr);
+        self.held = [None; EXCITERS];
         self.ch = sane_channels(channels);
         self.cut = 1.0 - (-TAU * RUMBLE / f64::from(sr)).exp();
         for s in [&mut self.level, &mut self.mix, &mut self.width] {
@@ -174,6 +206,16 @@ impl Rig {
             // (The sensors sit on the contraption that is seen: the copy has none.)
             t.set(Contraption { sensors: [Sensor::NONE; SENSORS], ..c });
         }
+    }
+
+    /// What an exciter that is held strikes on: `PULSES[which]`.
+    pub fn set_pulse(&mut self, which: usize) {
+        self.pulse = PULSE_QUARTERS.get(which).copied().unwrap_or(PULSE_QUARTERS[PULSE]);
+    }
+
+    /// Where the song is as the next block begins.
+    pub fn transport(&mut self, song: &Transport) {
+        self.song = *song;
     }
 
     pub fn machine(&self) -> &Machine {
@@ -291,6 +333,14 @@ impl Rig {
             Ev::Knock(_, note, velocity) => self.machine.knocked(note, velocity),
             Ev::Off(note) => self.all(|m| m.note_off(note)),
             Ev::Cc(cc, value) => self.control(cc, value),
+            Ev::Beat(e) => {
+                if let Some((hard, last)) = self.held.get_mut(e).and_then(Option::as_mut) {
+                    *last = self.clock + self.now as f64;
+                    let hard = *hard;
+                    self.machine.trigger(e, hard);
+                    self.machine.see([e == 0, e == 1], hard);
+                }
+            }
             Ev::Bend(semitones) => self.all(|m| m.bend(semitones)),
             Ev::AllOff => self.all(Machine::all_off),
         }
@@ -300,7 +350,7 @@ impl Rig {
         let share = f32::from(value.min(127)) / 127.0;
         match cc {
             hand::DEVICE => self.mine = value == hand::INSTRUMENT,
-            hand::X..=hand::HOLD | hand::BODY | hand::WITH if !self.mine => {}
+            hand::X..=hand::HOLD | hand::BODY | hand::WITH | hand::HELD if !self.mine => {}
             hand::X => self.aim[0] = pop::aim_of(value),
             hand::Y => self.aim[1] = pop::aim_of(value),
             hand::HARD => self.hard = share,
@@ -309,7 +359,7 @@ impl Rig {
             hand::KNOCK => {
                 let struck = value != 0 && value != self.last[1];
                 if let (true, Some(e)) = (struck, self.with.checked_sub(1)) {
-                    self.machine.trigger(e, (self.hard * 127.0).round().clamp(1.0, 127.0) as u8);
+                    self.machine.trigger(e, self.velocity());
                 } else if struck {
                     let at = Spot::on(self.body, 0.5 + 0.5 * self.aim[0], 0.5 + 0.5 * self.aim[1]);
                     self.machine.by_hand(Way::Strike, at, self.tip(), self.hard);
@@ -323,7 +373,16 @@ impl Rig {
                 self.last[0] = value;
             }
             hand::HOLD => self.machine.hush(value > 0),
-            120 => self.all(Machine::reset),
+            hand::HELD => {
+                let now = (self.velocity(), self.clock + self.now as f64);
+                for (e, held) in self.held.iter_mut().enumerate() {
+                    *held = (value >> e & 1 == 1).then(|| held.unwrap_or(now));
+                }
+            }
+            120 => {
+                self.held = [None; EXCITERS];
+                self.all(Machine::reset);
+            }
             121 => {
                 self.wheel = 0.0;
                 self.slide = 0.0;
@@ -331,6 +390,37 @@ impl Rig {
             }
             123 => self.all(Machine::all_off),
             _ => {}
+        }
+    }
+
+    /// How hard the hand knocks, as a note would.
+    fn velocity(&self) -> u8 {
+        (self.hard * 127.0).round().clamp(1.0, 127.0) as u8
+    }
+
+    /// The beats of the next `frames` samples that fall to the exciters held.
+    fn beats(&mut self, frames: usize) {
+        if self.held == [None; EXCITERS] {
+            return;
+        }
+        let tempo = if self.song.tempo.is_finite() && self.song.tempo > 0.0 { self.song.tempo } else { TEMPO };
+        // (A beat in samples, and the first of them from here on.)
+        let step = self.pulse * 60.0 / tempo * self.sr;
+        for e in 0..EXCITERS {
+            let Some((_, last)) = self.held[e] else { continue };
+            let since = last - self.clock;
+            let first = if self.song.playing {
+                // (A line the last block ended on, by a hair, is this one's.)
+                let lines = self.song.quarters / self.pulse;
+                ((lines - 1e-6).ceil() - lines) * step
+            } else {
+                since + step
+            };
+            for at in (0..BEATS).map(|i| first + i as f64 * step).take_while(|at| *at < frames as f64) {
+                if at >= since + SAME * step {
+                    self.wait(at.max(0.0) as usize, Ev::Beat(e));
+                }
+            }
         }
     }
 
@@ -356,6 +446,7 @@ impl Rig {
 
     /// Does what is due now; the samples until something is due next.
     fn due(&mut self, at: usize) -> usize {
+        self.now = at;
         let mut done = 0;
         while done < self.waiting && self.events[done].0 <= at {
             let (_, ev) = self.events[done];
@@ -375,6 +466,7 @@ impl Rig {
     pub fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
         let ch = self.ch.min(io.len());
         let frames = if ch == 0 { frames } else { frames_in(io, frames, ch) };
+        self.beats(frames);
         let mut out = [[0.0f32; CHUNK]; PICKUPS];
         let mut at = 0;
         while at < frames {
@@ -387,17 +479,32 @@ impl Rig {
                 }
             }
             self.machine.run(n, Some(&input), &mut out);
-            if let Some(t) = self.tuned.as_mut().filter(|t| !t.at_rest()) {
+            self.bounced(false);
+            if let Some(t) = self.tuned.as_mut().filter(|t| !t.at_rest() || t.bounces()) {
                 let mut more = [[0.0f32; CHUNK]; PICKUPS];
                 t.run(n, None, &mut more);
                 out.iter_mut().flatten().zip(more.iter().flatten()).for_each(|(o, m)| *o += m);
             }
+            self.bounced(true);
             self.place(&mut out, n);
             self.blend(io, ch, at, n, &out);
             at += n;
         }
+        (self.clock, self.now) = (self.clock + frames as f64, 0);
         // What is told of and not yet due comes that much nearer.
         self.events.iter_mut().take(self.waiting).for_each(|e| e.0 = e.0.saturating_sub(frames));
+    }
+
+    /// The exciters that landed again on the contraption (`copy`: on the one in tune) are seen to.
+    fn bounced(&mut self, copy: bool) {
+        let landed = if copy { self.tuned.as_mut().map(|t| t.landed()) } else { Some(self.machine.landed()) };
+        for (e, hard) in landed.into_iter().flatten().enumerate().filter(|(_, hard)| *hard > 0.0) {
+            let (strikes, velocity) = ([e == 0, e == 1], (hard * 127.0).round().clamp(1.0, 127.0) as u8);
+            if copy {
+                self.machine.sway_by(strikes, velocity);
+            }
+            self.machine.see(strikes, velocity);
+        }
     }
 
     /// The pickups' sounds as a left and a right, their sways cut, at the level.

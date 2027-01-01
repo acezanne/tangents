@@ -20,6 +20,7 @@ use super::super::pop::{ENERGY, ceiling, model, pulse_share};
 use super::bank::{Bank, CHUNK, FADE, Pushes, SHAKEN, SOURCES};
 use super::bodies::{Form, GAP, Mode, Modes, Reach};
 use super::cymbal::{TABLE, on_it};
+use super::rebound::{Bounce, LASTS};
 use super::sway::Sway;
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
@@ -101,6 +102,8 @@ struct Hit {
     exciter: Exciter,
     strength: f64,
     voice: usize,
+    /// The samples until it lands.
+    wait: u32,
 }
 
 pub struct Machine {
@@ -123,6 +126,11 @@ pub struct Machine {
     frame: Box<Frame>,
     voices: Box<[Voice; VOICES]>,
     pulses: [Pulse; PULSES],
+    /// The exciters on their way back down, how hard each is pushed, and how hard each has landed
+    /// again since that was last asked.
+    bounces: [Option<Bounce>; EXCITERS],
+    rebound: [f32; EXCITERS],
+    landed: [f32; EXCITERS],
     count: u64,
     turn: usize,
     semitones: f64,
@@ -175,6 +183,9 @@ impl Machine {
             frame: Box::new(Frame::new()),
             voices: Box::new(std::array::from_fn(|_| Voice::default())),
             pulses: [Pulse::default(); PULSES],
+            bounces: [None; EXCITERS],
+            rebound: [0.0; EXCITERS],
+            landed: [0.0; EXCITERS],
             count: 0,
             turn: 0,
             semitones: 0.0,
@@ -232,6 +243,8 @@ impl Machine {
             v.note = None;
         });
         self.pulses = [Pulse::default(); PULSES];
+        self.bounces = [None; EXCITERS];
+        self.landed = [0.0; EXCITERS];
         self.sway.clear();
     }
 
@@ -243,7 +256,11 @@ impl Machine {
     }
 
     /// Has it be `c` from the next chunk on.
-    pub fn set(&mut self, c: Contraption) {
+    pub fn set(&mut self, mut c: Contraption) {
+        // (A push on a stick is none of its build: it may change all the time, and nothing is built anew.)
+        for (now, e) in self.rebound.iter_mut().zip(&mut c.exciters) {
+            *now = std::mem::take(&mut e.rebound);
+        }
         if c != self.want {
             self.want = c;
             self.glide = (GLIDE / (SETTLE as f64 * self.dt)).round() as usize;
@@ -275,7 +292,7 @@ impl Machine {
         c
     }
 
-    /// The contraption as it is wanted.
+    /// The contraption as it is wanted (its exciters' rebound left out).
     pub fn wanted(&self) -> &Contraption {
         &self.want
     }
@@ -293,7 +310,8 @@ impl Machine {
     /// How long the slowest mode takes to fall to a thousandth (at most 20 seconds), in samples.
     pub fn tail_samples(&self) -> usize {
         let least = self.rings.iter().flatten().filter(|r| r.0 > TAU * SWAY).map(|r| r.1).fold(f64::MAX, f64::min);
-        ((13.8 / least.max(1e-3)).max(f64::from(self.sway.lasts())).min(20.0) / self.dt) as usize
+        let bounces = if self.rebound.iter().any(|r| *r > 0.0) { LASTS } else { 0.0 };
+        (((13.8 / least.max(1e-3)).max(f64::from(self.sway.lasts())).min(20.0) + bounces) / self.dt) as usize
     }
 
     /// Modes in use, tied and free.
@@ -717,7 +735,9 @@ impl Machine {
         for (e, _) in strikes.iter().enumerate().filter(|(_, on)| **on) {
             let exciter = c.exciters[e];
             let curve = if exciter.way == Way::Pluck { 0.8 } else { 1.1 };
-            self.hit(Hit { source: FIRST + e, exciter, strength: velocity.powf(curve), voice });
+            let strength = velocity.powf(curve);
+            self.hit(Hit { source: FIRST + e, exciter, strength, voice, wait: 0 });
+            self.bounces[e] = (exciter.way == Way::Strike).then(|| Bounce::off(strength, exciter.tip, voice, self.voices[voice].note));
         }
     }
 
@@ -734,6 +754,7 @@ impl Machine {
     }
 
     pub fn all_off(&mut self) {
+        self.bounces = [None; EXCITERS];
         for i in 0..VOICES {
             if let Some(note) = self.voices[i].note.filter(|_| self.voices[i].held) {
                 self.note_off(note);
@@ -759,14 +780,17 @@ impl Machine {
         self.weigh_source(HAND);
         let lean = (f64::from(at.y) - 0.5) * std::f64::consts::PI;
         let voice = self.voice_for(None, [lean.cos(), lean.sin()]);
-        let exciter = Exciter { way, at, tip, weight: 0.5, force: 1.0 };
-        self.hit(Hit { source: HAND, exciter, strength: f64::from(strength.clamp(0.0, 1.0)), voice });
+        let exciter = Exciter { way, at, tip, weight: 0.5, force: 1.0, rebound: 0.0 };
+        self.hit(Hit { source: HAND, exciter, strength: f64::from(strength.clamp(0.0, 1.0)), voice, wait: 0 });
         self.hushed = false;
     }
 
     /// A hand laid on the contraption (or taken off).
     pub fn hush(&mut self, on: bool) {
         self.hushed = on;
+        if on {
+            self.bounces = [None; EXCITERS];
+        }
         for v in self.voices.iter_mut().filter(|v| on && v.active && v.note.is_none()) {
             v.damp = HAND_ON;
             v.retune(&self.frame, self.semitones);
@@ -791,14 +815,47 @@ impl Machine {
                 // It bounces off the sheet it has set moving and lands once or twice more.
                 let dt = self.dt;
                 let gap = |n: f64| (contact * 7.0 * n / dt) as u32 + len;
-                self.pulse(Pulse { source: h.source, voice: h.voice, wait: 0, done: 0, len, scale });
+                self.pulse(Pulse { source: h.source, voice: h.voice, wait: h.wait, done: 0, len, scale });
                 for (wait, share) in [(gap(1.0), tip.chatter), (gap(1.8), tip.chatter * tip.chatter)] {
                     if share > 0.01 {
-                        self.pulse(Pulse { source: h.source, voice: h.voice, wait, done: 0, len, scale: scale * share });
+                        self.pulse(Pulse { source: h.source, voice: h.voice, wait: h.wait + wait, done: 0, len, scale: scale * share });
                     }
                 }
             }
         }
+    }
+
+    /// The exciters that bounce go on for the next `n` samples: each that lands strikes where it is now, at its sample.
+    fn bounce(&mut self, n: usize) {
+        let span = n as f64 * self.dt;
+        for e in 0..EXCITERS {
+            let (Some(mut b), exciter) = (self.bounces[e].take(), self.c.exciters[e]) else { continue };
+            // (Another note has taken the voice it bounced on, or there is nothing left to land on.)
+            let (note, active, pulled) = (self.voices[b.voice].note, self.voices[b.voice].active, self.voices[b.voice].pulled);
+            if note != b.note || note.is_some() && !active || exciter.way != Way::Strike || !self.c.there(&exciter.at) {
+                continue;
+            }
+            let down = f64::from(self.rebound[e]);
+            let mut at = 0.0;
+            let goes_on = loop {
+                let Some(land) = b.fly(span - at, down, f64::from(exciter.weight), exciter.tip) else { break b.flies(down) };
+                at += land.after;
+                let voice = if active { b.voice } else { self.voice_for(None, pulled) };
+                self.hit(Hit { source: FIRST + e, exciter, strength: land.strength, voice, wait: (at / self.dt) as u32 });
+                self.landed[e] = self.landed[e].max(land.strength as f32);
+            };
+            self.bounces[e] = goes_on.then_some(b);
+        }
+    }
+
+    /// Whether an exciter is on its way back down.
+    pub fn bounces(&self) -> bool {
+        self.bounces.iter().any(Option::is_some)
+    }
+
+    /// How hard each exciter has landed again since this was last asked (0: it has not).
+    pub fn landed(&mut self) -> [f32; EXCITERS] {
+        std::mem::take(&mut self.landed)
     }
 
     /// What `exciter` does at `strength` (0 … 1) is seen to move its body. (As the picture has
@@ -895,6 +952,7 @@ impl Machine {
             self.build(false);
         }
         self.since = self.since.saturating_add(n);
+        self.bounce(n);
         let mut signal = [[0.0f32; CHUNK]; SOURCES];
         let shaken = self.shaken(n, input, &mut signal[SHAKEN]);
         let t = self.c.transducer.at;
