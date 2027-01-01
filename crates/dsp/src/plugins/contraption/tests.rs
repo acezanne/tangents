@@ -689,7 +689,7 @@ fn an_exciter_rolled_goes_on_faster_the_more_it_is_pressed() {
             press(&mut r, value);
             let now = (count(&mut r, 2.0, block), r.reading().exciters[0].1);
             assert!(now.0 > before.0 && now.1 < before.1, "{block} {value}: {before:?} {now:?}");
-            assert!((f64::from(now.0) - 2.0 / rebound::roll(f32::from(value as u8) / 127.0, 0, 0.5).0).abs() <= 1.5, "{now:?}");
+            assert!((f64::from(now.0) - 2.0 / rebound::roll(f32::from(value) / 127.0, 0, 0.5).0).abs() <= 1.5, "{now:?}");
             before = now;
         }
         r.midi(0, [0xB0, hand::HELD, 1]);

@@ -24,6 +24,7 @@
 
 use super::contraption::bodies::Form;
 use super::contraption::formed::{Formed, POINTS};
+use super::contraption::mics::{APART, FARTHEST, Mics, NEAREST, ROOMS};
 use super::contraption::presets::PLATE;
 use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
@@ -45,6 +46,9 @@ pub static COUNTS: [&str; 2] = ["one", "two"];
 /// How many sensors sit on the sheet.
 pub static SENSOR_COUNTS: [&str; 3] = ["none", "one", "two"];
 
+/// Whether the microphones stand about it.
+pub static MICS_ON: [&str; 2] = ["off", "on"];
+
 /// What pitch notes have: the sheet's own tones, or each its own.
 pub static PITCHES: [&str; 2] = ["free", "tuned"];
 
@@ -56,8 +60,9 @@ const ECO_SHARE: usize = 3;
 
 const P: Contraption = PLATE;
 const FORM: Formed = Formed::USUAL;
+const AIR: Mics = Mics::USUAL;
 
-static PLATE_PARAMS: [ParamInfo; 91] = [
+static PLATE_PARAMS: [ParamInfo; 107] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -153,6 +158,23 @@ static PLATE_PARAMS: [ParamInfo; 91] = [
     choice("pulse", "Pulse", &PULSES, PULSE),
     // (Whether one that is rolled keeps its own time.)
     choice("roll", "Roll", &ROLLS, 0),
+    // Two microphones on a bar in the air about it, and the room (see [`super::contraption::mics`]).
+    choice("mics", "Mics", &MICS_ON, 0),
+    lin("mic_mix", "Mics or Pickups", 0.0, 1.0, AIR.mix, Unit::None),
+    lin("mic_turn", "Mics Round", -180.0, 180.0, AIR.turn, Unit::None),
+    lin("mic_up", "Mics Up", -90.0, 90.0, AIR.up, Unit::None),
+    log("mic_far", "Mics Distance", NEAREST, FARTHEST, AIR.far, Unit::None),
+    lin("mic_yaw", "Mics Turned Sideways", -180.0, 180.0, AIR.yaw, Unit::None),
+    lin("mic_pitch", "Mics Turned Up", -180.0, 180.0, AIR.pitch, Unit::None),
+    lin("mic_roll", "Mics Turned Over", -180.0, 180.0, AIR.roll, Unit::None),
+    log("mic_apart", "Mics Apart", APART[0], APART[1], AIR.apart, Unit::None),
+    lin("mic1_angle", "Mic 1 Angle", -180.0, 180.0, AIR.angles[0], Unit::None),
+    lin("mic2_angle", "Mic 2 Angle", -180.0, 180.0, AIR.angles[1], Unit::None),
+    lin("mic_pattern", "Mics Pattern", 0.0, 1.0, AIR.pattern, Unit::None),
+    lin("mic_level", "Mics Level", -24.0, 12.0, AIR.level, Unit::Db),
+    log("room_size", "Room Size", ROOMS[0], ROOMS[1], AIR.room, Unit::None),
+    lin("room_reflections", "Room Reflections", 0.0, 1.0, AIR.reflections, Unit::None),
+    lin("room_tone", "Room Tone", 0.0, 1.0, AIR.tone, Unit::None),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -181,6 +203,7 @@ const ALLOY: usize = 50;
 const CURVES: usize = 53;
 const REBOUND: usize = 87;
 const PULSED: usize = 89;
+const MICS: usize = 91;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -251,6 +274,24 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     if pick(EXCITERS) == 0 {
         c.exciters[1] = Exciter::NONE;
     }
+    let m = |i: usize| v(MICS + i);
+    c.mics = Mics {
+        on: m(0) >= 0.5,
+        mix: m(1),
+        turn: m(2),
+        up: m(3),
+        far: m(4),
+        yaw: m(5),
+        pitch: m(6),
+        roll: m(7),
+        apart: m(8),
+        angles: [m(9), m(10)],
+        pattern: m(11),
+        level: m(12),
+        room: m(13),
+        reflections: m(14),
+        tone: m(15),
+    };
     for (i, s) in c.sensors.iter_mut().enumerate().take(pick(SENSORS)) {
         let at = SENSORS + 1 + 4 * i;
         *s = Sensor { at: Spot::on(0, v(at), v(at + 1)), smooth: v(at + 2), scale: v(at + 3) };

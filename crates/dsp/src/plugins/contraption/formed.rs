@@ -296,6 +296,14 @@ impl Solver {
         self.now.mix[i].iter().zip(ids).map(|(much, k)| much * TABLE.at(usize::from(*k), at, second)).sum()
     }
 
+    /// Shape `i` at as many places out from the middle as `table` has every one of the table's shapes.
+    pub fn over<const R: usize>(&self, i: usize, table: &[[f32; R]], out: &mut [f32; R]) {
+        let Some(ids) = TABLE.shapes.get(i).and_then(|s| TABLE.of.get(s.lines)) else { return };
+        for (much, across) in self.now.mix[i].iter().zip(ids).filter_map(|(much, k)| Some((much, table.get(usize::from(*k))?))) {
+            out.iter_mut().zip(across).for_each(|(o, a)| *o += much * a);
+        }
+    }
+
     fn work(&mut self) {
         let t = &*TABLE;
         let ask = match self.doing {

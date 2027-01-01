@@ -29,7 +29,9 @@
 
 use super::super::pop::{self, soft};
 use super::bank::CHUNK;
+use super::mics::{MICS, Mics};
 use super::rebound::{pressed_pulse, roll};
+use super::room::Room;
 use super::{Contraption, ContraptionReading, EXCITERS, Kind, Machine, PICKUPS, PULSE, PULSE_QUARTERS, SENSORS, Sensor, Spot, Way};
 use crate::Transport;
 use crate::util::{Smoother, frames_in, sane_channels, sane_sr};
@@ -134,6 +136,11 @@ pub struct Rig {
     width: Smoother,
     cut: f64,
     low: [f64; 2],
+    /// The microphones and their room, how much of what is heard is theirs, and how loud.
+    mics: Mics,
+    room: Room,
+    air: Smoother,
+    loud: Smoother,
 }
 
 impl Default for Rig {
@@ -172,6 +179,10 @@ impl Rig {
             width: Smoother::new(1.0),
             cut: 0.0,
             low: [0.0; 2],
+            mics: Mics::USUAL,
+            room: Room::new(),
+            air: Smoother::new(0.0),
+            loud: Smoother::new(1.0),
         }
     }
 
@@ -188,17 +199,22 @@ impl Rig {
         self.rolls = [None; EXCITERS];
         self.ch = sane_channels(channels);
         self.cut = 1.0 - (-TAU * RUMBLE / f64::from(sr)).exp();
-        for s in [&mut self.level, &mut self.mix, &mut self.width] {
+        for s in [&mut self.level, &mut self.mix, &mut self.width, &mut self.air, &mut self.loud] {
             s.set_time(20.0, sr);
         }
         self.set(c, level_db, mix);
-        for s in [&mut self.level, &mut self.mix, &mut self.width] {
+        for s in [&mut self.level, &mut self.mix, &mut self.width, &mut self.air, &mut self.loud] {
             s.snap();
         }
+        self.listen();
         self.machine.prepare(sr);
         if let Some(t) = &mut self.tuned {
             t.prepare(sr);
         }
+        self.air_to();
+        self.air.snap();
+        self.room.set(self.mics, self.machine.half(), self.machine.close());
+        self.room.prepare(sr);
         self.reset();
     }
 
@@ -209,6 +225,7 @@ impl Rig {
         self.slide = 0.0;
         self.last = [0; 2];
         self.low = [0.0; 2];
+        self.room.clear();
     }
 
     /// Everything still, whose turn it is kept (tests).
@@ -223,7 +240,27 @@ impl Rig {
         self.level.set(GAIN * 10f32.powf(level_db / 20.0));
         self.mix.set(mix.clamp(0.0, 1.0));
         self.width.set(c.width.clamp(0.0, 1.0));
+        self.loud.set(10f32.powf(c.mics.level / 20.0));
+        self.mics = c.mics;
+        self.air_to();
         self.machine.set(c);
+    }
+
+    /// How much of it the microphones are: nothing until it is known what they hear.
+    fn air_to(&mut self) {
+        let on = self.mics.on && self.machine.aired();
+        self.air.set(if on { self.mics.mix.clamp(0.0, 1.0) } else { 0.0 });
+    }
+
+    /// Whether the microphones are heard, or are still fading.
+    fn airs(&self) -> bool {
+        self.mics.on || self.air.value() > 1e-5
+    }
+
+    /// The contraptions are told where the microphones are.
+    fn listen(&mut self) {
+        let mics = Mics { on: self.airs(), ..self.mics };
+        self.all(|m| m.listen(mics));
     }
 
     /// From now on notes strike `c`, whose body they tune (none: what everything else does). What
@@ -270,7 +307,7 @@ impl Rig {
     /// How long it rings on, at the longest that is waited for.
     pub fn tail_samples(&self) -> usize {
         let tuned = self.tuned.as_ref().filter(|t| self.in_tune || !t.at_rest()).map_or(0, |t| t.tail_samples());
-        self.machine.tail_samples().max(tuned)
+        self.machine.tail_samples().max(tuned) + if self.mics.on { self.room.tail_samples() } else { 0 }
     }
 
     // What the host says.
@@ -583,6 +620,12 @@ impl Rig {
             self.beats(frames);
             self.strokes(frames);
         }
+        self.listen();
+        self.air_to();
+        let airs = self.airs();
+        if airs {
+            self.room.set(self.mics, self.machine.half(), self.machine.close());
+        }
         let mut out = [[0.0f32; CHUNK]; PICKUPS];
         let mut at = 0;
         while at < frames {
@@ -596,13 +639,19 @@ impl Rig {
             }
             self.machine.run(n, Some(&input), &mut out);
             self.bounced(false);
+            let mut ears = *self.machine.in_air();
             if let Some(t) = self.tuned.as_mut().filter(|t| !t.at_rest() || t.bounces()) {
                 let mut more = [[0.0f32; CHUNK]; PICKUPS];
                 t.run(n, None, &mut more);
                 out.iter_mut().flatten().zip(more.iter().flatten()).for_each(|(o, m)| *o += m);
+                ears.iter_mut().flatten().zip(t.in_air().iter().flatten()).for_each(|(o, m)| *o += m);
             }
             self.bounced(true);
-            self.place(&mut out, n);
+            let mut air = [[0.0f32; CHUNK]; MICS];
+            if airs {
+                self.room.run(n, &ears, &mut air);
+            }
+            self.place(&mut out, airs.then_some(&air), n);
             self.blend(io, ch, at, n, &out);
             at += n;
         }
@@ -623,12 +672,13 @@ impl Rig {
         }
     }
 
-    /// The pickups' sounds as a left and a right, their sways cut, at the level.
-    fn place(&mut self, out: &mut [[f32; CHUNK]; PICKUPS], n: usize) {
+    /// The pickups' sounds as a left and a right, and the microphones' (`air`) in their stead as far as they are
+    /// heard, their sways cut, at the level.
+    fn place(&mut self, out: &mut [[f32; CHUNK]; PICKUPS], air: Option<&[[f32; CHUNK]; MICS]>, n: usize) {
         let c = self.machine.wanted();
         let there = c.pickups.map(|p| c.there(&p.at));
         let [left, right] = out;
-        for (l, r) in left.iter_mut().zip(right.iter_mut()).take(n) {
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate().take(n) {
             let (a, b) = match there {
                 [true, false] => (*l, *l),
                 [false, true] => (*r, *r),
@@ -636,7 +686,12 @@ impl Rig {
             };
             let (mid, side) = (0.5 * (a + b), 0.5 * (a - b) * self.width.next());
             let level = self.level.next();
-            for (o, (x, low)) in [&mut *l, &mut *r].into_iter().zip([mid + side, mid - side].into_iter().zip(&mut self.low)) {
+            let mut both = [mid + side, mid - side];
+            if let Some(air) = air {
+                let (much, loud) = (self.air.next(), self.loud.next());
+                both = std::array::from_fn(|k| (1.0 - much) * both[k] + much * loud * air[k][i]);
+            }
+            for (o, (x, low)) in [&mut *l, &mut *r].into_iter().zip(both.into_iter().zip(&mut self.low)) {
                 let x = f64::from(x);
                 *low += self.cut * (x - *low);
                 let y = soft((x - *low) as f32 * level);

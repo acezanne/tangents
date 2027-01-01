@@ -32,9 +32,11 @@ pub mod bodies;
 pub mod cymbal;
 pub mod formed;
 mod machine;
+pub mod mics;
 pub mod presets;
 mod rebound;
 mod rig;
+mod room;
 pub mod sway;
 #[cfg(test)]
 mod tests;
@@ -43,6 +45,7 @@ mod tied;
 pub use super::pop::{MATERIALS, Material};
 use formed::Formed;
 pub use machine::{DETAIL_MAX, Machine, VOICES};
+use mics::Mics;
 pub use rebound::{pressed_pulse, roll};
 pub use rig::{Rig, hand};
 
@@ -507,6 +510,8 @@ pub struct Contraption {
     pub transducer: Transducer,
     pub pickups: [Pickup; PICKUPS],
     pub sensors: [Sensor; SENSORS],
+    /// Two microphones in the air about the first body, and the room they are in.
+    pub mics: Mics,
     /// The first pickup left and the second right (1) … both in the middle (0).
     pub width: f32,
     pub notes: Notes,
@@ -531,6 +536,7 @@ impl Contraption {
         transducer: Transducer::NONE,
         pickups: [Pickup::NONE; PICKUPS],
         sensors: Sensor::APART,
+        mics: Mics::USUAL,
         width: 1.0,
         notes: Notes::Both,
         tuned: None,
