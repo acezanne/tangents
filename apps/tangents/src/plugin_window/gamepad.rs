@@ -1,7 +1,8 @@
 //! A gamepad on the plate of a plugin's window: the app's own mapping (`app::plate_pad`: sticks
 //! place the exciters, bumpers set them off, triggers size the plate, the sticks pressed go
 //! through the heads' materials, the d-pad through thickness and the plate's material, the
-//! touchpad pressed switches snap back), set through the window's [`Link`] as its hand is.
+//! touchpad pressed switches snap back; on a cymbal the bumpers' pulse, the triggers' rebound and the sticks in,
+//! out and round), set through the window's [`Link`] as its hand is.
 //!
 //! **Nothing is read until it is switched on** in the window: only then are the system's
 //! gamepads opened (a host may be asked for leave to read them), by the app's own reader
@@ -11,7 +12,7 @@
 
 use super::panel::{param, set_once};
 use super::{Msg, Window};
-use crate::app::plate_pad::{BRING_IN, FIRST, HEADS, LONGEST, MATERIAL, Moves, Pushed, STRIKE, TAP, pushes};
+use crate::app::plate_pad::{BRING_IN, FIRST, HEADS, LONGEST, MATERIAL, Moves, STRIKE, TAP, pushes};
 use crate::controls::pads::canonical;
 use crate::controls::thread::{Controls, Settings};
 use crate::controls::{Control, Hub, PadButton, PadInput};
@@ -22,7 +23,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, Typeset as _};
 use iced::widget::{Column, button, column, container, row, space, text};
 use iced::{Alignment, Element, Length};
-use soundcraft_dsp::plugins::contraption::EXCITERS;
+use soundcraft_dsp::plugins::contraption::{EXCITERS, Kind};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Instant;
 
@@ -85,6 +86,9 @@ pub struct Pad {
     tap: f32,
     /// How often its bumpers have set each exciter off, for the picture.
     pub struck: [(u32, f32); EXCITERS],
+    /// Which triggers are off their rest and which bumpers are held, on a cymbal.
+    pulled: [bool; EXCITERS],
+    down: [bool; EXCITERS],
     /// What it last chose ("plate: copper"), said in its section.
     said: Option<String>,
 }
@@ -179,12 +183,25 @@ impl Window {
         }
     }
 
-    /// Everything at rest: what snaps back is back, and the push is over.
+    /// The device told which exciters are held, if others are than before.
+    fn pad_hold(&mut self, on: [bool; EXCITERS]) {
+        if std::mem::replace(&mut self.pad.down, on) != on {
+            self.hand(Hand::Held { on, strength: STRIKE });
+        }
+    }
+
+    /// No gamepad any more: nothing is held, nothing pushed.
     fn pad_rest(&mut self) {
+        self.pad_hold([false; EXCITERS]);
+        self.pad.pulled = [false; EXCITERS];
+        self.pad_let_go();
+    }
+
+    /// Everything at rest: what snaps back is back, and the push is over.
+    fn pad_let_go(&mut self) {
         let Some((mut moves, _)) = self.pad.push.take() else { return };
         self.pad.tap = 0.0;
-        if self.pad.snap {
-            moves.go(0.0, &Pushed::default(), true, &mut 0.0);
+        if moves.let_go(self.pad.snap) {
             self.pad_write(&moves);
         }
         for (id, _) in &moves.at {
@@ -208,12 +225,20 @@ impl Window {
                 self.pad_press(button);
             }
         }
-        let mut pushed = pushes(&reader.hub, &pad, self.pad.since, self.pad.tap);
-        if pushed.right > 0.0 && !self.pad_second(pushed.right >= BRING_IN) {
+        let mut pushed = pushes(&reader.hub, &pad, self.pad.since, self.pad.tap, self.plate.bodies[0].kind == Kind::Cymbal);
+        let second = pushed.round && pushed.triggers[1] > 0.0;
+        if (pushed.right > 0.0 || second) && !self.pad_second(second || pushed.right >= BRING_IN) {
             pushed.what.retain(|(id, _)| !id.starts_with("exciter2"));
         }
+        // A cymbal's triggers strike as they leave their rest, and its bumpers go on striking while they are held.
+        let pulled = pushed.triggers.map(|t| pushed.round && t > 0.0);
+        for e in (0..EXCITERS).filter(|e| pulled[*e] && !self.pad.pulled[*e] && !pushed.down[*e]) {
+            self.pad_strike(e);
+        }
+        self.pad.pulled = pulled;
+        self.pad_hold(pushed.down.map(|d| d && pushed.round));
         if pushed.what.is_empty() {
-            self.pad_rest();
+            self.pad_let_go();
             return;
         }
         let (mut moves, last) = self.pad.push.take().unwrap_or_else(|| (Moves::default(), now.checked_sub(FIRST).unwrap_or(now)));
@@ -259,13 +284,17 @@ impl Window {
         if pad.open {
             let snap = controls::toggle("snap back", pad.snap, Some(Msg::Pad(PadMsg::Snap(!pad.snap))));
             col = col.push(row![snap, space().width(Length::Fill)]);
-            for line in [
-                "sticks: exciter 1 and 2 over the plate",
-                "l1 r1: set them off · l2 r2: smaller, bigger",
+            let round = self.plate.bodies[0].kind == Kind::Cymbal;
+            let plays = if round {
+                ["sticks: exciter 1 and 2, up to the bell, down to the rim, left right round it", "l1 r1: strike, held: on the beat · l2 r2: rebound"]
+            } else {
+                ["sticks: exciter 1 and 2 over the plate", "l1 r1: set them off · l2 r2: smaller, bigger"]
+            };
+            for line in plays.into_iter().chain([
                 "sticks pressed: the next head · d-pad: thicker, thinner, the plate's material",
                 "touchpad pressed: snap back (let go, all is back where it was)",
                 "to set up: connect the gamepad by cable or without, then switch it on here. the host may ask whether it may read game controllers. it plays every window it is on in, so keep it to one.",
-            ] {
+            ]) {
                 col = col.push(quiet(line.to_string(), theme::text_faint()));
             }
         }

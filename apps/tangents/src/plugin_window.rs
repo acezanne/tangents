@@ -344,6 +344,7 @@ fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
         Hand::Trigger { exciter, strength } => {
             vec![(hand::WITH, u8::try_from(exciter + 1).unwrap_or(0)), (hand::HARD, share(strength)), (hand::KNOCK, n)]
         }
+        Hand::Held { on, strength } => vec![(hand::HARD, share(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
         Hand::Twang { body: b, at, strength } => {
             vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, share(strength)), (hand::PLUCK, n)]
         }

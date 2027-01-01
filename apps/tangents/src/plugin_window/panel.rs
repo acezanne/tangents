@@ -315,8 +315,8 @@ impl Window {
         let first = self.pad("exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.pad("exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [
-            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force"]),
-            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force"]),
+            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force", "exciter1_rebound"]),
+            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force", "exciter2_rebound"]),
         ] {
             if name.ends_with('2') && !two {
                 break;
@@ -324,7 +324,10 @@ impl Window {
             if two {
                 col = col.push(caption(name));
             }
-            col = col.push(self.choice("material", ids[0])).push(self.slide("weight", ids[1])).push(self.slide("force", ids[2]));
+            col = col.push(self.choice("material", ids[0])).push(self.slide("weight", ids[1])).push(self.slide("force", ids[2])).push(self.slide("rebound", ids[3]));
+        }
+        if self.plate.bodies[0].kind == Kind::Cymbal {
+            col = col.push(self.choice("held", "pulse"));
         }
         col.into()
     }

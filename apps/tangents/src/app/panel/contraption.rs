@@ -10,7 +10,8 @@
 //!   sways. An insert's transducer: where it shakes the plate, its level and the sound's highpass and
 //!   lowpass before it.
 //! - *exciters*: one or two, whose notes strike with them and which, where each strikes, and
-//!   each one's material, weight and force.
+//!   each one's material, weight and force and how hard it is pushed back down as it bounces; on a cymbal
+//!   what one goes on striking on while a gamepad's bumper is held.
 //! - *pickups & output*: one or two, what they read, how wide the two are set, and where each is;
 //!   level and mix. Its sensors: how many, where each sits, its smoothing and its scale (what
 //!   they move is picked under the floating plate, see `app::sensors`).
@@ -566,7 +567,11 @@ impl Tangents {
         let device = self.pad_device(seat.ch, slot).filter(|d| d.armed)?;
         let press = Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(seat.ch, slot));
         let switch = controls::toggle("snap back", device.snap, Some(press));
-        let why = "gamepad: let go, the sticks and l2 r2 bring the exciters\nand the size back to where they were (or touchpad press)";
+        let why = if self.plate_pad_round(seat) {
+            "gamepad: let go, the sticks bring the exciters back\nto where they were (or touchpad press)"
+        } else {
+            "gamepad: let go, the sticks and l2 r2 bring the exciters\nand the size back to where they were (or touchpad press)"
+        };
         Some(crate::ui::audio_header::tip(switch, why))
     }
 
@@ -706,8 +711,8 @@ impl Tangents {
         let first = self.con_pad(d, "exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.con_pad(d, "exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [
-            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force"]),
-            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force"]),
+            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force", "exciter1_rebound"]),
+            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force", "exciter2_rebound"]),
         ] {
             if name.ends_with('2') && !two {
                 break;
@@ -717,6 +722,10 @@ impl Tangents {
             }
             col =
                 col.push(self.con_choice(d, "material", ids[0])).push(self.con_slider(d, "weight", ids[1])).push(self.con_slider(d, "force", ids[2]));
+            col = col.push(self.con_slider(d, "rebound", ids[3]));
+        }
+        if d.c.bodies[0].kind == Kind::Cymbal {
+            col = col.push(self.con_choice(d, "held", "pulse"));
         }
         if let Some(snap) = self.con_snap(d.seat) {
             col = col.push(snap);
@@ -874,7 +883,7 @@ impl Tangents {
                 part = part
                     .push(self.con_choice(d, "on body", &id("_on")))
                     .push(self.con_choice(d, "material", &id("_material")))
-                    .push(self.con_beside(d, pad, &[("weight", &id("_weight")), ("force", &id("_force"))]));
+                    .push(self.con_beside(d, pad, &[("weight", &id("_weight")), ("force", &id("_force")), ("rebound", &id("_rebound"))]));
             }
             col = col.push(part);
         }

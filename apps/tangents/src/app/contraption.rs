@@ -581,6 +581,7 @@ impl Tangents {
                 (hand::KNOCK, n),
             ],
             Hand::Trigger { exciter: e, strength } => vec![(hand::WITH, exciter(e)), (hand::HARD, cc(strength)), (hand::KNOCK, n)],
+            Hand::Held { on, strength } => vec![(hand::HARD, cc(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
             Hand::Twang { body: b, at, strength } => {
                 vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, cc(strength)), (hand::PLUCK, n)]
             }
@@ -593,7 +594,7 @@ impl Tangents {
                 (hand::PLUCK, n),
             ],
         };
-        let project = self.con_whose() == Whose::Project;
+        let project = self.con_whose_project();
         let audition = self.audition_now();
         audition.control(ch, hand::DEVICE, device);
         for (c, v) in done {
@@ -603,6 +604,11 @@ impl Tangents {
         if project {
             self.con_keep(t, slot, h);
         }
+    }
+
+    /// Whether it is a contraption of the project's that is played.
+    pub(super) fn con_whose_project(&self) -> bool {
+        self.con_whose() == Whose::Project
     }
 
     /// What the hand struck, kept in the events lane as the note it would be (see `events::notes`):
@@ -620,7 +626,7 @@ impl Tangents {
             }
             _ => return,
         };
-        self.events_knock(t, slot, note, cc(strength));
+        self.events_knock(t, slot, note, cc(strength), 0.0);
     }
 
     /// Escape puts the floating contraption away: whether it did.

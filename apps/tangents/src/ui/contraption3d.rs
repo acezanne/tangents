@@ -67,6 +67,8 @@ pub enum Hand {
     Pull { body: usize, pull: [f32; 2], height: f32 },
     /// Set exciter `exciter` off by its spring.
     Trigger { exciter: usize, strength: f32 },
+    /// Holds these exciters down, which go on striking as hard (a gamepad's bumpers; none: lets go).
+    Held { on: [bool; EXCITERS], strength: f32 },
 }
 
 /// The widget: the contraption, what is placed on it, and what to say when the hand does something.

@@ -158,14 +158,14 @@ impl Tangents {
         rec_take::EARLY * self.events_bar().0
     }
 
-    /// A knock on the contraption in `slot` of track `t`, just now, as the note it is (see the module
+    /// A knock on the contraption in `slot` of track `t`, `ago` beats ago, as the note it is (see the module
     /// notes).
-    pub(in crate::app) fn events_knock(&mut self, t: TrackId, slot: Option<usize>, pitch: u8, vel: u8) {
+    pub(in crate::app) fn events_knock(&mut self, t: TrackId, slot: Option<usize>, pitch: u8, vel: u8, ago: f64) {
         if !self.events.mem.is_on(Cat::Notes) {
             return;
         }
-        let (at, secs) = (self.events_beat(), self.events_secs());
-        let song = self.sec_playing().then(|| self.sec_beat().rem_euclid(self.loop_beats().max(1e-9)));
+        let (at, secs) = (self.events_beat() - ago, self.events_secs() - ago * 60.0 / self.studio.bpm().max(1.0));
+        let song = self.sec_playing().then(|| (self.sec_beat() - ago).rem_euclid(self.loop_beats().max(1e-9)));
         let note = Note { pitch, vel: vel.max(1), ch: 0, port: KNOCKS, len: Some(KNOCK_LONG), song, knock: Some((t.0, slot)) };
         self.events.mem.notes.on(at, secs, note);
         self.events.mem.serial += 1;
