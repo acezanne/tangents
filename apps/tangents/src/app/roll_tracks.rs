@@ -45,6 +45,8 @@ const PART_BADGE_W: f32 = 60.0;
 const CAPTION_CH: f32 = 5.8;
 /// A header narrower than this has its controls closer together.
 const NARROW: f32 = 560.0;
+/// What the audio input is called among a helper's inputs (see `app::sing`).
+const AUDIO_INPUT: &str = "audio input";
 /// How long the live display keeps what was played after the keys went up.
 pub const LINGER: std::time::Duration = std::time::Duration::from_millis(1200);
 /// The rows a default view shows: an octave and its top note, three to spare on each side.
@@ -257,6 +259,8 @@ impl Tangents {
             }
             RollMsg::Input(which) => {
                 self.view.popup = None;
+                // A device chosen: no longer the audio input's notes.
+                self.sing_msg(super::sing::SingMsg::Input(t, false));
                 let mut tracks = self.projects.meta.tracks.clone();
                 let mut s = settings::of(&tracks, t);
                 s.midi_in = which;
@@ -618,7 +622,7 @@ impl Tangents {
             out.push((t.0, self.headed(Some(t), self.roll_header(t, folded, unit), unit)));
             // The recording helper under the header, as wide as the lane (as an audio track's).
             if self.roll_rec.open == Some(t) {
-                natural += super::audio_view::HELPER_H;
+                natural += self.roll_helper_h(t);
                 let (left, w) = super::audio_view::helper_span(unit);
                 let rest = (unit + crate::model::viewport::TAIL - left - w).max(0.0);
                 out.push((t.0, row![space().width(left), container(self.roll_rec_helper(t)).width(w), space().width(rest)].into()));
@@ -919,7 +923,11 @@ impl Tangents {
         let id = t.0;
         let popup = if rec { crate::state::Popup::RollRecInput(id) } else { crate::state::Popup::RollInput(id) };
         let chosen = self.settings_of(t).midi_in;
+        // (In the recording helper the audio input is one of them, see `sing`.)
+        let listens = rec && !self.is_drum_track(t);
+        let sings = listens && self.roll_sings(t);
         let words = match chosen.as_deref() {
+            _ if sings => AUDIO_INPUT.to_string(),
             None => "all inputs".to_string(),
             Some("") => "no input".to_string(),
             Some(p) => p.to_lowercase(),
@@ -942,15 +950,13 @@ impl Tangents {
                 entries.push((format!("{} · not connected", c.to_lowercase()), Some(c.clone())));
             }
             entries.push(("none".into(), Some(String::new())));
+            let item = |label: String, on: bool, m: Message| button(text(label).type_size(theme::TEXT_SM)).padding([5, 10]).width(Length::Fill).style(theme::menu_item(on)).on_press(m);
             for (label, v) in entries {
-                let on = v == chosen;
-                col = col.push(
-                    button(text(label).type_size(theme::TEXT_SM))
-                        .padding([5, 10])
-                        .width(Length::Fill)
-                        .style(theme::menu_item(on))
-                        .on_press(Message::OnRoll(id, RollMsg::Input(v))),
-                );
+                let on = v == chosen && !sings;
+                col = col.push(item(label, on, Message::OnRoll(id, RollMsg::Input(v))));
+            }
+            if listens {
+                col = col.push(item(AUDIO_INPUT.into(), sings, Message::Sing(super::sing::SingMsg::Input(id, true))));
             }
             menu::panel(container(col))
         });

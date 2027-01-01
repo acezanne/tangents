@@ -519,6 +519,39 @@ pub struct MidiRec {
     /// A drum track's hits recorded hard on the grid (off: their played timing kept as offsets).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub drum_grid: bool,
+    /// The take is of notes heard in the audio input, not of what the MIDI devices play (see
+    /// `app::sing`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub audio: bool,
+    /// How the audio input is heard as notes, there and on the canvas.
+    #[serde(skip_serializing_if = "Sing::is_default")]
+    pub sing: Sing,
+}
+
+/// How a voice or an instrument on the audio input is heard as notes (see `app::sing`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sing {
+    /// The input channel (0: the first).
+    pub channel: usize,
+    /// A bass line (else a lead), as the extraction's two kinds.
+    pub bass: bool,
+    /// Octaves up or down (none: auto, a bass line into c2-b2, a lead as it is).
+    pub octave: Option<i8>,
+    /// The level a note is struck at (dBFS).
+    pub gate_db: i32,
+}
+
+impl Default for Sing {
+    fn default() -> Self {
+        Sing { channel: 0, bass: false, octave: None, gate_db: -36 }
+    }
+}
+
+impl Sing {
+    fn is_default(&self) -> bool {
+        *self == Sing::default()
+    }
 }
 
 /// The grain length a one-shot stretches with unless it has its own, in milliseconds.

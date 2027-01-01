@@ -38,6 +38,11 @@ pub struct Round {
     pub inst: usize,
     pub notes: Vec<Played>,
     pub strikes: Vec<Strike>,
+    /// The notes heard in the audio input, one at a time: read again while they come in, and put
+    /// in place then (see `app::sing`).
+    pub sung: Vec<Played>,
+    /// Which round it is, for them (0: none yet).
+    pub id: u64,
 }
 
 /// A strike of a key held to repeat (see `app::note_repeat`): its pitch, its tick, the grid it
@@ -51,12 +56,13 @@ pub struct Strike {
 
 impl Round {
     pub fn is_empty(&self) -> bool {
-        self.notes.is_empty() && self.strikes.is_empty()
+        self.notes.is_empty() && self.strikes.is_empty() && self.sung.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.notes.clear();
         self.strikes.clear();
+        self.sung.clear();
     }
 }
 

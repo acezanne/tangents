@@ -182,10 +182,10 @@ fn in_a_short_canvas_the_left_handles_give_way_to_the_list() {
     assert!(s.right.1 - 16.0 >= 10.0 && s.right.1 + 16.0 <= 140.0, "{s:?}");
 }
 
-/// In the window: a little over the mute and solo of the list's first row, with any number of
+/// In the window: a little over the rec button over the list's mute and solo, with any number of
 /// instruments; the right ‖ level with the left one.
 #[test]
-fn in_the_window_the_handles_stand_just_over_the_mute_and_solo() {
+fn in_the_window_the_handles_stand_just_over_the_rec_button() {
     use iced::advanced::widget::{Id, Operation};
     #[derive(Default)]
     struct Seen(Vec<iced::Rectangle>, Vec<(Which, iced::Rectangle)>);
@@ -194,7 +194,7 @@ fn in_the_window_the_handles_stand_just_over_the_mute_and_solo() {
             operate(self);
         }
         fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
-            if id == Some(&Id::new(crate::app::canvas_list::CELL_ID)) {
+            if id == Some(&Id::new(crate::app::canvas_list::REC_ID)) {
                 self.0.push(bounds);
             }
             for w in [Which::Left, Which::Canvas, Which::Right] {

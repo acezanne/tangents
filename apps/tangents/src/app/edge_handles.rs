@@ -12,8 +12,8 @@
 //!   The left one, like the = below, sits on the track headers' fold chevrons' axis
 //!   (`theme::CHEVRON_X` from the canvas' left), as the roll's buttons and the canvas list's
 //!   mute do.
-//! - **= left of the canvas**, under the ‖, both a little above the instruments' list's mute and
-//!   solo (see `canvas_list`; where a short canvas has no room over it for both the ‖ gives way,
+//! - **= left of the canvas**, under the ‖, both a little above the instruments' list with its
+//!   rec button (see `canvas_list`; where a short canvas has no room over it for both the ‖ gives way,
 //!   the right one doing the same; then the =): dragging it up zooms the canvas in (taller line
 //!   spacing), down out, as the vertical slider in the corner does, but for the canvas alone: its
 //!   own factor on top of the slider's (`View::canvas_v`), the drums' and piano roll lanes' rows
@@ -265,8 +265,10 @@ impl Tangents {
             let (hw, hh) = lie.size();
             boxes.iter().all(|p| (p.0 - at.0).abs() > hw / 2.0 + BOX_CLEAR || (p.1 - at.1).abs() > hh / 2.0 + BOX_CLEAR)
         };
-        let left = s.left.filter(|at| clear(*at, Lie::Upright));
-        let canvas = s.canvas.filter(|at| clear(*at, Lie::Lying));
+        // (The left ones' place is the "audio to notes" panel's while it is open.)
+        let free = !self.sing.on_canvas();
+        let left = s.left.filter(|at| free && clear(*at, Lie::Upright));
+        let canvas = s.canvas.filter(|at| free && clear(*at, Lie::Lying));
         // (The bar buttons, shown over it, too.)
         let six = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h)).2;
         let reach = edge_handle::HIT_H / 2.0 + TOGGLE_CLEAR;

@@ -116,6 +116,10 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("roll_record.rs", "controls::group(", 1, "ui only: a recording's replace or add"),
     ("roll_take.rs", "controls::group(", 1, "owner decision: a piano roll take's loop or play through"),
     ("roll_take.rs", "controls::stepper(", 1, "owner decision: a piano roll take's window"),
+    ("sing.rs", "controls::group(", 1, "settings: audio to notes: a lead or a bass line sung"),
+    ("sing.rs", "group_padded(", 1, "settings: audio to notes: the octave the notes heard are moved by"),
+    ("sing.rs", "controls::stepper(", 1, "settings: audio to notes: the input channel heard"),
+    ("sing.rs", "fader::view(", 1, "settings: audio to notes: the input's level a note is struck at"),
     ("tips.rs", "controls::group(", 1, "owner decision: drum variation (the tips panel)"),
     (
         "audio_view.rs",

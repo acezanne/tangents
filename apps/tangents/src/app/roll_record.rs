@@ -21,7 +21,8 @@
 //! with where the timeline was and marked where the loop went round, so the take runs straight
 //! on while the arrangement loops under it. The track takes its MIDI input's devices and the
 //! computer keyboard (see `crate::midi_rec::pick`); the sustain pedal lengthens the notes, and no
-//! controller is kept.
+//! controller is kept. Or, chosen as its input, the notes heard in the audio input (see
+//! `app::sing`): the lane, the picks and what is kept are the same.
 
 use super::{Message, Tangents};
 use crate::midi_rec;
@@ -40,7 +41,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// How long a stopped take waits for the audio thread to say it has written everything down.
-const CAPTURE_WAIT: Duration = Duration::from_millis(300);
+pub(super) const CAPTURE_WAIT: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RollRecMsg {
@@ -88,6 +89,9 @@ pub struct RollRec {
     pub take: Option<RollTake>,
     /// A quiet word in the helper: why a take did not start.
     pub note: Option<String>,
+    /// A take to start from another input once the last one's pass is written down, and when the
+    /// wait for the audio thread gives up (see `app::sing`).
+    pub(super) again: Option<(TrackId, Instant)>,
     /// Tests: the pass's events come from here, and the timeline's position (none: the
     /// player's).
     pub test_events: Option<Vec<RecordedMidi>>,
@@ -166,6 +170,10 @@ impl Tangents {
         } else {
             self.edit_roll(t);
         }
+        let sings = self.roll_sings(t);
+        if sings {
+            self.sing_take(t)?;
+        }
         if !self.player.is_playing() && self.rec.fake_clock.is_none() {
             self.toggle_play();
         }
@@ -183,6 +191,9 @@ impl Tangents {
         let origin = self.studio.ticks_at(start) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let add = if drums { !self.midi_rec_of(t).drum_replace } else { self.midi_rec_of(t).add };
         self.rec_lane_begin(t, true, origin, add);
+        if sings {
+            self.sing_take_at(0.0);
+        }
         if drums {
             self.drum_take_began();
         }
@@ -209,6 +220,7 @@ impl Tangents {
     /// The take called off: the pass ends, nothing is kept (the lane is the caller's).
     pub(super) fn cancel_roll_take(&mut self) {
         let Some(take) = self.roll_rec.take.take() else { return };
+        self.sing_take_off();
         if take.stopping.is_none() {
             let pass = self.audition.feed().end_pass();
             self.player.end_recording(pass);
@@ -219,6 +231,9 @@ impl Tangents {
     /// a key still down lasting until timeline sample `now` (on the same count).
     pub(super) fn take_played(&self, take: &RollTake, events: &[RecordedMidi], now: i64) -> (Vec<rec_take::Played>, usize) {
         let t = take.track;
+        if self.roll_sings(t) {
+            return (self.sing_played(take.start, now), 0);
+        }
         let app = self.audition.port();
         let channel = self.studio.audition_channel(t).saturating_sub(1);
         let input = self.settings_of(t).midi_in;
@@ -247,8 +262,28 @@ impl Tangents {
         }
     }
 
+    /// Starts the take of `RollRec::again` when it may.
+    pub(super) fn roll_take_again(&mut self) {
+        let Some((t, until)) = self.roll_rec.again else { return };
+        if self.roll_rec.open != Some(t) || self.roll_rec.take.is_some() {
+            self.roll_rec.again = None;
+            return;
+        }
+        let feed = self.audition.feed();
+        if feed.pass_owed() {
+            if Instant::now() < until {
+                return;
+            }
+            // The audio thread never said (no device running).
+            feed.forgive_passes();
+        }
+        self.roll_rec.again = None;
+        self.roll_rec.note = self.start_roll_take(t).err();
+    }
+
     /// Every tick: a take's events collected and shown in its lane, its stop and its handing over.
     pub(super) fn roll_rec_tick(&mut self) {
+        self.roll_take_again();
         let Some(take) = &self.roll_rec.take else { return };
         if self.roll_plan() != take.plan {
             self.rec_lane_fail("the tempo or the arrangement changed: take cancelled");
@@ -264,7 +299,9 @@ impl Tangents {
         }
         if let Some((pass, until)) = stopping {
             let feed = self.audition.feed();
-            if feed.captured(pass) || Instant::now() >= until {
+            // (The audio input is later than the transport: its last notes waited for.)
+            let in_now = feed.captured(pass) && !self.roll_rec.take.as_ref().is_some_and(|t| self.roll_sings(t.track));
+            if in_now || Instant::now() >= until {
                 let confirmed = feed.captured(pass);
                 self.finish_roll_capture(confirmed);
             }
@@ -277,6 +314,9 @@ impl Tangents {
         }
         self.take_hears();
         let beat = self.rec_lane_beat();
+        if self.roll_rec.take.as_ref().is_some_and(|t| self.roll_sings(t.track)) {
+            self.sing_take_at(beat);
+        }
         if self.roll_rec.take.as_ref().is_some_and(|t| self.is_drum_track(t.track)) {
             self.drum_capture_tick(beat);
             return;
@@ -309,9 +349,11 @@ impl Tangents {
             self.finish_drum_capture(&take, confirmed);
             return;
         }
+        self.sing_take_ends();
         let spb = self.samples_per_beat().max(1.0);
         let end = self.rec.lane.as_ref().map_or(0.0, |l| l.cap.end());
         let (played, gaps) = self.take_played(&take, &take.events, take.start + (end * spb).round() as i64);
+        self.sing_take_off();
         let ticks = |s: i64| self.studio.ticks_at(s);
         let mut notes: Vec<(NoteKey, u8)> =
             played.iter().map(|p| (NoteKey { pitch: take.pitch_heard(p.start, p.pitch), start: ticks(p.start), length: (ticks(p.end) - ticks(p.start)).max(1) }, p.velocity)).collect();
@@ -431,10 +473,17 @@ impl Tangents {
 }
 
 impl Tangents {
+    /// The height of instrument track `t`'s recording helper: a row more while it hears the audio
+    /// input.
+    pub(super) fn roll_helper_h(&self, t: TrackId) -> f32 {
+        use super::audio_view::{HELPER_GAP, HELPER_H, HELPER_ROW_H};
+        HELPER_H + if self.roll_sings(t) { HELPER_ROW_H + HELPER_GAP } else { 0.0 }
+    }
+
     /// The recording helper of piano roll instrument `t`, under its header: the input and add
     /// or replace with the take's words, then the take's lane.
     pub(super) fn roll_rec_helper(&self, t: TrackId) -> Element<'_, Message> {
-        use super::audio_view::{HELPER_GAP, HELPER_H, HELPER_PAD, HELPER_ROW_H, label};
+        use super::audio_view::{HELPER_GAP, HELPER_PAD, HELPER_ROW_H, label};
         let id = t.0;
         let add = self.midi_rec_of(t).add;
         let m = |a: bool| Message::RollRec(RollRecMsg::Add(id, a));
@@ -442,8 +491,9 @@ impl Tangents {
         let mode = crate::ui::audio_header::tip(mode, "replace mutes the track's notes while it records; add keeps them playing and merges the take in");
         let words = self.rec_words(t, self.roll_rec.note.as_deref());
         let first = row![label("input"), self.input_chooser(t, true), mode, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
-        let body = column![first, self.rec_lane_view(t)].spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
-        container(body).height(HELPER_H).width(Length::Fill).clip(true).style(theme::secondary_card).into()
+        let sung = self.roll_sings(t).then(|| self.sing_row(t, theme::track_ink(self.roll_color(t))));
+        let body = column![first].push(sung).push(self.rec_lane_view(t)).spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
+        container(body).height(self.roll_helper_h(t)).width(Length::Fill).clip(true).style(theme::secondary_card).into()
     }
 }
 

@@ -120,6 +120,7 @@ mod note_clip;
 mod note_links;
 mod note_repeat;
 mod shape_clip;
+pub mod sing;
 pub(crate) mod shape_panel;
 mod new_mix;
 mod os_color;
@@ -566,6 +567,8 @@ pub enum Message {
     MarginRelease,
     /// The rounds' tip by the canvas' play strip (see `margin_play`).
     Strip(margin_play::StripMsg),
+    /// Notes heard in the audio input (see `sing`).
+    Sing(sing::SingMsg),
     /// The hover tooltip's and selection panel's controls (see `tips`).
     Tip(tips::TipMsg),
     /// Physics tangents and the matrix's physics transformer (see `physics`).
@@ -778,6 +781,8 @@ pub struct Tangents {
     /// Recording: the helper, the input, a take on its way.
     rec: record::RecState,
     roll_rec: roll_record::RollRec,
+    /// Notes heard in the audio input (see `sing`).
+    sing: sing::Sing,
     take_drag: roll_take::TakeDrag,
     part_drag: Option<parts::PartDrag>,
     /// The pass of each long part the roll shows (see `parts`).
@@ -1616,6 +1621,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
         // Autorepeat (see `autorepeat::look_autorepeat`): `autorepeat:<drums|canvas|roll|tab>`.
         _ if name.starts_with("autorepeat:") => return app.look_autorepeat(&name["autorepeat:".len()..]),
         // The canvas' play strip (see `margin_play::look_strip`): `strip:<play|rounds|kept>`.
+        _ if name.starts_with("sing:") => return app.look_sing(&name["sing:".len()..]),
         _ if name.starts_with("strip:") => return app.look_strip(&name["strip:".len()..]),
         // Wrap-around drawing (see `wrap_draw::look_wrap`): `wrap:<draw|done>`.
         _ if name.starts_with("wrap:") => return app.look_wrap(&name["wrap:".len()..]),
@@ -2331,6 +2337,7 @@ impl Tangents {
             rec: record::RecState::default(),
             header: loop_region::HeaderState::default(),
             roll_rec: roll_record::RollRec::default(),
+            sing: sing::Sing::default(),
             take_drag: roll_take::TakeDrag::default(),
             part_drag: None,
             part_pages: std::collections::HashMap::new(),
@@ -2516,6 +2523,7 @@ impl Tangents {
         self.roll_live_tick();
         self.keys_follow();
         self.drum_rec_follow();
+        self.sing_follow();
         self.strip_follow();
         self.keys_publish();
         self.history_sync();
@@ -2810,6 +2818,10 @@ impl Tangents {
             Message::MarginPress => return self.margin_press(),
             Message::MarginRelease => self.margin_release(),
             Message::Strip(m) => self.strip_msg(m),
+            Message::Sing(m) => {
+                self.sing_msg(m);
+                self.sync();
+            }
             Message::Tip(m) => self.tip_msg(m),
             Message::Phys(m) => self.physics_msg(m),
             Message::Focus(on) => {
@@ -3004,6 +3016,8 @@ impl Tangents {
             ("audition", self.audition.busy()),
             // Its strikes go to the events lane as they fall.
             ("note repeat", self.keys_repeating()),
+            // Its level, and the notes as they come.
+            ("audio to notes", self.sing.listening()),
             ("key preview", self.preview_live()),
             ("chord panel", self.chord_panel_live()),
             ("chord sheet", self.super_waiting()),
