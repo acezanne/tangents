@@ -435,7 +435,7 @@ fn curves(f: &Formed, thin: f64, t: &Table) -> Curves {
 #[inline]
 fn dot(a: &[f32; NODES], b: &[f32; NODES]) -> f32 {
     let mut sum = [0.0f32; 8];
-    for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+    for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
         for (s, (a, b)) in sum.iter_mut().zip(a.iter().zip(b)) {
             *s += a * b;
         }
@@ -460,13 +460,12 @@ fn root(a: &mut Square, n: usize) {
 
 /// `b := L⁻¹ b`.
 fn under(l: &Square, b: &mut Square, n: usize) {
-    for i in 0..n {
+    for (i, l) in l.iter().enumerate().take(n) {
         let (above, row) = b.split_at_mut(i);
-        for (j, known) in above.iter().enumerate() {
-            let by = l[i][j];
+        for (known, by) in above.iter().zip(l) {
             row[0][..n].iter_mut().zip(&known[..n]).for_each(|(x, k)| *x -= by * k);
         }
-        row[0][..n].iter_mut().for_each(|x| *x /= l[i][i]);
+        row[0][..n].iter_mut().for_each(|x| *x /= l[i]);
     }
 }
 

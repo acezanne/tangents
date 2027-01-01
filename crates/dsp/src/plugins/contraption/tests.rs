@@ -664,3 +664,62 @@ fn an_exciter_held_strikes_on_the_beat() {
         }
     }
 }
+
+/// The hand on a cymbal strikes where it is, bounces as the first exciter does, and kept there goes on on the
+/// beat wherever it is moved to.
+#[test]
+fn the_hand_on_a_cymbal_bounces_and_goes_on() {
+    let mut c = PLATE;
+    c.bodies[0].kind = Kind::Cymbal;
+    c.exciters[0].rebound = 0.5;
+    let mut r = rig(c, SR, 1.0);
+    for (cc, v) in [(hand::X, 90), (hand::Y, 64), (hand::HARD, 110), (hand::KNOCK, 1)] {
+        r.midi(0, [0xB0, cc, v]);
+    }
+    run(&mut r, 0.4, SR, |_| 0.0);
+    let seen = r.reading();
+    assert!(seen.places >= 3, "{}", seen.places);
+    assert!(seen.struck[0].0.x > 0.6 && seen.struck[1].1 < seen.struck[0].1, "{:?}", seen.struck);
+    c.exciters[0].rebound = 0.0;
+    r.set(c, 0.0, 1.0);
+    run(&mut r, 1.0, SR, |_| 0.0);
+    let before = r.reading().places;
+    r.midi(0, [0xB0, hand::KEEP, 127]);
+    r.midi(0, [0xB0, hand::X, 20]);
+    run(&mut r, 1.1, SR, |_| 0.0);
+    let seen = r.reading();
+    assert_eq!(seen.places - before, 4, "eighths at 120");
+    assert!(seen.struck[before as usize % SEEN].0.x < 0.4, "where it was moved to");
+    r.midi(0, [0xB0, hand::KEEP, 0]);
+    run(&mut r, 1.0, SR, |_| 0.0);
+    assert_eq!(r.reading().places, seen.places);
+}
+
+/// A cymbal held between the fingers falls silent soon and stays dull however it is struck; let go, it rings.
+#[test]
+fn a_cymbal_grabbed_is_damped_until_it_is_let_go() {
+    let mut c = PLATE;
+    c.bodies[0].kind = Kind::Cymbal;
+    let tail = |hold: &[(f32, u8)]| {
+        let mut r = rig(c, SR, 1.0);
+        set_off(&mut r);
+        run(&mut r, 0.1, SR, |_| 0.0);
+        for (seconds, on) in hold {
+            r.midi(0, [0xB0, hand::HOLD, *on]);
+            run(&mut r, *seconds, SR, |_| 0.0);
+        }
+        // Struck again, whatever holds it.
+        let left = rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]);
+        for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::KNOCK, 2)] {
+            r.midi(0, [0xB0, cc, v]);
+        }
+        run(&mut r, 0.25, SR, |_| 0.0);
+        (left, rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]))
+    };
+    let (rings, struck) = tail(&[(0.3, 0)]);
+    let (held, dull) = tail(&[(0.3, 127)]);
+    let (_, free) = tail(&[(0.3, 127), (0.1, 0)]);
+    assert!(held < 0.01 * rings, "{held} {rings}");
+    assert!(dull < 0.05 * struck, "{dull} {struck}");
+    assert!(free > 0.5 * struck, "{free} {struck}");
+}

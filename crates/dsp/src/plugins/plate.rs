@@ -27,8 +27,8 @@ use super::contraption::formed::{Formed, POINTS};
 use super::contraption::presets::PLATE;
 use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
-    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, MANUALLY, MATERIALS, NOTES, Notes, PULSE, PULSES, Pickup, Rig, SENSES, Sense, Sensor, Spot, Stuff,
-    TIP_NAMES, Transducer,
+    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, MANUALLY, MATERIALS, NOTES, Notes, PULSE, PULSES, Pickup, Rig, SENSES, Sense, Sensor,
+    Spot, Stuff, TIP_NAMES, Transducer,
 };
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
@@ -602,8 +602,10 @@ mod tests {
             _ => PLATE_PARAMS[i].default,
         };
         let was = contraption(two);
-        for (i, p) in
-            PLATE_PARAMS.iter().enumerate().filter(|(_, p)| !["level", "mix", "pitch", "pulse"].contains(&p.id) && !super::super::contraption::is_link(p.id))
+        for (i, p) in PLATE_PARAMS
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !["level", "mix", "pitch", "pulse"].contains(&p.id) && !super::super::contraption::is_link(p.id))
         {
             let other = if two(i) == p.min { p.max } else { p.min };
             assert_ne!(contraption(|k| if k == i { other } else { two(k) }), was, "{}", p.id);

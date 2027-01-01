@@ -38,6 +38,8 @@ pub const DETAIL_MAX: usize = 1536;
 /// The sources' numbers: the transducer ([`SHAKEN`]), the exciters from [`FIRST`], the hand.
 const FIRST: usize = 1;
 const HAND: usize = 3;
+/// What can bounce: the exciters, then the hand's stick, which is pushed as the first exciter is.
+const STICKS: usize = EXCITERS + 1;
 /// Strikes under way at once.
 const PULSES: usize = 24;
 /// The samples between two changes of the config: as many as one is gone over to in.
@@ -61,6 +63,8 @@ const SWAY_EDGE: f64 = 5.0;
 /// The loss a full felt pad adds, a second; a hand on the body; a note let go at `release` 1.
 const PAD: f64 = 300.0;
 const HAND_ON: f64 = 260.0;
+/// What a cymbal held between the fingers loses more a second: it is still in a fifth of one.
+const GRABBED: f64 = 40.0;
 const LET_GO: f64 = 420.0;
 /// How a quiet sound is told from none.
 const QUIET: f32 = 1.0e-9;
@@ -126,11 +130,13 @@ pub struct Machine {
     frame: Box<Frame>,
     voices: Box<[Voice; VOICES]>,
     pulses: [Pulse; PULSES],
-    /// The exciters on their way back down, how hard each is pushed, and how hard each has landed
+    /// The exciters and the hand's stick on their way back down, how hard each is pushed, and how hard each has landed
     /// again since that was last asked.
-    bounces: [Option<Bounce>; EXCITERS],
+    bounces: [Option<Bounce>; STICKS],
     rebound: [f32; EXCITERS],
     landed: [f32; EXCITERS],
+    /// The stick in the hand as it last struck.
+    stick: Exciter,
     count: u64,
     turn: usize,
     semitones: f64,
@@ -183,9 +189,10 @@ impl Machine {
             frame: Box::new(Frame::new()),
             voices: Box::new(std::array::from_fn(|_| Voice::default())),
             pulses: [Pulse::default(); PULSES],
-            bounces: [None; EXCITERS],
+            bounces: [None; STICKS],
             rebound: [0.0; EXCITERS],
             landed: [0.0; EXCITERS],
+            stick: Exciter::NONE,
             count: 0,
             turn: 0,
             semitones: 0.0,
@@ -243,7 +250,7 @@ impl Machine {
             v.note = None;
         });
         self.pulses = [Pulse::default(); PULSES];
-        self.bounces = [None; EXCITERS];
+        self.bounces = [None; STICKS];
         self.landed = [0.0; EXCITERS];
         self.sway.clear();
     }
@@ -644,11 +651,13 @@ impl Machine {
     fn voice_for(&mut self, note: Option<u8>, pulled: [f64; 2]) -> usize {
         let tuned = self.frame.tuned.is_some();
         let i = if tuned { self.take(|v| v.note == note) } else { 0 };
+        let grabbed = if self.hushed && self.round() { GRABBED } else { 0.0 };
         let v = &mut self.voices[i];
-        let fresh = !v.active || v.note != note || v.damp > 0.0;
+        let fresh = !v.active || v.note != note || v.damp != grabbed;
         v.note = note.filter(|_| tuned);
         v.held = v.note.is_some();
-        v.damp = 0.0;
+        // (A cymbal that is held stays held, whatever strikes it.)
+        v.damp = grabbed;
         v.hz = v.note.map(|n| 440.0 * 2f64.powf((f64::from(n) - 69.0) / 12.0));
         if fresh || v.pulled != pulled {
             v.pulled = pulled;
@@ -696,9 +705,14 @@ impl Machine {
         let (body, tip) = (c.exciters[0].at.body.or_else(|| c.bodies.iter().position(|b| b.kind != Kind::None)), c.exciters[0].tip);
         let (at, strength) = (Spot { body, x, y }, f32::from(velocity.min(127)) / 127.0);
         self.by_hand(Way::Strike, at, tip, strength);
+        self.see_at(at, strength);
+        true
+    }
+
+    /// Struck at `at` by something else than the pointer itself: told in the reading.
+    pub fn see_at(&mut self, at: Spot, strength: f32) {
         self.seen.struck[self.seen.places as usize % SEEN] = (at, strength);
         self.seen.places = self.seen.places.wrapping_add(1);
-        true
     }
 
     /// A kept knock: struck at the place its note has or, by an exciter's own note, that exciter set
@@ -717,7 +731,7 @@ impl Machine {
         self.build_now();
         if self.c.exciters.get(e).is_some_and(|x| x.way != Way::None && self.c.there(&x.at)) {
             self.exciters([e == 0, e == 1], None, velocity);
-            self.hushed = false;
+            self.hushed &= self.round();
         }
     }
 
@@ -754,7 +768,7 @@ impl Machine {
     }
 
     pub fn all_off(&mut self) {
-        self.bounces = [None; EXCITERS];
+        self.bounces = [None; STICKS];
         for i in 0..VOICES {
             if let Some(note) = self.voices[i].note.filter(|_| self.voices[i].held) {
                 self.note_off(note);
@@ -780,19 +794,34 @@ impl Machine {
         self.weigh_source(HAND);
         let lean = (f64::from(at.y) - 0.5) * std::f64::consts::PI;
         let voice = self.voice_for(None, [lean.cos(), lean.sin()]);
-        let exciter = Exciter { way, at, tip, weight: 0.5, force: 1.0, rebound: 0.0 };
-        self.hit(Hit { source: HAND, exciter, strength: f64::from(strength.clamp(0.0, 1.0)), voice, wait: 0 });
-        self.hushed = false;
+        // (A cymbal is played with the first exciter's own stick.)
+        let weight = if self.round() { self.c.exciters[0].weight } else { 0.5 };
+        let exciter = Exciter { way, at, tip, weight, force: 1.0, rebound: 0.0 };
+        let strength = f64::from(strength.clamp(0.0, 1.0));
+        self.hit(Hit { source: HAND, exciter, strength, voice, wait: 0 });
+        self.stick = exciter;
+        self.bounces[EXCITERS] = (way == Way::Strike).then(|| Bounce::off(strength, tip, voice, self.voices[voice].note));
+        self.hushed &= self.round();
+    }
+
+    /// Whether it is a cymbal, which a hand holds by its rim: for as long as it does, softer than it stops a stick.
+    fn round(&self) -> bool {
+        self.c.bodies[0].kind == Kind::Cymbal
     }
 
     /// A hand laid on the contraption (or taken off).
     pub fn hush(&mut self, on: bool) {
         self.hushed = on;
-        if on {
-            self.bounces = [None; EXCITERS];
-        }
-        for v in self.voices.iter_mut().filter(|v| on && v.active && v.note.is_none()) {
-            v.damp = HAND_ON;
+        let round = self.round();
+        // (A cymbal let go rings on with what is left of it, its notes too.)
+        for v in self.voices.iter_mut().filter(|v| v.active && if round { on || v.damp == GRABBED } else { on && v.note.is_none() }) {
+            v.damp = if !round {
+                HAND_ON
+            } else if on {
+                GRABBED
+            } else {
+                0.0
+            };
             v.retune(&self.frame, self.semitones);
         }
     }
@@ -828,21 +857,26 @@ impl Machine {
     /// The exciters that bounce go on for the next `n` samples: each that lands strikes where it is now, at its sample.
     fn bounce(&mut self, n: usize) {
         let span = n as f64 * self.dt;
-        for e in 0..EXCITERS {
-            let (Some(mut b), exciter) = (self.bounces[e].take(), self.c.exciters[e]) else { continue };
+        for e in 0..STICKS {
+            let exciter = self.c.exciters.get(e).copied().unwrap_or(self.stick);
+            let Some(mut b) = self.bounces[e].take() else { continue };
             // (Another note has taken the voice it bounced on, or there is nothing left to land on.)
             let (note, active, pulled) = (self.voices[b.voice].note, self.voices[b.voice].active, self.voices[b.voice].pulled);
             if note != b.note || note.is_some() && !active || exciter.way != Way::Strike || !self.c.there(&exciter.at) {
                 continue;
             }
-            let down = f64::from(self.rebound[e]);
+            let down = f64::from(self.rebound.get(e).copied().unwrap_or(self.rebound[0]));
             let mut at = 0.0;
             let goes_on = loop {
                 let Some(land) = b.fly(span - at, down, f64::from(exciter.weight), exciter.tip) else { break b.flies(down) };
                 at += land.after;
                 let voice = if active { b.voice } else { self.voice_for(None, pulled) };
                 self.hit(Hit { source: FIRST + e, exciter, strength: land.strength, voice, wait: (at / self.dt) as u32 });
-                self.landed[e] = self.landed[e].max(land.strength as f32);
+                if let Some(landed) = self.landed.get_mut(e) {
+                    *landed = landed.max(land.strength as f32);
+                } else {
+                    self.see_at(exciter.at, land.strength as f32);
+                }
             };
             self.bounces[e] = goes_on.then_some(b);
         }
@@ -989,7 +1023,7 @@ impl Machine {
         }
         self.fade = (self.fade + by * n as f32).min(1.0);
         if self.hushed {
-            self.bank.hush((-HAND_ON * self.dt * n as f64).exp() as f32);
+            self.bank.hush((-if self.round() { GRABBED } else { HAND_ON } * self.dt * n as f64).exp() as f32);
         }
     }
 

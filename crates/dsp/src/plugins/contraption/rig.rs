@@ -19,7 +19,7 @@
 //! above 0 is a hand laid on it; after [`hand::WITH`] a knock is an exciter set off. They are
 //! tg-pop's numbers, and a few more.
 //!
-//! **Held** ([`hand::HELD`]): an exciter held goes on striking, as hard as the last knock was, on the beats
+//! **Held** ([`hand::HELD`], the hand itself [`hand::KEEP`]): an exciter held goes on striking, as hard as the last knock was, on the beats
 //! [`Rig::set_pulse`] says, each at its very sample: while the host plays on the song's own lines, and stopped
 //! from the knock on in the song's tempo ([`Rig::transport`]).
 
@@ -48,6 +48,8 @@ pub mod hand {
     pub const WITH: u8 = 28;
     /// The exciters held down, a bit each (1: the first, 2: the second).
     pub const HELD: u8 = 29;
+    /// The hand itself goes on striking where it is (over 0), as an exciter held does.
+    pub const KEEP: u8 = 30;
 }
 
 /// Events waiting at most.
@@ -96,8 +98,8 @@ pub struct Rig {
     /// Whether the hand is on this device and not on another of the track's.
     mine: bool,
     last: [u8; 2],
-    /// The exciters held: how hard, and when each struck last (samples on `clock`).
-    held: [Option<(u8, f64)>; EXCITERS],
+    /// The exciters held, then the hand: how hard, and when each struck last (samples on `clock`).
+    held: [Option<(u8, f64)>; EXCITERS + 1],
     pulse: f64,
     song: Transport,
     /// The samples played, and how far into the block it is.
@@ -134,7 +136,7 @@ impl Rig {
             with: 0,
             mine: true,
             last: [0; 2],
-            held: [None; EXCITERS],
+            held: [None; EXCITERS + 1],
             pulse: PULSE_QUARTERS[PULSE],
             song: Transport::default(),
             clock: 0.0,
@@ -157,7 +159,7 @@ impl Rig {
     pub fn prepare(&mut self, sample_rate: f32, channels: usize, c: Contraption, level_db: f32, mix: f32) {
         let sr = sane_sr(sample_rate);
         self.sr = f64::from(sr);
-        self.held = [None; EXCITERS];
+        self.held = [None; EXCITERS + 1];
         self.ch = sane_channels(channels);
         self.cut = 1.0 - (-TAU * RUMBLE / f64::from(sr)).exp();
         for s in [&mut self.level, &mut self.mix, &mut self.width] {
@@ -337,8 +339,14 @@ impl Rig {
                 if let Some((hard, last)) = self.held.get_mut(e).and_then(Option::as_mut) {
                     *last = self.clock + self.now as f64;
                     let hard = *hard;
-                    self.machine.trigger(e, hard);
-                    self.machine.see([e == 0, e == 1], hard);
+                    if e < EXCITERS {
+                        self.machine.trigger(e, hard);
+                        self.machine.see([e == 0, e == 1], hard);
+                    } else {
+                        let strength = f32::from(hard) / 127.0;
+                        self.machine.by_hand(Way::Strike, self.under(), self.tip(), strength);
+                        self.machine.see_at(self.under(), strength);
+                    }
                 }
             }
             Ev::Bend(semitones) => self.all(|m| m.bend(semitones)),
@@ -350,7 +358,7 @@ impl Rig {
         let share = f32::from(value.min(127)) / 127.0;
         match cc {
             hand::DEVICE => self.mine = value == hand::INSTRUMENT,
-            hand::X..=hand::HOLD | hand::BODY | hand::WITH | hand::HELD if !self.mine => {}
+            hand::X..=hand::HOLD | hand::BODY | hand::WITH | hand::HELD | hand::KEEP if !self.mine => {}
             hand::X => self.aim[0] = pop::aim_of(value),
             hand::Y => self.aim[1] = pop::aim_of(value),
             hand::HARD => self.hard = share,
@@ -361,8 +369,7 @@ impl Rig {
                 if let (true, Some(e)) = (struck, self.with.checked_sub(1)) {
                     self.machine.trigger(e, self.velocity());
                 } else if struck {
-                    let at = Spot::on(self.body, 0.5 + 0.5 * self.aim[0], 0.5 + 0.5 * self.aim[1]);
-                    self.machine.by_hand(Way::Strike, at, self.tip(), self.hard);
+                    self.machine.by_hand(Way::Strike, self.under(), self.tip(), self.hard);
                 }
                 self.last[1] = value;
             }
@@ -372,15 +379,19 @@ impl Rig {
                 }
                 self.last[0] = value;
             }
-            hand::HOLD => self.machine.hush(value > 0),
+            hand::HOLD => self.all(|m| m.hush(value > 0)),
+            hand::KEEP => {
+                let now = (self.velocity(), self.clock + self.now as f64);
+                self.held[EXCITERS] = (value > 0).then(|| self.held[EXCITERS].unwrap_or(now));
+            }
             hand::HELD => {
                 let now = (self.velocity(), self.clock + self.now as f64);
-                for (e, held) in self.held.iter_mut().enumerate() {
+                for (e, held) in self.held.iter_mut().enumerate().take(EXCITERS) {
                     *held = (value >> e & 1 == 1).then(|| held.unwrap_or(now));
                 }
             }
             120 => {
-                self.held = [None; EXCITERS];
+                self.held = [None; EXCITERS + 1];
                 self.all(Machine::reset);
             }
             121 => {
@@ -393,6 +404,11 @@ impl Rig {
         }
     }
 
+    /// Where the hand is.
+    fn under(&self) -> Spot {
+        Spot::on(self.body, 0.5 + 0.5 * self.aim[0], 0.5 + 0.5 * self.aim[1])
+    }
+
     /// How hard the hand knocks, as a note would.
     fn velocity(&self) -> u8 {
         (self.hard * 127.0).round().clamp(1.0, 127.0) as u8
@@ -400,13 +416,13 @@ impl Rig {
 
     /// The beats of the next `frames` samples that fall to the exciters held.
     fn beats(&mut self, frames: usize) {
-        if self.held == [None; EXCITERS] {
+        if self.held == [None; EXCITERS + 1] {
             return;
         }
         let tempo = if self.song.tempo.is_finite() && self.song.tempo > 0.0 { self.song.tempo } else { TEMPO };
         // (A beat in samples, and the first of them from here on.)
         let step = self.pulse * 60.0 / tempo * self.sr;
-        for e in 0..EXCITERS {
+        for e in 0..self.held.len() {
             let Some((_, last)) = self.held[e] else { continue };
             let since = last - self.clock;
             let first = if self.song.playing {
