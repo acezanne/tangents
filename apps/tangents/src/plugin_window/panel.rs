@@ -324,7 +324,11 @@ impl Window {
             if two {
                 col = col.push(caption(name));
             }
-            col = col.push(self.choice("material", ids[0])).push(self.slide("weight", ids[1])).push(self.slide("force", ids[2])).push(self.slide("rebound", ids[3]));
+            col = col
+                .push(self.choice("material", ids[0]))
+                .push(self.slide("weight", ids[1]))
+                .push(self.slide("force", ids[2]))
+                .push(self.slide("rebound", ids[3]));
         }
         if self.plate.bodies[0].kind == Kind::Cymbal {
             col = col.push(self.choice("held", "pulse"));
@@ -404,7 +408,7 @@ impl Window {
             .push(bar_line("pickups", self.switch("pickups", 120.0)))
             .push(notes)
             .push(calm)
-            .push(quiet("knock · click a spring · drag · scroll"))
+            .push(quiet(crate::app::contraption::how(&self.plate)))
             .wrap()
             .vertical_spacing(6);
         let rest = Column::new().spacing(4).push(heads.wrap().vertical_spacing(4)).push(last);

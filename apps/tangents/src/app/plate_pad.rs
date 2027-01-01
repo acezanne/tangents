@@ -29,7 +29,8 @@
 //! - a stick up goes in to the bell and down out to the rim, left and right turn round the cymbal, the way a
 //!   clock's hand goes for the right. With snap back all the way up is the middle, all the way down the rim
 //!   and all the way across half a turn;
-//! - the sticks pressed, the d-pad and the touchpad do what they do on the sheet, and a right trigger brings in
+//! - the touchpad pressed grabs it, which damps it until it is let go (snap back has its switch in the panel);
+//! - the sticks pressed and the d-pad do what they do on the sheet, and a right trigger brings in
 //!   the second exciter as the right bumper does.
 //!
 //! What a bumper strikes while it is held is kept in the events lane on its very beat.
@@ -107,8 +108,9 @@ struct Push {
     last: Instant,
     /// Where it was last written (what a lane's points are replaced from while playing).
     written: Option<i64>,
-    /// The undo steps there were before it.
+    /// The undo steps there were before it, and whether its own is open still as it ends.
     steps: usize,
+    open: bool,
 }
 
 /// A cymbal's exciters held down by their bumpers.
@@ -116,13 +118,21 @@ struct Push {
 struct Down {
     seat: Seat,
     on: [bool; EXCITERS],
-    /// When each struck last, and the song's beat number there (playing).
-    last: [(Instant, i64); EXCITERS],
+    beats: [Beat; EXCITERS],
+}
+
+/// When something held struck last, and the number of the song's line it was at (while it plays).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Beat {
+    last: Instant,
+    line: i64,
 }
 
 #[derive(Debug, Default)]
 pub struct PlatePad {
     down: Option<Down>,
+    /// The cymbal the touchpad holds.
+    grabs: Option<Seat>,
     /// Which triggers are off their rest.
     pulled: [bool; EXCITERS],
     push: Option<Push>,
@@ -146,6 +156,8 @@ pub(crate) struct Pushed {
     /// How far the triggers are pulled, and whether the bumpers are down.
     pub triggers: [f32; EXCITERS],
     pub down: [bool; EXCITERS],
+    /// Whether the touchpad is pressed.
+    pub grab: bool,
     /// It is a cymbal that is played.
     pub round: bool,
     /// Whether the d-pad is held up or down.
@@ -266,7 +278,8 @@ pub(crate) fn pushes(hub: &crate::controls::Hub, pad: &str, since: u64, tap: f32
     let moves = |id: &str| what.iter().any(|(i, v)| *v != 0.0 && (*i == id || round && MOVED[..4].contains(&id) && i.starts_with(&id[..8])));
     let what = what.iter().copied().filter(|(id, _)| moves(id)).collect();
     let down = [PadButton::LeftShoulder, PadButton::RightShoulder].map(|button| at(PadInput::Button { button }) >= 0.5);
-    Pushed { what, right: far, held: up != down_, triggers, down, round }
+    let grab = at(PadInput::Button { button: PadButton::Touchpad }) >= 0.5;
+    Pushed { what, right: far, held: up != down_, triggers, down, grab, round }
 }
 
 impl Tangents {
@@ -279,7 +292,10 @@ impl Tangents {
 
     /// Whether a stick or a trigger is moving something, or a bumper is held (frames wanted).
     pub(super) fn plate_pad_moving(&self) -> bool {
-        self.contraption.pad.push.is_some() || self.contraption.pad.down.is_some()
+        self.contraption.pad.push.is_some()
+            || self.contraption.pad.down.is_some()
+            || self.contraption.pad.grabs.is_some()
+            || self.contraption.playing.is_some()
     }
 
     /// Whether the plate at `seat` is a cymbal.
@@ -335,6 +351,10 @@ impl Tangents {
             PadButton::DPadLeft | PadButton::DPadRight => con(ConMsg::PadNext(seat, MATERIAL, button == PadButton::DPadRight)),
             PadButton::DPadUp | PadButton::DPadDown => {
                 self.contraption.pad.tap = if button == PadButton::DPadUp { TAP } else { -TAP };
+                Some(Vec::new())
+            }
+            PadButton::Touchpad if self.plate_pad_round(seat) => {
+                self.plate_pad_grab(Some(seat));
                 Some(Vec::new())
             }
             PadButton::Touchpad => Some(vec![Message::PadMap(PadMapMsg::Spring(seat.ch, seat.slot.unwrap_or(INST_SLOT)))]),
@@ -394,10 +414,12 @@ impl Tangents {
         let holds = on.as_ref().map(|(seat, _)| *seat).filter(|_| pushed.round);
         out.extend(self.plate_pad_hits(holds, &pushed));
         self.plate_pad_hold(holds, pushed.down, now);
+        self.plate_pad_grab(holds.filter(|_| pushed.grab));
         let seat = on.map(|(seat, _)| seat).filter(|_| !pushed.what.is_empty());
         // Everything at rest (or another plate's turn): what snaps back is back, and the step ends.
         if let Some(mut p) = self.contraption.pad.push.take_if(|p| Some(p.seat) != seat) {
             self.contraption.pad.tap = 0.0;
+            p.open = self.studio.engine.merge_key() == Some(p.key.as_str());
             if p.moves.let_go(self.plate_pad_snaps(p.seat)) {
                 out.push(self.plate_pad_msg(p.seat, &p.moves.at, XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }));
             }
@@ -415,6 +437,7 @@ impl Tangents {
                 last: now.checked_sub(FIRST).unwrap_or(now),
                 written: None,
                 steps: self.studio.engine.undo_history().len(),
+                open: false,
             },
         };
         // Its step was closed under it (an undo, another control's edit): on from what is there now.
@@ -461,53 +484,74 @@ impl Tangents {
     /// The device told which exciters are held, and what they have struck on its beats since the last tick
     /// kept in the events lane.
     fn plate_pad_hold(&mut self, seat: Option<Seat>, down: [bool; EXCITERS], now: Instant) {
-        let (was, last) = match &self.contraption.pad.down {
-            Some(d) => (Some((d.seat, d.on)), d.last),
-            None => (None, [(now, 0); EXCITERS]),
-        };
-        let want = seat.filter(|_| down.contains(&true)).map(|seat| (seat, down));
-        if let Some((old, _)) = was.filter(|(old, _)| want.is_none_or(|(seat, _)| seat != *old)) {
-            self.plate_pad_held(old, [false; EXCITERS]);
+        let mut was = self.contraption.pad.down.take();
+        let want = seat.filter(|_| down.contains(&true));
+        if let Some(old) = was.take_if(|old| want != Some(old.seat)) {
+            self.plate_pad_held(old.seat, [false; EXCITERS]);
         }
-        let Some((seat, on)) = want else {
-            self.contraption.pad.down = None;
-            return;
-        };
-        let was = was.filter(|(old, _)| *old == seat).map(|(_, on)| on);
-        if was != Some(on) {
-            self.plate_pad_held(seat, on);
+        let Some(seat) = want else { return };
+        let fresh = self.beat_at(Some(seat), now);
+        let on = was.as_ref().map_or([false; EXCITERS], |w| w.on);
+        if on != down {
+            self.plate_pad_held(seat, down);
         }
-        let step = self.plate_pad_pulse(seat);
-        let (song, beats) = (self.sec_playing().then(|| self.sec_beat() / step), self.studio.bpm() / 60.0 / step);
-        let line = song.map_or(0, |s| s.floor() as i64);
-        let mut last = last;
-        for (e, last) in last.iter_mut().enumerate().filter(|(e, _)| on[*e]) {
-            if was.is_none_or(|was| !was[e]) {
-                *last = (now, line);
-                continue;
-            }
-            // How many steps ago the beat was, if there was one since.
-            let since = now.saturating_duration_since(last.0).as_secs_f64() * beats;
-            let ago = match song {
-                Some(s) => (line != last.1).then(|| s - s.floor()).filter(|ago| since - ago >= SAME),
-                None => (since >= 1.0).then(|| since - since.floor()),
-            };
-            last.1 = line;
-            let Some(ago) = ago else { continue };
-            last.0 = now.checked_sub(Duration::from_secs_f64((ago / beats.max(1e-6)).min(1.0))).unwrap_or(now);
-            if self.con_whose_project()
+        let mut beats = was.map_or([fresh; EXCITERS], |w| w.beats);
+        for (e, beat) in beats.iter_mut().enumerate().filter(|(e, _)| down[*e]) {
+            if !on[e] {
+                *beat = fresh;
+            } else if let Some(ago) = self.beat_due(Some(seat), beat, now)
+                && self.con_whose_project()
                 && let (Some(t), Ok(e)) = (self.studio.channel_track(seat.ch), u8::try_from(e))
             {
-                self.events_knock(t, seat.slot, EXCITER_NOTE + e, (STRIKE * 127.0).round() as u8, ago * step);
+                self.events_knock(t, seat.slot, EXCITER_NOTE + e, (STRIKE * 127.0).round() as u8, ago);
             }
         }
-        self.contraption.pad.down = Some(Down { seat, on, last });
+        self.contraption.pad.down = Some(Down { seat, on: down, beats });
+    }
+
+    /// A strike `now` of what is held on the plate at `seat`, for [`Self::beat_due`].
+    pub(super) fn beat_at(&self, seat: Option<Seat>, now: Instant) -> Beat {
+        let line = self.sec_playing().then(|| (self.sec_beat() / self.plate_pad_pulse(seat)).floor() as i64);
+        Beat { last: now, line: line.unwrap_or(0) }
+    }
+
+    /// Whether what is held struck on the device's pulse since `beat`, which then is that strike: how many
+    /// quarter notes ago it did.
+    pub(super) fn beat_due(&self, seat: Option<Seat>, beat: &mut Beat, now: Instant) -> Option<f64> {
+        let step = self.plate_pad_pulse(seat);
+        let a_second = (self.studio.bpm() / 60.0 / step).max(1e-6);
+        let since = now.saturating_duration_since(beat.last).as_secs_f64() * a_second;
+        let ago = if self.sec_playing() {
+            let at = self.sec_beat() / step;
+            let line = at.floor() as i64;
+            let new = std::mem::replace(&mut beat.line, line) != line;
+            new.then(|| at - at.floor()).filter(|ago| since - ago >= SAME)
+        } else {
+            (since >= 1.0).then(|| since - since.floor())
+        }?;
+        beat.last = now.checked_sub(Duration::from_secs_f64(ago / a_second)).unwrap_or(now);
+        Some(ago * step)
     }
 
     /// The time between two strikes of a held exciter of the plate at `seat`, quarter notes.
-    fn plate_pad_pulse(&self, seat: Seat) -> f64 {
-        let which = self.con_info(seat).map_or(PULSE, |info| self.con_value(seat, info, "pulse").round().max(0.0) as usize);
+    fn plate_pad_pulse(&self, seat: Option<Seat>) -> f64 {
+        let which = seat
+            .and_then(|seat| Some((seat, self.con_info(seat)?)))
+            .map_or(PULSE, |(seat, info)| self.con_value(seat, info, "pulse").round().max(0.0) as usize);
         PULSE_QUARTERS.get(which).copied().unwrap_or(PULSE_QUARTERS[PULSE])
+    }
+
+    /// The touchpad's hand holds the cymbal at `seat` (none: it lets go).
+    fn plate_pad_grab(&mut self, seat: Option<Seat>) {
+        if seat == self.contraption.pad.grabs {
+            return;
+        }
+        for (seat, hand) in [(self.contraption.pad.grabs, Hand::Drop), (seat, Hand::Grab)] {
+            if let Some((seat, t)) = seat.and_then(|seat| Some((seat, self.studio.channel_track(seat.ch)?))) {
+                self.con_send(t, seat.slot, hand);
+            }
+        }
+        self.contraption.pad.grabs = seat;
     }
 
     fn plate_pad_held(&mut self, seat: Seat, on: [bool; EXCITERS]) {
@@ -534,11 +578,12 @@ impl Tangents {
             XyInput::Drag { .. } => self.plate_pad_write(),
             XyInput::End => {
                 let push = self.contraption.pad.push.take();
-                let open = push.as_ref().is_some_and(|p| self.studio.engine.merge_key() == Some(p.key.as_str()));
                 self.studio.end_gesture();
-                // Triggers that only bounced a stick changed nothing: no step to undo is left of them.
-                if let Some(p) = push.filter(|p| open && !self.movement.taking() && self.studio.engine.undo_history().len() > p.steps)
-                    && p.moves.at.iter().all(|(id, _)| REBOUND.contains(id) && !self.con_automated(p.seat, id))
+                // On a cymbal all is back where it was (triggers that only bounced a stick): no step to undo is
+                // left of it.
+                if let Some(p) = push.filter(|p| p.open && !self.movement.taking() && self.studio.engine.undo_history().len() == p.steps + 1)
+                    && self.plate_pad_round(p.seat)
+                    && !p.moves.at.iter().any(|(id, _)| self.con_automated(p.seat, id))
                     && p.moves.is_home()
                 {
                     let r = self.studio.undo().map(|_| ());

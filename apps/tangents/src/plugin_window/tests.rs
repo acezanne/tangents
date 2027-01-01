@@ -291,6 +291,38 @@ mod pad {
         assert!(fake.value("exciters") >= 0.5, "the second exciter is there");
     }
 
+    /// On a cymbal the triggers are the rebound and strike, a held bumper is told to the device, and the sticks
+    /// go in and out.
+    #[test]
+    fn on_a_cymbal_the_pad_is_played_as_in_the_app() {
+        let (fake, mut w, mut now) = played();
+        fake.set("body", 1.0);
+        ticks(&mut w, &mut now, 2);
+        let size = fake.value("size");
+        let pull = |value| PadEvent::Trigger { pad: PAD.into(), side: Side::Left, value };
+        w.pad_feed(vec![pull(1.0)]);
+        ticks(&mut w, &mut now, 3);
+        assert!(fake.peak() > 1e-3, "it struck");
+        assert_eq!((fake.value("exciter1_rebound"), fake.value("size")), (1.0, size));
+        w.pad_feed(vec![pull(0.0)]);
+        ticks(&mut w, &mut now, 2);
+        assert_eq!(fake.value("exciter1_rebound"), 0.0);
+        let button = |pressed| vec![PadEvent::Button { pad: PAD.into(), button: PadButton::LeftShoulder, pressed }];
+        w.pad_feed(button(true));
+        ticks(&mut w, &mut now, 2);
+        assert!(w.pad_holds()[0]);
+        w.pad_feed(button(false));
+        ticks(&mut w, &mut now, 2);
+        assert!(!w.pad_holds()[0]);
+        let touch = |pressed| vec![PadEvent::Button { pad: PAD.into(), button: PadButton::Touchpad, pressed }];
+        w.pad_feed(touch(true));
+        ticks(&mut w, &mut now, 3);
+        assert!(w.pad_grabs() && !w.pad_snaps(), "the touchpad grabs it");
+        w.pad_feed(touch(false));
+        ticks(&mut w, &mut now, 1);
+        assert!(!w.pad_grabs());
+    }
+
     #[test]
     fn the_d_pad_goes_through_the_plates_materials_round_and_round() {
         let (fake, mut w, mut now) = played();

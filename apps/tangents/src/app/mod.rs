@@ -3478,6 +3478,7 @@ impl Tangents {
         for m in self.pad_keys_tick() {
             tasks.push(self.update(m));
         }
+        self.con_play_tick(now);
         // And what one pushes about on a tg-plate (see `plate_pad`).
         for m in self.plate_pad_tick(now) {
             tasks.push(self.update(m));

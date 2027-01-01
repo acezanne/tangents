@@ -95,7 +95,15 @@ fn what_is_struck_moves_and_comes_to_rest() {
     }
 }
 
-fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, ()> {
+/// What a view told.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Did {
+    Hand(Hand),
+    Mark,
+    Push(i8),
+}
+
+fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, Did> {
     let contraption = PRESETS[1].contraption;
     let t = contraption.transducer.at;
     View {
@@ -113,8 +121,9 @@ fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, ()> {
         room: [0.0; 4],
         back: Color::BLACK,
         eye: None,
-        on_hand: |_| (),
-        on_mark: Box::new(|_, _| ()),
+        on_hand: Did::Hand,
+        on_mark: Box::new(|_, _| Did::Mark),
+        on_push: Box::new(|dir, _| Did::Push(dir)),
     }
 }
 
@@ -236,4 +245,57 @@ fn a_drag_goes_by_the_pointer_whatever_the_moves_event_says() {
     let (same, doubled) = (dragged(to), dragged(Point::new(2.0 * to.x, 2.0 * to.y)));
     assert_ne!(same, State::default().view.camera.pan, "the drag moved the view");
     assert_eq!(same, doubled);
+}
+
+/// A place close to it that is not on it.
+fn beside(v: &View<Did>) -> Point {
+    let (l, cam) = (Layout::of(&v.contraption), first());
+    let mut down = (0..450).map(|y| Point::new(700.0, y as f32)).filter(|p| is_near(&l, &cam, bounds(), *p));
+    down.find(|p| !v.cymbal_at(&cam, bounds(), *p)).expect("room over it")
+}
+
+/// A cymbal is played where the pointer is on it: struck and held, its stick pushed by the wheel, grabbed by
+/// the right button, the two hands apart. With cmd or ctrl held the pointer moves the view there, as it does
+/// beside it.
+#[test]
+fn a_cymbal_is_played_with_the_mouse_and_cmd_moves_the_view_over_it() {
+    use iced::widget::shader::Program;
+    use mouse::Button::{Left, Right};
+    let mut v = View { handles: Vec::new(), ..watched(ContraptionReading::default(), false) };
+    v.contraption.bodies[0].kind = Kind::Cymbal;
+    let on = |at| seen_from_home(&v.contraption, bounds(), 0, at);
+    let (here, there, beside) = (on([0.5, 0.8]), on([0.7, 0.6]), beside(&v));
+    assert!(!v.cymbal_at(&first(), bounds(), beside));
+    let mut state = State::default();
+    let home = |s: &State| (s.view.camera.yaw, s.view.camera.pitch) == (first().yaw, first().pitch);
+    let mut told = |state: &mut State, e: mouse::Event, p: Point| {
+        v.update(state, &iced::Event::Mouse(e), bounds(), mouse::Cursor::Available(p)).and_then(|a| a.into_inner().0)
+    };
+    let to = |position| mouse::Event::CursorMoved { position };
+    let wheel = |y| mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0.0, y } };
+    let (down, up) = (mouse::Event::ButtonPressed, mouse::Event::ButtonReleased);
+
+    let Some(Did::Hand(Hand::Play { body: 0, at, .. })) = told(&mut state, down(Left), here) else { panic!("struck") };
+    assert!((at[0] - 0.5).abs() < 0.03 && (at[1] - 0.8).abs() < 0.03, "{at:?}");
+    let Some(Did::Hand(Hand::Aim { at, .. })) = told(&mut state, to(there), there) else { panic!("it goes along") };
+    assert!((at[0] - 0.7).abs() < 0.03 && (at[1] - 0.6).abs() < 0.03, "{at:?}");
+    assert!(matches!(told(&mut state, wheel(1.0), there), Some(Did::Push(d)) if d > 0), "up is more");
+    assert_eq!(told(&mut state, down(Right), there), Some(Did::Hand(Hand::Grab)));
+    assert_eq!(told(&mut state, up(Left), there), Some(Did::Hand(Hand::Rest)));
+    assert!(matches!(told(&mut state, wheel(-1.0), there), Some(Did::Push(d)) if d < 0));
+    assert_eq!(told(&mut state, up(Right), beside), Some(Did::Hand(Hand::Drop)), "wherever it is let go");
+    assert!(home(&state), "the view was left alone");
+
+    let drag = |state: &mut State, told: &mut dyn FnMut(&mut State, mouse::Event, Point) -> Option<Did>, from: Point| {
+        let to_ = Point::new(from.x + 60.0, from.y);
+        [told(state, down(Left), from), told(state, to(to_), to_), told(state, up(Left), to_), told(state, wheel(1.0), to_)]
+    };
+    assert_eq!(drag(&mut state, &mut told, beside), [None; 4]);
+    assert!(!home(&state), "beside it the view turns");
+    for held in [keyboard::Modifiers::LOGO, keyboard::Modifiers::CTRL] {
+        let mut state = State::default();
+        let _ = v.update(&mut state, &iced::Event::Keyboard(keyboard::Event::ModifiersChanged(held)), bounds(), mouse::Cursor::Unavailable);
+        assert_eq!(drag(&mut state, &mut told, here), [None; 4], "{held:?}");
+        assert!(!home(&state), "{held:?}: over it too");
+    }
 }

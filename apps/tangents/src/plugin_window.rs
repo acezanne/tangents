@@ -18,9 +18,10 @@
 //! long in being taken (the host's main thread, which draws it, has its hands full) is ticked
 //! less often: the window is never what keeps its host from its own work.
 
-use crate::app::contraption::PlateTab;
+use crate::app::contraption::{PUSHED, PlateTab};
 use crate::ui::contraption3d::{self, Hand, Handle};
 use crate::ui::controls;
+use crate::ui::knob::KnobInput;
 use crate::ui::place_pad::Mark;
 use crate::ui::theme;
 use crate::ui::xy::{self, XyInput};
@@ -237,6 +238,7 @@ impl Window {
                 back: theme::background(),
                 eye: None,
                 on_hand: Msg::Hand,
+                on_push: Box::new(|dir, fine| Msg::Panel(panel::PanelMsg::Fade(PUSHED, KnobInput::Step { dir, fine }))),
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
             })
         } else {
@@ -344,6 +346,17 @@ fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
         Hand::Trigger { exciter, strength } => {
             vec![(hand::WITH, u8::try_from(exciter + 1).unwrap_or(0)), (hand::HARD, share(strength)), (hand::KNOCK, n)]
         }
+        Hand::Play { body: b, at, strength } => vec![
+            (hand::WITH, 0),
+            (hand::BODY, body(b)),
+            (hand::X, aim(at[0])),
+            (hand::Y, aim(at[1])),
+            (hand::HARD, share(strength)),
+            (hand::KNOCK, n),
+            (hand::KEEP, 127),
+        ],
+        Hand::Aim { body: b, at } => vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1]))],
+        Hand::Rest => vec![(hand::KEEP, 0)],
         Hand::Held { on, strength } => vec![(hand::HARD, share(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
         Hand::Twang { body: b, at, strength } => {
             vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, share(strength)), (hand::PLUCK, n)]

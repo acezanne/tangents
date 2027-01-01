@@ -460,7 +460,7 @@ fn the_bar_lies_under_the_sheet() {
     // The bar takes what is pressed on it: no knock.
     let bar = bar_of(&mut l);
     assert!(bar.y > low - 1.0, "{bar:?} under {low}");
-    l.step(&format!("click={},{}", bar.center_x(), bar.y + 4.0)).unwrap();
+    l.step(&format!("click={},{}", bar.x + 4.0, bar.center_y())).unwrap();
     assert_eq!(l.app.contraption.sent, 0, "the bar's, not the sheet's");
     assert_eq!(l.app.studio.engine.undo_history().len(), undo, "nor the arrangement's");
     assert!(l.app.con_seat().is_some());
@@ -791,4 +791,38 @@ fn a_view_of_a_device_since_gone_does_not_float() {
     a.projects.meta.floating = Some(Floating { slot: Some(9), ..left });
     a.float_again();
     assert_eq!((a.contraption.open, a.pop.open), (None, None));
+}
+
+/// A cymbal played with the mouse, in the app: what is held goes on striking, each strike kept; the wheel moves
+/// the first exciter's rebound; put away under the hand, it is let go.
+#[test]
+fn a_cymbal_held_with_the_mouse_goes_on_and_the_wheel_is_the_rebound() {
+    for step in ["plate-open", "plate-fx-open"] {
+        let Some((mut l, mut d)) = look(step) else { return };
+        let seat = l.app.con_seat().unwrap();
+        l.app.con_set(seat, "t", &[("body", 1.0)]);
+        l.settle(&[]);
+        let _ = peak(&l, &mut d, 0.1);
+        let (p, q) = (seen(&l, 0, [0.6, 0.85]), seen(&l, 0, [0.7, 0.85]));
+        l.step(&format!("hold={},{},{},{}", p.x, p.y, q.x, q.y)).unwrap();
+        assert!(peak(&l, &mut d, 0.1) > 0.003, "{step}: struck");
+        let _ = peak(&l, &mut d, 2.0);
+        assert!(peak(&l, &mut d, 0.3) > 0.003, "{step}: and goes on");
+        let notes = l.app.events.body.notes.len();
+        let now = std::time::Instant::now();
+        (1..=30).for_each(|k| l.app.con_play_tick(now + std::time::Duration::from_millis(k * 20)));
+        assert!(l.app.events.body.notes.len() > notes, "{step}: kept");
+        l.step(&format!("wheel={},{},3", q.x, q.y)).unwrap();
+        assert!(set_of(&l.app, seat, PUSHED) > 0.0, "{step}: pushed");
+        l.step("rpress").unwrap();
+        assert!(l.app.contraption.grabbed.is_some() && l.app.contraption.playing.is_some(), "{step}: both hands");
+        l.step("rrelease").unwrap();
+        l.step("release").unwrap();
+        assert!(l.app.contraption.grabbed.is_none() && l.app.contraption.playing.is_none(), "{step}");
+
+        l.step(&format!("hold={},{},{},{}", p.x, p.y, q.x, q.y)).unwrap();
+        let _ = l.app.update(Message::Contraption(ConMsg::PopOut(seat)));
+        l.app.con_play_tick(std::time::Instant::now());
+        assert!(l.app.contraption.playing.is_none(), "{step}: put away");
+    }
 }

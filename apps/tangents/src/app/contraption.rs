@@ -20,8 +20,9 @@
 //! What floats and how it stands are kept with the project ([`Tangents::float_again`]); the tab and
 //! the bench's part shown and the name being typed are UI state only (not saved).
 
+use super::bind::{BoundEvent, BoundInput};
 use super::mixer::{MixMsg, Target};
-use super::plate_pad::PlatePad;
+use super::plate_pad::{Beat, PlatePad};
 use super::{Message, Tangents};
 use crate::contraptions::{self, Saved};
 use crate::model::matrix::Target as Axis;
@@ -38,13 +39,16 @@ use crate::ui::xy::XyInput;
 use iced::Element;
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, EXCITER_NOTE, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at};
+use soundcraft_dsp::plugins::contraption::{
+    Contraption, ContraptionReading, EXCITER_NOTE, Kind, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at,
+};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::pop::aim_value;
 use soundcraft_dsp::plugins::workshop::{self, WORKSHOP_ID};
 use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
 use std::path::Path;
+use std::time::Instant;
 
 /// Where a contraption stands: a channel's instrument (no slot), or one of its inserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +153,8 @@ pub enum ConMsg {
     Hand(Hand),
     /// A drag on one of its marks: the place it moves.
     Mark(&'static [&'static str; 2], XyInput),
+    /// The wheel over a cymbal: how hard the hand's stick is pushed back down, a step up or down.
+    Push(i8, bool),
     /// A choice of an insert set.
     Choose(Seat, &'static str, f32),
     /// The target icon of a sensor's reading (the sensor, the reading): pick mode for it, or out
@@ -204,6 +210,33 @@ pub enum Whose {
     Arrangement,
 }
 
+/// What the pointer does on tg-plate's model, in a line.
+pub(crate) fn how(plate: &Contraption) -> &'static str {
+    if plate.bodies[0].kind == Kind::Cymbal {
+        "on it: click hits, hold repeats · wheel: rebound · right button: damp\nbeside it, or with cmd or ctrl: drag, scroll"
+    } else {
+        "knock · click a spring · drag · scroll"
+    }
+}
+
+/// The seat of insert `slot` (or the instrument) of channel `ch`.
+fn slot_seat(ch: Option<Channel>, slot: Option<usize>) -> Option<Seat> {
+    ch.map(|ch| Seat { ch, slot })
+}
+
+/// What the wheel over a cymbal moves: the mouse strikes with the first exciter's stick.
+pub(crate) const PUSHED: &str = "exciter1_rebound";
+
+/// A hand that goes on striking a cymbal, as the device keeps its beat.
+#[derive(Debug)]
+pub(super) struct Playing {
+    on: (TrackId, Option<usize>),
+    body: usize,
+    at: [f32; 2],
+    strength: f32,
+    beat: Beat,
+}
+
 #[derive(Debug, Default)]
 pub struct ContraptionState {
     /// The track and slot whose contraption floats in the window.
@@ -226,6 +259,9 @@ pub struct ContraptionState {
     /// The plucks and knocks sent so far (each goes out with a value of its own: a controller
     /// that does not change does nothing).
     pub(super) sent: u8,
+    /// The hand that plays a cymbal on and on, and the one that holds it.
+    pub(super) playing: Option<Playing>,
+    pub(super) grabbed: Option<(TrackId, Option<usize>)>,
     /// tg-plate's gamepad.
     pub(super) pad: PlatePad,
     /// The sensor's reading pick mode finds a target for, while it does (see `sensors`).
@@ -440,6 +476,20 @@ impl Tangents {
                     self.con_hand(t, slot, h);
                 }
             }
+            ConMsg::Push(dir, fine) => {
+                if let Some(seat) = self.con_seat() {
+                    let m = seat.knob(PUSHED, KnobInput::Step { dir, fine });
+                    if self.contraption.whose != Whose::Project {
+                        let _ = self.handle(m);
+                    } else {
+                        let _ = self.hot_msg(super::hotspots::HotMsg::Via(seat.ch, Box::new(m)));
+                    }
+                    if let Some(info) = self.con_info(seat) {
+                        let now = (self.con_value(seat, info, PUSHED) * 100.0).round();
+                        self.status = Some((format!("rebound {now}%"), Instant::now()));
+                    }
+                }
+            }
             ConMsg::Mark(ids, input) => {
                 if let Some(seat) = self.con_seat() {
                     // (The room and a mixdown have one channel, always the inspected one.)
@@ -560,8 +610,14 @@ impl Tangents {
         self.report(r);
     }
 
-    /// What the hand did, to the device in `slot` of track `t` (its instrument: none).
+    /// What the pointer's hand did, to the device in `slot` of track `t` (its instrument: none).
     pub(super) fn con_hand(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+        self.con_holds(t, slot, h);
+        self.con_send(t, slot, h);
+    }
+
+    /// What a hand did, the pointer's or a gamepad's, sent to that device and kept.
+    pub(super) fn con_send(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
         let ch = self.studio.audition_channel(t);
         let device = slot.map_or(hand::INSTRUMENT, |s| u8::try_from(s).unwrap_or(hand::INSTRUMENT - 1).min(hand::INSTRUMENT - 1));
         self.contraption.sent = self.contraption.sent % 127 + 1;
@@ -581,6 +637,17 @@ impl Tangents {
                 (hand::KNOCK, n),
             ],
             Hand::Trigger { exciter: e, strength } => vec![(hand::WITH, exciter(e)), (hand::HARD, cc(strength)), (hand::KNOCK, n)],
+            Hand::Play { body: b, at, strength } => vec![
+                (hand::WITH, 0),
+                (hand::BODY, body(b)),
+                (hand::X, aim(at[0])),
+                (hand::Y, aim(at[1])),
+                (hand::HARD, cc(strength)),
+                (hand::KNOCK, n),
+                (hand::KEEP, 127),
+            ],
+            Hand::Aim { body: b, at } => vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1]))],
+            Hand::Rest => vec![(hand::KEEP, 0)],
             Hand::Held { on, strength } => vec![(hand::HARD, cc(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
             Hand::Twang { body: b, at, strength } => {
                 vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, cc(strength)), (hand::PLUCK, n)]
@@ -602,8 +669,48 @@ impl Tangents {
         }
         // (The events lane is the project's.)
         if project {
-            self.con_keep(t, slot, h);
+            self.con_struck(t, slot, h, 0.0);
         }
+    }
+
+    /// What the hand goes on doing after `h`, and where.
+    fn con_holds(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+        let beat = self.beat_at(slot_seat(self.channel_of_track(t), slot), Instant::now());
+        let c = &mut self.contraption;
+        match h {
+            Hand::Play { body, at, strength } => c.playing = Some(Playing { on: (t, slot), body, at, strength, beat }),
+            Hand::Aim { body, at } => {
+                if let Some(p) = &mut c.playing {
+                    (p.body, p.at) = (body, at);
+                }
+            }
+            Hand::Rest => c.playing = None,
+            Hand::Grab => c.grabbed = Some((t, slot)),
+            Hand::Drop => c.grabbed = None,
+            _ => {}
+        }
+    }
+
+    /// At each tick: what the hand struck on the device's beats is kept in the events lane; a hand whose
+    /// contraption was put away under it lets go.
+    pub(super) fn con_play_tick(&mut self, now: Instant) {
+        let open = self.contraption.open;
+        if let Some((t, slot)) = self.contraption.grabbed.filter(|on| Some(*on) != open) {
+            self.con_hand(t, slot, Hand::Drop);
+        }
+        let Some(mut p) = self.contraption.playing.take() else { return };
+        let (t, slot) = p.on;
+        if Some(p.on) != open {
+            self.con_hand(t, slot, Hand::Rest);
+            return;
+        }
+        let seat = slot_seat(self.channel_of_track(t), slot);
+        if let Some(ago) = self.beat_due(seat, &mut p.beat, now)
+            && self.con_whose_project()
+        {
+            self.con_struck(t, slot, Hand::Knock { body: p.body, at: p.at, strength: p.strength }, ago);
+        }
+        self.contraption.playing = Some(p);
     }
 
     /// Whether it is a contraption of the project's that is played.
@@ -614,10 +721,11 @@ impl Tangents {
     /// What the hand struck, kept in the events lane as the note it would be (see `events::notes`):
     /// a knock on the body exciter 1 is over, or an exciter set off. (What else there is to do with
     /// a contraption has no note.)
-    fn con_keep(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+    /// It struck `ago` beats ago.
+    fn con_struck(&mut self, t: TrackId, slot: Option<usize>, h: Hand, ago: f64) {
         let (note, strength) = match h {
             Hand::Trigger { exciter, strength } => (EXCITER_NOTE + u8::try_from(exciter).unwrap_or(0), strength),
-            Hand::Knock { body, at, strength } => {
+            Hand::Knock { body, at, strength } | Hand::Play { body, at, strength } => {
                 let on = self.con_seat().and_then(|s| self.con_now(s)).and_then(|(_, c)| c.exciters[0].at.body);
                 if on != Some(body) {
                     return;
@@ -626,7 +734,7 @@ impl Tangents {
             }
             _ => return,
         };
-        self.events_knock(t, slot, note, cc(strength), 0.0);
+        self.events_knock(t, slot, note, cc(strength), ago);
     }
 
     /// Escape puts the floating contraption away: whether it did.
@@ -700,6 +808,7 @@ impl Tangents {
         let track = self.studio.channel_track(seat.ch)?;
         let (plate, insert) = (info.id == PLATE_ID, seat.slot.is_some());
         let axes: Vec<_> = marks(&c, plate, insert).iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
+        let push = self.con_axes(seat, &[PUSHED]);
         let view = contraption3d::View {
             contraption: c,
             springs: !plate,
@@ -716,6 +825,11 @@ impl Tangents {
             back,
             eye: Some(&self.contraption.eye),
             on_hand: |h| Message::Contraption(ConMsg::Hand(h)),
+            on_push: Box::new(move |dir, fine| {
+                let apply = Some(Box::new(Message::Contraption(ConMsg::Push(dir, fine))));
+                let input = BoundInput::Knob(KnobInput::Step { dir, fine });
+                Message::Bound(Box::new(BoundEvent { axes: push.clone(), input, host: None, apply }))
+            }),
             on_mark: Box::new(move |i, input| match axes.get(i) {
                 Some((ids, axes)) => super::bind::mark_msg(axes.clone(), input, Message::Contraption(ConMsg::Mark(ids, input))),
                 None => Message::Contraption(ConMsg::Hand(Hand::Drop)),

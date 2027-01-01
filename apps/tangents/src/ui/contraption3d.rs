@@ -11,7 +11,12 @@
 //!   dragged along it: the same two parameters its pad moves. A right click on it is its pad's.
 //! - A press on an exciter's spring sets it off, as a note does, harder the faster the pointer came.
 //! - Beside the bodies a drag turns the view, a right or shift drag pans it, a double click goes
-//!   home.
+//!   home. With cmd or ctrl held all of that, and the wheel's nearer and farther, is done over them too.
+//!
+//! **A cymbal is played with the mouse** wherever the pointer is on it: a press strikes it there and, held,
+//! goes on striking on the device's pulse wherever the pointer is taken; the wheel is how hard the stick is
+//! pushed back down as it bounces (up: harder); the right button grabs it, which damps it for as long as it is
+//! held.
 //!
 //! The app round it and round its controls is dimmed as far as [`View::aura`] says, inside
 //! [`View::room`]. Its controls lie under it wherever it is turned or scaled to (see [`float`]). [`still`] is a small picture of it, and
@@ -59,16 +64,46 @@ pub enum Hand {
     /// Let go where it stood: nothing sounds.
     Drop,
     /// Struck body `body` at `at` (0 … 1 each way).
-    Knock { body: usize, at: [f32; 2], strength: f32 },
+    Knock {
+        body: usize,
+        at: [f32; 2],
+        strength: f32,
+    },
     /// Pulled a string there and let it go.
-    Twang { body: usize, at: [f32; 2], strength: f32 },
+    Twang {
+        body: usize,
+        at: [f32; 2],
+        strength: f32,
+    },
     /// Let go of a stick pulled `pull` along and across what it stands on (length 1 at most),
     /// held at `height` (0 … 1).
-    Pull { body: usize, pull: [f32; 2], height: f32 },
+    Pull {
+        body: usize,
+        pull: [f32; 2],
+        height: f32,
+    },
     /// Set exciter `exciter` off by its spring.
-    Trigger { exciter: usize, strength: f32 },
+    Trigger {
+        exciter: usize,
+        strength: f32,
+    },
+    /// Struck there as [`Hand::Knock`], and the hand stays: it goes on striking until [`Hand::Rest`].
+    Play {
+        body: usize,
+        at: [f32; 2],
+        strength: f32,
+    },
+    /// The hand that plays is over there now.
+    Aim {
+        body: usize,
+        at: [f32; 2],
+    },
+    Rest,
     /// Holds these exciters down, which go on striking as hard (a gamepad's bumpers; none: lets go).
-    Held { on: [bool; EXCITERS], strength: f32 },
+    Held {
+        on: [bool; EXCITERS],
+        strength: f32,
+    },
 }
 
 /// The widget: the contraption, what is placed on it, and what to say when the hand does something.
@@ -99,6 +134,8 @@ pub struct View<'a, M> {
     pub on_hand: fn(Hand) -> M,
     /// A drag on `handles[i]`, as its pad says one.
     pub on_mark: Box<dyn Fn(usize, XyInput) -> M + 'a>,
+    /// The wheel over a cymbal, so many of a knob's steps up or down, finely with shift held.
+    pub on_push: Box<dyn Fn(i8, bool) -> M + 'a>,
 }
 
 /// Where the view starts, and goes home to; how near and far the eye goes.
@@ -123,6 +160,9 @@ const MOST_STRUCK: u32 = 64;
 /// The floating view's key among the drawn ones (the small pictures have others).
 const FLOATING: u64 = 0;
 
+/// A notch of the wheel over a cymbal, in a knob's steps: from nothing to all of it in a turn or so.
+const PUSH: i8 = 3;
+
 /// What the hand has hold of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hold {
@@ -130,6 +170,8 @@ enum Hold {
     Stick { body: usize, height: f32, pull: [f32; 2] },
     /// `handles[i]`, on `body`, and where the pointer's sight last landed.
     Mark { i: usize, body: usize, last: Option<[f32; 2]> },
+    /// Cymbal `body`, struck on and on at `at`.
+    Cymbal { body: usize, at: [f32; 2] },
 }
 
 pub struct State {
@@ -145,6 +187,12 @@ pub struct State {
     last: Option<(Instant, Point)>,
     pace: f32,
     alt: bool,
+    /// Cmd or ctrl is held: the pointer moves the view, whatever it is over.
+    command: bool,
+    /// The right button holds a cymbal.
+    grabs: bool,
+    /// The wheel's turn not yet passed on.
+    wheel: f32,
     /// Where its controls lie within the view (set as they are laid out, see [`float`]).
     bar: Rectangle,
 }
@@ -168,6 +216,9 @@ impl Default for State {
             last: None,
             pace: 0.0,
             alt: false,
+            command: false,
+            grabs: false,
+            wheel: 0.0,
             bar: Rectangle::with_size(Size::ZERO),
         }
     }
@@ -332,6 +383,11 @@ impl<M> View<'_, M> {
                 state.sim.twang(&feel, body, at, strength);
                 Hand::Twang { body, at, strength }
             }
+            Kind::Cymbal => {
+                state.sim.knock(&feel, body, at, strength);
+                state.hold = Some(Hold::Cymbal { body, at });
+                Hand::Play { body, at, strength }
+            }
             _ => {
                 state.sim.knock(&feel, body, at, strength);
                 Hand::Knock { body, at, strength }
@@ -351,6 +407,13 @@ impl<M> View<'_, M> {
                 state.sim.hold(body, pull, height);
                 Some(Action::request_redraw().and_capture())
             }
+            Hold::Cymbal { body, at } => {
+                // (Off it, it goes on where it left.)
+                let now = scene::under(&l, &sight, NEAR).filter(|(b, now)| *b == body && *now != at);
+                let Some((_, at)) = now else { return Some(Action::capture()) };
+                state.hold = Some(Hold::Cymbal { body, at });
+                Some(Action::publish((self.on_hand)(Hand::Aim { body, at })).and_capture())
+            }
             Hold::Mark { i, body, last } => {
                 let now = scene::lands(&l, body, &sight).map(|h| h.at);
                 state.hold = Some(Hold::Mark { i, body, last: now.or(last) });
@@ -365,6 +428,7 @@ impl<M> View<'_, M> {
     fn let_go(&self, state: &mut State) -> Option<Action<M>> {
         let done = match state.hold.take()? {
             Hold::Mark { i, .. } => (self.on_mark)(i, XyInput::End),
+            Hold::Cymbal { .. } => (self.on_hand)(Hand::Rest),
             Hold::Stick { body, height, pull } => {
                 state.sim.release(body);
                 let far = (pull[0] * pull[0] + pull[1] * pull[1]).sqrt();
@@ -373,6 +437,53 @@ impl<M> View<'_, M> {
             }
         };
         Some(Action::publish(done).and_capture())
+    }
+
+    /// Whether a cymbal is at `p`, nothing placed on it nearer.
+    fn cymbal_at(&self, cam: &Camera, bounds: Rectangle, p: Point) -> bool {
+        let l = Layout::of(&self.contraption);
+        scene::under(&l, &sight(cam, bounds, p), NEAR).is_some_and(|(b, _)| self.contraption.bodies[b].kind == Kind::Cymbal)
+    }
+
+    /// The wheel and the right button on a cymbal, whatever else the hand does.
+    fn play(&self, state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
+        if let mouse::Event::ButtonReleased(mouse::Button::Right) = e {
+            return std::mem::take(&mut state.grabs).then(|| Action::publish((self.on_hand)(Hand::Drop)).and_capture());
+        }
+        let p = cursor.position_over(bounds).filter(|_| !state.command)?;
+        match e {
+            mouse::Event::ButtonPressed(mouse::Button::Right) if self.cymbal_at(&state.view.camera, bounds, p) => {
+                // (A right click on what is placed on it is its pad's menu.)
+                if state.hold.is_none() && self.handle_at(&Layout::of(&self.contraption), &state.view.camera, bounds, p).is_some() {
+                    return None;
+                }
+                state.grabs = true;
+                Some(Action::publish((self.on_hand)(Hand::Grab)).and_capture())
+            }
+            mouse::Event::WheelScrolled { delta }
+                if matches!(state.hold, Some(Hold::Cymbal { .. })) || self.cymbal_at(&state.view.camera, bounds, p) =>
+            {
+                let by = match *delta {
+                    // (With shift held some systems turn the wheel's way.)
+                    mouse::ScrollDelta::Lines { x, y } => {
+                        if y == 0.0 {
+                            x
+                        } else {
+                            y
+                        }
+                    }
+                    mouse::ScrollDelta::Pixels { x, y } => (if y == 0.0 { x } else { y }) / 16.0,
+                };
+                state.wheel = if state.wheel * by < 0.0 { by } else { state.wheel + by };
+                if state.wheel.abs() < 1.0 {
+                    return Some(Action::capture());
+                }
+                let dir = if state.wheel > 0.0 { PUSH } else { -PUSH };
+                state.wheel = 0.0;
+                Some(Action::publish((self.on_push)(dir, state.view.shift())).and_capture())
+            }
+            _ => None,
+        }
     }
 
     /// The exciters whose counts went from `old` to `now` are set off here.
@@ -432,6 +543,9 @@ impl<M> View<'_, M> {
             _ => None,
         };
         let e = moved.as_ref().unwrap_or(e);
+        if let Some(action) = self.play(state, e, bounds, cursor) {
+            return Some(action);
+        }
         match e {
             mouse::Event::CursorMoved { position } => {
                 state.moved(*position, now);
@@ -447,7 +561,7 @@ impl<M> View<'_, M> {
         }
         let l = Layout::of(&self.contraption);
         let over = cursor.position_over(bounds).filter(|p| is_near(&l, &state.view.camera, bounds, *p));
-        if let Some(p) = over {
+        if let Some(p) = over.filter(|_| !state.command) {
             match e {
                 mouse::Event::ButtonPressed(mouse::Button::Left) if !state.view.shift() => {
                     if let Some(action) = self.press(state, bounds, p, now) {
@@ -476,6 +590,7 @@ impl<M> shader::Program<M> for View<'_, M> {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
                 state.view.modifiers(*m);
                 state.alt = m.alt();
+                state.command = m.logo() || m.control();
                 None
             }
             iced::Event::Window(window::Event::RedrawRequested(now)) => self.redraw(state, *now),
@@ -508,6 +623,9 @@ impl<M> shader::Program<M> for View<'_, M> {
         let cam = &state.view.camera;
         let l = Layout::of(&self.contraption);
         let Some(p) = cursor.position_over(bounds).filter(|p| is_near(&l, cam, bounds, *p)) else { return state.view.interaction(|| false) };
+        if state.command {
+            return state.view.interaction(|| true);
+        }
         if self.spring_at(&l, cam, bounds, p).is_some() {
             return mouse::Interaction::Pointer;
         }

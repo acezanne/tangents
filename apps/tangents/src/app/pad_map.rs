@@ -175,7 +175,7 @@ pub static PLATE: Layout = Layout {
               l2 r2: smaller, bigger · d-pad: up down thicker, thinner, left right its material\n\
               touchpad press: what sticks, l2 and r2 move snaps back when let go, or stays\n\
               a cymbal: l1 r1: strike, held: on the beat · l2 r2: rebound, pulled alone they strike\n\
-              sticks: up to the bell, down to the rim, left right round it",
+              sticks: up to the bell, down to the rim, left right round it · touchpad press: damp",
     }),
 };
 

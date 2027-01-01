@@ -89,6 +89,7 @@ pub struct Pad {
     /// Which triggers are off their rest and which bumpers are held, on a cymbal.
     pulled: [bool; EXCITERS],
     down: [bool; EXCITERS],
+    grabs: bool,
     /// What it last chose ("plate: copper"), said in its section.
     said: Option<String>,
 }
@@ -165,6 +166,7 @@ impl Window {
             }
             PadButton::DPadLeft | PadButton::DPadRight => self.pad_next(MATERIAL, button == PadButton::DPadRight),
             PadButton::DPadUp | PadButton::DPadDown => self.pad.tap = if button == PadButton::DPadUp { TAP } else { -TAP },
+            PadButton::Touchpad if self.pad_round() => self.pad_grab(true),
             PadButton::Touchpad => self.pad.snap = !self.pad.snap,
             _ => {}
         }
@@ -190,9 +192,22 @@ impl Window {
         }
     }
 
+    /// Whether a cymbal is played.
+    fn pad_round(&self) -> bool {
+        self.link.value("body") >= 0.5
+    }
+
+    /// The touchpad holds the cymbal, or lets go of it.
+    fn pad_grab(&mut self, on: bool) {
+        if std::mem::replace(&mut self.pad.grabs, on) != on {
+            self.hand(if on { Hand::Grab } else { Hand::Drop });
+        }
+    }
+
     /// No gamepad any more: nothing is held, nothing pushed.
     fn pad_rest(&mut self) {
         self.pad_hold([false; EXCITERS]);
+        self.pad_grab(false);
         self.pad.pulled = [false; EXCITERS];
         self.pad_let_go();
     }
@@ -225,18 +240,19 @@ impl Window {
                 self.pad_press(button);
             }
         }
-        let mut pushed = pushes(&reader.hub, &pad, self.pad.since, self.pad.tap, self.plate.bodies[0].kind == Kind::Cymbal);
+        let mut pushed = pushes(&reader.hub, &pad, self.pad.since, self.pad.tap, self.pad_round());
         let second = pushed.round && pushed.triggers[1] > 0.0;
         if (pushed.right > 0.0 || second) && !self.pad_second(second || pushed.right >= BRING_IN) {
             pushed.what.retain(|(id, _)| !id.starts_with("exciter2"));
         }
         // A cymbal's triggers strike as they leave their rest, and its bumpers go on striking while they are held.
         let pulled = pushed.triggers.map(|t| pushed.round && t > 0.0);
-        for e in (0..EXCITERS).filter(|e| pulled[*e] && !self.pad.pulled[*e] && !pushed.down[*e]) {
+        let was = std::mem::replace(&mut self.pad.pulled, pulled);
+        for e in (0..EXCITERS).filter(|e| pulled[*e] && !was[*e] && !pushed.down[*e]) {
             self.pad_strike(e);
         }
-        self.pad.pulled = pulled;
         self.pad_hold(pushed.down.map(|d| d && pushed.round));
+        self.pad_grab(pushed.grab && pushed.round);
         if pushed.what.is_empty() {
             self.pad_let_go();
             return;
@@ -292,7 +308,7 @@ impl Window {
             };
             for line in plays.into_iter().chain([
                 "sticks pressed: the next head · d-pad: thicker, thinner, the plate's material",
-                "touchpad pressed: snap back (let go, all is back where it was)",
+                if round { "touchpad pressed: it is grabbed, and damped until you let go" } else { "touchpad pressed: snap back (let go, all is back where it was)" },
                 "to set up: connect the gamepad by cable or without, then switch it on here. the host may ask whether it may read game controllers. it plays every window it is on in, so keep it to one.",
             ]) {
                 col = col.push(quiet(line.to_string(), theme::text_faint()));
@@ -316,6 +332,15 @@ impl Window {
         if let Some(reader) = &self.pad.reader {
             reader.controls.lock().unwrap().step(0.016, Some(&mut fake));
         }
+    }
+
+    pub(super) fn pad_holds(&self) -> [bool; EXCITERS] {
+        self.pad.down
+    }
+
+    #[cfg(test)]
+    pub(super) fn pad_grabs(&self) -> bool {
+        self.pad.grabs
     }
 
     pub(super) fn pad_snaps(&self) -> bool {

@@ -423,7 +423,7 @@ impl Tangents {
             .padding([0, 7])
             .style(theme::menu_item(false))
             .on_press(Message::Contraption(ConMsg::Close));
-        let hint = if plate { "knock · click a spring · drag · scroll" } else { "knock or pull · drag · scroll" };
+        let hint = if plate { crate::app::contraption::how(&d.c) } else { "knock or pull · drag · scroll" };
         // (tg-plate's gamepad icon, here too: the panel may be folded away.)
         let pad = self.pad_icon(seat.ch, seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT));
         // (What the pointer does on the model: said by a small mark, not a line of its own.)
@@ -568,7 +568,7 @@ impl Tangents {
         let press = Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(seat.ch, slot));
         let switch = controls::toggle("snap back", device.snap, Some(press));
         let why = if self.plate_pad_round(seat) {
-            "gamepad: let go, the sticks bring the exciters back\nto where they were (or touchpad press)"
+            "gamepad: let go, the sticks bring the exciters back\nto where they were"
         } else {
             "gamepad: let go, the sticks and l2 r2 bring the exciters\nand the size back to where they were (or touchpad press)"
         };
