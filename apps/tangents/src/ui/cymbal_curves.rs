@@ -388,7 +388,7 @@ impl<M> Boxes<M> {
         let side = ((size.width - BIG - 8.0 + GAP) / IN_LINE as f32 - GAP).clamp(6.0, 0.5 * (BIG - GAP));
         let (line, col) = (k / IN_LINE, k % IN_LINE);
         let from = BIG + 8.0 + (side + GAP) * col as f32;
-        let x = if self.right { size.width - from - side } else { from };
+        let x = if self.right { (size.width - from - side).max(0.0) } else { from };
         Rectangle::new(Point::new(x, (side + GAP) * line as f32), Size::new(side, side))
     }
 

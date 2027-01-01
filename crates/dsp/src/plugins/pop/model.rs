@@ -159,7 +159,7 @@ pub static MATERIALS: [Material; 13] = [
     Material { name: "cork", stiffness: 0.02, density: 200.0, damping: 0.12 },
     // (What cymbals are made of: a fifth and a twelfth tin, two fifths zinc, an eighth nickel. How much they
     // lose is an estimate: the harder the alloy, the less.)
-    Material { name: "bell bronze", stiffness: 100.0, density: 8600.0, damping: 0.0004 },
+    Material { name: "bell bronze", stiffness: 100.0, density: 8600.0, damping: 0.0005 },
     Material { name: "light bronze", stiffness: 110.0, density: 8800.0, damping: 0.0007 },
     Material { name: "brass", stiffness: 103.0, density: 8440.0, damping: 0.0012 },
     Material { name: "nickel silver", stiffness: 125.0, density: 8700.0, damping: 0.0009 },

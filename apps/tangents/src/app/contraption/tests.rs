@@ -455,10 +455,12 @@ fn the_view_is_kept_in_the_prefs() {
 fn the_bar_lies_under_the_sheet() {
     let Some((mut l, _d)) = look("plate-open") else { return };
     let undo = l.app.studio.engine.undo_history().len();
-    // The lowest corner of the sheet, seen from home, and a point on the bar well under it.
+    // The lowest corner of the sheet, seen from home, and a point on the bar under it, beside its controls.
     let low = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|at| seen(&l, 0, at).y).into_iter().fold(0.0, f32::max);
     // The bar takes what is pressed on it: no knock.
-    l.step(&format!("click=640,{}", low + 60.0)).unwrap();
+    let bar = bar_of(&mut l);
+    assert!(bar.y > low - 1.0, "{bar:?} under {low}");
+    l.step(&format!("click={},{}", bar.center_x(), bar.y + 4.0)).unwrap();
     assert_eq!(l.app.contraption.sent, 0, "the bar's, not the sheet's");
     assert_eq!(l.app.studio.engine.undo_history().len(), undo, "nor the arrangement's");
     assert!(l.app.con_seat().is_some());
