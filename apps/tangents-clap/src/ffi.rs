@@ -31,8 +31,9 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN,
-    CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE, clap_event_header, clap_event_midi, clap_event_note, clap_event_param_gesture,
-    clap_event_param_value, clap_input_events, clap_output_events,
+    CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE, CLAP_TRANSPORT_HAS_BEATS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO, CLAP_TRANSPORT_IS_PLAYING,
+    clap_event_header, clap_event_midi, clap_event_note, clap_event_param_gesture, clap_event_param_value, clap_event_transport, clap_input_events,
+    clap_output_events,
 };
 use clap_sys::ext::audio_ports::{CLAP_AUDIO_PORT_IS_MAIN, CLAP_EXT_AUDIO_PORTS, CLAP_PORT_STEREO, clap_audio_port_info, clap_plugin_audio_ports};
 use clap_sys::ext::gui::CLAP_EXT_GUI;
@@ -43,6 +44,7 @@ use clap_sys::ext::params::{
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
+use clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR;
 use clap_sys::host::clap_host;
 use clap_sys::id::{CLAP_INVALID_ID, clap_id};
 use clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
@@ -50,7 +52,7 @@ use clap_sys::process::{CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, clap_process,
 use clap_sys::stream::{clap_istream, clap_ostream};
 use clap_sys::string_sizes::{CLAP_NAME_SIZE, CLAP_PATH_SIZE};
 use clap_sys::version::{CLAP_VERSION, clap_version_is_compatible};
-use soundcraft_dsp::Unit;
+use soundcraft_dsp::{Transport, Unit};
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex};
@@ -548,6 +550,18 @@ unsafe fn give_out(output: &Port, io: &[Vec<f32>], start: usize, len: usize) {
     }
 }
 
+/// Where the host's song is, as far as it says (a host that gives no beats is as one that is stopped: what
+/// keeps time then does so by the tempo alone).
+fn song_of(t: &clap_event_transport) -> Transport {
+    let says = |flag| t.flags & flag != 0;
+    Transport {
+        playing: says(CLAP_TRANSPORT_IS_PLAYING) && says(CLAP_TRANSPORT_HAS_BEATS_TIMELINE) && says(CLAP_TRANSPORT_HAS_TEMPO),
+        tempo: if says(CLAP_TRANSPORT_HAS_TEMPO) { t.tempo } else { 0.0 },
+        quarters: t.song_pos_beats as f64 / CLAP_BEATTIME_FACTOR as f64,
+        ..Transport::default()
+    }
+}
+
 unsafe extern "C" fn plugin_process(plugin: *const clap_plugin, process: *const clap_process) -> clap_process_status {
     // SAFETY: a live plugin of ours and the call's description, valid for the call, per CLAP.
     let (Some(it), Some(call)) = (unsafe { instance(plugin) }, unsafe { process.as_ref() }) else {
@@ -577,8 +591,11 @@ unsafe extern "C" fn plugin_process(plugin: *const clap_plugin, process: *const 
     let frames = call.frames_count as usize;
     let mut start = 0;
     // (In pieces only if the host sends more frames than it said it would.)
+    // SAFETY: the host's transport (or null), valid for the call.
+    let song = unsafe { call.transport.as_ref() }.map_or_else(Transport::default, song_of);
     while start < frames {
         let len = (frames - start).min(most);
+        engine.transport(&song, start);
         let last = start + len >= frames;
         while let Some(header) = events.due((!last).then_some((start + len) as u32)) {
             let offset = (header.time as usize).saturating_sub(start).min(len - 1);
@@ -832,7 +849,7 @@ unsafe extern "C" fn tail_get(plugin: *const clap_plugin) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap_sys::events::CLAP_EVENT_NOTE_ON;
+    use clap_sys::events::{CLAP_EVENT_NOTE_ON, CLAP_EVENT_TRANSPORT};
 
     /// A host as little as CLAP lets one be: it only says which version it speaks.
     static HOST: clap_host = clap_host {
@@ -923,6 +940,31 @@ mod tests {
                 velocity: 0.8,
             },
         }
+    }
+
+    /// The host's beats are read as quarter notes; without them it is as if the song stood still.
+    #[test]
+    fn the_hosts_song_is_read() {
+        let mut t = clap_event_transport {
+            header: header::<clap_event_transport>(0, CLAP_EVENT_TRANSPORT),
+            flags: CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_IS_PLAYING,
+            song_pos_beats: 5 * CLAP_BEATTIME_FACTOR / 2,
+            song_pos_seconds: 0,
+            tempo: 90.0,
+            tempo_inc: 0.0,
+            loop_start_beats: 0,
+            loop_end_beats: 0,
+            loop_start_seconds: 0,
+            loop_end_seconds: 0,
+            bar_start: 0,
+            bar_number: 0,
+            tsig_num: 4,
+            tsig_denom: 4,
+        };
+        let song = song_of(&t);
+        assert!(song.playing && song.tempo == 90.0 && song.quarters == 2.5);
+        t.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING;
+        assert!(!song_of(&t).playing);
     }
 
     fn value(time: u32, param_id: clap_id, value: f64) -> Ev {
