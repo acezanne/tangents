@@ -51,7 +51,7 @@ On Windows and Linux, {ctrl} takes the place of {cmd}. The keys apply to the edi
 | {shift} and the key at the left of {1} | Chords off
 | {alt 1} to {alt 9} | Song part
 | {alt} and the key at the left of {1} | Stops the part
-| {1} to {9}, {0} | Mute a drum row, from the bottom
+| {1} to {9}, {0} | Mute a drum row, from the bottom. Other keys can be set, see <#drum-hotkeys:Mute hotkeys>.
 
 == keys-pointer | Pointer and modifiers
 || Action | Function
