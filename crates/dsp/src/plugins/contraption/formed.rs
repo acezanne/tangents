@@ -8,11 +8,16 @@
 //! nothing pulling at the rim), and what moves (the thickness). Nothing in it asks what the two curves look
 //! like.
 //!
+//! What a mode gives to the air it loses: how much that is ([`Solver::sent`]) is found from the same shapes, by how
+//! their crests add up in every direction. Those that move as one, as round the bell, send the most and are gone
+//! first; those of many lines push the air from crest to crest and ring on.
+//!
 //! All of it takes some milliseconds, far too long for one go where sound is made. So a [`Solver`] does a
 //! little of it at every step, and goes over evenly from what it had to what it found.
 
 use super::super::pop::model::POISSON;
 use super::cymbal::{HELD_AT, NODES, PER, TABLE, Table};
+use super::mics::{over, small};
 use std::sync::LazyLock;
 
 /// How far out the points of the curves are at first: closer together where a bell bends.
@@ -136,6 +141,8 @@ pub struct Ask {
     pub formed: Formed,
     pub thin: f64,
     pub to: f64,
+    /// How many times as fast as in air sound runs in it.
+    pub swift: f64,
 }
 
 /// What each of the table's shapes has become.
@@ -147,6 +154,8 @@ struct Found {
     mix: Vec<[f32; PER]>,
     /// How far springs at its middle reach into it, for a mass of 1.
     held: Vec<f64>,
+    /// How much of itself it sends into the air: 1 as a wall that moves as one does, each side of it.
+    sent: Vec<f32>,
 }
 
 /// The curves at the table's nodes, each times the node's weight where it is integrated.
@@ -177,6 +186,11 @@ struct Room {
 /// How many steps a whole solution is spread over at least, and the work of one of them.
 const SHARE: usize = 1100;
 
+/// From so many of the air's waves in a turn round the rim on, a shape sends as a wall does.
+const MOST_WAVES: f64 = 70.0;
+/// The most a shape sends, of what a wall does.
+const SENT_MOST: f32 = 2.0;
+
 /// See the module's text.
 #[derive(Clone)]
 pub struct Solver {
@@ -201,8 +215,8 @@ pub struct Solver {
 /// A usual one, solved once: what every solver starts from.
 static FIRST: LazyLock<Solver> = LazyLock::new(|| {
     let n = TABLE.shapes.len();
-    let found = Found { holds: vec![[0.0; 2]; n], mix: vec![[0.0; PER]; n], held: vec![0.0; n] };
-    let ask = Ask { formed: Formed::USUAL, thin: 0.005, to: f64::MAX };
+    let found = Found { holds: vec![[0.0; 2]; n], mix: vec![[0.0; PER]; n], held: vec![0.0; n], sent: vec![0.0; n] };
+    let ask = Ask { formed: Formed::USUAL, thin: 0.005, to: f64::MAX, swift: 10.0 };
     let none = [0.0; NODES];
     let square = [[0.0; PER]; PER];
     let mut s = Solver {
@@ -274,6 +288,11 @@ impl Solver {
     /// How far springs at its middle reach into shape `i`, for a mass of 1.
     pub fn held(&self, i: usize) -> f64 {
         self.now.held.get(i).copied().unwrap_or(0.0)
+    }
+
+    /// How much of itself shape `i` sends into the air: 1 as a wall that moves as one does, each side of it.
+    pub fn sent(&self, i: usize) -> f64 {
+        self.now.sent.get(i).copied().map_or(0.0, f64::from)
     }
 
     /// Makes of how much the table's shapes move a place how much this cymbal's do.
@@ -417,7 +436,43 @@ impl Solver {
             let i = usize::from(*i);
             self.next.held[i] = 4.0 * halves * f64::from(dot_any(&self.next.mix[i], &near)).powi(2);
         }
-        n * n + n * turns / 24 + 8
+        let heard: usize = (0..ids.len()).map(|k| self.send(t, lines, k, ask)).sum();
+        n * n + n * turns / 24 + 3 * heard + 8
+    }
+
+    /// How much the shape `k` of those with `lines` lines sends into the air. Says how many directions it took.
+    fn send(&mut self, t: &Table, lines: usize, k: usize, ask: &Ask) -> usize {
+        let i = usize::from(t.of[lines][k]);
+        let [bent, stretched] = self.next.holds[i];
+        // (Radii the crests of the air's waves are apart, in their way.)
+        let far = ask.swift * (ask.thin * ask.thin * bent + stretched).max(0.0).sqrt();
+        self.next.sent[i] = 0.0;
+        // (Its crests are closer together than the air's: nothing of them gets away.)
+        if far <= 0.0 || lines as f64 > far + 3.0 {
+            return 0;
+        }
+        if far > MOST_WAVES {
+            self.next.sent[i] = 1.0;
+            return 0;
+        }
+        let mut moves = [0.0f32; NODES];
+        for (much, j) in self.next.mix[i].iter().zip(&t.of[lines]).filter(|(much, _)| much.abs() > 1e-3) {
+            moves.iter_mut().zip(&t.fields[usize::from(*j)][0]).for_each(|(o, w)| *o += much * w);
+        }
+        moves.iter_mut().zip(&t.nodes).for_each(|(o, [r, w])| *o *= (r * w) as f32);
+        let ways = 6 + (0.3 * far) as usize;
+        let all: f32 = (0..ways)
+            .map(|n| {
+                let up = (n as f32 + 0.5) / ways as f32;
+                let along = far as f32 * (1.0 - up * up).sqrt();
+                let sum: f32 = moves.iter().zip(&t.nodes).map(|(o, [r, _])| o * t.wave(lines, along * *r as f32)).sum();
+                (over(up) * sum).powi(2)
+            })
+            .sum();
+        let halves = if lines == 0 { 1.0 } else { 0.5 };
+        let all = 2.0 * (far as f32).powi(2) * halves * all / ways as f32;
+        self.next.sent[i] = (small(far as f32).powi(2) * all).min(SENT_MOST);
+        ways
     }
 }
 
@@ -528,7 +583,7 @@ mod tests {
 
     fn solved(formed: Formed, thin: f64) -> Solver {
         let mut s = Solver::default();
-        s.ask(Ask { formed, thin, to: f64::MAX });
+        s.ask(Ask { formed, thin, to: f64::MAX, swift: 10.0 });
         s.finish();
         s
     }
@@ -568,7 +623,7 @@ mod tests {
     #[test]
     fn it_gets_there_in_small_steps() {
         let (mut s, want) = (Solver::default(), solved(other(), 0.008));
-        s.ask(Ask { formed: other(), thin: 0.008, to: f64::MAX });
+        s.ask(Ask { formed: other(), thin: 0.008, to: f64::MAX, swift: 10.0 });
         let all = |s: &Solver| -> Vec<f64> { (2..300).map(|i| s.omega(i, 0.008, 1.0)).collect() };
         let (mut was, start, mut steps) = (all(&s), all(&s), 0);
         while s.busy() {
@@ -586,6 +641,22 @@ mod tests {
             let (a, b) = (s.at(i, [0.7, 0.1], false), want.at(i, [0.7, 0.1], false));
             assert!((a.abs() - b.abs()).abs() < 1e-3, "{i}: {a}, {b}");
         }
+    }
+
+    /// What moves as one is heard, and what has many lines is not until its crests are as far apart as the air's.
+    #[test]
+    fn the_air_takes_what_moves_as_one_first() {
+        let s = solved(Formed::USUAL, 0.006);
+        let at = |lines: usize, circles: usize| {
+            let i = usize::from(TABLE.of[lines][circles]);
+            (s.omega(i, 0.006, 1.0), s.sent(i))
+        };
+        let (few, many) = (at(0, 8), at(20, 3));
+        assert!((few.0 / many.0 - 1.0).abs() < 0.5, "about as high: {few:?} {many:?}");
+        assert!(few.1 > 10.0 * many.1, "{few:?} {many:?}");
+        let high = (0..TABLE.shapes.len()).filter(|i| s.omega(*i, 0.006, 1.0) * 10.0 > 65.0).map(|i| s.sent(i));
+        let (n, all) = high.fold((0.0, 0.0), |(n, all), v| (n + 1.0, all + v));
+        assert!(n > 10.0 && (0.5..1.5).contains(&(all / n)), "as a wall: {}", all / n);
     }
 
     /// Whatever is drawn, it is a cymbal: nothing is out of its senses at the curves' ends.

@@ -161,6 +161,9 @@ const FINE: f32 = 42.0;
 /// The modes that share one wave's length, and how many sums are done at a go.
 const TOGETHER: usize = 8;
 const AT_A_GO: usize = 64;
+/// How much nearer to what is known they sound a step later, and the steps until they are there.
+const COMING: f32 = 0.12;
+const COMES: u8 = 50;
 /// How much of what comes edge on is heard.
 const EDGE: f32 = 0.1;
 /// Where the room listens from, to know how much of each mode leaves the body: (round, sine of up).
@@ -226,6 +229,14 @@ pub struct Ears {
     heard: Vec<[[f32; 2]; MICS]>,
     /// The size of it all round.
     away: Vec<f32>,
+    /// The same and [`Ears::even`] as they sound by now: they come to what is known a little at a time.
+    near_now: Vec<[[f32; 2]; MICS]>,
+    wide_now: Vec<f32>,
+    pub even_now: f32,
+    /// Steps until they are there.
+    coming: u8,
+    /// The modes' numbers, low to high as they ring.
+    order: Vec<u16>,
     /// The modes still to do, and which is next.
     near: (usize, usize),
     wide: (usize, usize),
@@ -246,6 +257,11 @@ impl Ears {
             wave: Box::new([[0.0; PATCHES]; 2]),
             heard: vec![[[0.0; 2]; MICS]; seats],
             away: vec![0.0; seats],
+            near_now: vec![[[0.0; 2]; MICS]; seats],
+            wide_now: vec![0.0; seats],
+            even_now: 0.0,
+            coming: 0,
+            order: Vec::with_capacity(seats),
             near: (0, 0),
             wide: (0, 0),
             even: 0.0,
@@ -266,7 +282,7 @@ impl Ears {
             self.stand();
         }
         if !was.on {
-            (self.even, self.wide.0) = (0.0, usize::MAX);
+            (self.even, self.even_now, self.wide.0) = (0.0, 0.0, usize::MAX);
         }
     }
 
@@ -309,7 +325,25 @@ impl Ears {
 
     /// Whether there is anything left to work out.
     pub fn busy(&self) -> bool {
-        self.mics.on && self.near.0 + self.wide.0 > 0
+        self.mics.on && (self.near.0 + self.wide.0 > 0 || self.coming > 0)
+    }
+
+    /// What is known by now is heard a little more, or (`whole`) at once. A mode's turn comes only every so often:
+    /// while the microphones move fast it is far from where it was.
+    pub fn come(&mut self, whole: bool) {
+        let whole = whole || self.even_now == 0.0;
+        self.coming = if whole {
+            0
+        } else if self.near.0 + self.wide.0 > 0 {
+            COMES
+        } else {
+            self.coming.saturating_sub(1)
+        };
+        // (The last bit at once.)
+        let some = if whole || self.coming == 0 { 1.0 } else { COMING };
+        let near = self.near_now.iter_mut().flatten().flatten().zip(self.heard.iter().flatten().flatten());
+        let wide = self.wide_now.iter_mut().zip(&self.away);
+        near.chain(wide).chain([(&mut self.even_now, &self.even)]).for_each(|(now, to)| *now += some * (to - *now));
     }
 
     /// Whether what goes all round was never worked out yet.
@@ -320,6 +354,12 @@ impl Ears {
     /// How mode `m` sounds at microphone `mic`: in step, and a quarter behind.
     pub fn at(&self, m: &Mode, mic: usize) -> [f32; 2] {
         self.heard.get(usize::from(m.seat)).map_or([0.0; 2], |h| h[mic])
+    }
+
+    /// The same as it sounds by now, and how much of it goes to the room.
+    pub fn now(&self, m: &Mode) -> ([[f32; 2]; MICS], f32) {
+        let i = usize::from(m.seat);
+        (self.near_now.get(i).copied().unwrap_or_default(), self.wide_now.get(i).copied().unwrap_or(0.0))
     }
 
     /// How much of mode `m` there is all round.
@@ -337,6 +377,12 @@ impl Ears {
         (self.near.0, self.wide.0) = (self.near.0.min(n), self.wide.0.min(n));
         let listeners = if self.look.kind == Kind::Cymbal { 2 } else { ABOUT.len() };
         let (mut left, mut anew) = (AT_A_GO, [false; 2]);
+        // (Together go those that ring nearly alike, as one wave does for them: in the list they are as they would
+        // be flat, which is another order.)
+        self.order.clear();
+        self.order.extend((0..n as u16).take(self.order.capacity()));
+        self.order.sort_unstable_by(|a, b| rings[usize::from(*a)].0.total_cmp(&rings[usize::from(*b)].0));
+        let n = self.order.len();
         while (left > 0 || whole) && self.near.0 + self.wide.0 > 0 {
             // (Where they stand is heard at once, the rest may take its time: but turn by turn.)
             let wide = self.near.0 == 0 || self.wide.0 > self.near.0;
@@ -345,33 +391,33 @@ impl Ears {
             let some = TOGETHER.min(n - from).min(*todo);
             (*todo, *next) = (*todo - some, from + some);
             let done = *todo == 0;
-            let of = from..from + some;
-            let k = rings[from + some / 2].0 as f32 / SOUND;
+            let of = &self.order[from..from + some];
+            let wave = |i: u16| rings[usize::from(i)].0 as f32 / SOUND;
+            let k = wave(of[some / 2]);
             let (kind, half) = (self.look.kind, self.look.half);
-            // (A body smaller than the sound's waves has the air run round its edge instead.)
-            let small = k * (half[0] * half[1]).sqrt();
-            let small = small / (1.0 + small * small).sqrt();
+            let small = |i: u16| small(wave(i) * (half[0] * half[1]).sqrt());
             if wide {
                 let mut all = [0.0f32; TOGETHER];
                 for seen in self.about.iter().take(listeners) {
                     waves(seen, k, &mut self.wave);
-                    for (all, m) in all.iter_mut().zip(&list[of.clone()]) {
+                    for (all, m) in all.iter_mut().zip(of.iter().map(|i| &list[usize::from(*i)])) {
                         // (A pair of a cymbal's: the two of them share what goes all round.)
                         let share = if kind == Kind::Cymbal && TABLE.shapes.get(usize::from(m.i)).is_some_and(|s| s.lines > 0) { 0.5 } else { 1.0 };
                         let [a, b] = sum(kind, &Mode { j: if kind == Kind::Cymbal { 0 } else { m.j }, ..*m }, formed, &self.wave);
                         *all += share * (a * a + b * b);
                     }
                 }
-                for (all, m) in all.iter().zip(&list[of]) {
-                    if let Some(away) = self.away.get_mut(usize::from(m.seat)) {
-                        *away = small * (all / listeners as f32).sqrt();
+                for (all, i) in all.iter().zip(of) {
+                    if let Some(away) = self.away.get_mut(usize::from(list[usize::from(*i)].seat)) {
+                        *away = small(*i) * (all / listeners as f32).sqrt();
                     }
                 }
                 anew[1] |= done;
             } else {
                 for (mic, seen) in self.seen.iter().enumerate() {
                     waves(seen, k, &mut self.wave);
-                    for m in &list[of.clone()] {
+                    for i in of {
+                        let (m, small) = (&list[usize::from(*i)], small(*i));
                         let it = sum(kind, m, formed, &self.wave).map(|v| small * v);
                         if let Some(heard) = self.heard.get_mut(usize::from(m.seat)) {
                             heard[mic] = it;
@@ -387,8 +433,14 @@ impl Ears {
 }
 
 /// The body's two sides push against each other: what is left of it from `up` (the sine) over its plane.
-fn over(up: f32) -> f32 {
+pub(super) fn over(up: f32) -> f32 {
     up * ((1.0 + EDGE) / (up * up + EDGE)).sqrt()
+}
+
+/// A body smaller than the sound's waves has the air run round its edge instead: what is left of it, `far` half as
+/// wide as it is, in those waves (radians).
+pub(super) fn small(far: f32) -> f32 {
+    far / (1.0 + far * far).sqrt()
 }
 
 /// Every patch's number and where it is.
@@ -508,6 +560,47 @@ mod tests {
         x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32
     }
 
+    /// A hit on a cymbal's bell or at the bell's foot is no boom: what rings on below 1.6 kHz is no more than after
+    /// one on the bow, by the pickups and by the microphones.
+    #[test]
+    fn a_bell_does_not_boom() {
+        for mics in [0.0, 1.0] {
+            let low = |out: f32| {
+                let at = [("body", 1.0), ("mics", mics), ("exciter1_material", 1.0), ("exciter1_x", 0.5), ("exciter1_y", 0.5 - 0.5 * out)];
+                let mut of = struck(&at, 0.8, still);
+                // (Twice, the second time over what the first has left.)
+                for x in &mut of {
+                    for _ in 0..2 {
+                        let mut f = crate::biquad::Biquad::default();
+                        f.set(crate::biquad::FilterType::LowPass, 1600.0, 0.707, 0.0, 48_000.0);
+                        f.process_block(x);
+                    }
+                }
+                of.iter().map(|x| power(x, 0.25, 0.8)).sum::<f32>()
+            };
+            let bow = low(0.45);
+            for out in [0.08, 0.18, 0.26] {
+                assert!(low(out) < bow, "{mics}: {out} out {} over {bow}", low(out));
+            }
+        }
+    }
+
+    /// Hit hard with a head that is all high tones, they do not run into the ceiling: a level far lower down is no other
+    /// sound, over the bell too. (What is over it comes back as low tones that were never there.)
+    #[test]
+    fn hard_hits_are_not_bent_by_the_ceiling() {
+        for (tip, out) in [(1.0, 0.2), (2.0, 0.26), (2.0, 0.6)] {
+            let at = |level: f32| {
+                [("body", 1.0), ("mics", 1.0), ("exciter1_material", tip), ("exciter1_x", 0.5), ("exciter1_y", 0.5 - 0.5 * out), ("level", level)]
+            };
+            let [loud, quiet] = [0.0, -24.0].map(|level| struck(&at(level), 0.3, still));
+            let up = 10f32.powf(24.0 / 20.0);
+            let off: Vec<f32> = loud[0].iter().zip(&quiet[0]).map(|(a, b)| a - up * b).collect();
+            let share = power(&off, 0.1, 0.13) / power(&loud[0], 0.1, 0.13);
+            assert!(share < 0.01, "{tip} {out}: {share}");
+        }
+    }
+
     #[test]
     fn they_look_at_the_body_from_wherever_they_are() {
         for (turn, up) in [(0.0, 0.0), (130.0, 40.0), (-75.0, 90.0), (20.0, -60.0)] {
@@ -594,7 +687,9 @@ mod tests {
     fn they_move_without_a_click() {
         let base = [("body", 1.0), ("mics", 1.0), ("exciter1_weight", 1.0)];
         let jerk = |x: &[f32]| x[24_000..].windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max);
-        let [calm, _] = struck(&base, 1.5, still);
+        // (Standing still as near as they come on their way.)
+        let near: Vec<_> = base.into_iter().chain([("mic_far", 0.2)]).collect();
+        let [calm, _] = struck(&near, 1.5, still);
         let [moved, _] = struck(&base, 1.5, |b| {
             let t = b as f32 * 0.01;
             vec![("mic_turn", 200.0 * t - 170.0), ("mic_far", 0.8 + 0.6 * (9.0 * t).sin()), ("mic1_angle", 90.0 * t), ("room_size", 4.0 + 9.0 * t)]

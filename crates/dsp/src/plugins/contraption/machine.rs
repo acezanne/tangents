@@ -53,8 +53,10 @@ const GLIDE: f64 = 0.032;
 const STRIKE: f64 = 0.4;
 const STICK_HEARD: f64 = 1.5;
 const HEARD: f64 = 1.25;
-/// Where what a stick puts into a body falls off, Hz: the microphones' loudness goes by that.
-const DULL: f64 = 4000.0;
+/// The microphones' scale, where the pickups hear as much: room for what is loud above the bell.
+const HEARD_IN_AIR: f64 = 0.8;
+/// That is for so long a blow (s). A shorter one's high tones go past the microphones more than they go to them.
+const LONG_BLOW: f64 = 0.000_5;
 /// What brings a sound shaken in out as loud as it came (the pickups' scale and the device's
 /// output undone, and what the transducer's filters take).
 const SHAKEN_HEARD: f32 = 1.8;
@@ -89,6 +91,12 @@ impl Place {
     fn at(&self, body: usize, m: &Mode) -> f64 {
         if self.body == Some(body) { f64::from(self.reach.at(m)) } else { 0.0 }
     }
+}
+
+/// How long (s) the head `TIPS[tip]` as heavy as `weight` stays on what it strikes, `hard` (0 … 1).
+fn contact(tip: usize, weight: f32, hard: f64) -> f64 {
+    let tip = TIPS.get(tip).unwrap_or(&TIPS[0]);
+    tip.contact * 8f64.powf(f64::from(weight.clamp(LIGHTEST, 1.0)) - 0.5) * hard.max(0.02).powf(-tip.give)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -162,6 +170,8 @@ pub struct Machine {
     ears: Ears,
     listened: usize,
     in_air: [[f32; CHUNK]; EARS],
+    /// How long the blow lasts by which they are as loud as they are.
+    struck: f64,
 }
 
 impl Default for Machine {
@@ -217,6 +227,7 @@ impl Machine {
             ears: Ears::new(SEATS),
             listened: 0,
             in_air: [[0.0; CHUNK]; EARS],
+            struck: 0.0,
         };
         m.prepare(48_000.0);
         m
@@ -313,15 +324,29 @@ impl Machine {
         self.forms[0].map_or([0.25; 2], |f| [0.5 * f.spec.a as f32, 0.5 * if f.kind == Kind::Cymbal { f.spec.a } else { f.spec.b } as f32])
     }
 
+    /// How long the shortest blow there is lasts (s): that of the brightest head.
+    fn shortest(&self) -> f64 {
+        let heads = self.c.exciters.iter().filter(|e| e.way != Way::None).map(|e| contact(e.tip, e.weight, 0.5));
+        let long = heads.fold(f64::MAX, f64::min);
+        if long == f64::MAX { contact(0, 0.5, 0.5) } else { long }
+    }
+
     /// The microphones hear the modes as they are now: some more of them, or (`whole`) all.
     fn hear_more(&mut self, whole: bool) {
         let (list, rings) = (&self.modes[0].list, &self.rings[0]);
         let anew = self.ears.go_on(list, rings, &self.modes[0].formed, whole);
-        if anew != [false; 2] && !self.ears.unknown() {
-            // As loud a metre off, all round, as the pickups are: by what a stick puts in, which is duller than music.
+        let long = self.shortest();
+        if (anew != [false; 2] || long != self.struck) && !self.ears.unknown() {
+            self.struck = long;
+            // As loud a metre off, all round, as the pickups are when the brightest head there is strikes: what it
+            // puts into the high tones is what the air is full of, and hard hits are not to run into the ceiling.
             let (mut plain, mut round, mut near) = (0.0, 0.0, 0.0);
-            for (m, &(w, c)) in list.iter().zip(rings) {
-                let much = self.music_of(w, c, f64::from(m.stands_for)) / (1.0 + (w / (TAU * DULL)).powi(2));
+            for (m, &(w, _)) in list.iter().zip(rings) {
+                // (The sways are not heard.)
+                if w < TAU * SWAY {
+                    continue;
+                }
+                let much = f64::from(m.stands_for) * pulse_share(w * long / TAU);
                 let at = |mic: usize| self.ears.at(m, mic).iter().map(|v| f64::from(v * v)).sum::<f64>();
                 plain += much;
                 round += much * (w * f64::from(self.ears.round(m))).powi(2);
@@ -330,26 +355,27 @@ impl Machine {
             if round > 0.0 {
                 // (The first time it is known only when both are.)
                 self.ears.close = (near / round) as f32;
-                self.ears.even = (HEARD * (plain / round).sqrt()) as f32;
+                self.ears.even = (HEARD_IN_AIR * (LONG_BLOW / long).powf(0.4) * (plain / round).sqrt()) as f32;
             }
         }
+        self.ears.come(whole);
         self.weigh_ears();
     }
 
     /// How much of each mode goes to each of the microphones and to the room.
     fn weigh_ears(&mut self) {
-        let even = f64::from(self.ears.even);
+        let even = f64::from(self.ears.even_now);
         let tied = self.frame.n[0];
         for (i, (m, (w, _))) in self.modes[0].list.iter().zip(&self.rings[0]).enumerate() {
             let much = even * w;
             let mut by = [0.0; mics::WEIGHED];
-            for mic in 0..MICS {
-                let [now, late] = self.ears.at(m, mic);
+            let (near, wide) = self.ears.now(m);
+            for (mic, [now, late]) in near.into_iter().enumerate() {
                 (by[2 * mic], by[2 * mic + 1]) = (-much * f64::from(now), much * f64::from(late));
             }
             // (Half of them the other way round: all at once they would be a click.)
             let way = if m.seat.count_ones() % 2 == 0 { 1.0 } else { -1.0 };
-            by[2 * MICS] = way * much * f64::from(self.ears.round(m));
+            by[2 * MICS] = way * much * f64::from(wide);
             for (of, by) in by.into_iter().enumerate() {
                 if i < tied {
                     self.frame.ears_to[of][i] = by;
@@ -540,7 +566,8 @@ impl Machine {
                 felt += PAD * a * a * ((1.0 - w) * at.at(b, m).powi(2) + w);
             }
         }
-        2.0 * f64::from(c.air.max(0.0)) + springs + felt
+        let taken = self.forms[b].map_or(0.0, |f| f.takes(m.omega, self.modes[b].formed.sent(usize::from(m.i)), m.held));
+        2.0 * f64::from(c.air.max(0.0)) + springs + felt + taken
     }
 
     /// The modes shared out: the tied ones into the frame, the others into the bank.
@@ -934,7 +961,7 @@ impl Machine {
             Way::Strike => {
                 let tip = TIPS.get(h.exciter.tip).unwrap_or(&TIPS[0]);
                 let weight = f64::from(h.exciter.weight.clamp(LIGHTEST, 1.0)) - 0.5;
-                let contact = tip.contact * 8f64.powf(weight) * h.strength.max(0.02).powf(-tip.give);
+                let contact = contact(h.exciter.tip, h.exciter.weight, h.strength);
                 let len = (contact / self.dt).round().clamp(2.0, 16_384.0) as u32;
                 let scale = strength * STRIKE * 2.5f64.powf(weight) * self.even(&h, len);
                 // It bounces off the sheet it has set moving and lands once or twice more.
@@ -1016,16 +1043,23 @@ impl Machine {
         }
     }
 
-    /// The scale by which a push of `len` samples at `h`'s place gives the body one [`ENERGY`].
+    /// The scale by which a push of `len` samples at `h`'s place gives the body one [`ENERGY`]: a cymbal half
+    /// the way to that, as a stick finds it stiff in one place, its bell above all, and yielding in another.
     fn even(&self, h: &Hit, len: u32) -> f64 {
         let Some(b) = h.exciter.at.body else { return 0.0 };
         let at = &self.places[h.source];
-        let mut given = 0.0;
+        let usual = self.forms[b].map_or(1.0, |f| 1.0 / f.mass);
+        let (mut given, mut about) = (0.0, 0.0);
         for (i, (m, (w, _))) in self.modes[b].list.iter().zip(&self.rings[b]).enumerate() {
             let u = at.at(b, m);
             // (Where a note tunes the body, as that note has it: every note is struck as hard.)
             let w = if self.c.tuned == Some(b) { self.voices[h.voice].stiffness(b * EACH + i.min(EACH - 1)).sqrt() } else { *w };
-            given += u * u * f64::from(m.stands_for) * pulse_share(w * self.dt * f64::from(len) / TAU);
+            let much = f64::from(m.stands_for) * pulse_share(w * self.dt * f64::from(len) / TAU);
+            given += u * u * much;
+            about += usual * much;
+        }
+        if self.c.bodies[b].kind == Kind::Cymbal {
+            given = (given * about).sqrt();
         }
         if given > 0.0 { (2.0 * ENERGY / given).sqrt() } else { 0.0 }
     }
@@ -1084,7 +1118,8 @@ impl Machine {
         }
         self.since = self.since.saturating_add(n);
         self.listened = self.listened.saturating_add(n);
-        if self.ears.busy() && self.listened >= SETTLE {
+        // (Another head is another loudness.)
+        if self.listened >= SETTLE && (self.ears.busy() || self.ears.on() && self.struck != self.shortest()) {
             self.listened = 0;
             self.hear_more(false);
             self.bank.go_on();

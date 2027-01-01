@@ -276,6 +276,14 @@ impl Table {
         s.size * (read(&self.j) + s.rim * read(&self.i) * (l * (r - 1.0)).exp())
     }
 
+    /// `J_m(x)`, `x` no farther than the table goes.
+    pub(super) fn wave(&self, m: usize, x: f32) -> f32 {
+        let at = x * STEPS as f32;
+        let (row, between) = ((at as usize).min(ROWS - 2), at.fract());
+        let k = row * ORDERS + m;
+        self.j[k] + between * (self.j[k + ORDERS] - self.j[k])
+    }
+
     /// How much shape `k` moves the place `at` (see [`on_it`]), its first way round or its `second`.
     pub fn at(&self, k: usize, at: [f32; 2], second: bool) -> f32 {
         let Some(s) = self.shapes.get(k) else { return 0.0 };

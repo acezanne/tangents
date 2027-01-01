@@ -15,6 +15,7 @@
 use super::super::pop::model::{self, POISSON, PlateSpec};
 use super::cymbal::{self, SHAPES, TABLE, on_it};
 use super::formed::{Ask, Solver};
+use super::mics::SOUND;
 use super::{Body, Kind};
 use std::f64::consts::{PI, TAU};
 
@@ -77,6 +78,12 @@ pub struct Form {
     /// The lowest mode that is not a motion as a whole, rad/s.
     pub low: f64,
 }
+
+/// What air sets against what moves it, kg / (m² s).
+const AIRS: f64 = 413.0;
+/// What a cymbal's felts set against it at each of the four places, N s / m, and how far up (rad/s).
+const FELT: f64 = 12.0;
+const SQUEEZED: f64 = TAU * 2000.0;
 
 impl Form {
     pub fn of(b: &Body) -> Form {
@@ -141,6 +148,16 @@ impl Form {
     fn round(&self) -> (f64, f64) {
         let radius = 0.5 * self.spec.a;
         (self.spec.h / radius, (self.spec.e / self.spec.rho).sqrt() / radius)
+    }
+
+    /// What the air takes of a cymbal's shape a second, which `sent` is how much it sends of (see [`Solver::sent`]),
+    /// and the felts it is held between in its middle, which reach into it by `held`, at `w` (rad/s).
+    pub fn takes(&self, w: f64, sent: f64, held: f64) -> f64 {
+        if self.kind != Kind::Cymbal {
+            return 0.0;
+        }
+        // (Felt is a brake only as far up as it is squeezed: above that it is a weight that stays where it is.)
+        2.0 * AIRS * self.spec.a * self.spec.b / self.mass * sent + FELT * held / (1.0 + (w / SQUEEZED).powi(4))
     }
 
     /// How far the springs in from the ends by `place` reach into each shape along a side: the sum
@@ -279,7 +296,9 @@ impl Modes {
         if b.kind != Kind::Cymbal {
             return false;
         }
-        self.formed.ask(Ask { formed: b.formed, thin: Form::of(b).round().0, to: if lowest { FEW } else { f64::MAX } });
+        let f = Form::of(b);
+        let swift = (f.spec.e / f.spec.rho).sqrt() / f64::from(SOUND);
+        self.formed.ask(Ask { formed: b.formed, thin: f.round().0, to: if lowest { FEW } else { f64::MAX }, swift });
         let busy = self.formed.busy();
         if whole {
             self.formed.finish();
