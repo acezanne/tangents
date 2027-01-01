@@ -10,6 +10,9 @@
 //! ([`super::contraption::KNOCKS`]). With `pitch` at tuned a note strikes a copy of the sheet as thick
 //! as has its lowest tone at the note's pitch, one for each note that sounds (its size, its own
 //! thickness and its springs make no difference to those); all else goes on with the sheet itself.
+//! Instead of a flat sheet it can be a cymbal (`body`): round, arched, with a bell, of the same stuffs
+//! and sizes (its size is then its diameter, its `shape` says nothing), everything else the same
+//! ([`super::contraption::cymbal`]).
 //! Where everything is on the sheet decides which of its modes are heard and struck. The springs it floats on are not drawn, but they are there: soft, the
 //! sheet only sways on them; stiff, they lift its lowest modes into hearing.
 //!
@@ -21,8 +24,8 @@ use super::contraption::bodies::Form;
 use super::contraption::presets::PLATE;
 use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
-    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Sensor, Spot, Stuff, TIP_NAMES,
-    Transducer,
+    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, MANUALLY, MATERIALS, NOTES, Notes, Pickup, Rig, SENSES, Sense, Sensor, Spot, Stuff,
+    TIP_NAMES, Transducer,
 };
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
@@ -31,6 +34,8 @@ pub const PLATE_ID: &str = "tg-plate";
 
 /// The sheet's materials, by name (`MATERIALS`' order; a test holds them together).
 pub static STUFFS: [&str; 9] = ["rubber", "plastic", "wood", "glass", "steel", "copper", "aluminum", "gold", "cork"];
+/// What it is that is struck and shaken.
+pub static BODIES: [&str; 2] = ["sheet", "cymbal"];
 /// One or two of something.
 pub static COUNTS: [&str; 2] = ["one", "two"];
 /// How many sensors sit on the sheet.
@@ -47,7 +52,7 @@ const ECO_SHARE: usize = 3;
 
 const P: Contraption = PLATE;
 
-static PLATE_PARAMS: [ParamInfo; 49] = [
+static PLATE_PARAMS: [ParamInfo; 50] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -98,6 +103,7 @@ static PLATE_PARAMS: [ParamInfo; 49] = [
     lin("sensor2_y", "Sensor 2 Y", 0.0, 1.0, Sensor::APART[1].at.y, Unit::None),
     lin("sensor2_smooth", "Sensor 2 Smoothing", 0.0, 1.0, Sensor::NONE.smooth, Unit::None),
     lin("sensor2_scale", "Sensor 2 Scale", 0.0, SCALE_MAX, Sensor::NONE.scale, Unit::None),
+    choice("body", "Body", &BODIES, 0),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -119,6 +125,7 @@ const NOTE: usize = 33;
 const PITCH: usize = 38;
 const ECO: usize = 39;
 const SENSORS: usize = 40;
+const BODY: usize = 49;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -155,6 +162,9 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     sheet.stuff = Stuff { stiffness: m.stiffness, density: m.density, loss: m.damping };
     (sheet.size, sheet.thickness, sheet.shape) = (v(MATERIAL + 1), v(MATERIAL + 2), v(SHAPE));
     sheet.springs.stiffness = v(SPRINGS);
+    if v(BODY) >= 0.5 {
+        sheet.kind = Kind::Cymbal;
+    }
     c.air = air_of(v(DAMPING));
     c.detail = if v(ECO) >= 0.5 { DETAIL_MAX / ECO_SHARE } else { DETAIL_MAX };
     let t = &mut c.transducer;

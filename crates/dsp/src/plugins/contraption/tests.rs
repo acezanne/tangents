@@ -315,11 +315,12 @@ fn a_plate_resized_as_it_sounds_neither_scratches_nor_clicks() {
         rms(&y) / all
     };
     type Resize = fn(&mut Body, f32);
-    let sizes: [(&str, Resize); 4] = [
+    let sizes: [(&str, Resize); 5] = [
         ("large", |b, t| b.size = 160.0 * 1.75f32.powf(t)),
         ("smaller", |b, t| b.size = 200.0 * 0.3f32.powf(t)),
         ("small", |b, t| b.size = 30.0 * 2f32.powf(t)),
         ("thicker", |b, t| b.thickness = 0.4 * 4f32.powf(t)),
+        ("a cymbal", |b, t| (b.kind, b.size) = (Kind::Cymbal, 160.0 * 0.5f32.powf(t))),
     ];
     for (name, size) in sizes {
         let at = |t: f32| {
@@ -338,6 +339,62 @@ fn a_plate_resized_as_it_sounds_neither_scratches_nor_clicks() {
         }
         let over = over(&moved);
         assert!(over < 0.002, "{name}: {over}");
+    }
+}
+
+/// A cymbal struck on its bell pings: it is brighter than on its bow, and less of it is low. And what is off
+/// it in a corner of the square round it is on its rim.
+#[test]
+fn a_cymbal_pings_on_its_bell_and_washes_on_its_bow() {
+    let c = PRESETS[5].contraption;
+    let struck = |x: f32, y: f32| {
+        let mut r =
+            rig(Contraption { exciters: [Exciter { at: Spot::on(0, x, y), ..c.exciters[0] }, Exciter::NONE], notes: Notes::First, ..c }, SR, 1.0);
+        r.note_on(0, 60, 100);
+        run(&mut r, 0.5, SR, |_| 0.0)[0].clone()
+    };
+    let low = |y: &[f32]| (100..900).step_by(5).map(|hz| tone(y, f64::from(hz), SR).powi(2)).sum::<f64>().sqrt() / f64::from(rms(y));
+    let (bow, bell) = (struck(0.2, 0.3), struck(0.55, 0.52));
+    assert!(rms(&bow) > 1e-3 && rms(&bell) > 1e-3);
+    assert!(low(&bell) < 0.7 * low(&bow), "{} on the bell, {} on the bow", low(&bell), low(&bow));
+    let rim = 0.5 - 0.5 * 0.5f32.sqrt();
+    let apart: Vec<f32> = struck(0.0, 0.0).iter().zip(struck(rim, rim)).map(|(a, b)| a - b).collect();
+    assert!(rms(&apart) < 1e-3 * rms(&struck(rim, rim)));
+}
+
+/// A sheet made a cymbal while it sounds, and back: no more than a start from rest, and in tune it has its notes'
+/// pitches as the sheet has.
+#[test]
+fn tg_plate_becomes_a_cymbal_and_back() {
+    use crate::plugins::plate::Plate;
+    let mut p = Plate::new();
+    let sound = |p: &mut Plate| {
+        let mut io = vec![vec![0.0f32; 9600]; 2];
+        p.process(&mut io, 9600);
+        io.swap_remove(0)
+    };
+    p.set_param("mix", 100.0);
+    p.note_on(0, 60, 100);
+    let sheet = sound(&mut p);
+    p.set_param("body", 1.0);
+    sound(&mut p);
+    p.note_on(0, 60, 100);
+    let cymbal = sound(&mut p);
+    p.set_param("body", 0.0);
+    sound(&mut p);
+    p.note_on(0, 60, 100);
+    let again = sound(&mut p);
+    let apart = |a: &[f32], b: &[f32]| rms(&a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<_>>()) / rms(a);
+    assert!(apart(&sheet, &cymbal) > 0.5 && apart(&sheet, &again) < 0.01, "{} {}", apart(&sheet, &cymbal), apart(&sheet, &again));
+    for note in [52u8, 64] {
+        let mut p = Plate::new();
+        for (id, v) in [("body", 1.0), ("pitch", 1.0), ("mix", 100.0), ("exciter1_x", 0.1), ("exciter1_y", 0.1)] {
+            p.set_param(id, v);
+        }
+        p.note_on(0, note, 100);
+        let y = sound(&mut p);
+        let at = |n: u8| tone(&y[1000..], 440.0 * 2f64.powf((f64::from(n) - 69.0) / 12.0), SR);
+        assert!(at(note) > 4.0 * at(note - 2) && at(note) > 4.0 * at(note + 2), "{note}: {} {} {}", at(note - 2), at(note), at(note + 2));
     }
 }
 

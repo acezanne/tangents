@@ -1,7 +1,7 @@
 //! A toolkit for contraptions: physical models put together from parts, by config alone.
 //!
 //! A [`Contraption`] is a plain value that says what there is and where: up to [`BODIES`] things
-//! that ring (a plate, a bar, a standing stick, a string, each of a size and a stuff), the
+//! that ring (a plate, a cymbal, a bar, a standing stick, a string, each of a size and a stuff), the
 //! [`Joint`]s between them, felt [`Damper`]s, the [`Exciter`]s that strike or pull them when a
 //! note comes, a [`Transducer`] that shakes one of them with the incoming sound, the
 //! [`Pickup`]s that listen, and the [`Sensor`]s that say how the place they sit on moves (see `sway`). There is no code per contraption: tg-plate and tg-workshop's presets
@@ -29,6 +29,7 @@
 
 mod bank;
 pub mod bodies;
+pub mod cymbal;
 mod machine;
 pub mod presets;
 mod rig;
@@ -61,17 +62,30 @@ pub enum Kind {
     Stick,
     /// A string stretched between two fixed ends.
     String,
+    /// A round, arched sheet with a bell in its middle, held there (see [`cymbal`]). Its `shape` and its
+    /// springs' `place` say nothing.
+    Cymbal,
 }
 
-pub static KINDS: [&str; 5] = ["none", "plate", "bar", "stick", "string"];
+pub static KINDS: [&str; 6] = ["none", "plate", "bar", "stick", "string", "cymbal"];
 
 impl Kind {
     pub fn of(i: usize) -> Kind {
-        [Kind::None, Kind::Plate, Kind::Bar, Kind::Stick, Kind::String].get(i).copied().unwrap_or_default()
+        [Kind::None, Kind::Plate, Kind::Bar, Kind::Stick, Kind::String, Kind::Cymbal].get(i).copied().unwrap_or_default()
     }
 
     pub fn index(self) -> usize {
         self as usize
+    }
+
+    /// Whether it lies there to be struck from above.
+    pub fn lies(self) -> bool {
+        matches!(self, Kind::Plate | Kind::Bar | Kind::Cymbal)
+    }
+
+    /// Whether it is as wide as it is long, more or less: it leans both ways.
+    pub fn is_wide(self) -> bool {
+        matches!(self, Kind::Plate | Kind::Cymbal)
     }
 }
 
@@ -135,6 +149,12 @@ impl Body {
         thickness: 1.0,
         springs: Springs { stiffness: 2000.0, loss: 0.02, place: 0.2 },
     };
+
+    /// How fast a sheet sways as a whole on its four springs, Hz.
+    pub fn sways_at(&self) -> f32 {
+        let mass = bodies::Form::of(self).mass;
+        ((4.0 * f64::from(self.springs.stiffness.max(0.0)) / mass).sqrt() / std::f64::consts::TAU) as f32
+    }
 }
 
 /// A place on a body (see the module text).

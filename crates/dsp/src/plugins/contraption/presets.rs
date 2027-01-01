@@ -170,10 +170,38 @@ const SHEETS: Contraption = Contraption {
     ..E
 };
 
-pub static PRESETS: [Preset; 5] = [
+/// A cymbal: notes below middle c strike its bow, those from there up its bell.
+const CYMBAL: Contraption = Contraption {
+    bodies: [
+        Body {
+            kind: Kind::Cymbal,
+            stuff: Stuff::of(STEEL),
+            size: 51.0,
+            thickness: 1.2,
+            springs: Springs { stiffness: 400.0, loss: 0.02, place: 0.2 },
+            ..Body::NONE
+        },
+        Body::NONE,
+        Body::NONE,
+    ],
+    exciters: [
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.24, 0.3), tip: WOODEN, weight: 0.1, force: 0.7 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.56, 0.47), tip: WOODEN, weight: 0.1, force: 0.7 },
+    ],
+    transducer: PLATE.transducer,
+    pickups: [
+        Pickup { at: Spot::on(0, 0.2, 0.7), sense: Sense::Air, level: 0.0 },
+        Pickup { at: Spot::on(0, 0.82, 0.62), sense: Sense::Air, level: 0.0 },
+    ],
+    notes: Notes::Split,
+    ..E
+};
+
+pub static PRESETS: [Preset; 6] = [
     Preset { name: "tg-pop", about: "a plastic stick on a steel plate: notes pull it", contraption: POP },
     Preset { name: "tg-plate", about: "a large steel sheet: a reverb you can knock on", contraption: PLATE },
     Preset { name: "strings on a board", about: "two plucked strings whose bridges stand on wood", contraption: STRINGS },
     Preset { name: "wooden bars", about: "a bar on springs, tuned by the notes", contraption: BARS },
     Preset { name: "two sheets", about: "glass hung from steel by a spring", contraption: SHEETS },
+    Preset { name: "cymbal", about: "steel, round and arched: low notes strike its bow, high ones its bell", contraption: CYMBAL },
 ];

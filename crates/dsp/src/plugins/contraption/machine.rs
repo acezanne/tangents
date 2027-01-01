@@ -19,6 +19,7 @@
 use super::super::pop::{ENERGY, ceiling, model, pulse_share};
 use super::bank::{Bank, CHUNK, FADE, Pushes, SHAKEN, SOURCES};
 use super::bodies::{Form, GAP, Mode, Modes, Reach};
+use super::cymbal::{TABLE, on_it};
 use super::sway::Sway;
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
@@ -27,6 +28,7 @@ use super::{
 };
 use crate::biquad::{Biquad, FilterType};
 use std::f64::consts::TAU;
+use std::sync::LazyLock;
 
 /// Contraptions sounding at once where the notes tune a body.
 pub const VOICES: usize = 6;
@@ -154,6 +156,8 @@ fn music(omega: f64, dt: f64) -> f64 {
 
 impl Machine {
     pub fn new() -> Machine {
+        // (A cymbal's shapes, worked out now: a body may become one while it sounds.)
+        LazyLock::force(&TABLE);
         let mut m = Machine {
             sr: 48_000.0,
             dt: 1.0 / 48_000.0,
@@ -955,6 +959,8 @@ fn shape_at(kind: Kind, m: &Mode, (x, y): (f64, f64)) -> (f64, [f64; 2]) {
             let (a, b) = (super::bodies::side(i, x), super::bodies::side(j, y));
             (a * b, [slope(i, x) * b, a * slope(j, y)])
         }
+        // (Its slopes are only for what stands on it, and nothing does.)
+        Kind::Cymbal => (f64::from(TABLE.at(i, on_it(x as f32, y as f32), j == 1)), [0.0; 2]),
         Kind::Bar => {
             if i < model::SIDE {
                 let (a, da) = model::side_shape(i, x);
