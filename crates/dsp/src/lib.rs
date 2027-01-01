@@ -147,6 +147,8 @@ impl ParamInfo {
                 }
             }
             Unit::Ms => format!("{v:.1} ms"),
+            // (A range of a few percent is no use in whole ones.)
+            Unit::Percent if self.max - self.min <= 10.0 => format!("{v:.2}%"),
             Unit::Percent => format!("{v:.0}%"),
             Unit::Ratio => format!("{v:.1}:1"),
             Unit::Semitones => format!("{v:.0} st"),
