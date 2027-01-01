@@ -26,6 +26,8 @@ pub struct Pad {
     pub x: f32,
     pub y: f32,
     pub what: Mark,
+    /// Whether the body is round (what is off it in a corner is on its rim).
+    pub round: bool,
     /// What else is on it, and where.
     pub others: Vec<(Mark, [f32; 2])>,
     /// Whether what is placed is there at all (one pickup of two: its place is kept, faint).
@@ -81,7 +83,8 @@ impl canvas::Program<XyInput> for Pad {
         let fl = field(size);
         draw_plate(&mut f, size, state.hot());
         // The body, and its middle lines: where many of its shapes stand still.
-        f.stroke(&Path::rectangle(fl.position(), fl.size()), Stroke::default().with_width(1.0).with_color(theme::pad_helper()));
+        let edge = if self.round { Path::circle(fl.center(), 0.5 * fl.width.min(fl.height)) } else { Path::rectangle(fl.position(), fl.size()) };
+        f.stroke(&edge, Stroke::default().with_width(1.0).with_color(theme::pad_helper()));
         let middle = fl.center();
         let dash = Stroke { line_dash: LineDash { segments: &[1.0, 3.0], offset: 0 }, ..Stroke::default().with_width(1.0).with_color(ink(26)) };
         f.stroke(&Path::line(Point::new(fl.x, middle.y), Point::new(fl.x + fl.width, middle.y)), dash);

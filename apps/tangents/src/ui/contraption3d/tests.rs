@@ -61,7 +61,7 @@ fn the_place_under_the_pointer_is_the_place_pressed() {
                 let s = sight(&cam, bounds(), q);
                 let hit = lands(&l, b, &s).unwrap().at;
                 assert!((hit[0] - at[0]).abs() < 0.02, "{} {b}: {hit:?} for {at:?}", p.name);
-                if matches!(body.kind, Kind::Plate | Kind::Bar) {
+                if body.kind.lies() {
                     assert!((hit[1] - at[1]).abs() < 0.02, "{} {b}: {hit:?} for {at:?}", p.name);
                 }
                 assert!(under(&l, &s, NEAR).is_some() && is_near(&l, &cam, bounds(), q));
@@ -194,7 +194,11 @@ fn rings_run_out_from_the_transducer_and_die_away() {
 fn an_exciter_waits_close_over_the_plate_and_comes_down_to_it() {
     let mut c = PRESETS[0].contraption;
     for x in &mut c.exciters {
-        *x = soundcraft_dsp::plugins::contraption::Exciter { way: soundcraft_dsp::plugins::contraption::Way::Strike, at: Place::on(0, 0.4, 0.5), ..*x };
+        *x = soundcraft_dsp::plugins::contraption::Exciter {
+            way: soundcraft_dsp::plugins::contraption::Way::Strike,
+            at: Place::on(0, 0.4, 0.5),
+            ..*x
+        };
     }
     let mut heads = Vec::new();
     for weight in [0.0, 0.5, 1.0] {

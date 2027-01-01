@@ -24,9 +24,8 @@ use crate::ui::wordmark;
 use crate::ui::xy::XyInput;
 use iced::widget::{Column, Row, canvas, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length, Rectangle, Renderer, Theme, mouse};
-use soundcraft_dsp::plugins::contraption::Way;
+use soundcraft_dsp::plugins::contraption::{Kind, Way};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
-use soundcraft_dsp::plugins::pop;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
 /// A column of the panel, and what is round its content.
@@ -192,7 +191,17 @@ impl Window {
         let (x, y) = (self.value(ids[0]), self.value(ids[1]));
         // What else is on the plate.
         let others = self.marks().iter().filter(|m| m.2 != ids).map(|m| (m.0, [m.1.x, m.1.y])).collect();
-        let pad = place_pad::Pad { x, y, what, others, there, ink: theme::accent(), automated: false, route: crate::ui::xy_path::Glide::default() };
+        let pad = place_pad::Pad {
+            x,
+            y,
+            what,
+            round: self.round(),
+            others,
+            there,
+            ink: theme::accent(),
+            automated: false,
+            route: crate::ui::xy_path::Glide::default(),
+        };
         let values = (format!("{:.0}%", x * 100.0), format!("{:.0}%", y * 100.0));
         pads::cell(Some(name), place_pad::view(pad, move |input: XyInput| Msg::Mark(ids, input)), values, self.pad_side())
     }
@@ -218,13 +227,17 @@ impl Window {
 
     // ---- the plate's parts -----------------------------------------------------------------
 
+    /// Whether it is a cymbal.
+    fn round(&self) -> bool {
+        self.plate.bodies[0].kind == Kind::Cymbal
+    }
+
     fn sheet(&self) -> Element<'_, Msg> {
-        let col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("material", "material"));
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("body", "body")).push(self.choice("material", "material"));
         let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
-        let col = lines.into_iter().fold(col, |col, (label, id)| col.push(self.slide(label, id)));
+        let col = lines.into_iter().filter(|(_, id)| !(self.round() && *id == "shape")).fold(col, |col, (label, id)| col.push(self.slide(label, id)));
         let rings = plate::rings_for(self.value("material").round().max(0.0) as usize, self.value("damping"), 500.0);
-        let b = &self.plate.bodies[0];
-        let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
+        let sways = self.plate.bodies[0].sways_at();
         let sways = if sways < 100.0 { format!("{sways:.1} hz") } else { format!("{sways:.0} hz") };
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {sways}")));
         // (A third of the sheet's modes for a third of the work, and the window drawn less often.)
@@ -318,7 +331,7 @@ impl Window {
             (options, self.value(id).round().max(0.0) as usize)
         };
         let (materials, material) = picks("material");
-        let top = plate_bar::tiles("plate", materials, material, None);
+        let top = plate_bar::tiles(if self.round() { "cymbal" } else { "plate" }, materials, material, None);
         let two = self.value("exciters") >= 0.5;
         let mut heads = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
         for (e, (name, id), there) in [(0, ("exciter 1", "exciter1_material"), true), (1, ("exciter 2", "exciter2_material"), two)] {
@@ -332,6 +345,7 @@ impl Window {
         let last = Row::new()
             .spacing(BAR_GAP)
             .align_y(Alignment::Center)
+            .push(bar_line("body", self.switch("body", 120.0)))
             .push(bar_line("pickups", self.switch("pickups", 120.0)))
             .push(notes)
             .push(calm)

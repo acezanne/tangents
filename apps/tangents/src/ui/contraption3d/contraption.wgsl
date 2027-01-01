@@ -11,7 +11,7 @@ const SOLIDS: i32 = 16;
 struct Sheet {
     // The middle of its top; w: its surface.
     at: vec4<f32>,
-    // Half its length, half its width, its thickness.
+    // Half its length, half its width, its thickness; w: how high it is arched (over 0: it is round).
     half: vec4<f32>,
 };
 
@@ -29,7 +29,7 @@ struct Scene {
     aura: vec4<f32>,
     bar: vec4<f32>,
     room: vec4<f32>,
-    // What the aura fades to (sRGB values).
+    // What the aura fades to (sRGB values); w: the highest arch of a sheet.
     back: vec4<f32>,
     // The floor's height under it; y: how dark the shadow there is.
     ground: vec4<f32>,
@@ -235,6 +235,15 @@ fn passes(p: vec3<f32>, d: vec3<f32>, o: Solid) -> vec2<f32> {
     return vec2<f32>(length(oa + d * t - ba * h) - o.a.w, t);
 }
 
+// How much of a sheet is over or under `q` (from its middle), its edge soft from `in_` within it to `out` past it.
+fn covers(b: Sheet, q: vec2<f32>, in_: f32, out: f32) -> f32 {
+    if (b.half.w > 0.0) {
+        return 1.0 - smoothstep(b.half.x - in_, b.half.x + out, length(q));
+    }
+    let on = 1.0 - smoothstep(b.half.xy - in_, b.half.xy + out, abs(q));
+    return on.x * on.y;
+}
+
 // How much of the key light (direction `l`, its own space) gets to `p`, facing `n`; and, second,
 // how much of the light from everywhere.
 fn lit_at(p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> vec2<f32> {
@@ -258,10 +267,8 @@ fn lit_at(p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> vec2<f32> {
         if (up > 0.02 && l.y > 0.05) {
             let q = p.xz + l.xz * (up / l.y) - c.at.xz;
             let w = 0.02 + 0.25 * up;
-            let on = (1.0 - smoothstep(c.half.xy - w, c.half.xy + w, abs(q)));
-            key *= 1.0 - 0.8 * on.x * on.y;
-            let near = (1.0 - smoothstep(c.half.xy - w, c.half.xy + 2.0 * w, abs(p.xz - c.at.xz)));
-            all *= 1.0 - 0.5 * near.x * near.y / (1.0 + 4.0 * up);
+            key *= 1.0 - 0.8 * covers(c, q, w, w);
+            all *= 1.0 - 0.5 * covers(c, p.xz - c.at.xz, w, 2.0 * w) / (1.0 + 4.0 * up);
         }
     }
     return vec2<f32>(key, all);
@@ -295,10 +302,9 @@ fn around(p: vec3<f32>, d: vec3<f32>, rough: f32) -> vec3<f32> {
         if (t > 0.003) {
             let q = p.xz + d.xz * t - b.at.xz;
             let e = 0.01 + rough * t;
-            let on = 1.0 - smoothstep(b.half.xy - e, b.half.xy + e, abs(q));
             // The light it throws back itself, the darker the nearer.
             let r = studio(w, out_of(vec3<f32>(d.x, -d.y, d.z)), 0.5);
-            c = mix(c, plain(b.at.w) * r * (0.60 + 0.35 * sat(t * 5.0)), on.x * on.y * 0.92);
+            c = mix(c, plain(b.at.w) * r * (0.60 + 0.35 * sat(t * 5.0)), covers(b, q, e, e) * 0.92);
         }
     }
     return c;
@@ -399,7 +405,7 @@ fn wave_at(p: vec3<f32>) -> vec3<f32> {
     let r = length(d);
     let out = r - s.wave.w;
     // Another sheet's, or under the transducer.
-    if (out < 0.0 || abs(p.y - s.wave.y) > 0.12) {
+    if (out < 0.0 || abs(p.y - s.wave.y) > 0.12 + s.back.w) {
         return vec3<f32>(0.0);
     }
     // What sounded when what is here now set out.
@@ -448,7 +454,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
         for (var j = 0; j < i32(s.count.x); j++) {
             let b = s.sheets[j];
             let up = i.p.y - b.at.y;
-            let on = step(abs(i.p.x - b.at.x), b.half.x) * step(abs(i.p.z - b.at.z), b.half.y);
+            let on = covers(b, i.p.xz - b.at.xz, 0.0005, 0.0005);
             if (up > -0.002) {
                 k.y *= 1.0 - on * 0.55 * exp(-up * 22.0) * (0.6 - 0.4 * i.n.y);
             }
@@ -614,6 +620,14 @@ fn side(x: f32, half: f32, w: f32) -> f32 {
     return smoothstep(-half - w, -half + w, x) * (1.0 - smoothstep(half - w, half + w, x));
 }
 
+// A sheet's shadow at `q` from its middle.
+fn shadow(b: Sheet, q: vec2<f32>, w: f32) -> f32 {
+    if (b.half.w > 0.0) {
+        return 1.0 - smoothstep(b.half.x - w, b.half.x + w, length(q));
+    }
+    return side(q.x, b.half.x, w) * side(q.y, b.half.y, w);
+}
+
 // How far pixel `p` is inside the room what lies under the contraption is kept to, soft at its edge (a
 // small picture has none: all of it).
 fn roomy(p: vec2<f32>) -> f32 {
@@ -635,9 +649,9 @@ fn fs_ground(i: GOut) -> @location(0) vec4<f32> {
         // (The light never comes from flatter than this: its shadow would be long gone.)
         let q = i.q - b.at.xz + l.xz * down / max(l.y, 0.55);
         let w = 0.10 + 0.42 * down;
-        a = max(a, side(q.x, b.half.x, w) * side(q.y, b.half.y, w));
+        a = max(a, shadow(b, q, w));
         let near = i.q - b.at.xz;
-        a = max(a, 0.55 * side(near.x, b.half.x, 1.4 * w) * side(near.y, b.half.y, 1.4 * w));
+        a = max(a, 0.55 * shadow(b, near, 1.4 * w));
     }
     a *= s.ground.y * mix(0.68, 1.0, u.params.y) * roomy(i.clip.xy);
     let tint = mix(vec3<f32>(0.10, 0.09, 0.09), vec3<f32>(0.0), u.params.y);

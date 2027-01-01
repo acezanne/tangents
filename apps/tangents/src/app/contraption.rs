@@ -723,7 +723,8 @@ impl Tangents {
     /// `-open` after it: its contraption floating. `plate-manually`, `plate-fx-manually`: struck
     /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played;
     /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held;
-    /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork.
+    /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork (so `-gold` and
+    /// `-copper`, the plate alone); `plate-cymbal`, `plate-cymbal-gold` and the like: it is a cymbal.
     /// Then, on the one that floats, `plate-sensors:<n>` and the like (see `look_sensors`).
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
@@ -735,7 +736,9 @@ impl Tangents {
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
         let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
         let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));
-        let (what, cork) = what.strip_suffix("-cork").map_or((what, false), |w| (w, true));
+        let made_of = ["cork", "gold", "copper"].into_iter().find_map(|m| Some((what.strip_suffix(m)?.strip_suffix('-')?, m)));
+        let (what, made_of) = made_of.map_or((what, None), |(w, m)| (w, Some(m)));
+        let (what, cymbal) = what.strip_suffix("-cymbal").map_or((what, false), |w| (w, true));
         let (what, pad) = what.strip_suffix("-pad").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
         let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
@@ -773,10 +776,13 @@ impl Tangents {
             self.pad_map.shown = Some(super::pad_map::made_up_pad());
             let _ = self.update(Message::PadMap(super::pad_map::PadMapMsg::Toggle(ch, seat.slot.unwrap_or(super::pad_map::INST_SLOT))));
         }
-        if cork {
+        if cymbal {
+            self.con_msg(ConMsg::Choose(seat, "body", 1.0));
+        }
+        if let Some(made_of) = made_of {
             for id in ["material", "exciter1_material"] {
                 let choices = self.con_info(seat).and_then(|info| info.param(id)).map_or(&[][..], |p| p.choices);
-                if let Some(i) = choices.iter().position(|c| *c == "cork") {
+                if let Some(i) = choices.iter().position(|c| *c == made_of) {
                     self.con_msg(ConMsg::Choose(seat, id, i as f32));
                 }
             }

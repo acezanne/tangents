@@ -5,7 +5,7 @@
 //! the window, or hides it.
 //!
 //! **tg-plate**, tab by tab ([`PlateTab`]):
-//! - *plate & transducer*: its material, size, thickness, shape and damping, and how stiff the
+//! - *plate & transducer*: whether it is a sheet or a cymbal, its material, size, thickness, shape and damping, and how stiff the
 //!   springs are that it floats on (they are not drawn); in words how long it rings and how fast it
 //!   sways. An insert's transducer: where it shakes the plate, its level and the sound's highpass and
 //!   lowpass before it.
@@ -47,7 +47,7 @@ use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::sway::{READ_NAMES, smoothing};
 use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, SENSORS, Way};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
-use soundcraft_dsp::plugins::{pop, workshop};
+use soundcraft_dsp::plugins::workshop;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 use soundcraft_engine::model::TrackId;
 
@@ -272,6 +272,7 @@ impl Tangents {
             x,
             y,
             what,
+            round: body.is_some_and(|b| d.c.bodies[b].kind == Kind::Cymbal),
             others,
             there,
             ink: self.channel_color(seat.ch),
@@ -443,6 +444,7 @@ impl Tangents {
         let calm = crate::ui::audio_header::tip(calm, "the plate is shown moving less; it sounds the same");
         let mut last = Row::new().spacing(if plate { 12.0 } else { BAR_GAP }).align_y(Alignment::Center);
         if plate {
+            last = last.push(bar_line("body", self.con_switch(&d, "body", 120.0)));
             last = last.push(bar_line("pickups", self.con_switch(&d, "pickups", 120.0)));
         }
         let last = last.push(bar_line("aura", aura)).push(notes).push(calm);
@@ -468,7 +470,8 @@ impl Tangents {
         }
         // What the plate is made of, standing over the bar's edge; then its exciters, each with
         // its switch and its head's materials.
-        let top = self.con_picked(&d, "material", |options, chosen, own| plate_bar::tiles("plate", options, chosen, own));
+        let name = if d.c.bodies[0].kind == Kind::Cymbal { "cymbal" } else { "plate" };
+        let top = self.con_picked(&d, "material", move |options, chosen, own| plate_bar::tiles(name, options, chosen, own));
         // (The close at the bar's top right, beside the previews; the pointer's hint and the
         // gamepad at the end of the last line.)
         let top = iced::widget::stack![top, container(close).align_right(Length::Fill).padding([3, 4])];
@@ -596,13 +599,14 @@ impl Tangents {
     }
 
     fn plate_sheet(&self, d: &Desk) -> Element<'_, Message> {
-        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "material", "material"));
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "body", "body")).push(self.con_choice(d, "material", "material"));
         let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
-        let col = lines.into_iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
+        // (A cymbal is round: it has no length over its width.)
+        let round = d.c.bodies[0].kind == Kind::Cymbal;
+        let col = lines.into_iter().filter(|(_, id)| !(round && *id == "shape")).fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
         let v = |id: &str| self.con_value(d.seat, d.info, id);
         let rings = plate::rings_for(v("material").round().max(0.0) as usize, v("damping"), 500.0);
-        let b = &d.c.bodies[0];
-        let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
+        let sways = d.c.bodies[0].sways_at();
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways))));
         // (A third of the sheet's modes for a third of the work: see the device.)
         col.push(self.con_choice(d, "eco", "eco")).into()
@@ -755,12 +759,12 @@ impl Tangents {
             let id = |what: &str| format!("body{}{what}", i + 1);
             let mut part = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, &format!("body {}", i + 1), &id("")));
             if b.kind != Kind::None {
-                let sheet = matches!(b.kind, Kind::Plate | Kind::Bar);
+                let round = b.kind == Kind::Cymbal;
                 part = part.push(self.bench_materials(d, i, pads::inner(self.pane_w())));
                 let own =
                     [("stiffness", "_stiffness"), ("density g/cm³", "_density"), ("loss", "_loss"), ("size", "_size"), ("thickness", "_thickness")];
                 let held = [("shape", "_shape"), ("springs", "_springs"), ("spring loss", "_springs_loss"), ("springs inset", "_springs_place")];
-                for (label, what) in own.into_iter().chain(held.into_iter().filter(|_| sheet)) {
+                for (label, what) in own.into_iter().chain(held.into_iter().filter(|(_, what)| b.kind.lies() && !(round && ["_shape", "_springs_place"].contains(what)))) {
                     part = part.push(self.con_slider(d, label, &id(what)));
                 }
             }

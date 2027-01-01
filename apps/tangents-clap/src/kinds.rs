@@ -67,7 +67,7 @@ pub static KINDS: [Kind; 2] = [
     Kind {
         clap_id: c"audio.tangents.tg-plate.fx",
         name: c"tg-plate",
-        description: c"a sheet of metal, glass or wood on springs: a plate reverb that notes can knock on",
+        description: c"a sheet of metal, glass or wood on springs, or a cymbal: a plate reverb that notes can knock on",
         device: "tg-plate",
         instrument: false,
         left_out: &PLATE_TRACKS,
@@ -75,7 +75,7 @@ pub static KINDS: [Kind; 2] = [
     Kind {
         clap_id: c"audio.tangents.tg-plate.instrument",
         name: c"tg-plate (instrument)",
-        description: c"a sheet of metal, glass or wood on springs, struck by notes",
+        description: c"a sheet of metal, glass or wood on springs, or a cymbal, struck by notes",
         device: "tg-plate",
         instrument: true,
         left_out: &PLATE_PLAYED,
