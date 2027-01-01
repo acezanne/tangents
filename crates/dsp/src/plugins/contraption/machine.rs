@@ -24,8 +24,8 @@ use super::rebound::{Bounce, LASTS};
 use super::sway::Sway;
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
-    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SEEN, SPLIT, Sense, Spot,
-    TIPS, Way, place_of,
+    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, LIGHTEST, Notes, PICKUPS, SEEN, SPLIT,
+    Sense, Spot, TIPS, Way, place_of,
 };
 use crate::biquad::{Biquad, FilterType};
 use std::f64::consts::TAU;
@@ -837,7 +837,7 @@ impl Machine {
             Way::Pluck => self.pluck(&h, strength),
             Way::Strike => {
                 let tip = TIPS.get(h.exciter.tip).unwrap_or(&TIPS[0]);
-                let weight = f64::from(h.exciter.weight.clamp(0.0, 1.0)) - 0.5;
+                let weight = f64::from(h.exciter.weight.clamp(LIGHTEST, 1.0)) - 0.5;
                 let contact = tip.contact * 8f64.powf(weight) * h.strength.max(0.02).powf(-tip.give);
                 let len = (contact / self.dt).round().clamp(2.0, 16_384.0) as u32;
                 let scale = strength * STRIKE * 2.5f64.powf(weight) * self.even(&h, len);

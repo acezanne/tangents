@@ -43,6 +43,7 @@ mod tied;
 pub use super::pop::{MATERIALS, Material};
 use formed::Formed;
 pub use machine::{DETAIL_MAX, Machine, VOICES};
+pub use rebound::{pressed_pulse, roll};
 pub use rig::{Rig, hand};
 
 pub const BODIES: usize = 3;
@@ -298,8 +299,15 @@ pub const PULSE_QUARTERS: [f64; 7] = [1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 
 /// Eighths.
 pub const PULSE: usize = 2;
 
+/// What a rolled exciter strikes in ([`hand::ROLL`]): its own time, or the song's.
+pub static ROLLS: [&str; 2] = ["free", "in time"];
+
 /// The tips' names, as a parameter's choices (the same order; a test holds them together).
 pub static TIP_NAMES: [&str; 6] = ["wood", "metal", "glass", "felt", "rubber", "cork"];
+
+/// The least an exciter weighs. (Under 0: what it weighs was 0 to 1 before drumsticks were asked of it, and what
+/// was set then is still what it was.)
+pub const LIGHTEST: f32 = -0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Exciter {
@@ -307,7 +315,7 @@ pub struct Exciter {
     pub at: Spot,
     /// `TIPS[tip]`.
     pub tip: usize,
-    /// How heavy it is (0 … 1): heavier stays on longer and hits harder.
+    /// How heavy it is ([`LIGHTEST`] … 1): heavier stays on longer and hits harder.
     pub weight: f32,
     /// How hard a full velocity is (0 … 1).
     pub force: f32,

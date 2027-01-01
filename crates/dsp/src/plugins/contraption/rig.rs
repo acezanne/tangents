@@ -22,9 +22,14 @@
 //! **Held** ([`hand::HELD`], the hand itself [`hand::KEEP`]): an exciter held goes on striking, as hard as the last knock was, on the beats
 //! [`Rig::set_pulse`] says, each at its very sample: while the host plays on the song's own lines, and stopped
 //! from the knock on in the song's tempo ([`Rig::transport`]).
+//!
+//! **Rolled** ([`hand::ROLL`], after [`hand::WITH`]): the fingers keep an exciter bouncing in their own time,
+//! faster the more they press ([`roll`]), or on the song's lines, the finer the more they press
+//! ([`Rig::set_in_time`]). It strikes at once; while it is held as well the beats have it.
 
 use super::super::pop::{self, soft};
 use super::bank::CHUNK;
+use super::rebound::{pressed_pulse, roll};
 use super::{Contraption, ContraptionReading, EXCITERS, Kind, Machine, PICKUPS, PULSE, PULSE_QUARTERS, SENSORS, Sensor, Spot, Way};
 use crate::Transport;
 use crate::util::{Smoother, frames_in, sane_channels, sane_sr};
@@ -50,6 +55,8 @@ pub mod hand {
     pub const HELD: u8 = 29;
     /// The hand itself goes on striking where it is (over 0), as an exciter held does.
     pub const KEEP: u8 = 30;
+    /// The exciter [`WITH`] says is rolled, pressed so much (1 … 127; 0: no more).
+    pub const ROLL: u8 = 31;
 }
 
 /// Events waiting at most.
@@ -75,10 +82,23 @@ enum Ev {
     Knock(u8, u8, u8),
     Off(u8),
     Cc(u8, u8),
-    /// A beat an exciter is struck on if it is held still.
+    /// A beat an exciter is struck on if it is held still, and a stroke of one that is rolled.
     Beat(usize),
+    Stroke(usize),
     Bend(f32),
     AllOff,
+}
+
+/// An exciter rolled.
+#[derive(Clone, Copy)]
+struct Roll {
+    press: f32,
+    hard: u8,
+    /// How far it is from one stroke to the next (0 … 1), and when it was (samples on `clock`).
+    phase: f64,
+    at: f64,
+    /// When it struck last (the same clock).
+    last: f64,
 }
 
 pub struct Rig {
@@ -100,6 +120,9 @@ pub struct Rig {
     last: [u8; 2],
     /// The exciters held, then the hand: how hard, and when each struck last (samples on `clock`).
     held: [Option<(u8, f64)>; EXCITERS + 1],
+    rolls: [Option<Roll>; EXCITERS],
+    /// Whether what is rolled keeps to the song's lines.
+    in_time: bool,
     pulse: f64,
     song: Transport,
     /// The samples played, and how far into the block it is.
@@ -137,6 +160,8 @@ impl Rig {
             mine: true,
             last: [0; 2],
             held: [None; EXCITERS + 1],
+            rolls: [None; EXCITERS],
+            in_time: false,
             pulse: PULSE_QUARTERS[PULSE],
             song: Transport::default(),
             clock: 0.0,
@@ -160,6 +185,7 @@ impl Rig {
         let sr = sane_sr(sample_rate);
         self.sr = f64::from(sr);
         self.held = [None; EXCITERS + 1];
+        self.rolls = [None; EXCITERS];
         self.ch = sane_channels(channels);
         self.cut = 1.0 - (-TAU * RUMBLE / f64::from(sr)).exp();
         for s in [&mut self.level, &mut self.mix, &mut self.width] {
@@ -213,6 +239,11 @@ impl Rig {
     /// What an exciter that is held strikes on: `PULSES[which]`.
     pub fn set_pulse(&mut self, which: usize) {
         self.pulse = PULSE_QUARTERS.get(which).copied().unwrap_or(PULSE_QUARTERS[PULSE]);
+    }
+
+    /// Whether an exciter that is rolled strikes on the song's lines (or in its own time).
+    pub fn set_in_time(&mut self, on: bool) {
+        self.in_time = on;
     }
 
     /// Where the song is as the next block begins.
@@ -340,6 +371,7 @@ impl Rig {
                     *last = self.clock + self.now as f64;
                     let hard = *hard;
                     if e < EXCITERS {
+                        self.again(e);
                         self.machine.trigger(e, hard);
                         self.machine.see([e == 0, e == 1], hard);
                     } else {
@@ -347,6 +379,13 @@ impl Rig {
                         self.machine.by_hand(Way::Strike, self.under(), self.tip(), strength);
                         self.machine.see_at(self.under(), strength);
                     }
+                }
+            }
+            Ev::Stroke(e) => {
+                // (Struck otherwise since this was told of, it goes on from there.)
+                let now = self.clock + self.now as f64;
+                if self.rolls.get(e).is_some_and(|r| r.is_some_and(|r| r.at > now)) {
+                    self.stroke(e);
                 }
             }
             Ev::Bend(semitones) => self.all(|m| m.bend(semitones)),
@@ -358,7 +397,7 @@ impl Rig {
         let share = f32::from(value.min(127)) / 127.0;
         match cc {
             hand::DEVICE => self.mine = value == hand::INSTRUMENT,
-            hand::X..=hand::HOLD | hand::BODY | hand::WITH | hand::HELD | hand::KEEP if !self.mine => {}
+            hand::X..=hand::HOLD | hand::BODY | hand::WITH | hand::HELD | hand::KEEP | hand::ROLL if !self.mine => {}
             hand::X => self.aim[0] = pop::aim_of(value),
             hand::Y => self.aim[1] = pop::aim_of(value),
             hand::HARD => self.hard = share,
@@ -368,6 +407,7 @@ impl Rig {
                 let struck = value != 0 && value != self.last[1];
                 if let (true, Some(e)) = (struck, self.with.checked_sub(1)) {
                     self.machine.trigger(e, self.velocity());
+                    self.again(e);
                 } else if struck {
                     self.machine.by_hand(Way::Strike, self.under(), self.tip(), self.hard);
                 }
@@ -390,8 +430,19 @@ impl Rig {
                     *held = (value >> e & 1 == 1).then(|| held.unwrap_or(now));
                 }
             }
+            hand::ROLL => {
+                let Some(e) = self.with.checked_sub(1).filter(|e| *e < EXCITERS) else { return };
+                let (hard, at) = (self.velocity(), self.clock + self.now as f64);
+                let was = std::mem::take(&mut self.rolls[e]);
+                self.rolls[e] =
+                    (value > 0).then(|| Roll { press: share, hard, ..was.unwrap_or(Roll { press: share, hard, phase: 0.0, at, last: at }) });
+                if was.is_none() && value > 0 {
+                    self.stroke(e);
+                }
+            }
             120 => {
                 self.held = [None; EXCITERS + 1];
+                self.rolls = [None; EXCITERS];
                 self.all(Machine::reset);
             }
             121 => {
@@ -401,6 +452,48 @@ impl Rig {
             }
             123 => self.all(Machine::all_off),
             _ => {}
+        }
+    }
+
+    /// Exciter `e` has just been struck otherwise: its roll goes on from there.
+    fn again(&mut self, e: usize) {
+        let at = self.clock + self.now as f64;
+        if let Some(r) = self.rolls.get_mut(e).and_then(Option::as_mut) {
+            (r.phase, r.at, r.last) = (0.0, at, at);
+        }
+    }
+
+    /// A stroke of exciter `e`'s roll, unless the beats have it.
+    fn stroke(&mut self, e: usize) {
+        let now = self.clock + self.now as f64;
+        let Some(r) = self.rolls[e].as_mut().filter(|_| self.held[e].is_none()) else { return };
+        r.last = now;
+        let hard = (f32::from(r.hard) * roll(r.press, 0, 0.5).1).round().clamp(1.0, 127.0) as u8;
+        self.machine.trigger(e, hard);
+        self.machine.see([e == 0, e == 1], hard);
+    }
+
+    /// The strokes of the next `frames` samples of the exciters rolled.
+    fn strokes(&mut self, frames: usize) {
+        for e in 0..EXCITERS {
+            let Some(mut r) = self.rolls[e] else { continue };
+            if self.in_time {
+                self.lines(PULSE_QUARTERS[pressed_pulse(r.press)], r.last, frames, Ev::Stroke(e));
+                (r.phase, r.at) = (0.0, self.clock + frames as f64);
+                self.rolls[e] = Some(r);
+                continue;
+            }
+            let x = self.machine.wanted().exciters[e];
+            let step = roll(r.press, x.tip, x.weight).0 * self.sr;
+            let first = r.phase.floor() + 1.0;
+            r.phase += (self.clock - r.at) / step;
+            let end = r.phase + frames as f64 / step;
+            // (One missed by a hair at the last block's end is this one's.)
+            for i in (0..BEATS).map(|i| first + i as f64).take_while(|i| *i <= end) {
+                self.wait((((i - r.phase) * step).max(0.0) as usize).min(frames - 1), Ev::Stroke(e));
+            }
+            (r.phase, r.at) = (end.fract(), self.clock + frames as f64);
+            self.rolls[e] = Some(r);
         }
     }
 
@@ -416,26 +509,30 @@ impl Rig {
 
     /// The beats of the next `frames` samples that fall to the exciters held.
     fn beats(&mut self, frames: usize) {
-        if self.held == [None; EXCITERS + 1] {
-            return;
+        for e in 0..self.held.len() {
+            if let Some((_, last)) = self.held[e] {
+                self.lines(self.pulse, last, frames, Ev::Beat(e));
+            }
         }
+    }
+
+    /// `ev` on each of the song's lines in the next `frames` samples, `pulse` quarter notes apart, or stopped so
+    /// far on from `last`, when it was last.
+    fn lines(&mut self, pulse: f64, last: f64, frames: usize, ev: Ev) {
         let tempo = if self.song.tempo.is_finite() && self.song.tempo > 0.0 { self.song.tempo } else { TEMPO };
         // (A beat in samples, and the first of them from here on.)
-        let step = self.pulse * 60.0 / tempo * self.sr;
-        for e in 0..self.held.len() {
-            let Some((_, last)) = self.held[e] else { continue };
-            let since = last - self.clock;
-            let first = if self.song.playing {
-                // (A line the last block ended on, by a hair, is this one's.)
-                let lines = self.song.quarters / self.pulse;
-                ((lines - 1e-6).ceil() - lines) * step
-            } else {
-                since + step
-            };
-            for at in (0..BEATS).map(|i| first + i as f64 * step).take_while(|at| *at < frames as f64) {
-                if at >= since + SAME * step {
-                    self.wait(at.max(0.0) as usize, Ev::Beat(e));
-                }
+        let step = pulse * 60.0 / tempo * self.sr;
+        let since = last - self.clock;
+        let first = if self.song.playing {
+            // (A line the last block ended on, by a hair, is this one's.)
+            let lines = self.song.quarters / pulse;
+            ((lines - 1e-6).ceil() - lines) * step
+        } else {
+            since + step
+        };
+        for at in (0..BEATS).map(|i| first + i as f64 * step).take_while(|at| *at < frames as f64) {
+            if at >= since + SAME * step {
+                self.wait(at.max(0.0) as usize, ev);
             }
         }
     }
@@ -482,7 +579,10 @@ impl Rig {
     pub fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
         let ch = self.ch.min(io.len());
         let frames = if ch == 0 { frames } else { frames_in(io, frames, ch) };
-        self.beats(frames);
+        if frames > 0 {
+            self.beats(frames);
+            self.strokes(frames);
+        }
         let mut out = [[0.0f32; CHUNK]; PICKUPS];
         let mut at = 0;
         while at < frames {

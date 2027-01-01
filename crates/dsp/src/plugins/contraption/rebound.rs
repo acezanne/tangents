@@ -7,7 +7,23 @@
 //! The push may change while it bounces, and what is in the air then follows it: pushed harder, it comes
 //! down sooner. A push that comes a moment after the hit ([`CAUGHT`]) still catches the stick.
 
-use super::TIPS;
+use super::{LIGHTEST, PULSE_QUARTERS, TIPS};
+
+/// A roll's slowest and fastest: seconds between two strokes.
+const SLOW: f64 = 0.42;
+const FAST: f64 = 0.055;
+/// How hard its fastest strokes are, of its slowest: they leave the stick less room to fall.
+const SHALLOW: f64 = 0.6;
+
+/// The fingers keep a stick bouncing by themselves, pressed `press` (0 … 1), giving back at each stroke what it
+/// loses: the seconds from a stroke to the next, and how hard they are (a share). Faster the more they press,
+/// each step by the same ratio; a light stick is turned round sooner, a dull head comes off slower and so lands
+/// sooner, as in any [`Bounce`].
+pub fn roll(press: f32, tip: usize, weight: f32) -> (f64, f32) {
+    let press = if press.is_finite() { f64::from(press.clamp(0.0, 1.0)) } else { 0.0 };
+    let stick = lively(tip) / TIPS[0].lively / turned(f64::from(weight));
+    (SLOW * (FAST / SLOW).powf(press) * stick, (1.0 - (1.0 - SHALLOW) * press) as f32)
+}
 
 /// The seconds between a full hit and the next, a wooden tip pushed as lightly and as hard as can be.
 const LIGHT: f64 = 0.3;
@@ -45,10 +61,21 @@ fn lively(tip: usize) -> f64 {
     TIPS.get(tip).unwrap_or(&TIPS[0]).lively
 }
 
+/// On the song's lines a roll pressed so strikes on the lines of `PULSES[this]`.
+pub fn pressed_pulse(press: f32) -> usize {
+    let n = PULSE_QUARTERS.len();
+    ((press.clamp(0.0, 1.0) * n as f32) as usize).min(n - 1)
+}
+
+/// How much sooner than one of middle weight the same push turns a stick round.
+fn turned(weight: f64) -> f64 {
+    2f64.powf(0.5 - weight.clamp(f64::from(LIGHTEST), 1.0))
+}
+
 /// How fast a push of `down` (over 0 … 1) turns it round.
 fn pull(down: f64, weight: f64) -> f64 {
     let gap = LIGHT * (PRESSED / LIGHT).powf(down.clamp(0.0, 1.0));
-    2.0 * TIPS[0].lively / gap * 2f64.powf(0.5 - weight.clamp(0.0, 1.0))
+    2.0 * TIPS[0].lively / gap * turned(weight)
 }
 
 impl Bounce {

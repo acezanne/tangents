@@ -665,6 +665,90 @@ fn an_exciter_held_strikes_on_the_beat() {
     }
 }
 
+/// Rolled, an exciter strikes at once and goes on by itself, whatever the blocks: sooner and a little softer the
+/// more it is pressed, from where it is when that changes. While it is held the beats have it, and the roll goes
+/// on after the last of them.
+#[test]
+fn an_exciter_rolled_goes_on_faster_the_more_it_is_pressed() {
+    let press = |r: &mut Rig, value| [(hand::WITH, 1), (hand::HARD, 110), (hand::ROLL, value)].map(|(cc, v)| r.midi(0, [0xB0, cc, v]));
+    let count = |r: &mut Rig, seconds, block: usize| {
+        let was = r.reading().exciters[0].0;
+        for _ in 0..(seconds * SR) as usize / block {
+            let mut io = vec![vec![0.0; block]; 2];
+            r.process(&mut io, block);
+        }
+        r.reading().exciters[0].0 - was
+    };
+    for block in [64, 441, 1024] {
+        let mut r = rig(PLATE, SR, 1.0);
+        press(&mut r, 1);
+        assert_eq!(count(&mut r, 0.05, block), 1, "at once");
+        let mut before = (count(&mut r, 2.0, block), r.reading().exciters[0].1);
+        assert!(before.0 >= 3, "{before:?}");
+        for value in [40, 80, 127] {
+            press(&mut r, value);
+            let now = (count(&mut r, 2.0, block), r.reading().exciters[0].1);
+            assert!(now.0 > before.0 && now.1 < before.1, "{block} {value}: {before:?} {now:?}");
+            assert!((f64::from(now.0) - 2.0 / rebound::roll(f32::from(value as u8) / 127.0, 0, 0.5).0).abs() <= 1.5, "{now:?}");
+            before = now;
+        }
+        r.midi(0, [0xB0, hand::HELD, 1]);
+        assert!((3..=5).contains(&count(&mut r, 1.0, block)), "eighths at 120");
+        r.midi(0, [0xB0, hand::HELD, 0]);
+        assert!(count(&mut r, 1.0, block) > 10, "and on");
+        press(&mut r, 0);
+        assert_eq!(count(&mut r, 1.0, block), 0, "let go");
+    }
+}
+
+/// Kept in time, a roll strikes on the song's lines, closer ones the more it is pressed.
+#[test]
+fn a_roll_in_time_strikes_on_the_lines() {
+    for (value, quarters) in [(1, 1.0), (64, 1.0 / 3.0), (127, 0.125)] {
+        let mut r = rig(PLATE, SR, 1.0);
+        r.set_in_time(true);
+        let (mut at, mut count, mut hits) = (9000usize, 0, 0);
+        for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::ROLL, value)] {
+            r.midi(0, [0xB0, cc, v]);
+        }
+        while at < 120_000 {
+            r.transport(&crate::Transport { playing: true, tempo: 120.0, quarters: at as f64 / 24_000.0, ..Default::default() });
+            let mut io = vec![vec![0.0; 64]; 2];
+            r.process(&mut io, 64);
+            let now = r.reading().exciters[0].0;
+            if now != count && at > 9000 {
+                let off = (at as f64 / 24_000.0 / quarters).rem_euclid(1.0) * quarters * 24_000.0;
+                assert!(off > quarters * 24_000.0 - 65.0 || off < 1.0, "{value}: {off}");
+                hits += 1;
+            }
+            count = now;
+            at += 64;
+        }
+        assert!((f64::from(hits) - 4.6 / quarters).abs() <= 2.0, "{value}: {hits}");
+    }
+}
+
+/// An exciter lighter than they once were stays on shorter, so that it sounds brighter, and is softer.
+#[test]
+fn the_lightest_exciter_is_the_brightest() {
+    let sound = |weight| {
+        let mut c = PLATE;
+        c.exciters[0].weight = weight;
+        struck_at_with(c)
+    };
+    let (light, was) = (sound(LIGHTEST), sound(0.0));
+    let bright = |x: &[f32]| rms(&x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>()) / rms(x);
+    assert!(bright(&light) > 1.1 * bright(&was), "{} {}", bright(&light), bright(&was));
+    assert!(rms(&light) < rms(&was));
+}
+
+fn struck_at_with(c: Contraption) -> Vec<f32> {
+    let mut r = rig(c, SR, 1.0);
+    set_off(&mut r);
+    let [out, _] = run(&mut r, 0.2, SR, |_| 0.0);
+    out
+}
+
 /// The hand on a cymbal strikes where it is, bounces as the first exciter does, and kept there goes on on the
 /// beat wherever it is moved to.
 #[test]

@@ -27,8 +27,8 @@ use super::contraption::formed::{Formed, POINTS};
 use super::contraption::presets::PLATE;
 use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
-    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, MANUALLY, MATERIALS, NOTES, Notes, PULSE, PULSES, Pickup, Rig, SENSES, Sense, Sensor,
-    Spot, Stuff, TIP_NAMES, Transducer,
+    Contraption, DETAIL_MAX, Exciter, KNOCK, KNOCKS, Kind, LIGHTEST, MANUALLY, MATERIALS, NOTES, Notes, PULSE, PULSES, Pickup, ROLLS, Rig, SENSES,
+    Sense, Sensor, Spot, Stuff, TIP_NAMES, Transducer,
 };
 use crate::params::{Params, choice, lin, log, param_plumbing};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
@@ -57,7 +57,7 @@ const ECO_SHARE: usize = 3;
 const P: Contraption = PLATE;
 const FORM: Formed = Formed::USUAL;
 
-static PLATE_PARAMS: [ParamInfo; 90] = [
+static PLATE_PARAMS: [ParamInfo; 91] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -80,12 +80,12 @@ static PLATE_PARAMS: [ParamInfo; 90] = [
     choice("exciters", "Exciters", &COUNTS, 0),
     choice("notes", "Notes", &NOTES, 0),
     choice("exciter1_material", "Exciter 1 Material", &TIP_NAMES, P.exciters[0].tip),
-    lin("exciter1_weight", "Exciter 1 Weight", 0.0, 1.0, P.exciters[0].weight, Unit::None),
+    lin("exciter1_weight", "Exciter 1 Weight", LIGHTEST, 1.0, P.exciters[0].weight, Unit::None),
     lin("exciter1_force", "Exciter 1 Force", 0.0, 1.0, P.exciters[0].force, Unit::None),
     lin("exciter1_x", "Exciter 1 X", 0.0, 1.0, P.exciters[0].at.x, Unit::None),
     lin("exciter1_y", "Exciter 1 Y", 0.0, 1.0, P.exciters[0].at.y, Unit::None),
     choice("exciter2_material", "Exciter 2 Material", &TIP_NAMES, P.exciters[1].tip),
-    lin("exciter2_weight", "Exciter 2 Weight", 0.0, 1.0, P.exciters[1].weight, Unit::None),
+    lin("exciter2_weight", "Exciter 2 Weight", LIGHTEST, 1.0, P.exciters[1].weight, Unit::None),
     lin("exciter2_force", "Exciter 2 Force", 0.0, 1.0, P.exciters[1].force, Unit::None),
     lin("exciter2_x", "Exciter 2 X", 0.0, 1.0, P.exciters[1].at.x, Unit::None),
     lin("exciter2_y", "Exciter 2 Y", 0.0, 1.0, P.exciters[1].at.y, Unit::None),
@@ -151,6 +151,8 @@ static PLATE_PARAMS: [ParamInfo; 90] = [
     lin("exciter1_rebound", "Exciter 1 Rebound", 0.0, 1.0, 0.0, Unit::None),
     lin("exciter2_rebound", "Exciter 2 Rebound", 0.0, 1.0, 0.0, Unit::None),
     choice("pulse", "Pulse", &PULSES, PULSE),
+    // (Whether one that is rolled keeps its own time.)
+    choice("roll", "Roll", &ROLLS, 0),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -433,6 +435,10 @@ impl Plate {
         (self.p.v(PITCH) >= 0.5).then(|| in_tune(contraption(|i| self.p.v(i))))
     }
 
+    fn in_time(&self) -> bool {
+        self.p.v(PULSED + 1) >= 0.5
+    }
+
     fn pulse(&self) -> usize {
         self.p.v(PULSED).round().max(0.0) as usize
     }
@@ -460,6 +466,7 @@ macro_rules! rigged {
             let (c, level, mix) = self.now();
             self.rig.set_tuned(self.tuned());
             self.rig.set_pulse(self.pulse());
+            self.rig.set_in_time(self.in_time());
             self.rig.prepare(sample_rate, channels, c, level, mix);
             self.dirty = false;
         }
@@ -530,6 +537,7 @@ macro_rules! rigged {
                 self.rig.set(c, level, mix);
                 self.rig.set_tuned(self.tuned());
                 self.rig.set_pulse(self.pulse());
+                self.rig.set_in_time(self.in_time());
             }
             self.rig.process(io, frames);
         }
@@ -605,7 +613,7 @@ mod tests {
         for (i, p) in PLATE_PARAMS
             .iter()
             .enumerate()
-            .filter(|(_, p)| !["level", "mix", "pitch", "pulse"].contains(&p.id) && !super::super::contraption::is_link(p.id))
+            .filter(|(_, p)| !["level", "mix", "pitch", "pulse", "roll"].contains(&p.id) && !super::super::contraption::is_link(p.id))
         {
             let other = if two(i) == p.min { p.max } else { p.min };
             assert_ne!(contraption(|k| if k == i { other } else { two(k) }), was, "{}", p.id);

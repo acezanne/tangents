@@ -10,7 +10,7 @@
 //! Raw on purpose: a bench for finding out what is worth making into a device.
 
 use super::contraption::presets::PLATE;
-use super::contraption::{BODIES, Contraption, DETAIL_MAX, HOLDS, Hold, KINDS, KNOCK, Kind, MANUALLY, NOTES, Notes, Rig, SENSES, Sense, Spot, TIP_NAMES, WAYS, Way};
+use super::contraption::{BODIES, Contraption, DETAIL_MAX, HOLDS, Hold, KINDS, KNOCK, Kind, LIGHTEST, MANUALLY, NOTES, Notes, Rig, SENSES, Sense, Spot, TIP_NAMES, WAYS, Way};
 use super::contraption::sway::SCALE_MAX;
 use super::plate::{KNOCKED, by_source, rigged};
 use crate::params::{Params, choice, lin, log, param_plumbing};
@@ -87,7 +87,7 @@ macro_rules! exciter {
             lin(concat!("exciter", $n, "_x"), concat!("Exciter ", $n, " X"), 0.0, 1.0, D.exciters[$i].at.x, Unit::None),
             lin(concat!("exciter", $n, "_y"), concat!("Exciter ", $n, " Y"), 0.0, 1.0, D.exciters[$i].at.y, Unit::None),
             choice(concat!("exciter", $n, "_material"), concat!("Exciter ", $n, " Material"), &TIP_NAMES, D.exciters[$i].tip),
-            lin(concat!("exciter", $n, "_weight"), concat!("Exciter ", $n, " Weight"), 0.0, 1.0, D.exciters[$i].weight, Unit::None),
+            lin(concat!("exciter", $n, "_weight"), concat!("Exciter ", $n, " Weight"), LIGHTEST, 1.0, D.exciters[$i].weight, Unit::None),
             lin(concat!("exciter", $n, "_force"), concat!("Exciter ", $n, " Force"), 0.0, 1.0, D.exciters[$i].force, Unit::None),
             lin(concat!("exciter", $n, "_rebound"), concat!("Exciter ", $n, " Rebound"), 0.0, 1.0, D.exciters[$i].rebound, Unit::None),
         ]
@@ -331,6 +331,10 @@ impl Workshop {
     /// (Its notes tune what its own `tuned` says.)
     fn tuned(&self) -> Option<Contraption> {
         None
+    }
+
+    fn in_time(&self) -> bool {
+        false
     }
 
     fn pulse(&self) -> usize {
