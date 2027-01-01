@@ -722,7 +722,7 @@ impl Tangents {
 
     /// The microphones' sliders or the room's, under the `switch` that has them there at all.
     fn plate_lines(&self, d: &Desk, switch: Option<&str>, lines: &[(&str, &'static str)]) -> Element<'_, Message> {
-        let col = Column::new().spacing(theme::ITEM_GAP).push(switch.map(|id| self.con_choice(d, "on a stand", id)));
+        let col = Column::new().spacing(theme::ITEM_GAP).push(switch.map(|id| self.con_choice(d, "stereo pair", id)));
         let lines = if d.c.mics.on { lines } else { &[] };
         lines.iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id))).into()
     }

@@ -1,5 +1,5 @@
 //! The pair of microphones about a contraption (see the device's own `mics`): two small metal ones, each in its
-//! cradle, on a slotted bar; the bar held by a truss that reaches as far as it has to. Only the microphones are
+//! cradle, on a slotted bar with a round joint over its middle, afloat: no stand is drawn. Only the microphones are
 //! solid, all that holds them is wire, as is the room round it.
 //!
 //! Everything is drawn where it stands: a metre is as long as it is on the first body. Two things are not to scale.
@@ -99,7 +99,6 @@ pub struct Holder {
     at: V3,
     metre: f32,
     half: [f32; 2],
-    floor: f32,
 }
 
 impl Holder {
@@ -108,13 +107,7 @@ impl Holder {
         let (b, s) = (c.body(0)?, l.shapes[0]?);
         let real = 0.005 * b.size.max(0.1);
         let wide = if b.kind == Kind::Cymbal { real } else { real / b.shape.max(0.05) };
-        c.mics.on.then(|| Holder {
-            mics: c.mics,
-            at: scale(s.at, l.scale),
-            metre: s.half[0] * l.scale / real,
-            half: [real, wide],
-            floor: l.min[1] - 0.62,
-        })
+        c.mics.on.then(|| Holder { mics: c.mics, at: scale(s.at, l.scale), metre: s.half[0] * l.scale / real, half: [real, wide] })
     }
 
     /// A place given in metres from the body's middle.
@@ -258,7 +251,6 @@ impl Holder {
             wire(m, seen, &line, part);
         }
         wire(m, seen, &[sub(knot, scale(up, r)), add(knot, down)], part);
-        self.truss(m, seen, r, part);
         self.room(m, seen);
     }
 
@@ -290,47 +282,6 @@ impl Holder {
             let corner = |x: f32, z: f32| add(low, add(scale(up, h * size), add(scale(right, x * 0.010 * size), scale(ahead, z * 1.3 * BAR * size))));
             wire(m, seen, &[corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0), corner(-1.0, -1.0)], part);
         }
-    }
-
-    /// The arm: three rails and the wires between them, from a foot beside the body to the knot, longer the farther
-    /// that is.
-    fn truss(&self, m: &mut Mesh, seen: &Seen, end: f32, part: f32) {
-        let knot = self.knot();
-        let (s, c) = self.mics.turn.to_radians().sin_cos();
-        // (The foot is out of the body's way, on the side the knot is on.)
-        let out = self.half[0].hypot(self.half[1]) * self.metre * 1.05 + 0.25;
-        let foot = [self.at[0] + out * s, self.floor, self.at[2] + out * c];
-        let all = sub(knot, foot);
-        let long = len(all) - end;
-        if long < 0.05 {
-            return;
-        }
-        let way = unit(all);
-        let aside = unit(cross(way, if way[1].abs() < 0.95 { [0.0, 1.0, 0.0] } else { [c, 0.0, -s] }));
-        let over = cross(aside, way);
-        let wide = (0.022 * self.metre).max(0.03);
-        let bays = (long / (3.2 * wide)).ceil().clamp(2.0, 110.0) as usize;
-        let at = |k: usize, rail: usize| {
-            let t = k as f32 / bays as f32;
-            // (It runs to a point at either end.)
-            let r = wide * (8.0 * t.min(1.0 - t)).min(1.0);
-            let (s, c) = (TAU * rail as f32 / 3.0).sin_cos();
-            add(add(foot, scale(way, t * long)), add(scale(aside, r * c), scale(over, r * s)))
-        };
-        for rail in 0..3 {
-            for k in 0..bays {
-                wire(m, seen, &[at(k, rail), at(k + 1, rail)], part);
-                wire(m, seen, &[at(k, rail), at(k + 1, (rail + 1) % 3)], FAINT);
-            }
-        }
-        // The foot: a ring on the floor and three legs.
-        let r = 5.0 * wide;
-        let on = |turn: f32| {
-            let (s, c) = (TAU * turn).sin_cos();
-            add(foot, [r * c, 0.0, r * s])
-        };
-        wire(m, seen, &(0..=32).map(|k| on(k as f32 / 32.0)).collect::<Vec<_>>(), WIRE);
-        (0..3).for_each(|k| wire(m, seen, &[foot, on(k as f32 / 3.0)], WIRE));
     }
 
     /// The room's edges, if it has walls that send anything back.

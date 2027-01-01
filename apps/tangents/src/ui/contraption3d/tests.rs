@@ -353,7 +353,7 @@ fn the_microphones_go_where_their_holder_is_dragged() {
     }
 }
 
-/// However far off they are there is room for all of their stand, and the eye goes far enough back to see them.
+/// However far off they are there is room for all of their holder, and the eye goes far enough back to see them.
 #[test]
 fn the_farthest_microphones_fit_and_are_seen() {
     let mut v = watched(ContraptionReading::default(), false);

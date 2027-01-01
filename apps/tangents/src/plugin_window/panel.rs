@@ -349,7 +349,7 @@ impl Window {
         let out = if self.insert() { out.push(self.slide("mix", "mix")) } else { out };
         let on = self.plate.mics.on;
         let lines = |col, lines: &[(&str, &'static str)]| lines.iter().fold(col, |col: Column<'_, Msg>, (label, id)| col.push(self.slide(label, id)));
-        let mics = Column::new().spacing(theme::ITEM_GAP).push(self.choice("on a stand", "mics"));
+        let mics = Column::new().spacing(theme::ITEM_GAP).push(self.choice("stereo pair", "mics"));
         let mics = column![caption("mics"), if on { lines(mics, &MIC_LINES) } else { mics }].spacing(6);
         let room = on.then(|| column![caption("room"), lines(Column::new().spacing(theme::ITEM_GAP), &ROOM_LINES)].spacing(6));
         column![col, mics].push(room).push(column![caption("output"), out].spacing(6)).spacing(PART_GAP).into()
