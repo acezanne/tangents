@@ -13,7 +13,8 @@
 //! Shapes have a mean square of 1 over the body, so a place's loudness does not hang on size.
 
 use super::super::pop::model::{self, POISSON, PlateSpec};
-use super::cymbal::{self, Make, SHAPES, TABLE, on_it};
+use super::cymbal::{self, SHAPES, TABLE, on_it};
+use super::formed::{Ask, Solver};
 use super::{Body, Kind};
 use std::f64::consts::{PI, TAU};
 
@@ -35,6 +36,8 @@ pub const GAP: usize = 64;
 const STRETCH: f64 = 0.003;
 /// A microphone's patch: how far from its middle it still hears, as a share of the side.
 pub const PATCH: f64 = 0.18;
+/// How far up (`λ`) a cymbal's shapes are mixed where only its lowest modes are asked for.
+const FEW: f64 = 26.0;
 /// The same on a cymbal: places about its middle, and how much each counts.
 const ROUND_PATCH: [(f32, f32, f32); 5] = {
     let p = PATCH as f32;
@@ -109,7 +112,8 @@ impl Form {
         match self.kind {
             Kind::None => 0.0,
             Kind::Plate => s.omega(i, j),
-            Kind::Cymbal => TABLE.shapes.get(i).map_or(0.0, |s| s.omega(&self.make())),
+            // (As it would be flat and even: what its form makes of that is for its `Modes` to say.)
+            Kind::Cymbal => TABLE.shapes.get(i).map_or(0.0, |shape| self.bends() * (2.0 * shape.lambda / s.a).powi(2)),
             Kind::Bar => {
                 let b = beta(i);
                 b * b / (s.a * s.a) * s.h / 12f64.sqrt() * (s.e / s.rho).sqrt()
@@ -133,8 +137,10 @@ impl Form {
         (d / (s.rho * s.h)).sqrt().max(1e-12)
     }
 
-    fn make(&self) -> Make {
-        Make { radius: 0.5 * self.spec.a, bends: self.bends(), speed: (self.spec.e / self.spec.rho).sqrt() }
+    /// A cymbal's thickness over its radius, and how many of its radii sound runs in a second.
+    fn round(&self) -> (f64, f64) {
+        let radius = 0.5 * self.spec.a;
+        (self.spec.h / radius, (self.spec.e / self.spec.rho).sqrt() / radius)
     }
 
     /// How far the springs in from the ends by `place` reach into each shape along a side: the sum
@@ -187,18 +193,21 @@ impl Default for Reach {
 
 impl Reach {
     /// Reads the shapes at `(x, y)` of a body of `kind`, up to `n` along each side; `patch`: over
-    /// one about it (a microphone's), not at the point.
-    pub fn read(&mut self, kind: Kind, (x, y): (f32, f32), n: usize, patch: bool) {
+    /// one about it (a microphone's), not at the point; `formed`: how it is formed, if it is a cymbal.
+    pub fn read(&mut self, kind: Kind, (x, y): (f32, f32), n: usize, patch: bool, formed: &Solver) {
         self.round = kind == Kind::Cymbal;
         if self.round {
-            let n = n.min(ROOM);
+            // (All of them: each is mixed of those with as many lines.)
+            let n = TABLE.shapes.len().min(ROOM);
             let (first, second) = (&mut self.x[..n], &mut self.y[..n]);
             first.fill(0.0);
             second.fill(0.0);
             let spots: &[(f32, f32, f32)] = if patch { &ROUND_PATCH } else { &[(0.0, 0.0, 1.0)] };
             for (dx, dy, by) in spots {
-                TABLE.read(on_it(x + dx, y + dy), n, *by, first, second);
+                TABLE.read(on_it(x + dx, y + dy), *by, first, second);
             }
+            formed.mix(first);
+            formed.mix(second);
             return;
         }
         let (x, y) = (f64::from(x), f64::from(y));
@@ -253,15 +262,42 @@ fn knee(dense: f64, top: f64, budget: usize) -> f64 {
 /// A body's modes, low to high, the room for them made once.
 pub struct Modes {
     pub list: Vec<Mode>,
+    /// What a cymbal's form makes of its modes.
+    pub formed: Solver,
 }
 
 impl Default for Modes {
     fn default() -> Self {
-        Modes { list: Vec::with_capacity(LOOKED_AT) }
+        Modes { list: Vec::with_capacity(LOOKED_AT), formed: Solver::default() }
     }
 }
 
 impl Modes {
+    /// Goes on working out what `b`'s form makes of it, if it is a cymbal: a step of it, or all (`whole`).
+    /// Says whether anything may be other than it was. `lowest`: only a few modes are asked for.
+    pub fn form(&mut self, b: &Body, lowest: bool, whole: bool) -> bool {
+        if b.kind != Kind::Cymbal {
+            return false;
+        }
+        self.formed.ask(Ask { formed: b.formed, thin: Form::of(b).round().0, to: if lowest { FEW } else { f64::MAX } });
+        let busy = self.formed.busy();
+        if whole {
+            self.formed.finish();
+        } else if busy {
+            self.formed.step();
+        }
+        busy
+    }
+
+    /// The lowest tone of the body whose form is `f`, rad/s.
+    pub fn low(&self, f: &Form) -> f64 {
+        if f.kind != Kind::Cymbal {
+            return f.low;
+        }
+        let (thin, speed) = f.round();
+        self.formed.omega(cymbal::LOWEST, thin, speed)
+    }
+
     /// The modes of `b` below `top` (rad/s), at most `budget`: every one while they fit, else
     /// the low ones and a thinned share of the high ones. With `lowest` only the low ones.
     pub fn fill(&mut self, b: &Body, top: f64, budget: usize, lowest: bool) {
@@ -271,7 +307,7 @@ impl Modes {
         match b.kind {
             Kind::None => {}
             Kind::Plate => self.plate(&f, top, budget, lowest),
-            Kind::Cymbal => self.cymbal(&f, top, budget, lowest),
+            Kind::Cymbal => self.cymbal(&f, top, budget, lowest, 0.01 * f64::from(b.formed.uneven)),
             Kind::Bar | Kind::String => {
                 for i in 0..budget.min(ALONG) {
                     let omega = f.omega(i, 0);
@@ -293,7 +329,8 @@ impl Modes {
             }
         }
         if b.kind == Kind::Cymbal {
-            self.list.iter_mut().for_each(|m| m.held = TABLE.shapes.get(usize::from(m.i)).map_or(0.0, |s| s.held() / f.mass));
+            let formed = &self.formed;
+            self.list.iter_mut().for_each(|m| m.held = formed.held(usize::from(m.i)) / f.mass);
             return;
         }
         // The springs under it hold every mode by how far it moves them, the motions as a whole
@@ -371,22 +408,22 @@ impl Modes {
 
     /// A cymbal's: as a plate's, but that its shapes come from a table, low to high as they would be flat. That
     /// order, and so each one's seat, no size changes.
-    fn cymbal(&mut self, f: &Form, top: f64, budget: usize, lowest: bool) {
+    fn cymbal(&mut self, f: &Form, top: f64, budget: usize, lowest: bool, uneven: f64) {
         let top = if lowest { top } else { top.min(HIGHEST) };
-        let (make, table) = (f.make(), &TABLE.shapes);
-        let dense = f.spec.a * f.spec.b / (4.0 * PI * make.bends);
+        let ((thin, speed), table) = (f.round(), &TABLE.shapes);
+        let dense = f.spec.a * f.spec.b / (4.0 * PI * f.bends());
         let knee = if lowest { top } else { knee(dense, top, budget) };
         let mut seat = 0;
         'all: for (i, s) in table.iter().enumerate() {
-            if s.flat(&make) >= knee {
+            if f.omega(i, 0) >= knee {
                 break;
             }
-            let omega = s.omega(&make);
+            let omega = self.formed.omega(i, thin, speed);
             for way in 0..if s.lines == 0 { 1 } else { 2 } {
                 if seat == budget {
                     break 'all;
                 }
-                let omega = omega * s.apart(way == 1);
+                let omega = omega * s.apart(way == 1, uneven);
                 if omega < top {
                     self.push(omega, i, way, 1.0);
                     if let Some(m) = self.list.last_mut() {

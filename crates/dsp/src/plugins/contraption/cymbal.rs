@@ -6,12 +6,9 @@
 //! conditions, see Leissa, *Vibration of Plates*, 1969). None of that hangs on size, stuff or thickness, so
 //! it is worked out once ([`Table`]) and a place is read from it.
 //!
-//! **Then arched.** An arch has to be stretched before it bends: a mode with circles is lifted by the ring
-//! frequency of the sphere it is a piece of, squares added (`ω² = ω_flat² + c²/R²`, Reissner's shallow
-//! shell). A mode with lines only bends without being stretched, bell and all, and stays. The bell is a far
-//! tighter arch, so it lifts a mode by the share of it that is in the bell, and never as far as
-//! its next: a stiff middle can only hold it still there. That is an estimate (Rayleigh's), the
-//! flat shapes kept: a real bell also changes the shapes round it.
+//! **Then formed.** An arch has to be stretched before it bends, which lifts the modes with circles; a thin rim
+//! bends and moves more than a thick middle. Both mix these shapes with each other: [`super::formed`] says how,
+//! from what is kept of each shape here ([`Table::fields`]).
 //!
 //! What moves the bell are the few modes with hardly any lines, far apart in pitch, so a strike there
 //! pings where one on the bow washes. Nothing was made for that: it is where the shapes are large.
@@ -29,32 +26,17 @@ const FAR: f64 = 80.0;
 const ORDERS: usize = 84;
 const STEPS: usize = 20;
 const ROWS: usize = FAR as usize * STEPS + 2;
-/// The steps across the cymbal that its shapes are measured by.
-const RADII: usize = 160;
 /// The most shapes kept.
 pub const SHAPES: usize = 1024;
 
-/// How high its bow rises from the rim to the middle, and its bell over that, and how wide the bell is: shares
-/// of its radius.
-const BOW: f64 = 0.075;
-const BELL: f64 = 0.115;
-const BELL_WIDE: f64 = 0.24;
 /// How far from the middle it is held.
-const HELD_AT: f64 = 0.08;
-/// A hammered cymbal is never quite round: the two of a pair are this far apart at the most (a share
-/// of their frequency), so they beat.
-const UNEVEN: f64 = 0.002;
+pub const HELD_AT: f64 = 0.08;
+/// The most shapes with as many lines, and the places from middle to rim that they are integrated by.
+pub const PER: usize = 27;
+pub const NODES: usize = 112;
 
 /// Which of the table's shapes is a cymbal's lowest tone: two lines and no circle, after the motions as a whole.
 pub const LOWEST: usize = 2;
-
-/// How high it stands `r` (0 … 1) out from its middle, over its rim: a share of its radius.
-pub fn rise(r: f32) -> f32 {
-    let r = r.clamp(0.0, 1.0);
-    // (A round top, its foot running out into the bow.)
-    let bell = (1.0 - (r / BELL_WIDE as f32).powi(3)).max(0.0);
-    BOW as f32 * (1.0 - r * r) + BELL as f32 * bell * bell
-}
 
 /// A place given by two shares of the square round it, on it: the middle 0, −1 … 1 each way. What is off
 /// it in a corner is on its rim.
@@ -70,60 +52,24 @@ pub struct Shape {
     pub lines: usize,
     pub circles: usize,
     /// (0: a motion as a whole.)
-    lambda: f64,
-    /// That of the same lines and one more circle.
-    next: f64,
+    pub lambda: f64,
     /// Its size, and how much of it is the rim's own.
     size: f32,
     rim: f32,
-    /// The share of it that is in the bell, and how much it moves where the cymbal is held.
-    bell: f64,
-    held: f64,
-}
-
-/// A cymbal's numbers: its radius (m), `ω = bends · (λ / radius)²` flat, the speed of sound in it (m/s).
-#[derive(Clone, Copy, Debug)]
-pub struct Make {
-    pub radius: f64,
-    pub bends: f64,
-    pub speed: f64,
+    /// How much it moves the rim, along a crest.
+    pub rims: f32,
 }
 
 impl Shape {
-    /// Where it would ring flat, rad/s.
-    pub fn flat(&self, c: &Make) -> f64 {
-        c.bends * (self.lambda / c.radius).powi(2)
-    }
-
-    /// Where it rings, rad/s, as the two of a pair have it on average.
-    pub fn omega(&self, c: &Make) -> f64 {
-        if self.lambda == 0.0 {
-            return 0.0;
-        }
-        let own = self.flat(c).powi(2);
-        if self.circles == 0 {
-            return own.sqrt();
-        }
-        let room = Shape { lambda: self.next, ..*self }.flat(c).powi(2) - own;
-        // (A sphere's radius from a cap's height `h` and half width `w`: w² / 2h.)
-        let arch = |high: f64, wide: f64| (c.speed * 2.0 * high / (wide * wide * c.radius)).powi(2);
-        let (bow, bell) = ((1.0 - self.bell) * arch(BOW, 1.0), self.bell * arch(BELL, BELL_WIDE));
-        (own + bow + bell * room / (bell + room).max(1e-12)).sqrt()
-    }
-
-    /// How far the first (or `second`) of the pair is from that.
-    pub fn apart(&self, second: bool) -> f64 {
+    /// How far the first (or `second`) of the pair is from where the two ring on average, `uneven` at the most
+    /// between them.
+    pub fn apart(&self, second: bool, uneven: f64) -> f64 {
         if self.lines == 0 || self.lambda == 0.0 {
             return 1.0;
         }
         let some = (self.lines as f64 * 0.618_034 + self.circles as f64 * 0.414_214).fract();
-        let by = 0.5 * UNEVEN * (0.3 + 0.7 * some);
+        let by = 0.5 * uneven * (0.3 + 0.7 * some);
         if second { 1.0 + by } else { 1.0 - by }
-    }
-
-    /// How far springs at its middle reach into it, as [`super::bodies::Mode::held`] has it, for a mass of 1.
-    pub fn held(&self) -> f64 {
-        self.held
     }
 }
 
@@ -131,6 +77,13 @@ impl Shape {
 pub struct Table {
     /// Low to high as they would be flat: an order that no size changes.
     pub shapes: Vec<Shape>,
+    /// The numbers of those with 0, 1, 2 … lines, fewest circles first.
+    pub of: Vec<Vec<u16>>,
+    /// The places they are integrated by: how far out, and how much each counts (Gauss's).
+    pub nodes: [[f64; 2]; NODES],
+    /// Each shape at the nodes: how far it moves; how it bends outwards, round, and askew; those three of the
+    /// stress that goes with it (the shape times `(1 − r²)²`, so that nothing pulls at the rim), and the stress.
+    pub fields: Vec<[[f32; NODES]; 8]>,
     /// `J_m(x)` and `I_m(x)·e^−x`, every order at a step.
     j: Vec<f32>,
     i: Vec<f32>,
@@ -196,7 +149,14 @@ fn off(at: [f64; 4]) -> f64 {
 
 impl Table {
     fn new() -> Table {
-        let mut t = Table { shapes: Vec::new(), j: Vec::with_capacity(ROWS * ORDERS), i: Vec::with_capacity(ROWS * ORDERS) };
+        let mut t = Table {
+            shapes: Vec::new(),
+            of: Vec::new(),
+            nodes: nodes(),
+            fields: Vec::new(),
+            j: Vec::with_capacity(ROWS * ORDERS),
+            i: Vec::with_capacity(ROWS * ORDERS),
+        };
         let (mut j, mut i) = ([0.0; ORDERS], [0.0; ORDERS]);
         let mut was = [0.0f64; ORDERS];
         let mut roots: Vec<Vec<f64>> = vec![Vec::new(); ORDERS - 1];
@@ -220,42 +180,85 @@ impl Table {
         for (m, roots) in roots.iter().enumerate() {
             // (Up or down as a whole, and the two tilts.)
             if m < 2 {
-                t.shapes.push(Shape { lines: m, circles: 0, lambda: 0.0, next: roots[0], size: 1.0 + m as f32, rim: 0.0, bell: 0.0, held: 0.0 });
+                t.shapes.push(Shape { lines: m, circles: 0, lambda: 0.0, size: 1.0 + m as f32, rim: 0.0, rims: 0.0 });
             }
             for (n, lambda) in roots.iter().enumerate() {
                 bessels(*lambda, &mut j, &mut i);
                 let at = rim(m, *lambda, &j, &i);
-                let next = roots.get(n + 1).copied().unwrap_or(lambda + PI);
                 let circles = n + usize::from(m < 2);
-                t.shapes.push(Shape { lines: m, circles, lambda: *lambda, next, size: 1.0, rim: (-at[0] / at[1]) as f32, bell: 0.0, held: 0.0 });
+                t.shapes.push(Shape { lines: m, circles, lambda: *lambda, size: 1.0, rim: (-at[0] / at[1]) as f32, rims: 0.0 });
             }
         }
         t.shapes.sort_by(|a, b| a.lambda.total_cmp(&b.lambda).then(a.lines.cmp(&b.lines)));
         t.shapes.truncate(SHAPES);
         for k in 0..t.shapes.len() {
             t.measure(k);
+            let fields = t.fields_of(&t.shapes[k]);
+            t.fields.push(fields);
         }
+        let most = t.shapes.iter().map(|s| s.lines).max().unwrap_or(0);
+        // (By `λ`, and so by their circles.)
+        let with = |lines: usize| t.shapes.iter().enumerate().filter(|(_, s)| s.lines == lines).map(|(i, _)| i as u16).take(PER).collect();
+        t.of = (0..=most).map(with).collect();
         t
     }
 
-    /// Brings shape `k` to a mean square of 1 over the cymbal, and says how much of it is in the bell.
+    /// Brings shape `k` to a mean square of 1 over the cymbal.
     fn measure(&mut self, k: usize) {
         let s = self.shapes[k];
-        let (mut all, mut bell) = (0.0, 0.0);
-        for n in 0..RADII {
-            let r = (n as f64 + 0.5) / RADII as f64;
-            let v = f64::from(self.across(&s, r as f32)).powi(2) * 2.0 * r / RADII as f64;
-            all += v;
-            if r < BELL_WIDE {
-                bell += v;
+        let all: f64 = self.nodes.iter().map(|[r, w]| f64::from(self.across(&s, *r as f32)).powi(2) * 2.0 * r * w).sum();
+        let halves = if s.lines == 0 { 1.0 } else { 0.5 };
+        let size = (f64::from(s.size) / (halves * all).sqrt()) as f32;
+        self.shapes[k] = Shape { size, rims: self.across(&Shape { size, ..s }, 1.0), ..s };
+    }
+
+    /// `J_m` and `J_m+1` at `x`, and `I_m·e^−x` and `I_m+1·e^−x`: as near as the table's numbers go (cubics between
+    /// its steps, the slopes known).
+    fn bessels(&self, m: usize, x: f64) -> [f64; 4] {
+        let at = x * STEPS as f64;
+        let row = (at as usize).min(ROWS - 2);
+        let u = at - row as f64;
+        let read = |of: &[f32], m: usize, sign: f64| {
+            let end = |row: usize| {
+                let get = |m: usize| f64::from(of[row * ORDERS + m]);
+                let slope = if m == 0 { sign * get(1) } else { 0.5 * (get(m - 1) + sign * get(m + 1)) };
+                // (`I`'s has the e^−x in it.)
+                (get(m), (slope - if sign > 0.0 { get(m) } else { 0.0 }) / STEPS as f64)
+            };
+            let ((a, da), (b, db)) = (end(row), end(row + 1));
+            let (c, d) = (3.0 * (b - a) - 2.0 * da - db, 2.0 * (a - b) + da + db);
+            a + u * (da + u * (c + u * d))
+        };
+        [read(&self.j, m, -1.0), read(&self.j, m + 1, -1.0), read(&self.i, m, 1.0), read(&self.i, m + 1, 1.0)]
+    }
+
+    /// See [`Table::fields`].
+    fn fields_of(&self, s: &Shape) -> [[f32; NODES]; 8] {
+        let mut out = [[0.0; NODES]; 8];
+        let (m, l) = (s.lines as f64, s.lambda);
+        for (x, [r, _]) in self.nodes.iter().enumerate() {
+            let r = *r;
+            // (Itself, its slope and how that changes, outwards.)
+            let (w, d, dd) = if l == 0.0 {
+                if s.lines == 0 { (1.0, 0.0, 0.0) } else { (r, 1.0, 0.0) }
+            } else {
+                let z = l * r;
+                let [j, jj, i, ii] = self.bessels(s.lines, z);
+                let much = f64::from(s.rim) * (z - l).exp();
+                let (jd, id) = (m / z * j - jj, m / z * i + ii);
+                let (jdd, idd) = (-jd / z - (1.0 - m * m / (z * z)) * j, -id / z + (1.0 + m * m / (z * z)) * i);
+                (j + much * i, l * (jd + much * id), l * l * (jdd + much * idd))
+            };
+            let bends = |w: f64, d: f64, dd: f64| [dd, d / r - m * m * w / (r * r), m * d / r - m * w / (r * r)];
+            let (g, h) = (1.0 - r * r, -4.0 * r);
+            let (f, fd) = (g * g * w, g * g * d + h * g * w);
+            let fdd = g * g * dd + 2.0 * h * g * d + (8.0 * r * r - 4.0 * g) * w;
+            let ([a, b, c], [fa, fb, fc]) = (bends(w, d, dd), bends(f, fd, fdd));
+            for (out, v) in out.iter_mut().zip([w, a, b, c, fa, fb, fc, f]) {
+                out[x] = (f64::from(s.size) * v) as f32;
             }
         }
-        let halves = if s.lines == 0 { 1.0 } else { 0.5 };
-        let size = f64::from(s.size) / (halves * all).sqrt();
-        let held = Shape { size: size as f32, ..s };
-        let held = f64::from(self.across(&held, HELD_AT as f32)).powi(2) * halves;
-        // (As four springs, as under a plate.)
-        self.shapes[k] = Shape { size: size as f32, bell: bell / all, held: 4.0 * held, ..s };
+        out
     }
 
     /// How much `s` moves `r` (0 … 1) out from the middle, along one of its crests.
@@ -280,22 +283,41 @@ impl Table {
         self.across(s, at[0].hypot(at[1]).min(1.0)) * if second { sin } else { cos }
     }
 
-    /// Adds how much each of the first `n` shapes moves the place `at` (see [`on_it`]), `by` times: its
+    /// Adds how much each shape moves the place `at` (see [`on_it`]), `by` times: its
     /// first way round to `first`, its second to `second`.
-    pub fn read(&self, at: [f32; 2], n: usize, by: f32, first: &mut [f32], second: &mut [f32]) {
+    pub fn read(&self, at: [f32; 2], by: f32, first: &mut [f32], second: &mut [f32]) {
         let r = at[0].hypot(at[1]).min(1.0);
         let turn = f64::from(at[1]).atan2(f64::from(at[0]));
         let ways: [[f32; 2]; ORDERS] = std::array::from_fn(|m| {
             let (sin, cos) = ((m as f64 * turn) % TAU).sin_cos();
             [cos as f32, sin as f32]
         });
-        for ((s, a), b) in self.shapes.iter().zip(first).zip(second).take(n) {
+        for ((s, a), b) in self.shapes.iter().zip(first).zip(second) {
             let much = by * self.across(s, r);
             let [cos, sin] = ways[s.lines];
             *a += much * cos;
             *b += much * sin;
         }
     }
+}
+
+/// The nodes between 0 and 1 by which a smooth curve is integrated best: the zeros of Legendre's polynomial.
+fn nodes() -> [[f64; 2]; NODES] {
+    let n = NODES as f64;
+    std::array::from_fn(|k| {
+        let mut x = -(PI * (k as f64 + 0.75) / (n + 0.5)).cos();
+        let mut slope = 1.0;
+        for _ in 0..6 {
+            let (mut a, mut b) = (1.0, x);
+            for m in 2..=NODES {
+                let m = m as f64;
+                (a, b) = (b, ((2.0 * m - 1.0) * x * b - (m - 1.0) * a) / m);
+            }
+            slope = n * (x * b - a) / (x * x - 1.0);
+            x -= b / slope;
+        }
+        [0.5 * (1.0 + x), 1.0 / ((1.0 - x * x) * slope * slope)]
+    })
 }
 
 /// Where the rim is free between `lo` and `hi`; `at_lo`: how far off it is at `lo`.

@@ -32,6 +32,7 @@ pub const POP: Contraption = Contraption {
             shape: 1.3,
             thickness: 2.0,
             springs: Springs { stiffness: 2000.0, loss: 0.01, place: 0.2 },
+            ..Body::NONE
         },
         Body { kind: Kind::Stick, stuff: Stuff::of(PLASTIC), size: 10.0, thickness: 6.0, ..Body::NONE },
         Body::NONE,
@@ -59,6 +60,7 @@ pub const PLATE: Contraption = Contraption {
             shape: 1.3,
             thickness: 0.5,
             springs: Springs { stiffness: 400.0, loss: 0.02, place: 0.2 },
+            ..Body::NONE
         },
         Body::NONE,
         Body::NONE,
@@ -85,6 +87,7 @@ const STRINGS: Contraption = Contraption {
             shape: 1.6,
             thickness: 4.0,
             springs: Springs { stiffness: 20_000.0, loss: 0.05, place: 0.05 },
+            ..Body::NONE
         },
         Body { kind: Kind::String, stuff: Stuff::of(STEEL), size: 90.0, thickness: 0.8, ..Body::NONE },
         Body { kind: Kind::String, stuff: Stuff::of(STEEL), size: 60.0, thickness: 0.6, ..Body::NONE },
@@ -115,6 +118,7 @@ const BARS: Contraption = Contraption {
             shape: 6.0,
             thickness: 18.0,
             springs: Springs { stiffness: 3000.0, loss: 0.1, place: 0.224 },
+            ..Body::NONE
         },
         Body::NONE,
         Body::NONE,
@@ -140,6 +144,7 @@ const SHEETS: Contraption = Contraption {
             shape: 1.2,
             thickness: 3.0,
             springs: Springs { stiffness: 1500.0, loss: 0.03, place: 0.2 },
+            ..Body::NONE
         },
         Body {
             kind: Kind::Plate,
@@ -148,6 +153,7 @@ const SHEETS: Contraption = Contraption {
             shape: 1.5,
             thickness: 0.6,
             springs: Springs { stiffness: 400.0, loss: 0.05, place: 0.2 },
+            ..Body::NONE
         },
         Body::NONE,
     ],

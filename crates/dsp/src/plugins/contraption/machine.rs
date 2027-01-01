@@ -72,8 +72,8 @@ const PLACES: usize = SOURCES + PICKUPS + DAMPERS;
 #[derive(Default)]
 struct Place {
     reach: Reach,
-    /// What it was read for: the kind, the place, how many shapes, over a patch.
-    read: Option<(Kind, (f32, f32), usize, bool)>,
+    /// What it was read for: the kind, the place, how many shapes, over a patch, and a cymbal's form.
+    read: Option<(Kind, (f32, f32), usize, bool, u32)>,
     body: Option<usize>,
 }
 
@@ -266,6 +266,10 @@ impl Machine {
                 near(&mut to.shape, now.shape);
                 near(&mut to.thickness, now.thickness);
                 near(&mut to.springs.stiffness, now.springs.stiffness);
+                if to.kind == Kind::Cymbal {
+                    to.formed = now.formed.towards(&to.formed, 1.0 / left as f32);
+                    to.stuff = now.stuff.blend(&to.stuff, 1.0 / left as f32);
+                }
             }
         }
         c
@@ -274,6 +278,11 @@ impl Machine {
     /// The contraption as it is wanted.
     pub fn wanted(&self) -> &Contraption {
         &self.want
+    }
+
+    /// Whether a cymbal's form is still being worked out.
+    fn forming(&self) -> bool {
+        self.c.bodies.iter().zip(&self.modes).any(|(b, m)| b.kind == Kind::Cymbal && m.formed.busy())
     }
 
     /// Whether nothing moves and nothing is about to.
@@ -315,6 +324,11 @@ impl Machine {
             && was.joints == now.joints
             && was.dampers == now.dampers
             && (was.tuned, was.detail, was.air) == (now.tuned, now.detail, now.air);
+        // (A cymbal's form is worked out little by little.)
+        let mut same = same;
+        for (b, body) in now.bodies.iter().enumerate() {
+            same &= !self.modes[b].form(body, self.few(b), fresh);
+        }
         if fresh || !same {
             self.fill_modes();
         }
@@ -334,10 +348,19 @@ impl Machine {
         self.sway.set(&now, self.sr);
     }
 
+    /// The modes each body may have.
+    fn share(&self) -> usize {
+        let there = (0..BODIES).filter(|b| self.c.body(*b).is_some()).count().max(1);
+        (self.c.detail.min(DETAIL_MAX) / there).max(EACH)
+    }
+
+    /// Whether body `b` has only its lowest modes.
+    fn few(&self, b: usize) -> bool {
+        self.c.tuned == Some(b) || self.share() <= EACH
+    }
+
     fn fill_modes(&mut self) {
-        let c = self.c;
-        let there = (0..BODIES).filter(|b| c.body(*b).is_some()).count().max(1);
-        let share = (c.detail.min(DETAIL_MAX) / there).max(EACH);
+        let (c, share) = (self.c, self.share());
         // (Each body has as many lanes as it may ever need, so that one leaves the others theirs.)
         let mut from = 0;
         for b in (0..BODIES).filter(|b| c.body(*b).is_some()) {
@@ -345,8 +368,11 @@ impl Machine {
             from += share + GAP;
         }
         for (b, body) in c.bodies.iter().enumerate() {
-            self.modes[b].fill(body, self.top, share, c.tuned == Some(b) || share <= EACH);
-            self.forms[b] = c.body(b).map(Form::of);
+            self.modes[b].fill(body, self.top, share, self.few(b));
+            self.forms[b] = c.body(b).map(|body| {
+                let f = Form::of(body);
+                Form { low: self.modes[b].low(&f), ..f }
+            });
         }
     }
 
@@ -374,9 +400,11 @@ impl Machine {
         let Some(b) = p.body else { return };
         // (A few shapes more than now, so a size on the move reads no place again each time.)
         let n = self.modes[b].along().next_multiple_of(32);
-        let what = (self.c.bodies[b].kind, (at.x, at.y), n, patch);
+        let formed = &self.modes[b].formed;
+        let turn = if self.c.bodies[b].kind == Kind::Cymbal { formed.turn() } else { 0 };
+        let what = (self.c.bodies[b].kind, (at.x, at.y), n, patch, turn);
         if p.read != Some(what) {
-            p.reach.read(what.0, what.1, n, patch);
+            p.reach.read(what.0, what.1, n, patch, formed);
             p.read = Some(what);
         }
     }
@@ -460,7 +488,11 @@ impl Machine {
 
     /// Adds how far each tied mode of body `b` moves the place `at`, `sign` times.
     fn pulled_at(&self, row: &mut [f64; N], b: usize, f: &Form, at: (f32, f32), sign: f64) {
-        let shapes = |m: &Mode| shape_at(f.kind, m, (f64::from(at.0), f64::from(at.1))).0;
+        let formed = &self.modes[b].formed;
+        let shapes = |m: &Mode| match f.kind {
+            Kind::Cymbal => f64::from(formed.at(usize::from(m.i), on_it(at.0, at.1), m.j == 1)),
+            _ => shape_at(f.kind, m, (f64::from(at.0), f64::from(at.1))).0,
+        };
         for i in 0..self.frame.n[b] {
             row[b * EACH + i] += sign * shapes(&self.frame.modes[b * EACH + i]) / f.mass.sqrt();
         }
@@ -859,7 +891,7 @@ impl Machine {
     pub fn run(&mut self, n: usize, input: Option<&[f32; CHUNK]>, out: &mut [[f32; CHUNK]; PICKUPS]) {
         let n = n.min(CHUNK);
         *out = [[0.0; CHUNK]; PICKUPS];
-        if self.want != self.c && self.since >= SETTLE {
+        if (self.want != self.c || self.forming()) && self.since >= SETTLE {
             self.build(false);
         }
         self.since = self.since.saturating_add(n);
@@ -959,8 +991,8 @@ fn shape_at(kind: Kind, m: &Mode, (x, y): (f64, f64)) -> (f64, [f64; 2]) {
             let (a, b) = (super::bodies::side(i, x), super::bodies::side(j, y));
             (a * b, [slope(i, x) * b, a * slope(j, y)])
         }
-        // (Its slopes are only for what stands on it, and nothing does.)
-        Kind::Cymbal => (f64::from(TABLE.at(i, on_it(x as f32, y as f32), j == 1)), [0.0; 2]),
+        // (Asked only for what stands on it, and nothing does.)
+        Kind::Cymbal => (0.0, [0.0; 2]),
         Kind::Bar => {
             if i < model::SIDE {
                 let (a, da) = model::side_shape(i, x);

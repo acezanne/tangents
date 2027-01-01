@@ -342,7 +342,7 @@ fn a_plate_resized_as_it_sounds_neither_scratches_nor_clicks() {
     }
 }
 
-/// A cymbal struck on its bell pings: it is brighter than on its bow, and less of it is low. And what is off
+/// A cymbal struck on its bell pings: a few tones are most of it, where on its bow there are many. And what is off
 /// it in a corner of the square round it is on its rim.
 #[test]
 fn a_cymbal_pings_on_its_bell_and_washes_on_its_bow() {
@@ -353,10 +353,15 @@ fn a_cymbal_pings_on_its_bell_and_washes_on_its_bow() {
         r.note_on(0, 60, 100);
         run(&mut r, 0.5, SR, |_| 0.0)[0].clone()
     };
-    let low = |y: &[f32]| (100..900).step_by(5).map(|hz| tone(y, f64::from(hz), SR).powi(2)).sum::<f64>().sqrt() / f64::from(rms(y));
+    // (How much of what is between 200 and 3000 Hz is in its ten strongest tones.)
+    let clear = |y: &[f32]| {
+        let mut all: Vec<f64> = (200..3000).step_by(4).map(|hz| tone(y, f64::from(hz), SR).powi(2)).collect();
+        all.sort_by(|a, b| b.total_cmp(a));
+        all[..10].iter().sum::<f64>() / all.iter().sum::<f64>()
+    };
     let (bow, bell) = (struck(0.2, 0.3), struck(0.55, 0.52));
     assert!(rms(&bow) > 1e-3 && rms(&bell) > 1e-3);
-    assert!(low(&bell) < 0.7 * low(&bow), "{} on the bell, {} on the bow", low(&bell), low(&bow));
+    assert!(clear(&bell) > 1.3 * clear(&bow), "{} on the bell, {} on the bow", clear(&bell), clear(&bow));
     let rim = 0.5 - 0.5 * 0.5f32.sqrt();
     let apart: Vec<f32> = struck(0.0, 0.0).iter().zip(struck(rim, rim)).map(|(a, b)| a - b).collect();
     assert!(rms(&apart) < 1e-3 * rms(&struck(rim, rim)));

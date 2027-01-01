@@ -30,6 +30,7 @@
 mod bank;
 pub mod bodies;
 pub mod cymbal;
+pub mod formed;
 mod machine;
 pub mod presets;
 mod rig;
@@ -39,6 +40,7 @@ mod tests;
 mod tied;
 
 pub use super::pop::{MATERIALS, Material};
+use formed::Formed;
 pub use machine::{DETAIL_MAX, Machine, VOICES};
 pub use rig::{Rig, hand};
 
@@ -103,10 +105,19 @@ impl Stuff {
         let m = MATERIALS_BY_VALUE[i];
         Stuff { stiffness: m[0], density: m[1], loss: m[2] }
     }
+
+    /// Two molten together, `share` (0 … 1) of it `to`. (What a blend loses goes from the one's to the other's
+    /// by ratios: they are far apart.)
+    pub fn blend(&self, to: &Stuff, share: f32) -> Stuff {
+        let share = share.clamp(0.0, 1.0);
+        let go = |a: f32, b: f32| a + (b - a) * share;
+        let loss = if share <= 0.0 { self.loss } else { self.loss * (to.loss / self.loss).powf(share) };
+        Stuff { stiffness: go(self.stiffness, to.stiffness), density: go(self.density, to.density), loss }
+    }
 }
 
 /// `MATERIALS`' values where a constant can read them (a test holds the two together).
-const MATERIALS_BY_VALUE: [[f32; 3]; 9] = [
+const MATERIALS_BY_VALUE: [[f32; 3]; 13] = [
     [0.05, 1100.0, 0.15],
     [3.0, 1200.0, 0.02],
     [11.0, 600.0, 0.01],
@@ -116,6 +127,10 @@ const MATERIALS_BY_VALUE: [[f32; 3]; 9] = [
     [69.0, 2700.0, 0.0005],
     [78.0, 19_300.0, 0.003],
     [0.02, 200.0, 0.12],
+    [100.0, 8600.0, 0.0004],
+    [110.0, 8800.0, 0.0007],
+    [103.0, 8440.0, 0.0012],
+    [125.0, 8700.0, 0.0009],
 ];
 
 /// The springs under a plate or a bar: each one's stiffness (N/m), how far they are on the way
@@ -138,6 +153,8 @@ pub struct Body {
     /// Its thickness (or diameter), mm.
     pub thickness: f32,
     pub springs: Springs,
+    /// How a cymbal is formed from its middle to its rim.
+    pub formed: Formed,
 }
 
 impl Body {
@@ -148,6 +165,7 @@ impl Body {
         shape: 1.0,
         thickness: 1.0,
         springs: Springs { stiffness: 2000.0, loss: 0.02, place: 0.2 },
+        formed: Formed::USUAL,
     };
 
     /// How fast a sheet sways as a whole on its four springs, Hz.

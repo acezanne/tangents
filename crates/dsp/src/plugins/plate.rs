@@ -12,7 +12,9 @@
 //! thickness and its springs make no difference to those); all else goes on with the sheet itself.
 //! Instead of a flat sheet it can be a cymbal (`body`): round, arched, with a bell, of the same stuffs
 //! and sizes (its size is then its diameter, its `shape` says nothing), everything else the same
-//! ([`super::contraption::cymbal`]).
+//! ([`super::contraption::cymbal`]). It can be of two alloys molten together, and its form is three curves
+//! from its middle to its rim, drawn by nine points each: its shape, how thick it is, and how far over the
+//! shape's line the metal lies ([`super::contraption::formed`]).
 //! Where everything is on the sheet decides which of its modes are heard and struck. The springs it floats on are not drawn, but they are there: soft, the
 //! sheet only sways on them; stiff, they lift its lowest modes into hearing.
 //!
@@ -21,6 +23,7 @@
 //! toolkit's config with a panel's worth of parameters.
 
 use super::contraption::bodies::Form;
+use super::contraption::formed::{Formed, POINTS};
 use super::contraption::presets::PLATE;
 use super::contraption::sway::SCALE_MAX;
 use super::contraption::{
@@ -33,7 +36,8 @@ use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 pub const PLATE_ID: &str = "tg-plate";
 
 /// The sheet's materials, by name (`MATERIALS`' order; a test holds them together).
-pub static STUFFS: [&str; 9] = ["rubber", "plastic", "wood", "glass", "steel", "copper", "aluminum", "gold", "cork"];
+pub static STUFFS: [&str; 13] =
+    ["rubber", "plastic", "wood", "glass", "steel", "copper", "aluminum", "gold", "cork", "bell bronze", "light bronze", "brass", "nickel silver"];
 /// What it is that is struck and shaken.
 pub static BODIES: [&str; 2] = ["sheet", "cymbal"];
 /// One or two of something.
@@ -51,8 +55,9 @@ pub static ECOS: [&str; 2] = ["off", "on"];
 const ECO_SHARE: usize = 3;
 
 const P: Contraption = PLATE;
+const FORM: Formed = Formed::USUAL;
 
-static PLATE_PARAMS: [ParamInfo; 50] = [
+static PLATE_PARAMS: [ParamInfo; 87] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -104,6 +109,44 @@ static PLATE_PARAMS: [ParamInfo; 50] = [
     lin("sensor2_smooth", "Sensor 2 Smoothing", 0.0, 1.0, Sensor::NONE.smooth, Unit::None),
     lin("sensor2_scale", "Sensor 2 Scale", 0.0, SCALE_MAX, Sensor::NONE.scale, Unit::None),
     choice("body", "Body", &BODIES, 0),
+    // (What a cymbal is: a second alloy and how much of it, and its form, point by point.)
+    choice("material2", "Second Material", &STUFFS, 10),
+    lin("blend", "Blend", 0.0, 1.0, 0.0, Unit::None),
+    lin("uneven", "Hammering", 0.0, 3.0, FORM.uneven, Unit::Percent),
+    lin("s1", "Shape 1", 0.0, 40.0, FORM.shape[0], Unit::Percent),
+    lin("s2", "Shape 2", 0.0, 40.0, FORM.shape[1], Unit::Percent),
+    lin("s3", "Shape 3", 0.0, 40.0, FORM.shape[2], Unit::Percent),
+    lin("s4", "Shape 4", 0.0, 40.0, FORM.shape[3], Unit::Percent),
+    lin("s5", "Shape 5", 0.0, 40.0, FORM.shape[4], Unit::Percent),
+    lin("s6", "Shape 6", 0.0, 40.0, FORM.shape[5], Unit::Percent),
+    lin("s7", "Shape 7", 0.0, 40.0, FORM.shape[6], Unit::Percent),
+    lin("s8", "Shape 8", 0.0, 40.0, FORM.shape[7], Unit::Percent),
+    lin("s9", "Shape 9", 0.0, 40.0, FORM.shape[8], Unit::Percent),
+    lin("t1", "Thickness 1", 0.1, 3.0, FORM.thick[0], Unit::None),
+    lin("t2", "Thickness 2", 0.1, 3.0, FORM.thick[1], Unit::None),
+    lin("t3", "Thickness 3", 0.1, 3.0, FORM.thick[2], Unit::None),
+    lin("t4", "Thickness 4", 0.1, 3.0, FORM.thick[3], Unit::None),
+    lin("t5", "Thickness 5", 0.1, 3.0, FORM.thick[4], Unit::None),
+    lin("t6", "Thickness 6", 0.1, 3.0, FORM.thick[5], Unit::None),
+    lin("t7", "Thickness 7", 0.1, 3.0, FORM.thick[6], Unit::None),
+    lin("t8", "Thickness 8", 0.1, 3.0, FORM.thick[7], Unit::None),
+    lin("t9", "Thickness 9", 0.1, 3.0, FORM.thick[8], Unit::None),
+    lin("o1", "Offset 1", -2.0, 2.0, FORM.offset[0], Unit::None),
+    lin("o2", "Offset 2", -2.0, 2.0, FORM.offset[1], Unit::None),
+    lin("o3", "Offset 3", -2.0, 2.0, FORM.offset[2], Unit::None),
+    lin("o4", "Offset 4", -2.0, 2.0, FORM.offset[3], Unit::None),
+    lin("o5", "Offset 5", -2.0, 2.0, FORM.offset[4], Unit::None),
+    lin("o6", "Offset 6", -2.0, 2.0, FORM.offset[5], Unit::None),
+    lin("o7", "Offset 7", -2.0, 2.0, FORM.offset[6], Unit::None),
+    lin("o8", "Offset 8", -2.0, 2.0, FORM.offset[7], Unit::None),
+    lin("o9", "Offset 9", -2.0, 2.0, FORM.offset[8], Unit::None),
+    lin("r2", "Point 2 Out", 0.0, 1.0, FORM.out[1], Unit::None),
+    lin("r3", "Point 3 Out", 0.0, 1.0, FORM.out[2], Unit::None),
+    lin("r4", "Point 4 Out", 0.0, 1.0, FORM.out[3], Unit::None),
+    lin("r5", "Point 5 Out", 0.0, 1.0, FORM.out[4], Unit::None),
+    lin("r6", "Point 6 Out", 0.0, 1.0, FORM.out[5], Unit::None),
+    lin("r7", "Point 7 Out", 0.0, 1.0, FORM.out[6], Unit::None),
+    lin("r8", "Point 8 Out", 0.0, 1.0, FORM.out[7], Unit::None),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -126,6 +169,10 @@ const PITCH: usize = 38;
 const ECO: usize = 39;
 const SENSORS: usize = 40;
 const BODY: usize = 49;
+const ALLOY: usize = 50;
+/// Where the curves start: nine points each of the shape, the thickness and the offset, then how far out the
+/// seven between the middle and the rim are.
+const CURVES: usize = 53;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -147,9 +194,8 @@ pub fn air_of(damping: f32) -> f32 {
     0.35 + 30.0 * d * d
 }
 
-/// How long the sheet rings on (seconds, to a thousandth) at `hz`, by its material and damping.
-pub fn rings_for(material: usize, damping: f32, hz: f32) -> f32 {
-    let loss = MATERIALS.get(material).map_or(0.0, |m| m.damping);
+/// How long the sheet rings on (seconds, to a thousandth) at `hz`, by its stuff's loss and its damping.
+pub fn rings_for(loss: f32, damping: f32, hz: f32) -> f32 {
     6.91 / (0.5 * loss * std::f32::consts::TAU * hz + air_of(damping))
 }
 
@@ -158,12 +204,21 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
     let pick = |i: usize| v(i).round().max(0.0) as usize;
     let mut c = PLATE;
     let sheet = &mut c.bodies[0];
-    let m = &MATERIALS[pick(MATERIAL).min(MATERIALS.len() - 1)];
-    sheet.stuff = Stuff { stiffness: m.stiffness, density: m.density, loss: m.damping };
+    let stuff = |i: usize| Stuff::of(pick(i).min(MATERIALS.len() - 1));
+    sheet.stuff = stuff(MATERIAL);
     (sheet.size, sheet.thickness, sheet.shape) = (v(MATERIAL + 1), v(MATERIAL + 2), v(SHAPE));
     sheet.springs.stiffness = v(SPRINGS);
     if v(BODY) >= 0.5 {
         sheet.kind = Kind::Cymbal;
+        sheet.stuff = sheet.stuff.blend(&stuff(ALLOY), v(ALLOY + 1));
+        let curve = |n: usize| std::array::from_fn(|i| v(CURVES + n * POINTS + i));
+        sheet.formed = Formed {
+            out: std::array::from_fn(|i| if (1..POINTS - 1).contains(&i) { v(CURVES + 3 * POINTS + i - 1) } else { FORM.out[i] }),
+            shape: curve(0),
+            thick: curve(1),
+            offset: curve(2),
+            uneven: v(ALLOY + 2),
+        };
     }
     c.air = air_of(v(DAMPING));
     c.detail = if v(ECO) >= 0.5 { DETAIL_MAX / ECO_SHARE } else { DETAIL_MAX };
@@ -215,6 +270,133 @@ fn in_tune(mut c: Contraption) -> Contraption {
 /// The contraption the parameters say (`v`: by their ids; a missing one is at its default).
 pub fn of(v: impl Fn(&str) -> Option<f32>) -> Contraption {
     contraption(|i| PLATE_PARAMS.get(i).map_or(0.0, |p| v(p.id).unwrap_or(p.default)))
+}
+
+/// A cymbal to begin with: how large and thick it is, what of, and its form.
+#[derive(Clone, Copy, Debug)]
+pub struct Cymbal {
+    pub name: &'static str,
+    /// Modelled on real ones, or nothing anyone could hammer.
+    pub real: bool,
+    pub size: f32,
+    pub thickness: f32,
+    /// Its two alloys ([`STUFFS`]), and how much of it is the second.
+    pub alloys: [usize; 2],
+    pub blend: f32,
+    pub formed: Formed,
+}
+
+const BELL_BRONZE: usize = 9;
+const LIGHT_BRONZE: usize = 10;
+const BRASS: usize = 11;
+const NICKEL_SILVER: usize = 12;
+
+pub static CYMBALS: [Cymbal; 6] = [
+    Cymbal { name: "ride", real: true, size: 51.0, thickness: 1.5, alloys: [BELL_BRONZE, LIGHT_BRONZE], blend: 0.0, formed: FORM },
+    // (Thin, thinner still at its rim, a small bell on a low bow.)
+    Cymbal {
+        name: "crash",
+        real: true,
+        size: 41.0,
+        thickness: 0.9,
+        alloys: [BELL_BRONZE, LIGHT_BRONZE],
+        blend: 0.3,
+        formed: Formed {
+            shape: [16.5, 14.6, 8.8, 6.3, 5.7, 4.6, 3.2, 1.6, 0.0],
+            thick: [1.4, 1.4, 1.35, 1.25, 1.1, 0.95, 0.8, 0.65, 0.5],
+            uneven: 0.4,
+            ..FORM
+        },
+    },
+    // (A bell with a flat top and steep sides, and a rim turned up.)
+    Cymbal {
+        name: "china",
+        real: true,
+        size: 46.0,
+        thickness: 1.0,
+        alloys: [LIGHT_BRONZE, BRASS],
+        blend: 0.25,
+        formed: Formed {
+            out: [0.0, 0.1, 0.17, 0.22, 0.38, 0.6, 0.8, 0.9, 1.0],
+            shape: [20.0, 19.8, 18.0, 12.0, 9.5, 6.5, 3.0, 2.6, 6.5],
+            thick: [1.2, 1.2, 1.2, 1.15, 1.05, 1.0, 0.9, 0.85, 0.8],
+            uneven: 0.8,
+            ..FORM
+        },
+    },
+    // (Hardly a cymbal: small, deep, and as thick as a bell.)
+    Cymbal {
+        name: "deep bowl",
+        real: false,
+        size: 24.0,
+        thickness: 3.0,
+        alloys: [BELL_BRONZE, STEEL],
+        blend: 0.3,
+        formed: Formed {
+            shape: [40.0, 39.5, 38.5, 37.0, 34.0, 27.5, 18.5, 9.0, 0.0],
+            thick: [0.8, 0.8, 0.8, 0.85, 0.9, 1.0, 1.1, 1.3, 1.6],
+            uneven: 0.6,
+            ..FORM
+        },
+    },
+    Cymbal {
+        name: "ripples",
+        real: false,
+        size: 62.0,
+        thickness: 0.8,
+        alloys: [NICKEL_SILVER, GLASS],
+        blend: 0.5,
+        formed: Formed {
+            out: [0.0, 0.12, 0.25, 0.37, 0.5, 0.62, 0.75, 0.87, 1.0],
+            shape: [18.0, 8.0, 17.0, 7.0, 15.0, 5.0, 13.0, 3.0, 9.0],
+            thick: [0.5, 1.6, 0.5, 1.6, 0.5, 1.6, 0.5, 1.6, 0.5],
+            uneven: 1.5,
+            ..FORM
+        },
+    },
+    // (Its bell hangs under it, it is a membrane in the middle, and most of it is rim.)
+    Cymbal {
+        name: "heavy rim",
+        real: false,
+        size: 90.0,
+        thickness: 1.2,
+        alloys: [GOLD, ALUMINUM],
+        blend: 0.35,
+        formed: Formed {
+            shape: [0.0, 1.0, 7.0, 11.0, 10.5, 9.0, 7.0, 4.0, 1.0],
+            thick: [0.2, 0.2, 0.25, 0.3, 0.4, 0.6, 1.0, 2.0, 3.0],
+            offset: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 2.0],
+            uneven: 2.5,
+            ..FORM
+        },
+    },
+];
+const GLASS: usize = 3;
+const STEEL: usize = 4;
+const ALUMINUM: usize = 6;
+const GOLD: usize = 7;
+
+impl Cymbal {
+    /// The parameters that say it, each one's id and value.
+    pub fn values(&self) -> Vec<(&'static str, f32)> {
+        let f = &self.formed;
+        let curves = f.shape.into_iter().chain(f.thick).chain(f.offset).chain(f.out[1..POINTS - 1].iter().copied());
+        let first = [
+            (BODY, 1.0),
+            (MATERIAL, self.alloys[0] as f32),
+            (MATERIAL + 1, self.size),
+            (MATERIAL + 2, self.thickness),
+            (ALLOY, self.alloys[1] as f32),
+            (ALLOY + 1, self.blend),
+            (ALLOY + 2, f.uneven),
+        ];
+        first.into_iter().chain((CURVES..).zip(curves)).map(|(i, v)| (PLATE_PARAMS[i].id, v)).collect()
+    }
+
+    /// Whether the parameters, as `v` says they are, are this one's.
+    pub fn is(&self, v: impl Fn(&str) -> f32) -> bool {
+        self.values().into_iter().all(|(id, set)| (v(id) - set).abs() < 1e-3)
+    }
 }
 
 pub struct Plate {
@@ -367,12 +549,39 @@ mod tests {
         assert_eq!(STUFFS, MATERIALS.map(|m| m.name));
     }
 
+    /// What a cymbal's values say is that cymbal, none of them past its control's ends, and they sound as loud
+    /// as each other, more or less.
+    #[test]
+    fn the_cymbals_are_what_their_values_say() {
+        for cymbal in &CYMBALS {
+            let values = cymbal.values();
+            for (id, v) in &values {
+                let p = PLATE_INFO.param(id).unwrap();
+                assert!((p.min..=p.max).contains(v), "{}: {id} {v}", cymbal.name);
+            }
+            let b = of(|id| values.iter().find(|v| v.0 == id).map(|v| v.1)).bodies[0];
+            assert_eq!((b.kind, b.size, b.thickness, b.formed), (Kind::Cymbal, cymbal.size, cymbal.thickness, cymbal.formed));
+            assert_eq!(b.stuff, Stuff::of(cymbal.alloys[0]).blend(&Stuff::of(cymbal.alloys[1]), cymbal.blend));
+            let mut p = Plate::new();
+            assert!(values.iter().all(|(id, v)| p.set_param(id, *v)));
+            p.prepare(48_000.0, 512, 2);
+            p.note_on(0, 60, 100);
+            let mut io = vec![vec![0.0f32; 24_000]; 2];
+            p.process(&mut io, 24_000);
+            let most = io[0].iter().fold(0.0f32, |a, x| a.max(x.abs()));
+            assert!(most.is_finite() && (0.005..1.5).contains(&most), "{}: {most}", cymbal.name);
+        }
+    }
+
     #[test]
     fn every_parameter_but_the_source_moves_the_contraption_or_the_mix() {
         // (With two of everything, or the second's would rightly change nothing.)
         let two = |i: usize| match PLATE_PARAMS[i].id {
             "exciters" => 1.0,
             "sensors" => 2.0,
+            // (Two alloys are only a cymbal's.)
+            "body" => 1.0,
+            "blend" => 0.5,
             _ => PLATE_PARAMS[i].default,
         };
         let was = contraption(two);
