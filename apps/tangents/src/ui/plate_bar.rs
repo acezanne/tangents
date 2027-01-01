@@ -48,6 +48,10 @@ pub fn look(name: &str) -> Option<[Color; 2]> {
         "aluminum" => c(0xb4b7bc, 0xf0f1f3),
         "gold" => c(0xd39c38, 0xffe494),
         "cork" => c(0xa07a52, 0xc8a47a),
+        "bell bronze" => c(0xa8783e, 0xe8c088),
+        "light bronze" => c(0xb87b4e, 0xf2c39c),
+        "brass" => c(0xb89a45, 0xf6e39a),
+        "nickel silver" => c(0xa39e90, 0xe6e2d6),
         "metal" => c(0x9fa1a5, 0xf2f2f4),
         "felt" => c(0x8a8a8c, 0xb4b4b6),
         _ => None,
@@ -92,7 +96,7 @@ struct Tiles<M> {
 impl<M> Tiles<M> {
     /// The left edge of the first preview, and how far apart they are.
     fn run(&self, width: f32) -> (f32, f32) {
-        let room = width - LABEL_W - 16.0;
+        let room = width - LABEL_W - 32.0;
         let step = (TILE_W - OVERLAP).min((room - TILE_W) / self.options.len().saturating_sub(1).max(1) as f32);
         (LABEL_W, step.max(8.0))
     }

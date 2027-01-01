@@ -83,7 +83,7 @@ fn chosen_on_the_switch_or_as_an_effect_it_has_its_panel() {
 #[test]
 fn every_parameter_is_a_lane_a_matrix_target_and_a_bound_control() {
     // Everything of a contraption but whose notes strike it, which is chosen like a duck's source.
-    let panel = include_str!("../panel/contraption.rs");
+    let panel = [include_str!("../panel/contraption.rs"), include_str!("../../ui/cymbal_curves.rs")].concat();
     for info in [&PLATE_INFO, &WORKSHOP_INFO] {
         let lane = crate::app::lane::LaneParams::for_instrument(Some(info.id));
         let controls = || info.params.iter().filter(|p| !is_link(p.id));
@@ -104,6 +104,43 @@ fn every_parameter_is_a_lane_a_matrix_target_and_a_bound_control() {
             let first = part.replace("_y", "_x");
             assert!(named(whole) || named(&first), "{} has a control in the panel", p.id);
         }
+    }
+}
+
+/// A cymbal's presets are a step each, and a point of its lanes is one too, moved in its own units and left alone by
+/// the others.
+#[test]
+fn a_cymbal_is_chosen_and_bent_a_step_at_a_time() {
+    use crate::ui::cymbal_curves::{Lane, Moves, moves, upright};
+    use soundcraft_dsp::plugins::plate::CYMBALS;
+    for insert in [false, true] {
+        let (mut a, seat) = app(PLATE_ID, insert);
+        for (i, c) in CYMBALS.iter().enumerate() {
+            let undo = a.studio.engine.undo_history().len();
+            let _ = a.update(Message::Contraption(ConMsg::Cymbal(seat, i)));
+            assert!(c.is(|id| set_of(&a, seat, id)), "{}", c.name);
+            assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{}: one step", c.name);
+        }
+        let _ = a.update(Message::Contraption(ConMsg::Cymbal(seat, 0)));
+        let formed = |a: &Tangents| a.con_now(seat).unwrap().1.bodies[0].formed;
+        let (was, undo) = (formed(&a), a.studio.engine.undo_history().len());
+        let drag = |a: &mut Tangents, point, by: (f32, f32)| {
+            for input in [XyInput::Begin(None), XyInput::Drag { dx: by.0, dy: by.1, fine: false }, XyInput::End] {
+                let _ = a.update(match moves(point) {
+                    Moves::Both(ids) => seat.pad(ids, input),
+                    Moves::Up(id) => seat.knob(id, upright(input)),
+                });
+            }
+        };
+        // A tenth of the lane up, a twentieth of it out.
+        drag(&mut a, (Lane::Shape, 4), (0.05, -0.1));
+        let now = formed(&a);
+        assert!((now.shape[4] - was.shape[4] - 4.0).abs() < 0.05 && (now.out[4] - was.out[4] - 0.05).abs() < 1e-3, "{now:?}");
+        drag(&mut a, (Lane::Offset, 8), (0.5, 0.25));
+        let last = formed(&a);
+        assert!((last.offset[8] + 1.0).abs() < 0.02, "{last:?}");
+        assert_eq!((last.shape, last.thick, last.out), (now.shape, now.thick, now.out));
+        assert_eq!(a.studio.engine.undo_history().len(), undo + 2, "a step each");
     }
 }
 

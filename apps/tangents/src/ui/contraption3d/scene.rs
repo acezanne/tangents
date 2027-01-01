@@ -19,7 +19,8 @@ use super::sim::{BUMPS, Motion};
 use crate::ui::object3d::mesh::{cross, dot, len};
 use crate::ui::place_pad::Mark;
 use crate::ui::pop3d::scene::{MAX_LIFT, MAX_TILT, Pose, Sight, V3, WIRE_R, WIRE_SIDES, add, bend, coil, scale, sub, unit};
-use soundcraft_dsp::plugins::contraption::cymbal::{on_it, rise};
+use soundcraft_dsp::plugins::contraption::cymbal::on_it;
+use soundcraft_dsp::plugins::contraption::formed::{Curve, Formed, THINNEST};
 use soundcraft_dsp::plugins::contraption::{BODIES, Body, Contraption, Hold, Kind, MATERIALS, Stuff, Way};
 use std::f32::consts::TAU;
 
@@ -63,6 +64,45 @@ pub fn looks_like(s: &Stuff) -> usize {
     (0..MATERIALS.len()).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0)
 }
 
+/// A cymbal's form as it is drawn, all in shares of its radius but `thick` (of its thickness): its top stands on 0 at
+/// its lowest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Profile {
+    middle: Curve,
+    thick: Curve,
+    /// What the curve says at the lowest of the top, how much higher its highest is, and how far under 0 its under side
+    /// goes.
+    low: f32,
+    arch: f32,
+    under: f32,
+}
+
+impl Profile {
+    /// `f` drawn on a cymbal whose thickness is `thin` of its radius.
+    fn of(f: &Formed, thin: f32) -> Profile {
+        let (_, thick, _) = f.curves();
+        // (The offset counts in thicknesses, so it is drawn as much larger than it is as they are.)
+        let middle = Curve::of(&f.out, &std::array::from_fn(|i| 0.01 * f.shape[i] + thin * f.offset[i]));
+        let mut p = Profile { middle, thick, low: 0.0, arch: 0.0, under: 0.0 };
+        let (mut low, mut high, mut under) = (f32::MAX, f32::MIN, f32::MAX);
+        for k in 0..=100 {
+            let r = k as f32 / 100.0;
+            let (top, deep) = (p.top(r, thin), thin * p.thick(r));
+            (low, high, under) = (low.min(top), high.max(top), under.min(top - deep));
+        }
+        (p.low, p.arch, p.under) = (low, high - low, low - under);
+        p
+    }
+
+    fn thick(&self, r: f32) -> f32 {
+        self.thick.value(r).max(THINNEST as f32)
+    }
+
+    fn top(&self, r: f32, thin: f32) -> f32 {
+        self.middle.value(r) + 0.5 * thin * self.thick(r) - self.low
+    }
+}
+
 /// One body as drawn at rest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
@@ -77,6 +117,8 @@ pub struct Shape {
     pub stuff: usize,
     /// How far in from the corners its springs stand.
     pub springs: f32,
+    /// A cymbal's form.
+    profile: Option<Profile>,
 }
 
 impl Shape {
@@ -90,7 +132,15 @@ impl Shape {
             Kind::Stick => (0.0, 0.012 + 0.05 * t),
             Kind::String => (0.0, 0.006 + 0.03 * t),
         };
-        Some(Shape { kind: b.kind, half: [half, width], thick, at: [0.0; 3], stuff: looks_like(&b.stuff), springs: b.springs.place.clamp(0.0, 0.45) })
+        Some(Shape {
+            kind: b.kind,
+            half: [half, width],
+            thick,
+            at: [0.0; 3],
+            stuff: looks_like(&b.stuff),
+            springs: b.springs.place.clamp(0.0, 0.45),
+            profile: (b.kind == Kind::Cymbal).then(|| Profile::of(&b.formed, thick / half)),
+        })
     }
 
     pub fn length(&self) -> f32 {
@@ -110,15 +160,30 @@ impl Shape {
         }
     }
 
-    /// The place of a cymbal's top `x`, `z` from its middle (its radius is 1), in its own frame: its rim is at 0.
-    fn round(&self, x: f32, z: f32) -> V3 {
-        let r = self.half[0];
-        [r * x, r * rise(x.hypot(z)), r * z]
+    /// How high its top is `r` (0 … 1) out from a cymbal's middle, shares of its radius.
+    fn rise(&self, r: f32) -> f32 {
+        self.profile.map_or(0.0, |p| p.top(r, self.thick / self.half[0]))
     }
 
-    /// The highest of its top over its rim.
+    /// The place of a cymbal's top `x`, `z` from its middle (its radius is 1), in its own frame.
+    fn round(&self, x: f32, z: f32) -> V3 {
+        let r = self.half[0];
+        [r * x, r * self.rise(x.hypot(z)), r * z]
+    }
+
+    /// How thick it is at the place (`x`, `y`); `r` (0 … 1) out from a cymbal's middle.
+    fn depth(&self, x: f32, y: f32) -> f32 {
+        let [x, y] = on_it(x, y);
+        self.deep(x.hypot(y))
+    }
+
+    fn deep(&self, r: f32) -> f32 {
+        self.thick * self.profile.map_or(1.0, |p| p.thick(r))
+    }
+
+    /// The highest of its top over the lowest.
     pub fn arch(&self) -> f32 {
-        if self.kind == Kind::Cymbal { self.half[0] * rise(0.0) } else { 0.0 }
+        self.half[0] * self.profile.map_or(0.0, |p| p.arch)
     }
 
     /// Which way its top faces at the place `at`, at rest in its own frame.
@@ -131,7 +196,7 @@ impl Shape {
         if r < e {
             return [0.0, 1.0, 0.0];
         }
-        let slope = (rise(r - e) - rise((r + e).min(1.0))) / ((r + e).min(1.0) - r + e);
+        let slope = (self.rise(r - e) - self.rise((r + e).min(1.0))) / ((r + e).min(1.0) - r + e);
         unit([slope * x / r, 1.0, -slope * y / r])
     }
 
@@ -141,7 +206,7 @@ impl Shape {
         match self.kind {
             Kind::Stick => ([-self.thick, 0.0, -self.thick], [self.thick, self.length(), self.thick]),
             Kind::String => ([-hx, -self.thick, -self.thick], [hx, self.thick, self.thick]),
-            _ => ([-hx, -self.thick, -hz], [hx, self.arch(), hz]),
+            _ => ([-hx, -self.profile.map_or(self.thick, |p| p.under * hx), -hz], [hx, self.arch(), hz]),
         }
     }
 
@@ -213,7 +278,7 @@ impl Layout {
             while let Some((known, new, at)) = links.iter().find_map(|(a, pa, b, pb, gap)| {
                 let (sa, sb) = (self.shapes[*a]?, self.shapes[*b]?);
                 let (qa, qb) = (sa.local(pa[0], pa[1]), sb.local(pb[0], pb[1]));
-                let under = if sa.kind.lies() { sa.thick } else { 0.0 };
+                let under = if sa.kind.lies() { sa.depth(pa[0], pa[1]) } else { 0.0 };
                 match (done[*a], done[*b]) {
                     (true, false) => Some((*a, *b, sub(sub(add(sa.at, qa), [0.0, gap + under, 0.0]), qb))),
                     (false, true) => Some((*b, *a, sub(add(add(sb.at, qb), [0.0, gap + under, 0.0]), qa))),
@@ -424,10 +489,10 @@ fn sheet(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shape
 fn cymbal(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shape) {
     const SIDES: usize = 84;
     const HOLE: f32 = 0.022;
-    // (Closer together where the bell bends.)
-    let out: Vec<f32> = (0..=14).map(|k| HOLE + (0.30 - HOLE) * k as f32 / 14.0).chain((1..=9).map(|k| 0.30 + 0.70 * k as f32 / 9.0)).collect();
+    // (Closer together where a bell bends.)
+    let out: Vec<f32> = (0..=14).map(|k| HOLE + (0.30 - HOLE) * k as f32 / 14.0).chain((1..=20).map(|k| 0.30 + 0.035 * k as f32)).collect();
     let n = SIDES as u32 + 1;
-    let (part, turned) = (SHEET + s.stuff as f32, (4..=7).contains(&s.stuff));
+    let (part, turned) = (SHEET + s.stuff as f32, matches!(s.stuff, 4..=7 | 9..=12));
     let way = |k: usize| (TAU * (k % SIDES) as f32 / SIDES as f32).sin_cos();
     // How far round, there and back: where the last side meets the first its lines go on.
     let seam = |k: usize| TAU * k.min(SIDES - k) as f32 / SIDES as f32;
@@ -438,12 +503,12 @@ fn cymbal(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shap
         let (along, uv) = if turned { (round[k], [seam(k) * 0.6 * s.half[0], at + y]) } else { (straight, [-at * sin, at * cos - y]) };
         Vertex { pos, normal, along, uv, part }
     };
-    for (down, up) in [(0.0, 1.0), (s.thick, -1.0)] {
+    for (down, up) in [(0.0, 1.0), (1.0, -1.0)] {
         let first = m.vertices.len() as u32;
         let at: Vec<Vec<V3>> = out
             .iter()
             .map(|r| {
-                let place = |(sin, cos): (f32, f32)| l.placed(poses, b, sub(s.round(-r * sin, -r * cos), [0.0, down, 0.0]));
+                let place = |(sin, cos): (f32, f32)| l.placed(poses, b, sub(s.round(-r * sin, -r * cos), [0.0, down * s.deep(*r), 0.0]));
                 (0..=SIDES).map(way).map(place).collect()
             })
             .collect();
@@ -466,9 +531,9 @@ fn cymbal(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shap
         for (down, lean) in [(0.0, 0.7), (0.5, 0.0), (1.0, -0.7)] {
             for k in 0..=SIDES {
                 let (sin, cos) = way(k);
-                let p = l.placed(poses, b, sub(s.round(-r * sin, -r * cos), [0.0, down * s.thick, 0.0]));
+                let p = l.placed(poses, b, sub(s.round(-r * sin, -r * cos), [0.0, down * s.deep(r), 0.0]));
                 let normal = poses[b].pose().turned(unit([-sin * outward, lean, -cos * outward]));
-                m.vertices.push(vertex(p, normal, k, r, down * s.thick));
+                m.vertices.push(vertex(p, normal, k, r, down * s.deep(r)));
             }
         }
         m.strip(first, first + n, n);
@@ -490,7 +555,7 @@ fn ground_springs(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, 
         _ => &[[x, 0.5], [1.0 - x, 0.5]],
     };
     for spot in spots {
-        let under = add(s.local(spot[0], spot[1]), [0.0, -s.thick, 0.0]);
+        let under = add(s.local(spot[0], spot[1]), [0.0, -s.depth(spot[0], spot[1]), 0.0]);
         let rest = add(s.at, under);
         foot(m, rest, l.placed(poses, b, under));
     }
@@ -716,7 +781,7 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
     }
     for (a, at, to) in &l.joints {
         let Some(s) = l.shapes[*a] else { continue };
-        let under = if s.kind.lies() { -s.thick } else { 0.0 };
+        let under = if s.kind.lies() { -s.depth(at[0], at[1]) } else { 0.0 };
         let Some(top) = l.over(poses, *a, *at, under) else { continue };
         match to {
             Some((b, at)) => {
@@ -805,9 +870,9 @@ pub fn wires(c: &Contraption, l: &Layout, handles: &[Handle]) -> Vec<Vec<V3>> {
             Kind::Cymbal => {
                 let way = |k: usize, of: usize| (TAU * k as f32 / of as f32).sin_cos();
                 let place = |r: f32, (sin, cos): (f32, f32), down: f32| add(s.at, sub(s.round(r * cos, r * sin), [0.0, down, 0.0]));
-                out.extend([1.0, 0.75, 0.5, 0.24, 0.1].map(|r| (0..=48).map(|k| place(r, way(k, 48), 0.0)).collect()));
-                out.push((0..=48).map(|k| place(1.0, way(k, 48), s.thick)).collect());
-                out.extend((0..12).map(|k| (0..=10).map(|i| place(0.1 + 0.09 * i as f32, way(k, 12), 0.0)).collect()));
+                out.extend([1.0, 0.87, 0.75, 0.62, 0.5, 0.37, 0.24, 0.1].map(|r| (0..=48).map(|k| place(r, way(k, 48), 0.0)).collect()));
+                out.push((0..=48).map(|k| place(1.0, way(k, 48), s.deep(1.0))).collect());
+                out.extend((0..12).map(|k| (0..=20).map(|i| place(0.1 + 0.045 * i as f32, way(k, 12), 0.0)).collect()));
             }
             _ => out.push(vec![at(0.0, 0.5, 0.0), at(1.0, 0.5, 0.0)]),
         }
@@ -893,10 +958,10 @@ fn on_cymbal(s: &Shape, k: f32, from: V3, dir: V3) -> Option<([f32; 2], f32)> {
     let place = |t: f32| add(from, scale(dir, t));
     let over = |t: f32| {
         let p = place(t);
-        p[1] - size * rise(p[0].hypot(p[2]) / size)
+        p[1] - size * s.rise(p[0].hypot(p[2]) / size)
     };
-    // (Between the heights of its highest point and its rim.)
-    let ends = [1.001 * s.arch() * k, 0.0].map(|y| (y - from[1]) / dir[1]);
+    // (Between the heights of its highest point and its lowest.)
+    let ends = [1.001 * s.arch() * k + 1e-4, 0.0].map(|y| (y - from[1]) / dir[1]);
     let (mut a, far) = (ends[0].min(ends[1]).max(0.0), ends[0].max(ends[1]));
     if far <= 0.0 {
         return None;

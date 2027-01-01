@@ -213,9 +213,13 @@ fn plain(part: f32) -> vec3<f32> {
         case 6: { return vec3<f32>(0.82, 0.83, 0.84); }
         case 7: { return vec3<f32>(1.0, 0.70, 0.27); }
         case 8: { return vec3<f32>(0.47, 0.29, 0.155); }
-        case 9: { return vec3<f32>(0.45, 0.44, 0.41); }
-        case 12, 14: { return vec3<f32>(0.05, 0.05, 0.055); }
-        case 13: { return u.body.rgb; }
+        case 9: { return vec3<f32>(0.80, 0.57, 0.31); }
+        case 10: { return vec3<f32>(0.88, 0.58, 0.37); }
+        case 11: { return vec3<f32>(0.88, 0.75, 0.38); }
+        case 12: { return vec3<f32>(0.74, 0.72, 0.66); }
+        case 13: { return vec3<f32>(0.45, 0.44, 0.41); }
+        case 16, 18: { return vec3<f32>(0.05, 0.05, 0.055); }
+        case 17: { return u.body.rgb; }
         default: { return vec3<f32>(0.60, 0.60, 0.60); }
     }
 }
@@ -476,7 +480,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             c = base * light * 1.1 + around(i.p, r, 0.75) * schlick(vec3<f32>(0.03), nv) * (0.30 + 0.25 * g) * k.x;
         }
         // Plastic in the channel's colour, and the same under a clear coat.
-        case 1, 13: {
+        case 1, 17: {
             let a = schlick(vec3<f32>(0.045), nv);
             let ripple = vec3<f32>(clouds(i.uv * 7.0) - 0.5, 0.0, clouds(i.uv * 7.0 + 4.0) - 0.5) * 0.012;
             var shine = around(i.p, normalize(r + ripple), 0.05);
@@ -535,15 +539,25 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             base *= (1.0 - 0.45 * g.y) * (1.0 - 0.6 * pore) * (1.0 + 0.5 * grain(i.uv, 90.0, i.w));
             c = base * light + base * pow(1.0 - nv, 3.0) * irradiance(wn) * 0.35;
         }
+        // What cymbals are made of: bell bronze, a light bronze, brass and nickel silver, each turned on a
+        // lathe and a little clouded with handling.
+        case 9, 10, 11, 12: {
+            var f0 = vec3<f32>(0.80, 0.57, 0.31);
+            if (part == 10) { f0 = vec3<f32>(0.90, 0.60, 0.39); }
+            if (part == 11) { f0 = vec3<f32>(0.91, 0.78, 0.40); }
+            if (part == 12) { f0 = vec3<f32>(0.77, 0.75, 0.69); }
+            let t = clouds(i.uv * vec2<f32>(1.3, 2.2) + 2.7);
+            c = metal(i, f0 * mix(1.0, 0.82, smoothstep(0.45, 0.8, t)), 1.0, 0.22, 0.11 + 0.08 * t, k);
+        }
         // Felt: gray, matt, fibrous, a pale fringe.
-        case 9: {
+        case 13: {
             let g = grain(i.uv, 60.0, i.w);
             let base = mix(vec3<f32>(0.42, 0.42, 0.43), vec3<f32>(0.36, 0.36, 0.37), dark) * (1.0 + 0.5 * g);
             c = base * light + base * pow(1.0 - nv, 2.5) * irradiance(wn) * 0.7;
         }
         // A sensor's chip: clear glass with its circuit inside, a dark die, gold traces fanning out from
         // it to pads near the rim, and a dot of the channel's colour in a corner (two on the second).
-        case 15, 16: {
+        case 19, 20: {
             let a = schlick(vec3<f32>(0.045), nv);
             // (What it mirrors is held down: under a studio's lamp its circuit would be lost in the glare.)
             let over = min(encode(tone(around(i.p, r, 0.02) * a * 1.3)), vec3<f32>(0.22));
@@ -568,7 +582,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
                 let gold = max(trace, pad);
                 let die = 1.0 - smoothstep(0.28, 0.28 + px, out);
                 var lamp = 1.0 - smoothstep(0.075, 0.075 + px, length(q - vec2<f32>(0.84, 0.84)));
-                if (part == 16) {
+                if (part == 20) {
                     lamp = max(lamp, 1.0 - smoothstep(0.075, 0.075 + px, length(q - vec2<f32>(-0.84, 0.84))));
                 }
                 let lit = min(light, vec3<f32>(1.1));
@@ -582,9 +596,9 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             }
             return vec4<f32>(min(under * see + over, vec3<f32>(1.0)), clamp(see + dot(over, vec3<f32>(0.33)), 0.0, 1.0));
         }
-        case 10: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
-        case 11: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
-        case 14: {
+        case 14: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
+        case 15: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
+        case 18: {
             c = vec3<f32>(0.030, 0.030, 0.034) * light + around(i.p, r, 0.5) * schlick(vec3<f32>(0.035), nv) * 0.5;
         }
         // The case: dark, bead blasted.

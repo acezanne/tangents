@@ -26,13 +26,14 @@
 use super::pop::{gpa, hz, loss, material_of, material_row};
 use super::{First, Tangents, param_fader};
 use crate::app::Message;
-use crate::app::bind::pad_press;
+use crate::app::bind::{BoundEvent, BoundInput, pad_press};
 use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, Whose, marks, place};
 use crate::app::mixer::MixMsg;
 use crate::model::theme::CurveColour;
 use crate::state::Popup;
 use crate::ui::contraption3d;
 use crate::ui::controls;
+use crate::ui::cymbal_curves::{self, Lane, Moves};
 use crate::ui::icons::Icon;
 use crate::ui::menu::caption;
 use crate::ui::pads;
@@ -46,7 +47,7 @@ use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::sway::{READ_NAMES, smoothing};
 use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, SENSORS, Way};
-use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
+use soundcraft_dsp::plugins::plate::{self, CYMBALS, PLATE_ID};
 use soundcraft_dsp::plugins::workshop;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 use soundcraft_engine::model::TrackId;
@@ -126,6 +127,11 @@ pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
         "low_cut" | "high_cut" => hz(v),
         "air" => format!("{v:.1} /s"),
         "detail" => format!("{v:.0}"),
+        "uneven" => format!("{v:.2}%"),
+        // A point of a cymbal's shape, its thickness, its offset.
+        id if id.len() == 2 && id.starts_with('s') => format!("{v:.1}%"),
+        id if id.len() == 2 && id.starts_with('t') => format!("×{v:.2}"),
+        id if id.len() == 2 && id.starts_with('o') => format!("{v:+.2}"),
         id if id.starts_with("body") && id.ends_with("_stiffness") => gpa(v),
         id if id.contains('_') && !["pickup_type"].contains(&id) => part_words(id, v),
         _ => format!("{:.0}%", v * 100.0),
@@ -599,17 +605,63 @@ impl Tangents {
     }
 
     fn plate_sheet(&self, d: &Desk) -> Element<'_, Message> {
-        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "body", "body")).push(self.con_choice(d, "material", "material"));
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "body", "body"));
         let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
         // (A cymbal is round: it has no length over its width.)
+        let of_round = [("size", "size"), ("thickness", "thickness"), ("hammering", "uneven"), ("damping", "damping"), ("springs", "springs")];
         let round = d.c.bodies[0].kind == Kind::Cymbal;
-        let col = lines.into_iter().filter(|(_, id)| !(round && *id == "shape")).fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
+        let col = if round { col.push(self.cymbal(d)) } else { col.push(self.con_choice(d, "material", "material")) };
+        let col = if round { of_round } else { lines }.into_iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
         let v = |id: &str| self.con_value(d.seat, d.info, id);
-        let rings = plate::rings_for(v("material").round().max(0.0) as usize, v("damping"), 500.0);
+        let rings = plate::rings_for(d.c.bodies[0].stuff.loss, v("damping"), 500.0);
         let sways = d.c.bodies[0].sways_at();
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways))));
         // (A third of the sheet's modes for a third of the work: see the device.)
         col.push(self.con_choice(d, "eco", "eco")).into()
+    }
+
+    /// What a cymbal is made like: one of the presets to begin with, its form in three lanes, and its two alloys
+    /// with how much of each there is.
+    fn cymbal(&self, d: &Desk) -> Element<'_, Message> {
+        let seat = d.seat;
+        let v = |id: &str| self.con_value(seat, d.info, id);
+        let like = CYMBALS.iter().position(|c| c.is(v));
+        let presets = |label: &str, real: bool| {
+            let those = CYMBALS.iter().enumerate().filter(|(_, c)| c.real == real);
+            let names = those.map(|(i, c)| (c.name.to_string(), like == Some(i), Some(Message::Contraption(ConMsg::Cymbal(seat, i))))).collect();
+            self.con_line(label, controls::group_padded(names, [2.0, 5.0]))
+        };
+        let b = &d.c.bodies[0];
+        let name = |id: &str| d.param(id).and_then(|p| p.choices.get(v(id).round().max(0.0) as usize)).copied().unwrap_or("");
+        let look = cymbal_curves::Look {
+            formed: b.formed,
+            thin: cymbal_curves::drawn(b.thickness, b.size),
+            millimetres: b.thickness,
+            metal: cymbal_curves::molten(name("material"), name("material2"), v("blend")),
+            ink: self.channel_color(seat.ch),
+            automated: [Lane::Shape, Lane::Thick, Lane::Offset].map(|lane| {
+                std::array::from_fn(|i| match cymbal_curves::moves((lane, i)) {
+                    Moves::Both(ids) => ids.iter().any(|id| self.con_automated(seat, id)),
+                    Moves::Up(id) => self.con_automated(seat, id),
+                })
+            }),
+        };
+        let lanes = self.pickable(cymbal_curves::view(look, pads::inner(self.pane_w()), move |point, input| {
+            let (axes, input, apply) = match cymbal_curves::moves(point) {
+                Moves::Both(ids) => (self.con_axes(seat, ids), BoundInput::Xy(input), seat.pad(ids, input)),
+                Moves::Up(id) => {
+                    let input = cymbal_curves::upright(input);
+                    (self.con_axes(seat, &[id]), BoundInput::Knob(input), seat.knob(id, input))
+                }
+            };
+            Message::Bound(Box::new(BoundEvent { axes, input, host: None, apply: Some(Box::new(apply)) }))
+        }));
+        let blend = self.con_slider(d, "blend", "blend");
+        let first = self.con_picked(d, "material", |options, chosen, own| cymbal_curves::boxes(options, chosen, own, false));
+        let second = self.con_picked(d, "material2", |options, chosen, own| cymbal_curves::boxes(options, chosen, own, true));
+        let alloys = column![caption("two alloys"), blend, row![first, second].spacing(12)].spacing(6);
+        let begin = column![presets("realistic", true), presets("experimental", false)].spacing(theme::ITEM_GAP);
+        column![begin, lanes, alloys].spacing(PART_GAP).into()
     }
 
     fn plate_transducer(&self, d: &Desk) -> Element<'_, Message> {

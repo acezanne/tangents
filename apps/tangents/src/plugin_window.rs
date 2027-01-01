@@ -189,7 +189,8 @@ impl Window {
     /// A drag on a mark, as its pad in the app takes one: both of its parameters held from the
     /// press to the release, moved together.
     fn mark(&self, ids: &'static [&'static str; 2], input: XyInput) {
-        let at = (self.link.value(ids[0]), self.link.value(ids[1]));
+        let [Some(x), Some(y)] = ids.map(panel::param) else { return };
+        let at = (x.to_normalized(self.link.value(x.id)), y.to_normalized(self.link.value(y.id)));
         let to = match input {
             XyInput::Begin(to) => {
                 ids.iter().for_each(|id| self.link.hold(id, true));
@@ -202,9 +203,9 @@ impl Window {
             }
             XyInput::Reset | XyInput::Context(_) => None,
         };
-        if let Some((x, y)) = to.filter(|to| *to != at) {
-            self.link.set(ids[0], x);
-            self.link.set(ids[1], y);
+        if let Some(to) = to.filter(|to| *to != at) {
+            self.link.set(x.id, x.from_normalized(to.0));
+            self.link.set(y.id, y.from_normalized(to.1));
         }
     }
 

@@ -172,6 +172,28 @@ fn a_choice_of_the_panel_changes_the_plate_the_window_draws() {
     assert_eq!(fake.said().len(), 3);
 }
 
+/// A cymbal's lanes in the plugin's window: a preset sets all there is of it, and a point dragged is one gesture on the
+/// parameters it moves, in their own units.
+#[test]
+fn a_cymbals_presets_and_points_are_gestures_on_its_parameters() {
+    use crate::ui::cymbal_curves::Lane;
+    use soundcraft_dsp::plugins::plate::CYMBALS;
+    let link = Fake::new();
+    let mut w = Window::new(link.clone());
+    let _ = w.update(Msg::Panel(panel::PanelMsg::Cymbal(3)));
+    assert!(CYMBALS[3].is(|id| link.value(id)));
+    assert_eq!(w.plate.bodies[0].formed, CYMBALS[3].formed);
+    let (was, said) = (link.value("s5"), link.said().len());
+    for input in [XyInput::Begin(None), XyInput::Drag { dx: 0.0, dy: 0.1, fine: false }, XyInput::End] {
+        let _ = w.update(Msg::Panel(panel::PanelMsg::Curve((Lane::Shape, 4), input)));
+    }
+    assert!((was - link.value("s5") - 4.0).abs() < 0.05, "{was} {}", link.value("s5"));
+    assert_eq!(link.said()[said..], ["hold r5", "hold s5", "set r5", "set s5", "free r5", "free s5"]);
+    let _ = w.update(Msg::Panel(panel::PanelMsg::Curve((Lane::Thick, 8), XyInput::Reset)));
+    assert!((link.value("t9") - panel::param("t9").unwrap().default).abs() < 1e-3);
+    drop(w.view());
+}
+
 #[test]
 fn two_columns_make_the_panel_wider_and_nothing_else() {
     use panel::PanelMsg;

@@ -154,6 +154,8 @@ pub enum ConMsg {
     /// The target icon of a sensor's reading (the sensor, the reading): pick mode for it, or out
     /// of it (see `sensors`).
     SensorAim(Seat, usize, usize),
+    /// tg-plate made the cymbal `CYMBALS[i]`.
+    Cymbal(Seat, usize),
     /// tg-workshop's body `i` made of `MATERIALS[k]`.
     Material(Seat, usize, usize),
     /// What a gamepad pushes on a tg-plate goes on, or is let go, and an exciter set off by one (see
@@ -453,6 +455,11 @@ impl Tangents {
             ConMsg::PadStrike(seat, e) => self.plate_pad_strike(seat, e),
             ConMsg::PadNext(seat, id, on) => drop(self.plate_pad_next(seat, id, on)),
             ConMsg::Choose(seat, id, v) => self.con_set(seat, "contraption", &[(id, v)]),
+            ConMsg::Cymbal(seat, i) => {
+                if let Some(c) = plate::CYMBALS.get(i) {
+                    self.con_set(seat, "cymbal", &c.values());
+                }
+            }
             ConMsg::SensorAim(seat, sensor, read) => self.sensor_aim(seat, sensor, read),
             ConMsg::Material(seat, i, k) => {
                 let ids = [
@@ -724,7 +731,8 @@ impl Tangents {
     /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played;
     /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held;
     /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork (so `-gold` and
-    /// `-copper`, the plate alone); `plate-cymbal`, `plate-cymbal-gold` and the like: it is a cymbal.
+    /// `-copper`, the plate alone); `plate-cymbal`, `plate-cymbal-gold` and the like: it is a cymbal
+    /// (`plate-cymbal:<n>`: one of its presets by number).
     /// Then, on the one that floats, `plate-sensors:<n>` and the like (see `look_sensors`).
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
@@ -738,6 +746,7 @@ impl Tangents {
         let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));
         let made_of = ["cork", "gold", "copper"].into_iter().find_map(|m| Some((what.strip_suffix(m)?.strip_suffix('-')?, m)));
         let (what, made_of) = made_of.map_or((what, None), |(w, m)| (w, Some(m)));
+        let (what, like) = what.split_once("-cymbal:").map_or((what, None), |(w, n)| (w, n.parse::<usize>().ok()));
         let (what, cymbal) = what.strip_suffix("-cymbal").map_or((what, false), |w| (w, true));
         let (what, pad) = what.strip_suffix("-pad").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
@@ -778,6 +787,9 @@ impl Tangents {
         }
         if cymbal {
             self.con_msg(ConMsg::Choose(seat, "body", 1.0));
+        }
+        if let Some(i) = like {
+            self.con_msg(ConMsg::Cymbal(seat, i));
         }
         if let Some(made_of) = made_of {
             for id in ["material", "exciter1_material"] {
