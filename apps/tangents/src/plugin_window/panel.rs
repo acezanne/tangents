@@ -10,7 +10,7 @@
 
 use super::{Link, Msg, Window};
 use crate::app::contraption::{PlateTab, place};
-use crate::app::plate_words;
+use crate::app::{MIC_LINES, ROOM_LINES, plate_words};
 use crate::ui::controls;
 use crate::ui::cymbal_curves::{self, Grab, Moves};
 use crate::ui::fader::{self, Fader};
@@ -347,7 +347,12 @@ impl Window {
             .push(pads::pair(first, self.pad("right", Mark::Pickup, "pickup2_x", two)));
         let out = Column::new().spacing(theme::ITEM_GAP).push(self.slide("level", "level"));
         let out = if self.insert() { out.push(self.slide("mix", "mix")) } else { out };
-        column![col, column![caption("output"), out].spacing(6)].spacing(PART_GAP).into()
+        let on = self.plate.mics.on;
+        let lines = |col, lines: &[(&str, &'static str)]| lines.iter().fold(col, |col: Column<'_, Msg>, (label, id)| col.push(self.slide(label, id)));
+        let mics = Column::new().spacing(theme::ITEM_GAP).push(self.choice("on a stand", "mics"));
+        let mics = column![caption("mics"), if on { lines(mics, &MIC_LINES) } else { mics }].spacing(6);
+        let room = on.then(|| column![caption("room"), lines(Column::new().spacing(theme::ITEM_GAP), &ROOM_LINES)].spacing(6));
+        column![col, mics].push(room).push(column![caption("output"), out].spacing(6)).spacing(PART_GAP).into()
     }
 
     // ---- the panel -------------------------------------------------------------------------
@@ -406,6 +411,7 @@ impl Window {
             .align_y(Alignment::Center)
             .push(bar_line("body", self.switch("body", 120.0)))
             .push(bar_line("pickups", self.switch("pickups", 120.0)))
+            .push(bar_line("mics", self.switch("mics", 120.0)))
             .push(notes)
             .push(calm)
             .push(quiet(crate::app::contraption::how(&self.plate)))

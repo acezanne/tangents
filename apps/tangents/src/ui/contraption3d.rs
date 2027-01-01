@@ -26,11 +26,14 @@
 //! - [`sim`]: what it is seen to do, and [`waves`]: the rings running out from its transducer;
 //! - [`mesh`] and [`gpu`]: how it is drawn, and `contraption.wgsl`, its surfaces and their light.
 //!
+//! **The microphones** about it, where they are on, are taken by their holder, near or far (see [`mics`]).
+//!
 //! Frames are asked for only while something moves.
 
 pub mod float;
 pub mod gpu;
 pub mod mesh;
+pub mod mics;
 pub mod scene;
 pub mod sim;
 #[cfg(test)]
@@ -49,11 +52,13 @@ use gpu::{Aura, Draw, Scene};
 use iced::widget::canvas;
 use iced::widget::shader::{self, Action};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse, window};
+use mics::{Grip, Holder, Seen};
 pub use scene::Handle;
 use scene::{Beater, Layout, Moves};
 use sim::{Feel, Sim};
+use soundcraft_dsp::plugins::contraption::mics::Mics;
 use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, ContraptionReading, EXCITERS, Kind, SEEN};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use waves::Waves;
 
 /// What the hand did.
@@ -112,6 +117,15 @@ pub enum Hand {
     },
 }
 
+/// What the hand does with the microphones: the part it has hold of, what it does there, and what the parameters
+/// of that part ([`Grip::ids`]) are to be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Air {
+    pub grip: Grip,
+    pub input: XyInput,
+    pub values: [f32; 3],
+}
+
 /// The widget: the contraption, what is placed on it, and what to say when the hand does something.
 pub struct View<'a, M> {
     pub contraption: Contraption,
@@ -140,8 +154,30 @@ pub struct View<'a, M> {
     pub on_hand: fn(Hand) -> M,
     /// A drag on `handles[i]`, as its pad says one.
     pub on_mark: Box<dyn Fn(usize, XyInput) -> M + 'a>,
-    /// The wheel over a cymbal, so many of a knob's steps up or down, finely with shift held.
-    pub on_push: Box<dyn Fn(i8, bool) -> M + 'a>,
+    /// The wheel over a cymbal ([`Wheel::Push`]) or the microphones' knot, so many of a knob's steps up or down,
+    /// finely with shift held.
+    pub on_wheel: Box<dyn Fn(Wheel, i8, bool) -> M + 'a>,
+    /// The microphones moved.
+    pub on_air: Box<dyn Fn(Air) -> M + 'a>,
+}
+
+/// What the wheel moves, by what it is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wheel {
+    /// How hard the hand's stick is pushed back down.
+    Push,
+    /// How far off the microphones are.
+    Far,
+}
+
+impl Wheel {
+    /// The parameter.
+    pub fn id(self) -> &'static str {
+        match self {
+            Wheel::Push => "exciter1_rebound",
+            Wheel::Far => "mic_far",
+        }
+    }
 }
 
 /// Where the view starts, and goes home to; how near and far the eye goes.
@@ -178,7 +214,12 @@ enum Hold {
     Mark { i: usize, body: usize, last: Option<[f32; 2]> },
     /// Cymbal `body`, struck on and on at `at`.
     Cymbal { body: usize, at: [f32; 2] },
+    /// That part of the microphones' holder, which stood like this when the pointer took it there.
+    Air { grip: Grip, was: Holder, from: (Sight, Point) },
 }
+
+/// Two presses on the same part within this are one to put it back.
+const TWICE: Duration = Duration::from_millis(350);
 
 pub struct State {
     pub view: object3d::State,
@@ -199,6 +240,9 @@ pub struct State {
     grabs: bool,
     /// The wheel's turn not yet passed on.
     wheel: f32,
+    /// The part of the holder under the pointer, and the one pressed last.
+    over: Option<Grip>,
+    pressed: Option<(Instant, Grip)>,
     /// Where its controls lie within the view (set as they are laid out, see [`float`]).
     bar: Rectangle,
 }
@@ -207,6 +251,8 @@ pub struct State {
 fn first() -> Camera {
     let mut cam = Camera::homed(HOME_YAW, HOME_PITCH);
     cam.range = RANGE;
+    // (The microphones may be far away.)
+    cam.far = 4000.0;
     cam
 }
 
@@ -225,6 +271,8 @@ impl Default for State {
             command: false,
             grabs: false,
             wheel: 0.0,
+            over: None,
+            pressed: None,
             bar: Rectangle::with_size(Size::ZERO),
         }
     }
@@ -322,7 +370,44 @@ fn frame(cam: &Camera, size: Size, inks: [Color; 2], dark: bool) -> Frame {
     }
 }
 
+/// How the eye of `cam` sees what is drawn in a view `size` large.
+fn eye_of(cam: &Camera, size: Size) -> Seen {
+    let middle = Rectangle::with_size(size);
+    let from = sight(cam, middle, middle.center()).from;
+    Seen { eye: from, point: 2.0 * (FOV_Y * 0.5).tan() / size.height.max(1.0) }
+}
+
+/// Shift held: a tenth of the way.
+const FINE: f32 = crate::ui::knob::FINE;
+
+/// From `a` a share `by` of the way to `b` (an angle the short way).
+fn finely(a: [f32; 3], b: [f32; 3], by: f32) -> [f32; 3] {
+    std::array::from_fn(|k| a[k] + by * (b[k] - a[k]))
+}
+
 impl State {
+    /// The wheel's turn added up: the steps it has come to, if it has.
+    fn wheeled(&mut self, delta: &mouse::ScrollDelta) -> Option<i8> {
+        // (With shift held some systems turn the wheel's way.)
+        let by = match *delta {
+            mouse::ScrollDelta::Lines { x, y } => {
+                if y == 0.0 {
+                    x
+                } else {
+                    y
+                }
+            }
+            mouse::ScrollDelta::Pixels { x, y } => (if y == 0.0 { x } else { y }) / 16.0,
+        };
+        self.wheel = if self.wheel * by < 0.0 { by } else { self.wheel + by };
+        if self.wheel.abs() < 1.0 {
+            return None;
+        }
+        let dir = if self.wheel > 0.0 { PUSH } else { -PUSH };
+        self.wheel = 0.0;
+        Some(dir)
+    }
+
     fn moved(&mut self, p: Point, now: Instant) {
         if let Some((t, q)) = self.last {
             let dt = now.saturating_duration_since(t).as_secs_f32().clamp(0.004, 0.25);
@@ -338,6 +423,88 @@ impl State {
 }
 
 impl<M> View<'_, M> {
+    /// How near and far the eye goes: far enough to see the microphones.
+    fn range(&self, l: &Layout) -> [f32; 2] {
+        let reach = Holder::of(&self.contraption, l).map_or(0.0, |h| h.reach());
+        [RANGE[0], RANGE[1].max(3.2 * reach)]
+    }
+
+    /// The part of the microphones' holder at `p`.
+    fn grip_at(&self, l: &Layout, cam: &Camera, bounds: Rectangle, p: Point) -> Option<Grip> {
+        let m = camera::mul(&cam.view_proj(bounds.width / bounds.height.max(1.0)), &cam.model());
+        let to = |q: [f32; 3]| {
+            let before = m[3] * q[0] + m[7] * q[1] + m[11] * q[2] + m[15] > 0.05;
+            before.then(|| {
+                let q = camera::apply(&m, q);
+                Point::new(bounds.x + (q[0] + 1.0) * 0.5 * bounds.width, bounds.y + (1.0 - q[1]) * 0.5 * bounds.height)
+            })
+        };
+        Holder::of(&self.contraption, l)?.grip_at(&eye_of(cam, bounds.size()), p, to)
+    }
+
+    /// The pointer on the microphones' holder, before anything else it may be over.
+    fn air(&self, state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
+        let say = |grip: Grip, input: XyInput, values: [f32; 3]| (self.on_air)(Air { grip, input, values });
+        let own = |grip: Grip| grip.values(&self.contraption.mics);
+        if let Some(Hold::Air { grip, was, from: (sight_then, then) }) = state.hold {
+            return match *e {
+                mouse::Event::CursorMoved { position } => {
+                    let now = sight(&state.view.camera, bounds, position);
+                    let fine = if state.view.shift() && grip != Grip::Bar { FINE } else { 1.0 };
+                    let to = was.dragged(
+                        grip,
+                        &eye_of(&state.view.camera, bounds.size()),
+                        [&sight_then, &now],
+                        [position.x - then.x, position.y - then.y],
+                        state.view.shift(),
+                    );
+                    let Some(to) = to else { return Some(Action::capture()) };
+                    let to = if fine < 1.0 { finely(grip.values(&was.mics), to, fine) } else { to };
+                    Some(Action::publish(say(grip, XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }, to)).and_capture())
+                }
+                mouse::Event::ButtonReleased(mouse::Button::Left) => {
+                    state.hold = None;
+                    Some(Action::publish(say(grip, XyInput::End, own(grip))).and_capture())
+                }
+                _ => None,
+            };
+        }
+        if state.hold.is_some() || !self.contraption.mics.on {
+            state.over = None;
+            return None;
+        }
+        let p = cursor.position_over(bounds).filter(|_| !state.command);
+        let l = Layout::of(&self.contraption);
+        let over = p.and_then(|p| self.grip_at(&l, &state.view.camera, bounds, p));
+        let changed = std::mem::replace(&mut state.over, over) != over;
+        let (Some(grip), Some(p)) = (over, p) else {
+            return (changed && matches!(e, mouse::Event::CursorMoved { .. })).then(Action::request_redraw);
+        };
+        match e {
+            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                let now = Instant::now();
+                if state.pressed.replace((now, grip)).is_some_and(|(t, g)| g == grip && now.saturating_duration_since(t) < TWICE) {
+                    state.pressed = None;
+                    return Some(Action::publish(say(grip, XyInput::Reset, grip.values(&Mics::USUAL))).and_capture());
+                }
+                let was = Holder::of(&self.contraption, &l)?;
+                state.hold = Some(Hold::Air { grip, was, from: (sight(&state.view.camera, bounds, p), p) });
+                Some(Action::publish(say(grip, XyInput::Begin(None), own(grip))).and_capture())
+            }
+            mouse::Event::ButtonPressed(mouse::Button::Right) => {
+                let r = Rectangle { x: p.x - MARK_NEAR, y: p.y - MARK_NEAR, width: 2.0 * MARK_NEAR, height: 2.0 * MARK_NEAR };
+                Some(Action::publish(say(grip, XyInput::Context(Spot { at: p, bounds: r }), own(grip))).and_capture())
+            }
+            mouse::Event::WheelScrolled { delta } => {
+                // (Up is away, as the stick's push is more.)
+                let Some(dir) = state.wheeled(delta) else { return Some(Action::capture()) };
+                Some(Action::publish((self.on_wheel)(Wheel::Far, dir, state.view.shift())).and_capture())
+            }
+            mouse::Event::CursorMoved { .. } if changed => Some(Action::request_redraw()),
+            _ => None,
+        }
+    }
+
     /// The handle at `p`: the nearest one's number. An exciter is taken by its head too, over the
     /// place it hits.
     fn handle_at(&self, l: &Layout, cam: &Camera, bounds: Rectangle, p: Point) -> Option<usize> {
@@ -420,6 +587,7 @@ impl<M> View<'_, M> {
                 state.hold = Some(Hold::Cymbal { body, at });
                 Some(Action::publish((self.on_hand)(Hand::Aim { body, at })).and_capture())
             }
+            Hold::Air { .. } => None,
             Hold::Mark { i, body, last } => {
                 let now = scene::lands(&l, body, &sight).map(|h| h.at);
                 state.hold = Some(Hold::Mark { i, body, last: now.or(last) });
@@ -435,6 +603,8 @@ impl<M> View<'_, M> {
         let done = match state.hold.take()? {
             Hold::Mark { i, .. } => (self.on_mark)(i, XyInput::End),
             Hold::Cymbal { .. } => (self.on_hand)(Hand::Rest),
+            // (Let go where it is moved, see `air`.)
+            Hold::Air { .. } => return None,
             Hold::Stick { body, height, pull } => {
                 state.sim.release(body);
                 let far = (pull[0] * pull[0] + pull[1] * pull[1]).sqrt();
@@ -469,24 +639,8 @@ impl<M> View<'_, M> {
             mouse::Event::WheelScrolled { delta }
                 if matches!(state.hold, Some(Hold::Cymbal { .. })) || self.cymbal_at(&state.view.camera, bounds, p) =>
             {
-                let by = match *delta {
-                    // (With shift held some systems turn the wheel's way.)
-                    mouse::ScrollDelta::Lines { x, y } => {
-                        if y == 0.0 {
-                            x
-                        } else {
-                            y
-                        }
-                    }
-                    mouse::ScrollDelta::Pixels { x, y } => (if y == 0.0 { x } else { y }) / 16.0,
-                };
-                state.wheel = if state.wheel * by < 0.0 { by } else { state.wheel + by };
-                if state.wheel.abs() < 1.0 {
-                    return Some(Action::capture());
-                }
-                let dir = if state.wheel > 0.0 { PUSH } else { -PUSH };
-                state.wheel = 0.0;
-                Some(Action::publish((self.on_push)(dir, state.view.shift())).and_capture())
+                let Some(dir) = state.wheeled(delta) else { return Some(Action::capture()) };
+                Some(Action::publish((self.on_wheel)(Wheel::Push, dir, state.view.shift())).and_capture())
             }
             _ => None,
         }
@@ -531,7 +685,9 @@ impl<M> View<'_, M> {
             state.view.camera.step(now);
         }
         if let Some(eye) = self.eye {
-            eye.frame(&mut state.view.camera, first());
+            let mut first = first();
+            first.range = self.range(&Layout::of(&self.contraption));
+            eye.frame(&mut state.view.camera, first);
         }
         if sim {
             state.sim.step(now, &feel);
@@ -549,6 +705,10 @@ impl<M> View<'_, M> {
             _ => None,
         };
         let e = moved.as_ref().unwrap_or(e);
+        state.view.camera.range = self.range(&Layout::of(&self.contraption));
+        if let Some(action) = self.air(state, e, bounds, cursor) {
+            return Some(action);
+        }
         if let Some(action) = self.play(state, e, bounds, cursor) {
             return Some(action);
         }
@@ -618,13 +778,18 @@ impl<M> shader::Program<M> for View<'_, M> {
         let from = scene::transducer(&l, poses, handles).filter(|_| state.waves.moving());
         let moves = Moves { dips: state.sim.dips.map(|d| d.at), cone: state.waves.cone() };
         let waves = from.map(|(at, r)| state.waves.floats(at, r)).unwrap_or_default();
-        let shape = Shape { c: &self.contraption, l: &l, poses, handles, moves, waves, springs: self.springs };
+        let held = if let Some(Hold::Air { grip, .. }) = state.hold { Some(grip) } else { state.over };
+        let air = Holder::of(&self.contraption, &l).map(|h| (h, eye_of(cam, bounds.size()), held));
+        let shape = Shape { c: &self.contraption, l: &l, poses, handles, moves, waves, springs: self.springs, air };
         shape.draw(FLOATING, frame(cam, bounds.size(), [self.body, self.inlay], self.dark), aura)
     }
 
     fn mouse_interaction(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         if state.hold.is_some() {
             return mouse::Interaction::Grabbing;
+        }
+        if state.over.is_some() && !state.command && cursor.is_over(bounds) {
+            return mouse::Interaction::Grab;
         }
         let cam = &state.view.camera;
         let l = Layout::of(&self.contraption);
@@ -655,11 +820,16 @@ struct Shape<'a> {
     moves: Moves,
     waves: [f32; gpu::WAVE_FLOATS],
     springs: bool,
+    /// Its microphones, how the eye sees them, and what of them is taken hold of.
+    air: Option<(Holder, Seen, Option<Grip>)>,
 }
 
 impl Shape<'_> {
     fn draw(&self, key: u64, frame: Frame, aura: Aura) -> Draw {
-        let mesh = scene::build(self.c, self.l, self.poses, self.handles, self.moves, self.springs);
+        let mut mesh = scene::build(self.c, self.l, self.poses, self.handles, self.moves, self.springs);
+        if let Some((holder, seen, held)) = &self.air {
+            holder.draw(&mut mesh, seen, *held);
+        }
         let lights = scene::lights(self.c, self.l, self.poses, self.handles, self.moves.dips, self.springs);
         let scene = Scene { aura, waves: self.waves, ..lights };
         Draw::new(key, frame, scene, &mesh)
@@ -717,6 +887,8 @@ impl<M> shader::Program<M> for Still {
             moves: Moves::default(),
             waves: Default::default(),
             springs: self.springs,
+            // (As far as they may be, they are for the large picture.)
+            air: None,
         };
         shape.draw(self.key, frame(&portrait(&l, bounds.size()), bounds.size(), [self.body, self.inlay], self.dark), Aura::default())
     }

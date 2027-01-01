@@ -813,7 +813,7 @@ fn a_cymbal_held_with_the_mouse_goes_on_and_the_wheel_is_the_rebound() {
         (1..=30).for_each(|k| l.app.con_play_tick(now + std::time::Duration::from_millis(k * 20)));
         assert!(l.app.events.body.notes.len() > notes, "{step}: kept");
         l.step(&format!("wheel={},{},3", q.x, q.y)).unwrap();
-        assert!(set_of(&l.app, seat, PUSHED) > 0.0, "{step}: pushed");
+        assert!(set_of(&l.app, seat, "exciter1_rebound") > 0.0, "{step}: pushed");
         l.step("rpress").unwrap();
         assert!(l.app.contraption.grabbed.is_some() && l.app.contraption.playing.is_some(), "{step}: both hands");
         l.step("rrelease").unwrap();
@@ -824,5 +824,28 @@ fn a_cymbal_held_with_the_mouse_goes_on_and_the_wheel_is_the_rebound() {
         let _ = l.app.update(Message::Contraption(ConMsg::PopOut(seat)));
         l.app.con_play_tick(std::time::Instant::now());
         assert!(l.app.contraption.playing.is_none(), "{step}: put away");
+    }
+}
+
+/// The microphones moved by their holder: all it takes along is set, as one step to undo.
+#[test]
+fn the_microphones_moved_by_hand_are_one_step() {
+    use crate::ui::contraption3d::Air;
+    use crate::ui::contraption3d::mics::Grip;
+    for step in ["plate-mics-open", "plate-fx-mics-open"] {
+        let Some((mut l, _)) = look(step) else { return };
+        let a = &mut l.app;
+        let seat = a.con_seat().unwrap();
+        let now = |a: &Tangents| ["mic_turn", "mic_up", "mic_far"].map(|id| set_of(a, seat, id));
+        let (was, undo) = (now(a), a.studio.engine.undo_history().len());
+        let mut say = |input, values| a.con_msg(ConMsg::Air(Air { grip: Grip::Knot, input, values }));
+        say(XyInput::Begin(None), was);
+        for k in 1..=3 {
+            say(XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }, [10.0 * k as f32, 20.0, 1.0 + k as f32]);
+        }
+        say(XyInput::End, [30.0, 20.0, 4.0]);
+        let at = now(a);
+        assert!(at.iter().zip([30.0, 20.0, 4.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{step}: {at:?}");
+        assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{step}");
     }
 }

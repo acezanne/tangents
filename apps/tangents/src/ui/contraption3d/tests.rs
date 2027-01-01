@@ -100,7 +100,8 @@ fn what_is_struck_moves_and_comes_to_rest() {
 enum Did {
     Hand(Hand),
     Mark,
-    Push(i8),
+    Wheel(Wheel, i8),
+    Air(Air),
 }
 
 fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, Did> {
@@ -123,7 +124,8 @@ fn watched(sounds: ContraptionReading, animate: bool) -> View<'static, Did> {
         eye: None,
         on_hand: Did::Hand,
         on_mark: Box::new(|_, _| Did::Mark),
-        on_push: Box::new(|dir, _| Did::Push(dir)),
+        on_wheel: Box::new(|wheel, dir, _| Did::Wheel(wheel, dir)),
+        on_air: Box::new(Did::Air),
     }
 }
 
@@ -279,10 +281,10 @@ fn a_cymbal_is_played_with_the_mouse_and_cmd_moves_the_view_over_it() {
     assert!((at[0] - 0.5).abs() < 0.03 && (at[1] - 0.8).abs() < 0.03, "{at:?}");
     let Some(Did::Hand(Hand::Aim { at, .. })) = told(&mut state, to(there), there) else { panic!("it goes along") };
     assert!((at[0] - 0.7).abs() < 0.03 && (at[1] - 0.6).abs() < 0.03, "{at:?}");
-    assert!(matches!(told(&mut state, wheel(1.0), there), Some(Did::Push(d)) if d > 0), "up is more");
+    assert!(matches!(told(&mut state, wheel(1.0), there), Some(Did::Wheel(Wheel::Push, d)) if d > 0), "up is more");
     assert_eq!(told(&mut state, down(Right), there), Some(Did::Hand(Hand::Grab)));
     assert_eq!(told(&mut state, up(Left), there), Some(Did::Hand(Hand::Rest)));
-    assert!(matches!(told(&mut state, wheel(-1.0), there), Some(Did::Push(d)) if d < 0));
+    assert!(matches!(told(&mut state, wheel(-1.0), there), Some(Did::Wheel(Wheel::Push, d)) if d < 0));
     assert_eq!(told(&mut state, up(Right), beside), Some(Did::Hand(Hand::Drop)), "wherever it is let go");
     assert!(home(&state), "the view was left alone");
 
@@ -298,4 +300,75 @@ fn a_cymbal_is_played_with_the_mouse_and_cmd_moves_the_view_over_it() {
         assert_eq!(drag(&mut state, &mut told, here), [None; 4], "{held:?}");
         assert!(!home(&state), "{held:?}: over it too");
     }
+}
+
+/// The microphones' holder is taken wherever it stands and goes with the pointer: after a drag the part taken is
+/// where the pointer is, and the next drag begins from there.
+#[test]
+fn the_microphones_go_where_their_holder_is_dragged() {
+    use mouse::Button::Left;
+    let mut v = View { handles: Vec::new(), ..watched(ContraptionReading::default(), false) };
+    v.contraption.bodies[0].kind = Kind::Cymbal;
+    v.contraption.mics = Mics { on: true, angles: [-30.0, 40.0], apart: 0.5, ..Mics::USUAL };
+    let find = |v: &View<Did>, grip: Grip| {
+        let l = Layout::of(&v.contraption);
+        let cam = first();
+        let all = (0..225).flat_map(|y| (0..350).map(move |x| Point::new(4.0 * x as f32, 4.0 * y as f32)));
+        let of: Vec<Point> = all.filter(|p| v.grip_at(&l, &cam, bounds(), *p) == Some(grip)).collect();
+        let n = of.len().max(1) as f32;
+        (!of.is_empty()).then(|| Point::new(of.iter().map(|p| p.x).sum::<f32>() / n, of.iter().map(|p| p.y).sum::<f32>() / n))
+    };
+    for grip in [Grip::Knot, Grip::Clamp(0), Grip::Clamp(1), Grip::Front(0), Grip::Front(1)] {
+        let from = find(&v, grip).unwrap_or_else(|| panic!("{grip:?} is to be seen"));
+        let mut state = State::default();
+        let mut told = |e: mouse::Event, p: Point| {
+            use iced::widget::shader::Program;
+            v.update(&mut state, &iced::Event::Mouse(e), bounds(), mouse::Cursor::Available(p)).and_then(|a| a.into_inner().0)
+        };
+        let Some(Did::Air(Air { grip: g, input: XyInput::Begin(_), .. })) = told(mouse::Event::ButtonPressed(Left), from) else {
+            panic!("{grip:?} is taken")
+        };
+        assert_eq!(g, grip);
+        // (Away from the middle, where there is room for it.)
+        let way = if matches!(grip, Grip::Clamp(0) | Grip::Front(0)) { -1.0 } else { 1.0 };
+        let to = Point::new(from.x + 24.0 * way, from.y);
+        let Some(Did::Air(Air { values, .. })) = told(mouse::Event::CursorMoved { position: to }, to) else { panic!("{grip:?} goes along") };
+        assert!(matches!(told(mouse::Event::ButtonReleased(Left), to), Some(Did::Air(Air { input: XyInput::End, .. }))));
+        let was = v.contraption.mics;
+        let m = &mut v.contraption.mics;
+        match grip {
+            Grip::Knot => [m.turn, m.up, m.far] = values,
+            Grip::Clamp(_) => m.apart = values[0],
+            Grip::Front(i) => m.angles[i] = values[0],
+            Grip::Bar => {}
+        }
+        let now = find(&v, grip).unwrap_or_else(|| panic!("{grip:?} is still there"));
+        let goes = match grip {
+            // (A front only turns: the way of the pointer, on its arc.)
+            Grip::Front(_) => (now.x - from.x) * way > 0.0,
+            _ => now.distance(to) < 0.5 * from.distance(to),
+        };
+        assert!(goes, "{grip:?}: from {from:?} to {to:?}, it is at {now:?}");
+        v.contraption.mics = was;
+    }
+}
+
+/// However far off they are there is room for all of their stand, and the eye goes far enough back to see them.
+#[test]
+fn the_farthest_microphones_fit_and_are_seen() {
+    let mut v = watched(ContraptionReading::default(), false);
+    v.contraption = full();
+    v.contraption.mics = Mics { on: true, far: 20.0, up: 10.0, apart: 3.0, ..Mics::USUAL };
+    let l = Layout::of(&v.contraption);
+    let holder = Holder::of(&v.contraption, &l).expect("they are on");
+    let mut cam = first();
+    cam.range = v.range(&l);
+    assert!(cam.range[1] > holder.reach());
+    let handles: Vec<Handle> = (0..14).map(|i| Handle { mark: Mark::Exciter, body: i % BODIES, at: [0.5, 0.5] }).collect();
+    let mut mesh = build(&v.contraption, &l, &[Motion::default(); BODIES], &handles, Moves::default(), true);
+    let before = mesh.indices.len();
+    holder.draw(&mut mesh, &eye_of(&cam, bounds().size()), Some(Grip::Knot));
+    assert!(mesh.indices.len() > before);
+    assert!(mesh.vertices.len() <= MAX_VERTICES && mesh.indices.len() <= MAX_INDICES, "{} {}", mesh.vertices.len(), mesh.indices.len());
+    assert!(mesh.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).all(|x| x.is_finite())));
 }

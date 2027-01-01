@@ -107,6 +107,21 @@ fn a_dragged_mark_is_one_gesture_on_both_of_its_parameters() {
     assert_eq!(at, after);
 }
 
+/// The microphones' holder, from the press to the release: a host is told of every parameter it takes along.
+#[test]
+fn the_microphones_are_held_while_they_are_moved() {
+    use crate::ui::contraption3d::mics::Grip;
+    let fake = Fake::new();
+    let mut w = Window::new(fake.clone());
+    let mut say = |input, values| drop(w.update(Msg::Air(Air { grip: Grip::Knot, input, values })));
+    say(XyInput::Begin(None), [0.0; 3]);
+    say(XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }, [30.0, 20.0, 4.0]);
+    say(XyInput::End, [30.0, 20.0, 4.0]);
+    let told = |what: &str| ["mic_turn", "mic_up", "mic_far"].map(|id| format!("{what} {id}"));
+    assert_eq!(fake.said(), [told("hold"), told("set"), told("free")].concat());
+    assert_eq!(w.plate.mics.far, 4.0, "and it is drawn there");
+}
+
 #[test]
 fn the_instrument_has_no_transducer_to_drag() {
     struct Played(Arc<Fake>);

@@ -18,8 +18,8 @@
 //! long in being taken (the host's main thread, which draws it, has its hands full) is ticked
 //! less often: the window is never what keeps its host from its own work.
 
-use crate::app::contraption::{PUSHED, PlateTab};
-use crate::ui::contraption3d::{self, Hand, Handle};
+use crate::app::contraption::PlateTab;
+use crate::ui::contraption3d::{self, Air, Hand, Handle};
 use crate::ui::controls;
 use crate::ui::knob::KnobInput;
 use crate::ui::object3d::camera::Eye;
@@ -89,6 +89,8 @@ pub enum Msg {
     Hand(Hand),
     /// A drag on what is placed at these two parameters.
     Mark(&'static [&'static str; 2], XyInput),
+    /// The microphones moved by their holder.
+    Air(Air),
     /// A control of the panel or the bar.
     Panel(panel::PanelMsg),
     /// How the window looks.
@@ -178,6 +180,10 @@ impl Window {
                 self.mark(ids, input);
                 self.plate = plate_of(self.link.as_ref());
             }
+            Msg::Air(air) => {
+                self.air(air);
+                self.plate = plate_of(self.link.as_ref());
+            }
             Msg::Idle => {}
         }
         Task::none()
@@ -214,6 +220,22 @@ impl Window {
         }
     }
 
+    /// The microphones moved: all the parameters of the part taken held from the press to the release.
+    fn air(&self, air: Air) {
+        let params = air.grip.ids().iter().filter_map(|id| panel::param(id)).zip(air.values);
+        match air.input {
+            XyInput::Begin(_) => params.for_each(|(p, _)| self.link.hold(p.id, true)),
+            XyInput::End => params.for_each(|(p, _)| self.link.hold(p.id, false)),
+            XyInput::Drag { .. } => {
+                for (p, v) in params.map(|(p, v)| (p, p.clamp(v))).filter(|(p, v)| *v != self.link.value(p.id)) {
+                    self.link.set(p.id, v);
+                }
+            }
+            XyInput::Reset => params.for_each(|(p, v)| panel::set_once(self.link.as_ref(), p, v)),
+            XyInput::Context(_) => {}
+        }
+    }
+
     /// What is placed on the plate, and the parameters that place each.
     fn marks(&self) -> Vec<(Mark, soundcraft_dsp::plugins::contraption::Spot, &'static [&'static str; 2])> {
         crate::app::contraption::marks(&self.plate, true, !self.link.instrument())
@@ -242,7 +264,8 @@ impl Window {
                 back: theme::background(),
                 eye: Some(&self.eye),
                 on_hand: Msg::Hand,
-                on_push: Box::new(|dir, fine| Msg::Panel(panel::PanelMsg::Fade(PUSHED, KnobInput::Step { dir, fine }))),
+                on_wheel: Box::new(|wheel, dir, fine| Msg::Panel(panel::PanelMsg::Fade(wheel.id(), KnobInput::Step { dir, fine }))),
+                on_air: Box::new(Msg::Air),
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
             })
         } else {

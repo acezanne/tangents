@@ -443,6 +443,13 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     i.w = fwidth(f.uv);
     i.sheet = f.part > 31.5;
     let part = i32(f.part + 0.5) % 32;
+    // The wires: no light falls on them, they are of one colour, near or far.
+    if (part >= 21 && part <= 23) {
+        let ink = mix(vec3<f32>(0.10, 0.10, 0.11), vec3<f32>(0.62, 0.62, 0.64), u.params.y);
+        let c = encode(select(ink, u.body.rgb, part == 22));
+        let a = select(0.92, 0.20, part == 23);
+        return vec4<f32>(c * a, a);
+    }
     let l = into(KEY);
     var ring = 0.0;
     if (i.sheet && i.n.y > 0.5 && s.ring.y > 0.0) {
@@ -595,6 +602,14 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
                 see = mix(see, 1.0, there);
             }
             return vec4<f32>(min(under * see + over, vec3<f32>(1.0)), clamp(see + dot(over, vec3<f32>(0.33)), 0.0, 1.0));
+        }
+        // A microphone's cloth: a fine weave of wire over the dark.
+        case 24: {
+            let q = vec2<f32>(i.uv.x * 20.0, i.uv.y * 420.0);
+            let fine = max(fwidth(q.x), fwidth(q.y));
+            let thread = max(abs(sin(q.x + q.y)), abs(sin(q.x - q.y)));
+            let weave = mix(smoothstep(0.55, 1.0, thread), 0.45, sat(fine - 0.6));
+            c = mix(vec3<f32>(0.012, 0.012, 0.014) * light, metal(i, vec3<f32>(0.55, 0.55, 0.57), 0.0, 0.0, 0.25, k), weave);
         }
         case 14: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
         case 15: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }

@@ -703,20 +703,28 @@ impl Tangents {
         let Some((info, own)) = self.con_info(p.seat).zip(self.studio.channel_track(p.seat.ch)) else { return };
         let at = self.write_at();
         let from = p.written.filter(|_| self.player.is_playing());
-        let (key, ch) = (p.key.as_str(), p.seat.ch);
-        let r = p.moves.at.iter().try_for_each(|(id, n)| {
+        let values = p.moves.at.iter().filter_map(|(id, n)| {
             let home = p.moves.home.iter().find(|h| h.0 == *id && h.1 == *n).map(|h| h.2);
-            let Some(v) = home.or_else(|| info.param(id).map(|param| param.from_normalized(*n))) else { return Ok(()) };
-            let lane = self.con_automated(p.seat, id) && !self.movement.taking();
-            match (p.seat.slot, lane) {
-                (Some(slot), true) => self.studio.write_fx_point(key, (ch, slot), id, at, v, from),
-                (Some(slot), false) => self.studio.set_fx_param(key, ch, slot, id, v),
-                (None, true) => self.studio.write_point_of(key, own, id, at, v, from).map(drop),
-                (None, false) => self.studio.set_param_of(key, own, id, v),
+            Some((*id, home.or_else(|| info.param(id).map(|param| param.from_normalized(*n)))?))
+        });
+        self.con_write(p.seat, own, p.key.as_str(), &values.collect::<Vec<_>>(), (at, from));
+        self.contraption.pad.push = Some(Push { written: Some(at), ..p });
+    }
+
+    /// Parameters of the device at `seat`, on track `own`, moved together by a gesture `key`: on their lanes, those
+    /// that have one, `at` the playhead (and from where it was the last time), else as they are set.
+    pub(super) fn con_write(&mut self, seat: Seat, own: TrackId, key: &str, values: &[(&str, f32)], (at, from): (i64, Option<i64>)) {
+        let ch = seat.ch;
+        let r = values.iter().try_for_each(|(id, v)| {
+            let lane = self.con_automated(seat, id) && !self.movement.taking();
+            match (seat.slot, lane) {
+                (Some(slot), true) => self.studio.write_fx_point(key, (ch, slot), id, at, *v, from),
+                (Some(slot), false) => self.studio.set_fx_param(key, ch, slot, id, *v),
+                (None, true) => self.studio.write_point_of(key, own, id, at, *v, from).map(drop),
+                (None, false) => self.studio.set_param_of(key, own, id, *v),
             }
         });
         self.report(r);
-        self.contraption.pad.push = Some(Push { written: Some(at), ..p });
     }
 }
 

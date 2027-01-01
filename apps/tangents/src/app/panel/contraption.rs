@@ -117,6 +117,23 @@ fn part_words(id: &str, v: f32) -> String {
     }
 }
 
+/// The sliders of the microphones and of the room, as tg-plate's panels have them: label and parameter.
+pub(crate) const MIC_LINES: [(&str, &str); 12] = [
+    ("over pickups", "mic_mix"),
+    ("level", "mic_level"),
+    ("distance", "mic_far"),
+    ("around", "mic_turn"),
+    ("height", "mic_up"),
+    ("turn", "mic_yaw"),
+    ("tilt", "mic_pitch"),
+    ("roll", "mic_roll"),
+    ("apart", "mic_apart"),
+    ("left angle", "mic1_angle"),
+    ("right angle", "mic2_angle"),
+    ("pattern", "mic_pattern"),
+];
+pub(crate) const ROOM_LINES: [(&str, &str); 3] = [("size", "room_size"), ("reflections", "room_reflections"), ("brightness", "room_tone")];
+
 /// `p`'s value in words, as its slider says it.
 pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
     match p.id {
@@ -136,6 +153,18 @@ pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
         id if id.len() == 2 && id.starts_with('t') => format!("×{v:.2}"),
         id if id.len() == 2 && id.starts_with('o') => format!("{v:+.2}"),
         id if id.starts_with("body") && id.ends_with("_stiffness") => gpa(v),
+        // The microphones about it, and the room.
+        "mic_far" | "mic_apart" | "room_size" if v < 1.0 => format!("{:.0} cm", v * 100.0),
+        "mic_far" | "mic_apart" | "room_size" => format!("{v:.1} m"),
+        "mic_turn" | "mic_up" | "mic_yaw" | "mic_pitch" | "mic_roll" | "mic1_angle" | "mic2_angle" => format!("{v:.0}°"),
+        "mic_pattern" => match (v * 4.0).round() as i32 {
+            0 => "omni",
+            1 => "wide",
+            2 => "cardioid",
+            3 => "narrow",
+            _ => "figure 8",
+        }
+        .into(),
         id if id.contains('_') && !["pickup_type"].contains(&id) => part_words(id, v),
         _ => format!("{:.0}%", v * 100.0),
     }
@@ -455,6 +484,7 @@ impl Tangents {
         if plate {
             last = last.push(bar_line("body", self.con_switch(&d, "body", 120.0)));
             last = last.push(bar_line("pickups", self.con_switch(&d, "pickups", 120.0)));
+            last = last.push(bar_line("mics", self.con_switch(&d, "mics", 120.0)));
         }
         let last = last.push(bar_line("aura", aura)).push(notes).push(calm);
         let id = iced::advanced::widget::Id::new(BAR_ID);
@@ -605,7 +635,9 @@ impl Tangents {
                 let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_slider(d, "level", "level"));
                 let out = if insert { col.push(self.con_slider(d, "mix", "mix")) } else { col };
                 let sensors = column![caption("sensors"), self.plate_sensors(d)].spacing(6);
-                column![self.plate_pickups(d), column![caption("output"), out].spacing(6), sensors].spacing(PART_GAP).into()
+                let part = column![self.plate_pickups(d), column![caption("mics"), self.plate_lines(d, Some("mics"), &MIC_LINES)].spacing(6)];
+                let room = d.c.mics.on.then(|| column![caption("room"), self.plate_lines(d, None, &ROOM_LINES)].spacing(6));
+                part.push(room).push(column![caption("output"), out].spacing(6)).push(sensors).spacing(PART_GAP).into()
             }
         };
         column![tabs, body].spacing(PART_GAP).into()
@@ -686,6 +718,13 @@ impl Tangents {
             .push(self.con_slider(d, "width", "width"))
             .push(pads::pair(first, self.con_pad(d, "right", Mark::Pickup, "pickup2_x", two)))
             .into()
+    }
+
+    /// The microphones' sliders or the room's, under the `switch` that has them there at all.
+    fn plate_lines(&self, d: &Desk, switch: Option<&str>, lines: &[(&str, &'static str)]) -> Element<'_, Message> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(switch.map(|id| self.con_choice(d, "on a stand", id)));
+        let lines = if d.c.mics.on { lines } else { &[] };
+        lines.iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id))).into()
     }
 
     /// tg-plate's sensors: how many, where each sits, and each one's smoothing and scale.
