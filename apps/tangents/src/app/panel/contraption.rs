@@ -47,7 +47,7 @@ use iced::widget::{Column, Row, button, column, container, row, space, stack, te
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::sway::{READ_NAMES, smoothing};
-use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, SENSORS, Way};
+use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, LIGHTEST, MANUALLY, SENSORS, Way};
 use soundcraft_dsp::plugins::plate::{self, CYMBALS, PLATE_ID};
 use soundcraft_dsp::plugins::workshop;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
@@ -94,6 +94,8 @@ fn part_words(id: &str, v: f32) -> String {
     let id =
         id.trim_start_matches(|c: char| c.is_ascii_lowercase() && c != '_').trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches('_');
     match id {
+        // (Of all there is, from the lightest.)
+        "weight" => format!("{:.0}%", 100.0 * (v - LIGHTEST) / (1.0 - LIGHTEST)),
         "stiffness" => force(v),
         "density" => format!("{:.2}", v / 1000.0),
         "loss" | "springs_loss" => loss(v),
@@ -725,7 +727,7 @@ impl Tangents {
             col = col.push(self.con_slider(d, "rebound", ids[3]));
         }
         if d.c.bodies[0].kind == Kind::Cymbal {
-            col = col.push(self.con_choice(d, "held", "pulse"));
+            col = col.push(self.con_choice(d, "held", "pulse")).push(self.con_choice(d, "roll", "roll"));
         }
         if let Some(snap) = self.con_snap(d.seat) {
             col = col.push(snap);

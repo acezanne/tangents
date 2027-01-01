@@ -99,6 +99,12 @@ pub enum Hand {
         at: [f32; 2],
     },
     Rest,
+    /// Rolls that exciter with its stick pressed so much (0: no more).
+    Roll {
+        exciter: usize,
+        press: f32,
+        strength: f32,
+    },
     /// Holds these exciters down, which go on striking as hard (a gamepad's bumpers; none: lets go).
     Held {
         on: [bool; EXCITERS],

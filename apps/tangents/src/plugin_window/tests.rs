@@ -291,8 +291,7 @@ mod pad {
         assert!(fake.value("exciters") >= 0.5, "the second exciter is there");
     }
 
-    /// On a cymbal the triggers are the rebound and strike, a held bumper is told to the device, and the sticks
-    /// go in and out.
+    /// On a cymbal the triggers are the rebound and roll, and a held bumper is told to the device.
     #[test]
     fn on_a_cymbal_the_pad_is_played_as_in_the_app() {
         let (fake, mut w, mut now) = played();
@@ -300,10 +299,13 @@ mod pad {
         ticks(&mut w, &mut now, 2);
         let size = fake.value("size");
         let pull = |value| PadEvent::Trigger { pad: PAD.into(), side: Side::Left, value };
+        w.pad_feed(vec![pull(0.18)]);
+        ticks(&mut w, &mut now, 3);
+        assert!(fake.peak() < 1e-6 && fake.value("exciter1_rebound") > 0.05, "it waits");
         w.pad_feed(vec![pull(1.0)]);
         ticks(&mut w, &mut now, 3);
-        assert!(fake.peak() > 1e-3, "it struck");
-        assert_eq!((fake.value("exciter1_rebound"), fake.value("size")), (1.0, size));
+        assert!(fake.peak() > 1e-3, "it rolls");
+        assert_eq!((fake.value("exciter1_rebound"), fake.value("size")), (0.0, size));
         w.pad_feed(vec![pull(0.0)]);
         ticks(&mut w, &mut now, 2);
         assert_eq!(fake.value("exciter1_rebound"), 0.0);

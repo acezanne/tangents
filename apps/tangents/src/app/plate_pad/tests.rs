@@ -134,68 +134,99 @@ fn place(r: &Rig, e: usize) -> (f32, f32) {
     (x.hypot(y), y.atan2(x) / std::f32::consts::TAU)
 }
 
-/// On a cymbal a stick takes its exciter in and out along its line, never losing which way that is, and
-/// round; the triggers leave its size alone.
+/// On a cymbal too a stick takes its exciter the way it is pushed, as the model is seen, and along the rim where
+/// it can go no further; the triggers leave its size alone.
 #[test]
-fn on_a_cymbal_the_sticks_go_in_and_out_and_round() {
+fn the_sticks_go_as_the_model_is_seen() {
     for insert in [false, true] {
-        let mut r = round(rig(insert));
-        let size = r.get(SIZE);
-        let (out, way) = place(&r, 0);
-        r.hold([0.0, 1.0], [0.0; 2], [0.5, 0.5], 5);
-        let (near, same) = place(&r, 0);
-        assert!(near < out && (same - way).abs() < 1e-4, "up is in: {out} {near}, {way} {same}");
-        r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 90);
-        assert!(place(&r, 0).0 < 0.01);
-        r.hold([0.0, -1.0], [0.0; 2], [0.0; 2], 90);
-        let (rim, same) = place(&r, 0);
-        assert!(rim > 0.999 && (same - way).abs() < 1e-3, "down is out to the rim, the way it came: {rim} {same}");
-        let (up, before) = place(&r, 1);
-        r.hold([0.0; 2], [1.0, 0.0], [0.0; 2], 10);
-        let (still, after) = place(&r, 1);
-        assert!((up - still).abs() < 1e-4 && after < before, "right is clockwise: {before} {after}");
-        assert_eq!(r.get(SIZE), size);
-        // Snapping back: all the way up is the middle at once, and let go it is where it was.
-        r.rest();
-        let was = r.now();
-        let _ = r.a.update(Message::PadMap(PadMapMsg::Spring(CH, r.seat.slot.unwrap_or(INST_SLOT))));
-        r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 2);
-        assert!(place(&r, 0).0 < 0.01);
-        r.rest();
-        assert_eq!(r.now(), was, "insert {insert}");
+        for body in [1.0, 0.0] {
+            for yaw in [0.0, -0.5, 1.9, 3.1] {
+                let mut r = round(rig(insert));
+                r.set("body", body);
+                r.set(MOVED[0], 0.5);
+                // (The view there is of it, standing so.)
+                let eye = &r.a.contraption.eye;
+                eye.ask(Some(crate::model::project::Stand { turn: [yaw, 0.5], pan: [0.0; 2], distance: 5.0 }));
+                let seen = |r: &Rig| {
+                    let (x, y) = (r.get(MOVED[0]) - 0.5, r.get(MOVED[1]) - 0.5);
+                    // (The model's own turn: across, and away from the eye.)
+                    let wide = if body == 1.0 { 1.0 } else { r.get("shape").sqrt() };
+                    let m = crate::ui::object3d::camera::apply(&crate::ui::object3d::camera::rot_y(yaw), [x * wide, 0.0, -y / wide]);
+                    [m[0], -m[2]]
+                };
+                let size = r.get(SIZE);
+                let was = seen(&r);
+                r.hold([1.0, 0.0], [0.0; 2], [0.0; 2], 8);
+                let right = seen(&r);
+                assert!(right[0] > was[0] + 0.02 && (right[1] - was[1]).abs() < 1e-3, "{body} {yaw}: {was:?} {right:?}");
+                r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 8);
+                let up = seen(&r);
+                assert!(up[1] > right[1] + 0.02 && (up[0] - right[0]).abs() < 1e-3, "{body} {yaw}: {right:?} {up:?}");
+                if body == 1.0 {
+                    r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 90);
+                    let rim = seen(&r);
+                    assert!((place(&r, 0).0 - 1.0).abs() < 1e-3 && rim[1] > 0.45, "at the rim, straight up: {rim:?}");
+                }
+                assert_eq!(r.get(SIZE), size);
+                // Snapping back: all the way is the edge at once, and let go it is where it was.
+                r.rest();
+                let was = r.now();
+                let _ = r.a.update(Message::PadMap(PadMapMsg::Spring(CH, r.seat.slot.unwrap_or(INST_SLOT))));
+                r.hold([-1.0, 0.0], [0.0; 2], [0.0; 2], 2);
+                let there = [r.get(MOVED[0]), r.get(MOVED[1])];
+                let far = if body == 1.0 { place(&r, 0).0 } else { there.iter().fold(0.0, |m: f32, v| m.max((2.0 * v - 1.0).abs())) };
+                assert!(far > 0.999, "{body} {yaw}: {there:?}");
+                r.rest();
+                assert_eq!(r.now(), was, "insert {insert}");
+            }
+        }
     }
 }
 
-/// On a cymbal a trigger is its exciter's rebound: pulled it strikes, unless the bumper is held; let go it is
-/// back, and there is nothing to undo.
+/// On a cymbal a trigger pulled a little is its exciter's rebound; pulled further alone it rolls, faster the
+/// further it is, each stroke kept, and the rebound is what it was. The bumper held, it is the rebound all the
+/// way. Let go, there is nothing to undo.
 #[test]
-fn on_a_cymbal_the_triggers_are_the_rebound() {
+fn on_a_cymbal_the_triggers_roll() {
     for insert in [false, true] {
-        let mut r = round(rig(insert));
+        let (r, mut d) = driven(insert);
+        let mut r = round(r);
         r.set(REBOUND[1], 0.25);
         // (Brought in by its trigger it would be a step of its own.)
         r.set("exciters", 1.0);
         let steps = r.steps();
-        let struck = |r: &Rig| r.a.contraption.pad.struck.map(|s| s.0);
-        r.hold([0.0; 2], [0.0; 2], [0.5, 0.0], 5);
-        assert!((0.3..0.7).contains(&r.get(REBOUND[0])) && r.get(REBOUND[1]) == 0.25);
-        assert_eq!(struck(&r), [1, 0], "once, however long it is pulled");
-        r.hold([0.0; 2], [0.0; 2], [1.0, 1.0], 5);
-        assert_eq!(REBOUND.map(|id| r.get(id)), [1.0, 1.0]);
-        assert_eq!(struck(&r), [1, 1]);
-        r.rest();
-        assert_eq!(REBOUND.map(|id| r.get(id)), [0.0, 0.25], "insert {insert}: back");
-        assert_eq!(r.steps(), steps, "nothing to undo");
+        peak(&mut d, 4);
+        let kept = |r: &Rig| r.a.events.body.notes.len();
+        let none = kept(&r);
+        r.hold([0.0; 2], [0.0; 2], [0.18, 0.0], 30);
+        assert!(r.get(REBOUND[0]) > 0.05 && r.get(REBOUND[1]) == 0.25);
+        assert_eq!(kept(&r), none, "it only waits for a hit");
+        assert!(peak(&mut d, 20) < 1e-5);
+        let mut before = 0;
+        for pull in [0.3, 0.6, 1.0] {
+            let was = kept(&r);
+            r.hold([0.0; 2], [0.0; 2], [pull, 0.0], 90);
+            let strokes = kept(&r) - was;
+            assert!(strokes > before, "{pull}: {strokes} after {before}");
+            assert_eq!(REBOUND.map(|id| r.get(id)), [0.0, 0.25]);
+            before = strokes;
+        }
+        assert!(peak(&mut d, 20) > 1e-3, "insert {insert}: heard");
         r.press(PadButton::LeftShoulder, true);
-        r.hold([0.0; 2], [0.0; 2], [1.0, 0.0], 3);
-        assert_eq!(struck(&r), [2, 1], "the bumper's alone");
+        r.tick();
+        assert_eq!(r.get(REBOUND[0]), 1.0);
         r.press(PadButton::LeftShoulder, false);
         r.rest();
+        assert_eq!(REBOUND.map(|id| r.get(id)), [0.0, 0.25], "insert {insert}: back");
+        assert!(!r.a.plate_pad_moving() && r.steps() == steps, "nothing to undo");
+        let done = kept(&r);
+        (0..60).for_each(|_| r.tick());
+        assert_eq!(kept(&r), done);
         // On the sheet they are the size still.
         r.set("body", 0.0);
         let size = r.get(SIZE);
         r.hold([0.0; 2], [0.0; 2], [0.0, 1.0], 5);
-        assert!(r.get(SIZE) > size && r.get(REBOUND[1]) == 0.25 && struck(&r) == [2, 1]);
+        assert!(r.get(SIZE) > size && r.get(REBOUND[1]) == 0.25 && kept(&r) == done);
     }
 }
 

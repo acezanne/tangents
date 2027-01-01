@@ -1,8 +1,7 @@
 //! A gamepad on the plate of a plugin's window: the app's own mapping (`app::plate_pad`: sticks
 //! place the exciters, bumpers set them off, triggers size the plate, the sticks pressed go
 //! through the heads' materials, the d-pad through thickness and the plate's material, the
-//! touchpad pressed switches snap back; on a cymbal the bumpers' pulse, the triggers' rebound and the sticks in,
-//! out and round), set through the window's [`Link`] as its hand is.
+//! touchpad pressed switches snap back; on a cymbal the bumpers' pulse, the triggers' rebound and roll), set through the window's [`Link`] as its hand is.
 //!
 //! **Nothing is read until it is switched on** in the window: only then are the system's
 //! gamepads opened (a host may be asked for leave to read them), by the app's own reader
@@ -12,7 +11,7 @@
 
 use super::panel::{param, set_once};
 use super::{Msg, Window};
-use crate::app::plate_pad::{BRING_IN, FIRST, HEADS, LONGEST, MATERIAL, Moves, STRIKE, TAP, pushes};
+use crate::app::plate_pad::{BRING_IN, FIRST, HEADS, LONGEST, MATERIAL, Moves, Plays, STRIKE, TAP, pushes};
 use crate::controls::pads::canonical;
 use crate::controls::thread::{Controls, Settings};
 use crate::controls::{Control, Hub, PadButton, PadInput};
@@ -86,8 +85,8 @@ pub struct Pad {
     tap: f32,
     /// How often its bumpers have set each exciter off, for the picture.
     pub struck: [(u32, f32); EXCITERS],
-    /// Which triggers are off their rest and which bumpers are held, on a cymbal.
-    pulled: [bool; EXCITERS],
+    /// How hard the exciters are rolled and which bumpers are held, on a cymbal.
+    rolls: [f32; EXCITERS],
     down: [bool; EXCITERS],
     grabs: bool,
     /// What it last chose ("plate: copper"), said in its section.
@@ -192,6 +191,14 @@ impl Window {
         }
     }
 
+    /// The device told how hard its exciters are rolled, those that changed.
+    fn pad_roll(&mut self, rolls: [f32; EXCITERS]) {
+        let was = std::mem::replace(&mut self.pad.rolls, rolls);
+        for exciter in (0..EXCITERS).filter(|e| was[*e] != rolls[*e]) {
+            self.hand(Hand::Roll { exciter, press: rolls[exciter], strength: STRIKE });
+        }
+    }
+
     /// Whether a cymbal is played.
     fn pad_round(&self) -> bool {
         self.link.value("body") >= 0.5
@@ -208,7 +215,7 @@ impl Window {
     fn pad_rest(&mut self) {
         self.pad_hold([false; EXCITERS]);
         self.pad_grab(false);
-        self.pad.pulled = [false; EXCITERS];
+        self.pad_roll([0.0; EXCITERS]);
         self.pad_let_go();
     }
 
@@ -240,18 +247,16 @@ impl Window {
                 self.pad_press(button);
             }
         }
-        let mut pushed = pushes(&reader.hub, &pad, self.pad.since, self.pad.tap, self.pad_round());
+        let yaw = self.eye.now().filter(|_| self.live).map(|s| s.turn[0]);
+        let plays = Plays { round: self.pad_round(), yaw, shape: self.link.value("shape"), rolls: self.pad.rolls };
+        let mut pushed = pushes(&reader.hub, &pad, self.pad.since, self.pad.tap, plays);
         let second = pushed.round && pushed.triggers[1] > 0.0;
         if (pushed.right > 0.0 || second) && !self.pad_second(second || pushed.right >= BRING_IN) {
             pushed.what.retain(|(id, _)| !id.starts_with("exciter2"));
         }
-        // A cymbal's triggers strike as they leave their rest, and its bumpers go on striking while they are held.
-        let pulled = pushed.triggers.map(|t| pushed.round && t > 0.0);
-        let was = std::mem::replace(&mut self.pad.pulled, pulled);
-        for e in (0..EXCITERS).filter(|e| pulled[*e] && !was[*e] && !pushed.down[*e]) {
-            self.pad_strike(e);
-        }
+        // A cymbal's bumpers go on striking while they are held, and its triggers roll.
         self.pad_hold(pushed.down.map(|d| d && pushed.round));
+        self.pad_roll(pushed.rolls);
         self.pad_grab(pushed.grab && pushed.round);
         if pushed.what.is_empty() {
             self.pad_let_go();
@@ -302,9 +307,9 @@ impl Window {
             col = col.push(row![snap, space().width(Length::Fill)]);
             let round = self.plate.bodies[0].kind == Kind::Cymbal;
             let plays = if round {
-                ["sticks: exciter 1 and 2, up to the bell, down to the rim, left right round it", "l1 r1: strike, held: on the beat · l2 r2: rebound"]
+                ["sticks: exciter 1 and 2 over the cymbal, as you see it", "l1 r1: strike, held: on the beat · l2 r2: rebound, further: roll"]
             } else {
-                ["sticks: exciter 1 and 2 over the plate", "l1 r1: set them off · l2 r2: smaller, bigger"]
+                ["sticks: exciter 1 and 2 over the plate, as you see it", "l1 r1: set them off · l2 r2: smaller, bigger"]
             };
             for line in plays.into_iter().chain([
                 "sticks pressed: the next head · d-pad: thicker, thinner, the plate's material",

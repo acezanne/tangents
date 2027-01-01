@@ -1,8 +1,8 @@
 //! tg-plate played with a gamepad, while its gamepad icon is on (see `pad_map` for the icon, and what
 //! holding the pad means for its other mappings):
 //!
-//! - the left stick pushes exciter 1 over the plate and the right one exciter 2, faster the further
-//!   it is pushed; let go, the exciter stays where it is;
+//! - the left stick pushes exciter 1 over the plate and the right one exciter 2, as the plate is seen: up is away
+//!   from the eye however the model is turned. Faster the further it is pushed; let go, the exciter stays where it is;
 //! - the left bumper sets exciter 1 off and the right one exciter 2, as a click on its spring does:
 //!   sounded by the plate as it is, seen on the model, kept in the events lane;
 //! - the left trigger makes the plate smaller and the right one bigger, faster the further it is
@@ -18,22 +18,21 @@
 //!
 //! With one exciter, the right bumper, the right stick pressed or a good push of it brings in the second.
 //!
-//! **A cymbal** is played instead (the sheet keeps the above), the pad's left side exciter 1 and its right
+//! **A cymbal** is played with its bumpers and triggers, the pad's left side exciter 1 and its right
 //! side exciter 2:
 //!
 //! - a bumper strikes, and held it goes on striking on the device's `pulse`, which keeps the time itself (see
 //!   the rig's `hand::HELD`);
-//! - a trigger is how hard its exciter is pushed back down as it bounces: from what the panel's rebound says
-//!   at rest to all the way, always back with the trigger. Pulled from its rest with the bumper not held, it
-//!   strikes too;
-//! - a stick up goes in to the bell and down out to the rim, left and right turn round the cymbal, the way a
-//!   clock's hand goes for the right. With snap back all the way up is the middle, all the way down the rim
-//!   and all the way across half a turn;
+//! - a trigger pulled alone past its first fifth is the fingers that keep the stick bouncing: a roll, in its own
+//!   time and faster the further it is pulled, or on the song's lines if the device's `roll` says so (the device
+//!   keeps the time, see the rig's `hand::ROLL`). Pulled less, or with the bumper held, it is how hard the
+//!   exciter is pushed back down as it bounces: from what the panel's rebound says at rest to all the way,
+//!   always back with the trigger;
 //! - the touchpad pressed grabs it, which damps it until it is let go (snap back has its switch in the panel);
 //! - the sticks pressed and the d-pad do what they do on the sheet, and a right trigger brings in
 //!   the second exciter as the right bumper does.
 //!
-//! What a bumper strikes while it is held is kept in the events lane on its very beat.
+//! What a bumper or a trigger goes on striking is kept in the events lane on its very beat.
 //!
 //! **As a hand on the controls.** tg-chop's inputs are live connections, each over its parameter's
 //! whole range, which let go with the stick. These move on from where the parameters are, so they are
@@ -52,7 +51,7 @@ use crate::controls::{Axis, Control, NUDGE_SECONDS, PadButton, PadInput, Side, S
 use crate::ui::contraption3d::Hand;
 use crate::ui::xy::XyInput;
 use soundcraft_dsp::plugins::contraption::cymbal::on_it;
-use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, EXCITERS, Kind, PULSE, PULSE_QUARTERS};
+use soundcraft_dsp::plugins::contraption::{EXCITER_NOTE, EXCITERS, Kind, PULSE, PULSE_QUARTERS, pressed_pulse, roll};
 use soundcraft_engine::model::TrackId;
 use std::time::{Duration, Instant};
 
@@ -75,10 +74,9 @@ pub(crate) const TAP: f32 = 0.05;
 /// How far a trigger pulled all the way takes a size that snaps back (travel: about three times the size,
 /// or a third).
 const BEND: f32 = 0.33;
-/// How fast a stick pushed all the way across turns an exciter round a cymbal (turns a second).
-const TURNS: f32 = 0.4;
-/// How near a cymbal's middle an exciter is pushed: never quite there, so that which way it came is not lost.
-const INNERMOST: f32 = 0.004;
+/// How far a trigger is pulled before its exciter rolls, and how far back before it stops.
+const ROLLS: f32 = 0.2;
+const STILLS: f32 = 0.16;
 /// A beat this near after the last strike (of the time between two) is that strike, as the device has it.
 const SAME: f64 = 0.4;
 /// How far a trigger may be off its rest and do nothing.
@@ -121,6 +119,17 @@ struct Down {
     beats: [Beat; EXCITERS],
 }
 
+/// A cymbal's exciters rolled by their triggers.
+#[derive(Debug, Default)]
+struct Rolls {
+    seat: Option<Seat>,
+    press: [f32; EXCITERS],
+    /// How far each is from one stroke to the next (0 … 1), and on the song's lines since when.
+    phase: [f64; EXCITERS],
+    beats: Option<[Beat; EXCITERS]>,
+    last: Option<Instant>,
+}
+
 /// When something held struck last, and the number of the song's line it was at (while it plays).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Beat {
@@ -133,8 +142,8 @@ pub struct PlatePad {
     down: Option<Down>,
     /// The cymbal the touchpad holds.
     grabs: Option<Seat>,
-    /// Which triggers are off their rest.
-    pulled: [bool; EXCITERS],
+    /// How hard the exciters are rolled (0: not), on which plate, and how far each is from one stroke to the next.
+    rolls: Rolls,
     push: Option<Push>,
     /// Whose pad is held, and the hub's count when it was taken: what a stick sent before (or a pad
     /// since unplugged) is no push.
@@ -156,6 +165,8 @@ pub(crate) struct Pushed {
     /// How far the triggers are pulled, and whether the bumpers are down.
     pub triggers: [f32; EXCITERS],
     pub down: [bool; EXCITERS],
+    /// How hard the exciters are rolled (0: not).
+    pub rolls: [f32; EXCITERS],
     /// Whether the touchpad is pressed.
     pub grab: bool,
     /// It is a cymbal that is played.
@@ -168,11 +179,9 @@ impl Moves {
     /// On by `dt` seconds as things are `pushed`, or (`snaps`) as far from home as they are; `tap`: what is
     /// left of a tap of the d-pad, which goes all its way however soon it is let go.
     pub fn go(&mut self, dt: f32, pushed: &Pushed, snaps: bool, tap: &mut f32) {
-        if pushed.round {
-            (0..EXCITERS).for_each(|e| self.round(e, dt, pushed, snaps));
-        }
+        (0..EXCITERS).for_each(|e| self.place(e, dt, pushed, snaps));
         for (id, at) in &mut self.at {
-            if pushed.round && MOVED[..2 * EXCITERS].contains(id) {
+            if MOVED[..2 * EXCITERS].contains(id) {
                 continue;
             }
             let v = pushed.what.iter().find(|(i, _)| i == id).map_or(0.0, |(_, v)| *v);
@@ -197,30 +206,30 @@ impl Moves {
         }
     }
 
-    /// Exciter `e` on a cymbal, in and out along the line it is on and round with it.
-    fn round(&mut self, e: usize, dt: f32, pushed: &Pushed, snaps: bool) {
+    /// Exciter `e` the way its stick is pushed, or (`snaps`) as far from home towards the edge.
+    fn place(&mut self, e: usize, dt: f32, pushed: &Pushed, snaps: bool) {
         let ids = [MOVED[2 * e], MOVED[2 * e + 1]];
-        let of = |list: &[(&'static str, f32)]| ids.map(|id| list.iter().find(|(i, _)| *i == id).map(|(_, v)| *v));
-        let ([Some(x), Some(y)], [turn, inward]) = (of(&self.at), of(&pushed.what).map(|v| v.unwrap_or(0.0))) else { return };
-        let home = of(&self.home.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>());
-        let to = if snaps && turn == 0.0 && inward == 0.0 {
-            [home[0].unwrap_or(x), home[1].unwrap_or(y)]
+        let of = |list: &[(&'static str, f32)], id| list.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
+        let was = ids.map(|id| of(&self.at, id));
+        let push = ids.map(|id| of(&pushed.what, id).unwrap_or(0.0));
+        let home = ids.map(|id| self.home.iter().find(|h| h.0 == id).map(|h| h.1));
+        let mut to = was.map(|v| v.unwrap_or(0.5));
+        if snaps {
+            let from = [0, 1].map(|k| home[k].unwrap_or(to[k]));
+            let far = push[0].hypot(push[1]);
+            to = from;
+            if far > 0.0 {
+                let way = push.map(|p| p / far);
+                let reach = reach(from, way, pushed.round);
+                to = [0, 1].map(|k| from[k] + way[k] * reach * far.min(1.0));
+            }
         } else {
-            let from = if snaps { [home[0].unwrap_or(x), home[1].unwrap_or(y)] } else { [x, y] };
-            let [a, b] = on_it(from[0], from[1]);
-            let (out, way) = (a.hypot(b), b.atan2(a));
-            let (out, way) = if snaps {
-                let far = if inward > 0.0 { out } else { 1.0 - out };
-                (out - inward * far, way - turn * std::f32::consts::PI)
-            } else {
-                (out - inward * dt / NUDGE_SECONDS, way - turn * TURNS * std::f32::consts::TAU * dt)
-            };
-            let out = out.clamp(INNERMOST, 1.0);
-            [0.5 + 0.5 * out * way.cos(), 0.5 + 0.5 * out * way.sin()]
-        };
+            to = [0, 1].map(|k| to[k] + push[k] * dt / NUDGE_SECONDS);
+        }
+        let to = if pushed.round && push != [0.0; 2] { on_it(to[0], to[1]).map(|v| 0.5 + 0.5 * v) } else { to };
         for (id, at) in &mut self.at {
-            if let Some(i) = ids.iter().position(|i| i == id) {
-                *at = to[i].clamp(0.0, 1.0);
+            if let Some(k) = ids.iter().position(|i| i == id) {
+                *at = to[k].clamp(0.0, 1.0);
             }
         }
     }
@@ -245,14 +254,58 @@ impl Moves {
     }
 }
 
+/// How far it is from `from` to the edge going `way` (a length of 1), on a square or (`round`) the disc in it.
+fn reach(from: [f32; 2], way: [f32; 2], round: bool) -> f32 {
+    if round {
+        let p = from.map(|v| v - 0.5);
+        let (along, out) = (p[0] * way[0] + p[1] * way[1], p[0] * p[0] + p[1] * p[1]);
+        return ((along * along + 0.25 - out).max(0.0).sqrt() - along).max(0.0);
+    }
+    let side = |k: usize| match way[k] {
+        w if w > 1e-6 => (1.0 - from[k]) / w,
+        w if w < -1e-6 => -from[k] / w,
+        _ => f32::INFINITY,
+    };
+    side(0).min(side(1)).max(0.0)
+}
+
+/// A stick's push as it is seen (right, and up: away from the eye) as one over the plate: its view turned by
+/// `yaw`, itself `shape` times as wide as deep.
+pub(crate) fn over_plate([right, away]: [f32; 2], yaw: f32, shape: f32) -> [f32; 2] {
+    let ((s, c), wide) = (yaw.sin_cos(), shape.max(0.01).sqrt());
+    let [x, y] = [(right * c + away * s) / wide, (away * c - right * s) * wide];
+    // (As far as the stick is: it is the way that is seen so.)
+    let far = if x == 0.0 && y == 0.0 { 1.0 } else { right.hypot(away) / x.hypot(y) };
+    [x * far, y * far]
+}
+
+/// How hard each exciter is rolled by its trigger (0: not), having been rolled `was`.
+pub(crate) fn rolled(triggers: [f32; EXCITERS], was: [f32; EXCITERS]) -> [f32; EXCITERS] {
+    std::array::from_fn(|e| {
+        let on = triggers[e] >= if was[e] > 0.0 { STILLS } else { ROLLS };
+        if on { ((triggers[e] - STILLS) / (1.0 - STILLS)).clamp(0.01, 1.0) } else { 0.0 }
+    })
+}
+
 /// How fast `id` goes, pushed all the way (travel a second).
 pub(crate) fn speed(id: &str) -> f32 {
     if id == SIZE || id == THICKNESS { 1.0 / SIZE_SECONDS } else { 1.0 / NUDGE_SECONDS }
 }
 
+/// What a pad plays: whether a cymbal, how its view is turned (none: it is not seen in one) and the plate's shape,
+/// and how hard its exciters are rolled already.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plays {
+    pub round: bool,
+    pub yaw: Option<f32>,
+    pub shape: f32,
+    pub rolls: [f32; EXCITERS],
+}
+
 /// How far gamepad `pad` pushes each parameter now, by what `hub` has of it since `since`; `tap`: what is
-/// left of a tap of the d-pad; `round`: on a cymbal.
-pub(crate) fn pushes(hub: &crate::controls::Hub, pad: &str, since: u64, tap: f32, round: bool) -> Pushed {
+/// left of a tap of the d-pad; `plays`: what.
+pub(crate) fn pushes(hub: &crate::controls::Hub, pad: &str, since: u64, tap: f32, plays: Plays) -> Pushed {
+    let round = plays.round;
     let at = |input| {
         let c = Control::Pad { pad: Some(pad.to_string()), input };
         hub.latest_since(&c, since).unwrap_or_else(|| c.rest())
@@ -263,23 +316,24 @@ pub(crate) fn pushes(hub: &crate::controls::Hub, pad: &str, since: u64, tap: f32
         let [x, y] = [Axis::X, Axis::Y].map(|axis| 2.0 * at(PadInput::Stick { side, axis, mode: StickMode::Position }) - 1.0);
         // Slow near the middle, for placing it finely.
         far = x.hypot(y).min(1.0);
-        // (Round a cymbal each way for itself: a stick is never pushed quite straight.)
-        what.extend(ids.into_iter().zip([x, y]).map(|(id, v)| (id, v * if round { v.abs() } else { far })));
+        let push = plays.yaw.map_or([x, y], |yaw| over_plate([x, y], yaw, if round { 1.0 } else { plays.shape }));
+        what.extend(ids.into_iter().zip(push).map(|(id, v)| (id, v * far)));
     }
     let triggers = [Side::Left, Side::Right].map(|side| dead_zone(at(PadInput::Trigger { side }), TRIGGER_REST));
+    let down = [PadButton::LeftShoulder, PadButton::RightShoulder].map(|button| at(PadInput::Button { button }) >= 0.5);
+    let rolls = if round { rolled(triggers, plays.rolls) } else { [0.0; EXCITERS] };
     if round {
-        what.extend(REBOUND.into_iter().zip(triggers));
+        what.extend((0..EXCITERS).filter(|e| down[*e] || rolls[*e] == 0.0).map(|e| (REBOUND[e], triggers[e])));
     } else {
         what.push((SIZE, triggers[1].powi(2) - triggers[0].powi(2)));
     }
     let [up, down_] = [PadButton::DPadUp, PadButton::DPadDown].map(|button| at(PadInput::Button { button }).round());
     what.push((THICKNESS, if tap == 0.0 { up - down_ } else { tap.signum() }));
-    // (Round a cymbal both of a place's numbers move, whichever way it is pushed.)
+    // (On a cymbal both of a place's numbers move, whichever way it is pushed: at its rim the one goes with the other.)
     let moves = |id: &str| what.iter().any(|(i, v)| *v != 0.0 && (*i == id || round && MOVED[..4].contains(&id) && i.starts_with(&id[..8])));
     let what = what.iter().copied().filter(|(id, _)| moves(id)).collect();
-    let down = [PadButton::LeftShoulder, PadButton::RightShoulder].map(|button| at(PadInput::Button { button }) >= 0.5);
     let grab = at(PadInput::Button { button: PadButton::Touchpad }) >= 0.5;
-    Pushed { what, right: far, held: up != down_, triggers, down, grab, round }
+    Pushed { what, right: far, held: up != down_, triggers, rolls, down, grab, round }
 }
 
 impl Tangents {
@@ -295,6 +349,7 @@ impl Tangents {
         self.contraption.pad.push.is_some()
             || self.contraption.pad.down.is_some()
             || self.contraption.pad.grabs.is_some()
+            || self.contraption.pad.rolls.seat.is_some()
             || self.contraption.playing.is_some()
     }
 
@@ -310,7 +365,11 @@ impl Tangents {
 
     /// How far each parameter is pushed now.
     fn plate_pad_pushes(&self, seat: Seat, pad: &str, since: u64) -> Pushed {
-        pushes(&self.ctl.controls.hub, pad, since, self.contraption.pad.tap, self.plate_pad_round(seat))
+        // (Seen as the floating model stands; put away, as its map in the panel.)
+        let yaw = self.contraption.eye.now().filter(|_| self.con_is_out(seat)).map(|s| s.turn[0]);
+        let shape = self.con_info(seat).map_or(1.0, |info| self.con_value(seat, info, "shape"));
+        let plays = Plays { round: self.plate_pad_round(seat), yaw, shape, rolls: self.contraption.pad.rolls.press };
+        pushes(&self.ctl.controls.hub, pad, since, self.contraption.pad.tap, plays)
     }
 
     /// Whether the plate at `seat` has its second exciter; `wanted` and there is only one: what brings
@@ -412,8 +471,8 @@ impl Tangents {
             }
         }
         let holds = on.as_ref().map(|(seat, _)| *seat).filter(|_| pushed.round);
-        out.extend(self.plate_pad_hits(holds, &pushed));
         self.plate_pad_hold(holds, pushed.down, now);
+        self.plate_pad_roll(holds, &pushed, now);
         self.plate_pad_grab(holds.filter(|_| pushed.grab));
         let seat = on.map(|(seat, _)| seat).filter(|_| !pushed.what.is_empty());
         // Everything at rest (or another plate's turn): what snaps back is back, and the step ends.
@@ -471,14 +530,58 @@ impl Tangents {
         out
     }
 
-    /// The triggers of a cymbal's pad just pulled from their rest: each strikes, if its bumper is not held.
-    fn plate_pad_hits(&mut self, seat: Option<Seat>, pushed: &Pushed) -> Vec<Message> {
-        let was = self.contraption.pad.pulled;
-        let now = pushed.triggers.map(|t| t > 0.0);
-        self.contraption.pad.pulled = now;
-        let Some(seat) = seat else { return Vec::new() };
-        let hits = (0..EXCITERS).filter(|e| now[*e] && !was[*e] && !pushed.down[*e]);
-        hits.map(|e| Message::Contraption(ConMsg::PadStrike(seat, e))).collect()
+    /// The device told how hard its exciters are rolled, and what they have struck since the last tick kept in
+    /// the events lane: what the device does, worked out once more.
+    fn plate_pad_roll(&mut self, seat: Option<Seat>, pushed: &Pushed, now: Instant) {
+        let mut was = std::mem::take(&mut self.contraption.pad.rolls);
+        let want = seat.filter(|_| pushed.rolls != [0.0; EXCITERS]);
+        if let Some(old) = was.seat.filter(|old| want != Some(*old)) {
+            (0..EXCITERS).filter(|e| was.press[*e] > 0.0).for_each(|e| self.plate_pad_rolls(old, e, 0.0));
+            was = Rolls::default();
+        }
+        let Some((seat, t)) = want.and_then(|seat| Some((seat, self.studio.channel_track(seat.ch)?))) else { return };
+        let Some((info, c)) = self.con_now(seat) else { return };
+        let in_time = self.con_value(seat, info, "roll") >= 0.5;
+        let seconds = was.last.map_or(0.0, |last| now.saturating_duration_since(last).as_secs_f64());
+        let mut beats = was.beats.unwrap_or([self.beat_at(1.0, now); EXCITERS]);
+        for e in 0..EXCITERS {
+            let (before, press) = (was.press[e], pushed.rolls[e]);
+            if before != press {
+                self.plate_pad_rolls(seat, e, press);
+            }
+            if press == 0.0 {
+                continue;
+            }
+            // (As the device is told it, in 127 steps.)
+            let press = (press * 127.0).round() / 127.0;
+            let (gap, hard) = roll(press, c.exciters[e].tip, c.exciters[e].weight);
+            let pulse = PULSE_QUARTERS[pressed_pulse(press)];
+            if pushed.down[e] {
+                (was.phase[e], beats[e]) = (0.0, self.beat_at(pulse, now));
+                continue;
+            }
+            let ago = if before == 0.0 {
+                (was.phase[e], beats[e]) = (0.0, self.beat_at(pulse, now));
+                Some(0.0)
+            } else if in_time {
+                self.beat_due(pulse, &mut beats[e], now)
+            } else {
+                was.phase[e] += seconds / gap;
+                let struck = was.phase[e] >= 1.0;
+                was.phase[e] = was.phase[e].fract();
+                struck.then(|| was.phase[e] * gap * self.studio.bpm() / 60.0)
+            };
+            if let (Some(ago), true, Ok(n)) = (ago, self.con_whose_project(), u8::try_from(e)) {
+                self.events_knock(t, seat.slot, EXCITER_NOTE + n, (STRIKE * hard * 127.0).round() as u8, ago);
+            }
+        }
+        self.contraption.pad.rolls = Rolls { seat: Some(seat), press: pushed.rolls, phase: was.phase, beats: Some(beats), last: Some(now) };
+    }
+
+    fn plate_pad_rolls(&mut self, seat: Seat, exciter: usize, press: f32) {
+        if let Some(t) = self.studio.channel_track(seat.ch) {
+            self.con_send(t, seat.slot, Hand::Roll { exciter, press, strength: STRIKE });
+        }
     }
 
     /// The device told which exciters are held, and what they have struck on its beats since the last tick
@@ -490,7 +593,8 @@ impl Tangents {
             self.plate_pad_held(old.seat, [false; EXCITERS]);
         }
         let Some(seat) = want else { return };
-        let fresh = self.beat_at(Some(seat), now);
+        let pulse = self.plate_pad_pulse(Some(seat));
+        let fresh = self.beat_at(pulse, now);
         let on = was.as_ref().map_or([false; EXCITERS], |w| w.on);
         if on != down {
             self.plate_pad_held(seat, down);
@@ -499,7 +603,7 @@ impl Tangents {
         for (e, beat) in beats.iter_mut().enumerate().filter(|(e, _)| down[*e]) {
             if !on[e] {
                 *beat = fresh;
-            } else if let Some(ago) = self.beat_due(Some(seat), beat, now)
+            } else if let Some(ago) = self.beat_due(pulse, beat, now)
                 && self.con_whose_project()
                 && let (Some(t), Ok(e)) = (self.studio.channel_track(seat.ch), u8::try_from(e))
             {
@@ -509,20 +613,19 @@ impl Tangents {
         self.contraption.pad.down = Some(Down { seat, on: down, beats });
     }
 
-    /// A strike `now` of what is held on the plate at `seat`, for [`Self::beat_due`].
-    pub(super) fn beat_at(&self, seat: Option<Seat>, now: Instant) -> Beat {
-        let line = self.sec_playing().then(|| (self.sec_beat() / self.plate_pad_pulse(seat)).floor() as i64);
+    /// A strike `now` of what strikes on every `pulse` quarter notes, for [`Self::beat_due`].
+    pub(super) fn beat_at(&self, pulse: f64, now: Instant) -> Beat {
+        let line = self.sec_playing().then(|| (self.sec_beat() / pulse).floor() as i64);
         Beat { last: now, line: line.unwrap_or(0) }
     }
 
-    /// Whether what is held struck on the device's pulse since `beat`, which then is that strike: how many
+    /// Whether what strikes on every `pulse` quarter notes did since `beat`, which then is that strike: how many
     /// quarter notes ago it did.
-    pub(super) fn beat_due(&self, seat: Option<Seat>, beat: &mut Beat, now: Instant) -> Option<f64> {
-        let step = self.plate_pad_pulse(seat);
-        let a_second = (self.studio.bpm() / 60.0 / step).max(1e-6);
+    pub(super) fn beat_due(&self, pulse: f64, beat: &mut Beat, now: Instant) -> Option<f64> {
+        let a_second = (self.studio.bpm() / 60.0 / pulse).max(1e-6);
         let since = now.saturating_duration_since(beat.last).as_secs_f64() * a_second;
         let ago = if self.sec_playing() {
-            let at = self.sec_beat() / step;
+            let at = self.sec_beat() / pulse;
             let line = at.floor() as i64;
             let new = std::mem::replace(&mut beat.line, line) != line;
             new.then(|| at - at.floor()).filter(|ago| since - ago >= SAME)
@@ -530,11 +633,11 @@ impl Tangents {
             (since >= 1.0).then(|| since - since.floor())
         }?;
         beat.last = now.checked_sub(Duration::from_secs_f64(ago / a_second)).unwrap_or(now);
-        Some(ago * step)
+        Some(ago * pulse)
     }
 
     /// The time between two strikes of a held exciter of the plate at `seat`, quarter notes.
-    fn plate_pad_pulse(&self, seat: Option<Seat>) -> f64 {
+    pub(super) fn plate_pad_pulse(&self, seat: Option<Seat>) -> f64 {
         let which = seat
             .and_then(|seat| Some((seat, self.con_info(seat)?)))
             .map_or(PULSE, |(seat, info)| self.con_value(seat, info, "pulse").round().max(0.0) as usize);

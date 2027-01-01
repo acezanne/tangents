@@ -648,6 +648,7 @@ impl Tangents {
             ],
             Hand::Aim { body: b, at } => vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1]))],
             Hand::Rest => vec![(hand::KEEP, 0)],
+            Hand::Roll { exciter: e, press, strength } => vec![(hand::WITH, exciter(e)), (hand::HARD, cc(strength)), (hand::ROLL, cc(press))],
             Hand::Held { on, strength } => vec![(hand::HARD, cc(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
             Hand::Twang { body: b, at, strength } => {
                 vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, cc(strength)), (hand::PLUCK, n)]
@@ -675,7 +676,7 @@ impl Tangents {
 
     /// What the hand goes on doing after `h`, and where.
     fn con_holds(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
-        let beat = self.beat_at(slot_seat(self.channel_of_track(t), slot), Instant::now());
+        let beat = self.beat_at(self.plate_pad_pulse(slot_seat(self.channel_of_track(t), slot)), Instant::now());
         let c = &mut self.contraption;
         match h {
             Hand::Play { body, at, strength } => c.playing = Some(Playing { on: (t, slot), body, at, strength, beat }),
@@ -705,7 +706,7 @@ impl Tangents {
             return;
         }
         let seat = slot_seat(self.channel_of_track(t), slot);
-        if let Some(ago) = self.beat_due(seat, &mut p.beat, now)
+        if let Some(ago) = self.beat_due(self.plate_pad_pulse(seat), &mut p.beat, now)
             && self.con_whose_project()
         {
             self.con_struck(t, slot, Hand::Knock { body: p.body, at: p.at, strength: p.strength }, ago);

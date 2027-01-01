@@ -331,7 +331,7 @@ impl Window {
                 .push(self.slide("rebound", ids[3]));
         }
         if self.plate.bodies[0].kind == Kind::Cymbal {
-            col = col.push(self.choice("held", "pulse"));
+            col = col.push(self.choice("held", "pulse")).push(self.choice("roll", "roll"));
         }
         col.into()
     }

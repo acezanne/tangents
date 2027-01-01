@@ -22,6 +22,7 @@ use crate::app::contraption::{PUSHED, PlateTab};
 use crate::ui::contraption3d::{self, Hand, Handle};
 use crate::ui::controls;
 use crate::ui::knob::KnobInput;
+use crate::ui::object3d::camera::Eye;
 use crate::ui::place_pad::Mark;
 use crate::ui::theme;
 use crate::ui::xy::{self, XyInput};
@@ -116,6 +117,8 @@ pub struct Window {
     /// The window's size (points), as the host last gave it.
     size: (f32, f32),
     pad: gamepad::Pad,
+    /// How the model stands.
+    eye: Eye,
     display_open: bool,
     /// The last of what the device played, for the line under the wordmark.
     wave: Vec<f32>,
@@ -139,6 +142,7 @@ impl Window {
             calm: false,
             size: SIZE,
             pad: gamepad::Pad::default(),
+            eye: Eye::default(),
             display_open: false,
             wave: Vec::new(),
             rest: Arc::new(AtomicU64::new(0)),
@@ -236,7 +240,7 @@ impl Window {
                 // (The bar lies over its foot.)
                 room: [0.0, 0.0, 0.0, BAR_ROOM],
                 back: theme::background(),
-                eye: None,
+                eye: Some(&self.eye),
                 on_hand: Msg::Hand,
                 on_push: Box::new(|dir, fine| Msg::Panel(panel::PanelMsg::Fade(PUSHED, KnobInput::Step { dir, fine }))),
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
@@ -357,6 +361,9 @@ fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
         ],
         Hand::Aim { body: b, at } => vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1]))],
         Hand::Rest => vec![(hand::KEEP, 0)],
+        Hand::Roll { exciter: e, press, strength } => {
+            vec![(hand::WITH, u8::try_from(e + 1).unwrap_or(0)), (hand::HARD, share(strength)), (hand::ROLL, share(press))]
+        }
         Hand::Held { on, strength } => vec![(hand::HARD, share(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
         Hand::Twang { body: b, at, strength } => {
             vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, share(strength)), (hand::PLUCK, n)]
