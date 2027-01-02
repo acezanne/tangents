@@ -43,6 +43,7 @@ mod applog;
 mod audio_files;
 mod audio_tracks;
 mod bring;
+mod bundle;
 mod chop_samples;
 mod cli;
 mod contraptions;

@@ -43,6 +43,7 @@
 //! (notes) and large objects become references, so a change rewrites only the objects on its path.
 //! The tangents file's root object is its JSON, cut the same way.
 
+pub mod carry;
 #[cfg(test)]
 mod tests;
 
@@ -829,6 +830,40 @@ fn folder_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// A log that holds `steps` of `tree` (in the order they were made), each after the nearest one
+/// of them before it (none: it starts a line); then which was current when, so redo keeps
+/// following the line used last, the current step last of all; then `aliases`.
+fn log_of<'a>(tree: &Tree, steps: &[Step], aliases: impl Iterator<Item = (&'a AudioKey, &'a String)>) -> Result<String, String> {
+    let ids: HashSet<&str> = steps.iter().map(|s| s.id.as_str()).collect();
+    let head = tree.head.as_deref();
+    let mut text = String::new();
+    let mut line = |r: &Record| -> Result<(), String> {
+        text.push_str(&serde_json::to_string(r).map_err(|e| e.to_string())?);
+        text.push('\n');
+        Ok(())
+    };
+    line(&Record::History { format: FORMAT })?;
+    for s in steps {
+        let mut s = s.clone();
+        let mut hops = 0;
+        while let Some(q) = s.parent.clone().filter(|q| !ids.contains(q.as_str())) {
+            hops += 1;
+            s.parent = if hops > tree.steps.len() { None } else { tree.steps.get(&q).and_then(|q| q.parent.clone()) };
+        }
+        line(&Record::Step(s))?;
+    }
+    let mut seen: Vec<&Step> = steps.iter().filter(|s| tree.visits.contains_key(&s.id) && head != Some(&s.id)).collect();
+    seen.sort_by_key(|s| tree.visited(&s.id));
+    let time = now_utc();
+    for id in seen.iter().map(|s| s.id.as_str()).chain(head.filter(|h| ids.contains(h))) {
+        line(&Record::Head { id: id.to_string(), time: time.clone() })?;
+    }
+    for (k, p) in aliases {
+        line(&Record::Audio { source: k.clone(), path: p.clone() })?;
+    }
+    Ok(text)
+}
+
 // ---- objects ---------------------------------------------------------------------------------
 
 /// The object store.
@@ -842,11 +877,14 @@ struct Objects {
     keys: (std::collections::hash_map::RandomState, std::collections::hash_map::RandomState),
     /// Bytes written since the last `take_written`.
     written: u64,
+    /// The largest content read: more than it (only in a history made elsewhere, see `carry`)
+    /// reads as damaged.
+    most: u64,
 }
 
 impl Objects {
     fn new(history: &Path) -> Objects {
-        Objects { dir: history.join(OBJECTS), known: HashSet::new(), seen: HashMap::new(), keys: Default::default(), written: 0 }
+        Objects { dir: history.join(OBJECTS), known: HashSet::new(), seen: HashMap::new(), keys: Default::default(), written: 0, most: u64::MAX }
     }
 
     fn path(&self, h: &str) -> PathBuf {
@@ -920,7 +958,8 @@ impl Objects {
             Some((0, rest)) => rest.to_vec(),
             Some((1, rest)) => {
                 let mut out = Vec::new();
-                std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(rest), &mut out).map_err(|e| format!("history object {h}: {e}"))?;
+                let inflate = std::io::Read::take(flate2::read::ZlibDecoder::new(rest), self.most);
+                std::io::Read::read_to_end(&mut { inflate }, &mut out).map_err(|e| format!("history object {h}: {e}"))?;
                 out
             }
             _ => Vec::new(),
@@ -1500,43 +1539,12 @@ impl Worker {
     fn trim(&mut self, keep: Keep, in_use: &InUse, trash: Option<&Path>) -> Result<Freed, String> {
         let (freed, kept, objects, audio) = self.plan(keep, in_use);
         let ids: HashSet<&str> = kept.iter().map(|s| s.id.as_str()).collect();
-        let (head, aliases, parents, visits) = {
-            let s = lock(&self.shared);
-            let parents: HashMap<String, Option<String>> = s.tree.steps.iter().map(|(id, st)| (id.clone(), st.parent.clone())).collect();
-            (s.tree.head.clone(), s.tree.aliases.clone(), parents, s.tree.visits.clone())
-        };
-        // The new log: the steps kept, in the order they were made, each after the nearest step
-        // kept before it (none: it starts a line); then which was current when, so redo keeps
-        // following the line used last, the current step last of all.
-        let mut text = format!("{}\n", serde_json::to_string(&Record::History { format: FORMAT }).map_err(|e| e.to_string())?);
-        let mut steps = kept.clone();
-        for s in &mut steps {
-            let mut p = s.parent.clone();
-            let mut hops = 0;
-            while let Some(q) = p.clone().filter(|q| !ids.contains(q.as_str())) {
-                hops += 1;
-                p = if hops > parents.len() { None } else { parents.get(&q).cloned().flatten() };
-            }
-            s.parent = p;
-        }
-        for s in &steps {
-            text.push_str(&serde_json::to_string(&Record::Step(s.clone())).map_err(|e| e.to_string())?);
-            text.push('\n');
-        }
-        let mut seen: Vec<&Step> = steps.iter().filter(|s| visits.contains_key(&s.id) && head.as_deref() != Some(&s.id)).collect();
-        seen.sort_by_key(|s| visits.get(&s.id).copied().unwrap_or(0));
-        let time = now_utc();
-        for id in seen.iter().map(|s| s.id.as_str()).chain(head.as_deref().filter(|h| ids.contains(h))) {
-            text.push_str(&serde_json::to_string(&Record::Head { id: id.to_string(), time: time.clone() }).map_err(|e| e.to_string())?);
-            text.push('\n');
-        }
         let used = self.audio_used(&kept);
-        for (k, p) in &aliases {
-            if used.has(&self.project.join(p)) {
-                text.push_str(&serde_json::to_string(&Record::Audio { source: k.clone(), path: p.clone() }).map_err(|e| e.to_string())?);
-                text.push('\n');
-            }
-        }
+        let text = {
+            let s = lock(&self.shared);
+            let aliases = s.tree.aliases.iter().filter(|(_, p)| used.has(&self.project.join(p)));
+            log_of(&s.tree, &kept, aliases)?
+        };
         let path = self.root.join(LOG);
         let tmp = self.root.join("log.tmp");
         std::fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;

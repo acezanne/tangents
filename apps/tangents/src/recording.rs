@@ -63,8 +63,17 @@ pub fn kept_span(channels: &[Vec<f32>], (rate, session_rate): (u32, u32), (first
         .collect()
 }
 
-/// A WAV of 32-bit float `channels` at `rate`.
+/// Writes a WAV of 32-bit float `channels` at `rate` ([`wav_bytes`]).
 pub fn write_wav(path: &Path, channels: &[Vec<f32>], rate: u32) -> Res<()> {
+    let b = wav_bytes(channels, rate)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, b).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A WAV of 32-bit float `channels` at `rate`.
+pub fn wav_bytes(channels: &[Vec<f32>], rate: u32) -> Res<Vec<u8>> {
     let n = channels.len().max(1);
     let frames = channels.first().map_or(0, Vec::len);
     let data_len = u32::try_from(frames * n * 4).map_err(|_| "the take is too long for a wav")?;
@@ -87,10 +96,7 @@ pub fn write_wav(path: &Path, channels: &[Vec<f32>], rate: u32) -> Res<()> {
             b.extend_from_slice(&c.get(i).copied().unwrap_or(0.0).to_le_bytes());
         }
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    std::fs::write(path, b).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(b)
 }
 
 /// The channels of a 32-bit float (or 16/24-bit) WAV, as the recorder writes them.
