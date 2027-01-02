@@ -12,8 +12,8 @@
 //!   The left one, like the = below, sits on the track headers' fold chevrons' axis
 //!   (`theme::CHEVRON_X` from the canvas' left), as the roll's buttons and the canvas list's
 //!   mute do.
-//! - **= left of the canvas**, under the ‖, both a little above the instruments' list's mute and
-//!   solo (see `canvas_list`; where a short canvas has no room over it for both the ‖ gives way,
+//! - **= left of the canvas**, under the ‖, both a little above the instruments' list with its
+//!   rec button (see `canvas_list`; where a short canvas has no room over it for both the ‖ gives way,
 //!   the right one doing the same; then the =): dragging it up zooms the canvas in (taller line
 //!   spacing), down out, as the vertical slider in the corner does, but for the canvas alone: its
 //!   own factor on top of the slider's (`View::canvas_v`), the drums' and piano roll lanes' rows

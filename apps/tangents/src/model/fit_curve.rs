@@ -232,7 +232,7 @@ fn broken(pts: &[Pt], targets: &[(f64, i64)]) -> Vec<usize> {
 }
 
 /// Anchors through `pts` with the monotone curve's handles (a third of each segment's time).
-fn handles(pts: &[Pt]) -> Vec<Anchor> {
+pub fn handles(pts: &[Pt]) -> Vec<Anchor> {
     let m = tangents(pts);
     let n = pts.len();
     (0..n)

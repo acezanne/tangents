@@ -344,7 +344,7 @@ impl Tangents {
     /// Whether anything needs the input device open: a helper, the input section in the
     /// inspector, a track monitoring.
     pub(super) fn wants_input(&self) -> bool {
-        self.rec.open.is_some() || self.input_shown().is_some() || self.audio.iter().any(|a| self.hears_input(a.track))
+        self.rec.open.is_some() || self.sing.listening() || self.input_shown().is_some() || self.audio.iter().any(|a| self.hears_input(a.track))
     }
 
     /// The audio track whose input section is open in the inspector.

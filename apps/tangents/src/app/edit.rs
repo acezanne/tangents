@@ -327,7 +327,7 @@ impl Tangents {
             | Message::Todo(..) | Message::Lit(..) | Message::Unfolded(..) | Message::Quick(..) | Message::OpenLogFolder | Message::OpenDataFolder | Message::Credits(..) | Message::Panel(..) | Message::Setup(..)
             | Message::Object(..) | Message::Pop(..) | Message::Contraption(..) | Message::Bug | Message::BugDance(..) | Message::BugDanceDone | Message::Room(..) | Message::PianoHd(..) | Message::DragWindow | Message::NextVisual
             | Message::CloseRequested | Message::Screenshot(..) | Message::Audio(..) | Message::Rec(..) | Message::RollRec(..) | Message::RecLane(..)
-            | Message::RollTake(..) | Message::Part(..) | Message::MarginPress | Message::MarginRelease | Message::Strip(..) | Message::Tip(..)
+            | Message::RollTake(..) | Message::Part(..) | Message::MarginPress | Message::MarginRelease | Message::Strip(..) | Message::Sing(..) | Message::Tip(..)
             | Message::Phys(..) | Message::Midi(..) | Message::Inst(..) | Message::Device(..) | Message::Rig(..) | Message::Chords(..)
             | Message::Section(..) | Message::Events(..) | Message::Export(..) | Message::Devices(..) | Message::Extract(..) | Message::Pattern(..)
             | Message::Variance(..) | Message::In(..) | Message::Moved(..) | Message::Resized(..) | Message::Matrix(..) | Message::Super(..)
@@ -790,6 +790,7 @@ impl Tangents {
         self.hist = super::history::HistLink::default();
         self.studio.rolls = super::roll_tracks::rolls_in(&self.projects.meta.tracks);
         // A take is called off (its lane belonged to the project left); its helper closes.
+        self.sing_stop();
         self.cancel_roll_take();
         self.cancel_take();
         self.rec.lane = None;

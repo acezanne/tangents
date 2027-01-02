@@ -365,14 +365,14 @@ fn several_drum_tracks_record_on_their_own() {
 #[test]
 fn the_recording_settings_are_kept_and_old_files_read_as_before() {
     let old: MidiRec = serde_json::from_str("{\"add\":true}").unwrap();
-    assert_eq!(old, MidiRec { add: true, drum_replace: false, drum_grid: false });
+    assert_eq!(old, MidiRec { add: true, ..MidiRec::default() });
     let v = serde_json::to_value(MidiRec { add: true, ..MidiRec::default() }).unwrap();
     assert_eq!(v, serde_json::json!({"add": true}), "nothing new written for a piano roll");
     let mut r = rig();
     let t = r.t;
     assert!(!r.a.midi_rec_of(t).drum_replace, "drums add by default");
     let _ = r.a.update(Message::RollRec(RollRecMsg::Add(t.0, false)));
-    assert_eq!(r.a.midi_rec_of(t), MidiRec { add: false, drum_replace: true, drum_grid: false });
+    assert_eq!(r.a.midi_rec_of(t), MidiRec { drum_replace: true, ..MidiRec::default() });
 }
 
 #[test]

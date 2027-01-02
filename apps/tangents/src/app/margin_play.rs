@@ -24,6 +24,8 @@
 //! would draw with "note per grid step" on the repeat's grid: a note a strike, as the audio
 //! thread struck them.
 //!
+//! **Sung.** Notes heard in the audio input join the round too (see `app::sing`).
+//!
 //! **Keeping.** Tab, once nothing is held, makes the ghost shown real: one undo step, the
 //! shapes (several, grouped, where the playing had gaps) on the instrument the round was played
 //! on, selected; autorepeat then suggests their repeats as for a shape drawn, so the next tab
@@ -101,6 +103,8 @@ pub struct MarginPlay {
     on_tip: bool,
     /// A round was just kept: the tip rests until the next note.
     done: bool,
+    /// The last round's number.
+    rounds: u64,
 }
 
 /// Which round the tip and tab are on.
@@ -183,6 +187,8 @@ impl Tangents {
         if m.round.inst != inst && !m.round.is_empty() {
             let done = std::mem::take(&mut m.round);
             mp::keep(&mut m.kept, done);
+            m.rounds += 1;
+            m.round.id = m.rounds;
         }
         m.round.inst = inst;
     }
@@ -210,7 +216,7 @@ impl Tangents {
 
     /// Whether a note is held, on the strip or elsewhere.
     fn strip_holding(&self) -> bool {
-        self.mplay.held.is_some() || !self.mplay.live.is_empty() || self.keys_repeating()
+        self.mplay.held.is_some() || !self.mplay.live.is_empty() || self.keys_repeating() || self.mplay.round.sung.iter().any(|n| n.to.is_none())
     }
 
     // ---- played elsewhere -------------------------------------------------------------------
@@ -382,6 +388,31 @@ impl Tangents {
         self.mplay.last = playing.then_some(now);
         self.strip_listen();
         self.strip_strikes(heard, false);
+        self.sing_rounds(playing.then_some(now));
+    }
+
+    /// The notes heard in the audio input, each round's (by its number): `of` gives a round's
+    /// anew from those it has, or leaves them (see `app::sing`).
+    pub(super) fn strip_sung(&mut self, of: impl Fn(u64, &[Played]) -> Option<Vec<Played>>) {
+        let had = self.mplay.round.sung.len();
+        if let Some(sung) = of(self.mplay.round.id, &self.mplay.round.sung) {
+            if sung.len() > had {
+                self.autorepeat_dismiss();
+                self.strip_touched();
+            }
+            self.mplay.round.sung = sung;
+        }
+        for r in &mut self.mplay.kept {
+            if let Some(sung) = of(r.id, &r.sung) {
+                r.sung = sung;
+            }
+        }
+    }
+
+    /// The round being played, on the instrument in front (a round of another is kept).
+    pub(super) fn strip_round_here(&mut self) -> u64 {
+        self.strip_round_on(self.studio.active);
+        self.mplay.round.id
     }
 
     /// The round ends (kept if it has notes) and a new one begins; a held note is in neither.
@@ -391,6 +422,8 @@ impl Tangents {
         let done = std::mem::take(&mut m.round);
         m.round.inst = done.inst;
         mp::keep(&mut m.kept, done);
+        m.rounds += 1;
+        m.round.id = m.rounds;
         m.shown = None;
     }
 
@@ -440,6 +473,16 @@ impl Tangents {
         let (notes, strikes) = mp::repeats_joined(&r.notes, &r.strikes, bar);
         let shapes = mp::lines(&notes).into_iter().flat_map(|l| mp::shapes_of(&mp::placed(&l, steps, total, now), r.inst, &scale));
         let mut out = self.shapes_from_notes(shapes.collect(), &scale, steps);
+        // What was sung, on the grid chosen for it or on none.
+        out.extend(match self.midi_rec_of(inst).sing.quantize.grid(grid) {
+            Some(g) => {
+                let steps = g.steps_in(bar);
+                let mut sung = mp::shapes_of(&mp::placed(&r.sung, steps, total, now), r.inst, &scale);
+                sung.iter_mut().filter(|_| g != grid).for_each(|s| s.grid = Some(g.label()));
+                self.shapes_from_notes(sung, &scale, steps)
+            }
+            None => mp::free_shapes_of(&mp::placed_free(&r.sung, total, now), r.inst, &scale, !self.look.prefs.shapes_as_steps),
+        });
         let place = jam::Place { inst: r.inst, scale: &scale, from: 0, len: total, total, bar, grids: [grid; 2] };
         out.extend(jam::repeat_shapes(&strikes, &place, |s, steps| self.shapes_from_notes(s, &scale, steps)));
         out
@@ -468,13 +511,18 @@ impl Tangents {
     /// a note is held tab waits (taken, nothing done).
     pub(super) fn strip_tab(&mut self) -> bool {
         let Some(c) = self.strip_choice() else { return false };
+        // What was sung read to its end first (it may end a note still held).
+        self.sing_settle();
         if self.strip_holding() {
             return true;
         }
         let Some(r) = self.strip_round(c).cloned() else { return false };
         self.strip_keep(r);
         match c {
-            Choice::Current => self.mplay.round.clear(),
+            Choice::Current => {
+                self.mplay.round.clear();
+                self.sing_cut();
+            }
             Choice::Kept(i) => {
                 self.mplay.kept.remove(i);
             }
@@ -510,6 +558,7 @@ impl Tangents {
         match self.strip_choice() {
             Some(Choice::Current) => {
                 self.mplay.round.clear();
+                self.sing_cut();
                 self.strip_shut();
                 true
             }

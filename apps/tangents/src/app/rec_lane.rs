@@ -381,6 +381,13 @@ impl Tangents {
         }
     }
 
+    /// Track `t`'s pick placed again, its settings changed.
+    pub(super) fn rec_lane_again(&mut self, t: TrackId) {
+        let Some(l) = self.rec.lane.as_mut().filter(|l| l.track == t && l.roll && l.stage == Stage::Picking) else { return };
+        l.dirty = true;
+        self.rec_lane_apply();
+    }
+
     /// The capture's beat now (a piano roll's: the timeline's, counted on through its wraps).
     pub(super) fn rec_lane_beat(&mut self) -> f64 {
         let pos = self.timeline_beat();

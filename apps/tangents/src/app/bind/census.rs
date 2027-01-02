@@ -114,8 +114,13 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("rec_lane.rs", "toggle_in(", 1, "ui only: a take lane's repeat (its pick's playback)"),
     ("rig.rs", "controls::stepper(", 1, "settings: a device's midi channel"),
     ("roll_record.rs", "controls::group(", 1, "ui only: a recording's replace or add"),
+    ("roll_record.rs", "controls::stepper(", 1, "recording setting: what a take's notes snap to"),
     ("roll_take.rs", "controls::group(", 1, "owner decision: a piano roll take's loop or play through"),
     ("roll_take.rs", "controls::stepper(", 1, "owner decision: a piano roll take's window"),
+    ("sing.rs", "controls::group(", 1, "settings: audio to notes: a lead or a bass line sung"),
+    ("sing.rs", "controls::stepper(", 3, "settings: audio to notes: the input channel heard, the octave the notes are moved by, what they snap to"),
+    ("sing.rs", "controls::toggle(", 1, "settings: audio to notes: whether the notes sound while they come in"),
+    ("sing.rs", "fader::view(", 1, "settings: audio to notes: the input's level a note is struck at"),
     ("tips.rs", "controls::group(", 1, "owner decision: drum variation (the tips panel)"),
     (
         "audio_view.rs",

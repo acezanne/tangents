@@ -466,6 +466,10 @@ impl Tangents {
     /// The canvas selection's panel in the column down the left, as a layer over the window (an
     /// empty layer otherwise: always a layer there, so the ones above keep their state).
     pub(super) fn shape_margin_layer(&self) -> Element<'_, Message> {
+        stack![self.selection_layer(), self.sing_layer()].width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn selection_layer(&self) -> Element<'_, Message> {
         let Some((p, panel)) = self.margin_panel() else { return iced::widget::Space::new().into() };
         let (ox, oy) = self.canvas_origin();
         let panel = iced::widget::pin(iced::widget::opaque(panel)).x(ox + p.x).y(oy + p.y).width(Length::Fill).height(Length::Fill);
