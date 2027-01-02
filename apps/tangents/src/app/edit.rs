@@ -334,7 +334,7 @@ impl Tangents {
             | Message::Controls(..) | Message::PadKey(..) | Message::CanvasInst(..) | Message::CanvasFlag(..) | Message::CanvasListHover(..)
             | Message::GroupsOpen(..) | Message::CanvasListLeave(..) | Message::TrackHeight(..) | Message::Perf(..) | Message::Wall(..) | Message::Loop(..)
             | Message::AddHover(..) | Message::Gallery(..) | Message::Move(..) | Message::InRow(..) | Message::Bound(..) | Message::Auto(..)
-            | Message::MidiFile(..) | Message::Bring(..) | Message::Phone(..) | Message::Look(..) | Message::History(..) | Message::Rewind(..)
+            | Message::MidiFile(..) | Message::Bring(..) | Message::Bundle(..) | Message::Phone(..) | Message::Look(..) | Message::History(..) | Message::Rewind(..)
             | Message::Sess(..) | Message::Autos(..) | Message::HeadName(..) | Message::TrackHover(_) => {}
         }
         Task::none()

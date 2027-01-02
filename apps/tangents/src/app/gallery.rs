@@ -110,12 +110,13 @@ fn more_button<'a>(on: Option<Message>) -> Element<'a, Message> {
 
 /// The first run's welcome, over the new project's tile.
 fn first_heading<'a>() -> Element<'a, Message> {
-    column![
+    let words = column![
         text("welcome. tangents keeps your projects here.").type_size(TEXT_SM + 2.0).font(theme::heading()).color(theme::text()),
         text("press enter to start the first one.").type_size(TEXT_SM).color(theme::text_dim())
     ]
-    .spacing(6)
-    .into()
+    .spacing(6);
+    let import = crate::ui::controls::action("import a project…", Some(Message::Bundle(super::project_bundle::BundleMsg::Import)));
+    row![words, space().width(Length::Fill), import].align_y(Alignment::Center).into()
 }
 
 #[derive(Debug, Clone)]
@@ -832,6 +833,7 @@ impl Tangents {
             if !current && !self.projects.placeholder && self.family_of(id).is_some_and(|f| f.id == open.family()) {
                 items.push(menu::item("bring tracks into the open project…", Message::Bring(super::bring::BringMsg::From(id.to_string())), false));
             }
+            items.push(menu::item("export…", Message::Bundle(super::project_bundle::BundleMsg::Ask(id.to_string())), false));
             items.push(menu::item("rename  r", g(GalleryMsg::Rename(id.to_string())), false));
         }
         if !current {
@@ -996,7 +998,11 @@ impl Tangents {
     pub(super) fn welcome_view(&self) -> Element<'_, Message> {
         let corner = self.window_corner(false);
         let page = theme::page_text(WELCOME_TEXT, || self.welcome_page());
-        stack![page, corner].width(Length::Fill).height(Length::Fill).into()
+        let mut layers = stack![page, corner].width(Length::Fill).height(Length::Fill);
+        if let Some(d) = self.bundle_dialog() {
+            layers = layers.push(d).push(super::view::window_drag(Length::Fill, super::view::MODAL_DRAG_H));
+        }
+        layers.into()
     }
 
     fn welcome_page(&self) -> Element<'_, Message> {

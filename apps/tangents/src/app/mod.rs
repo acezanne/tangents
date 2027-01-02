@@ -43,6 +43,7 @@ mod brush;
 mod draw_aids;
 mod slides;
 pub mod bring;
+pub mod project_bundle;
 mod canvas;
 pub mod canvas_list;
 mod caps_lock;
@@ -644,6 +645,8 @@ pub enum Message {
     MidiFile(midi_drop::MidiDropMsg),
     /// Bringing tracks over from another project (see `bring`).
     Bring(bring::BringMsg),
+    /// Exporting a project into one file, and importing one (see `project_bundle`).
+    Bundle(project_bundle::BundleMsg),
     /// The phone link (see `phone`).
     Phone(phone::PhoneMsg),
     /// The settings' tabs and the look & feel (see `look_feel`).
@@ -815,6 +818,7 @@ pub struct Tangents {
     pub(crate) midi_drop: midi_drop::MidiDropState,
     /// Bringing tracks over from another project (see `bring`).
     pub(crate) bring: bring::BringState,
+    pub(crate) bundle: project_bundle::BundleState,
     /// The devices' control panels (see `control_panel`).
     pub(crate) panels: control_panel::PanelsState,
     /// The credits dialog (see `credits`).
@@ -1682,6 +1686,7 @@ pub(crate) fn look_step(app: &mut Tangents, name: &str) -> bool {
             app.show_welcome(true);
             return true;
         }
+        b if b.starts_with("bundle:") => return app.look_bundle(&b["bundle:".len()..]),
         // Bringing tracks over: the chooser, a project opened by name, a survey run here (the
         // look runs no tasks).
         "bring:versions" | "bring:projects" => Message::Bring(bring::BringMsg::Choose(name == "bring:versions")),
@@ -2353,6 +2358,7 @@ impl Tangents {
             pad_map: pad_map::PadMapState::default(),
             midi_drop: midi_drop::MidiDropState::default(),
             bring: bring::BringState::default(),
+            bundle: project_bundle::BundleState::default(),
             panels,
             credits: credits::CreditsState::default(),
             setup: setup_view::SetupState::default(),
@@ -2683,6 +2689,10 @@ impl Tangents {
                     let _ = self.computer_key(&event);
                     return Task::none();
                 }
+                // A project's export or import takes every key (over the welcome screen too).
+                if self.bundle.open() {
+                    return self.bundle_key(&event);
+                }
                 // The setup screen takes no shortcuts but escape (over the welcome screen too).
                 if self.setup.open {
                     if matches!(keys::shortcut(&event), Some(Message::Escape)) {
@@ -2921,6 +2931,7 @@ impl Tangents {
             Message::AddHover(m) => return self.add_hover_msg(m),
             Message::TrackHover(t) => self.heads.over = t,
             Message::Gallery(m) => return self.gallery_msg(m),
+            Message::Bundle(m) => return self.bundle_msg(m),
             Message::Move(m) => return self.move_msg(m),
             Message::Auto(m) => self.auto_msg(m),
             Message::InRow(_, m) => return self.handle(*m),
@@ -3010,6 +3021,7 @@ impl Tangents {
             ("autosave", self.projects.pending()),
             ("project panel", self.project_panel_busy()),
             ("export", self.export.busy()),
+            ("project bundle", self.bundle.busy()),
             ("device scan", self.devices.scanning()),
             ("extract", self.extract.busy()),
             ("setup", self.setup.job.is_some()),
@@ -3482,6 +3494,7 @@ impl Tangents {
         for m in self.plate_pad_tick(now) {
             tasks.push(self.update(m));
         }
+        self.bundle_tick();
         let export = self.export_tick();
         tasks.push(export);
         tasks.push(shots::tick(self, now));

@@ -97,7 +97,7 @@ impl Tangents {
         Task::perform(async move { spaces::import(&dir, &path) }, move |r| Message::Space(SpaceMsg::Imported(ch, slot, r)))
     }
 
-    fn rescan_spaces(&mut self) {
+    pub(super) fn rescan_spaces(&mut self) {
         self.spaces.library = Library::scan(self.spaces.data.as_deref(), spaces::app_dir().as_deref());
     }
 
