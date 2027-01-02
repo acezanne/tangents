@@ -79,7 +79,7 @@ impl Chain {
 }
 
 /// Where it begins, of the way to the rim: beside what holds the cymbal.
-const INNER: f32 = 0.05;
+pub const INNER: f32 = 0.05;
 /// What pulls a link down, m/s², at `loose` a half.
 const FALLS: f32 = 9.81;
 /// A link that meets the metal slower than this (m/s) lies on it.

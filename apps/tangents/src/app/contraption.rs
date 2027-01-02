@@ -910,6 +910,7 @@ impl Tangents {
         // (The microphones on; `-mics-far`: a long way off.)
         let (what, far) = what.strip_suffix("-mics-far").map_or((what, false), |w| (w, true));
         let (what, mics) = what.strip_suffix("-mics").map_or((what, far), |w| (w, true));
+        let (what, chain) = what.strip_suffix("-chain").map_or((what, false), |w| (w, true));
         let (what, cymbal) = what.strip_suffix("-cymbal").map_or((what, false), |w| (w, true));
         let (what, pad) = what.strip_suffix("-pad").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
@@ -953,6 +954,9 @@ impl Tangents {
         }
         if let Some(i) = like {
             self.con_msg(ConMsg::Cymbal(seat, i));
+        }
+        if chain {
+            self.con_msg(ConMsg::Choose(seat, "chain", 1.0));
         }
         if mics {
             self.con_msg(ConMsg::Choose(seat, "mics", 1.0));

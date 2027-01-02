@@ -10,7 +10,7 @@
 
 use super::{Link, Msg, Window};
 use crate::app::contraption::{PlateTab, place};
-use crate::app::{MIC_LINES, ROOM_LINES, plate_words};
+use crate::app::{CHAIN_LINES, MIC_LINES, ROOM_LINES, plate_words};
 use crate::ui::controls;
 use crate::ui::cymbal_curves::{self, Grab, Moves};
 use crate::ui::fader::{self, Fader};
@@ -294,12 +294,20 @@ impl Window {
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {sways}")));
         // (A third of the sheet's modes for a third of the work, and the window drawn less often.)
         let col = col.push(self.choice("eco", "eco"));
+        let chain = self.round().then(|| column![caption("chain"), self.chain()].spacing(6));
+        let col = column![col].push(chain).spacing(PART_GAP);
         if !self.insert() {
             return col.into();
         }
         let pad = self.pad("place", Mark::Transducer, "shake_x", true);
         let transducer = self.beside(pad, &[("level", "drive"), ("highpass", "low_cut"), ("lowpass", "high_cut")]);
         column![col, column![caption("transducer"), transducer].spacing(6)].spacing(PART_GAP).into()
+    }
+
+    fn chain(&self) -> Element<'_, Msg> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("sizzle", "chain"));
+        let lines = if self.plate.chain.on { &CHAIN_LINES[..] } else { &[] };
+        lines.iter().fold(col, |col, (label, id)| col.push(self.slide(label, id))).into()
     }
 
     fn exciters(&self) -> Element<'_, Msg> {
@@ -412,6 +420,7 @@ impl Window {
             .push(bar_line("body", self.switch("body", 120.0)))
             .push(bar_line("pickups", self.switch("pickups", 120.0)))
             .push(bar_line("mics", self.switch("mics", 120.0)))
+            .push(self.round().then(|| bar_line("chain", self.switch("chain", 120.0))))
             .push(notes)
             .push(calm)
             .push(quiet(crate::app::contraption::how(&self.plate)))

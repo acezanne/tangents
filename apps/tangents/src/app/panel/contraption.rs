@@ -134,6 +134,10 @@ pub(crate) const MIC_LINES: [(&str, &str); 12] = [
 ];
 pub(crate) const ROOM_LINES: [(&str, &str); 3] = [("size", "room_size"), ("reflections", "room_reflections"), ("brightness", "room_tone")];
 
+/// And of the chain on a cymbal.
+pub(crate) const CHAIN_LINES: [(&str, &str); 5] =
+    [("around", "chain_turn"), ("length", "chain_length"), ("size of links", "chain_links"), ("weight", "chain_weight"), ("looseness", "chain_loose")];
+
 /// `p`'s value in words, as its slider says it.
 pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
     match p.id {
@@ -153,10 +157,12 @@ pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
         id if id.len() == 2 && id.starts_with('t') => format!("×{v:.2}"),
         id if id.len() == 2 && id.starts_with('o') => format!("{v:+.2}"),
         id if id.starts_with("body") && id.ends_with("_stiffness") => gpa(v),
+        // (A chain's weight is no exciter's.)
+        "chain_weight" => format!("{:.0}%", v * 100.0),
         // The microphones about it, and the room.
         "mic_far" | "mic_apart" | "room_size" if v < 1.0 => format!("{:.0} cm", v * 100.0),
         "mic_far" | "mic_apart" | "room_size" => format!("{v:.1} m"),
-        "mic_turn" | "mic_up" | "mic_yaw" | "mic_pitch" | "mic_roll" | "mic1_angle" | "mic2_angle" => format!("{v:.0}°"),
+        "mic_turn" | "mic_up" | "mic_yaw" | "mic_pitch" | "mic_roll" | "mic1_angle" | "mic2_angle" | "chain_turn" => format!("{v:.0}°"),
         "mic_pattern" => match (v * 4.0).round() as i32 {
             0 => "omni",
             1 => "wide",
@@ -485,6 +491,9 @@ impl Tangents {
             last = last.push(bar_line("body", self.con_switch(&d, "body", 120.0)));
             last = last.push(bar_line("pickups", self.con_switch(&d, "pickups", 120.0)));
             last = last.push(bar_line("mics", self.con_switch(&d, "mics", 120.0)));
+            if d.c.bodies[0].kind == Kind::Cymbal {
+                last = last.push(bar_line("chain", self.con_switch(&d, "chain", 120.0)));
+            }
         }
         let last = last.push(bar_line("aura", aura)).push(notes).push(calm);
         let id = iced::advanced::widget::Id::new(BAR_ID);
@@ -656,7 +665,15 @@ impl Tangents {
         let sways = d.c.bodies[0].sways_at();
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways))));
         // (A third of the sheet's modes for a third of the work: see the device.)
-        col.push(self.con_choice(d, "eco", "eco")).into()
+        let col = col.push(self.con_choice(d, "eco", "eco"));
+        if round { column![col, column![caption("chain"), self.plate_chain(d)].spacing(6)].spacing(PART_GAP).into() } else { col.into() }
+    }
+
+    /// The chain on a cymbal: whether there is one, and how it is hung.
+    fn plate_chain(&self, d: &Desk) -> Element<'_, Message> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "sizzle", "chain"));
+        let lines = if d.c.chain.on { &CHAIN_LINES[..] } else { &[] };
+        lines.iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id))).into()
     }
 
     /// What a cymbal is made like: one of the presets to begin with, its form in three lanes, and its two alloys

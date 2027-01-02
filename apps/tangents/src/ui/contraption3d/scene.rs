@@ -19,9 +19,10 @@ use super::sim::{BUMPS, Motion};
 use crate::ui::object3d::mesh::{cross, dot, len};
 use crate::ui::place_pad::Mark;
 use crate::ui::pop3d::scene::{MAX_LIFT, MAX_TILT, Pose, Sight, V3, WIRE_R, WIRE_SIDES, add, bend, coil, scale, sub, unit};
+use soundcraft_dsp::plugins::contraption::chain::{Chain, INNER};
 use soundcraft_dsp::plugins::contraption::cymbal::on_it;
 use soundcraft_dsp::plugins::contraption::formed::{Curve, Formed, THINNEST};
-use soundcraft_dsp::plugins::contraption::{BODIES, Body, Contraption, Hold, Kind, MATERIALS, Stuff, Way};
+use soundcraft_dsp::plugins::contraption::{BODIES, Body, Contraption, Hold, Kind, MATERIALS, RESTS, Stuff, Way};
 use std::f32::consts::TAU;
 
 /// How far a spring to the ground reaches down, and the farthest a spring holds two bodies apart.
@@ -621,12 +622,14 @@ fn size(mark: Mark) -> [f32; 2] {
     }
 }
 
-/// What of what is placed moves by itself: how far down each exciter is, and how far out the
-/// transducer's cone (−1 … 1).
+/// What of what is placed moves by itself: how far down each exciter is, how far out the
+/// transducer's cone (−1 … 1), and a chain's links.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Moves {
     pub dips: [f32; 2],
     pub cone: f32,
+    /// How high a chain's links are thrown, from the middle out (metres).
+    pub thrown: [f32; RESTS],
 }
 
 /// How far the transducer's cone goes each way.
@@ -754,6 +757,66 @@ fn with_beaters<'a>(c: &Contraption, handles: &'a [Handle], dips: [f32; 2]) -> i
     handles.iter().map(move |h| (h, if h.mark == Mark::Exciter { beaters.next() } else { None }))
 }
 
+/// The chain on a cymbal: small balls on a wire, from its middle out, and what is longer than the cymbal hangs
+/// over the rim.
+struct Hung {
+    chain: Chain,
+    /// The cymbal's radius, a ball's, and how much a metre is.
+    wide: f32,
+    ball: f32,
+    metre: f32,
+}
+
+/// Thrown links are drawn this much higher than they are, and no higher than that.
+const THROWN: f32 = 5.0;
+const THROWN_MOST: f32 = 0.05;
+/// How far out from the rim what hangs over it hangs.
+const CLEAR: f32 = 0.022;
+
+impl Hung {
+    fn of(c: &Contraption, l: &Layout) -> Option<Hung> {
+        let (b, s) = (c.body(0)?, l.shapes[0]?);
+        let ball = 0.0065 * 2f32.powf(c.chain.links.clamp(0.0, 1.0)) * 1.3f32.powf(c.chain.weight.clamp(0.0, 1.0));
+        let metre = s.half[0] / (0.005 * b.size.max(0.1));
+        (c.chain.on && b.kind == Kind::Cymbal).then_some(Hung { chain: c.chain, wide: s.half[0], ball, metre })
+    }
+
+    /// Where the balls are, its links `thrown` so high where it rests.
+    fn beads(&self, l: &Layout, poses: &[Motion; BODIES], thrown: [f32; RESTS]) -> Vec<V3> {
+        let (long, lies) = (self.chain.length, self.chain.lies());
+        let many = ((long - INNER).max(0.0) / (2.6 * self.ball)) as usize;
+        let spot = |share: f32| self.chain.along(share).map(|v| 0.5 + 0.5 * v);
+        let bead = |k: usize| {
+            let out = INNER + (long - INNER) * k as f32 / many.max(1) as f32;
+            let share = ((out - INNER) / (lies - INNER)).min(1.0);
+            // (Between two places it rests at as far as it is from them, and no two alike.)
+            let at = (share * RESTS as f32 - 0.8).clamp(0.0, (RESTS - 1) as f32);
+            let (i, part) = (at as usize, at.fract());
+            let high = thrown[i] + part * (thrown[(i + 1).min(RESTS - 1)] - thrown[i]);
+            let high = (THROWN * self.metre * high).min(THROWN_MOST) * (0.5 + 0.5 * (k as f32 * 2.4).sin());
+            let p = l.over(poses, 0, spot(share), self.ball * self.wide + high)?;
+            let over = (out - lies).max(0.0) * self.wide;
+            if over == 0.0 {
+                return Some(p);
+            }
+            let [x, y] = self.chain.along(1.0);
+            let gone = CLEAR * (1.0 - (-over / CLEAR).exp());
+            Some(add(p, [gone * x / lies, gone - over, -gone * y / lies]))
+        };
+        (0..=many).filter_map(bead).collect()
+    }
+
+    fn draw(&self, m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], thrown: [f32; RESTS]) {
+        let beads = self.beads(l, poses, thrown);
+        let r = self.ball * self.wide;
+        m.tube(&beads, 0.3 * r, 5, [0.31, 0.11, 0.94], BRUSHED, false);
+        let ball: Vec<[f32; 2]> = (0..=6).map(|k| (std::f32::consts::PI * k as f32 / 6.0).sin_cos()).map(|(s, c)| [r * s, -r * c]).collect();
+        for p in &beads {
+            m.turned(*p, [0.0, 1.0, 0.0], &ball, 10, POLISHED, true);
+        }
+    }
+}
+
 /// The contraption as `poses` have it, with what is placed on it. `moves`: what of
 /// that moves; `springs`: whether what holds its bodies up is drawn.
 pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[Handle], moves: Moves, springs: bool) -> Mesh {
@@ -791,6 +854,9 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
             }
             None => foot(&mut m, add(s.at, add(s.local(at[0], at[1]), [0.0, under, 0.0])), top),
         }
+    }
+    if let Some(chain) = Hung::of(c, l) {
+        chain.draw(&mut m, l, poses, moves.thrown);
     }
     for (h, beater) in with_beaters(c, handles, moves.dips) {
         placed(&mut m, l, poses, h, beater, moves.cone);
@@ -876,6 +942,9 @@ pub fn wires(c: &Contraption, l: &Layout, handles: &[Handle]) -> Vec<Vec<V3>> {
             }
             _ => out.push(vec![at(0.0, 0.5, 0.0), at(1.0, 0.5, 0.0)]),
         }
+    }
+    if let Some(chain) = Hung::of(c, l) {
+        out.push(chain.beads(l, &still, [0.0; RESTS]));
     }
     for (h, beater) in with_beaters(c, handles, [0.0; 2]) {
         let Some(foot) = l.over(&still, h.body, h.at, 0.0) else { continue };

@@ -5,6 +5,7 @@ use super::scene::{Beater, Layout, build, lands, under};
 use super::sim::{Feel, Motion, Sim};
 use super::*;
 use crate::ui::object3d::mesh::len;
+use soundcraft_dsp::plugins::contraption::chain::{Chain, LENGTHS};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::{Body, Hold as Held, Joint, Spot as Place};
 
@@ -371,4 +372,31 @@ fn the_farthest_microphones_fit_and_are_seen() {
     assert!(mesh.indices.len() > before);
     assert!(mesh.vertices.len() <= MAX_VERTICES && mesh.indices.len() <= MAX_INDICES, "{} {}", mesh.vertices.len(), mesh.indices.len());
     assert!(mesh.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).all(|x| x.is_finite())));
+}
+
+/// A chain lies on a cymbal, on no sheet; its links rise as they are thrown, and what is longer hangs under the rim.
+/// The finest and longest fits.
+#[test]
+fn a_chain_lies_on_a_cymbal_and_hangs_over_its_rim() {
+    let mut c =
+        Contraption { bodies: [Body { kind: Kind::Cymbal, ..PRESETS[1].contraption.bodies[0] }, Body::NONE, Body::NONE], ..Contraption::EMPTY };
+    let drawn = |c: &Contraption, high: f32| {
+        let moves = Moves { thrown: [high; RESTS], ..Moves::default() };
+        build(c, &Layout::of(c), &[Motion::default(); BODIES], &[], moves, false).vertices
+    };
+    let bare = drawn(&c, 0.0).len();
+    let lowest = |v: &[crate::ui::contraption3d::mesh::Vertex]| v.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
+    c.chain = Chain { on: true, length: LENGTHS[0], links: 0.0, weight: 0.0, ..Chain::NONE };
+    let short = drawn(&c, 0.0);
+    assert!(short.len() > bare);
+    c.chain.length = LENGTHS[1];
+    let long = drawn(&c, 0.0);
+    assert!(lowest(&long) < lowest(&short) - 0.1);
+    assert!(long.len() < MAX_VERTICES / 2 && long.iter().all(|v| v.pos.iter().chain(&v.normal).all(|x| x.is_finite())));
+    let height = |v: &[crate::ui::contraption3d::mesh::Vertex]| v[bare..].iter().map(|v| v.pos[1]).sum::<f32>();
+    assert!(height(&drawn(&c, 0.01)) > height(&long));
+    c.bodies[0].kind = Kind::Plate;
+    let sheet = drawn(&c, 0.0).len();
+    c.chain.on = false;
+    assert_eq!(drawn(&c, 0.0).len(), sheet);
 }

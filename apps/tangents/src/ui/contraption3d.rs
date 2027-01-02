@@ -57,7 +57,7 @@ pub use scene::Handle;
 use scene::{Beater, Layout, Moves};
 use sim::{Feel, Sim};
 use soundcraft_dsp::plugins::contraption::mics::Mics;
-use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, ContraptionReading, EXCITERS, Kind, SEEN};
+use soundcraft_dsp::plugins::contraption::{BODIES, Contraption, ContraptionReading, EXCITERS, Kind, RESTS, SEEN};
 use std::time::{Duration, Instant};
 use waves::Waves;
 
@@ -692,7 +692,8 @@ impl<M> View<'_, M> {
         if sim {
             state.sim.step(now, &feel);
         }
-        (camera || sim || state.waves.moving()).then(Action::request_redraw)
+        let rattles = sounds.chain.iter().any(|high| *high > 0.0);
+        (camera || sim || rattles || state.waves.moving()).then(Action::request_redraw)
     }
 
     fn mouse(&self, state: &mut State, e: &mouse::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Action<M>> {
@@ -776,7 +777,8 @@ impl<M> shader::Program<M> for View<'_, M> {
         let tamed = state.sim.bodies.map(|m| if self.calm { m.tamed(CALM) } else { m });
         let (poses, handles) = (&tamed, &self.handles);
         let from = scene::transducer(&l, poses, handles).filter(|_| state.waves.moving());
-        let moves = Moves { dips: state.sim.dips.map(|d| d.at), cone: state.waves.cone() };
+        let thrown = self.sounds.map_or([0.0; RESTS], |s| s.chain).map(|high| if self.calm { CALM * high } else { high });
+        let moves = Moves { dips: state.sim.dips.map(|d| d.at), cone: state.waves.cone(), thrown };
         let waves = from.map(|(at, r)| state.waves.floats(at, r)).unwrap_or_default();
         let held = if let Some(Hold::Air { grip, .. }) = state.hold { Some(grip) } else { state.over };
         let air = Holder::of(&self.contraption, &l).map(|h| (h, eye_of(cam, bounds.size()), held));
