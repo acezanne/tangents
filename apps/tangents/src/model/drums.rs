@@ -131,7 +131,8 @@ pub enum GutterZone {
 pub const AUDITION_W: f32 = 20.0;
 
 /// Width of the mute hotkeys' column at the margin's left edge (the track headers' and the canvas
-/// layers' too): clear of the lights under the fold chevrons.
+/// layers' too): clear of the lights under the fold chevrons. What it says ends before its end:
+/// see `app::mute_keys::MARK_END`.
 pub const KEY_W: f32 = 17.0;
 
 /// Which part of the gutter `x` (grid coordinates) is in; none right of the gutter. `key`: the

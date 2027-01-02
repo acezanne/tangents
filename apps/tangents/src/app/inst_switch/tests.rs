@@ -6,8 +6,9 @@
 //! built-in sampler, which the "plug-in" position also plays, stands in for one, and a plug-in's
 //! state is checked as the insert keeps it (its bytes), not as a plug-in reads it.
 
-use super::{InstMsg, POSITIONS, Pos, rows_for};
+use super::{InstMsg, POSITIONS, Pos, fold_for};
 use crate::app::midi::MidiMsg;
+use crate::app::panel::Fold;
 use crate::app::{Message, Projects, Tangents};
 use crate::model::matrix::{PerfKind, Slot, Source, Target, What};
 use crate::model::notes::NoteKey;
@@ -464,27 +465,17 @@ fn the_dormant_instruments_are_saved_and_opened_with_the_project() {
     let _ = MidiSetting::default();
 }
 
+/// Folded, one row with the chosen one in it, whichever it is; unfolded all of them, each once.
 #[test]
-fn the_seven_positions_share_two_lines_four_and_three() {
-    // What a build without the unfinished instruments shows (see `unfinished`); one with them
-    // has a line more.
-    let shown = |p: &&(Pos, &str, &str)| p.0.builtin().is_none_or(|id| crate::unfinished::offered_in(false, id));
-    let seven: Vec<&str> = POSITIONS.iter().filter(shown).map(|p| p.1).collect();
-    assert_eq!(seven.len(), 7);
+fn the_switch_is_one_row_that_unfolds() {
     let all: Vec<&str> = POSITIONS.iter().map(|p| p.1).collect();
-    assert_eq!(rows_for(&all), vec![3, 3, 3]);
-    assert_eq!(rows_for(&seven[..3]), vec![3], "three in one capsule");
-    assert_eq!(rows_for(&seven), vec![4, 3], "seven: four and three, the tg instruments but the newest on the first line");
-    assert_eq!(&seven[..5], ["tg-synth", "tg-mid", "tg-piano", "tg-noise", "tg-plate"]);
-    let mut eight = seven.clone();
-    eight.push("tg-strings");
-    assert_eq!(rows_for(&eight).iter().sum::<usize>(), 8);
-    assert!(rows_for(&eight).len() >= 2);
-    // Whatever the count, every option is laid out, none more than once.
-    for n in 1..=12 {
-        let labels: Vec<&str> = std::iter::repeat_n("tg-instrument", n).collect();
-        assert_eq!(rows_for(&labels).iter().sum::<usize>(), n, "{n}");
+    for active in 0..all.len() {
+        let Fold::Shut(shown) = fold_for(&all, active, false) else { panic!("{active}: folded") };
+        assert!(shown.contains(&active) && shown.len() > 1, "{active}: {shown:?}");
+        let Fold::Open(rows) = fold_for(&all, active, true) else { panic!("{active}: unfolded") };
+        assert!(rows.len() > 1 && rows.iter().sum::<usize>() == all.len(), "{active}: {rows:?}");
     }
+    assert!(matches!(fold_for(&all[..2], 0, false), Fold::All(_)), "nothing to unfold");
 }
 
 #[test]

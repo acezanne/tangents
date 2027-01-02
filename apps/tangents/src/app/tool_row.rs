@@ -145,8 +145,8 @@ impl Tangents {
     /// The row's top left in the window: its right edge on the panel's line (never left of
     /// the column), centred on the chord row's line.
     pub(super) fn tool_row_at(&self) -> (f32, f32) {
-        let line = TOP + self.key_panel_h() + self.events_slot_h();
-        ((self.panel_line() - ROW_W).max(0.0), line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
+        let line = TOP + self.key_panel_h() + self.chord_row_top();
+        ((self.panel_line() - ROW_W).max(0.0), line + ((self.chord_row_h() - ROW_H) / 2.0).round())
     }
 
     /// The selection's panel's top in the window: the column's, or under "audio to notes".
@@ -161,7 +161,7 @@ impl Tangents {
             return self.under_rail();
         }
         let pad = if self.events_slot_h() > 0.0 { super::events::PAD } else { 0.0 };
-        TOP + self.key_panel_h() + self.events_slot_h() + super::chords::ROW_H + pad
+        TOP + self.key_panel_h() + self.chord_row_top() + self.chord_row_h() + pad
     }
 
     /// The panel's top left in the window: its right edge on the line (never left of the

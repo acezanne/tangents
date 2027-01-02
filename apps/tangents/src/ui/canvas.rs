@@ -210,6 +210,8 @@ pub struct Canvas<'a> {
     pub bars: i64,
     /// The six bar buttons shown under their toggle.
     pub bars_open: bool,
+    /// How far down the bar buttons are moved (see `app::edge_handles::bars_shift`).
+    pub bars_shift: f32,
     pub scale: ScaleMap,
     pub head: Head,
     /// Every note the shapes render, at the pitch it sounds: a quiet layer under the shapes.
@@ -930,7 +932,7 @@ impl Canvas<'_> {
         if let Some(g) = self.grip_at(p, ctrl) {
             return Hover::Grid(g);
         }
-        match folding_hit(size, self.bars_open, p).filter(|_| self.wrap.is_none()) {
+        match folding_hit(size, self.bars_shift, self.bars_open, p).filter(|_| self.wrap.is_none()) {
             Some(TailHit::Toggle) => return Hover::BarsToggle,
             Some(TailHit::Step(step)) => return Hover::Bar(step),
             None => {}
@@ -1409,7 +1411,7 @@ impl Canvas<'_> {
         };
         // Hidden while a stroke goes on into the extension (where they would stand).
         if self.wrap.is_none() {
-            draw_folding_buttons(f, self.bars, size, self.bars_open, hot);
+            draw_folding_buttons(f, self.bars, (size, self.bars_shift), self.bars_open, hot);
         }
         crate::ui::region::dim(f, &self.time, (RULER_H, size.height), size.width);
         crate::ui::region::bar(f, &self.time, size.width);
@@ -1779,7 +1781,7 @@ impl canvas::Program<CanvasInput> for Canvas<'_> {
             // The bar buttons shown: a press anywhere but on them folds them (here or
             // elsewhere in the window: not taken, what is there takes it too).
             Event::Mouse(mouse::Event::ButtonPressed(_))
-                if self.bars_open && at.is_none_or(|p| folding_hit(size, true, p).is_none() || self.wrap.is_some()) =>
+                if self.bars_open && at.is_none_or(|p| folding_hit(size, self.bars_shift, true, p).is_none() || self.wrap.is_some()) =>
             {
                 Some(Action::publish(CanvasInput::BarsOpen(false)))
             }

@@ -155,3 +155,20 @@ fn an_added_drum_tracks_rows_and_a_reopened_project_keep_their_keys() {
     letter(&mut a, "m", key::Code::KeyM);
     assert!(a.muted_at(at) && !a.muted_at(MuteAt::Row(a.studio.base_drums.0, 0)));
 }
+
+/// The marks line up: empty ones and those of one key as wide as each other, a function key's
+/// within the column.
+#[test]
+fn marks_begin_together_and_end_clear_of_the_mute_ring() {
+    let w = |m: &Mark| theme::text_w_in(&m.words, m.size, fonts::mono());
+    let empty = mark(None);
+    for k in Hotkey::offered().into_iter().flatten() {
+        let m = mark(Some(k));
+        assert!(m.x == empty.x && m.x >= 0.0, "{}", m.words);
+        if m.words.len() == 3 {
+            assert!((w(&m) - w(&empty)).abs() < 0.1, "{}", m.words);
+        } else {
+            assert!(m.x + w(&m) <= KEY_W + 2.0, "{}: {}", m.words, m.x + w(&m));
+        }
+    }
+}

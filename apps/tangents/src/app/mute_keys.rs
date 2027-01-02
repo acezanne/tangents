@@ -11,9 +11,10 @@
 
 use super::context::{CtxMenu, MenuKind, Under, entry, hairline};
 use super::{Message, Tangents};
+use super::canvas_list::MARGIN_TOGGLE;
 use crate::model::drums::{HEADER_H, KEY_W, ROWS};
 use crate::model::mute_keys::{self, Hotkey, MuteAt};
-use crate::ui::menu;
+use crate::ui::{controls, fonts, menu};
 use crate::ui::theme::{self, TEXT_SM, Typeset as _};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Column, Row, button, column, container, space, stack, text, tooltip};
@@ -23,8 +24,13 @@ use std::time::Instant;
 
 /// The id of a mark's box (what the tests measure).
 pub const MARK_ID: &str = "mute-key.mark";
-/// The marks' text, where it fits [`KEY_W`].
-const MARK_SIZE: f32 = 9.0;
+/// The marks' text, where it fits.
+const MARK_SIZE: f32 = 8.5;
+/// Where a mark of one key ends in the margin: as far from the mute ring right of it as that is
+/// from the canvas list's solo.
+pub const MARK_END: f32 = theme::CHEVRON_X - controls::RING / 2.0 - (MARGIN_TOGGLE - controls::RING);
+/// A fixed-width bracket's air on its outer side, in ems.
+const BRACKET_AIR: f32 = 0.2;
 /// A key in the menu: its side and the gap between two.
 const PICK: f32 = 22.0;
 const PICK_GAP: f32 = 2.0;
@@ -45,17 +51,29 @@ fn msg(m: MuteKeyMsg) -> Message {
     Message::MuteKey(m)
 }
 
-/// The mark's words for `key`, and their size: smaller where they would not fit the column.
-pub fn mark(key: Option<Hotkey>) -> (String, f32) {
-    let s = key.map_or_else(|| "[ ]".to_string(), |k| format!("[{}]", k.label()));
-    let w = theme::text_w(&s, MARK_SIZE);
-    let size = MARK_SIZE * (KEY_W / w.max(1.0)).min(1.0);
-    (s, size)
+/// A mark: its words, their size, and where they begin from the margin's left edge.
+pub struct Mark {
+    pub words: String,
+    pub size: f32,
+    pub x: f32,
 }
 
-/// Its ink: an empty one recedes.
-pub fn mark_ink(key: Option<Hotkey>) -> Color {
-    if key.is_some() { theme::text_dim() } else { theme::fade(theme::text_faint(), 0.7) }
+/// The mark of `key`, in the fixed-width font: every one begins at the same place, those of one
+/// key (and the empty one) end on [`MARK_END`]; a function key's is smaller, within [`KEY_W`].
+pub fn mark(key: Option<Hotkey>) -> Mark {
+    let words = key.map_or_else(|| "[ ]".to_string(), |k| format!("[{}]", k.label()));
+    let w = |s: &str| theme::text_w_in(s, MARK_SIZE, fonts::mono());
+    let air = BRACKET_AIR * theme::sz(MARK_SIZE);
+    let one = w("[ ]").max(1.0);
+    let fits = (MARK_END / (one - air)).min(1.0);
+    let x = MARK_END - (one - air) * fits;
+    let size = MARK_SIZE * fits.min((KEY_W - x) / (w(&words) - air).max(1.0));
+    Mark { words, size, x }
+}
+
+/// A mark's ink: receding, with a key or without, but under the pointer (`hover`).
+pub fn mark_ink(hover: bool) -> Color {
+    if hover { theme::text() } else { theme::fade(theme::text_faint(), 0.7) }
 }
 
 impl Tangents {
@@ -182,13 +200,17 @@ impl Tangents {
     /// The mark of `at`, `h` high in the margin's first column.
     pub(super) fn mute_mark(&self, at: MuteAt, h: f32) -> Element<'_, Message> {
         let key = self.mute_key(at);
-        let (words, size) = mark(key);
-        let words = text(words).type_size(size).color(mark_ink(key)).wrapping(text::Wrapping::None);
-        let b = button(container(words).center(Length::Fill))
+        let m = mark(key);
+        let words = text(m.words).type_size(m.size).font(fonts::mono()).wrapping(text::Wrapping::None);
+        let style = theme::icon_button(false);
+        let b = button(container(words).padding(iced::Padding::ZERO.left(m.x)).center_y(Length::Fill).width(Length::Fill))
             .width(KEY_W)
             .height(h)
             .padding(0)
-            .style(theme::icon_button(false))
+            .style(move |t, status| {
+                let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style { text_color: mark_ink(hover), ..style(t, status) }
+            })
             .on_press(msg(MuteKeyMsg::Toggle(at)));
         let b = crate::ui::context_area::context_area(b, move |p| msg(MuteKeyMsg::Menu(at, p)));
         let tip = key.map_or_else(

@@ -410,10 +410,12 @@ impl DrumGrid<'_> {
         if self.row_h < NAMES_H || !self.map.sounds(row) {
             return;
         }
-        let key = self.mute_keys[row];
-        let (words, size) = crate::app::mute_keys::mark(key);
-        let color = if hover { theme::text() } else { crate::app::mute_keys::mark_ink(key) };
-        label(f, &words, Point::new(KEY_W / 2.0, y + self.row_h / 2.0 + 0.5), size, color, Alignment::Center);
+        let m = crate::app::mute_keys::mark(self.mute_keys[row]);
+        let at = Point::new(m.x, y + self.row_h / 2.0 + 0.5);
+        f.fill_text(canvas::Text {
+            font: crate::ui::fonts::mono(),
+            ..label_text(&m.words, at, m.size, crate::app::mute_keys::mark_ink(hover), Alignment::Left)
+        });
     }
 
     /// The hotkey the pointer is over.

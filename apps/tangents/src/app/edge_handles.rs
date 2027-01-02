@@ -12,7 +12,7 @@
 //!   The left one, like the = below, sits on the track headers' fold chevrons' axis
 //!   (`theme::CHEVRON_X` from the canvas' left), as the roll's buttons and the canvas list's
 //!   mute do.
-//! - **= left of the canvas**, under the ‖, both a little above the instruments' list with its
+//! - **= left of the canvas**, over the ‖, both a little above the instruments' list with its
 //!   rec button (see `canvas_list`; where a short canvas has no room over it for both the ‖ gives way,
 //!   the right one doing the same; then the =): dragging it up zooms the canvas in (taller line
 //!   spacing), down out, as the vertical slider in the corner does, but for the canvas alone: its
@@ -27,6 +27,7 @@ use crate::model::edge_zoom::{self, Grab, Side};
 use crate::model::notes::RULER_H;
 use crate::model::viewport::{Block, TAIL, Viewport};
 use crate::ui::edge_handle::{self, HandleInput, Lie};
+use crate::ui::piano_roll::folding_buttons;
 use crate::ui::theme;
 use iced::widget::{container, pin, stack, text, tooltip};
 use iced::{Element, Length, Size};
@@ -41,8 +42,9 @@ pub const CANVAS_V_MAX: f32 = 4.0;
 const CANVAS_V_PX: f32 = 160.0;
 /// The left handles (the ‖ and the =): centred, lines and hit areas, on the chevrons' axis.
 const LEFT_X: f32 = theme::CHEVRON_X;
-/// Between the left handles, and between them and the list under them.
+/// Between the left handles, and between them and the list (its rec button) under them.
 const LEFT_GAP: f32 = 4.0;
+pub const LIST_GAP: f32 = 8.0;
 /// The room the bar buttons keep over their label's middle, and under their toggle's (its half
 /// and a little).
 const LABEL_CLEAR: f32 = 9.0;
@@ -105,23 +107,58 @@ pub struct Spots {
 
 /// The handles' centres for a canvas from `top` `h` tall in a block `block`, the lanes under it
 /// `lanes_h` tall, the instruments' list reaching `list_h` up from its lower edge: on the left the
-/// = just over the list and the ‖ over it; the right ‖ level with the left one (clear of the bar
-/// buttons, which stay), the low one beside the middle of the lanes.
+/// ‖ just over the list and the = over it; the right ‖ level with the left one (the bar buttons
+/// step aside for it, see [`bars_shift`]; where they cannot, it does), the low one beside the
+/// middle of the lanes.
 pub fn spots(block: Block, top: f32, h: f32, lanes_h: f32, list_h: f32) -> Spots {
     let half = edge_handle::HIT_H / 2.0;
     let right_x = block.unit() + TAIL / 2.0;
     // The left ones, from the list up.
-    let low = top + h - list_h - LEFT_GAP - edge_handle::HIT_W / 2.0;
-    let upright = low - edge_handle::HIT_W / 2.0 - LEFT_GAP - half;
-    let canvas = (low - edge_handle::HIT_W / 2.0 >= top).then_some((LEFT_X, low));
-    let left = (upright - half >= top).then_some((LEFT_X, upright));
-    let (label, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h));
+    let lying = edge_handle::HIT_W / 2.0;
+    let foot = top + h - list_h - LIST_GAP;
+    let upright = top + upright_y(h, list_h);
+    let over = upright - half - LEFT_GAP - lying;
+    let both = over - lying >= top;
+    let left = both.then_some((LEFT_X, upright));
+    // (Alone, the = is in the ‖'s place.)
+    let low = if both { over } else { foot - lying };
+    let canvas = (low - lying >= top).then_some((LEFT_X, low));
+    let size = Size::new(block.width(), h);
+    let (label, toggle, _) = folding_buttons(size, bars_shift(size, list_h));
     // (In a short canvas the toggle is over its label.)
-    let over = top + (label.y - LABEL_CLEAR).min(toggle.y - TOGGLE_CLEAR) - half;
-    let under = top + (label.y + LABEL_CLEAR).max(toggle.y + TOGGLE_CLEAR) + half;
+    let (over, under) = clear_of(label.y, toggle.y);
+    let (over, under) = (top + over, top + under);
     let right_y = beside(upright.max(top + half), (over, under), (top + half, top + h - half));
     let right_low = (lanes_h >= edge_handle::HIT_H + 12.0).then(|| (right_x, top + h + lanes_h / 2.0));
     Spots { left, right: (right_x, right_y), right_low, canvas }
+}
+
+/// The left ‖'s middle from the canvas' top: just over the list.
+fn upright_y(h: f32, list_h: f32) -> f32 {
+    h - list_h - LIST_GAP - edge_handle::HIT_H / 2.0
+}
+
+/// A ‖'s middle at the lowest over the bar buttons' label and toggle, and at the highest under them.
+fn clear_of(label: f32, toggle: f32) -> (f32, f32) {
+    let half = edge_handle::HIT_H / 2.0;
+    ((label - LABEL_CLEAR).min(toggle - TOGGLE_CLEAR) - half, (label + LABEL_CLEAR).max(toggle + TOGGLE_CLEAR) + half)
+}
+
+/// How far down (up: less than 0) the bar buttons of a canvas `size` large move from the middle of
+/// its tail, so that the right ‖ can be level with the left one over a list `list_h` high: as
+/// little as clears it, none where all of them would not stay on the canvas.
+pub fn bars_shift(size: Size, list_h: f32) -> f32 {
+    let (label, toggle, six) = folding_buttons(size, 0.0);
+    let y = upright_y(size.height, list_h);
+    let (over, under) = clear_of(label.y, toggle.y);
+    if y <= over || y >= under || y < edge_handle::HIT_H / 2.0 {
+        return 0.0;
+    }
+    let ys = || six.iter().map(|b| b.1.y).chain([toggle.y]);
+    let first = ys().fold(label.y - LABEL_CLEAR, |m, y| m.min(y - TOGGLE_CLEAR));
+    let last = ys().fold(0.0, |m, y| f32::max(m, y + TOGGLE_CLEAR));
+    let fits = |by: &f32| first + by >= RULER_H && last + by <= size.height;
+    [y - under, y - over].into_iter().filter(fits).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)
 }
 
 /// `y`, or where that is between `over` and `under` the nearer of the two that is within `room`
@@ -138,6 +175,11 @@ fn beside(y: f32, (over, under): (f32, f32), room: (f32, f32)) -> f32 {
 }
 
 impl Tangents {
+    /// How far the canvas' bar buttons step aside now (see [`bars_shift`]).
+    pub(super) fn bars_shift(&self) -> f32 {
+        bars_shift(self.view.roll_size, self.canvas_list_h())
+    }
+
     fn total_beats(&self) -> f64 {
         self.studio.total_ticks() as f64 / TICKS_PER_QUARTER as f64
     }
@@ -268,7 +310,8 @@ impl Tangents {
         let left = s.left.filter(|at| clear(*at, Lie::Upright));
         let canvas = s.canvas.filter(|at| clear(*at, Lie::Lying));
         // (The bar buttons, shown over it, too.)
-        let six = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h)).2;
+        let size = Size::new(block.width(), h);
+        let six = folding_buttons(size, bars_shift(size, self.canvas_list_h())).2;
         let reach = edge_handle::HIT_H / 2.0 + TOGGLE_CLEAR;
         let covered = self.view.bars_open && six.iter().any(|(_, c)| (top + c.y - s.right.1).abs() < reach);
         let right = (clear(s.right, Lie::Upright) && !covered).then_some(s.right);

@@ -166,8 +166,6 @@ fn the_pads_are_gestures_and_a_double_click_puts_them_at_pink() {
 fn the_switch_has_its_entries_in_order_and_remembers_the_noise() {
     let labels: Vec<&str> = crate::app::inst_switch::POSITIONS.iter().map(|p| p.1).collect();
     assert_eq!(labels, ["tg-synth", "tg-mid", "tg-piano", "tg-noise", "tg-plate", "tg-pop", "tg-workshop", "plug-in", "off"]);
-    let rows = crate::app::inst_switch::rows_for(&labels);
-    assert_eq!(rows.iter().sum::<usize>(), labels.len(), "{rows:?}");
     let mut a = app();
     let t = a.studio.synth;
     let _ = a.update(Message::SynthPad(Which::NoiseColour, XyInput::Begin(Some((0.1, 0.9)))));

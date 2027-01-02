@@ -1187,15 +1187,7 @@ impl Tangents {
         };
         let mut r = row![container(list).width(Length::Fill)].align_y(Alignment::Start);
         if !matches!(fold, Fold::All(_)) {
-            let words = if open { "fewer" } else { "all of them" };
-            let chevron = chevron::fold(&key, open, 11.0, theme::text_dim());
-            let b = button(container(chevron).center(Length::Fill))
-                .width(LIST_CHEVRON_W)
-                .height(LIST_ROW_H)
-                .padding(0)
-                .style(theme::icon_button(false))
-                .on_press(mix(MixMsg::ToggleList(key)));
-            r = r.push(crate::ui::audio_header::tip(b.into(), words));
+            r = r.push(list_chevron(key, open));
         }
         Some(unfolding(fold_name, open, r.width(Length::Fill)))
     }
@@ -2610,11 +2602,23 @@ const INSPECTOR_CHROME: f32 = 40.0;
 /// The chosen drum pad's panel's own margins, inside those (see `rows::drum_pad_well`).
 const PAD_WELL_CHROME: f32 = 2.0 * theme::WELL_PAD;
 /// A one-row list's chevron (see `variation_switch_of`).
-const LIST_CHEVRON_W: f32 = 20.0;
+pub(super) const LIST_CHEVRON_W: f32 = 20.0;
 /// A [`controls::group`]'s height, about: one capsule row.
 const LIST_ROW_H: f32 = 20.0;
 /// The padding of a [`controls::group`]'s option (its words' inset).
 const GROUP_PAD_X: f32 = 9.0;
+
+/// The chevron at the end of one-row list `key`.
+pub(super) fn list_chevron<'a>(key: String, open: bool) -> Element<'a, Message> {
+    let chevron = chevron::fold(&key, open, 11.0, theme::text_dim());
+    let b = button(container(chevron).center(Length::Fill))
+        .width(LIST_CHEVRON_W)
+        .height(LIST_ROW_H)
+        .padding(0)
+        .style(theme::icon_button(false))
+        .on_press(mix(MixMsg::ToggleList(key)));
+    crate::ui::audio_header::tip(b.into(), if open { "fewer" } else { "all of them" })
+}
 
 /// How a one-row list shows: all of it fits one row (no chevron); folded, the options shown
 /// (the chosen one always among them); unfolded, its rows (options per capsule).
@@ -2629,14 +2633,19 @@ pub(super) enum Fold {
 /// first ones that fit; when the chosen one is past them, it takes the last place (so it is
 /// always shown, in its own order after the others).
 pub(super) fn variation_fold(labels: &[&str], active: usize, room: f32, open: bool) -> Fold {
+    one_row_fold(labels, GROUP_PAD_X, active, room, open)
+}
+
+/// [`variation_fold`] of options padded by `pad_x`.
+pub(super) fn one_row_fold(labels: &[&str], pad_x: f32, active: usize, room: f32, open: bool) -> Fold {
     let n = labels.len();
-    if controls::group_width(labels, GROUP_PAD_X) <= room {
+    if controls::group_width(labels, pad_x) <= room {
         return Fold::All(vec![n]);
     }
     if open {
-        return Fold::Open(controls::group_rows(labels, GROUP_PAD_X, room));
+        return Fold::Open(controls::group_rows(labels, pad_x, room));
     }
-    let fits = |shown: &[usize]| controls::group_width(&shown.iter().map(|&v| labels[v]).collect::<Vec<_>>(), GROUP_PAD_X) <= room;
+    let fits = |shown: &[usize]| controls::group_width(&shown.iter().map(|&v| labels[v]).collect::<Vec<_>>(), pad_x) <= room;
     let mut k = (1..=n).take_while(|&k| fits(&(0..k).collect::<Vec<_>>())).last().unwrap_or(1);
     loop {
         let shown: Vec<usize> = if active < k { (0..k).collect() } else { (0..k - 1).chain([active]).collect() };

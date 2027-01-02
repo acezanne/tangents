@@ -133,6 +133,12 @@ fn the_lane_and_the_parts_never_overlap() {
                     let parts_w = parts as f32 * (f.part + f.gap);
                     let what = format!("{room} {slots} {parts} {fixed}: {f:?}");
                     assert!(f.part >= PART_MIN && f.part <= PART_W, "{what}");
+                    // Folded: never wider, the parts never narrower.
+                    for words in [0.0, 60.0] {
+                        let c = f.compact(words, room, slots, parts, fixed);
+                        assert!(c.chord <= f.chord && c.part >= f.part && c.label != Label::Full, "{what}: {c:?}");
+                        assert!(c.width(slots, parts, fixed) <= f.width(slots, parts, fixed).max(room) + 0.5, "{what}: {c:?}");
+                    }
                     // While the room holds everyone's least, the row fits it.
                     let least = slots as f32 * (CHORD_MIN + 1.0) + parts as f32 * (PART_MIN + 1.0) + BETWEEN + fixed;
                     if room >= least {

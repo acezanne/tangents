@@ -974,7 +974,7 @@ pub fn fade(color: Color, alpha: f32) -> Color {
 
 /// A track header's row: its side padding, and its fold chevron's (a button, the icon this size).
 /// The drum grid's row LEDs sit under the chevron's centre ([`CHEVRON_X`]).
-pub const HEADER_PAD_X: f32 = 8.0;
+pub const HEADER_PAD_X: f32 = 11.0;
 pub const CHEVRON_PAD_X: f32 = 8.0;
 pub const CHEVRON: f32 = 13.0;
 /// Where a track header's fold chevron is centred, from the header's left.

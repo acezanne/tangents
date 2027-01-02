@@ -58,6 +58,8 @@ use std::time::{Duration, Instant};
 pub const LANE_H: f32 = 64.0;
 /// A part block's height (the chord blocks' too).
 pub const BLOCK_H: f32 = 28.0;
+/// The same over the folded matrix.
+pub const BLOCK_H_SHUT: f32 = 24.0;
 /// The ease of the time axis' rescaling (seconds), and the lane's sliding out.
 const EASE: f64 = 0.12;
 const OPEN: Duration = Duration::from_millis(200);
@@ -1198,7 +1200,7 @@ impl Tangents {
         let playing = self.parts_playing();
         let stop = button(container(icon(Icon::Reset, 11.0, theme::text_dim())).center(Length::Fill))
             .width(CANCEL_W)
-            .height(BLOCK_H)
+            .height(self.chord_block_h())
             .padding(0)
             .style(theme::icon_button(false))
             .on_press_maybe(playing.then_some(Message::Section(SectionMsg::Cancel)));
@@ -1251,7 +1253,7 @@ impl Tangents {
         let ink = if on { theme::text() } else { theme::text_dim() };
         let name = text(words).type_size(theme::CAPTION).color(ink).wrapping(text::Wrapping::None);
         let body = column![container(name).center_x(Length::Fill).height(Length::Fill).center_y(Length::Fill), strip].padding([2, 4]);
-        let b = button(body).width(w).height(BLOCK_H).padding(0).clip(true).style(theme::structure_block(on || coming, glow));
+        let b = button(body).width(w).height(self.chord_block_h()).padding(0).clip(true).style(theme::structure_block(on || coming, glow));
         let block = b.on_press_maybe((total > 0.0).then_some(Message::Section(SectionMsg::PlayStructure(s.id))));
         let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let what = format!("{} · {} · click plays it", s.name, super::super_structures::bars(total, bar));
@@ -1300,13 +1302,13 @@ impl Tangents {
         };
         let body = column![container(name).center_x(Length::Fill).height(Length::Fill).center_y(Length::Fill), strip].padding([2, 4]);
         let block: Element<'_, Message> = if renaming.is_some() {
-            container(body).width(w).height(BLOCK_H).style(move |t| {
+            container(body).width(w).height(self.chord_block_h()).style(move |t| {
                 let st = theme::chord_block(true, 1.0, tint)(t, button::Status::Active);
                 container::Style { background: st.background, border: st.border, ..container::Style::default() }
             })
             .into()
         } else {
-            let b = button(body).width(w).height(BLOCK_H).padding(0).style(theme::chord_block(on || coming, glow, tint)).on_press(Message::Section(SectionMsg::Play(id)));
+            let b = button(body).width(w).height(self.chord_block_h()).padding(0).style(theme::chord_block(on || coming, glow, tint)).on_press(Message::Section(SectionMsg::Play(id)));
             mouse_area(b).on_right_press(Message::Section(SectionMsg::Menu(id))).into()
         };
         let open = self.view.popup == Some(Popup::PartMenu(id));

@@ -10,7 +10,7 @@ Canvas and piano roll tracks have the switch [sound] in the tab [INSTRUMENT]. It
 | [plug-in] | A hosted instrument. See <#plug-ins:Plug-ins>.
 | [off] | No sound. Notes are still sent to MIDI out.
 
-Each position keeps its settings when another one is selected. Switching is one undo step. During playback, the new instrument sounds from the next note.
+The switch is one row; the arrow at its end shows all positions. Each position keeps its settings when another one is selected. Switching is one undo step. During playback, the new instrument sounds from the next note.
 
 == tg-synth | tg-synth
 tg-synth plays up to 16 notes at once. Two oscillators are mixed and go through a low-pass filter.

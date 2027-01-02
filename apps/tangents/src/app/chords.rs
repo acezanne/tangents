@@ -37,8 +37,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// The folded row's height: its chord and part blocks and a little air.
-pub const ROW_H: f32 = super::sections::BLOCK_H + 6.0;
+/// The air over and under the row's blocks, together.
+const AIR: f32 = 6.0;
+/// Between the events lane and the row, while that lane shows.
+const OVER: f32 = 6.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChordMsg {
@@ -678,7 +680,23 @@ impl Tangents {
 
     /// The field's height as laid out.
     pub(super) fn chords_h(&self) -> f32 {
-        ROW_H + self.events_slot_h() + self.chord_panel_h()
+        self.chord_row_top() + self.chord_row_h() + self.chord_panel_h()
+    }
+
+    /// The height of the row's chord and part blocks: a little lower with the matrix folded.
+    pub(super) fn chord_block_h(&self) -> f32 {
+        if self.chords.open { super::sections::BLOCK_H } else { super::sections::BLOCK_H_SHUT }
+    }
+
+    /// The row's height: its blocks and a little air.
+    pub(super) fn chord_row_h(&self) -> f32 {
+        self.chord_block_h() + AIR
+    }
+
+    /// Where the row begins in the field: under the events lane (or a take's), clear of it.
+    pub(super) fn chord_row_top(&self) -> f32 {
+        let lane = self.events_slot_h();
+        if lane > 0.0 { lane + OVER } else { 0.0 }
     }
 
     /// The scale the field shows: the active instrument's (moved with the modulation chosen, see
@@ -726,7 +744,7 @@ impl Tangents {
         (room, room + crate::model::viewport::TAIL / 2.0)
     }
 
-    /// The chord lane's blocks (see `model::sections::lane`): half the grid shared by off and the
+    /// The unfolded chord lane's blocks (see `model::sections::lane`): half the grid shared by off and the
     /// chords unless crowded. In scratchpad mode there are as many places as the key's chords at
     /// least, so the chord panel's matrix (whose columns sit under the lane's blocks) keeps its
     /// columns whatever the lane shows.
@@ -736,6 +754,17 @@ impl Tangents {
         let parts = self.projects.meta.sections.len() + self.projects.meta.structures.len();
         let fixed = if self.parts_playing() { super::sections::CANCEL_W } else { 0.0 };
         crate::model::sections::lane(self.chord_room(), n.max(degrees) + 1, parts, fixed)
+    }
+
+    /// The blocks as the lane shows them now: [`Self::lane_fit`]'s over the unfolded matrix; folded,
+    /// close together at the left, each as wide as the widest of `words` needs.
+    fn lane_fit_now(&self, words: &[String], parts: usize, fixed: f32) -> crate::model::sections::Fit {
+        let fit = self.lane_fit();
+        if self.chords.open {
+            return fit;
+        }
+        let widest = words.iter().map(|w| theme::text_w(w, theme::TEXT_SM)).fold(0.0, f32::max);
+        fit.compact(widest + 10.0, self.chord_room(), words.len() + 1, parts, fixed)
     }
 
     /// The chord field: one row, the events lane (or a take's) over it (the chord panel,
@@ -748,7 +777,8 @@ impl Tangents {
     pub(super) fn chord_field(&self) -> Element<'_, Message> {
         let field = &self.projects.meta.chords;
         let msg = Message::Chords;
-        let Some(scale) = self.chord_scale() else { return space().height(ROW_H).into() };
+        let row_h = self.chord_row_h();
+        let Some(scale) = self.chord_scale() else { return space().height(self.chord_row_top() + row_h).into() };
         let pending = self.chords_pending();
         // A quiet pulse while the chosen chord waits for its beat or bar.
         let glow = if pending { self.pending_pulse() } else { 1.0 };
@@ -762,7 +792,13 @@ impl Tangents {
         let parts = self.projects.meta.sections.len() + self.projects.meta.structures.len();
         let fixed = if self.parts_playing() { super::sections::CANCEL_W } else { 0.0 };
         let (room, _) = self.chord_row_geometry();
-        let fit = self.lane_fit();
+        let (key_root, key_mode) = self.panel_key();
+        let words: Vec<String> = if scratch {
+            pad.iter().map(|a| a.numeral(&scale).unwrap_or_else(|| a.name_in(key_root, &key_mode))).collect()
+        } else {
+            (0..scale.len()).map(|d| scale.numeral(d)).collect()
+        };
+        let fit = self.lane_fit_now(&words, parts, fixed);
         let label_for = |numeral: String, name: String, root: Option<iced::Color>| -> Element<'_, Message> {
             match fit.label {
                 Label::Full => row![
@@ -779,13 +815,11 @@ impl Tangents {
         // One chord at a time: off, then the chords, a block each.
         let mut chords_row = Row::new().spacing(fit.gap).align_y(Alignment::Center);
         let off_on = sounding.is_none();
-        let off_label: Element<'_, Message> = if fit.label == Label::None { space().into() } else { text("off").type_size(theme::CAPTION).into() };
-        let size = (fit.chord, super::sections::BLOCK_H);
-        chords_row = chords_row.push(block(off_label, off_on, 1.0, Some(theme::text_dim()), Vec::new(), size, msg(ChordMsg::Pick(None))));
+        let size = (fit.chord, self.chord_block_h());
+        chords_row = chords_row.push(off_block(fit.label != Label::None, off_on, size, msg(ChordMsg::Pick(None))));
         if scratch {
             let chosen = sounding.and_then(|p| p.abs.as_ref());
             let voicing = field.voicing;
-            let (key_root, key_mode) = self.panel_key();
             for a in pad {
                 let on = chosen == Some(a);
                 let root = tint(a.root);
@@ -870,18 +904,19 @@ impl Tangents {
         let blocks = row![self.pickable(chords_part.into()), space().width(Length::Fill), space().width(crate::model::sections::BETWEEN), parts_row]
             .align_y(Alignment::Center)
             .width(room)
-            .height(ROW_H);
+            .height(row_h);
         let tail = crate::model::viewport::TAIL;
         // The lane's mode toggle at the tail's left, right of the row; the chevron on its middle.
         let ends = iced::widget::stack![
-            container(self.lane_toggle()).align_left(tail).center_y(ROW_H),
-            container(chevron).center_x(tail).center_y(ROW_H)
+            container(self.lane_toggle()).align_left(tail).center_y(row_h),
+            container(chevron).center_x(tail).center_y(row_h)
         ]
         .width(tail)
-        .height(ROW_H);
-        let top = row![blocks, ends].align_y(Alignment::Center).height(ROW_H);
+        .height(row_h);
+        let top = row![blocks, ends].align_y(Alignment::Center).height(row_h);
         // The events lane over the row (a chord take's lane in its place while one runs).
-        column![self.events_slot(room), top].into()
+        let over = self.chord_row_top() - self.events_slot_h();
+        column![self.events_slot(room), space().height(over), top].into()
     }
 
     /// The lane's mode toggle, right of the chord row (at the tail's left, beside the chevron):
@@ -1052,6 +1087,19 @@ pub(super) fn block_body<'a>(label: Element<'a, Message>, on: bool, glow: f32, t
 /// strength); a button pressing `press`.
 pub(super) fn block<'a>(label: Element<'a, Message>, on: bool, glow: f32, tint: Option<iced::Color>, inks: Vec<iced::Color>, size: (f32, f32), press: Message) -> Element<'a, Message> {
     super::context::object(button(block_body(label, on, glow, tint, inks)).width(size.0).height(size.1).padding(0).style(theme::chord_block(on, glow, tint)).on_press(press))
+}
+
+/// The lane's "off" (`named`: there is room for the word): a block as quiet as the others when it
+/// is what is chosen too, only its word and its bar brighter then.
+fn off_block<'a>(named: bool, on: bool, size: (f32, f32), press: Message) -> Element<'a, Message> {
+    let word: Element<'a, Message> = if named { text("off").type_size(theme::CAPTION).into() } else { space().into() };
+    let tint = Some(theme::text_dim());
+    let style = theme::chord_block(false, 1.0, tint);
+    let b = button(block_body(word, on, 0.75, tint, Vec::new())).width(size.0).height(size.1).padding(0).style(move |t, status| {
+        let quiet = style(t, status);
+        button::Style { text_color: if on { theme::text() } else { quiet.text_color }, ..quiet }
+    });
+    super::context::object(b.on_press(press))
 }
 
 /// The same block as a plain container, for a `mouse_area` to drive (the chord panel's, which

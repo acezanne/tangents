@@ -649,12 +649,12 @@ mod tests {
             let _ = look.app.update(Message::SetEditor(crate::state::Editor::Canvas));
             look.settle(&[]);
             let (ox, oy) = look.app.canvas_origin();
-            let (_, toggle, six) = folding_buttons(look.app.view.roll_size);
+            let (_, toggle, six) = folding_buttons(look.app.view.roll_size, look.app.bars_shift());
             let at = |p: iced::Point| format!("click={},{}", ox + p.x, oy + p.y);
             // Where a button is now (the tail follows the grid's end as the bars change).
             let now = |look: &crate::look::Look, s: BarStep| {
                 let (ox, oy) = look.app.canvas_origin();
-                let c = folding_buttons(look.app.view.roll_size).2.iter().find(|b| b.0 == s).unwrap().1;
+                let c = folding_buttons(look.app.view.roll_size, look.app.bars_shift()).2.iter().find(|b| b.0 == s).unwrap().1;
                 format!("click={},{}", ox + c.x, oy + c.y)
             };
             for (_, c) in six {
@@ -676,7 +676,7 @@ mod tests {
             assert_eq!(look.app.studio.bars(), bars + 1, "{size}: −1");
             // Pressed again: folded; escape and a press elsewhere fold them too.
             let (ox, oy) = look.app.canvas_origin();
-            let toggle = folding_buttons(look.app.view.roll_size).1;
+            let toggle = folding_buttons(look.app.view.roll_size, look.app.bars_shift()).1;
             let at = |p: iced::Point| format!("click={},{}", ox + p.x, oy + p.y);
             look.step(&at(toggle)).unwrap();
             assert!(!look.app.view.bars_open, "{size}: the toggle folds them");

@@ -11,8 +11,8 @@
 //! solo (rings in the mixer's mute and solo colours, a filled dot while on: the mixer's own, an
 //! undo step each): mute on the track headers' fold chevrons' axis (`theme::CHEVRON_X` from the
 //! canvas' left), solo beside it, the rest of the margin's keyboard (`ui::play_strip`) left
-//! free to play ([`MARGIN_END`]); left of mute the row's mute hotkey (see `mute_keys`). Then, on the canvas, where the grid begins: the colour dot (a
-//! click as on the name), the eye (hide: its shapes and note marks are not drawn nor
+//! free to play ([`MARGIN_END`]); left of mute the row's mute hotkey (see `mute_keys`). Then, on
+//! the canvas, where the grid begins: the colour dot (a click as on the name), the eye (hide: its shapes and note marks are not drawn nor
 //! picked, it still sounds; hidden, the eye struck through in the accent) and the lock (its
 //! shapes cannot be selected, moved, cut or erased, drawn receded; locked, the shackle closed
 //! and the padlock in the accent), both view settings kept per instrument in the tangents
@@ -86,6 +86,8 @@ const LINE: f32 = 1.3;
 const NAME_PAD: f32 = 2.0;
 /// The room under the list.
 const FOOT: f32 = 6.0;
+/// Between the rec button and the list under it.
+const REC_GAP: f32 = 8.0;
 /// A row's toggles' side, and the glyph in it.
 const TOGGLE: f32 = 20.0;
 const GLYPH: f32 = 15.0;
@@ -313,15 +315,14 @@ impl Tangents {
             col = col.push(r);
         }
         let rec = container(self.sing_button()).center_x(MARGIN_TOGGLE).center_y(TOGGLE).id(iced::advanced::widget::Id::new(REC_ID));
-        let col = iced::widget::column![container(rec).padding(Padding { left: MARGIN_X, ..Padding::ZERO }), super::context::object(col)];
+        let col = iced::widget::column![container(rec).padding(Padding { left: MARGIN_X, bottom: REC_GAP, ..Padding::ZERO }), super::context::object(col)];
         // From the canvas' left edge on (the mute hotkeys' column, then the margin's others).
         let pad = Padding { bottom: FOOT + self.canvas_grip_h(), ..Padding::ZERO };
         Some(container(col).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
     }
 
     /// How far up from the canvas' lower edge the list reaches with the rec button over it (none:
-    /// nothing listed), as
-    /// [`Tangents::canvas_list`] lays it out.
+    /// nothing listed), as [`Tangents::canvas_list`] lays it out.
     pub(super) fn canvas_list_h(&self) -> f32 {
         let insts = self.studio.instruments();
         if self.view.editor != crate::state::Editor::Canvas || insts.is_empty() {
@@ -338,7 +339,7 @@ impl Tangents {
         };
         let picking = insts.iter().any(|x| self.pick_sends_to(x.track));
         let curves = if self.curve_count() > 0 { row } else { 0.0 };
-        TOGGLE + groups + rows(insts.len(), if picking { insts.len() } else { MOST }) + curves + FOOT + self.canvas_grip_h()
+        TOGGLE + REC_GAP + groups + rows(insts.len(), if picking { insts.len() } else { MOST }) + curves + FOOT + self.canvas_grip_h()
     }
 
     /// The modulation curves' row (none while there are none): a dotted wave in the curve
