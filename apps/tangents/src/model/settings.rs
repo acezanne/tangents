@@ -523,6 +523,9 @@ pub struct MidiRec {
     /// `app::sing`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub audio: bool,
+    /// What a piano roll's take snaps to, from MIDI or the audio input (off: as played).
+    #[serde(skip_serializing_if = "Quant::is_off")]
+    pub quantize: Quant,
     /// How the audio input is heard as notes, there and on the canvas.
     #[serde(skip_serializing_if = "Sing::is_default")]
     pub sing: Sing,
@@ -540,11 +543,78 @@ pub struct Sing {
     pub octave: Option<i8>,
     /// The level a note is struck at (dBFS).
     pub gate_db: i32,
+    /// What the notes drawn on the canvas snap to (a piano roll's take: `MidiRec::quantize`).
+    pub quantize: Quant,
+    /// The notes sound while they come in (off: they are only written down).
+    pub hear: bool,
 }
 
 impl Default for Sing {
     fn default() -> Self {
-        Sing { channel: 0, bass: false, octave: None, gate_db: -36 }
+        Sing { channel: 0, bass: false, octave: None, gate_db: -36, quantize: Quant::Grid, hear: true }
+    }
+}
+
+/// What played notes snap to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quant {
+    /// Nothing: as played.
+    #[default]
+    Off,
+    /// The track's grid.
+    Grid,
+    Quarter,
+    Eighth,
+    EighthTriplet,
+    Sixteenth,
+    SixteenthTriplet,
+    ThirtySecond,
+}
+
+impl Quant {
+    const ALL: [Quant; 8] = [
+        Quant::Off,
+        Quant::Grid,
+        Quant::Quarter,
+        Quant::Eighth,
+        Quant::EighthTriplet,
+        Quant::Sixteenth,
+        Quant::SixteenthTriplet,
+        Quant::ThirtySecond,
+    ];
+
+    fn is_off(&self) -> bool {
+        *self == Quant::Off
+    }
+
+    /// The grid it is, on a track whose own is `own` (none: off).
+    pub fn grid(self, own: crate::model::grid::Grid) -> Option<crate::model::grid::Grid> {
+        let (den, triplet) = match self {
+            Quant::Off => return None,
+            Quant::Grid => return Some(own),
+            Quant::Quarter => (4, false),
+            Quant::Eighth => (8, false),
+            Quant::EighthTriplet => (8, true),
+            Quant::Sixteenth => (16, false),
+            Quant::SixteenthTriplet => (16, true),
+            Quant::ThirtySecond => (32, false),
+        };
+        Some(crate::model::grid::Grid { den, triplet })
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Quant::Off => "off".into(),
+            Quant::Grid => "grid".into(),
+            q => q.grid(crate::model::grid::Grid::default()).map(crate::model::grid::Grid::label).unwrap_or_default(),
+        }
+    }
+
+    /// The next one (`up`) or the one before, if there is one.
+    pub fn stepped(self, up: bool) -> Option<Quant> {
+        let i = Quant::ALL.iter().position(|q| *q == self)?;
+        Quant::ALL.get(if up { i + 1 } else { i.checked_sub(1)? }).copied()
     }
 }
 

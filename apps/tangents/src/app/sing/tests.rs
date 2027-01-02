@@ -173,3 +173,37 @@ fn another_input_takes_the_take_over() {
     let _ = r.a.update(Message::OnRoll(t.0, crate::app::roll_tracks::RollMsg::Input(None)));
     assert!(!r.a.sing.listening() && r.a.roll_rec.take.is_some());
 }
+
+/// Off, the line is drawn and not heard; switched off while a note sounds, that one ends.
+#[test]
+fn live_notes_off_are_drawn_and_not_heard() {
+    let mut r = canvas(synth(&[(0.3, 0.6, 60.0, 0.5), (1.1, 0.4, 63.0, 0.5)], 2.0, RATE, true));
+    let t = r.a.studio.instruments()[r.a.studio.active].track.0;
+    r.sing_to(0.6);
+    assert_eq!(sounding(&r.a), [60]);
+    let _ = r.a.update(Message::Sing(SingMsg::Hear(t, false)));
+    assert!(sounding(&r.a).is_empty());
+    r.sing_to(1.3);
+    assert!(sounding(&r.a).is_empty());
+    assert_eq!(r.sung().iter().map(|n| n.pitch).collect::<Vec<_>>(), [60, 63]);
+}
+
+/// The canvas' quantize: on the grid to begin with, a grid of its own, or off, where it was sung.
+#[test]
+fn what_is_kept_is_on_the_grid_chosen_or_on_none() {
+    use crate::model::settings::Quant;
+    for (q, step) in [(Quant::Grid, 240), (Quant::Quarter, 960), (Quant::Off, 1)] {
+        let mut r = canvas(synth(&[(0.57, 0.5, 60.0, 0.5)], 1.6, RATE, true));
+        let t = r.a.studio.instruments()[r.a.studio.active].track;
+        r.a.set_midi_rec(t, |m| m.sing.quantize = q);
+        r.sing_to(1.5);
+        let sung = r.sung()[0];
+        let _ = r.a.update(Message::AutoTab);
+        let got: Vec<_> = r.a.studio.rendered().into_iter().map(|n| n.key).collect();
+        assert_eq!(got.len(), 1, "{q:?}: {got:?}");
+        assert_eq!(got[0].start % step, 0, "{q:?}");
+        if q == Quant::Off {
+            assert_eq!((got[0].start, got[0].start + got[0].length), (sung.from, sung.to.unwrap()));
+        }
+    }
+}

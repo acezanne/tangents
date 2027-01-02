@@ -14,7 +14,8 @@
 //!   played, repeated across the part or once (the lane's "repeat"; see
 //!   `model::rec_take::overdub`).
 //!
-//! The notes keep the timing they were played with (no quantise); snapping to the scale or
+//! The notes keep the timing they were played with, or snap to the grid "quantize" says as the
+//! piece is placed (the lane shows them as played, and another choice places it again). Snapping to the scale or
 //! the chord, the track keeps the pitches heard. Its chord role is for playback only: following the
 //! chords, it plays the take moved to them as it does any note. The events are the engine's record pass
 //! (`MidiFeed::begin_pass` → `capture_midi` on the audio thread → `take_recorded`), stamped
@@ -32,7 +33,8 @@ use crate::model::rec_take;
 use crate::model::settings::{self, MidiRec};
 use crate::ui::controls;
 use crate::ui::theme;
-use iced::widget::{column, container, row};
+use crate::ui::theme::Typeset as _;
+use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length};
 use soundcraft_engine::io::MidiTakeEvent;
 use soundcraft_engine::model::TrackId;
@@ -49,6 +51,8 @@ pub enum RollRecMsg {
     Toggle(u64),
     /// Add (true) or replace.
     Add(u64, bool),
+    /// What the take snaps to (see `settings::Quant`), one on (true) or back.
+    Quantize(u64, bool),
     /// A drum track's timing: hard on the grid (true) or as played (see `app::drum_record`).
     Grid(u64, bool),
 }
@@ -127,6 +131,10 @@ impl Tangents {
             RollRecMsg::Add(t, add) => {
                 self.set_midi_rec(TrackId(t), |r| r.add = add);
                 self.rec_lane_add(TrackId(t), add);
+            }
+            RollRecMsg::Quantize(t, up) => {
+                self.set_midi_rec(TrackId(t), |r| r.quantize = r.quantize.stepped(up).unwrap_or(r.quantize));
+                self.rec_lane_again(TrackId(t));
             }
             RollRecMsg::Grid(t, grid) => {
                 self.set_midi_rec(TrackId(t), |r| r.drum_grid = grid);
@@ -393,6 +401,9 @@ impl Tangents {
         let over = add && l <= p;
         let (base, window) = if over { (from + (s0 - anchor).rem_euclid(p), (from, from + p)) } else { (0, (0, l)) };
         self.unwarp(t, &mut new, (s0, l), (base, window));
+        if let Some(g) = self.midi_rec_of(t).quantize.grid(self.grid_of(t)) {
+            new = rec_take::quantized(&new, g.steps_in(self.studio.ticks_per_bar()));
+        }
         let as_part = |s: &rec_take::Shaped| (s.len != total || s.anchor != 0).then_some(settings::Part { len: s.len, from: 0, window: s.len, anchor: s.anchor });
         // (The part, the notes going, the notes coming.)
         let (part, gone, notes) = if !add {
@@ -490,7 +501,12 @@ impl Tangents {
         let mode = controls::group(vec![("replace".into(), !add, add.then(|| m(false))), ("add".into(), add, (!add).then(|| m(true)))]);
         let mode = crate::ui::audio_header::tip(mode, "replace mutes the track's notes while it records; add keeps them playing and merges the take in");
         let words = self.rec_words(t, self.roll_rec.note.as_deref());
-        let first = row![label("input"), self.input_chooser(t, true), mode, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
+        let q = self.midi_rec_of(t).quantize;
+        let to = |up: bool| q.stepped(up).map(|_| Message::RollRec(RollRecMsg::Quantize(id, up)));
+        let quantize = controls::stepper(q.label(), 40.0, to(false), to(true));
+        let quantize = crate::ui::audio_header::tip(quantize, "what the take's notes snap to: nothing, the track's grid, or a grid of its own");
+        let quantize = row![text("quantize").type_size(theme::CAPTION).color(theme::text_dim()), quantize].spacing(4).align_y(Alignment::Center);
+        let first = row![label("input"), self.input_chooser(t, true), mode, quantize, words].spacing(12).align_y(Alignment::Center).height(HELPER_ROW_H);
         let sung = self.roll_sings(t).then(|| self.sing_row(t, theme::track_ink(self.roll_color(t))));
         let body = column![first].push(sung).push(self.rec_lane_view(t)).spacing(HELPER_GAP).padding([HELPER_PAD, 10.0]).width(Length::Fill);
         container(body).height(self.roll_helper_h(t)).width(Length::Fill).clip(true).style(theme::secondary_card).into()

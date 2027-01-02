@@ -6,7 +6,7 @@ use crate::extract::retune;
 const R: u32 = 48_000;
 
 fn set(bass: bool) -> Set {
-    Set { bass, octave: None, gate_db: -28.0, scale: None, root: 60 }
+    Set { bass, octave: None, gate_db: -28.0, scale: None }
 }
 
 /// `x` come in by blocks of a small device buffer, read every quarter second: what it played and
@@ -68,12 +68,11 @@ fn a_note_sounds_before_it_could_be_read_and_every_one_ends() {
 }
 
 #[test]
-fn in_doubt_the_root_plays_and_silence_plays_nothing() {
+fn nothing_sounds_without_a_pitch() {
     let mut nz = crate::extract::drums::tests::Noise(3);
     // A breath: loud, no pitch.
     let breath: Vec<f32> = (0..R as usize).map(|i| if (9_600..19_200).contains(&i) { 0.4 * nz.next() } else { 0.0 }).collect();
-    let (acts, _) = listen(&breath, Set { root: 58, ..set(false) });
-    assert!(matches!(acts.first(), Some((_, Act::On { pitch: 58, .. }))), "{acts:?}");
+    assert!(listen(&breath, set(false)).0.is_empty());
     let hiss: Vec<f32> = (0..R as usize).map(|_| 0.002 * nz.next()).collect();
     let (acts, l) = listen(&hiss, set(false));
     assert!(acts.is_empty() && l.notes().is_empty() && !l.unread());

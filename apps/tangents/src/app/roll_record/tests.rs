@@ -171,6 +171,33 @@ fn replacing_mutes_the_notes_while_it_records_and_the_piece_becomes_the_part_in_
     assert_eq!(r.a.settings_of(r.t).part, None);
 }
 
+/// The take snaps to what "quantize" says as it is placed: another choice places it again, and
+/// off is as it was played.
+#[test]
+fn a_take_is_quantized_as_chosen_and_again() {
+    let mut r = rig(false);
+    let (bar, q) = (r.bar, r.q);
+    // Notes a little late and a little early, in the loop's bar 2.
+    let hair = bar / 100;
+    r.start(0);
+    for at in [bar / 2, bar, bar * 3 / 2, 2 * bar - 1] {
+        r.to(at);
+    }
+    let on = bar + bar / 4;
+    let p = vec![r.ev(on + hair, true, 60), r.ev(on + bar / 4 - hair, false, 60), r.ev(on + bar / 4 - hair, true, 64), r.ev(on + bar / 2, false, 64)];
+    r.stop(p);
+    let played = r.notes();
+    let off = |n: &[(i64, u8, i64)]| n.iter().filter(|n| n.0 % (q / 4) != 0).count();
+    assert_eq!((played.len(), off(&played)), (2, 2), "{played:?}");
+    let t = r.t.0;
+    let _ = r.a.update(Message::RollRec(RollRecMsg::Quantize(t, true)));
+    let on_grid = r.notes();
+    assert_eq!(on_grid.iter().map(|n| (n.1, n.2)).collect::<Vec<_>>(), [(60, q), (64, q)]);
+    assert_eq!(off(&on_grid), 0, "{on_grid:?}");
+    let _ = r.a.update(Message::RollRec(RollRecMsg::Quantize(t, false)));
+    assert_eq!(r.notes(), played);
+}
+
 #[test]
 fn adding_keeps_the_notes_playing_and_a_longer_piece_repeats_the_part_into_it() {
     let mut r = rig(true);

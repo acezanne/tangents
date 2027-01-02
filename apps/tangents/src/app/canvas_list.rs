@@ -31,7 +31,7 @@
 //! Groups, while there are any, are the topmost rows.
 //!
 //! Over them all, in the margin on mute's axis, a rec button: the instrument in front played
-//! from the audio input, its small panel over it while it listens (see `sing`).
+//! from the audio input, its panel in the margin while it listens (see `sing`).
 //!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
 //! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
@@ -310,12 +310,6 @@ impl Tangents {
         }
         let rec = container(self.sing_button()).center_x(MARGIN_TOGGLE).center_y(TOGGLE).id(iced::advanced::widget::Id::new(REC_ID));
         let col = iced::widget::column![rec, super::context::object(col)];
-        // (The panel first in a column always there: the tree keeps its shape.)
-        let panel = match self.sing_panel() {
-            Some(p) => container(p).padding(Padding { bottom: 4.0, ..Padding::ZERO }),
-            None => container(iced::widget::space()),
-        };
-        let col = Column::new().push(panel).push(col);
         // From the margin's columns on (see the module notes).
         let pad = Padding { left: MARGIN_X, bottom: FOOT + self.canvas_grip_h(), ..Padding::ZERO };
         Some(container(col).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())

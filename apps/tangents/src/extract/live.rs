@@ -4,10 +4,10 @@
 //! Two readings of the same audio:
 //!
 //! - **The quick one** ([`Listener::push`]) plays along: a note is struck when the level comes
-//!   over the gate, as soon as a window as short as the range allows agrees on a pitch, and in
-//!   doubt (no pitch after [`DOUBT`], a consonant, a breath) at the root near middle c. It is
-//!   then corrected without a break: the next pitch on, the last one off. Early rather than
-//!   right: what it plays is snapped to the scale, so a wrong guess is a note of it.
+//!   over the gate and sounds once its pitch is known: windows as short as the range allows
+//!   agree on one that stays where it is ([`STEADY`]), so a slide into a note, a consonant or a
+//!   breath sounds nothing. Where the pitch then moves it follows without a break: the next
+//!   pitch on, the last one off.
 //! - **The second one** ([`Listener::read`]) is the extraction of "extract melody to shape" and
 //!   "extract bass to canvas" itself ([`super::melody`], [`super::bass`]) on all that came in,
 //!   its level and pitch tracks kept from one reading to the next, so that reading again costs
@@ -23,9 +23,9 @@ use crate::model::render::ScaleMap;
 
 /// The level's and the quick pitch's step (seconds).
 const STEP: f64 = 0.0025;
-/// How long a struck note waits for a pitch before it sounds at the root (seconds): a melody's,
-/// a bass line's.
-const DOUBT: [f64; 2] = [0.020, 0.040];
+/// A struck note sounds once its pitch has stayed within [`STILL`] semitones for this many steps.
+const STEADY: usize = 8;
+const STILL: f64 = 0.15;
 /// How fast the level falls (the time to 1/e, seconds): a melody's, a bass line's.
 const FALL: [f64; 2] = [0.012, 0.022];
 /// A note ends this far under the gate, or under its loudest (dB).
@@ -74,8 +74,6 @@ pub struct Set {
     pub gate_db: f32,
     /// What the notes snap to (none: the nearest semitone).
     pub scale: Option<ScaleMap>,
-    /// What sounds in doubt.
-    pub root: u8,
 }
 
 impl Set {
@@ -89,12 +87,6 @@ impl Set {
             None => m.round().clamp(0.0, 127.0) as u8,
         }
     }
-}
-
-/// The pitch of `root` (0..12) nearest middle c.
-pub fn root_near_middle_c(root: u8) -> u8 {
-    let r = root % 12;
-    if r > 6 { 48 + r } else { 60 + r }
 }
 
 /// What the quick reading plays.
@@ -118,9 +110,10 @@ struct Sounding {
     /// The level came over the gate here.
     struck: u64,
     peak: f32,
-    /// What sounds (none: still waiting for a pitch), and its pitch as sung (none: in doubt).
-    pitch: Option<u8>,
-    sung: Option<f64>,
+    /// What sounds and its pitch as sung (none: still waiting for a pitch).
+    pitch: Option<(u8, f64)>,
+    /// While it waits: the pitch the windows have stayed at, and for how many steps.
+    steady: Option<(f64, usize)>,
     /// The pitch the last windows agree on instead, and how many.
     next: Option<(u8, usize)>,
 }
@@ -299,29 +292,22 @@ impl Listener {
         let guess = self.guess(s.struck);
         match s.pitch {
             None => {
-                if let Some(m) = guess {
-                    self.sound(&mut s, Some(m), out);
-                } else if since >= self.samples(DOUBT[self.set.kind()]) {
-                    self.sound(&mut s, None, out);
+                s.steady = guess.map(|m| s.steady.filter(|k| (m - k.0).abs() < STILL).map_or((m, 1), |k| (k.0, k.1 + 1)));
+                if let Some(m) = guess.filter(|_| s.steady.is_some_and(|k| k.1 >= STEADY)) {
+                    self.sound(&mut s, m, out);
                 }
             }
-            Some(now) => {
-                let moved = guess.filter(|m| s.sung.is_none_or(|was| (m - was).abs() > MOVED)).map(|m| (m, self.place(m)));
+            Some((now, sung)) => {
+                let moved = guess.filter(|m| (m - sung).abs() > MOVED).map(|m| (m, self.place(m)));
                 match moved {
                     Some((m, p)) if p != now => {
                         let n = s.next.filter(|n| n.0 == p).map_or(1, |n| n.1 + 1);
                         s.next = Some((p, n));
-                        let need = match s.sung {
-                            None => 1,
-                            Some(_) if p.abs_diff(now).is_multiple_of(12) => AGREE_OCTAVE,
-                            Some(_) => AGREE,
-                        };
-                        if n >= need {
-                            self.sound(&mut s, Some(m), out);
+                        if n >= if p.abs_diff(now).is_multiple_of(12) { AGREE_OCTAVE } else { AGREE } {
+                            self.sound(&mut s, m, out);
                         }
                     }
-                    // In doubt it guessed right.
-                    Some((m, _)) => (s.sung, s.next) = (Some(m), None),
+                    Some((m, _)) => (s.pitch, s.next) = (Some((now, m)), None),
                     None => s.next = None,
                 }
             }
@@ -331,7 +317,7 @@ impl Listener {
 
     fn strike(&mut self) {
         self.shift = self.shift_next.take().or(self.shift);
-        self.sounding = Some(Sounding { struck: self.now, peak: db(self.level), pitch: None, sung: None, next: None });
+        self.sounding = Some(Sounding { struck: self.now, peak: db(self.level), pitch: None, steady: None, next: None });
         self.spans.push((self.now, None));
     }
 
@@ -354,20 +340,19 @@ impl Listener {
         set.snap(m + shift - self.tuning)
     }
 
-    /// The note sounds at sung pitch `m` from now on (none: in doubt), what it sounded at before
-    /// let go after.
-    fn sound(&mut self, s: &mut Sounding, m: Option<f64>, out: &mut Vec<Act>) {
-        let pitch = m.map_or(self.set.root, |m| self.place(m));
+    /// The note sounds at sung pitch `m` from now on, what it sounded at before let go after.
+    fn sound(&mut self, s: &mut Sounding, m: f64, out: &mut Vec<Act>) {
+        let pitch = self.place(m);
         // (From the gate to the loudest there is.)
         let velocity = (100.0 + (s.peak + 12.0) * 1.5).clamp(50.0, 120.0) as u8;
         out.push(Act::On { pitch, velocity });
         let from = if s.pitch.is_some() { self.now } else { s.struck };
-        if let Some(was) = s.pitch {
+        if let Some((was, _)) = s.pitch {
             out.push(Act::Off { pitch: was });
             self.end_draft();
         }
         self.drafts.push(Heard { from, to: None, pitch, velocity });
-        (s.pitch, s.sung, s.next) = (Some(pitch), m, None);
+        (s.pitch, s.next) = (Some((pitch, m)), None);
     }
 
     fn end_draft(&mut self) {
@@ -378,7 +363,7 @@ impl Listener {
     }
 
     fn silence(&mut self, s: &Sounding, out: &mut Vec<Act>) {
-        if let Some(pitch) = s.pitch {
+        if let Some((pitch, _)) = s.pitch {
             out.push(Act::Off { pitch });
             self.end_draft();
         }

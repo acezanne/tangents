@@ -2,9 +2,9 @@
 //! one note at a time (the hearing itself is `crate::extract::live`).
 //!
 //! **On the canvas** it is played as the margin is (see `margin_play`): the rec button over the
-//! list's mute and solo opens a small panel and listens, playback starting if it was stopped.
-//! What is heard sounds at once on the instrument in front, snapped to its scale (in doubt the
-//! scale's root near middle c: early before right), and while the arrangement plays it is drawn
+//! list's mute and solo opens a panel in the margin and listens, playback starting if it was stopped.
+//! What is heard sounds on the instrument in front as soon as its pitch is known, snapped to its
+//! scale ("live notes" off: it is only written down), and while the arrangement plays it is drawn
 //! as the round's ghost. A moment later the second reading, the extraction's own, slides those
 //! notes to where they were sung and to the pitches they had; tab keeps them, escape lets them
 //! go. The button again stops listening; the ghost stays.
@@ -22,8 +22,10 @@
 //! singer heard the beat, however long it took to find its pitch. What the input hears of the
 //! speakers it takes for notes too: the panel says so.
 
+use super::shape_panel::{PANEL_PAD, PANEL_W, STACK_H, TRACK_H, line_row, stack_row};
+use super::tips::ROW_GAP;
 use super::{Message, Tangents};
-use crate::extract::live::{self, Act, Heard, Listener, Set};
+use crate::extract::live::{Act, Heard, Listener, Set};
 use crate::model::margin_play::Played;
 use crate::model::mix::{DB_LOW, Meter};
 use crate::model::rec_take;
@@ -32,7 +34,7 @@ use crate::ui::controls;
 use crate::ui::fader::{self, Fader};
 use crate::ui::knob::KnobInput;
 use crate::ui::theme::{self, Typeset as _};
-use iced::widget::{column, container, opaque, row, space, text};
+use iced::widget::{column, container, opaque, pin, row, space, text};
 use iced::{Alignment, Element, Length, Padding};
 use soundcraft_engine::model::TrackId;
 use soundcraft_playback::clock;
@@ -61,6 +63,10 @@ pub enum SingMsg {
     /// A bass line (true) or a lead.
     Bass(u64, bool),
     Octave(u64, Option<i8>),
+    /// What the canvas' notes snap to, one on or back.
+    Quantize(u64, bool),
+    /// The notes sound while they come in.
+    Hear(u64, bool),
     Gate(u64, KnobInput),
     /// A piano roll instrument records the audio input (true) or its MIDI input.
     Input(u64, bool),
@@ -92,6 +98,9 @@ struct Work {
     plays: Box<dyn Fn(&[u8]) + Send>,
     /// 1-based.
     channel: u8,
+    /// Whether the notes sound, and those that do now.
+    hear: bool,
+    down: Vec<u8>,
     read_at: u64,
     out: Arc<Mutex<Out>>,
     wakes: Option<super::wake::Waker>,
@@ -120,13 +129,29 @@ impl Work {
         }
     }
 
-    fn play(&self, acts: &[Act]) {
+    fn play(&mut self, acts: &[Act]) {
         let status = |kind: u8| kind | (self.channel.clamp(1, 16) - 1);
         for a in acts {
             match *a {
-                Act::On { pitch, velocity } => (self.plays)(&[status(0x90), pitch & 0x7f, velocity.clamp(1, 127)]),
-                Act::Off { pitch } => (self.plays)(&[status(0x80), pitch & 0x7f, 0]),
+                Act::On { pitch, velocity } if self.hear => {
+                    (self.plays)(&[status(0x90), pitch & 0x7f, velocity.clamp(1, 127)]);
+                    self.down.push(pitch);
+                }
+                Act::Off { pitch } if self.down.contains(&pitch) => {
+                    (self.plays)(&[status(0x80), pitch & 0x7f, 0]);
+                    self.down.retain(|p| *p != pitch);
+                }
+                _ => {}
             }
+        }
+    }
+
+    /// Plays on `channel` from now on, or nothing: what sounds there ends.
+    fn route(&mut self, channel: u8, hear: bool) {
+        if (self.channel, self.hear) != (channel, hear) {
+            let acts: Vec<Act> = self.down.iter().map(|p| Act::Off { pitch: *p }).collect();
+            self.play(&acts);
+            (self.channel, self.hear) = (channel, hear);
         }
     }
 
@@ -166,7 +191,7 @@ struct On {
     quit: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     /// What the worker was told last.
-    told: (Set, u8),
+    told: (Set, u8, bool),
 }
 
 impl On {
@@ -303,6 +328,8 @@ impl Tangents {
             }
             SingMsg::Bass(t, bass) => self.set_midi_rec(TrackId(t), |r| r.sing.bass = bass),
             SingMsg::Octave(t, o) => self.set_midi_rec(TrackId(t), |r| r.sing.octave = o),
+            SingMsg::Quantize(t, up) => self.set_midi_rec(TrackId(t), |r| r.sing.quantize = r.sing.quantize.stepped(up).unwrap_or(r.sing.quantize)),
+            SingMsg::Hear(t, on) => self.set_midi_rec(TrackId(t), |r| r.sing.hear = on),
             SingMsg::Gate(t, input) => self.sing_gate(TrackId(t), input),
             SingMsg::Input(t, audio) => self.roll_hears_audio(TrackId(t), audio),
         }
@@ -332,16 +359,15 @@ impl Tangents {
     }
 
     /// How the input is heard for track `t`, and the channel its notes go out on.
-    fn sing_set(&self, who: For, t: TrackId) -> (Set, u8) {
+    fn sing_set(&self, who: For, t: TrackId) -> (Set, u8, bool) {
         let s = self.sing_of(t);
         // The canvas' scale; a piano roll's own snap is made on the way to its instrument.
         let scale = match who {
             For::Canvas => Some(self.inst_scale(self.studio.active)),
             For::Roll(_) => None,
         };
-        let root = scale.as_ref().map_or_else(|| self.heard_key(t).0, |s| s.root);
-        let set = Set { bass: s.bass, octave: s.octave, gate_db: s.gate_db as f32, scale, root: live::root_near_middle_c(root) };
-        (set, self.studio.audition_channel(t))
+        let set = Set { bass: s.bass, octave: s.octave, gate_db: s.gate_db as f32, scale };
+        (set, self.studio.audition_channel(t), s.hear)
     }
 
     /// Listens for `who`, playing track `t`'s instrument.
@@ -364,6 +390,8 @@ impl Tangents {
             hears: Listener::new(tap.rate, told.0.clone()),
             plays: Box::new(self.audition.sender()),
             channel: told.1,
+            hear: told.2,
+            down: Vec::new(),
             read_at: 0,
             out: Arc::clone(&out),
             wakes: (!self.sing.inline).then(|| self.wake.waker()),
@@ -431,10 +459,7 @@ impl Tangents {
         if told != on.told || t != was {
             {
                 let mut w = on.work();
-                if w.channel != told.1 {
-                    w.hush();
-                    w.channel = told.1;
-                }
+                w.route(told.1, told.2);
                 w.hears.change(told.0.clone());
             }
             if let Some(on) = &mut self.sing.on {
@@ -625,51 +650,57 @@ fn one_at_a_time(notes: &mut [Played]) {
 
 // ---- what it looks like -------------------------------------------------------------------------
 
-/// The panel's width, and its labels'.
-const PANEL_W: f32 = 268.0;
-const LABEL_W: f32 = 44.0;
-/// The gate's fader's length.
+/// The panel's height: its padding, a line, the kinds, four rows, the gate, the hint's two lines
+/// and the gaps between them.
+pub const PANEL_H: f32 = 2.0 * PANEL_PAD + LINE_H + KIND_H + 4.0 * LINE_H + STACK_H + HINT_H + 7.0 * ROW_GAP;
+const LINE_H: f32 = 22.0;
+const KIND_H: f32 = 26.0;
+const HINT_H: f32 = 32.0;
+/// The gate's fader's length in a piano roll's helper.
 const GATE_W: f32 = 112.0;
+/// The steppers' words' width.
+const WORD_W: f32 = 38.0;
 
 /// Track `t`'s controls.
 struct Controls<'a> {
     kind: Element<'a, Message>,
     input: Element<'a, Message>,
     octave: Element<'a, Message>,
-    gate: Element<'a, Message>,
+    hear: Element<'a, Message>,
 }
 
 impl Tangents {
-    fn sing_controls(&self, t: TrackId, color: iced::Color) -> Controls<'_> {
+    fn sing_controls(&self, t: TrackId) -> Controls<'_> {
+        use crate::ui::audio_header::tip;
         let (id, s) = (t.0, self.sing_of(t));
         let m = |m: SingMsg| Some(Message::Sing(m));
         let kind = controls::group(vec![("lead".into(), !s.bass, m(SingMsg::Bass(id, false))), ("bass".into(), s.bass, m(SingMsg::Bass(id, true)))]);
-        let kind = crate::ui::audio_header::tip(kind, "what is sung or played: a lead is heard sooner, bass reaches lower");
+        let kind = tip(kind, "what is sung or played: a lead is heard sooner, bass reaches lower");
         let n = self.input_channels().max(1);
         let channel = s.channel.min(n - 1);
         let input = controls::stepper(
             format!("in {}", channel + 1),
-            46.0,
+            WORD_W,
             m(SingMsg::Channel(id, false)).filter(|_| channel > 0),
             m(SingMsg::Channel(id, true)).filter(|_| channel + 1 < n),
         );
-        let octaves = OCTAVES.into_iter().map(|o| {
-            (o.map_or_else(|| "auto".into(), |o| if o > 0 { format!("+{o}") } else { o.to_string() }), s.octave == o, m(SingMsg::Octave(id, o)))
-        });
-        let octave = controls::group_padded(octaves.collect(), [2.0, 6.0]);
-        let octave = crate::ui::audio_header::tip(octave, "octaves up or down; auto puts a bass line in c2-b2 and leaves a lead as it is");
-        let words = format!("{} db", s.gate_db);
-        let mut gate = Fader::new(gate_travel(s.gate_db), words.clone());
-        (gate.color, gate.width, gate.height, gate.horizontal) = (color, GATE_W, super::audio_view::HELPER_ROW_H, true);
+        let at = OCTAVES.iter().position(|o| *o == s.octave).unwrap_or(0);
+        let to = |i: Option<usize>| i.and_then(|i| OCTAVES.get(i)).and_then(|o| m(SingMsg::Octave(id, *o)));
+        let words = s.octave.map_or_else(|| "auto".into(), |o| if o > 0 { format!("+{o}") } else { o.to_string() });
+        let octave = controls::stepper(words, WORD_W, to(at.checked_sub(1)), to(Some(at + 1)));
+        let octave = tip(octave, "octaves up or down; auto puts a bass line in c2-b2 and leaves a lead as it is");
+        let hear = controls::toggle("live notes", s.hear, m(SingMsg::Hear(id, !s.hear)));
+        let hear = tip(hear, "the notes sound while you sing or play; off, they are only written down");
+        Controls { kind, input, octave, hear }
+    }
+
+    fn sing_gate_fader(&self, t: TrackId, color: iced::Color, w: f32) -> Element<'_, Message> {
+        let (id, db) = (t.0, self.sing_of(t).gate_db);
+        let mut gate = Fader::new(gate_travel(db), format!("{db} db"));
+        (gate.color, gate.width, gate.height, gate.horizontal) = (color, w, TRACK_H, true);
         gate.meter = Some(self.sing.meter);
-        let gate = row![
-            fader::view(gate, move |i| Message::Sing(SingMsg::Gate(id, i))),
-            container(text(words).type_size(theme::CAPTION).color(theme::text_dim())).width(38)
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center);
-        let gate = crate::ui::audio_header::tip(gate.into(), "a note is struck where the input comes over this level");
-        Controls { kind, input, octave, gate }
+        let gate = fader::view(gate, move |i| Message::Sing(SingMsg::Gate(id, i)));
+        crate::ui::audio_header::tip(gate, "a note is struck where the input comes over this level")
     }
 
     /// The canvas' rec button, for the margin over the list's mute and solo.
@@ -681,43 +712,68 @@ impl Tangents {
         crate::ui::audio_header::tip(b, if on { "stop listening" } else { "audio to notes: sing or play the instrument in front" })
     }
 
-    /// The canvas' small panel while it listens.
-    pub(super) fn sing_panel(&self) -> Option<Element<'_, Message>> {
-        let t = self.sing.on.as_ref().filter(|o| o.who == For::Canvas)?.track;
+    /// Whether the canvas' panel shows (while it listens, on the main screen).
+    pub(super) fn sing_panel_shown(&self) -> bool {
+        self.sing.on_canvas() && self.view.editor == crate::state::Editor::Canvas && self.sess.arr.is_none() && self.sess.page.is_none()
+    }
+
+    /// The canvas' panel as a layer over the window, at the top of the column in the canvas'
+    /// margin where a selection's panel stands (that one is under it, see `tool_row`).
+    pub(super) fn sing_layer(&self) -> Element<'_, Message> {
+        let Some(t) = self.sing.on.as_ref().filter(|_| self.sing_panel_shown()).map(|o| o.track) else { return space().into() };
+        let (x, y) = ((self.panel_line() - PANEL_W).max(0.0), self.column_top());
+        pin(opaque(self.sing_panel(t))).x(x).y(y).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn sing_panel(&self, t: TrackId) -> Element<'_, Message> {
         let color = self.inst_inks().get(self.studio.active).copied().unwrap_or_else(theme::text);
-        let c = self.sing_controls(t, color);
-        let label = |name: &'static str| container(text(name).type_size(theme::CAPTION).color(theme::text_dim())).width(LABEL_W);
+        let (c, s) = (self.sing_controls(t), self.sing_of(t));
+        let words = |w: &'static str, ink: iced::Color| text(w).type_size(theme::CAPTION).color(ink);
+        let to = |up: bool| s.quantize.stepped(up).map(|_| Message::Sing(SingMsg::Quantize(t.0, up)));
+        let quantize = controls::stepper(s.quantize.label(), WORD_W, to(false), to(true));
+        let quantize = crate::ui::audio_header::tip(quantize, "what the notes drawn snap to: nothing, the instrument's grid, or a grid of their own");
+        let gate = self.sing_gate_fader(t, color, PANEL_W - 2.0 * PANEL_PAD);
         let body = column![
-            row![label("input"), c.input, space().width(Length::Fill), c.kind].spacing(6).align_y(Alignment::Center),
-            row![label("octave"), c.octave].spacing(6).align_y(Alignment::Center),
-            row![label("gate"), c.gate].spacing(6).align_y(Alignment::Center),
-            text("use headphones: it hears the speakers too").type_size(theme::CAPTION).color(theme::text_faint()),
+            container(words("audio to notes", theme::text())).height(LINE_H).align_y(Alignment::Center),
+            container(c.kind).height(KIND_H).align_y(Alignment::Center),
+            line_row("input", c.input, LINE_H),
+            line_row("octave", c.octave, LINE_H),
+            line_row("quantize", quantize, LINE_H),
+            stack_row("gate", gate, Some(format!("{} db", s.gate_db)), STACK_H),
+            container(c.hear).height(LINE_H).align_y(Alignment::Center),
+            container(words("use headphones: it hears the speakers too", theme::text_faint())).height(HINT_H).clip(true),
         ]
-        .spacing(6);
-        Some(opaque(container(body).padding([8, 10]).width(PANEL_W).style(theme::popover)))
+        .spacing(ROW_GAP);
+        container(body).padding(PANEL_PAD).width(PANEL_W).height(PANEL_H).style(theme::popover).into()
     }
 
     /// The row a piano roll's recording helper has for the audio input.
     pub(super) fn sing_row(&self, t: TrackId, color: iced::Color) -> Element<'_, Message> {
-        let c = self.sing_controls(t, color);
-        let name = |s: &'static str| text(s).type_size(theme::CAPTION).color(theme::text_dim());
-        container(row![c.input, c.kind, name("octave"), c.octave, name("gate"), c.gate].spacing(8).align_y(Alignment::Center))
-            .padding(Padding { left: 76.0, ..Padding::ZERO })
-            .height(super::audio_view::HELPER_ROW_H)
-            .align_y(Alignment::Center)
-            .clip(true)
-            .into()
+        let (c, db) = (self.sing_controls(t), self.sing_of(t).gate_db);
+        let name = |s: String| text(s).type_size(theme::CAPTION).color(theme::text_dim());
+        let gate = self.sing_gate_fader(t, color, GATE_W);
+        container(
+            row![c.input, c.kind, name("octave".into()), c.octave, c.hear, name("gate".into()), gate, name(format!("{db} db"))]
+                .spacing(8)
+                .align_y(Alignment::Center),
+        )
+        .padding(Padding { left: 76.0, ..Padding::ZERO })
+        .height(super::audio_view::HELPER_ROW_H)
+        .align_y(Alignment::Center)
+        .clip(true)
+        .into()
     }
 }
 
 impl Tangents {
     /// A screenshot of it (`msg=sing:<what>`): `canvas` (a line sung over the arrangement's first
     /// bars, its ghost and the panel) or `roll` (a piano roll's helper recording it), made up on
-    /// a detached input; `-bass` after either: a bass line.
+    /// a detached input; `-bass` after either: a bass line. `kept`: the line kept as it was sung,
+    /// on no grid, its shapes selected.
     pub(super) fn look_sing(&mut self, what: &str) -> bool {
         let (what, bass) = what.strip_suffix("-bass").map_or((what, false), |w| (w, true));
         let roll = match what {
-            "canvas" => false,
+            "canvas" | "kept" => false,
             "roll" => true,
             _ => return false,
         };
@@ -734,6 +790,10 @@ impl Tangents {
         self.sync();
         self.sing.inline = true;
         self.set_midi_rec(t, |r| (r.audio, r.sing.bass) = (roll, bass));
+        let kept = what == "kept";
+        if kept {
+            self.set_midi_rec(t, |r| r.sing.quantize = settings::Quant::Off);
+        }
         let rate = 48_000;
         self.use_recorder(soundcraft_playback::record::Recorder::detached(rate, 2));
         let beat_ns = 60e9 / self.studio.bpm();
@@ -753,7 +813,7 @@ impl Tangents {
         let down = if bass { 24.0 } else { 0.0 };
         let step = rate as usize / 50;
         let (mut phase, mut at) = (0.0f64, 0usize);
-        while (at as f64) * 1e9 / f64::from(rate) < 5.3 * beat_ns {
+        while (at as f64) * 1e9 / f64::from(rate) < if kept { 7.0 } else { 5.3 } * beat_ns {
             let data: Vec<f32> = (at..at + step)
                 .flat_map(|i| {
                     let b = i as f64 * 1e9 / f64::from(rate) / beat_ns;
@@ -780,6 +840,10 @@ impl Tangents {
                 self.shot_play = Some(tick);
                 self.strip_follow();
             }
+        }
+        if kept {
+            self.set_canvas_tool(crate::state::CanvasTool::Select);
+            self.strip_tab();
         }
         self.sync();
         self.sing.listening()

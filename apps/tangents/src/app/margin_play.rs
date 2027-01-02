@@ -471,9 +471,18 @@ impl Tangents {
         let scale = self.inst_scale(r.inst);
         let (total, bar, grid) = (self.studio.total_ticks(), self.studio.ticks_per_bar(), self.grid_of(inst));
         let (notes, strikes) = mp::repeats_joined(&r.notes, &r.strikes, bar);
-        let lines = mp::lines(&notes).into_iter().chain((!r.sung.is_empty()).then(|| r.sung.clone()));
-        let shapes = lines.flat_map(|l| mp::shapes_of(&mp::placed(&l, steps, total, now), r.inst, &scale));
+        let shapes = mp::lines(&notes).into_iter().flat_map(|l| mp::shapes_of(&mp::placed(&l, steps, total, now), r.inst, &scale));
         let mut out = self.shapes_from_notes(shapes.collect(), &scale, steps);
+        // What was sung, on the grid chosen for it or on none.
+        out.extend(match self.midi_rec_of(inst).sing.quantize.grid(grid) {
+            Some(g) => {
+                let steps = g.steps_in(bar);
+                let mut sung = mp::shapes_of(&mp::placed(&r.sung, steps, total, now), r.inst, &scale);
+                sung.iter_mut().filter(|_| g != grid).for_each(|s| s.grid = Some(g.label()));
+                self.shapes_from_notes(sung, &scale, steps)
+            }
+            None => mp::free_shapes_of(&mp::placed_free(&r.sung, total, now), r.inst, &scale, !self.look.prefs.shapes_as_steps),
+        });
         let place = jam::Place { inst: r.inst, scale: &scale, from: 0, len: total, total, bar, grids: [grid; 2] };
         out.extend(jam::repeat_shapes(&strikes, &place, |s, steps| self.shapes_from_notes(s, &scale, steps)));
         out
