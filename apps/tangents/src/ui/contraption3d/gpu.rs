@@ -49,8 +49,9 @@ impl Default for Aura {
 /// What the surfaces are lit by and mirror, beside the studio.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
-    /// Sheets: the middle of the top, half the length and the width, the thickness, the surface.
-    pub sheets: Vec<([f32; 3], [f32; 3], f32)>,
+    /// Sheets: the middle of the top; half the length and the width, the thickness, and how high it is arched
+    /// (0: flat; any: round, its middle then the rim's); the surface.
+    pub sheets: Vec<([f32; 3], [f32; 4], f32)>,
     /// What is placed on them: from here to there, so thick, of this surface.
     pub solids: Vec<([f32; 3], [f32; 3], f32, f32)>,
     /// The floor's height, and how dark the shadow on it is.
@@ -65,14 +66,15 @@ impl Scene {
         let mut f: Vec<f32> = Vec::with_capacity(SCENE_FLOATS);
         let (sheets, solids) = (self.sheets.len().min(SHEETS), self.solids.len().min(SOLIDS));
         let a = &self.aura;
+        let arch = self.sheets.iter().map(|s| s.1[3]).fold(0.0, f32::max);
         f.extend([sheets as f32, solids as f32, a.amount, scale]);
         for r in [a.about, a.bar] {
             f.extend([r.center_x(), r.center_y(), 0.5 * r.width, 0.5 * r.height].map(|v| v * scale));
         }
         f.extend([a.room.x, a.room.y, a.room.x + a.room.width, a.room.y + a.room.height].map(|v| v * scale));
-        f.extend([a.back[0], a.back[1], a.back[2], 0.0, self.ground[0], self.ground[1], 0.0, 0.0]);
+        f.extend([a.back[0], a.back[1], a.back[2], arch, self.ground[0], self.ground[1], 0.0, 0.0]);
         for (at, half, part) in &self.sheets[..sheets] {
-            f.extend([at[0], at[1], at[2], *part, half[0], half[1], half[2], 0.0]);
+            f.extend([at[0], at[1], at[2], *part, half[0], half[1], half[2], half[3]]);
         }
         f.resize(4 * (6 + 2 * SHEETS), 0.0);
         for (a, b, r, part) in &self.solids[..solids] {

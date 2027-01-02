@@ -22,6 +22,7 @@ pub mod note_links;
 pub mod chevron;
 pub mod chop;
 pub mod code;
+pub mod cymbal_curves;
 pub mod color_picker;
 pub mod context_area;
 pub mod fx_chain;

@@ -19,7 +19,10 @@ use super::sim::{BUMPS, Motion};
 use crate::ui::object3d::mesh::{cross, dot, len};
 use crate::ui::place_pad::Mark;
 use crate::ui::pop3d::scene::{MAX_LIFT, MAX_TILT, Pose, Sight, V3, WIRE_R, WIRE_SIDES, add, bend, coil, scale, sub, unit};
-use soundcraft_dsp::plugins::contraption::{BODIES, Body, Contraption, Hold, Kind, MATERIALS, Stuff, Way};
+use soundcraft_dsp::plugins::contraption::chain::{Chain, INNER};
+use soundcraft_dsp::plugins::contraption::cymbal::on_it;
+use soundcraft_dsp::plugins::contraption::formed::{Curve, Formed, THINNEST};
+use soundcraft_dsp::plugins::contraption::{BODIES, Body, Contraption, Hold, Kind, MATERIALS, RESTS, Stuff, Way};
 use std::f32::consts::TAU;
 
 /// How far a spring to the ground reaches down, and the farthest a spring holds two bodies apart.
@@ -62,6 +65,45 @@ pub fn looks_like(s: &Stuff) -> usize {
     (0..MATERIALS.len()).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0)
 }
 
+/// A cymbal's form as it is drawn, all in shares of its radius but `thick` (of its thickness): its top stands on 0 at
+/// its lowest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Profile {
+    middle: Curve,
+    thick: Curve,
+    /// What the curve says at the lowest of the top, how much higher its highest is, and how far under 0 its under side
+    /// goes.
+    low: f32,
+    arch: f32,
+    under: f32,
+}
+
+impl Profile {
+    /// `f` drawn on a cymbal whose thickness is `thin` of its radius.
+    fn of(f: &Formed, thin: f32) -> Profile {
+        let (_, thick, _) = f.curves();
+        // (The offset counts in thicknesses, so it is drawn as much larger than it is as they are.)
+        let middle = Curve::of(&f.out, &std::array::from_fn(|i| 0.01 * f.shape[i] + thin * f.offset[i]));
+        let mut p = Profile { middle, thick, low: 0.0, arch: 0.0, under: 0.0 };
+        let (mut low, mut high, mut under) = (f32::MAX, f32::MIN, f32::MAX);
+        for k in 0..=100 {
+            let r = k as f32 / 100.0;
+            let (top, deep) = (p.top(r, thin), thin * p.thick(r));
+            (low, high, under) = (low.min(top), high.max(top), under.min(top - deep));
+        }
+        (p.low, p.arch, p.under) = (low, high - low, low - under);
+        p
+    }
+
+    fn thick(&self, r: f32) -> f32 {
+        self.thick.value(r).max(THINNEST as f32)
+    }
+
+    fn top(&self, r: f32, thin: f32) -> f32 {
+        self.middle.value(r) + 0.5 * thin * self.thick(r) - self.low
+    }
+}
+
 /// One body as drawn at rest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
@@ -76,6 +118,8 @@ pub struct Shape {
     pub stuff: usize,
     /// How far in from the corners its springs stand.
     pub springs: f32,
+    /// A cymbal's form.
+    profile: Option<Profile>,
 }
 
 impl Shape {
@@ -85,10 +129,19 @@ impl Shape {
         let (width, thick) = match b.kind {
             Kind::None => return None,
             Kind::Plate | Kind::Bar => (half / b.shape.max(1.0), 0.01 + 0.11 * t),
+            Kind::Cymbal => (half, 0.006 + 0.07 * t),
             Kind::Stick => (0.0, 0.012 + 0.05 * t),
             Kind::String => (0.0, 0.006 + 0.03 * t),
         };
-        Some(Shape { kind: b.kind, half: [half, width], thick, at: [0.0; 3], stuff: looks_like(&b.stuff), springs: b.springs.place.clamp(0.0, 0.45) })
+        Some(Shape {
+            kind: b.kind,
+            half: [half, width],
+            thick,
+            at: [0.0; 3],
+            stuff: looks_like(&b.stuff),
+            springs: b.springs.place.clamp(0.0, 0.45),
+            profile: (b.kind == Kind::Cymbal).then(|| Profile::of(&b.formed, thick / half)),
+        })
     }
 
     pub fn length(&self) -> f32 {
@@ -100,8 +153,52 @@ impl Shape {
         match self.kind {
             Kind::Stick => [0.0, x * self.length(), 0.0],
             Kind::String => [self.half[0] * (2.0 * x - 1.0), 0.0, 0.0],
+            Kind::Cymbal => {
+                let [x, y] = on_it(x, y);
+                self.round(x, -y)
+            }
             _ => [self.half[0] * (2.0 * x - 1.0), 0.0, self.half[1] * (1.0 - 2.0 * y)],
         }
+    }
+
+    /// How high its top is `r` (0 … 1) out from a cymbal's middle, shares of its radius.
+    fn rise(&self, r: f32) -> f32 {
+        self.profile.map_or(0.0, |p| p.top(r, self.thick / self.half[0]))
+    }
+
+    /// The place of a cymbal's top `x`, `z` from its middle (its radius is 1), in its own frame.
+    fn round(&self, x: f32, z: f32) -> V3 {
+        let r = self.half[0];
+        [r * x, r * self.rise(x.hypot(z)), r * z]
+    }
+
+    /// How thick it is at the place (`x`, `y`); `r` (0 … 1) out from a cymbal's middle.
+    fn depth(&self, x: f32, y: f32) -> f32 {
+        let [x, y] = on_it(x, y);
+        self.deep(x.hypot(y))
+    }
+
+    fn deep(&self, r: f32) -> f32 {
+        self.thick * self.profile.map_or(1.0, |p| p.thick(r))
+    }
+
+    /// The highest of its top over the lowest.
+    pub fn arch(&self) -> f32 {
+        self.half[0] * self.profile.map_or(0.0, |p| p.arch)
+    }
+
+    /// Which way its top faces at the place `at`, at rest in its own frame.
+    fn faces(&self, at: [f32; 2]) -> V3 {
+        if self.kind != Kind::Cymbal {
+            return [0.0, 1.0, 0.0];
+        }
+        let [x, y] = on_it(at[0], at[1]);
+        let (r, e) = (x.hypot(y), 0.01);
+        if r < e {
+            return [0.0, 1.0, 0.0];
+        }
+        let slope = (self.rise(r - e) - self.rise((r + e).min(1.0))) / ((r + e).min(1.0) - r + e);
+        unit([slope * x / r, 1.0, -slope * y / r])
     }
 
     /// Its box at rest, in its own frame.
@@ -110,7 +207,7 @@ impl Shape {
         match self.kind {
             Kind::Stick => ([-self.thick, 0.0, -self.thick], [self.thick, self.length(), self.thick]),
             Kind::String => ([-hx, -self.thick, -self.thick], [hx, self.thick, self.thick]),
-            _ => ([-hx, -self.thick, -hz], [hx, 0.0, hz]),
+            _ => ([-hx, -self.profile.map_or(self.thick, |p| p.under * hx), -hz], [hx, self.arch(), hz]),
         }
     }
 
@@ -182,7 +279,7 @@ impl Layout {
             while let Some((known, new, at)) = links.iter().find_map(|(a, pa, b, pb, gap)| {
                 let (sa, sb) = (self.shapes[*a]?, self.shapes[*b]?);
                 let (qa, qb) = (sa.local(pa[0], pa[1]), sb.local(pb[0], pb[1]));
-                let under = if matches!(sa.kind, Kind::Plate | Kind::Bar) { sa.thick } else { 0.0 };
+                let under = if sa.kind.lies() { sa.depth(pa[0], pa[1]) } else { 0.0 };
                 match (done[*a], done[*b]) {
                     (true, false) => Some((*a, *b, sub(sub(add(sa.at, qa), [0.0, gap + under, 0.0]), qb))),
                     (false, true) => Some((*b, *a, sub(add(add(sb.at, qb), [0.0, gap + under, 0.0]), qa))),
@@ -253,7 +350,9 @@ impl Layout {
             return add(foot, poses[under].pose().turned(p));
         }
         let lifted = match s.kind {
-            Kind::Plate | Kind::Bar => [p[0], p[1] + s.bumped(&poses[b], p[0] / s.half[0].max(1e-6), -p[2] / s.half[1].max(1e-6)), p[2]],
+            Kind::Plate | Kind::Bar | Kind::Cymbal => {
+                [p[0], p[1] + s.bumped(&poses[b], p[0] / s.half[0].max(1e-6), -p[2] / s.half[1].max(1e-6)), p[2]]
+            }
             Kind::String => {
                 let x = p[0] / s.half[0].max(1e-6);
                 let up = (0..BUMPS).map(|k| poses[b].bumps[k].at.clamp(-1.0, 1.0) * bump(s.kind, k, x, 0.0)).sum::<f32>();
@@ -273,6 +372,17 @@ impl Layout {
             _ => s.local(at[0], at[1]),
         };
         Some(self.placed(poses, b, add(p, [0.0, up, 0.0])))
+    }
+
+    /// Where what is placed at `at` of body `b` stands now, and which way is up for it: away from the surface.
+    /// (An exciter comes straight down whatever the slope: [`Layout::over`].)
+    fn stands(&self, poses: &[Motion; BODIES], b: usize, at: [f32; 2]) -> Option<(V3, V3)> {
+        let foot = self.over(poses, b, at, 0.0)?;
+        let s = self.shapes.get(b)?.as_ref()?;
+        if s.kind == Kind::Cymbal {
+            return Some((foot, unit(poses[b].pose().turned(s.faces(at)))));
+        }
+        Some((foot, unit(sub(self.over(poses, b, at, 1.0)?, foot))))
     }
 
     /// A stick's centre line, foot to tip, bent as it is now.
@@ -374,6 +484,64 @@ fn sheet(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shape
     }
 }
 
+/// A cymbal as it stands: rings of its top and of its under side round the hole in its middle, and its two
+/// edges. What is brushed is turned on a lathe, so its lines run round it; anything else lies as it
+/// does in a sheet.
+fn cymbal(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shape) {
+    const SIDES: usize = 84;
+    const HOLE: f32 = 0.022;
+    // (Closer together where a bell bends.)
+    let out: Vec<f32> = (0..=14).map(|k| HOLE + (0.30 - HOLE) * k as f32 / 14.0).chain((1..=20).map(|k| 0.30 + 0.035 * k as f32)).collect();
+    let n = SIDES as u32 + 1;
+    let (part, turned) = (SHEET + s.stuff as f32, matches!(s.stuff, 4..=7 | 9..=12));
+    let way = |k: usize| (TAU * (k % SIDES) as f32 / SIDES as f32).sin_cos();
+    // How far round, there and back: where the last side meets the first its lines go on.
+    let seam = |k: usize| TAU * k.min(SIDES - k) as f32 / SIDES as f32;
+    let straight = poses[b].pose().turned([1.0, 0.0, 0.0]);
+    let round: Vec<V3> = (0..=SIDES).map(way).map(|(sin, cos)| poses[b].pose().turned([-cos, 0.0, sin])).collect();
+    let vertex = |pos: V3, normal: V3, k: usize, r: f32, y: f32| {
+        let ((sin, cos), at) = (way(k), s.half[0] * r);
+        let (along, uv) = if turned { (round[k], [seam(k) * 0.6 * s.half[0], at + y]) } else { (straight, [-at * sin, at * cos - y]) };
+        Vertex { pos, normal, along, uv, part }
+    };
+    for (down, up) in [(0.0, 1.0), (1.0, -1.0)] {
+        let first = m.vertices.len() as u32;
+        let at: Vec<Vec<V3>> = out
+            .iter()
+            .map(|r| {
+                let place = |(sin, cos): (f32, f32)| l.placed(poses, b, sub(s.round(-r * sin, -r * cos), [0.0, down * s.deep(*r), 0.0]));
+                (0..=SIDES).map(way).map(place).collect()
+            })
+            .collect();
+        for (i, ring) in at.iter().enumerate() {
+            let (inner, outer) = (&at[i.saturating_sub(1)], &at[(i + 1).min(at.len() - 1)]);
+            for (k, p) in ring.iter().enumerate() {
+                let across = sub(outer[k], inner[k]);
+                let about = sub(ring[(k + 1) % SIDES], ring[(k + SIDES - 1) % SIDES]);
+                let v = vertex(*p, scale(unit(cross(across, about)), up), k, out[i], 0.0);
+                m.vertices.push(v);
+            }
+        }
+        for i in 0..out.len() as u32 - 1 {
+            m.strip(first + i * n, first + (i + 1) * n, n);
+        }
+    }
+    // Its rim and the hole's, broken a little so that they catch the light.
+    for (r, outward) in [(1.0, 1.0), (HOLE, -1.0)] {
+        let first = m.vertices.len() as u32;
+        for (down, lean) in [(0.0, 0.7), (0.5, 0.0), (1.0, -0.7)] {
+            for k in 0..=SIDES {
+                let (sin, cos) = way(k);
+                let p = l.placed(poses, b, sub(s.round(-r * sin, -r * cos), [0.0, down * s.deep(r), 0.0]));
+                let normal = poses[b].pose().turned(unit([-sin * outward, lean, -cos * outward]));
+                m.vertices.push(vertex(p, normal, k, r, down * s.deep(r)));
+            }
+        }
+        m.strip(first, first + n, n);
+        m.strip(first + n, first + 2 * n, n);
+    }
+}
+
 /// A coil of wire from `foot` to `top`.
 fn spring(m: &mut Mesh, foot: V3, top: V3) {
     m.tube(&coil(foot, top), WIRE_R * 0.8, WIRE_SIDES + 3, unit(sub(top, foot)), POLISHED, true);
@@ -382,10 +550,13 @@ fn spring(m: &mut Mesh, foot: V3, top: V3) {
 /// The springs a body rides on, each to a foot of its own on the ground.
 fn ground_springs(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], b: usize, s: &Shape) {
     let (x, z) = (s.springs, if s.kind == Kind::Plate { s.springs } else { 0.5 });
-    let spots: &[[f32; 2]] =
-        if s.kind == Kind::Plate { &[[x, z], [1.0 - x, z], [1.0 - x, 1.0 - z], [x, 1.0 - z]] } else { &[[x, 0.5], [1.0 - x, 0.5]] };
+    let spots: &[[f32; 2]] = match s.kind {
+        Kind::Plate => &[[x, z], [1.0 - x, z], [1.0 - x, 1.0 - z], [x, 1.0 - z]],
+        Kind::Cymbal => &[[0.5, 0.5]],
+        _ => &[[x, 0.5], [1.0 - x, 0.5]],
+    };
     for spot in spots {
-        let under = add(s.local(spot[0], spot[1]), [0.0, -s.thick, 0.0]);
+        let under = add(s.local(spot[0], spot[1]), [0.0, -s.depth(spot[0], spot[1]), 0.0]);
         let rest = add(s.at, under);
         foot(m, rest, l.placed(poses, b, under));
     }
@@ -451,12 +622,14 @@ fn size(mark: Mark) -> [f32; 2] {
     }
 }
 
-/// What of what is placed moves by itself: how far down each exciter is, and how far out the
-/// transducer's cone (−1 … 1).
+/// What of what is placed moves by itself: how far down each exciter is, how far out the
+/// transducer's cone (−1 … 1), and a chain's links.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Moves {
     pub dips: [f32; 2],
     pub cone: f32,
+    /// How high a chain's links are thrown, from the middle out (metres).
+    pub thrown: [f32; RESTS],
 }
 
 /// How far the transducer's cone goes each way.
@@ -466,7 +639,7 @@ const CONE_FAR: f32 = 0.006;
 pub fn transducer(l: &Layout, poses: &[Motion; BODIES], handles: &[Handle]) -> Option<(V3, f32)> {
     let h = handles.iter().find(|h| h.mark == Mark::Transducer)?;
     let s = l.shapes.get(h.body).copied().flatten()?;
-    let at = matches!(s.kind, Kind::Plate | Kind::Bar).then(|| l.over(poses, h.body, h.at, 0.0)).flatten()?;
+    let at = s.kind.lies().then(|| l.over(poses, h.body, h.at, 0.0)).flatten()?;
     Some((scale(at, l.scale), size(Mark::Transducer)[0] * l.scale))
 }
 
@@ -486,8 +659,10 @@ fn placed(m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], h: &Handle, beater
         }
         return;
     }
-    let (Some(foot), Some(over)) = (l.over(poses, h.body, h.at, 0.0), l.over(poses, h.body, h.at, 1.0)) else { return };
-    let axis = unit(sub(over, foot));
+    let Some((foot, mut axis)) = l.stands(poses, h.body, h.at) else { return };
+    if h.mark == Mark::Exciter {
+        axis = poses[h.body].pose().turned([0.0, 1.0, 0.0]);
+    }
     let up = |v: f32| add(foot, scale(axis, v));
     let mut turned = |profile: &[[f32; 2]], part: f32| m.turned(foot, axis, profile, ROUND, part, false);
     let [r, high] = size(h.mark);
@@ -582,6 +757,66 @@ fn with_beaters<'a>(c: &Contraption, handles: &'a [Handle], dips: [f32; 2]) -> i
     handles.iter().map(move |h| (h, if h.mark == Mark::Exciter { beaters.next() } else { None }))
 }
 
+/// The chain on a cymbal: small balls on a wire, from its middle out, and what is longer than the cymbal hangs
+/// over the rim.
+struct Hung {
+    chain: Chain,
+    /// The cymbal's radius, a ball's, and how much a metre is.
+    wide: f32,
+    ball: f32,
+    metre: f32,
+}
+
+/// Thrown links are drawn this much higher than they are, and no higher than that.
+const THROWN: f32 = 5.0;
+const THROWN_MOST: f32 = 0.05;
+/// How far out from the rim what hangs over it hangs.
+const CLEAR: f32 = 0.022;
+
+impl Hung {
+    fn of(c: &Contraption, l: &Layout) -> Option<Hung> {
+        let (b, s) = (c.body(0)?, l.shapes[0]?);
+        let ball = 0.0065 * 2f32.powf(c.chain.links.clamp(0.0, 1.0)) * 1.3f32.powf(c.chain.weight.clamp(0.0, 1.0));
+        let metre = s.half[0] / (0.005 * b.size.max(0.1));
+        (c.chain.on && b.kind == Kind::Cymbal).then_some(Hung { chain: c.chain, wide: s.half[0], ball, metre })
+    }
+
+    /// Where the balls are, its links `thrown` so high where it rests.
+    fn beads(&self, l: &Layout, poses: &[Motion; BODIES], thrown: [f32; RESTS]) -> Vec<V3> {
+        let (long, lies) = (self.chain.length, self.chain.lies());
+        let many = ((long - INNER).max(0.0) / (2.6 * self.ball)) as usize;
+        let spot = |share: f32| self.chain.along(share).map(|v| 0.5 + 0.5 * v);
+        let bead = |k: usize| {
+            let out = INNER + (long - INNER) * k as f32 / many.max(1) as f32;
+            let share = ((out - INNER) / (lies - INNER)).min(1.0);
+            // (Between two places it rests at as far as it is from them, and no two alike.)
+            let at = (share * RESTS as f32 - 0.8).clamp(0.0, (RESTS - 1) as f32);
+            let (i, part) = (at as usize, at.fract());
+            let high = thrown[i] + part * (thrown[(i + 1).min(RESTS - 1)] - thrown[i]);
+            let high = (THROWN * self.metre * high).min(THROWN_MOST) * (0.5 + 0.5 * (k as f32 * 2.4).sin());
+            let p = l.over(poses, 0, spot(share), self.ball * self.wide + high)?;
+            let over = (out - lies).max(0.0) * self.wide;
+            if over == 0.0 {
+                return Some(p);
+            }
+            let [x, y] = self.chain.along(1.0);
+            let gone = CLEAR * (1.0 - (-over / CLEAR).exp());
+            Some(add(p, [gone * x / lies, gone - over, -gone * y / lies]))
+        };
+        (0..=many).filter_map(bead).collect()
+    }
+
+    fn draw(&self, m: &mut Mesh, l: &Layout, poses: &[Motion; BODIES], thrown: [f32; RESTS]) {
+        let beads = self.beads(l, poses, thrown);
+        let r = self.ball * self.wide;
+        m.tube(&beads, 0.3 * r, 5, [0.31, 0.11, 0.94], BRUSHED, false);
+        let ball: Vec<[f32; 2]> = (0..=6).map(|k| (std::f32::consts::PI * k as f32 / 6.0).sin_cos()).map(|(s, c)| [r * s, -r * c]).collect();
+        for p in &beads {
+            m.turned(*p, [0.0, 1.0, 0.0], &ball, 10, POLISHED, true);
+        }
+    }
+}
+
 /// The contraption as `poses` have it, with what is placed on it. `moves`: what of
 /// that moves; `springs`: whether what holds its bodies up is drawn.
 pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[Handle], moves: Moves, springs: bool) -> Mesh {
@@ -591,6 +826,7 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
         let part = s.stuff as f32;
         match s.kind {
             Kind::Plate | Kind::Bar => sheet(&mut m, l, poses, b, s),
+            Kind::Cymbal => cymbal(&mut m, l, poses, b, s),
             Kind::Stick => m.tube(&l.line(poses, b), s.thick, STICK_SIDES, [0.0, 0.0, 1.0], part, true),
             Kind::String => {
                 let line: Vec<V3> = (0..=32).map(|k| l.placed(poses, b, s.local(k as f32 / 32.0, 0.5))).collect();
@@ -602,13 +838,13 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
             }
             Kind::None => {}
         }
-        if springs && matches!(s.kind, Kind::Plate | Kind::Bar) {
+        if springs && s.kind.lies() {
             ground_springs(&mut m, l, poses, b, s);
         }
     }
     for (a, at, to) in &l.joints {
         let Some(s) = l.shapes[*a] else { continue };
-        let under = if matches!(s.kind, Kind::Plate | Kind::Bar) { -s.thick } else { 0.0 };
+        let under = if s.kind.lies() { -s.depth(at[0], at[1]) } else { 0.0 };
         let Some(top) = l.over(poses, *a, *at, under) else { continue };
         match to {
             Some((b, at)) => {
@@ -618,6 +854,9 @@ pub fn build(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[H
             }
             None => foot(&mut m, add(s.at, add(s.local(at[0], at[1]), [0.0, under, 0.0])), top),
         }
+    }
+    if let Some(chain) = Hung::of(c, l) {
+        chain.draw(&mut m, l, poses, moves.thrown);
     }
     for (h, beater) in with_beaters(c, handles, moves.dips) {
         placed(&mut m, l, poses, h, beater, moves.cone);
@@ -635,9 +874,9 @@ pub fn lights(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[
     for (b, s) in l.shapes.iter().enumerate() {
         let Some(s) = s else { continue };
         match s.kind {
-            Kind::Plate | Kind::Bar => {
+            Kind::Plate | Kind::Bar | Kind::Cymbal => {
                 let at = scale(l.placed(poses, b, [0.0; 3]), k);
-                out.sheets.push((at, [s.half[0] * k, s.half[1] * k, s.thick * k], s.stuff as f32));
+                out.sheets.push((at, [s.half[0] * k, s.half[1] * k, s.thick * k, s.arch() * k], s.stuff as f32));
             }
             Kind::Stick => {
                 let line = l.line(poses, b);
@@ -669,7 +908,8 @@ pub fn lights(c: &Contraption, l: &Layout, poses: &[Motion; BODIES], handles: &[
                 _ => CASE,
             };
             // A ball sunk into the sheet as far as leaves the piece's height over it.
-            if let (true, Some(p)) = (r > 0.0, up(high - r)) {
+            let stands = l.stands(poses, h.body, h.at).map(|(foot, axis)| scale(add(foot, scale(axis, high - r)), k));
+            if let (true, Some(p)) = (r > 0.0, stands) {
                 out.solids.push((p, add(p, [0.0, 1e-3, 0.0]), r * k, part));
             }
         }
@@ -693,8 +933,18 @@ pub fn wires(c: &Contraption, l: &Layout, handles: &[Handle]) -> Vec<Vec<V3>> {
                 out.push(corners.iter().map(|c| at(c[0], c[1], s.thick)).collect());
                 out.extend(corners[..4].iter().map(|c| vec![at(c[0], c[1], 0.0), at(c[0], c[1], s.thick)]));
             }
+            Kind::Cymbal => {
+                let way = |k: usize, of: usize| (TAU * k as f32 / of as f32).sin_cos();
+                let place = |r: f32, (sin, cos): (f32, f32), down: f32| add(s.at, sub(s.round(r * cos, r * sin), [0.0, down, 0.0]));
+                out.extend([1.0, 0.87, 0.75, 0.62, 0.5, 0.37, 0.24, 0.1].map(|r| (0..=48).map(|k| place(r, way(k, 48), 0.0)).collect()));
+                out.push((0..=48).map(|k| place(1.0, way(k, 48), s.deep(1.0))).collect());
+                out.extend((0..12).map(|k| (0..=20).map(|i| place(0.1 + 0.045 * i as f32, way(k, 12), 0.0)).collect()));
+            }
             _ => out.push(vec![at(0.0, 0.5, 0.0), at(1.0, 0.5, 0.0)]),
         }
+    }
+    if let Some(chain) = Hung::of(c, l) {
+        out.push(chain.beads(l, &still, [0.0; RESTS]));
     }
     for (h, beater) in with_beaters(c, handles, [0.0; 2]) {
         let Some(foot) = l.over(&still, h.body, h.at, 0.0) else { continue };
@@ -753,6 +1003,10 @@ pub fn lands(l: &Layout, b: usize, sight: &Sight) -> Option<Landed> {
             let at = [0.5 + 0.5 * p[0] / (s.half[0] * l.scale), 0.5 - 0.5 * p[2] / (s.half[1] * l.scale)];
             (t > 0.0).then_some(Landed { at, far: t, off: 0.0 })
         }
+        Kind::Cymbal => {
+            let (at, far) = on_cymbal(s, l.scale, sub(sight.from, origin), sight.dir)?;
+            Some(Landed { at, far, off: 0.0 })
+        }
         Kind::Stick | Kind::String => {
             let long = s.length() * l.scale;
             let (from, axis) =
@@ -763,6 +1017,43 @@ pub fn lands(l: &Layout, b: usize, sight: &Sight) -> Option<Landed> {
     }
 }
 
+/// Where a sight from `from` along `dir` (a cymbal's own frame, drawn `k` of its size) first meets its top, and how
+/// far off: past its rim it goes on flat, so that what is dragged over it is still followed.
+fn on_cymbal(s: &Shape, k: f32, from: V3, dir: V3) -> Option<([f32; 2], f32)> {
+    if dir[1].abs() < 1e-4 {
+        return None;
+    }
+    let size = s.half[0] * k;
+    let place = |t: f32| add(from, scale(dir, t));
+    let over = |t: f32| {
+        let p = place(t);
+        p[1] - size * s.rise(p[0].hypot(p[2]) / size)
+    };
+    // (Between the heights of its highest point and its lowest.)
+    let ends = [1.001 * s.arch() * k + 1e-4, 0.0].map(|y| (y - from[1]) / dir[1]);
+    let (mut a, far) = (ends[0].min(ends[1]).max(0.0), ends[0].max(ends[1]));
+    if far <= 0.0 {
+        return None;
+    }
+    const STEPS: usize = 48;
+    let (step, sign) = ((far - a) / STEPS as f32, over(a) >= 0.0);
+    let mut b = far;
+    for i in 1..=STEPS {
+        let t = a + step;
+        if i == STEPS || (over(t) >= 0.0) != sign {
+            b = t;
+            break;
+        }
+        a = t;
+    }
+    for _ in 0..16 {
+        let t = 0.5 * (a + b);
+        if (over(t) >= 0.0) == sign { a = t } else { b = t }
+    }
+    let p = place(b);
+    Some(([0.5 + 0.5 * p[0] / size, 0.5 - 0.5 * p[2] / size], b))
+}
+
 /// The body under the sight and the place on it (0 … 1 each way): the nearest to the eye; a stick
 /// or a string is taken within `near` of it.
 pub fn under(l: &Layout, sight: &Sight, near: f32) -> Option<(usize, [f32; 2])> {
@@ -771,6 +1062,7 @@ pub fn under(l: &Layout, sight: &Sight, near: f32) -> Option<(usize, [f32; 2])> 
         let hit = lands(l, b, sight)?;
         let inside = match s.kind {
             Kind::Stick | Kind::String => hit.off <= near.max(s.thick * l.scale),
+            Kind::Cymbal => about(hit.at).iter().map(|v| v * v).sum::<f32>() <= 1.02,
             _ => hit.at.iter().all(|v| (0.0..=1.0).contains(v)),
         };
         // What is thin goes before the sheet it stands on.

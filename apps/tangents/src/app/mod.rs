@@ -168,7 +168,7 @@ pub mod inst_switch;
 pub mod drum_switch;
 mod panel;
 /// A plate parameter's value in words, as its slider in the panel says it (for the plugin's window).
-pub(crate) use panel::contraption::words_of as plate_words;
+pub(crate) use panel::contraption::{CHAIN_LINES, MIC_LINES, ROOM_LINES, words_of as plate_words};
 mod panel_parts;
 pub mod parts;
 pub mod pattern;
@@ -3478,6 +3478,7 @@ impl Tangents {
         for m in self.pad_keys_tick() {
             tasks.push(self.update(m));
         }
+        self.con_play_tick(now);
         // And what one pushes about on a tg-plate (see `plate_pad`).
         for m in self.plate_pad_tick(now) {
             tasks.push(self.update(m));

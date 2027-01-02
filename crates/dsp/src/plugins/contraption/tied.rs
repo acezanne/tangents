@@ -23,6 +23,7 @@
 
 use super::super::pop::model::{prewarp, stick_ratio, stick_turn};
 use super::bank::SOURCES;
+use super::mics::{EARS, WEIGHED};
 use super::{BODIES, JOINTS, PICKUPS, Sense};
 use std::f64::consts::TAU;
 
@@ -87,6 +88,10 @@ pub struct Frame {
     pub sense: [Sense; PICKUPS],
     /// The bodies each pickup is on or has just been on.
     heard_on: [[bool; BODIES]; PICKUPS],
+    /// What the microphones and the room hear of each (by its place times its frequency, by its speed), and where
+    /// that goes.
+    ears: [[f64; N]; WEIGHED],
+    pub ears_to: [[f64; N]; WEIGHED],
     /// What brings places and accelerations to a speed's loudness, where no body is tuned.
     pub reference: [f64; PICKUPS],
     /// The tuned body, if any, and its lowest mode (rad/s).
@@ -109,10 +114,19 @@ impl Frame {
             was: [[0.0; N]; PICKUPS],
             sense: [Sense::Velocity; PICKUPS],
             heard_on: [[false; BODIES]; PICKUPS],
+            ears: [[0.0; N]; WEIGHED],
+            ears_to: [[0.0; N]; WEIGHED],
             reference: [1.0; PICKUPS],
             tuned: None,
             dt: 1.0 / 48_000.0,
             top: 1.0,
+        }
+    }
+
+    /// What the microphones hear goes a little of the way to where it is to be.
+    pub fn nearer(&mut self) {
+        for (now, to) in self.ears.iter_mut().flatten().zip(self.ears_to.iter().flatten()) {
+            *now += 0.25 * (to - *now);
         }
     }
 
@@ -343,6 +357,8 @@ pub struct Voice {
     k: [f64; N],
     c: [f64; N],
     d: [f64; N],
+    /// How fast each rings.
+    w: [f64; N],
     solve: Solve,
     reference: [f64; PICKUPS],
     look: u32,
@@ -364,6 +380,7 @@ impl Default for Voice {
             k: [0.0; N],
             c: [0.0; N],
             d: [0.0; N],
+            w: [0.0; N],
             solve: Solve::NONE,
             reference: [1.0; PICKUPS],
             look: 0,
@@ -400,6 +417,7 @@ impl Voice {
             let w = prewarp(omega, f.dt);
             let c = f.loss[b] * w + f.drag[m] + if own.is_some() { 2.0 * self.damp } else { 0.0 };
             self.k[m] = w * w;
+            self.w[m] = w;
             self.c[m] = c;
             self.d[m] = 1.0 / (1.0 + 0.5 * f.dt * c + 0.25 * f.dt * f.dt * w * w);
         }
@@ -526,6 +544,15 @@ impl Voice {
             };
             let new = over(&f.hear[p]);
             *out = scale * if now < 1.0 { now * new + (1.0 - now) * over(&f.was[p]) } else { new };
+        }
+        out
+    }
+
+    /// What the microphones and the room hear of it now.
+    pub fn in_air(&self, f: &Frame) -> [f64; EARS] {
+        let mut out = [0.0; EARS];
+        for (out, by) in out.iter_mut().zip(f.ears.chunks(2)) {
+            *out = f.used().map(|m| by[0][m] * self.w[m] * self.x[m] + by.get(1).map_or(0.0, |by| by[m] * self.v[m])).sum();
         }
         out
     }

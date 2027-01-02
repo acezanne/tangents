@@ -7,17 +7,17 @@ use crate::ui::pop3d::scene::{V3, add, scale, sub, unit};
 use std::f32::consts::TAU;
 
 /// The surfaces (a vertex's `part`): `MATERIALS`' by their numbers, then these.
-pub const FELT: f32 = 9.0;
+pub const FELT: f32 = 13.0;
 /// Brushed steel, polished steel, a matt dark case, the channel's colour under a clear coat, and
 /// the dark of a cone.
-pub const BRUSHED: f32 = 10.0;
-pub const POLISHED: f32 = 11.0;
-pub const CASE: f32 = 12.0;
-pub const TINTED: f32 = 13.0;
-pub const CONE: f32 = 14.0;
+pub const BRUSHED: f32 = 14.0;
+pub const POLISHED: f32 = 15.0;
+pub const CASE: f32 = 16.0;
+pub const TINTED: f32 = 17.0;
+pub const CONE: f32 = 18.0;
 /// A sensor's chip, the first's and the second's: clear glass, its circuit inside.
-pub const CHIP: f32 = 15.0;
-pub const CHIP_2: f32 = 16.0;
+pub const CHIP: f32 = 19.0;
+pub const CHIP_2: f32 = 20.0;
 /// What the second of a chip's side's `uv` is: an edge of the glass (its top's run −1 … 1).
 pub const CHIP_EDGE: f32 = 3.0;
 /// Added to the surface of a sheet or a bar: what is placed on it throws its shadow there and is

@@ -64,10 +64,10 @@ pub fn bump(kind: Kind, k: usize, x: f32, y: f32) -> f32 {
         (Kind::Bar, 1) => 1.6 * x * x * x - x,
         (Kind::Bar, 2) => (2.0 * PI * x).cos() * 0.7,
         (Kind::Bar, _) => (2.5 * PI * x).sin() * 0.5,
-        (Kind::Plate, 0) => x * y,
-        (Kind::Plate, 1) => 0.8 * (x * x - y * y),
-        (Kind::Plate, 2) => 0.8 * (0.5 - (x * x + y * y)).clamp(-1.2, 0.5),
-        (Kind::Plate, _) => 0.6 * (PI * 1.5 * x).sin() * (PI * y).cos(),
+        (Kind::Plate | Kind::Cymbal, 0) => x * y,
+        (Kind::Plate | Kind::Cymbal, 1) => 0.8 * (x * x - y * y),
+        (Kind::Plate | Kind::Cymbal, 2) => 0.8 * (0.5 - (x * x + y * y)).clamp(-1.2, 0.5),
+        (Kind::Plate | Kind::Cymbal, _) => 0.6 * (PI * 1.5 * x).sin() * (PI * y).cos(),
     }
 }
 
@@ -186,7 +186,7 @@ impl Motion {
             Kind::None => [0.0; READS],
             Kind::Stick => [at[0].clamp(0.0, 1.0) * far(&self.tip[0]), far(&self.tip[0]), far(&self.tip[1])],
             Kind::String => [rise(x, 0.0), 0.3 * (rise(x + e, 0.0) - rise(x - e, 0.0)) / (2.0 * e), 0.0],
-            Kind::Plate | Kind::Bar => {
+            Kind::Plate | Kind::Bar | Kind::Cymbal => {
                 let (tilt, slope) = (self.tilt.map(|t| far(&t)), RIPPLE / TILT / (2.0 * e));
                 [
                     far(&self.lift) + TILT * (y * tilt[1] - x * tilt[0]) + RIPPLE * rise(x, y),
@@ -318,11 +318,11 @@ impl Sway {
                     s.speed -= 0.4 * push * bump(f.kind, k, x, y) * TAU * f.hz * RATES[k];
                 }
             }
-            Kind::Plate | Kind::Bar => {
+            Kind::Plate | Kind::Bar | Kind::Cymbal => {
                 let bounce = push * f.give * TAU * f.bounce_hz;
                 m.lift.speed -= 0.35 * bounce;
                 m.tilt[0].speed += 0.6 * bounce * x;
-                if f.kind == Kind::Plate {
+                if f.kind.is_wide() {
                     m.tilt[1].speed -= 0.6 * bounce * y;
                 }
                 for (k, s) in m.bumps.iter_mut().enumerate() {

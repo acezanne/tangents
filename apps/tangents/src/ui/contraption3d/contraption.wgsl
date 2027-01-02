@@ -11,7 +11,7 @@ const SOLIDS: i32 = 16;
 struct Sheet {
     // The middle of its top; w: its surface.
     at: vec4<f32>,
-    // Half its length, half its width, its thickness.
+    // Half its length, half its width, its thickness; w: how high it is arched (over 0: it is round).
     half: vec4<f32>,
 };
 
@@ -29,7 +29,7 @@ struct Scene {
     aura: vec4<f32>,
     bar: vec4<f32>,
     room: vec4<f32>,
-    // What the aura fades to (sRGB values).
+    // What the aura fades to (sRGB values); w: the highest arch of a sheet.
     back: vec4<f32>,
     // The floor's height under it; y: how dark the shadow there is.
     ground: vec4<f32>,
@@ -213,9 +213,13 @@ fn plain(part: f32) -> vec3<f32> {
         case 6: { return vec3<f32>(0.82, 0.83, 0.84); }
         case 7: { return vec3<f32>(1.0, 0.70, 0.27); }
         case 8: { return vec3<f32>(0.47, 0.29, 0.155); }
-        case 9: { return vec3<f32>(0.45, 0.44, 0.41); }
-        case 12, 14: { return vec3<f32>(0.05, 0.05, 0.055); }
-        case 13: { return u.body.rgb; }
+        case 9: { return vec3<f32>(0.80, 0.57, 0.31); }
+        case 10: { return vec3<f32>(0.88, 0.58, 0.37); }
+        case 11: { return vec3<f32>(0.88, 0.75, 0.38); }
+        case 12: { return vec3<f32>(0.74, 0.72, 0.66); }
+        case 13: { return vec3<f32>(0.45, 0.44, 0.41); }
+        case 16, 18: { return vec3<f32>(0.05, 0.05, 0.055); }
+        case 17: { return u.body.rgb; }
         default: { return vec3<f32>(0.60, 0.60, 0.60); }
     }
 }
@@ -233,6 +237,15 @@ fn passes(p: vec3<f32>, d: vec3<f32>, o: Solid) -> vec2<f32> {
     t = max(dot(o.a.xyz + ba * h - p, d), 1e-4);
     h = clamp((baoa + t * bard) / baba, 0.0, 1.0);
     return vec2<f32>(length(oa + d * t - ba * h) - o.a.w, t);
+}
+
+// How much of a sheet is over or under `q` (from its middle), its edge soft from `in_` within it to `out` past it.
+fn covers(b: Sheet, q: vec2<f32>, in_: f32, out: f32) -> f32 {
+    if (b.half.w > 0.0) {
+        return 1.0 - smoothstep(b.half.x - in_, b.half.x + out, length(q));
+    }
+    let on = 1.0 - smoothstep(b.half.xy - in_, b.half.xy + out, abs(q));
+    return on.x * on.y;
 }
 
 // How much of the key light (direction `l`, its own space) gets to `p`, facing `n`; and, second,
@@ -258,10 +271,8 @@ fn lit_at(p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> vec2<f32> {
         if (up > 0.02 && l.y > 0.05) {
             let q = p.xz + l.xz * (up / l.y) - c.at.xz;
             let w = 0.02 + 0.25 * up;
-            let on = (1.0 - smoothstep(c.half.xy - w, c.half.xy + w, abs(q)));
-            key *= 1.0 - 0.8 * on.x * on.y;
-            let near = (1.0 - smoothstep(c.half.xy - w, c.half.xy + 2.0 * w, abs(p.xz - c.at.xz)));
-            all *= 1.0 - 0.5 * near.x * near.y / (1.0 + 4.0 * up);
+            key *= 1.0 - 0.8 * covers(c, q, w, w);
+            all *= 1.0 - 0.5 * covers(c, p.xz - c.at.xz, w, 2.0 * w) / (1.0 + 4.0 * up);
         }
     }
     return vec2<f32>(key, all);
@@ -295,10 +306,9 @@ fn around(p: vec3<f32>, d: vec3<f32>, rough: f32) -> vec3<f32> {
         if (t > 0.003) {
             let q = p.xz + d.xz * t - b.at.xz;
             let e = 0.01 + rough * t;
-            let on = 1.0 - smoothstep(b.half.xy - e, b.half.xy + e, abs(q));
             // The light it throws back itself, the darker the nearer.
             let r = studio(w, out_of(vec3<f32>(d.x, -d.y, d.z)), 0.5);
-            c = mix(c, plain(b.at.w) * r * (0.60 + 0.35 * sat(t * 5.0)), on.x * on.y * 0.92);
+            c = mix(c, plain(b.at.w) * r * (0.60 + 0.35 * sat(t * 5.0)), covers(b, q, e, e) * 0.92);
         }
     }
     return c;
@@ -399,7 +409,7 @@ fn wave_at(p: vec3<f32>) -> vec3<f32> {
     let r = length(d);
     let out = r - s.wave.w;
     // Another sheet's, or under the transducer.
-    if (out < 0.0 || abs(p.y - s.wave.y) > 0.12) {
+    if (out < 0.0 || abs(p.y - s.wave.y) > 0.12 + s.back.w) {
         return vec3<f32>(0.0);
     }
     // What sounded when what is here now set out.
@@ -433,6 +443,13 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
     i.w = fwidth(f.uv);
     i.sheet = f.part > 31.5;
     let part = i32(f.part + 0.5) % 32;
+    // The wires: no light falls on them, they are of one colour, near or far.
+    if (part >= 21 && part <= 23) {
+        let ink = mix(vec3<f32>(0.10, 0.10, 0.11), vec3<f32>(0.62, 0.62, 0.64), u.params.y);
+        let c = encode(select(ink, u.body.rgb, part == 22));
+        let a = select(0.92, 0.20, part == 23);
+        return vec4<f32>(c * a, a);
+    }
     let l = into(KEY);
     var ring = 0.0;
     if (i.sheet && i.n.y > 0.5 && s.ring.y > 0.0) {
@@ -448,7 +465,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
         for (var j = 0; j < i32(s.count.x); j++) {
             let b = s.sheets[j];
             let up = i.p.y - b.at.y;
-            let on = step(abs(i.p.x - b.at.x), b.half.x) * step(abs(i.p.z - b.at.z), b.half.y);
+            let on = covers(b, i.p.xz - b.at.xz, 0.0005, 0.0005);
             if (up > -0.002) {
                 k.y *= 1.0 - on * 0.55 * exp(-up * 22.0) * (0.6 - 0.4 * i.n.y);
             }
@@ -470,7 +487,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             c = base * light * 1.1 + around(i.p, r, 0.75) * schlick(vec3<f32>(0.03), nv) * (0.30 + 0.25 * g) * k.x;
         }
         // Plastic in the channel's colour, and the same under a clear coat.
-        case 1, 13: {
+        case 1, 17: {
             let a = schlick(vec3<f32>(0.045), nv);
             let ripple = vec3<f32>(clouds(i.uv * 7.0) - 0.5, 0.0, clouds(i.uv * 7.0 + 4.0) - 0.5) * 0.012;
             var shine = around(i.p, normalize(r + ripple), 0.05);
@@ -529,15 +546,25 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             base *= (1.0 - 0.45 * g.y) * (1.0 - 0.6 * pore) * (1.0 + 0.5 * grain(i.uv, 90.0, i.w));
             c = base * light + base * pow(1.0 - nv, 3.0) * irradiance(wn) * 0.35;
         }
+        // What cymbals are made of: bell bronze, a light bronze, brass and nickel silver, each turned on a
+        // lathe and a little clouded with handling.
+        case 9, 10, 11, 12: {
+            var f0 = vec3<f32>(0.80, 0.57, 0.31);
+            if (part == 10) { f0 = vec3<f32>(0.90, 0.60, 0.39); }
+            if (part == 11) { f0 = vec3<f32>(0.91, 0.78, 0.40); }
+            if (part == 12) { f0 = vec3<f32>(0.77, 0.75, 0.69); }
+            let t = clouds(i.uv * vec2<f32>(1.3, 2.2) + 2.7);
+            c = metal(i, f0 * mix(1.0, 0.82, smoothstep(0.45, 0.8, t)), 1.0, 0.22, 0.11 + 0.08 * t, k);
+        }
         // Felt: gray, matt, fibrous, a pale fringe.
-        case 9: {
+        case 13: {
             let g = grain(i.uv, 60.0, i.w);
             let base = mix(vec3<f32>(0.42, 0.42, 0.43), vec3<f32>(0.36, 0.36, 0.37), dark) * (1.0 + 0.5 * g);
             c = base * light + base * pow(1.0 - nv, 2.5) * irradiance(wn) * 0.7;
         }
         // A sensor's chip: clear glass with its circuit inside, a dark die, gold traces fanning out from
         // it to pads near the rim, and a dot of the channel's colour in a corner (two on the second).
-        case 15, 16: {
+        case 19, 20: {
             let a = schlick(vec3<f32>(0.045), nv);
             // (What it mirrors is held down: under a studio's lamp its circuit would be lost in the glare.)
             let over = min(encode(tone(around(i.p, r, 0.02) * a * 1.3)), vec3<f32>(0.22));
@@ -562,7 +589,7 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
                 let gold = max(trace, pad);
                 let die = 1.0 - smoothstep(0.28, 0.28 + px, out);
                 var lamp = 1.0 - smoothstep(0.075, 0.075 + px, length(q - vec2<f32>(0.84, 0.84)));
-                if (part == 16) {
+                if (part == 20) {
                     lamp = max(lamp, 1.0 - smoothstep(0.075, 0.075 + px, length(q - vec2<f32>(-0.84, 0.84))));
                 }
                 let lit = min(light, vec3<f32>(1.1));
@@ -576,9 +603,17 @@ fn fs_part(f: COut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32
             }
             return vec4<f32>(min(under * see + over, vec3<f32>(1.0)), clamp(see + dot(over, vec3<f32>(0.33)), 0.0, 1.0));
         }
-        case 10: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
-        case 11: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
-        case 14: {
+        // A microphone's cloth: a fine weave of wire over the dark.
+        case 24: {
+            let q = vec2<f32>(i.uv.x * 20.0, i.uv.y * 420.0);
+            let fine = max(fwidth(q.x), fwidth(q.y));
+            let thread = max(abs(sin(q.x + q.y)), abs(sin(q.x - q.y)));
+            let weave = mix(smoothstep(0.55, 1.0, thread), 0.45, sat(fine - 0.6));
+            c = mix(vec3<f32>(0.012, 0.012, 0.014) * light, metal(i, vec3<f32>(0.55, 0.55, 0.57), 0.0, 0.0, 0.25, k), weave);
+        }
+        case 14: { c = metal(i, vec3<f32>(0.66, 0.66, 0.67), 1.15, 0.42, 0.13, k); }
+        case 15: { c = metal(i, vec3<f32>(0.80, 0.80, 0.81), 0.0, 0.0, 0.03, k); }
+        case 18: {
             c = vec3<f32>(0.030, 0.030, 0.034) * light + around(i.p, r, 0.5) * schlick(vec3<f32>(0.035), nv) * 0.5;
         }
         // The case: dark, bead blasted.
@@ -614,6 +649,14 @@ fn side(x: f32, half: f32, w: f32) -> f32 {
     return smoothstep(-half - w, -half + w, x) * (1.0 - smoothstep(half - w, half + w, x));
 }
 
+// A sheet's shadow at `q` from its middle.
+fn shadow(b: Sheet, q: vec2<f32>, w: f32) -> f32 {
+    if (b.half.w > 0.0) {
+        return 1.0 - smoothstep(b.half.x - w, b.half.x + w, length(q));
+    }
+    return side(q.x, b.half.x, w) * side(q.y, b.half.y, w);
+}
+
 // How far pixel `p` is inside the room what lies under the contraption is kept to, soft at its edge (a
 // small picture has none: all of it).
 fn roomy(p: vec2<f32>) -> f32 {
@@ -635,9 +678,9 @@ fn fs_ground(i: GOut) -> @location(0) vec4<f32> {
         // (The light never comes from flatter than this: its shadow would be long gone.)
         let q = i.q - b.at.xz + l.xz * down / max(l.y, 0.55);
         let w = 0.10 + 0.42 * down;
-        a = max(a, side(q.x, b.half.x, w) * side(q.y, b.half.y, w));
+        a = max(a, shadow(b, q, w));
         let near = i.q - b.at.xz;
-        a = max(a, 0.55 * side(near.x, b.half.x, 1.4 * w) * side(near.y, b.half.y, 1.4 * w));
+        a = max(a, 0.55 * shadow(b, near, 1.4 * w));
     }
     a *= s.ground.y * mix(0.68, 1.0, u.params.y) * roomy(i.clip.xy);
     let tint = mix(vec3<f32>(0.10, 0.09, 0.09), vec3<f32>(0.0), u.params.y);

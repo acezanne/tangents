@@ -147,7 +147,7 @@ pub struct Material {
 
 /// The materials on offer (rounded handbook values; the loss factors include what a mounting
 /// typically adds). A project may hold one by its number: new ones go at the end.
-pub static MATERIALS: [Material; 9] = [
+pub static MATERIALS: [Material; 13] = [
     Material { name: "rubber", stiffness: 0.05, density: 1100.0, damping: 0.15 },
     Material { name: "plastic", stiffness: 3.0, density: 1200.0, damping: 0.02 },
     Material { name: "wood", stiffness: 11.0, density: 600.0, damping: 0.01 },
@@ -157,4 +157,10 @@ pub static MATERIALS: [Material; 9] = [
     Material { name: "aluminum", stiffness: 69.0, density: 2700.0, damping: 0.0005 },
     Material { name: "gold", stiffness: 78.0, density: 19_300.0, damping: 0.003 },
     Material { name: "cork", stiffness: 0.02, density: 200.0, damping: 0.12 },
+    // (What cymbals are made of: a fifth and a twelfth tin, two fifths zinc, an eighth nickel. How much they
+    // lose is an estimate: the harder the alloy, the less.)
+    Material { name: "bell bronze", stiffness: 100.0, density: 8600.0, damping: 0.0005 },
+    Material { name: "light bronze", stiffness: 110.0, density: 8800.0, damping: 0.0007 },
+    Material { name: "brass", stiffness: 103.0, density: 8440.0, damping: 0.0012 },
+    Material { name: "nickel silver", stiffness: 125.0, density: 8700.0, damping: 0.0009 },
 ];

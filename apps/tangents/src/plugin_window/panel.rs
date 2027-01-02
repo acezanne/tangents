@@ -10,8 +10,9 @@
 
 use super::{Link, Msg, Window};
 use crate::app::contraption::{PlateTab, place};
-use crate::app::plate_words;
+use crate::app::{CHAIN_LINES, MIC_LINES, ROOM_LINES, plate_words};
 use crate::ui::controls;
+use crate::ui::cymbal_curves::{self, Grab, Moves};
 use crate::ui::fader::{self, Fader};
 use crate::ui::knob::{self, KnobInput};
 use crate::ui::pads;
@@ -24,9 +25,8 @@ use crate::ui::wordmark;
 use crate::ui::xy::XyInput;
 use iced::widget::{Column, Row, canvas, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length, Rectangle, Renderer, Theme, mouse};
-use soundcraft_dsp::plugins::contraption::Way;
-use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
-use soundcraft_dsp::plugins::pop;
+use soundcraft_dsp::plugins::contraption::{Kind, Way};
+use soundcraft_dsp::plugins::plate::{self, CYMBALS, PLATE_ID};
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 
 /// A column of the panel, and what is round its content.
@@ -57,6 +57,10 @@ pub enum PanelMsg {
     Fade(&'static str, KnobInput),
     /// Option `i` of this choice.
     Pick(&'static str, usize),
+    /// A point of a cymbal's lanes.
+    Curve(Grab, XyInput),
+    /// It is made the cymbal `CYMBALS[i]`.
+    Cymbal(usize),
     /// Whether notes move the exciters in the picture.
     Animate(bool),
     /// The plate's wobble shown tamer (the sound is the same).
@@ -100,6 +104,20 @@ impl Window {
             PanelMsg::Pick(id, i) => {
                 if let Some(p) = param(id) {
                     set_once(link, p, i as f32);
+                }
+            }
+            PanelMsg::Curve(point, input) => match cymbal_curves::moves(point) {
+                Moves::Both(ids) => match input {
+                    XyInput::Reset => ids.iter().filter_map(|id| param(id)).for_each(|p| set_once(link, p, p.default)),
+                    _ => self.mark(ids, input),
+                },
+                Moves::Up(id) => self.panel_update(PanelMsg::Fade(id, cymbal_curves::upright(input))),
+            },
+            PanelMsg::Cymbal(i) => {
+                for (id, v) in CYMBALS.get(i).map(|c| c.values()).unwrap_or_default() {
+                    if let Some(p) = param(id) {
+                        set_once(link, p, v);
+                    }
                 }
             }
             PanelMsg::Slide(id, input) => {
@@ -192,7 +210,17 @@ impl Window {
         let (x, y) = (self.value(ids[0]), self.value(ids[1]));
         // What else is on the plate.
         let others = self.marks().iter().filter(|m| m.2 != ids).map(|m| (m.0, [m.1.x, m.1.y])).collect();
-        let pad = place_pad::Pad { x, y, what, others, there, ink: theme::accent(), automated: false, route: crate::ui::xy_path::Glide::default() };
+        let pad = place_pad::Pad {
+            x,
+            y,
+            what,
+            round: self.round(),
+            others,
+            there,
+            ink: theme::accent(),
+            automated: false,
+            route: crate::ui::xy_path::Glide::default(),
+        };
         let values = (format!("{:.0}%", x * 100.0), format!("{:.0}%", y * 100.0));
         pads::cell(Some(name), place_pad::view(pad, move |input: XyInput| Msg::Mark(ids, input)), values, self.pad_side())
     }
@@ -218,23 +246,68 @@ impl Window {
 
     // ---- the plate's parts -----------------------------------------------------------------
 
-    fn sheet(&self) -> Element<'_, Msg> {
-        let col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("material", "material"));
-        let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
-        let col = lines.into_iter().fold(col, |col, (label, id)| col.push(self.slide(label, id)));
-        let rings = plate::rings_for(self.value("material").round().max(0.0) as usize, self.value("damping"), 500.0);
+    /// Whether it is a cymbal.
+    fn round(&self) -> bool {
+        self.plate.bodies[0].kind == Kind::Cymbal
+    }
+
+    /// What a cymbal is made like (as the app's panel has it).
+    fn cymbal(&self) -> Element<'_, Msg> {
+        let like = CYMBALS.iter().position(|c| c.is(|id| self.value(id)));
+        let presets = |label: &str, real: bool| {
+            let those = CYMBALS.iter().enumerate().filter(|(_, c)| c.real == real);
+            let names = those.map(|(i, c)| (c.name.to_string(), like == Some(i), Some(Msg::Panel(PanelMsg::Cymbal(i))))).collect();
+            self.line(label, controls::group_padded(names, [2.0, 5.0]))
+        };
         let b = &self.plate.bodies[0];
-        let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
+        let picks = |id: &'static str| -> (Vec<(&'static str, Msg)>, usize) {
+            let options = param(id).map_or(&[][..], |p| p.choices).iter().enumerate().map(|(i, n)| (*n, Msg::Panel(PanelMsg::Pick(id, i)))).collect();
+            (options, self.value(id).round().max(0.0) as usize)
+        };
+        let ((first, a), (second, z)) = (picks("material"), picks("material2"));
+        let name = |of: &[(&'static str, Msg)], i: usize| of.get(i).map_or("", |o| o.0);
+        let look = cymbal_curves::Look {
+            formed: b.formed,
+            thin: cymbal_curves::drawn(b.thickness, b.size),
+            millimetres: b.thickness,
+            metal: cymbal_curves::molten(name(&first, a), name(&second, z), self.value("blend")),
+            ink: theme::accent(),
+            automated: Default::default(),
+        };
+        let lanes = cymbal_curves::view(look, COLUMN_W - 2.0 * EDGE, |point, input| Msg::Panel(PanelMsg::Curve(point, input)));
+        let boxes = row![cymbal_curves::boxes(first, a, None, false), cymbal_curves::boxes(second, z, None, true)].spacing(12);
+        let alloys = column![caption("two alloys"), self.slide("blend", "blend"), boxes].spacing(6);
+        let begin = column![presets("realistic", true), presets("experimental", false)].spacing(theme::ITEM_GAP);
+        column![begin, lanes, alloys].spacing(PART_GAP).into()
+    }
+
+    fn sheet(&self) -> Element<'_, Msg> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("body", "body"));
+        let col = if self.round() { col.push(self.cymbal()) } else { col.push(self.choice("material", "material")) };
+        let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
+        // (A cymbal is round: it has no length over its width.)
+        let round = [("size", "size"), ("thickness", "thickness"), ("hammering", "uneven"), ("damping", "damping"), ("springs", "springs")];
+        let col = if self.round() { round } else { lines }.into_iter().fold(col, |col, (label, id)| col.push(self.slide(label, id)));
+        let rings = plate::rings_for(self.plate.bodies[0].stuff.loss, self.value("damping"), 500.0);
+        let sways = self.plate.bodies[0].sways_at();
         let sways = if sways < 100.0 { format!("{sways:.1} hz") } else { format!("{sways:.0} hz") };
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {sways}")));
         // (A third of the sheet's modes for a third of the work, and the window drawn less often.)
         let col = col.push(self.choice("eco", "eco"));
+        let chain = self.round().then(|| column![caption("chain"), self.chain()].spacing(6));
+        let col = column![col].push(chain).spacing(PART_GAP);
         if !self.insert() {
             return col.into();
         }
         let pad = self.pad("place", Mark::Transducer, "shake_x", true);
         let transducer = self.beside(pad, &[("level", "drive"), ("highpass", "low_cut"), ("lowpass", "high_cut")]);
         column![col, column![caption("transducer"), transducer].spacing(6)].spacing(PART_GAP).into()
+    }
+
+    fn chain(&self) -> Element<'_, Msg> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.choice("sizzle", "chain"));
+        let lines = if self.plate.chain.on { &CHAIN_LINES[..] } else { &[] };
+        lines.iter().fold(col, |col, (label, id)| col.push(self.slide(label, id))).into()
     }
 
     fn exciters(&self) -> Element<'_, Msg> {
@@ -250,8 +323,8 @@ impl Window {
         let first = self.pad("exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.pad("exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [
-            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force"]),
-            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force"]),
+            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force", "exciter1_rebound"]),
+            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force", "exciter2_rebound"]),
         ] {
             if name.ends_with('2') && !two {
                 break;
@@ -259,7 +332,14 @@ impl Window {
             if two {
                 col = col.push(caption(name));
             }
-            col = col.push(self.choice("material", ids[0])).push(self.slide("weight", ids[1])).push(self.slide("force", ids[2]));
+            col = col
+                .push(self.choice("material", ids[0]))
+                .push(self.slide("weight", ids[1]))
+                .push(self.slide("force", ids[2]))
+                .push(self.slide("rebound", ids[3]));
+        }
+        if self.plate.bodies[0].kind == Kind::Cymbal {
+            col = col.push(self.choice("held", "pulse")).push(self.choice("roll", "roll"));
         }
         col.into()
     }
@@ -275,7 +355,12 @@ impl Window {
             .push(pads::pair(first, self.pad("right", Mark::Pickup, "pickup2_x", two)));
         let out = Column::new().spacing(theme::ITEM_GAP).push(self.slide("level", "level"));
         let out = if self.insert() { out.push(self.slide("mix", "mix")) } else { out };
-        column![col, column![caption("output"), out].spacing(6)].spacing(PART_GAP).into()
+        let on = self.plate.mics.on;
+        let lines = |col, lines: &[(&str, &'static str)]| lines.iter().fold(col, |col: Column<'_, Msg>, (label, id)| col.push(self.slide(label, id)));
+        let mics = Column::new().spacing(theme::ITEM_GAP).push(self.choice("stereo pair", "mics"));
+        let mics = column![caption("mics"), if on { lines(mics, &MIC_LINES) } else { mics }].spacing(6);
+        let room = on.then(|| column![caption("room"), lines(Column::new().spacing(theme::ITEM_GAP), &ROOM_LINES)].spacing(6));
+        column![col, mics].push(room).push(column![caption("output"), out].spacing(6)).spacing(PART_GAP).into()
     }
 
     // ---- the panel -------------------------------------------------------------------------
@@ -318,7 +403,7 @@ impl Window {
             (options, self.value(id).round().max(0.0) as usize)
         };
         let (materials, material) = picks("material");
-        let top = plate_bar::tiles("plate", materials, material, None);
+        let top = plate_bar::tiles(if self.round() { "cymbal" } else { "plate" }, materials, material, None);
         let two = self.value("exciters") >= 0.5;
         let mut heads = Row::new().spacing(BAR_GAP).align_y(Alignment::Center);
         for (e, (name, id), there) in [(0, ("exciter 1", "exciter1_material"), true), (1, ("exciter 2", "exciter2_material"), two)] {
@@ -332,10 +417,13 @@ impl Window {
         let last = Row::new()
             .spacing(BAR_GAP)
             .align_y(Alignment::Center)
+            .push(bar_line("body", self.switch("body", 120.0)))
             .push(bar_line("pickups", self.switch("pickups", 120.0)))
+            .push(bar_line("mics", self.switch("mics", 120.0)))
+            .push(self.round().then(|| bar_line("chain", self.switch("chain", 120.0))))
             .push(notes)
             .push(calm)
-            .push(quiet("knock · click a spring · drag · scroll"))
+            .push(quiet(crate::app::contraption::how(&self.plate)))
             .wrap()
             .vertical_spacing(6);
         let rest = Column::new().spacing(4).push(heads.wrap().vertical_spacing(4)).push(last);

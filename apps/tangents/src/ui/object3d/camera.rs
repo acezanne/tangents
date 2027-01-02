@@ -53,6 +53,8 @@ pub struct Camera {
     pub reach: [f32; 2],
     /// The nearest and the farthest the eye comes.
     pub range: [f32; 2],
+    /// How far off anything is still drawn.
+    pub far: f32,
 }
 
 impl Default for Camera {
@@ -73,6 +75,7 @@ impl Default for Camera {
             home: [HOME_YAW, HOME_PITCH],
             reach: [3.0, 3.0],
             range: [MIN_DIST, MAX_DIST],
+            far: 60.0,
         }
     }
 }
@@ -218,7 +221,7 @@ impl Camera {
 
     /// Projection times view, for a view `aspect` wide per unit tall.
     pub fn view_proj(&self, aspect: f32) -> [f32; 16] {
-        mul(&perspective(FOV_Y, aspect, 0.1, 60.0), &translate(0.0, 0.0, -self.distance()))
+        mul(&perspective(FOV_Y, aspect, 0.1, self.far), &translate(0.0, 0.0, -self.distance()))
     }
 
     /// Where the eye is (the view looks down −z at the origin).

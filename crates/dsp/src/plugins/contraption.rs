@@ -1,7 +1,7 @@
 //! A toolkit for contraptions: physical models put together from parts, by config alone.
 //!
 //! A [`Contraption`] is a plain value that says what there is and where: up to [`BODIES`] things
-//! that ring (a plate, a bar, a standing stick, a string, each of a size and a stuff), the
+//! that ring (a plate, a cymbal, a bar, a standing stick, a string, each of a size and a stuff), the
 //! [`Joint`]s between them, felt [`Damper`]s, the [`Exciter`]s that strike or pull them when a
 //! note comes, a [`Transducer`] that shakes one of them with the incoming sound, the
 //! [`Pickup`]s that listen, and the [`Sensor`]s that say how the place they sit on moves (see `sway`). There is no code per contraption: tg-plate and tg-workshop's presets
@@ -29,16 +29,26 @@
 
 mod bank;
 pub mod bodies;
+pub mod chain;
+pub mod cymbal;
+pub mod formed;
 mod machine;
+pub mod mics;
 pub mod presets;
+mod rebound;
 mod rig;
+mod room;
 pub mod sway;
 #[cfg(test)]
 mod tests;
 mod tied;
 
 pub use super::pop::{MATERIALS, Material};
+use chain::Chain;
+use formed::Formed;
 pub use machine::{DETAIL_MAX, Machine, VOICES};
+use mics::Mics;
+pub use rebound::{pressed_pulse, roll};
 pub use rig::{Rig, hand};
 
 pub const BODIES: usize = 3;
@@ -47,6 +57,8 @@ pub const DAMPERS: usize = 2;
 pub const EXCITERS: usize = 2;
 pub const PICKUPS: usize = 2;
 pub const SENSORS: usize = 2;
+/// The places a chain rests on a cymbal at.
+pub const RESTS: usize = 4;
 
 /// What a body is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,17 +73,30 @@ pub enum Kind {
     Stick,
     /// A string stretched between two fixed ends.
     String,
+    /// A round, arched sheet with a bell in its middle, held there (see [`cymbal`]). Its `shape` and its
+    /// springs' `place` say nothing.
+    Cymbal,
 }
 
-pub static KINDS: [&str; 5] = ["none", "plate", "bar", "stick", "string"];
+pub static KINDS: [&str; 6] = ["none", "plate", "bar", "stick", "string", "cymbal"];
 
 impl Kind {
     pub fn of(i: usize) -> Kind {
-        [Kind::None, Kind::Plate, Kind::Bar, Kind::Stick, Kind::String].get(i).copied().unwrap_or_default()
+        [Kind::None, Kind::Plate, Kind::Bar, Kind::Stick, Kind::String, Kind::Cymbal].get(i).copied().unwrap_or_default()
     }
 
     pub fn index(self) -> usize {
         self as usize
+    }
+
+    /// Whether it lies there to be struck from above.
+    pub fn lies(self) -> bool {
+        matches!(self, Kind::Plate | Kind::Bar | Kind::Cymbal)
+    }
+
+    /// Whether it is as wide as it is long, more or less: it leans both ways.
+    pub fn is_wide(self) -> bool {
+        matches!(self, Kind::Plate | Kind::Cymbal)
     }
 }
 
@@ -89,10 +114,19 @@ impl Stuff {
         let m = MATERIALS_BY_VALUE[i];
         Stuff { stiffness: m[0], density: m[1], loss: m[2] }
     }
+
+    /// Two molten together, `share` (0 … 1) of it `to`. (What a blend loses goes from the one's to the other's
+    /// by ratios: they are far apart.)
+    pub fn blend(&self, to: &Stuff, share: f32) -> Stuff {
+        let share = share.clamp(0.0, 1.0);
+        let go = |a: f32, b: f32| a + (b - a) * share;
+        let loss = if share <= 0.0 { self.loss } else { self.loss * (to.loss / self.loss).powf(share) };
+        Stuff { stiffness: go(self.stiffness, to.stiffness), density: go(self.density, to.density), loss }
+    }
 }
 
 /// `MATERIALS`' values where a constant can read them (a test holds the two together).
-const MATERIALS_BY_VALUE: [[f32; 3]; 9] = [
+const MATERIALS_BY_VALUE: [[f32; 3]; 13] = [
     [0.05, 1100.0, 0.15],
     [3.0, 1200.0, 0.02],
     [11.0, 600.0, 0.01],
@@ -102,6 +136,10 @@ const MATERIALS_BY_VALUE: [[f32; 3]; 9] = [
     [69.0, 2700.0, 0.0005],
     [78.0, 19_300.0, 0.003],
     [0.02, 200.0, 0.12],
+    [100.0, 8600.0, 0.0005],
+    [110.0, 8800.0, 0.0007],
+    [103.0, 8440.0, 0.0012],
+    [125.0, 8700.0, 0.0009],
 ];
 
 /// The springs under a plate or a bar: each one's stiffness (N/m), how far they are on the way
@@ -124,6 +162,8 @@ pub struct Body {
     /// Its thickness (or diameter), mm.
     pub thickness: f32,
     pub springs: Springs,
+    /// How a cymbal is formed from its middle to its rim.
+    pub formed: Formed,
 }
 
 impl Body {
@@ -134,7 +174,14 @@ impl Body {
         shape: 1.0,
         thickness: 1.0,
         springs: Springs { stiffness: 2000.0, loss: 0.02, place: 0.2 },
+        formed: Formed::USUAL,
     };
+
+    /// How fast a sheet sways as a whole on its four springs, Hz.
+    pub fn sways_at(&self) -> f32 {
+        let mass = bodies::Form::of(self).mass;
+        ((4.0 * f64::from(self.springs.stiffness.max(0.0)) / mass).sqrt() / std::f64::consts::TAU) as f32
+    }
 }
 
 /// A place on a body (see the module text).
@@ -237,21 +284,37 @@ pub struct Tip {
     pub give: f64,
     /// How hard it bounces back onto a sheet that moves up to meet it (the second hit's share).
     pub chatter: f64,
+    /// How much of its speed it has left as it leaves what it struck, for a [`Exciter::rebound`].
+    pub lively: f64,
 }
 
 /// The tips on offer, hard to soft in no order but the one asked for. A project holds one by its number:
 /// new ones go at the end.
 pub static TIPS: [Tip; 6] = [
-    Tip { name: "wood", contact: 0.000_7, give: 0.2, chatter: 0.12 },
-    Tip { name: "metal", contact: 0.000_16, give: 0.2, chatter: 0.35 },
-    Tip { name: "glass", contact: 0.000_09, give: 0.2, chatter: 0.22 },
-    Tip { name: "felt", contact: 0.003_2, give: 0.45, chatter: 0.0 },
-    Tip { name: "rubber", contact: 0.005_5, give: 0.12, chatter: 0.0 },
-    Tip { name: "cork", contact: 0.001_6, give: 0.3, chatter: 0.04 },
+    Tip { name: "wood", contact: 0.000_7, give: 0.2, chatter: 0.12, lively: 0.72 },
+    Tip { name: "metal", contact: 0.000_16, give: 0.2, chatter: 0.35, lively: 0.78 },
+    Tip { name: "glass", contact: 0.000_09, give: 0.2, chatter: 0.22, lively: 0.8 },
+    Tip { name: "felt", contact: 0.003_2, give: 0.45, chatter: 0.0, lively: 0.42 },
+    Tip { name: "rubber", contact: 0.005_5, give: 0.12, chatter: 0.0, lively: 0.64 },
+    Tip { name: "cork", contact: 0.001_6, give: 0.3, chatter: 0.04, lively: 0.52 },
 ];
+
+/// The beats a held exciter strikes on ([`hand::HELD`]): their names, and how long each is in quarter notes. A
+/// project holds one by its number.
+pub static PULSES: [&str; 7] = ["1/4", "1/4t", "1/8", "1/8t", "1/16", "1/16t", "1/32"];
+pub const PULSE_QUARTERS: [f64; 7] = [1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125];
+/// Eighths.
+pub const PULSE: usize = 2;
+
+/// What a rolled exciter strikes in ([`hand::ROLL`]): its own time, or the song's.
+pub static ROLLS: [&str; 2] = ["free", "in time"];
 
 /// The tips' names, as a parameter's choices (the same order; a test holds them together).
 pub static TIP_NAMES: [&str; 6] = ["wood", "metal", "glass", "felt", "rubber", "cork"];
+
+/// The least an exciter weighs. (Under 0: what it weighs was 0 to 1 before drumsticks were asked of it, and what
+/// was set then is still what it was.)
+pub const LIGHTEST: f32 = -0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Exciter {
@@ -259,14 +322,17 @@ pub struct Exciter {
     pub at: Spot,
     /// `TIPS[tip]`.
     pub tip: usize,
-    /// How heavy it is (0 … 1): heavier stays on longer and hits harder.
+    /// How heavy it is ([`LIGHTEST`] … 1): heavier stays on longer and hits harder.
     pub weight: f32,
     /// How hard a full velocity is (0 … 1).
     pub force: f32,
+    /// How hard it is pushed back down as it bounces off (0 … 1; 0: taken away, it strikes once; see
+    /// [`rebound`]).
+    pub rebound: f32,
 }
 
 impl Exciter {
-    pub const NONE: Exciter = Exciter { way: Way::None, at: Spot::NONE, tip: 0, weight: 0.5, force: 0.7 };
+    pub const NONE: Exciter = Exciter { way: Way::None, at: Spot::NONE, tip: 0, weight: 0.5, force: 0.7, rebound: 0.0 };
 }
 
 /// What shakes a body with the incoming sound: its level (dB) and the sound's low and high cut
@@ -368,6 +434,8 @@ pub struct ContraptionReading {
     pub shake: f32,
     /// What each sensor reads (see [`sway::READ_NAMES`]): 0 … 1, a half at rest and where there is none.
     pub sensors: [[f32; sway::READS]; SENSORS],
+    /// How high the links of the chain are thrown where it rests, from the middle out (metres).
+    pub chain: [f32; RESTS],
 }
 
 impl Default for ContraptionReading {
@@ -378,6 +446,7 @@ impl Default for ContraptionReading {
             struck: [(Spot::NONE, 0.0); SEEN],
             shake: 0.0,
             sensors: [[0.5; sway::READS]; SENSORS],
+            chain: [0.0; RESTS],
         }
     }
 }
@@ -448,6 +517,10 @@ pub struct Contraption {
     pub transducer: Transducer,
     pub pickups: [Pickup; PICKUPS],
     pub sensors: [Sensor; SENSORS],
+    /// Two microphones in the air about the first body, and the room they are in.
+    pub mics: Mics,
+    /// A chain on the first body, if that is a cymbal.
+    pub chain: Chain,
     /// The first pickup left and the second right (1) … both in the middle (0).
     pub width: f32,
     pub notes: Notes,
@@ -472,6 +545,8 @@ impl Contraption {
         transducer: Transducer::NONE,
         pickups: [Pickup::NONE; PICKUPS],
         sensors: Sensor::APART,
+        mics: Mics::USUAL,
+        chain: Chain::NONE,
         width: 1.0,
         notes: Notes::Both,
         tuned: None,

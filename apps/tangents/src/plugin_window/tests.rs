@@ -107,6 +107,21 @@ fn a_dragged_mark_is_one_gesture_on_both_of_its_parameters() {
     assert_eq!(at, after);
 }
 
+/// The microphones' holder, from the press to the release: a host is told of every parameter it takes along.
+#[test]
+fn the_microphones_are_held_while_they_are_moved() {
+    use crate::ui::contraption3d::mics::Grip;
+    let fake = Fake::new();
+    let mut w = Window::new(fake.clone());
+    let mut say = |input, values| drop(w.update(Msg::Air(Air { grip: Grip::Knot, input, values })));
+    say(XyInput::Begin(None), [0.0; 3]);
+    say(XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }, [30.0, 20.0, 4.0]);
+    say(XyInput::End, [30.0, 20.0, 4.0]);
+    let told = |what: &str| ["mic_turn", "mic_up", "mic_far"].map(|id| format!("{what} {id}"));
+    assert_eq!(fake.said(), [told("hold"), told("set"), told("free")].concat());
+    assert_eq!(w.plate.mics.far, 4.0, "and it is drawn there");
+}
+
 #[test]
 fn the_instrument_has_no_transducer_to_drag() {
     struct Played(Arc<Fake>);
@@ -170,6 +185,28 @@ fn a_choice_of_the_panel_changes_the_plate_the_window_draws() {
     // The same again is no gesture.
     let _ = w.update(Msg::Panel(PanelMsg::Pick("exciters", 1)));
     assert_eq!(fake.said().len(), 3);
+}
+
+/// A cymbal's lanes in the plugin's window: a preset sets all there is of it, and a point dragged is one gesture on the
+/// parameters it moves, in their own units.
+#[test]
+fn a_cymbals_presets_and_points_are_gestures_on_its_parameters() {
+    use crate::ui::cymbal_curves::Lane;
+    use soundcraft_dsp::plugins::plate::CYMBALS;
+    let link = Fake::new();
+    let mut w = Window::new(link.clone());
+    let _ = w.update(Msg::Panel(panel::PanelMsg::Cymbal(3)));
+    assert!(CYMBALS[3].is(|id| link.value(id)));
+    assert_eq!(w.plate.bodies[0].formed, CYMBALS[3].formed);
+    let (was, said) = (link.value("s5"), link.said().len());
+    for input in [XyInput::Begin(None), XyInput::Drag { dx: 0.0, dy: 0.1, fine: false }, XyInput::End] {
+        let _ = w.update(Msg::Panel(panel::PanelMsg::Curve((Lane::Shape, 4), input)));
+    }
+    assert!((was - link.value("s5") - 4.0).abs() < 0.05, "{was} {}", link.value("s5"));
+    assert_eq!(link.said()[said..], ["hold r5", "hold s5", "set r5", "set s5", "free r5", "free s5"]);
+    let _ = w.update(Msg::Panel(panel::PanelMsg::Curve((Lane::Thick, 8), XyInput::Reset)));
+    assert!((link.value("t9") - panel::param("t9").unwrap().default).abs() < 1e-3);
+    drop(w.view());
 }
 
 #[test]
@@ -267,6 +304,44 @@ mod pad {
         w.pad_feed(press(PadButton::RightShoulder));
         ticks(&mut w, &mut now, 1);
         assert!(fake.value("exciters") >= 0.5, "the second exciter is there");
+    }
+
+    /// On a cymbal the triggers are the rebound and roll, and a held bumper is told to the device.
+    #[test]
+    fn on_a_cymbal_the_pad_is_played_as_in_the_app() {
+        let (fake, mut w, mut now) = played();
+        fake.set("body", 1.0);
+        ticks(&mut w, &mut now, 2);
+        let size = fake.value("size");
+        let pull = |value| PadEvent::Trigger { pad: PAD.into(), side: Side::Left, value };
+        w.pad_feed(vec![pull(0.02)]);
+        ticks(&mut w, &mut now, 3);
+        assert!(fake.peak() < 1e-6 && fake.value("exciter1_rebound") == 0.0, "it rests");
+        w.pad_feed(vec![pull(1.0)]);
+        ticks(&mut w, &mut now, 3);
+        assert!(fake.peak() > 1e-3, "it rolls");
+        assert_eq!((fake.value("exciter1_rebound"), fake.value("size")), (0.0, size));
+        w.pad_feed(vec![pull(0.0)]);
+        ticks(&mut w, &mut now, 2);
+        assert_eq!(fake.value("exciter1_rebound"), 0.0);
+        let button = |pressed| vec![PadEvent::Button { pad: PAD.into(), button: PadButton::LeftShoulder, pressed }];
+        w.pad_feed(button(true));
+        ticks(&mut w, &mut now, 2);
+        assert!(w.pad_holds()[0]);
+        w.pad_feed(vec![pull(0.5)]);
+        ticks(&mut w, &mut now, 2);
+        assert!(fake.value("exciter1_rebound") > 0.05, "held, it is the rebound");
+        w.pad_feed(vec![pull(0.0)]);
+        w.pad_feed(button(false));
+        ticks(&mut w, &mut now, 2);
+        assert!(!w.pad_holds()[0]);
+        let touch = |pressed| vec![PadEvent::Button { pad: PAD.into(), button: PadButton::Touchpad, pressed }];
+        w.pad_feed(touch(true));
+        ticks(&mut w, &mut now, 3);
+        assert!(w.pad_grabs() && !w.pad_snaps(), "the touchpad grabs it");
+        w.pad_feed(touch(false));
+        ticks(&mut w, &mut now, 1);
+        assert!(!w.pad_grabs());
     }
 
     #[test]

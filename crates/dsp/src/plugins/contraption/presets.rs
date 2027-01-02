@@ -32,14 +32,15 @@ pub const POP: Contraption = Contraption {
             shape: 1.3,
             thickness: 2.0,
             springs: Springs { stiffness: 2000.0, loss: 0.01, place: 0.2 },
+            ..Body::NONE
         },
         Body { kind: Kind::Stick, stuff: Stuff::of(PLASTIC), size: 10.0, thickness: 6.0, ..Body::NONE },
         Body::NONE,
     ],
     joints: [Joint { hold: Hold::Stand, from: Spot::on(1, 0.0, 0.5), to: Spot::on(0, 0.38, 0.44), ..Joint::NONE }, Joint::NONE, Joint::NONE],
     exciters: [
-        Exciter { way: Way::Pluck, at: Spot::on(1, 1.0, 0.5), tip: WOODEN, weight: 0.5, force: 1.0 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: WOODEN, weight: 0.5, force: 1.0 },
+        Exciter { way: Way::Pluck, at: Spot::on(1, 1.0, 0.5), tip: WOODEN, weight: 0.5, force: 1.0, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: WOODEN, weight: 0.5, force: 1.0, rebound: 0.0 },
     ],
     pickups: [Pickup { at: Spot::on(0, 0.3, 0.3), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.7, 0.3), ..Pickup::NONE }],
     notes: Notes::First,
@@ -59,13 +60,14 @@ pub const PLATE: Contraption = Contraption {
             shape: 1.3,
             thickness: 0.5,
             springs: Springs { stiffness: 400.0, loss: 0.02, place: 0.2 },
+            ..Body::NONE
         },
         Body::NONE,
         Body::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.32, 0.68), tip: WOODEN, weight: 0.5, force: 0.7 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.7, 0.6), tip: FELT, weight: 0.5, force: 0.7 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.32, 0.68), tip: WOODEN, weight: 0.5, force: 0.7, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.7, 0.6), tip: FELT, weight: 0.5, force: 0.7, rebound: 0.0 },
     ],
     transducer: Transducer { at: Spot::on(0, 0.44, 0.42), level: 0.0, low_cut: 80.0, high_cut: 7000.0 },
     pickups: [Pickup { at: Spot::on(0, 0.18, 0.28), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.83, 0.36), ..Pickup::NONE }],
@@ -85,6 +87,7 @@ const STRINGS: Contraption = Contraption {
             shape: 1.6,
             thickness: 4.0,
             springs: Springs { stiffness: 20_000.0, loss: 0.05, place: 0.05 },
+            ..Body::NONE
         },
         Body { kind: Kind::String, stuff: Stuff::of(STEEL), size: 90.0, thickness: 0.8, ..Body::NONE },
         Body { kind: Kind::String, stuff: Stuff::of(STEEL), size: 60.0, thickness: 0.6, ..Body::NONE },
@@ -95,8 +98,8 @@ const STRINGS: Contraption = Contraption {
         Joint::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Pluck, at: Spot::on(1, 0.18, 0.5), tip: WOODEN, weight: 0.5, force: 0.8 },
-        Exciter { way: Way::Pluck, at: Spot::on(2, 0.22, 0.5), tip: WOODEN, weight: 0.5, force: 0.8 },
+        Exciter { way: Way::Pluck, at: Spot::on(1, 0.18, 0.5), tip: WOODEN, weight: 0.5, force: 0.8, rebound: 0.0 },
+        Exciter { way: Way::Pluck, at: Spot::on(2, 0.22, 0.5), tip: WOODEN, weight: 0.5, force: 0.8, rebound: 0.0 },
     ],
     transducer: Transducer { at: Spot::on(0, 0.5, 0.5), level: 0.0, low_cut: 60.0, high_cut: 9000.0 },
     pickups: [Pickup { at: Spot::on(0, 0.3, 0.7), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.75, 0.65), ..Pickup::NONE }],
@@ -115,13 +118,14 @@ const BARS: Contraption = Contraption {
             shape: 6.0,
             thickness: 18.0,
             springs: Springs { stiffness: 3000.0, loss: 0.1, place: 0.224 },
+            ..Body::NONE
         },
         Body::NONE,
         Body::NONE,
     ],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: RUBBER, weight: 0.3, force: 0.8 },
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.12, 0.5), tip: WOODEN, weight: 0.2, force: 0.15 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.5, 0.5), tip: RUBBER, weight: 0.3, force: 0.8, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.12, 0.5), tip: WOODEN, weight: 0.2, force: 0.15, rebound: 0.0 },
     ],
     pickups: [Pickup { at: Spot::on(0, 0.42, 0.5), ..Pickup::NONE }, Pickup { at: Spot::on(0, 0.58, 0.5), ..Pickup::NONE }],
     tuned: Some(0),
@@ -140,6 +144,7 @@ const SHEETS: Contraption = Contraption {
             shape: 1.2,
             thickness: 3.0,
             springs: Springs { stiffness: 1500.0, loss: 0.03, place: 0.2 },
+            ..Body::NONE
         },
         Body {
             kind: Kind::Plate,
@@ -148,6 +153,7 @@ const SHEETS: Contraption = Contraption {
             shape: 1.5,
             thickness: 0.6,
             springs: Springs { stiffness: 400.0, loss: 0.05, place: 0.2 },
+            ..Body::NONE
         },
         Body::NONE,
     ],
@@ -158,8 +164,8 @@ const SHEETS: Contraption = Contraption {
     ],
     dampers: [Damper { at: Spot::on(1, 0.95, 0.9), amount: 0.12, width: 0.4 }, Damper::NONE],
     exciters: [
-        Exciter { way: Way::Strike, at: Spot::on(0, 0.3, 0.3), tip: WOODEN, weight: 0.4, force: 0.8 },
-        Exciter { way: Way::Strike, at: Spot::on(1, 0.6, 0.6), tip: FELT, weight: 0.8, force: 0.6 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.3, 0.3), tip: WOODEN, weight: 0.4, force: 0.8, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(1, 0.6, 0.6), tip: FELT, weight: 0.8, force: 0.6, rebound: 0.0 },
     ],
     transducer: Transducer { at: Spot::on(0, 0.4, 0.6), level: 6.0, low_cut: 60.0, high_cut: 12_000.0 },
     pickups: [
@@ -170,10 +176,38 @@ const SHEETS: Contraption = Contraption {
     ..E
 };
 
-pub static PRESETS: [Preset; 5] = [
+/// A cymbal: notes below middle c strike its bow, those from there up its bell.
+const CYMBAL: Contraption = Contraption {
+    bodies: [
+        Body {
+            kind: Kind::Cymbal,
+            stuff: Stuff::of(STEEL),
+            size: 51.0,
+            thickness: 1.2,
+            springs: Springs { stiffness: 400.0, loss: 0.02, place: 0.2 },
+            ..Body::NONE
+        },
+        Body::NONE,
+        Body::NONE,
+    ],
+    exciters: [
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.24, 0.3), tip: WOODEN, weight: 0.1, force: 0.7, rebound: 0.0 },
+        Exciter { way: Way::Strike, at: Spot::on(0, 0.56, 0.47), tip: WOODEN, weight: 0.1, force: 0.7, rebound: 0.0 },
+    ],
+    transducer: PLATE.transducer,
+    pickups: [
+        Pickup { at: Spot::on(0, 0.2, 0.7), sense: Sense::Air, level: 0.0 },
+        Pickup { at: Spot::on(0, 0.82, 0.62), sense: Sense::Air, level: 0.0 },
+    ],
+    notes: Notes::Split,
+    ..E
+};
+
+pub static PRESETS: [Preset; 6] = [
     Preset { name: "tg-pop", about: "a plastic stick on a steel plate: notes pull it", contraption: POP },
     Preset { name: "tg-plate", about: "a large steel sheet: a reverb you can knock on", contraption: PLATE },
     Preset { name: "strings on a board", about: "two plucked strings whose bridges stand on wood", contraption: STRINGS },
     Preset { name: "wooden bars", about: "a bar on springs, tuned by the notes", contraption: BARS },
     Preset { name: "two sheets", about: "glass hung from steel by a spring", contraption: SHEETS },
+    Preset { name: "cymbal", about: "steel, round and arched: low notes strike its bow, high ones its bell", contraption: CYMBAL },
 ];

@@ -315,11 +315,12 @@ fn a_plate_resized_as_it_sounds_neither_scratches_nor_clicks() {
         rms(&y) / all
     };
     type Resize = fn(&mut Body, f32);
-    let sizes: [(&str, Resize); 4] = [
+    let sizes: [(&str, Resize); 5] = [
         ("large", |b, t| b.size = 160.0 * 1.75f32.powf(t)),
         ("smaller", |b, t| b.size = 200.0 * 0.3f32.powf(t)),
         ("small", |b, t| b.size = 30.0 * 2f32.powf(t)),
         ("thicker", |b, t| b.thickness = 0.4 * 4f32.powf(t)),
+        ("a cymbal", |b, t| (b.kind, b.size) = (Kind::Cymbal, 160.0 * 0.5f32.powf(t))),
     ];
     for (name, size) in sizes {
         let at = |t: f32| {
@@ -338,6 +339,67 @@ fn a_plate_resized_as_it_sounds_neither_scratches_nor_clicks() {
         }
         let over = over(&moved);
         assert!(over < 0.002, "{name}: {over}");
+    }
+}
+
+/// A cymbal struck on its bell pings: a few tones are most of it, where on its bow there are many. And what is off
+/// it in a corner of the square round it is on its rim.
+#[test]
+fn a_cymbal_pings_on_its_bell_and_washes_on_its_bow() {
+    let c = PRESETS[5].contraption;
+    let struck = |x: f32, y: f32| {
+        let mut r =
+            rig(Contraption { exciters: [Exciter { at: Spot::on(0, x, y), ..c.exciters[0] }, Exciter::NONE], notes: Notes::First, ..c }, SR, 1.0);
+        r.note_on(0, 60, 100);
+        run(&mut r, 0.5, SR, |_| 0.0)[0].clone()
+    };
+    // (How much of what is between 200 and 3000 Hz is in its ten strongest tones.)
+    let clear = |y: &[f32]| {
+        let mut all: Vec<f64> = (200..3000).step_by(4).map(|hz| tone(y, f64::from(hz), SR).powi(2)).collect();
+        all.sort_by(|a, b| b.total_cmp(a));
+        all[..10].iter().sum::<f64>() / all.iter().sum::<f64>()
+    };
+    let (bow, bell) = (struck(0.2, 0.3), struck(0.55, 0.52));
+    assert!(rms(&bow) > 1e-3 && rms(&bell) > 1e-3);
+    assert!(clear(&bell) > 1.3 * clear(&bow), "{} on the bell, {} on the bow", clear(&bell), clear(&bow));
+    let rim = 0.5 - 0.5 * 0.5f32.sqrt();
+    let apart: Vec<f32> = struck(0.0, 0.0).iter().zip(struck(rim, rim)).map(|(a, b)| a - b).collect();
+    assert!(rms(&apart) < 1e-3 * rms(&struck(rim, rim)));
+}
+
+/// A sheet made a cymbal while it sounds, and back: no more than a start from rest, and in tune it has its notes'
+/// pitches as the sheet has.
+#[test]
+fn tg_plate_becomes_a_cymbal_and_back() {
+    use crate::plugins::plate::Plate;
+    let mut p = Plate::new();
+    let sound = |p: &mut Plate| {
+        let mut io = vec![vec![0.0f32; 9600]; 2];
+        p.process(&mut io, 9600);
+        io.swap_remove(0)
+    };
+    p.set_param("mix", 100.0);
+    p.note_on(0, 60, 100);
+    let sheet = sound(&mut p);
+    p.set_param("body", 1.0);
+    sound(&mut p);
+    p.note_on(0, 60, 100);
+    let cymbal = sound(&mut p);
+    p.set_param("body", 0.0);
+    sound(&mut p);
+    p.note_on(0, 60, 100);
+    let again = sound(&mut p);
+    let apart = |a: &[f32], b: &[f32]| rms(&a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<_>>()) / rms(a);
+    assert!(apart(&sheet, &cymbal) > 0.5 && apart(&sheet, &again) < 0.01, "{} {}", apart(&sheet, &cymbal), apart(&sheet, &again));
+    for note in [52u8, 64] {
+        let mut p = Plate::new();
+        for (id, v) in [("body", 1.0), ("pitch", 1.0), ("mix", 100.0), ("exciter1_x", 0.1), ("exciter1_y", 0.1)] {
+            p.set_param(id, v);
+        }
+        p.note_on(0, note, 100);
+        let y = sound(&mut p);
+        let at = |n: u8| tone(&y[1000..], 440.0 * 2f64.powf((f64::from(n) - 69.0) / 12.0), SR);
+        assert!(at(note) > 4.0 * at(note - 2) && at(note) > 4.0 * at(note + 2), "{note}: {} {} {}", at(note - 2), at(note), at(note + 2));
     }
 }
 
@@ -497,4 +559,251 @@ fn notes_in_tune_move_the_sensors_too() {
     p.process(&mut io, 4800);
     let read = p.contraption_reading().unwrap().sensors[0];
     assert!(read.iter().any(|v| (v - 0.5).abs() > 0.02), "{read:?}");
+}
+
+/// Where the plate is struck, in samples: what the pulses put in, by the steps of the sound's own energy.
+fn struck_at(rebound: [f32; 2], play: impl Fn(&mut Rig), seconds: f32) -> (Vec<(usize, f32)>, [Vec<f32>; 2]) {
+    let mut c = PLATE;
+    c.exciters[0].rebound = rebound[0];
+    c.exciters[1].rebound = rebound[1];
+    let mut r = rig(c, SR, 1.0);
+    play(&mut r);
+    let (mut hits, mut count, mut out) = (Vec::new(), r.reading().exciters[0].0, [Vec::new(), Vec::new()]);
+    for block in 0..(seconds * SR) as usize / 64 {
+        let [a, b] = run(&mut r, 64.0 / SR, SR, |_| 0.0);
+        out[0].extend(a);
+        out[1].extend(b);
+        let (now, hard) = r.reading().exciters[0];
+        if now != count {
+            hits.push((block * 64, hard));
+            count = now;
+        }
+    }
+    (hits, out)
+}
+
+fn set_off(r: &mut Rig) {
+    for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::KNOCK, 1)] {
+        r.midi(0, [0xB0, cc, v]);
+    }
+}
+
+/// An exciter pushed back down lands again and again, softer and sooner each time; pushed harder it lands
+/// sooner; not pushed it strikes once.
+#[test]
+fn a_rebound_lands_softer_and_sooner() {
+    let (none, _) = struck_at([0.0; 2], set_off, 1.5);
+    assert!(none.is_empty(), "{none:?}");
+    let mut before = usize::MAX;
+    for push in [0.1, 0.4, 0.7] {
+        let (hits, _) = struck_at([push, 0.0], set_off, 1.5);
+        assert!(hits.len() >= 3, "{push}: {hits:?}");
+        assert!(hits.windows(2).all(|w| w[1].1 < w[0].1), "{push}: {hits:?}");
+        let gaps: Vec<_> = std::iter::once(hits[0].0).chain(hits.windows(2).map(|w| w[1].0 - w[0].0)).collect();
+        assert!(gaps.windows(2).all(|w| w[1] <= w[0] + 64), "{push}: {gaps:?}");
+        assert!(hits[0].0 < before, "{push}: {hits:?}");
+        before = hits[0].0;
+    }
+}
+
+/// The push may come a moment after the hit, change while it bounces, and go: then it lands no more.
+#[test]
+fn a_rebound_follows_the_push() {
+    let mut c = PLATE;
+    let mut r = rig(c, SR, 1.0);
+    set_off(&mut r);
+    let lands = |r: &mut Rig, seconds| {
+        let was = r.reading().exciters[0].0;
+        run(r, seconds, SR, |_| 0.0);
+        r.reading().exciters[0].0 - was
+    };
+    assert_eq!(lands(&mut r, 0.03), 0);
+    c.exciters[0].rebound = 0.5;
+    r.set(c, 0.0, 1.0);
+    assert!(lands(&mut r, 0.25) >= 1, "caught in the air");
+    c.exciters[0].rebound = 0.0;
+    r.set(c, 0.0, 1.0);
+    assert_eq!(lands(&mut r, 1.0), 0, "let go");
+    c.exciters[0].rebound = 0.5;
+    r.set(c, 0.0, 1.0);
+    assert_eq!(lands(&mut r, 1.0), 0, "gone for good");
+}
+
+/// An exciter held strikes on the song's own lines while it plays, and stopped in its tempo from the knock on,
+/// whatever the blocks; let go, no more.
+#[test]
+fn an_exciter_held_strikes_on_the_beat() {
+    for playing in [true, false] {
+        for block in [64, 441, 1024] {
+            let mut r = rig(PLATE, SR, 1.0);
+            // (At 120 an eighth is 12000 samples; the song is 3000 before one.)
+            let (mut at, mut hits, mut count) = (9000usize, Vec::new(), 0);
+            set_off(&mut r);
+            r.midi(0, [0xB0, hand::HELD, 1]);
+            while at < 9000 + 60_000 {
+                let quarters = if playing { at as f64 / 24_000.0 } else { 0.0 };
+                r.transport(&crate::Transport { playing, tempo: 120.0, quarters, ..Default::default() });
+                let mut io = vec![vec![0.0; block]; 2];
+                r.process(&mut io, block);
+                let now = r.reading().exciters[0].0;
+                if now != count {
+                    assert_eq!(now, count + 1);
+                    (count, _) = (now, hits.push(at));
+                }
+                at += block;
+            }
+            let first = if playing { 24_000 } else { 21_000 };
+            for (i, hit) in hits.iter().enumerate() {
+                let line = first + i * 12_000;
+                assert!((*hit..*hit + block).contains(&line), "{playing} {block}: {hits:?}");
+            }
+            assert!(hits.len() >= 3, "{playing} {block}: {hits:?}");
+            r.midi(0, [0xB0, hand::HELD, 0]);
+            run(&mut r, 1.0, SR, |_| 0.0);
+            assert_eq!(r.reading().exciters[0].0, count, "let go");
+        }
+    }
+}
+
+/// Rolled, an exciter strikes at once and goes on by itself, whatever the blocks: sooner and a little softer the
+/// more it is pressed, from where it is when that changes. While it is held the beats have it, and the roll goes
+/// on after the last of them.
+#[test]
+fn an_exciter_rolled_goes_on_faster_the_more_it_is_pressed() {
+    let press = |r: &mut Rig, value| [(hand::WITH, 1), (hand::HARD, 110), (hand::ROLL, value)].map(|(cc, v)| r.midi(0, [0xB0, cc, v]));
+    let count = |r: &mut Rig, seconds, block: usize| {
+        let was = r.reading().exciters[0].0;
+        for _ in 0..(seconds * SR) as usize / block {
+            let mut io = vec![vec![0.0; block]; 2];
+            r.process(&mut io, block);
+        }
+        r.reading().exciters[0].0 - was
+    };
+    for block in [64, 441, 1024] {
+        let mut r = rig(PLATE, SR, 1.0);
+        press(&mut r, 1);
+        assert_eq!(count(&mut r, 0.05, block), 1, "at once");
+        let mut before = (count(&mut r, 2.0, block), r.reading().exciters[0].1);
+        assert!(before.0 >= 3, "{before:?}");
+        for value in [40, 80, 127] {
+            press(&mut r, value);
+            let now = (count(&mut r, 2.0, block), r.reading().exciters[0].1);
+            assert!(now.0 > before.0 && now.1 < before.1, "{block} {value}: {before:?} {now:?}");
+            assert!((f64::from(now.0) - 2.0 / rebound::roll(f32::from(value) / 127.0, 0, 0.5).0).abs() <= 1.5, "{now:?}");
+            before = now;
+        }
+        r.midi(0, [0xB0, hand::HELD, 1]);
+        assert!((3..=5).contains(&count(&mut r, 1.0, block)), "eighths at 120");
+        r.midi(0, [0xB0, hand::HELD, 0]);
+        assert!(count(&mut r, 1.0, block) > 10, "and on");
+        press(&mut r, 0);
+        assert_eq!(count(&mut r, 1.0, block), 0, "let go");
+    }
+}
+
+/// Kept in time, a roll strikes on the song's lines, closer ones the more it is pressed.
+#[test]
+fn a_roll_in_time_strikes_on_the_lines() {
+    for (value, quarters) in [(1, 1.0), (64, 1.0 / 3.0), (127, 0.125)] {
+        let mut r = rig(PLATE, SR, 1.0);
+        r.set_in_time(true);
+        let (mut at, mut count, mut hits) = (9000usize, 0, 0);
+        for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::ROLL, value)] {
+            r.midi(0, [0xB0, cc, v]);
+        }
+        while at < 120_000 {
+            r.transport(&crate::Transport { playing: true, tempo: 120.0, quarters: at as f64 / 24_000.0, ..Default::default() });
+            let mut io = vec![vec![0.0; 64]; 2];
+            r.process(&mut io, 64);
+            let now = r.reading().exciters[0].0;
+            if now != count && at > 9000 {
+                let off = (at as f64 / 24_000.0 / quarters).rem_euclid(1.0) * quarters * 24_000.0;
+                assert!(off > quarters * 24_000.0 - 65.0 || off < 1.0, "{value}: {off}");
+                hits += 1;
+            }
+            count = now;
+            at += 64;
+        }
+        assert!((f64::from(hits) - 4.6 / quarters).abs() <= 2.0, "{value}: {hits}");
+    }
+}
+
+/// An exciter lighter than they once were stays on shorter, so that it sounds brighter, and is softer.
+#[test]
+fn the_lightest_exciter_is_the_brightest() {
+    let sound = |weight| {
+        let mut c = PLATE;
+        c.exciters[0].weight = weight;
+        struck_at_with(c)
+    };
+    let (light, was) = (sound(LIGHTEST), sound(0.0));
+    let bright = |x: &[f32]| rms(&x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>()) / rms(x);
+    assert!(bright(&light) > 1.1 * bright(&was), "{} {}", bright(&light), bright(&was));
+    assert!(rms(&light) < rms(&was));
+}
+
+fn struck_at_with(c: Contraption) -> Vec<f32> {
+    let mut r = rig(c, SR, 1.0);
+    set_off(&mut r);
+    let [out, _] = run(&mut r, 0.2, SR, |_| 0.0);
+    out
+}
+
+/// The hand on a cymbal strikes where it is, bounces as the first exciter does, and kept there goes on on the
+/// beat wherever it is moved to.
+#[test]
+fn the_hand_on_a_cymbal_bounces_and_goes_on() {
+    let mut c = PLATE;
+    c.bodies[0].kind = Kind::Cymbal;
+    c.exciters[0].rebound = 0.5;
+    let mut r = rig(c, SR, 1.0);
+    for (cc, v) in [(hand::X, 90), (hand::Y, 64), (hand::HARD, 110), (hand::KNOCK, 1)] {
+        r.midi(0, [0xB0, cc, v]);
+    }
+    run(&mut r, 0.4, SR, |_| 0.0);
+    let seen = r.reading();
+    assert!(seen.places >= 3, "{}", seen.places);
+    assert!(seen.struck[0].0.x > 0.6 && seen.struck[1].1 < seen.struck[0].1, "{:?}", seen.struck);
+    c.exciters[0].rebound = 0.0;
+    r.set(c, 0.0, 1.0);
+    run(&mut r, 1.0, SR, |_| 0.0);
+    let before = r.reading().places;
+    r.midi(0, [0xB0, hand::KEEP, 127]);
+    r.midi(0, [0xB0, hand::X, 20]);
+    run(&mut r, 1.1, SR, |_| 0.0);
+    let seen = r.reading();
+    assert_eq!(seen.places - before, 4, "eighths at 120");
+    assert!(seen.struck[before as usize % SEEN].0.x < 0.4, "where it was moved to");
+    r.midi(0, [0xB0, hand::KEEP, 0]);
+    run(&mut r, 1.0, SR, |_| 0.0);
+    assert_eq!(r.reading().places, seen.places);
+}
+
+/// A cymbal held between the fingers falls silent soon and stays dull however it is struck; let go, it rings.
+#[test]
+fn a_cymbal_grabbed_is_damped_until_it_is_let_go() {
+    let mut c = PLATE;
+    c.bodies[0].kind = Kind::Cymbal;
+    let tail = |hold: &[(f32, u8)]| {
+        let mut r = rig(c, SR, 1.0);
+        set_off(&mut r);
+        run(&mut r, 0.1, SR, |_| 0.0);
+        for (seconds, on) in hold {
+            r.midi(0, [0xB0, hand::HOLD, *on]);
+            run(&mut r, *seconds, SR, |_| 0.0);
+        }
+        // Struck again, whatever holds it.
+        let left = rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]);
+        for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::KNOCK, 2)] {
+            r.midi(0, [0xB0, cc, v]);
+        }
+        run(&mut r, 0.25, SR, |_| 0.0);
+        (left, rms(&run(&mut r, 0.05, SR, |_| 0.0)[0]))
+    };
+    let (rings, struck) = tail(&[(0.3, 0)]);
+    let (held, dull) = tail(&[(0.3, 127)]);
+    let (_, free) = tail(&[(0.3, 127), (0.1, 0)]);
+    assert!(held < 0.01 * rings, "{held} {rings}");
+    assert!(dull < 0.05 * struck, "{dull} {struck}");
+    assert!(free > 0.5 * struck, "{free} {struck}");
 }

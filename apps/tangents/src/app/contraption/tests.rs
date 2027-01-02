@@ -83,7 +83,7 @@ fn chosen_on_the_switch_or_as_an_effect_it_has_its_panel() {
 #[test]
 fn every_parameter_is_a_lane_a_matrix_target_and_a_bound_control() {
     // Everything of a contraption but whose notes strike it, which is chosen like a duck's source.
-    let panel = include_str!("../panel/contraption.rs");
+    let panel = [include_str!("../panel/contraption.rs"), include_str!("../../ui/cymbal_curves.rs")].concat();
     for info in [&PLATE_INFO, &WORKSHOP_INFO] {
         let lane = crate::app::lane::LaneParams::for_instrument(Some(info.id));
         let controls = || info.params.iter().filter(|p| !is_link(p.id));
@@ -104,6 +104,43 @@ fn every_parameter_is_a_lane_a_matrix_target_and_a_bound_control() {
             let first = part.replace("_y", "_x");
             assert!(named(whole) || named(&first), "{} has a control in the panel", p.id);
         }
+    }
+}
+
+/// A cymbal's presets are a step each, and a point of its lanes is one too, moved in its own units and left alone by
+/// the others.
+#[test]
+fn a_cymbal_is_chosen_and_bent_a_step_at_a_time() {
+    use crate::ui::cymbal_curves::{Lane, Moves, moves, upright};
+    use soundcraft_dsp::plugins::plate::CYMBALS;
+    for insert in [false, true] {
+        let (mut a, seat) = app(PLATE_ID, insert);
+        for (i, c) in CYMBALS.iter().enumerate() {
+            let undo = a.studio.engine.undo_history().len();
+            let _ = a.update(Message::Contraption(ConMsg::Cymbal(seat, i)));
+            assert!(c.is(|id| set_of(&a, seat, id)), "{}", c.name);
+            assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{}: one step", c.name);
+        }
+        let _ = a.update(Message::Contraption(ConMsg::Cymbal(seat, 0)));
+        let formed = |a: &Tangents| a.con_now(seat).unwrap().1.bodies[0].formed;
+        let (was, undo) = (formed(&a), a.studio.engine.undo_history().len());
+        let drag = |a: &mut Tangents, point, by: (f32, f32)| {
+            for input in [XyInput::Begin(None), XyInput::Drag { dx: by.0, dy: by.1, fine: false }, XyInput::End] {
+                let _ = a.update(match moves(point) {
+                    Moves::Both(ids) => seat.pad(ids, input),
+                    Moves::Up(id) => seat.knob(id, upright(input)),
+                });
+            }
+        };
+        // A tenth of the lane up, a twentieth of it out.
+        drag(&mut a, (Lane::Shape, 4), (0.05, -0.1));
+        let now = formed(&a);
+        assert!((now.shape[4] - was.shape[4] - 4.0).abs() < 0.05 && (now.out[4] - was.out[4] - 0.05).abs() < 1e-3, "{now:?}");
+        drag(&mut a, (Lane::Offset, 8), (0.5, 0.25));
+        let last = formed(&a);
+        assert!((last.offset[8] + 1.0).abs() < 0.02, "{last:?}");
+        assert_eq!((last.shape, last.thick, last.out), (now.shape, now.thick, now.out));
+        assert_eq!(a.studio.engine.undo_history().len(), undo + 2, "a step each");
     }
 }
 
@@ -418,10 +455,12 @@ fn the_view_is_kept_in_the_prefs() {
 fn the_bar_lies_under_the_sheet() {
     let Some((mut l, _d)) = look("plate-open") else { return };
     let undo = l.app.studio.engine.undo_history().len();
-    // The lowest corner of the sheet, seen from home, and a point on the bar well under it.
+    // The lowest corner of the sheet, seen from home, and a point on the bar under it, beside its controls.
     let low = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|at| seen(&l, 0, at).y).into_iter().fold(0.0, f32::max);
     // The bar takes what is pressed on it: no knock.
-    l.step(&format!("click=640,{}", low + 60.0)).unwrap();
+    let bar = bar_of(&mut l);
+    assert!(bar.y > low - 1.0, "{bar:?} under {low}");
+    l.step(&format!("click={},{}", bar.x + 4.0, bar.center_y())).unwrap();
     assert_eq!(l.app.contraption.sent, 0, "the bar's, not the sheet's");
     assert_eq!(l.app.studio.engine.undo_history().len(), undo, "nor the arrangement's");
     assert!(l.app.con_seat().is_some());
@@ -752,4 +791,61 @@ fn a_view_of_a_device_since_gone_does_not_float() {
     a.projects.meta.floating = Some(Floating { slot: Some(9), ..left });
     a.float_again();
     assert_eq!((a.contraption.open, a.pop.open), (None, None));
+}
+
+/// A cymbal played with the mouse, in the app: what is held goes on striking, each strike kept; the wheel moves
+/// the first exciter's rebound; put away under the hand, it is let go.
+#[test]
+fn a_cymbal_held_with_the_mouse_goes_on_and_the_wheel_is_the_rebound() {
+    for step in ["plate-open", "plate-fx-open"] {
+        let Some((mut l, mut d)) = look(step) else { return };
+        let seat = l.app.con_seat().unwrap();
+        l.app.con_set(seat, "t", &[("body", 1.0)]);
+        l.settle(&[]);
+        let _ = peak(&l, &mut d, 0.1);
+        let (p, q) = (seen(&l, 0, [0.6, 0.85]), seen(&l, 0, [0.7, 0.85]));
+        l.step(&format!("hold={},{},{},{}", p.x, p.y, q.x, q.y)).unwrap();
+        assert!(peak(&l, &mut d, 0.1) > 0.003, "{step}: struck");
+        let _ = peak(&l, &mut d, 2.0);
+        assert!(peak(&l, &mut d, 0.3) > 0.003, "{step}: and goes on");
+        let notes = l.app.events.body.notes.len();
+        let now = std::time::Instant::now();
+        (1..=30).for_each(|k| l.app.con_play_tick(now + std::time::Duration::from_millis(k * 20)));
+        assert!(l.app.events.body.notes.len() > notes, "{step}: kept");
+        l.step(&format!("wheel={},{},3", q.x, q.y)).unwrap();
+        assert!(set_of(&l.app, seat, "exciter1_rebound") > 0.0, "{step}: pushed");
+        l.step("rpress").unwrap();
+        assert!(l.app.contraption.grabbed.is_some() && l.app.contraption.playing.is_some(), "{step}: both hands");
+        l.step("rrelease").unwrap();
+        l.step("release").unwrap();
+        assert!(l.app.contraption.grabbed.is_none() && l.app.contraption.playing.is_none(), "{step}");
+
+        l.step(&format!("hold={},{},{},{}", p.x, p.y, q.x, q.y)).unwrap();
+        let _ = l.app.update(Message::Contraption(ConMsg::PopOut(seat)));
+        l.app.con_play_tick(std::time::Instant::now());
+        assert!(l.app.contraption.playing.is_none(), "{step}: put away");
+    }
+}
+
+/// The microphones moved by their holder: all it takes along is set, as one step to undo.
+#[test]
+fn the_microphones_moved_by_hand_are_one_step() {
+    use crate::ui::contraption3d::Air;
+    use crate::ui::contraption3d::mics::Grip;
+    for step in ["plate-mics-open", "plate-fx-mics-open"] {
+        let Some((mut l, _)) = look(step) else { return };
+        let a = &mut l.app;
+        let seat = a.con_seat().unwrap();
+        let now = |a: &Tangents| ["mic_turn", "mic_up", "mic_far"].map(|id| set_of(a, seat, id));
+        let (was, undo) = (now(a), a.studio.engine.undo_history().len());
+        let mut say = |input, values| a.con_msg(ConMsg::Air(Air { grip: Grip::Knot, input, values }));
+        say(XyInput::Begin(None), was);
+        for k in 1..=3 {
+            say(XyInput::Drag { dx: 0.0, dy: 0.0, fine: false }, [10.0 * k as f32, 20.0, 1.0 + k as f32]);
+        }
+        say(XyInput::End, [30.0, 20.0, 4.0]);
+        let at = now(a);
+        assert!(at.iter().zip([30.0, 20.0, 4.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{step}: {at:?}");
+        assert_eq!(a.studio.engine.undo_history().len(), undo + 1, "{step}");
+    }
 }

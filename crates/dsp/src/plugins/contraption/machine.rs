@@ -19,14 +19,19 @@
 use super::super::pop::{ENERGY, ceiling, model, pulse_share};
 use super::bank::{Bank, CHUNK, FADE, Pushes, SHAKEN, SOURCES};
 use super::bodies::{Form, GAP, Mode, Modes, Reach};
+use super::chain::{Chain, Links, bright, deep};
+use super::cymbal::{TABLE, on_it};
+use super::mics::{self, EARS, Ears, MICS, Mics, SEATS};
+use super::rebound::{Bounce, LASTS};
 use super::sway::Sway;
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
-    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, Notes, PICKUPS, SEEN, SPLIT, Sense, Spot,
-    TIPS, Way, place_of,
+    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, LIGHTEST, Notes, PICKUPS, RESTS, SEEN,
+    SPLIT, Sense, Spot, TIPS, Way, place_of,
 };
 use crate::biquad::{Biquad, FilterType};
 use std::f64::consts::TAU;
+use std::sync::LazyLock;
 
 /// Contraptions sounding at once where the notes tune a body.
 pub const VOICES: usize = 6;
@@ -35,6 +40,8 @@ pub const DETAIL_MAX: usize = 1536;
 /// The sources' numbers: the transducer ([`SHAKEN`]), the exciters from [`FIRST`], the hand.
 const FIRST: usize = 1;
 const HAND: usize = 3;
+/// What can bounce: the exciters, then the hand's stick, which is pushed as the first exciter is.
+const STICKS: usize = EXCITERS + 1;
 /// Strikes under way at once.
 const PULSES: usize = 24;
 /// The samples between two changes of the config: as many as one is gone over to in.
@@ -47,6 +54,10 @@ const GLIDE: f64 = 0.032;
 const STRIKE: f64 = 0.4;
 const STICK_HEARD: f64 = 1.5;
 const HEARD: f64 = 1.25;
+/// The microphones' scale, where the pickups hear as much: room for what is loud above the bell.
+const HEARD_IN_AIR: f64 = 0.8;
+/// That is for so long a blow (s). A shorter one's high tones go past the microphones more than they go to them.
+const LONG_BLOW: f64 = 0.000_5;
 /// What brings a sound shaken in out as loud as it came (the pickups' scale and the device's
 /// output undone, and what the transducer's filters take).
 const SHAKEN_HEARD: f32 = 1.8;
@@ -58,20 +69,23 @@ const SWAY_EDGE: f64 = 5.0;
 /// The loss a full felt pad adds, a second; a hand on the body; a note let go at `release` 1.
 const PAD: f64 = 300.0;
 const HAND_ON: f64 = 260.0;
+/// What a cymbal held between the fingers loses more a second: it is still in a fifth of one.
+const GRABBED: f64 = 40.0;
 const LET_GO: f64 = 420.0;
 /// How a quiet sound is told from none.
 const QUIET: f32 = 1.0e-9;
 /// How soon the transducer's reading falls off, seconds.
 const SHAKE_FALLS: f64 = 0.1;
 
-/// The places kept read: the transducer, the exciters, the hand, the pickups, the dampers.
-const PLACES: usize = SOURCES + PICKUPS + DAMPERS;
+/// The places kept read: the transducer, the exciters, the hand, the pickups, the dampers, a chain's rests.
+const PLACES: usize = RESTED + RESTS;
+const RESTED: usize = SOURCES + PICKUPS + DAMPERS;
 
 #[derive(Default)]
 struct Place {
     reach: Reach,
-    /// What it was read for: the kind, the place, how many shapes, over a patch.
-    read: Option<(Kind, (f32, f32), usize, bool)>,
+    /// What it was read for: the kind, the place, how many shapes, over a patch, and a cymbal's form.
+    read: Option<(Kind, (f32, f32), usize, bool, u32)>,
     body: Option<usize>,
 }
 
@@ -79,6 +93,12 @@ impl Place {
     fn at(&self, body: usize, m: &Mode) -> f64 {
         if self.body == Some(body) { f64::from(self.reach.at(m)) } else { 0.0 }
     }
+}
+
+/// How long (s) the head `TIPS[tip]` as heavy as `weight` stays on what it strikes, `hard` (0 … 1).
+fn contact(tip: usize, weight: f32, hard: f64) -> f64 {
+    let tip = TIPS.get(tip).unwrap_or(&TIPS[0]);
+    tip.contact * 8f64.powf(f64::from(weight.clamp(LIGHTEST, 1.0)) - 0.5) * hard.max(0.02).powf(-tip.give)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -99,6 +119,8 @@ struct Hit {
     exciter: Exciter,
     strength: f64,
     voice: usize,
+    /// The samples until it lands.
+    wait: u32,
 }
 
 pub struct Machine {
@@ -121,6 +143,13 @@ pub struct Machine {
     frame: Box<Frame>,
     voices: Box<[Voice; VOICES]>,
     pulses: [Pulse; PULSES],
+    /// The exciters and the hand's stick on their way back down, how hard each is pushed, and how hard each has landed
+    /// again since that was last asked.
+    bounces: [Option<Bounce>; STICKS],
+    rebound: [f32; EXCITERS],
+    landed: [f32; EXCITERS],
+    /// The stick in the hand as it last struck.
+    stick: Exciter,
     count: u64,
     turn: usize,
     semitones: f64,
@@ -138,6 +167,19 @@ pub struct Machine {
     seen: ContraptionReading,
     /// How it is seen to move, for its sensors.
     sway: Sway,
+    /// What of it the microphones and the room hear, the samples since that was last gone on with, and the last
+    /// chunk of it.
+    ears: Ears,
+    listened: usize,
+    in_air: [[f32; CHUNK]; EARS],
+    /// How long the blow lasts by which they are as loud as they are.
+    struck: f64,
+    /// The chain as it hangs and as it is to, its links, and what else moves the metal under it (see
+    /// [`Machine::moved`]).
+    hung: Chain,
+    hang: Chain,
+    links: Links,
+    moved: [f32; CHUNK],
 }
 
 impl Default for Machine {
@@ -154,6 +196,9 @@ fn music(omega: f64, dt: f64) -> f64 {
 
 impl Machine {
     pub fn new() -> Machine {
+        // (A cymbal's shapes, worked out now: a body may become one while it sounds.)
+        LazyLock::force(&TABLE);
+        mics::ready();
         let mut m = Machine {
             sr: 48_000.0,
             dt: 1.0 / 48_000.0,
@@ -171,6 +216,10 @@ impl Machine {
             frame: Box::new(Frame::new()),
             voices: Box::new(std::array::from_fn(|_| Voice::default())),
             pulses: [Pulse::default(); PULSES],
+            bounces: [None; STICKS],
+            rebound: [0.0; EXCITERS],
+            landed: [0.0; EXCITERS],
+            stick: Exciter::NONE,
             count: 0,
             turn: 0,
             semitones: 0.0,
@@ -183,6 +232,14 @@ impl Machine {
             hushed: false,
             seen: ContraptionReading::default(),
             sway: Sway::new(),
+            ears: Ears::new(SEATS),
+            listened: 0,
+            in_air: [[0.0; CHUNK]; EARS],
+            struck: 0.0,
+            hung: Chain::NONE,
+            hang: Chain::NONE,
+            links: Links::new(),
+            moved: [0.0; CHUNK],
         };
         m.prepare(48_000.0);
         m
@@ -228,6 +285,8 @@ impl Machine {
             v.note = None;
         });
         self.pulses = [Pulse::default(); PULSES];
+        self.bounces = [None; STICKS];
+        self.landed = [0.0; EXCITERS];
         self.sway.clear();
     }
 
@@ -239,10 +298,117 @@ impl Machine {
     }
 
     /// Has it be `c` from the next chunk on.
-    pub fn set(&mut self, c: Contraption) {
+    pub fn set(&mut self, mut c: Contraption) {
+        // (A push on a stick is none of its build: it may change all the time, and nothing is built anew.)
+        for (now, e) in self.rebound.iter_mut().zip(&mut c.exciters) {
+            *now = std::mem::take(&mut e.rebound);
+        }
+        // (Nor are its microphones, which may move as much: see [`Machine::listen`].)
+        c.mics = Mics::USUAL;
+        // (Nor a chain.)
+        self.hang = std::mem::replace(&mut c.chain, Chain::NONE);
         if c != self.want {
             self.want = c;
             self.glide = (GLIDE / (SETTLE as f64 * self.dt)).round() as usize;
+        }
+    }
+
+    /// Whether a chain lies on it.
+    fn chained(&self) -> bool {
+        self.hung.on && self.round() && self.c.tuned.is_none()
+    }
+
+    /// What its copy in tune sounded like in the last chunk, `n` samples: the chain lies on that too.
+    pub fn moved(&mut self, n: usize, by: &[[f32; CHUNK]; PICKUPS]) {
+        if self.chained() {
+            self.moved = std::array::from_fn(|i| if i < n { (0.5 / HEARD) as f32 * (by[0][i] + by[1][i]) } else { 0.0 });
+        }
+    }
+
+    /// Where its microphones are (or that there are none).
+    pub fn listen(&mut self, mics: Mics) {
+        self.ears.set(mics);
+    }
+
+    /// Whether it is known what the microphones hear.
+    pub fn aired(&self) -> bool {
+        self.ears.even > 0.0
+    }
+
+    /// How loud it is at the microphones against a metre off all round (power).
+    pub fn close(&self) -> f32 {
+        self.ears.close
+    }
+
+    /// What the microphones and the room have heard of the last chunk.
+    pub fn in_air(&self) -> &[[f32; CHUNK]; EARS] {
+        &self.in_air
+    }
+
+    /// The first body's half sizes, metres.
+    pub fn half(&self) -> [f32; 2] {
+        self.forms[0].map_or([0.25; 2], |f| [0.5 * f.spec.a as f32, 0.5 * if f.kind == Kind::Cymbal { f.spec.a } else { f.spec.b } as f32])
+    }
+
+    /// How long the shortest blow there is lasts (s): that of the brightest head.
+    fn shortest(&self) -> f64 {
+        let heads = self.c.exciters.iter().filter(|e| e.way != Way::None).map(|e| contact(e.tip, e.weight, 0.5));
+        let long = heads.fold(f64::MAX, f64::min);
+        if long == f64::MAX { contact(0, 0.5, 0.5) } else { long }
+    }
+
+    /// The microphones hear the modes as they are now: some more of them, or (`whole`) all.
+    fn hear_more(&mut self, whole: bool) {
+        let (list, rings) = (&self.modes[0].list, &self.rings[0]);
+        let anew = self.ears.go_on(list, rings, &self.modes[0].formed, whole);
+        let long = self.shortest();
+        if (anew != [false; 2] || long != self.struck) && !self.ears.unknown() {
+            self.struck = long;
+            // As loud a metre off, all round, as the pickups are when the brightest head there is strikes: what it
+            // puts into the high tones is what the air is full of, and hard hits are not to run into the ceiling.
+            let (mut plain, mut round, mut near) = (0.0, 0.0, 0.0);
+            for (m, &(w, _)) in list.iter().zip(rings) {
+                // (The sways are not heard.)
+                if w < TAU * SWAY {
+                    continue;
+                }
+                let much = f64::from(m.stands_for) * pulse_share(w * long / TAU);
+                let at = |mic: usize| self.ears.at(m, mic).iter().map(|v| f64::from(v * v)).sum::<f64>();
+                plain += much;
+                round += much * (w * f64::from(self.ears.round(m))).powi(2);
+                near += much * w * w * (0..MICS).map(at).sum::<f64>() / MICS as f64;
+            }
+            if round > 0.0 {
+                // (The first time it is known only when both are.)
+                self.ears.close = (near / round) as f32;
+                self.ears.even = (HEARD_IN_AIR * (LONG_BLOW / long).powf(0.4) * (plain / round).sqrt()) as f32;
+            }
+        }
+        self.ears.come(whole);
+        self.weigh_ears();
+    }
+
+    /// How much of each mode goes to each of the microphones and to the room.
+    fn weigh_ears(&mut self) {
+        let even = f64::from(self.ears.even_now);
+        let tied = self.frame.n[0];
+        for (i, (m, (w, _))) in self.modes[0].list.iter().zip(&self.rings[0]).enumerate() {
+            let much = even * w;
+            let mut by = [0.0; mics::WEIGHED];
+            let (near, wide) = self.ears.now(m);
+            for (mic, [now, late]) in near.into_iter().enumerate() {
+                (by[2 * mic], by[2 * mic + 1]) = (-much * f64::from(now), much * f64::from(late));
+            }
+            // (Half of them the other way round: all at once they would be a click.)
+            let way = if m.seat.count_ones() % 2 == 0 { 1.0 } else { -1.0 };
+            by[2 * MICS] = way * much * f64::from(wide);
+            for (of, by) in by.into_iter().enumerate() {
+                if i < tied {
+                    self.frame.ears_to[of][i] = by;
+                } else if self.c.tuned != Some(0) {
+                    self.bank.weigh(self.from[0] + usize::from(m.seat), of, by as f32);
+                }
+            }
         }
     }
 
@@ -262,14 +428,23 @@ impl Machine {
                 near(&mut to.shape, now.shape);
                 near(&mut to.thickness, now.thickness);
                 near(&mut to.springs.stiffness, now.springs.stiffness);
+                if to.kind == Kind::Cymbal {
+                    to.formed = now.formed.towards(&to.formed, 1.0 / left as f32);
+                    to.stuff = now.stuff.blend(&to.stuff, 1.0 / left as f32);
+                }
             }
         }
         c
     }
 
-    /// The contraption as it is wanted.
+    /// The contraption as it is wanted (its exciters' rebound left out).
     pub fn wanted(&self) -> &Contraption {
         &self.want
+    }
+
+    /// Whether a cymbal's form is still being worked out.
+    fn forming(&self) -> bool {
+        self.c.bodies.iter().zip(&self.modes).any(|(b, m)| b.kind == Kind::Cymbal && m.formed.busy())
     }
 
     /// Whether nothing moves and nothing is about to.
@@ -280,7 +455,8 @@ impl Machine {
     /// How long the slowest mode takes to fall to a thousandth (at most 20 seconds), in samples.
     pub fn tail_samples(&self) -> usize {
         let least = self.rings.iter().flatten().filter(|r| r.0 > TAU * SWAY).map(|r| r.1).fold(f64::MAX, f64::min);
-        ((13.8 / least.max(1e-3)).max(f64::from(self.sway.lasts())).min(20.0) / self.dt) as usize
+        let bounces = if self.rebound.iter().any(|r| *r > 0.0) { LASTS } else { 0.0 };
+        (((13.8 / least.max(1e-3)).max(f64::from(self.sway.lasts())).min(20.0) + bounces) / self.dt) as usize
     }
 
     /// Modes in use, tied and free.
@@ -311,6 +487,11 @@ impl Machine {
             && was.joints == now.joints
             && was.dampers == now.dampers
             && (was.tuned, was.detail, was.air) == (now.tuned, now.detail, now.air);
+        // (A cymbal's form is worked out little by little.)
+        let mut same = same;
+        for (b, body) in now.bodies.iter().enumerate() {
+            same &= !self.modes[b].form(body, self.few(b), fresh);
+        }
         if fresh || !same {
             self.fill_modes();
         }
@@ -323,6 +504,13 @@ impl Machine {
             }
         }
         self.weigh();
+        if let Some(f) = &self.forms[0] {
+            let turn = if f.kind == Kind::Cymbal { self.modes[0].formed.turn() } else { 0 };
+            self.ears.look(f.kind, self.half(), turn);
+        }
+        if self.ears.on() {
+            if fresh { self.hear_more(true) } else { self.weigh_ears() }
+        }
         let t = &now.transducer;
         self.level.set(if now.there(&t.at) { 10f32.powf(t.level / 20.0) } else { 0.0 });
         self.low.set(FilterType::HighPass, t.low_cut, 0.707, 0.0, self.sr);
@@ -330,10 +518,19 @@ impl Machine {
         self.sway.set(&now, self.sr);
     }
 
+    /// The modes each body may have.
+    fn share(&self) -> usize {
+        let there = (0..BODIES).filter(|b| self.c.body(*b).is_some()).count().max(1);
+        (self.c.detail.min(DETAIL_MAX) / there).max(EACH)
+    }
+
+    /// Whether body `b` has only its lowest modes.
+    fn few(&self, b: usize) -> bool {
+        self.c.tuned == Some(b) || self.share() <= EACH
+    }
+
     fn fill_modes(&mut self) {
-        let c = self.c;
-        let there = (0..BODIES).filter(|b| c.body(*b).is_some()).count().max(1);
-        let share = (c.detail.min(DETAIL_MAX) / there).max(EACH);
+        let (c, share) = (self.c, self.share());
         // (Each body has as many lanes as it may ever need, so that one leaves the others theirs.)
         let mut from = 0;
         for b in (0..BODIES).filter(|b| c.body(*b).is_some()) {
@@ -341,8 +538,11 @@ impl Machine {
             from += share + GAP;
         }
         for (b, body) in c.bodies.iter().enumerate() {
-            self.modes[b].fill(body, self.top, share, c.tuned == Some(b) || share <= EACH);
-            self.forms[b] = c.body(b).map(Form::of);
+            self.modes[b].fill(body, self.top, share, self.few(b));
+            self.forms[b] = c.body(b).map(|body| {
+                let f = Form::of(body);
+                Form { low: self.modes[b].low(&f), ..f }
+            });
         }
     }
 
@@ -358,8 +558,12 @@ impl Machine {
             (c.pickups[1].at, c.pickups[1].sense == Sense::Air),
             (c.dampers[0].at, false),
             (c.dampers[1].at, false),
+            (Spot::NONE, false),
+            (Spot::NONE, false),
+            (Spot::NONE, false),
+            (Spot::NONE, false),
         ];
-        for (i, (at, patch)) in spots.into_iter().enumerate() {
+        for (i, (at, patch)) in spots.into_iter().enumerate().take(RESTED) {
             self.read_place(i, &at, patch);
         }
     }
@@ -370,9 +574,11 @@ impl Machine {
         let Some(b) = p.body else { return };
         // (A few shapes more than now, so a size on the move reads no place again each time.)
         let n = self.modes[b].along().next_multiple_of(32);
-        let what = (self.c.bodies[b].kind, (at.x, at.y), n, patch);
+        let formed = &self.modes[b].formed;
+        let turn = if self.c.bodies[b].kind == Kind::Cymbal { formed.turn() } else { 0 };
+        let what = (self.c.bodies[b].kind, (at.x, at.y), n, patch, turn);
         if p.read != Some(what) {
-            p.reach.read(what.0, what.1, n, patch);
+            p.reach.read(what.0, what.1, n, patch, formed);
             p.read = Some(what);
         }
     }
@@ -390,7 +596,8 @@ impl Machine {
                 felt += PAD * a * a * ((1.0 - w) * at.at(b, m).powi(2) + w);
             }
         }
-        2.0 * f64::from(c.air.max(0.0)) + springs + felt
+        let taken = self.forms[b].map_or(0.0, |f| f.takes(m.omega, self.modes[b].formed.sent(usize::from(m.i)), m.held));
+        2.0 * f64::from(c.air.max(0.0)) + springs + felt + taken
     }
 
     /// The modes shared out: the tied ones into the frame, the others into the bank.
@@ -456,7 +663,11 @@ impl Machine {
 
     /// Adds how far each tied mode of body `b` moves the place `at`, `sign` times.
     fn pulled_at(&self, row: &mut [f64; N], b: usize, f: &Form, at: (f32, f32), sign: f64) {
-        let shapes = |m: &Mode| shape_at(f.kind, m, (f64::from(at.0), f64::from(at.1))).0;
+        let formed = &self.modes[b].formed;
+        let shapes = |m: &Mode| match f.kind {
+            Kind::Cymbal => f64::from(formed.at(usize::from(m.i), on_it(at.0, at.1), m.j == 1)),
+            _ => shape_at(f.kind, m, (f64::from(at.0), f64::from(at.1))).0,
+        };
         for i in 0..self.frame.n[b] {
             row[b * EACH + i] += sign * shapes(&self.frame.modes[b * EACH + i]) / f.mass.sqrt();
         }
@@ -485,12 +696,46 @@ impl Machine {
         }
     }
 
+    /// The chain is hung as it is to be: where it rests, and how the modes move it there.
+    fn hang(&mut self) {
+        let was = std::mem::replace(&mut self.hung, self.hang);
+        self.links.set(&self.hung, self.dt);
+        if !self.chained() {
+            self.links.rest();
+            if !was.on {
+                return;
+            }
+            (0..self.modes[0].list.len()).for_each(|i| {
+                let lane = self.from[0] + usize::from(self.modes[0].list[i].seat);
+                (0..RESTS).for_each(|r| self.bank.hang(lane, r, 0.0, 0.0));
+            });
+            return;
+        }
+        for (m, (w, _)) in self.modes[0].list.iter().zip(&self.rings[0]) {
+            self.bank.deep(self.from[0] + usize::from(m.seat), deep(*w) as f32);
+        }
+        let loud = f64::from(self.hung.loud());
+        for (r, at) in self.hung.rests(0).iter().enumerate() {
+            self.read_place(RESTED + r, at, false);
+            let at = &self.places[RESTED + r];
+            let mut gives = 0.0;
+            for (m, (w, _)) in self.modes[0].list.iter().zip(&self.rings[0]) {
+                // (What moves the chain is moved by it as much: or what that costs could not be reckoned up.)
+                let (by, deep) = (at.at(0, m) * f64::from(m.stands_for).sqrt() * bright(*w, loud), deep(*w));
+                gives += 0.5 * deep * by * by;
+                self.bank.hang(self.from[0] + usize::from(m.seat), r, (deep * by) as f32, by as f32);
+            }
+            self.links.gives[r] = gives as f32;
+        }
+    }
+
     /// Who pushes and who hears each mode, and how much, and the balance (see the module text).
     fn weigh(&mut self) {
         let c = self.c;
         for source in 0..SOURCES {
             self.weigh_source(source);
         }
+        self.hang();
         let senses: [Sense; PICKUPS] = std::array::from_fn(|p| c.pickups[p].sense);
         self.bank.go_over(senses);
         self.frame.was = if senses == self.frame.sense { self.frame.hear } else { [[0.0; N]; PICKUPS] };
@@ -552,12 +797,15 @@ impl Machine {
     fn balance(&self, b: usize, by: impl Fn(f64) -> f64) -> f64 {
         let mut sum = 0.0;
         for (m, &(w, c)) in self.modes[b].list.iter().zip(&self.rings[b]) {
-            let share = ((w / TAU - SWAY) / (2.0 * SWAY_EDGE) + 0.5).clamp(0.0, 1.0);
-            if share > 0.0 {
-                sum += share * by(w) * f64::from(m.stands_for) * music(w, self.dt) / (2.0 * c.max(1e-3) * self.dt);
-            }
+            sum += by(w) * self.music_of(w, c, f64::from(m.stands_for));
         }
         sum
+    }
+
+    /// The same of one mode that rings at `w`, loses `c` and stands for as `many`.
+    fn music_of(&self, w: f64, c: f64, many: f64) -> f64 {
+        let share = ((w / TAU - SWAY) / (2.0 * SWAY_EDGE) + 0.5).clamp(0.0, 1.0);
+        if share > 0.0 { share * many * music(w, self.dt) / (2.0 * c.max(1e-3) * self.dt) } else { 0.0 }
     }
 
     /// The frequency (rad/s) by which places and accelerations are brought to a speed's loudness.
@@ -590,11 +838,13 @@ impl Machine {
     fn voice_for(&mut self, note: Option<u8>, pulled: [f64; 2]) -> usize {
         let tuned = self.frame.tuned.is_some();
         let i = if tuned { self.take(|v| v.note == note) } else { 0 };
+        let grabbed = if self.hushed && self.round() { GRABBED } else { 0.0 };
         let v = &mut self.voices[i];
-        let fresh = !v.active || v.note != note || v.damp > 0.0;
+        let fresh = !v.active || v.note != note || v.damp != grabbed;
         v.note = note.filter(|_| tuned);
         v.held = v.note.is_some();
-        v.damp = 0.0;
+        // (A cymbal that is held stays held, whatever strikes it.)
+        v.damp = grabbed;
         v.hz = v.note.map(|n| 440.0 * 2f64.powf((f64::from(n) - 69.0) / 12.0));
         if fresh || v.pulled != pulled {
             v.pulled = pulled;
@@ -642,9 +892,14 @@ impl Machine {
         let (body, tip) = (c.exciters[0].at.body.or_else(|| c.bodies.iter().position(|b| b.kind != Kind::None)), c.exciters[0].tip);
         let (at, strength) = (Spot { body, x, y }, f32::from(velocity.min(127)) / 127.0);
         self.by_hand(Way::Strike, at, tip, strength);
+        self.see_at(at, strength);
+        true
+    }
+
+    /// Struck at `at` by something else than the pointer itself: told in the reading.
+    pub fn see_at(&mut self, at: Spot, strength: f32) {
         self.seen.struck[self.seen.places as usize % SEEN] = (at, strength);
         self.seen.places = self.seen.places.wrapping_add(1);
-        true
     }
 
     /// A kept knock: struck at the place its note has or, by an exciter's own note, that exciter set
@@ -663,7 +918,7 @@ impl Machine {
         self.build_now();
         if self.c.exciters.get(e).is_some_and(|x| x.way != Way::None && self.c.there(&x.at)) {
             self.exciters([e == 0, e == 1], None, velocity);
-            self.hushed = false;
+            self.hushed &= self.round();
         }
     }
 
@@ -681,7 +936,9 @@ impl Machine {
         for (e, _) in strikes.iter().enumerate().filter(|(_, on)| **on) {
             let exciter = c.exciters[e];
             let curve = if exciter.way == Way::Pluck { 0.8 } else { 1.1 };
-            self.hit(Hit { source: FIRST + e, exciter, strength: velocity.powf(curve), voice });
+            let strength = velocity.powf(curve);
+            self.hit(Hit { source: FIRST + e, exciter, strength, voice, wait: 0 });
+            self.bounces[e] = (exciter.way == Way::Strike).then(|| Bounce::off(strength, exciter.tip, voice, self.voices[voice].note));
         }
     }
 
@@ -698,6 +955,7 @@ impl Machine {
     }
 
     pub fn all_off(&mut self) {
+        self.bounces = [None; STICKS];
         for i in 0..VOICES {
             if let Some(note) = self.voices[i].note.filter(|_| self.voices[i].held) {
                 self.note_off(note);
@@ -723,16 +981,34 @@ impl Machine {
         self.weigh_source(HAND);
         let lean = (f64::from(at.y) - 0.5) * std::f64::consts::PI;
         let voice = self.voice_for(None, [lean.cos(), lean.sin()]);
-        let exciter = Exciter { way, at, tip, weight: 0.5, force: 1.0 };
-        self.hit(Hit { source: HAND, exciter, strength: f64::from(strength.clamp(0.0, 1.0)), voice });
-        self.hushed = false;
+        // (A cymbal is played with the first exciter's own stick.)
+        let weight = if self.round() { self.c.exciters[0].weight } else { 0.5 };
+        let exciter = Exciter { way, at, tip, weight, force: 1.0, rebound: 0.0 };
+        let strength = f64::from(strength.clamp(0.0, 1.0));
+        self.hit(Hit { source: HAND, exciter, strength, voice, wait: 0 });
+        self.stick = exciter;
+        self.bounces[EXCITERS] = (way == Way::Strike).then(|| Bounce::off(strength, tip, voice, self.voices[voice].note));
+        self.hushed &= self.round();
+    }
+
+    /// Whether it is a cymbal, which a hand holds by its rim: for as long as it does, softer than it stops a stick.
+    fn round(&self) -> bool {
+        self.c.bodies[0].kind == Kind::Cymbal
     }
 
     /// A hand laid on the contraption (or taken off).
     pub fn hush(&mut self, on: bool) {
         self.hushed = on;
-        for v in self.voices.iter_mut().filter(|v| on && v.active && v.note.is_none()) {
-            v.damp = HAND_ON;
+        let round = self.round();
+        // (A cymbal let go rings on with what is left of it, its notes too.)
+        for v in self.voices.iter_mut().filter(|v| v.active && if round { on || v.damp == GRABBED } else { on && v.note.is_none() }) {
+            v.damp = if !round {
+                HAND_ON
+            } else if on {
+                GRABBED
+            } else {
+                0.0
+            };
             v.retune(&self.frame, self.semitones);
         }
     }
@@ -748,21 +1024,59 @@ impl Machine {
             Way::Pluck => self.pluck(&h, strength),
             Way::Strike => {
                 let tip = TIPS.get(h.exciter.tip).unwrap_or(&TIPS[0]);
-                let weight = f64::from(h.exciter.weight.clamp(0.0, 1.0)) - 0.5;
-                let contact = tip.contact * 8f64.powf(weight) * h.strength.max(0.02).powf(-tip.give);
+                let weight = f64::from(h.exciter.weight.clamp(LIGHTEST, 1.0)) - 0.5;
+                let contact = contact(h.exciter.tip, h.exciter.weight, h.strength);
                 let len = (contact / self.dt).round().clamp(2.0, 16_384.0) as u32;
                 let scale = strength * STRIKE * 2.5f64.powf(weight) * self.even(&h, len);
                 // It bounces off the sheet it has set moving and lands once or twice more.
                 let dt = self.dt;
                 let gap = |n: f64| (contact * 7.0 * n / dt) as u32 + len;
-                self.pulse(Pulse { source: h.source, voice: h.voice, wait: 0, done: 0, len, scale });
+                self.pulse(Pulse { source: h.source, voice: h.voice, wait: h.wait, done: 0, len, scale });
                 for (wait, share) in [(gap(1.0), tip.chatter), (gap(1.8), tip.chatter * tip.chatter)] {
                     if share > 0.01 {
-                        self.pulse(Pulse { source: h.source, voice: h.voice, wait, done: 0, len, scale: scale * share });
+                        self.pulse(Pulse { source: h.source, voice: h.voice, wait: h.wait + wait, done: 0, len, scale: scale * share });
                     }
                 }
             }
         }
+    }
+
+    /// The exciters that bounce go on for the next `n` samples: each that lands strikes where it is now, at its sample.
+    fn bounce(&mut self, n: usize) {
+        let span = n as f64 * self.dt;
+        for e in 0..STICKS {
+            let exciter = self.c.exciters.get(e).copied().unwrap_or(self.stick);
+            let Some(mut b) = self.bounces[e].take() else { continue };
+            // (Another note has taken the voice it bounced on, or there is nothing left to land on.)
+            let (note, active, pulled) = (self.voices[b.voice].note, self.voices[b.voice].active, self.voices[b.voice].pulled);
+            if note != b.note || note.is_some() && !active || exciter.way != Way::Strike || !self.c.there(&exciter.at) {
+                continue;
+            }
+            let down = f64::from(self.rebound.get(e).copied().unwrap_or(self.rebound[0]));
+            let mut at = 0.0;
+            let goes_on = loop {
+                let Some(land) = b.fly(span - at, down, f64::from(exciter.weight), exciter.tip) else { break b.flies(down) };
+                at += land.after;
+                let voice = if active { b.voice } else { self.voice_for(None, pulled) };
+                self.hit(Hit { source: FIRST + e, exciter, strength: land.strength, voice, wait: (at / self.dt) as u32 });
+                if let Some(landed) = self.landed.get_mut(e) {
+                    *landed = landed.max(land.strength as f32);
+                } else {
+                    self.see_at(exciter.at, land.strength as f32);
+                }
+            };
+            self.bounces[e] = goes_on.then_some(b);
+        }
+    }
+
+    /// Whether an exciter is on its way back down.
+    pub fn bounces(&self) -> bool {
+        self.bounces.iter().any(Option::is_some)
+    }
+
+    /// How hard each exciter has landed again since this was last asked (0: it has not).
+    pub fn landed(&mut self) -> [f32; EXCITERS] {
+        std::mem::take(&mut self.landed)
     }
 
     /// What `exciter` does at `strength` (0 … 1) is seen to move its body. (As the picture has
@@ -793,16 +1107,23 @@ impl Machine {
         }
     }
 
-    /// The scale by which a push of `len` samples at `h`'s place gives the body one [`ENERGY`].
+    /// The scale by which a push of `len` samples at `h`'s place gives the body one [`ENERGY`]: a cymbal half
+    /// the way to that, as a stick finds it stiff in one place, its bell above all, and yielding in another.
     fn even(&self, h: &Hit, len: u32) -> f64 {
         let Some(b) = h.exciter.at.body else { return 0.0 };
         let at = &self.places[h.source];
-        let mut given = 0.0;
+        let usual = self.forms[b].map_or(1.0, |f| 1.0 / f.mass);
+        let (mut given, mut about) = (0.0, 0.0);
         for (i, (m, (w, _))) in self.modes[b].list.iter().zip(&self.rings[b]).enumerate() {
             let u = at.at(b, m);
             // (Where a note tunes the body, as that note has it: every note is struck as hard.)
             let w = if self.c.tuned == Some(b) { self.voices[h.voice].stiffness(b * EACH + i.min(EACH - 1)).sqrt() } else { *w };
-            given += u * u * f64::from(m.stands_for) * pulse_share(w * self.dt * f64::from(len) / TAU);
+            let much = f64::from(m.stands_for) * pulse_share(w * self.dt * f64::from(len) / TAU);
+            given += u * u * much;
+            about += usual * much;
+        }
+        if self.c.bodies[b].kind == Kind::Cymbal {
+            given = (given * about).sqrt();
         }
         if given > 0.0 { (2.0 * ENERGY / given).sqrt() } else { 0.0 }
     }
@@ -855,16 +1176,33 @@ impl Machine {
     pub fn run(&mut self, n: usize, input: Option<&[f32; CHUNK]>, out: &mut [[f32; CHUNK]; PICKUPS]) {
         let n = n.min(CHUNK);
         *out = [[0.0; CHUNK]; PICKUPS];
-        if self.want != self.c && self.since >= SETTLE {
+        self.in_air = [[0.0; CHUNK]; EARS];
+        if (self.want != self.c || self.forming()) && self.since >= SETTLE {
             self.build(false);
         }
+        if self.hang != self.hung && self.since >= SETTLE {
+            self.since = 0;
+            self.hang();
+            self.bank.go_on();
+        }
         self.since = self.since.saturating_add(n);
+        self.listened = self.listened.saturating_add(n);
+        // (Another head is another loudness.)
+        if self.listened >= SETTLE && (self.ears.busy() || self.ears.on() && self.struck != self.shortest()) {
+            self.listened = 0;
+            self.hear_more(false);
+            self.bank.go_on();
+        }
+        self.bounce(n);
         let mut signal = [[0.0f32; CHUNK]; SOURCES];
         let shaken = self.shaken(n, input, &mut signal[SHAKEN]);
         let t = self.c.transducer.at;
         self.sway.run(n, t.body.filter(|_| self.seen.shake > 0.0).map(|b| (b, [t.x, t.y], self.seen.shake)));
-        if !shaken && self.at_rest() {
+        let moved = std::mem::replace(&mut self.moved, [0.0; CHUNK]);
+        if !shaken && self.at_rest() && moved.iter().all(|v| v.abs() < 1e-5) {
             self.arrive();
+            self.links.rest();
+            self.seen.chain = [0.0; RESTS];
             return;
         }
         // Each voice's strikes, and all of them together for the free modes.
@@ -880,7 +1218,28 @@ impl Machine {
             }
         }
         let by = 1.0 / FADE as f32;
-        self.bank.run(n, &Pushes { signal: &signal, on }, out);
+        let (chained, listens) = (self.chained(), self.ears.on());
+        let blows = if chained { self.links.blows(n) } else { [[0.0; CHUNK]; RESTS] };
+        let pushes = Pushes { signal: &signal, on, blows: blows.iter().flatten().any(|b| *b != 0.0).then_some(&blows) };
+        if chained {
+            let mut metal = [[0.0; CHUNK]; RESTS];
+            self.bank.run_hung(n, &pushes, out, &mut self.in_air, &mut metal);
+            self.frame.nearer();
+            let (c, seconds) = (self.hung, self.dt as f32 * n as f32);
+            // (What moves it from elsewhere gives its share too.)
+            let more = moved.iter().map(|v| v * v).sum::<f32>() / n.max(1) as f32 * self.forms[0].map_or(0.0, |f| f.mass as f32);
+            let left = self.links.take(&c, self.bank.lows() + more, seconds);
+            self.bank.hush(left);
+            self.links.spent(n, &blows, &metal);
+            metal.iter_mut().for_each(|at| at.iter_mut().zip(&moved).for_each(|(v, more)| *v += more));
+            self.links.go(&c, n, &metal, self.dt as f32);
+            self.seen.chain = self.links.seen();
+        } else if listens {
+            self.bank.run_heard(n, &pushes, out, &mut self.in_air);
+            self.frame.nearer();
+        } else {
+            self.bank.run(n, &pushes, out);
+        }
         if shaken && !self.frame.is_empty() && self.voices.iter().all(|v| !v.active) {
             // Nothing sounds yet: the contraption as it is takes the sound.
             self.voice_for(None, [1.0, 0.0]);
@@ -891,11 +1250,14 @@ impl Machine {
                 let now = f64::from((self.fade + by * i as f32).min(1.0));
                 let heard = v.tick(&self.frame, &push, now);
                 out.iter_mut().zip(heard).for_each(|(o, h)| o[i] += h as f32);
+                if listens {
+                    self.in_air.iter_mut().zip(v.in_air(&self.frame)).for_each(|(o, h)| o[i] += h as f32);
+                }
             }
         }
         self.fade = (self.fade + by * n as f32).min(1.0);
         if self.hushed {
-            self.bank.hush((-HAND_ON * self.dt * n as f64).exp() as f32);
+            self.bank.hush((-if self.round() { GRABBED } else { HAND_ON } * self.dt * n as f64).exp() as f32);
         }
     }
 
@@ -955,6 +1317,8 @@ fn shape_at(kind: Kind, m: &Mode, (x, y): (f64, f64)) -> (f64, [f64; 2]) {
             let (a, b) = (super::bodies::side(i, x), super::bodies::side(j, y));
             (a * b, [slope(i, x) * b, a * slope(j, y)])
         }
+        // (Asked only for what stands on it, and nothing does.)
+        Kind::Cymbal => (0.0, [0.0; 2]),
         Kind::Bar => {
             if i < model::SIDE {
                 let (a, da) = model::side_shape(i, x);

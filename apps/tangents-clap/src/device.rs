@@ -16,7 +16,7 @@
 
 use crate::kinds::Kind;
 use crate::{params, state};
-use soundcraft_dsp::{ContraptionReading, ParamInfo, Plugin, PluginInfo};
+use soundcraft_dsp::{ContraptionReading, ParamInfo, Plugin, PluginInfo, Transport};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -306,12 +306,13 @@ pub struct Engine {
     io: Vec<Vec<f32>>,
     /// How many frames of the next block go by before one is taken for the window's line.
     wave_skip: usize,
+    sample_rate: f64,
 }
 
 impl Engine {
     /// The device of `shared`'s kind (`None` if there is none), not yet ready to play.
     pub fn new(shared: &Shared) -> Option<Engine> {
-        Some(Engine { device: soundcraft_dsp::create(shared.kind.device)?, io: vec![Vec::new(); CHANNELS], wave_skip: 0 })
+        Some(Engine { device: soundcraft_dsp::create(shared.kind.device)?, io: vec![Vec::new(); CHANNELS], wave_skip: 0, sample_rate: 0.0 })
     }
 
     /// Makes it ready to play at `sample_rate`, blocks of up to `most` frames at a time, with
@@ -326,6 +327,7 @@ impl Engine {
             channel.clear();
             channel.resize(most.max(1), 0.0);
         }
+        self.sample_rate = sample_rate;
         self.device.prepare(sample_rate as f32, most.max(1), CHANNELS);
         self.device.reset();
         shared.tail.store(tail_of(self.device.as_ref()), Ordering::Relaxed);
@@ -388,6 +390,12 @@ impl Engine {
     /// for an instrument), and what the device made of it is here after [`Engine::render`].
     pub fn io(&mut self) -> &mut [Vec<f32>] {
         &mut self.io
+    }
+
+    /// The next block begins `after` frames after where the host says its `song` is.
+    pub fn transport(&mut self, song: &Transport, after: usize) {
+        let on = if song.playing && self.sample_rate > 0.0 { after as f64 / self.sample_rate * song.tempo / 60.0 } else { 0.0 };
+        self.device.set_transport(&Transport { quarters: song.quarters + on, ..*song });
     }
 
     /// Plays `frames` frames (at most [`Engine::most`]) of [`Engine::io`] in place.

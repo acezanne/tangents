@@ -85,11 +85,11 @@ impl Sim {
                     s.speed -= 0.4 * push * bump(f.kind, k, x, y) * TAU * f.hz * RATES[k];
                 }
             }
-            Kind::Plate | Kind::Bar => {
+            Kind::Plate | Kind::Bar | Kind::Cymbal => {
                 let bounce = push * f.give * TAU * f.bounce_hz;
                 m.lift.speed -= 0.35 * bounce;
                 m.tilt[0].speed += 0.6 * bounce * x;
-                if f.kind == Kind::Plate {
+                if f.kind.is_wide() {
                     m.tilt[1].speed -= 0.6 * bounce * y;
                 }
                 for (k, s) in m.bumps.iter_mut().enumerate() {

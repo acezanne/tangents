@@ -19,8 +19,10 @@
 //! less often: the window is never what keeps its host from its own work.
 
 use crate::app::contraption::PlateTab;
-use crate::ui::contraption3d::{self, Hand, Handle};
+use crate::ui::contraption3d::{self, Air, Hand, Handle};
 use crate::ui::controls;
+use crate::ui::knob::KnobInput;
+use crate::ui::object3d::camera::Eye;
 use crate::ui::place_pad::Mark;
 use crate::ui::theme;
 use crate::ui::xy::{self, XyInput};
@@ -87,6 +89,8 @@ pub enum Msg {
     Hand(Hand),
     /// A drag on what is placed at these two parameters.
     Mark(&'static [&'static str; 2], XyInput),
+    /// The microphones moved by their holder.
+    Air(Air),
     /// A control of the panel or the bar.
     Panel(panel::PanelMsg),
     /// How the window looks.
@@ -115,6 +119,8 @@ pub struct Window {
     /// The window's size (points), as the host last gave it.
     size: (f32, f32),
     pad: gamepad::Pad,
+    /// How the model stands.
+    eye: Eye,
     display_open: bool,
     /// The last of what the device played, for the line under the wordmark.
     wave: Vec<f32>,
@@ -138,6 +144,7 @@ impl Window {
             calm: false,
             size: SIZE,
             pad: gamepad::Pad::default(),
+            eye: Eye::default(),
             display_open: false,
             wave: Vec::new(),
             rest: Arc::new(AtomicU64::new(0)),
@@ -173,6 +180,10 @@ impl Window {
                 self.mark(ids, input);
                 self.plate = plate_of(self.link.as_ref());
             }
+            Msg::Air(air) => {
+                self.air(air);
+                self.plate = plate_of(self.link.as_ref());
+            }
             Msg::Idle => {}
         }
         Task::none()
@@ -189,7 +200,8 @@ impl Window {
     /// A drag on a mark, as its pad in the app takes one: both of its parameters held from the
     /// press to the release, moved together.
     fn mark(&self, ids: &'static [&'static str; 2], input: XyInput) {
-        let at = (self.link.value(ids[0]), self.link.value(ids[1]));
+        let [Some(x), Some(y)] = ids.map(panel::param) else { return };
+        let at = (x.to_normalized(self.link.value(x.id)), y.to_normalized(self.link.value(y.id)));
         let to = match input {
             XyInput::Begin(to) => {
                 ids.iter().for_each(|id| self.link.hold(id, true));
@@ -202,9 +214,25 @@ impl Window {
             }
             XyInput::Reset | XyInput::Context(_) => None,
         };
-        if let Some((x, y)) = to.filter(|to| *to != at) {
-            self.link.set(ids[0], x);
-            self.link.set(ids[1], y);
+        if let Some(to) = to.filter(|to| *to != at) {
+            self.link.set(x.id, x.from_normalized(to.0));
+            self.link.set(y.id, y.from_normalized(to.1));
+        }
+    }
+
+    /// The microphones moved: all the parameters of the part taken held from the press to the release.
+    fn air(&self, air: Air) {
+        let params = air.grip.ids().iter().filter_map(|id| panel::param(id)).zip(air.values);
+        match air.input {
+            XyInput::Begin(_) => params.for_each(|(p, _)| self.link.hold(p.id, true)),
+            XyInput::End => params.for_each(|(p, _)| self.link.hold(p.id, false)),
+            XyInput::Drag { .. } => {
+                for (p, v) in params.map(|(p, v)| (p, p.clamp(v))).filter(|(p, v)| *v != self.link.value(p.id)) {
+                    self.link.set(p.id, v);
+                }
+            }
+            XyInput::Reset => params.for_each(|(p, v)| panel::set_once(self.link.as_ref(), p, v)),
+            XyInput::Context(_) => {}
         }
     }
 
@@ -234,8 +262,10 @@ impl Window {
                 // (The bar lies over its foot.)
                 room: [0.0, 0.0, 0.0, BAR_ROOM],
                 back: theme::background(),
-                eye: None,
+                eye: Some(&self.eye),
                 on_hand: Msg::Hand,
+                on_wheel: Box::new(|wheel, dir, fine| Msg::Panel(panel::PanelMsg::Fade(wheel.id(), KnobInput::Step { dir, fine }))),
+                on_air: Box::new(Msg::Air),
                 on_mark: Box::new(move |i, input| ids.get(i).map_or(Msg::Idle, |ids| Msg::Mark(ids, input))),
             })
         } else {
@@ -343,6 +373,21 @@ fn hand_controls(h: Hand, n: u8) -> Vec<(u8, u8)> {
         Hand::Trigger { exciter, strength } => {
             vec![(hand::WITH, u8::try_from(exciter + 1).unwrap_or(0)), (hand::HARD, share(strength)), (hand::KNOCK, n)]
         }
+        Hand::Play { body: b, at, strength } => vec![
+            (hand::WITH, 0),
+            (hand::BODY, body(b)),
+            (hand::X, aim(at[0])),
+            (hand::Y, aim(at[1])),
+            (hand::HARD, share(strength)),
+            (hand::KNOCK, n),
+            (hand::KEEP, 127),
+        ],
+        Hand::Aim { body: b, at } => vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1]))],
+        Hand::Rest => vec![(hand::KEEP, 0)],
+        Hand::Roll { exciter: e, press, strength } => {
+            vec![(hand::WITH, u8::try_from(e + 1).unwrap_or(0)), (hand::HARD, share(strength)), (hand::ROLL, share(press))]
+        }
+        Hand::Held { on, strength } => vec![(hand::HARD, share(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
         Hand::Twang { body: b, at, strength } => {
             vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, share(strength)), (hand::PLUCK, n)]
         }

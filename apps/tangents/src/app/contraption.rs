@@ -20,15 +20,17 @@
 //! What floats and how it stands are kept with the project ([`Tangents::float_again`]); the tab and
 //! the bench's part shown and the name being typed are UI state only (not saved).
 
+use super::bind::{BoundEvent, BoundInput};
 use super::mixer::{MixMsg, Target};
-use super::plate_pad::PlatePad;
+use super::plate_pad::{Beat, PlatePad};
 use super::{Message, Tangents};
 use crate::contraptions::{self, Saved};
 use crate::model::matrix::Target as Axis;
 use crate::model::mix::Channel;
 use crate::model::project::{Floating, Prefs};
 use crate::model::theme::CurveColour;
-use crate::ui::contraption3d::{self, Hand, Handle, float, scene};
+use crate::ui::contraption3d::mics::Grip;
+use crate::ui::contraption3d::{self, Air, Hand, Handle, Wheel, float, scene};
 use crate::ui::knob::{KnobEvent, KnobInput};
 use crate::ui::object3d::camera::Eye;
 use crate::ui::place_pad::Mark;
@@ -38,13 +40,16 @@ use crate::ui::xy::XyInput;
 use iced::Element;
 use soundcraft_dsp::PluginInfo;
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
-use soundcraft_dsp::plugins::contraption::{Contraption, ContraptionReading, EXCITER_NOTE, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at};
+use soundcraft_dsp::plugins::contraption::{
+    Contraption, ContraptionReading, EXCITER_NOTE, Kind, MANUALLY, MATERIALS, Notes, Spot, Way, hand, note_at,
+};
 use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
 use soundcraft_dsp::plugins::pop::aim_value;
 use soundcraft_dsp::plugins::workshop::{self, WORKSHOP_ID};
 use soundcraft_engine::model::TrackId;
 use soundcraft_mix::INSTRUMENT_SLOT;
 use std::path::Path;
+use std::time::Instant;
 
 /// Where a contraption stands: a channel's instrument (no slot), or one of its inserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,11 +154,18 @@ pub enum ConMsg {
     Hand(Hand),
     /// A drag on one of its marks: the place it moves.
     Mark(&'static [&'static str; 2], XyInput),
+    /// The wheel over a cymbal (how hard the hand's stick is pushed back down) or the microphones (how far off they
+    /// are), a step up or down.
+    Push(Wheel, i8, bool),
+    /// The microphones about it taken, moved and let go by their holder.
+    Air(Air),
     /// A choice of an insert set.
     Choose(Seat, &'static str, f32),
     /// The target icon of a sensor's reading (the sensor, the reading): pick mode for it, or out
     /// of it (see `sensors`).
     SensorAim(Seat, usize, usize),
+    /// tg-plate made the cymbal `CYMBALS[i]`.
+    Cymbal(Seat, usize),
     /// tg-workshop's body `i` made of `MATERIALS[k]`.
     Material(Seat, usize, usize),
     /// What a gamepad pushes on a tg-plate goes on, or is let go, and an exciter set off by one (see
@@ -202,6 +214,35 @@ pub enum Whose {
     Arrangement,
 }
 
+/// What the pointer does on tg-plate's model, in a line.
+pub(crate) fn how(plate: &Contraption) -> &'static str {
+    match (plate.bodies[0].kind == Kind::Cymbal, plate.mics.on) {
+        (true, false) => "on it: click hits, hold repeats · wheel: rebound · right button: damp\nbeside it, or with cmd or ctrl: drag, scroll",
+        (true, true) => {
+            "on it: click hits, hold repeats · wheel: rebound · right button: damp\nbeside it, or with cmd or ctrl: drag, scroll\nmics: drag the knot (wheel: nearer, farther), the bar (shift: over), a clamp, a front"
+        }
+        (false, false) => "knock · click a spring · drag · scroll",
+        (false, true) => {
+            "knock · click a spring · drag · scroll\nmics: drag the knot (wheel: nearer, farther), the bar (shift: over), a clamp, a front"
+        }
+    }
+}
+
+/// The seat of insert `slot` (or the instrument) of channel `ch`.
+fn slot_seat(ch: Option<Channel>, slot: Option<usize>) -> Option<Seat> {
+    ch.map(|ch| Seat { ch, slot })
+}
+
+/// A hand that goes on striking a cymbal, as the device keeps its beat.
+#[derive(Debug)]
+pub(super) struct Playing {
+    on: (TrackId, Option<usize>),
+    body: usize,
+    at: [f32; 2],
+    strength: f32,
+    beat: Beat,
+}
+
 #[derive(Debug, Default)]
 pub struct ContraptionState {
     /// The track and slot whose contraption floats in the window.
@@ -224,6 +265,11 @@ pub struct ContraptionState {
     /// The plucks and knocks sent so far (each goes out with a value of its own: a controller
     /// that does not change does nothing).
     pub(super) sent: u8,
+    /// The hand that plays a cymbal on and on, and the one that holds it.
+    pub(super) playing: Option<Playing>,
+    pub(super) grabbed: Option<(TrackId, Option<usize>)>,
+    /// The microphones moved by hand: that gesture, and where it wrote last.
+    air: Option<(String, Option<i64>)>,
     /// tg-plate's gamepad.
     pub(super) pad: PlatePad,
     /// The sensor's reading pick mode finds a target for, while it does (see `sensors`).
@@ -438,6 +484,23 @@ impl Tangents {
                     self.con_hand(t, slot, h);
                 }
             }
+            ConMsg::Air(air) => self.con_air(air),
+            ConMsg::Push(wheel, dir, fine) => {
+                if let Some(seat) = self.con_seat() {
+                    let m = seat.knob(wheel.id(), KnobInput::Step { dir, fine });
+                    if self.contraption.whose != Whose::Project {
+                        let _ = self.handle(m);
+                    } else {
+                        let _ = self.hot_msg(super::hotspots::HotMsg::Via(seat.ch, Box::new(m)));
+                    }
+                    if let Some(info) = self.con_info(seat) {
+                        let now = self.con_value(seat, info, wheel.id());
+                        let words = info.param(wheel.id()).map(|p| super::plate_words(p, now)).unwrap_or_default();
+                        let what = if wheel == Wheel::Push { "rebound" } else { "mics" };
+                        self.status = Some((format!("{what} {words}"), Instant::now()));
+                    }
+                }
+            }
             ConMsg::Mark(ids, input) => {
                 if let Some(seat) = self.con_seat() {
                     // (The room and a mixdown have one channel, always the inspected one.)
@@ -453,6 +516,11 @@ impl Tangents {
             ConMsg::PadStrike(seat, e) => self.plate_pad_strike(seat, e),
             ConMsg::PadNext(seat, id, on) => drop(self.plate_pad_next(seat, id, on)),
             ConMsg::Choose(seat, id, v) => self.con_set(seat, "contraption", &[(id, v)]),
+            ConMsg::Cymbal(seat, i) => {
+                if let Some(c) = plate::CYMBALS.get(i) {
+                    self.con_set(seat, "cymbal", &c.values());
+                }
+            }
             ConMsg::SensorAim(seat, sensor, read) => self.sensor_aim(seat, sensor, read),
             ConMsg::Material(seat, i, k) => {
                 let ids = [
@@ -510,6 +578,27 @@ impl Tangents {
         }
     }
 
+    /// The microphones' holder, by hand.
+    fn con_air(&mut self, air: Air) {
+        let Some((seat, own)) = self.con_seat().and_then(|s| Some((s, self.studio.channel_track(s.ch)?))) else { return };
+        let values: Vec<(&str, f32)> = air.grip.ids().iter().copied().zip(air.values).collect();
+        match air.input {
+            XyInput::Begin(_) => self.contraption.air = Some((self.studio.gesture("mics"), None)),
+            XyInput::Drag { .. } => {
+                let Some((key, last)) = self.contraption.air.take() else { return };
+                let at = self.write_at();
+                self.con_write(seat, own, &key, &values, (at, last.filter(|_| self.player.is_playing())));
+                self.contraption.air = Some((key, Some(at)));
+            }
+            XyInput::End => {
+                self.contraption.air = None;
+                self.studio.end_gesture();
+            }
+            XyInput::Reset => self.con_set(seat, "mics", &values),
+            XyInput::Context(_) => {}
+        }
+    }
+
     /// The user's contraptions read again.
     fn con_list(&mut self) {
         self.contraption.mine = self.data_dir().map(|d| contraptions::list(&d)).unwrap_or_default();
@@ -553,8 +642,14 @@ impl Tangents {
         self.report(r);
     }
 
-    /// What the hand did, to the device in `slot` of track `t` (its instrument: none).
+    /// What the pointer's hand did, to the device in `slot` of track `t` (its instrument: none).
     pub(super) fn con_hand(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+        self.con_holds(t, slot, h);
+        self.con_send(t, slot, h);
+    }
+
+    /// What a hand did, the pointer's or a gamepad's, sent to that device and kept.
+    pub(super) fn con_send(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
         let ch = self.studio.audition_channel(t);
         let device = slot.map_or(hand::INSTRUMENT, |s| u8::try_from(s).unwrap_or(hand::INSTRUMENT - 1).min(hand::INSTRUMENT - 1));
         self.contraption.sent = self.contraption.sent % 127 + 1;
@@ -574,6 +669,19 @@ impl Tangents {
                 (hand::KNOCK, n),
             ],
             Hand::Trigger { exciter: e, strength } => vec![(hand::WITH, exciter(e)), (hand::HARD, cc(strength)), (hand::KNOCK, n)],
+            Hand::Play { body: b, at, strength } => vec![
+                (hand::WITH, 0),
+                (hand::BODY, body(b)),
+                (hand::X, aim(at[0])),
+                (hand::Y, aim(at[1])),
+                (hand::HARD, cc(strength)),
+                (hand::KNOCK, n),
+                (hand::KEEP, 127),
+            ],
+            Hand::Aim { body: b, at } => vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1]))],
+            Hand::Rest => vec![(hand::KEEP, 0)],
+            Hand::Roll { exciter: e, press, strength } => vec![(hand::WITH, exciter(e)), (hand::HARD, cc(strength)), (hand::ROLL, cc(press))],
+            Hand::Held { on, strength } => vec![(hand::HARD, cc(strength)), (hand::HELD, u8::from(on[0]) | u8::from(on[1]) << 1)],
             Hand::Twang { body: b, at, strength } => {
                 vec![(hand::BODY, body(b)), (hand::X, aim(at[0])), (hand::Y, aim(at[1])), (hand::HARD, cc(strength)), (hand::PLUCK, n)]
             }
@@ -586,7 +694,7 @@ impl Tangents {
                 (hand::PLUCK, n),
             ],
         };
-        let project = self.con_whose() == Whose::Project;
+        let project = self.con_whose_project();
         let audition = self.audition_now();
         audition.control(ch, hand::DEVICE, device);
         for (c, v) in done {
@@ -594,17 +702,63 @@ impl Tangents {
         }
         // (The events lane is the project's.)
         if project {
-            self.con_keep(t, slot, h);
+            self.con_struck(t, slot, h, 0.0);
         }
+    }
+
+    /// What the hand goes on doing after `h`, and where.
+    fn con_holds(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+        let beat = self.beat_at(self.plate_pad_pulse(slot_seat(self.channel_of_track(t), slot)), Instant::now());
+        let c = &mut self.contraption;
+        match h {
+            Hand::Play { body, at, strength } => c.playing = Some(Playing { on: (t, slot), body, at, strength, beat }),
+            Hand::Aim { body, at } => {
+                if let Some(p) = &mut c.playing {
+                    (p.body, p.at) = (body, at);
+                }
+            }
+            Hand::Rest => c.playing = None,
+            Hand::Grab => c.grabbed = Some((t, slot)),
+            Hand::Drop => c.grabbed = None,
+            _ => {}
+        }
+    }
+
+    /// At each tick: what the hand struck on the device's beats is kept in the events lane; a hand whose
+    /// contraption was put away under it lets go.
+    pub(super) fn con_play_tick(&mut self, now: Instant) {
+        let open = self.contraption.open;
+        if let Some((t, slot)) = self.contraption.grabbed.filter(|on| Some(*on) != open) {
+            self.con_hand(t, slot, Hand::Drop);
+        }
+        let Some(mut p) = self.contraption.playing.take() else { return };
+        let (t, slot) = p.on;
+        if Some(p.on) != open {
+            self.con_hand(t, slot, Hand::Rest);
+            return;
+        }
+        let seat = slot_seat(self.channel_of_track(t), slot);
+        if let Some(ago) = self.beat_due(self.plate_pad_pulse(seat), &mut p.beat, now)
+            && self.con_whose_project()
+        {
+            self.con_struck(t, slot, Hand::Knock { body: p.body, at: p.at, strength: p.strength }, ago);
+        }
+        self.contraption.playing = Some(p);
+    }
+
+    /// Whether it is a contraption of the project's that is played.
+    pub(super) fn con_whose_project(&self) -> bool {
+        self.con_whose() == Whose::Project
     }
 
     /// What the hand struck, kept in the events lane as the note it would be (see `events::notes`):
     /// a knock on the body exciter 1 is over, or an exciter set off. (What else there is to do with
     /// a contraption has no note.)
-    fn con_keep(&mut self, t: TrackId, slot: Option<usize>, h: Hand) {
+    /// It struck `ago` beats ago.
+    fn con_struck(&mut self, t: TrackId, slot: Option<usize>, h: Hand, ago: f64) {
         let (note, strength) = match h {
             Hand::Trigger { exciter, strength } => (EXCITER_NOTE + u8::try_from(exciter).unwrap_or(0), strength),
-            Hand::Knock { body, at, strength } => {
+            Hand::Knock { body, at, strength } | Hand::Play { body, at, strength } => {
                 let on = self.con_seat().and_then(|s| self.con_now(s)).and_then(|(_, c)| c.exciters[0].at.body);
                 if on != Some(body) {
                     return;
@@ -613,7 +767,7 @@ impl Tangents {
             }
             _ => return,
         };
-        self.events_knock(t, slot, note, cc(strength));
+        self.events_knock(t, slot, note, cc(strength), ago);
     }
 
     /// Escape puts the floating contraption away: whether it did.
@@ -687,6 +841,9 @@ impl Tangents {
         let track = self.studio.channel_track(seat.ch)?;
         let (plate, insert) = (info.id == PLATE_ID, seat.slot.is_some());
         let axes: Vec<_> = marks(&c, plate, insert).iter().map(|(_, _, ids)| (*ids, self.con_axes(seat, *ids))).collect();
+        let wheels = [Wheel::Push, Wheel::Far].map(|w| (w, self.con_axes(seat, &[w.id()])));
+        let grips = [Grip::Knot, Grip::Bar, Grip::Clamp(0), Grip::Clamp(1), Grip::Front(0), Grip::Front(1)];
+        let grips = if c.mics.on { grips.map(|g| (g, self.con_axes(seat, g.ids()))).to_vec() } else { Vec::new() };
         let view = contraption3d::View {
             contraption: c,
             springs: !plate,
@@ -703,6 +860,16 @@ impl Tangents {
             back,
             eye: Some(&self.contraption.eye),
             on_hand: |h| Message::Contraption(ConMsg::Hand(h)),
+            on_wheel: Box::new(move |wheel, dir, fine| {
+                let apply = Some(Box::new(Message::Contraption(ConMsg::Push(wheel, dir, fine))));
+                let input = BoundInput::Knob(KnobInput::Step { dir, fine });
+                let axes = wheels.iter().find(|w| w.0 == wheel).map(|w| w.1.clone()).unwrap_or_default();
+                Message::Bound(Box::new(BoundEvent { axes, input, host: None, apply }))
+            }),
+            on_air: Box::new(move |air| {
+                let axes = grips.iter().find(|g| g.0 == air.grip).map(|g| g.1.clone()).unwrap_or_default();
+                super::bind::mark_msg(axes, air.input, Message::Contraption(ConMsg::Air(air)))
+            }),
             on_mark: Box::new(move |i, input| match axes.get(i) {
                 Some((ids, axes)) => super::bind::mark_msg(axes.clone(), input, Message::Contraption(ConMsg::Mark(ids, input))),
                 None => Message::Contraption(ConMsg::Hand(Hand::Drop)),
@@ -723,7 +890,9 @@ impl Tangents {
     /// `-open` after it: its contraption floating. `plate-manually`, `plate-fx-manually`: struck
     /// "manually", its exciters shown; `plate-fx-sounding`: its transducer as if it played;
     /// `plate-pad`, `plate-fx-pad`: both exciters on and shown, a made-up gamepad held;
-    /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork.
+    /// `plate-cork`, `plate-fx-cork`: the plate and its first exciter's head of cork (so `-gold` and
+    /// `-copper`, the plate alone); `plate-cymbal`, `plate-cymbal-gold` and the like: it is a cymbal
+    /// (`plate-cymbal:<n>`: one of its presets by number).
     /// Then, on the one that floats, `plate-sensors:<n>` and the like (see `look_sensors`).
     pub(super) fn look_contraption(&mut self, what: &str) -> bool {
         use super::inst_switch::{InstMsg, Pos};
@@ -735,7 +904,14 @@ impl Tangents {
         let (what, open) = what.strip_suffix("-open").map_or((what, false), |w| (w, true));
         let (what, manually) = what.strip_suffix("-manually").map_or((what, false), |w| (w, true));
         let (what, sounding) = what.strip_suffix("-sounding").map_or((what, false), |w| (w, true));
-        let (what, cork) = what.strip_suffix("-cork").map_or((what, false), |w| (w, true));
+        let made_of = ["cork", "gold", "copper"].into_iter().find_map(|m| Some((what.strip_suffix(m)?.strip_suffix('-')?, m)));
+        let (what, made_of) = made_of.map_or((what, None), |(w, m)| (w, Some(m)));
+        let (what, like) = what.split_once("-cymbal:").map_or((what, None), |(w, n)| (w, n.parse::<usize>().ok()));
+        // (The microphones on; `-mics-far`: a long way off.)
+        let (what, far) = what.strip_suffix("-mics-far").map_or((what, false), |w| (w, true));
+        let (what, mics) = what.strip_suffix("-mics").map_or((what, far), |w| (w, true));
+        let (what, chain) = what.strip_suffix("-chain").map_or((what, false), |w| (w, true));
+        let (what, cymbal) = what.strip_suffix("-cymbal").map_or((what, false), |w| (w, true));
         let (what, pad) = what.strip_suffix("-pad").map_or((what, false), |w| (w, true));
         let ch = Channel::Inst(0);
         let _ = self.update(Message::Mix(MixMsg::Tab(ch)));
@@ -773,10 +949,26 @@ impl Tangents {
             self.pad_map.shown = Some(super::pad_map::made_up_pad());
             let _ = self.update(Message::PadMap(super::pad_map::PadMapMsg::Toggle(ch, seat.slot.unwrap_or(super::pad_map::INST_SLOT))));
         }
-        if cork {
+        if cymbal {
+            self.con_msg(ConMsg::Choose(seat, "body", 1.0));
+        }
+        if let Some(i) = like {
+            self.con_msg(ConMsg::Cymbal(seat, i));
+        }
+        if chain {
+            self.con_msg(ConMsg::Choose(seat, "chain", 1.0));
+        }
+        if mics {
+            self.con_msg(ConMsg::Choose(seat, "mics", 1.0));
+            self.con_msg(ConMsg::Tab(PlateTab::Pickups));
+        }
+        if far {
+            self.con_set(seat, "mics", &[("mic_far", 5.0), ("mic_up", 25.0), ("mic_turn", 120.0), ("room_size", 9.0)]);
+        }
+        if let Some(made_of) = made_of {
             for id in ["material", "exciter1_material"] {
                 let choices = self.con_info(seat).and_then(|info| info.param(id)).map_or(&[][..], |p| p.choices);
-                if let Some(i) = choices.iter().position(|c| *c == "cork") {
+                if let Some(i) = choices.iter().position(|c| *c == made_of) {
                     self.con_msg(ConMsg::Choose(seat, id, i as f32));
                 }
             }
@@ -788,6 +980,10 @@ impl Tangents {
         }
         if open {
             self.con_show(seat);
+            if far {
+                // (From far enough to have them in the picture.)
+                self.contraption.eye.ask(Some(crate::model::project::Stand { turn: [0.5, 0.35], pan: [0.0; 2], distance: 34.0 }));
+            }
         } else {
             self.contraption.open = None;
         }

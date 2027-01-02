@@ -119,6 +119,191 @@ fn rig(insert: bool) -> Rig {
     Rig::new(crate::app::roll::tests_support::app(), insert)
 }
 
+/// The plate a cymbal, exciter 1 half out on the right, exciter 2 straight up.
+fn round(mut r: Rig) -> Rig {
+    for (id, v) in [("body", 1.0), (MOVED[0], 0.75), (MOVED[1], 0.5), (MOVED[2], 0.5), (MOVED[3], 0.8)] {
+        r.set(id, v);
+    }
+    r.tick();
+    r
+}
+
+/// How far out exciter `e` is and which way (turns, anticlockwise from the right).
+fn place(r: &Rig, e: usize) -> (f32, f32) {
+    let [x, y] = on_it(r.get(MOVED[2 * e]), r.get(MOVED[2 * e + 1]));
+    (x.hypot(y), y.atan2(x) / std::f32::consts::TAU)
+}
+
+/// On a cymbal too a stick takes its exciter the way it is pushed, as the model is seen, and along the rim where
+/// it can go no further; the triggers leave its size alone.
+#[test]
+fn the_sticks_go_as_the_model_is_seen() {
+    for insert in [false, true] {
+        for body in [1.0, 0.0] {
+            for yaw in [0.0, -0.5, 1.9, 3.1] {
+                let mut r = round(rig(insert));
+                r.set("body", body);
+                r.set(MOVED[0], 0.5);
+                // (The view there is of it, standing so.)
+                let eye = &r.a.contraption.eye;
+                eye.ask(Some(crate::model::project::Stand { turn: [yaw, 0.5], pan: [0.0; 2], distance: 5.0 }));
+                let seen = |r: &Rig| {
+                    let (x, y) = (r.get(MOVED[0]) - 0.5, r.get(MOVED[1]) - 0.5);
+                    // (The model's own turn: across, and away from the eye.)
+                    let wide = if body == 1.0 { 1.0 } else { r.get("shape").sqrt() };
+                    let m = crate::ui::object3d::camera::apply(&crate::ui::object3d::camera::rot_y(yaw), [x * wide, 0.0, -y / wide]);
+                    [m[0], -m[2]]
+                };
+                let size = r.get(SIZE);
+                let was = seen(&r);
+                r.hold([1.0, 0.0], [0.0; 2], [0.0; 2], 8);
+                let right = seen(&r);
+                assert!(right[0] > was[0] + 0.02 && (right[1] - was[1]).abs() < 1e-3, "{body} {yaw}: {was:?} {right:?}");
+                r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 8);
+                let up = seen(&r);
+                assert!(up[1] > right[1] + 0.02 && (up[0] - right[0]).abs() < 1e-3, "{body} {yaw}: {right:?} {up:?}");
+                if body == 1.0 {
+                    r.hold([0.0, 1.0], [0.0; 2], [0.0; 2], 90);
+                    let rim = seen(&r);
+                    assert!((place(&r, 0).0 - 1.0).abs() < 1e-3 && rim[1] > 0.45, "at the rim, straight up: {rim:?}");
+                }
+                assert_eq!(r.get(SIZE), size);
+                // Snapping back: all the way is the edge at once, and let go it is where it was.
+                r.rest();
+                let was = r.now();
+                let _ = r.a.update(Message::PadMap(PadMapMsg::Spring(CH, r.seat.slot.unwrap_or(INST_SLOT))));
+                r.hold([-1.0, 0.0], [0.0; 2], [0.0; 2], 2);
+                let there = [r.get(MOVED[0]), r.get(MOVED[1])];
+                let far = if body == 1.0 { place(&r, 0).0 } else { there.iter().fold(0.0, |m: f32, v| m.max((2.0 * v - 1.0).abs())) };
+                assert!(far > 0.999, "{body} {yaw}: {there:?}");
+                r.rest();
+                assert_eq!(r.now(), was, "insert {insert}");
+            }
+        }
+    }
+}
+
+/// On a cymbal a trigger pulled alone rolls, from early on and faster the further it is, each stroke kept, and the
+/// rebound is what it was. At rest, if not quite, it does nothing. The bumper held, it is the rebound. Let go,
+/// there is nothing to undo.
+#[test]
+fn on_a_cymbal_the_triggers_roll() {
+    for insert in [false, true] {
+        let (r, mut d) = driven(insert);
+        let mut r = round(r);
+        r.set(REBOUND[1], 0.25);
+        // (Brought in by its trigger it would be a step of its own.)
+        r.set("exciters", 1.0);
+        let steps = r.steps();
+        peak(&mut d, 4);
+        let kept = |r: &Rig| r.a.events.body.notes.len();
+        let none = kept(&r);
+        r.hold([0.0; 2], [0.0; 2], [0.02, 0.0], 30);
+        assert_eq!((kept(&r), REBOUND.map(|id| r.get(id))), (none, [0.0, 0.25]), "only its rest");
+        assert!(peak(&mut d, 20) < 1e-5);
+        let mut before = 0;
+        for pull in [0.08, 0.5, 1.0] {
+            let was = kept(&r);
+            r.hold([0.0; 2], [0.0; 2], [pull, 0.0], 90);
+            let strokes = kept(&r) - was;
+            assert!(strokes > before, "{pull}: {strokes} after {before}");
+            assert_eq!(REBOUND.map(|id| r.get(id)), [0.0, 0.25]);
+            before = strokes;
+        }
+        assert!(peak(&mut d, 20) > 1e-3, "insert {insert}: heard");
+        r.press(PadButton::LeftShoulder, true);
+        r.tick();
+        assert_eq!(r.get(REBOUND[0]), 1.0);
+        r.press(PadButton::LeftShoulder, false);
+        r.rest();
+        assert_eq!(REBOUND.map(|id| r.get(id)), [0.0, 0.25], "insert {insert}: back");
+        assert!(!r.a.plate_pad_moving() && r.steps() == steps, "nothing to undo");
+        let done = kept(&r);
+        (0..60).for_each(|_| r.tick());
+        assert_eq!(kept(&r), done);
+        // On the sheet they are the size still.
+        r.set("body", 0.0);
+        let size = r.get(SIZE);
+        r.hold([0.0; 2], [0.0; 2], [0.0, 1.0], 5);
+        assert!(r.get(SIZE) > size && r.get(REBOUND[1]) == 0.25 && kept(&r) == done);
+    }
+}
+
+/// On a cymbal a bumper held goes on striking on the device's pulse, each strike kept; on the sheet it strikes
+/// once.
+#[test]
+fn on_a_cymbal_a_bumper_held_goes_on_striking() {
+    for insert in [false, true] {
+        for (body, pulse, strikes) in [(1.0, 2.0, 4..=5), (1.0, 0.0, 2..=3), (0.0, 2.0, 1..=1)] {
+            let (r, mut d) = driven(insert);
+            let mut r = round(r);
+            r.set("body", body);
+            r.set("pulse", pulse);
+            r.tick();
+            peak(&mut d, 4);
+            r.press(PadButton::LeftShoulder, true);
+            // (At 120 an eighth is a quarter of a second: a little over one.)
+            let bpm = r.a.studio.bpm();
+            let ticks = (1.1 * 120.0 / bpm / 0.016) as usize;
+            for _ in 0..ticks {
+                peak(&mut d, 1);
+                r.tick();
+            }
+            assert!(strikes.contains(&r.a.events.body.notes.len()), "{insert} {body} {pulse}: {}", r.a.events.body.notes.len());
+            r.press(PadButton::LeftShoulder, false);
+            r.tick();
+            assert!(!r.a.plate_pad_moving());
+            let kept = r.a.events.body.notes.len();
+            (0..60).for_each(|_| r.tick());
+            assert_eq!(r.a.events.body.notes.len(), kept, "let go");
+        }
+    }
+}
+
+/// On a cymbal the touchpad's press grabs it for as long as it is held, and leaves "snap back" alone.
+#[test]
+fn on_a_cymbal_the_touchpad_grabs_it() {
+    for insert in [false, true] {
+        let (r, mut d) = driven(insert);
+        let mut r = round(r);
+        r.tick();
+        peak(&mut d, 4);
+        r.tap(PadButton::LeftShoulder);
+        peak(&mut d, 20);
+        r.press(PadButton::Touchpad, true);
+        (0..3).for_each(|_| r.tick());
+        assert!(r.a.contraption.pad.grabs.is_some() && !r.a.plate_pad_snaps(r.seat), "insert {insert}");
+        let loud = peak(&mut d, 4);
+        peak(&mut d, 60);
+        let held = peak(&mut d, 4);
+        assert!(held < 0.05 * loud, "insert {insert}: damped: {loud} -> {held}");
+        r.press(PadButton::Touchpad, false);
+        r.tick();
+        assert!(r.a.contraption.pad.grabs.is_none() && !r.a.plate_pad_moving());
+    }
+}
+
+/// The device itself keeps the beat of a held bumper, in the sound.
+#[test]
+fn a_bumper_held_is_heard_on_the_beat() {
+    for insert in [false, true] {
+        let (r, mut d) = driven(insert);
+        let mut r = round(r);
+        r.set("damping", 1.0);
+        r.set(MATERIAL, 0.0);
+        peak(&mut d, 4);
+        r.press(PadButton::LeftShoulder, true);
+        let eighth = (0.5 * 60.0 / r.a.studio.bpm() * r.a.studio.engine.session().sample_rate.as_f64() / 64.0) as usize;
+        let loud: Vec<f32> = (0..eighth * 3 + 20).map(|_| d.render(64).iter().fold(0.0, |m: f32, x| m.max(x.abs()))).collect();
+        for beat in 1..=3 {
+            let at = beat * eighth;
+            let (before, after) = (loud[at - 12..at - 4].iter().sum::<f32>(), loud[at - 2..at + 6].iter().sum::<f32>());
+            assert!(after > 1.3 * before, "insert {insert}, beat {beat}: {before} {after}");
+        }
+        r.press(PadButton::LeftShoulder, false);
+    }
+}
+
 /// Each parameter of `now` against `was`: less, as it was, more.
 fn went(was: [f32; 5], now: [f32; 5]) -> [i8; 5] {
     std::array::from_fn(|i| i8::from(now[i] > was[i]) - i8::from(now[i] < was[i]))

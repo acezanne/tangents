@@ -13,7 +13,8 @@
 //! shakes it leans along with the push, and rings at its own pitch when that lean jumps. Only the
 //! strikes' weights are new at once: a strike is where it is now, and shorter than the fade.
 
-use super::{PICKUPS, Sense};
+use super::mics::{EARS, MICS, WEIGHED};
+use super::{PICKUPS, RESTS, Sense};
 use std::ops::Range;
 
 pub const LANES: usize = 16;
@@ -28,6 +29,12 @@ pub const FADE: usize = 96;
 /// A group quieter than this is still.
 const STILL: f32 = 1.0e-8;
 
+/// Who may hear the modes: the pickups, then the microphones and the room ([`super::mics`]), which cost nothing
+/// until they are asked ([`Bank::run_heard`]).
+const HEARS: usize = PICKUPS + WEIGHED;
+/// And the places a chain rests at ([`Bank::run_hung`]).
+const ALL: usize = HEARS + RESTS;
+
 type Lanes = [f32; LANES];
 const NOUGHT: Lanes = [0.0; LANES];
 
@@ -37,10 +44,12 @@ struct Weights {
     cos: Lanes,
     sin: Lanes,
     push: [Lanes; SOURCES],
-    hear: [Lanes; PICKUPS],
+    hear: [Lanes; ALL],
+    /// What the blows of a chain's links give them, at each place it rests at.
+    blow: [Lanes; RESTS],
 }
 
-const NONE: Weights = Weights { cos: NOUGHT, sin: NOUGHT, push: [NOUGHT; SOURCES], hear: [NOUGHT; PICKUPS] };
+const NONE: Weights = Weights { cos: NOUGHT, sin: NOUGHT, push: [NOUGHT; SOURCES], hear: [NOUGHT; ALL], blow: [NOUGHT; RESTS] };
 
 #[derive(Clone, Copy)]
 struct Group {
@@ -52,9 +61,12 @@ struct Group {
     taken: [bool; LANES],
     going: [bool; LANES],
     sounding: bool,
+    /// How much of a low tone each is, to a chain.
+    deep: Lanes,
 }
 
-const EMPTY: Group = Group { re: NOUGHT, im: NOUGHT, now: NONE, to: NONE, taken: [false; LANES], going: [false; LANES], sounding: false };
+const EMPTY: Group =
+    Group { re: NOUGHT, im: NOUGHT, now: NONE, to: NONE, taken: [false; LANES], going: [false; LANES], sounding: false, deep: NOUGHT };
 
 impl Group {
     fn used(&self) -> bool {
@@ -85,6 +97,8 @@ pub struct Bank {
 pub struct Pushes<'a> {
     pub signal: &'a [[f32; CHUNK]; SOURCES],
     pub on: [bool; SOURCES],
+    /// The blows of a chain's links, if any land.
+    pub blows: Option<&'a [[f32; CHUNK]; RESTS]>,
 }
 
 impl Bank {
@@ -118,7 +132,8 @@ impl Bank {
             for l in 0..LANES {
                 g.going[l] |= std::mem::take(&mut g.taken[l]);
             }
-            (g.to.push, g.to.hear) = ([NOUGHT; SOURCES], [NOUGHT; PICKUPS]);
+            (g.to.push, g.to.hear) = ([NOUGHT; SOURCES], [NOUGHT; ALL]);
+            (g.to.blow, g.now.blow) = ([NOUGHT; RESTS], [NOUGHT; RESTS]);
         }
     }
 
@@ -153,12 +168,32 @@ impl Bank {
         }
     }
 
+    /// The mode in `lane` heard by ear `of` of [`WEIGHED`]: a microphone's first by its place, its second by its
+    /// speed; the room by its place.
+    pub fn weigh(&mut self, lane: usize, of: usize, by: f32) {
+        self.hear(lane, PICKUPS + of, by);
+    }
+
+    /// The mode in `lane` where a chain rests for the `rest`th time: how it moves the chain there, and what it gets
+    /// of a blow.
+    pub fn hang(&mut self, lane: usize, rest: usize, moves: f32, gets: f32) {
+        self.hear(lane, HEARS + rest, moves);
+        if let Some(g) = self.groups.get_mut(lane / LANES) {
+            (g.to.blow[rest][lane % LANES], g.now.blow[rest][lane % LANES]) = (gets, gets);
+        }
+    }
+
+    /// Over to what has been said since, as [`Bank::go_over`], the pickups as they are.
+    pub fn go_on(&mut self) {
+        self.left = FADE;
+    }
+
     /// From now on over to what is said next; what the pickups read from then on.
     pub fn go_over(&mut self, senses: [Sense; PICKUPS]) {
         let turned = senses.map(|s| s != Sense::Velocity);
         if turned != self.turned {
             // (A pickup that reads something else now has nothing to fade from.)
-            self.groups.iter_mut().for_each(|g| g.now.hear = [NOUGHT; PICKUPS]);
+            self.groups.iter_mut().for_each(|g| g.now.hear[..PICKUPS].fill(NOUGHT));
         }
         self.turned = turned;
         self.left = FADE;
@@ -183,6 +218,19 @@ impl Bank {
         self.groups.iter().any(|g| g.sounding)
     }
 
+    /// The mode in `lane` is so much of a low tone to a chain.
+    pub fn deep(&mut self, lane: usize, much: f32) {
+        if let Some(g) = self.groups.get_mut(lane / LANES) {
+            g.deep[lane % LANES] = much;
+        }
+    }
+
+    /// Half the sum of the low tones' squares.
+    pub fn lows(&self) -> f32 {
+        let low = |g: &Group| (0..LANES).map(|l| g.deep[l] * (g.re[l] * g.re[l] + g.im[l] * g.im[l])).sum::<f32>();
+        0.5 * self.groups.iter().filter(|g| g.sounding).map(low).sum::<f32>()
+    }
+
     /// Half the sum of the modes' squares.
     #[cfg(test)]
     pub fn energy(&self) -> f64 {
@@ -191,9 +239,47 @@ impl Bank {
 
     /// Steps `n` samples (at most [`CHUNK`]); what each pickup hears is added to `out`.
     pub fn run(&mut self, n: usize, pushes: &Pushes, out: &mut [[f32; CHUNK]; PICKUPS]) {
+        add_up(&self.all::<PICKUPS>(n, pushes), out, n);
+    }
+
+    /// As [`Bank::run`]; what each microphone and the room hear is added to `ears`.
+    pub fn run_heard(&mut self, n: usize, pushes: &Pushes, out: &mut [[f32; CHUNK]; PICKUPS], ears: &mut [[f32; CHUNK]; EARS]) {
+        let heard = self.all::<HEARS>(n, pushes);
+        add_up(&heard, out, n);
+        Self::in_air(&heard[PICKUPS..], ears, n);
+    }
+
+    fn in_air(heard: &[[Lanes; CHUNK]], ears: &mut [[f32; CHUNK]; EARS], n: usize) {
+        for (ear, by) in ears.iter_mut().zip(heard.chunks(2)) {
+            by.iter().for_each(|by| add_up(std::slice::from_ref(by), std::slice::from_mut(ear), n));
+        }
+    }
+
+    /// As [`Bank::run_heard`], with a chain on it: how the places it rests at move is added to `rests`.
+    pub fn run_hung(
+        &mut self,
+        n: usize,
+        pushes: &Pushes,
+        out: &mut [[f32; CHUNK]; PICKUPS],
+        ears: &mut [[f32; CHUNK]; EARS],
+        rests: &mut [[f32; CHUNK]; RESTS],
+    ) {
+        let heard = self.all::<ALL>(n, pushes);
+        add_up(&heard, out, n);
+        Self::in_air(&heard[PICKUPS..HEARS], ears, n);
+        add_up(&heard[HEARS..], rests, n);
+    }
+
+    fn all<const H: usize>(&mut self, n: usize, pushes: &Pushes) -> [[Lanes; CHUNK]; H] {
         let n = n.min(CHUNK);
-        let pushed = pushes.on.iter().any(|p| *p);
-        let mut heard = [[NOUGHT; CHUNK]; PICKUPS];
+        let pushed = pushes.on.iter().any(|p| *p) || pushes.blows.is_some();
+        // (A chain feels how fast they go.)
+        let mut turned: [bool; H] = std::array::from_fn(|h| h < HEARS);
+        turned[..PICKUPS].copy_from_slice(&self.turned);
+        for m in 0..MICS {
+            turned.iter_mut().skip(PICKUPS + 2 * m + 1).take(1).for_each(|t| *t = false);
+        }
+        let mut heard = [[NOUGHT; CHUNK]; H];
         let (left, over) = (self.left, self.left.min(n));
         self.left -= over;
         for g in &mut self.groups {
@@ -208,13 +294,13 @@ impl Bank {
                 continue;
             }
             if over > 0 {
-                Self::step_over(g, 0..over, 1.0 / left as f32, pushes, self.turned, &mut heard);
+                Self::step_over(g, 0..over, 1.0 / left as f32, pushes, turned, &mut heard);
                 if over == left {
                     g.arrive();
                 }
             }
             if over < n {
-                Self::step(g, over..n, pushes, self.turned, &mut heard);
+                Self::step(g, over..n, pushes, turned, &mut heard);
             }
             let loud = g.re.iter().chain(&g.im).fold(0.0f32, |a, v| a.max(v.abs()));
             g.sounding = loud > STILL;
@@ -222,17 +308,13 @@ impl Bank {
                 (g.re, g.im) = (NOUGHT, NOUGHT);
             }
         }
-        for (out, heard) in out.iter_mut().zip(&heard) {
-            for (out, heard) in out.iter_mut().zip(heard).take(n) {
-                *out += heard.iter().sum::<f32>();
-            }
-        }
+        heard
     }
 
     /// Steps the samples `of` a chunk. (Never inlined: within [`Bank::run`] the compiler does its lanes one
     /// by one, at three times the cost.)
     #[inline(never)]
-    fn step(g: &mut Group, of: Range<usize>, pushes: &Pushes, turned: [bool; PICKUPS], heard: &mut [[Lanes; CHUNK]; PICKUPS]) {
+    fn step<const H: usize>(g: &mut Group, of: Range<usize>, pushes: &Pushes, turned: [bool; H], heard: &mut [[Lanes; CHUNK]; H]) {
         let (mut re, mut im, now) = (g.re, g.im, &g.now);
         for i in of {
             now.sample(&mut re, &mut im, i, pushes, turned, heard);
@@ -242,12 +324,12 @@ impl Bank {
 
     /// As [`Bank::step`], `by` of the way over each sample.
     #[inline(never)]
-    fn step_over(g: &mut Group, of: Range<usize>, by: f32, pushes: &Pushes, turned: [bool; PICKUPS], heard: &mut [[Lanes; CHUNK]; PICKUPS]) {
+    fn step_over<const H: usize>(g: &mut Group, of: Range<usize>, by: f32, pushes: &Pushes, turned: [bool; H], heard: &mut [[Lanes; CHUNK]; H]) {
         let (mut re, mut im) = (g.re, g.im);
         let more = |to: &Lanes, now: &Lanes| -> Lanes { std::array::from_fn(|l| (to[l] - now[l]) * by) };
         let (cos, sin) = (more(&g.to.cos, &g.now.cos), more(&g.to.sin, &g.now.sin));
         let shaken = more(&g.to.push[SHAKEN], &g.now.push[SHAKEN]);
-        let hear: [Lanes; PICKUPS] = std::array::from_fn(|p| more(&g.to.hear[p], &g.now.hear[p]));
+        let hear: [Lanes; H] = std::array::from_fn(|p| more(&g.to.hear[p], &g.now.hear[p]));
         let now = &mut g.now;
         for i in of {
             add(&mut now.cos, &cos);
@@ -257,6 +339,15 @@ impl Bank {
             now.sample(&mut re, &mut im, i, pushes, turned, heard);
         }
         (g.re, g.im) = (re, im);
+    }
+}
+
+/// What each of `heard` has in its lanes, added to `out`.
+fn add_up(heard: &[[Lanes; CHUNK]], out: &mut [[f32; CHUNK]], n: usize) {
+    for (out, heard) in out.iter_mut().zip(heard) {
+        for (out, heard) in out.iter_mut().zip(heard).take(n) {
+            *out += heard.iter().sum::<f32>();
+        }
     }
 }
 
@@ -270,13 +361,20 @@ fn add(now: &mut Lanes, more: &Lanes) {
 impl Weights {
     /// Sample `i` of a chunk.
     #[inline(always)]
-    fn sample(&self, re: &mut Lanes, im: &mut Lanes, i: usize, pushes: &Pushes, turned: [bool; PICKUPS], heard: &mut [[Lanes; CHUNK]; PICKUPS]) {
+    fn sample<const H: usize>(&self, re: &mut Lanes, im: &mut Lanes, i: usize, pushes: &Pushes, turned: [bool; H], heard: &mut [[Lanes; CHUNK]; H]) {
         let mut push = NOUGHT;
         for (s, on) in pushes.on.iter().enumerate() {
             if *on {
                 let by = pushes.signal[s][i];
                 for l in 0..LANES {
                     push[l] += by * self.push[s][l];
+                }
+            }
+        }
+        if let Some(blows) = pushes.blows {
+            for (signal, by) in blows.iter().zip(&self.blow).filter(|(signal, _)| signal[i] != 0.0) {
+                for l in 0..LANES {
+                    push[l] += signal[i] * by[l];
                 }
             }
         }

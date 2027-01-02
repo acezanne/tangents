@@ -5,12 +5,13 @@
 //! the window, or hides it.
 //!
 //! **tg-plate**, tab by tab ([`PlateTab`]):
-//! - *plate & transducer*: its material, size, thickness, shape and damping, and how stiff the
+//! - *plate & transducer*: whether it is a sheet or a cymbal, its material, size, thickness, shape and damping, and how stiff the
 //!   springs are that it floats on (they are not drawn); in words how long it rings and how fast it
 //!   sways. An insert's transducer: where it shakes the plate, its level and the sound's highpass and
 //!   lowpass before it.
 //! - *exciters*: one or two, whose notes strike with them and which, where each strikes, and
-//!   each one's material, weight and force.
+//!   each one's material, weight and force and how hard it is pushed back down as it bounces; on a cymbal
+//!   what one goes on striking on while a gamepad's bumper is held.
 //! - *pickups & output*: one or two, what they read, how wide the two are set, and where each is;
 //!   level and mix. Its sensors: how many, where each sits, its smoothing and its scale (what
 //!   they move is picked under the floating plate, see `app::sensors`).
@@ -26,13 +27,14 @@
 use super::pop::{gpa, hz, loss, material_of, material_row};
 use super::{First, Tangents, param_fader};
 use crate::app::Message;
-use crate::app::bind::pad_press;
+use crate::app::bind::{BoundEvent, BoundInput, pad_press};
 use crate::app::contraption::{Bench, ConMsg, PlateTab, Preset, Seat, Whose, marks, place};
 use crate::app::mixer::MixMsg;
 use crate::model::theme::CurveColour;
 use crate::state::Popup;
 use crate::ui::contraption3d;
 use crate::ui::controls;
+use crate::ui::cymbal_curves::{self, Lane, Moves};
 use crate::ui::icons::Icon;
 use crate::ui::menu::caption;
 use crate::ui::pads;
@@ -45,9 +47,9 @@ use iced::widget::{Column, Row, button, column, container, row, space, stack, te
 use iced::{Alignment, Element, Length};
 use soundcraft_dsp::plugins::contraption::presets::PRESETS;
 use soundcraft_dsp::plugins::contraption::sway::{READ_NAMES, smoothing};
-use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, MANUALLY, SENSORS, Way};
-use soundcraft_dsp::plugins::plate::{self, PLATE_ID};
-use soundcraft_dsp::plugins::{pop, workshop};
+use soundcraft_dsp::plugins::contraption::{Contraption, Hold, Kind, LIGHTEST, MANUALLY, SENSORS, Way};
+use soundcraft_dsp::plugins::plate::{self, CYMBALS, PLATE_ID};
+use soundcraft_dsp::plugins::workshop;
 use soundcraft_dsp::{ParamInfo, PluginInfo};
 use soundcraft_engine::model::TrackId;
 
@@ -92,6 +94,8 @@ fn part_words(id: &str, v: f32) -> String {
     let id =
         id.trim_start_matches(|c: char| c.is_ascii_lowercase() && c != '_').trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches('_');
     match id {
+        // (Of all there is, from the lightest.)
+        "weight" => format!("{:.0}%", 100.0 * (v - LIGHTEST) / (1.0 - LIGHTEST)),
         "stiffness" => force(v),
         "density" => format!("{:.2}", v / 1000.0),
         "loss" | "springs_loss" => loss(v),
@@ -113,6 +117,27 @@ fn part_words(id: &str, v: f32) -> String {
     }
 }
 
+/// The sliders of the microphones and of the room, as tg-plate's panels have them: label and parameter.
+pub(crate) const MIC_LINES: [(&str, &str); 12] = [
+    ("over pickups", "mic_mix"),
+    ("level", "mic_level"),
+    ("distance", "mic_far"),
+    ("around", "mic_turn"),
+    ("height", "mic_up"),
+    ("turn", "mic_yaw"),
+    ("tilt", "mic_pitch"),
+    ("roll", "mic_roll"),
+    ("apart", "mic_apart"),
+    ("left angle", "mic1_angle"),
+    ("right angle", "mic2_angle"),
+    ("pattern", "mic_pattern"),
+];
+pub(crate) const ROOM_LINES: [(&str, &str); 3] = [("size", "room_size"), ("reflections", "room_reflections"), ("brightness", "room_tone")];
+
+/// And of the chain on a cymbal.
+pub(crate) const CHAIN_LINES: [(&str, &str); 5] =
+    [("around", "chain_turn"), ("length", "chain_length"), ("size of links", "chain_links"), ("weight", "chain_weight"), ("looseness", "chain_loose")];
+
 /// `p`'s value in words, as its slider says it.
 pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
     match p.id {
@@ -126,7 +151,26 @@ pub(crate) fn words_of(p: &ParamInfo, v: f32) -> String {
         "low_cut" | "high_cut" => hz(v),
         "air" => format!("{v:.1} /s"),
         "detail" => format!("{v:.0}"),
+        "uneven" => format!("{v:.2}%"),
+        // A point of a cymbal's shape, its thickness, its offset.
+        id if id.len() == 2 && id.starts_with('s') => format!("{v:.1}%"),
+        id if id.len() == 2 && id.starts_with('t') => format!("×{v:.2}"),
+        id if id.len() == 2 && id.starts_with('o') => format!("{v:+.2}"),
         id if id.starts_with("body") && id.ends_with("_stiffness") => gpa(v),
+        // (A chain's weight is no exciter's.)
+        "chain_weight" => format!("{:.0}%", v * 100.0),
+        // The microphones about it, and the room.
+        "mic_far" | "mic_apart" | "room_size" if v < 1.0 => format!("{:.0} cm", v * 100.0),
+        "mic_far" | "mic_apart" | "room_size" => format!("{v:.1} m"),
+        "mic_turn" | "mic_up" | "mic_yaw" | "mic_pitch" | "mic_roll" | "mic1_angle" | "mic2_angle" | "chain_turn" => format!("{v:.0}°"),
+        "mic_pattern" => match (v * 4.0).round() as i32 {
+            0 => "omni",
+            1 => "wide",
+            2 => "cardioid",
+            3 => "narrow",
+            _ => "figure 8",
+        }
+        .into(),
         id if id.contains('_') && !["pickup_type"].contains(&id) => part_words(id, v),
         _ => format!("{:.0}%", v * 100.0),
     }
@@ -272,6 +316,7 @@ impl Tangents {
             x,
             y,
             what,
+            round: body.is_some_and(|b| d.c.bodies[b].kind == Kind::Cymbal),
             others,
             there,
             ink: self.channel_color(seat.ch),
@@ -415,7 +460,7 @@ impl Tangents {
             .padding([0, 7])
             .style(theme::menu_item(false))
             .on_press(Message::Contraption(ConMsg::Close));
-        let hint = if plate { "knock · click a spring · drag · scroll" } else { "knock or pull · drag · scroll" };
+        let hint = if plate { crate::app::contraption::how(&d.c) } else { "knock or pull · drag · scroll" };
         // (tg-plate's gamepad icon, here too: the panel may be folded away.)
         let pad = self.pad_icon(seat.ch, seat.slot.unwrap_or(crate::app::pad_map::INST_SLOT));
         // (What the pointer does on the model: said by a small mark, not a line of its own.)
@@ -443,7 +488,12 @@ impl Tangents {
         let calm = crate::ui::audio_header::tip(calm, "the plate is shown moving less; it sounds the same");
         let mut last = Row::new().spacing(if plate { 12.0 } else { BAR_GAP }).align_y(Alignment::Center);
         if plate {
+            last = last.push(bar_line("body", self.con_switch(&d, "body", 120.0)));
             last = last.push(bar_line("pickups", self.con_switch(&d, "pickups", 120.0)));
+            last = last.push(bar_line("mics", self.con_switch(&d, "mics", 120.0)));
+            if d.c.bodies[0].kind == Kind::Cymbal {
+                last = last.push(bar_line("chain", self.con_switch(&d, "chain", 120.0)));
+            }
         }
         let last = last.push(bar_line("aura", aura)).push(notes).push(calm);
         let id = iced::advanced::widget::Id::new(BAR_ID);
@@ -468,7 +518,8 @@ impl Tangents {
         }
         // What the plate is made of, standing over the bar's edge; then its exciters, each with
         // its switch and its head's materials.
-        let top = self.con_picked(&d, "material", |options, chosen, own| plate_bar::tiles("plate", options, chosen, own));
+        let name = if d.c.bodies[0].kind == Kind::Cymbal { "cymbal" } else { "plate" };
+        let top = self.con_picked(&d, "material", move |options, chosen, own| plate_bar::tiles(name, options, chosen, own));
         // (The close at the bar's top right, beside the previews; the pointer's hint and the
         // gamepad at the end of the last line.)
         let top = iced::widget::stack![top, container(close).align_right(Length::Fill).padding([3, 4])];
@@ -557,7 +608,11 @@ impl Tangents {
         let device = self.pad_device(seat.ch, slot).filter(|d| d.armed)?;
         let press = Message::PadMap(crate::app::pad_map::PadMapMsg::Spring(seat.ch, slot));
         let switch = controls::toggle("snap back", device.snap, Some(press));
-        let why = "gamepad: let go, the sticks and l2 r2 bring the exciters\nand the size back to where they were (or touchpad press)";
+        let why = if self.plate_pad_round(seat) {
+            "gamepad: let go, the sticks bring the exciters back\nto where they were"
+        } else {
+            "gamepad: let go, the sticks and l2 r2 bring the exciters\nand the size back to where they were (or touchpad press)"
+        };
         Some(crate::ui::audio_header::tip(switch, why))
     }
 
@@ -589,23 +644,80 @@ impl Tangents {
                 let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_slider(d, "level", "level"));
                 let out = if insert { col.push(self.con_slider(d, "mix", "mix")) } else { col };
                 let sensors = column![caption("sensors"), self.plate_sensors(d)].spacing(6);
-                column![self.plate_pickups(d), column![caption("output"), out].spacing(6), sensors].spacing(PART_GAP).into()
+                let part = column![self.plate_pickups(d), column![caption("mics"), self.plate_lines(d, Some("mics"), &MIC_LINES)].spacing(6)];
+                let room = d.c.mics.on.then(|| column![caption("room"), self.plate_lines(d, None, &ROOM_LINES)].spacing(6));
+                part.push(room).push(column![caption("output"), out].spacing(6)).push(sensors).spacing(PART_GAP).into()
             }
         };
         column![tabs, body].spacing(PART_GAP).into()
     }
 
     fn plate_sheet(&self, d: &Desk) -> Element<'_, Message> {
-        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "material", "material"));
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "body", "body"));
         let lines = [("size", "size"), ("thickness", "thickness"), ("shape", "shape"), ("damping", "damping"), ("springs", "springs")];
-        let col = lines.into_iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
+        // (A cymbal is round: it has no length over its width.)
+        let of_round = [("size", "size"), ("thickness", "thickness"), ("hammering", "uneven"), ("damping", "damping"), ("springs", "springs")];
+        let round = d.c.bodies[0].kind == Kind::Cymbal;
+        let col = if round { col.push(self.cymbal(d)) } else { col.push(self.con_choice(d, "material", "material")) };
+        let col = if round { of_round } else { lines }.into_iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id)));
         let v = |id: &str| self.con_value(d.seat, d.info, id);
-        let rings = plate::rings_for(v("material").round().max(0.0) as usize, v("damping"), 500.0);
-        let b = &d.c.bodies[0];
-        let sways = pop::bounce_hz(b.springs.stiffness, b.stuff.stiffness, b.stuff.density, b.size, b.shape, b.thickness);
+        let rings = plate::rings_for(d.c.bodies[0].stuff.loss, v("damping"), 500.0);
+        let sways = d.c.bodies[0].sways_at();
         let col = col.push(faint(format!("rings {rings:.1} s at 500 hz · sways at {}", hz(sways))));
         // (A third of the sheet's modes for a third of the work: see the device.)
-        col.push(self.con_choice(d, "eco", "eco")).into()
+        let col = col.push(self.con_choice(d, "eco", "eco"));
+        if round { column![col, column![caption("chain"), self.plate_chain(d)].spacing(6)].spacing(PART_GAP).into() } else { col.into() }
+    }
+
+    /// The chain on a cymbal: whether there is one, and how it is hung.
+    fn plate_chain(&self, d: &Desk) -> Element<'_, Message> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, "sizzle", "chain"));
+        let lines = if d.c.chain.on { &CHAIN_LINES[..] } else { &[] };
+        lines.iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id))).into()
+    }
+
+    /// What a cymbal is made like: one of the presets to begin with, its form in three lanes, and its two alloys
+    /// with how much of each there is.
+    fn cymbal(&self, d: &Desk) -> Element<'_, Message> {
+        let seat = d.seat;
+        let v = |id: &str| self.con_value(seat, d.info, id);
+        let like = CYMBALS.iter().position(|c| c.is(v));
+        let presets = |label: &str, real: bool| {
+            let those = CYMBALS.iter().enumerate().filter(|(_, c)| c.real == real);
+            let names = those.map(|(i, c)| (c.name.to_string(), like == Some(i), Some(Message::Contraption(ConMsg::Cymbal(seat, i))))).collect();
+            self.con_line(label, controls::group_padded(names, [2.0, 5.0]))
+        };
+        let b = &d.c.bodies[0];
+        let name = |id: &str| d.param(id).and_then(|p| p.choices.get(v(id).round().max(0.0) as usize)).copied().unwrap_or("");
+        let look = cymbal_curves::Look {
+            formed: b.formed,
+            thin: cymbal_curves::drawn(b.thickness, b.size),
+            millimetres: b.thickness,
+            metal: cymbal_curves::molten(name("material"), name("material2"), v("blend")),
+            ink: self.channel_color(seat.ch),
+            automated: [Lane::Shape, Lane::Thick, Lane::Offset].map(|lane| {
+                std::array::from_fn(|i| match cymbal_curves::moves((lane, i)) {
+                    Moves::Both(ids) => ids.iter().any(|id| self.con_automated(seat, id)),
+                    Moves::Up(id) => self.con_automated(seat, id),
+                })
+            }),
+        };
+        let lanes = self.pickable(cymbal_curves::view(look, pads::inner(self.pane_w()), move |point, input| {
+            let (axes, input, apply) = match cymbal_curves::moves(point) {
+                Moves::Both(ids) => (self.con_axes(seat, ids), BoundInput::Xy(input), seat.pad(ids, input)),
+                Moves::Up(id) => {
+                    let input = cymbal_curves::upright(input);
+                    (self.con_axes(seat, &[id]), BoundInput::Knob(input), seat.knob(id, input))
+                }
+            };
+            Message::Bound(Box::new(BoundEvent { axes, input, host: None, apply: Some(Box::new(apply)) }))
+        }));
+        let blend = self.con_slider(d, "blend", "blend");
+        let first = self.con_picked(d, "material", |options, chosen, own| cymbal_curves::boxes(options, chosen, own, false));
+        let second = self.con_picked(d, "material2", |options, chosen, own| cymbal_curves::boxes(options, chosen, own, true));
+        let alloys = column![caption("two alloys"), blend, row![first, second].spacing(12)].spacing(6);
+        let begin = column![presets("realistic", true), presets("experimental", false)].spacing(theme::ITEM_GAP);
+        column![begin, lanes, alloys].spacing(PART_GAP).into()
     }
 
     fn plate_transducer(&self, d: &Desk) -> Element<'_, Message> {
@@ -623,6 +735,13 @@ impl Tangents {
             .push(self.con_slider(d, "width", "width"))
             .push(pads::pair(first, self.con_pad(d, "right", Mark::Pickup, "pickup2_x", two)))
             .into()
+    }
+
+    /// The microphones' sliders or the room's, under the `switch` that has them there at all.
+    fn plate_lines(&self, d: &Desk, switch: Option<&str>, lines: &[(&str, &'static str)]) -> Element<'_, Message> {
+        let col = Column::new().spacing(theme::ITEM_GAP).push(switch.map(|id| self.con_choice(d, "stereo pair", id)));
+        let lines = if d.c.mics.on { lines } else { &[] };
+        lines.iter().fold(col, |col, (label, id)| col.push(self.con_slider(d, label, id))).into()
     }
 
     /// tg-plate's sensors: how many, where each sits, and each one's smoothing and scale.
@@ -650,8 +769,8 @@ impl Tangents {
         let first = self.con_pad(d, "exciter 1", Mark::Exciter, "exciter1_x", true);
         col = col.push(pads::pair(first, self.con_pad(d, "exciter 2", Mark::Exciter, "exciter2_x", two)));
         for (name, ids) in [
-            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force"]),
-            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force"]),
+            ("exciter 1", ["exciter1_material", "exciter1_weight", "exciter1_force", "exciter1_rebound"]),
+            ("exciter 2", ["exciter2_material", "exciter2_weight", "exciter2_force", "exciter2_rebound"]),
         ] {
             if name.ends_with('2') && !two {
                 break;
@@ -661,6 +780,10 @@ impl Tangents {
             }
             col =
                 col.push(self.con_choice(d, "material", ids[0])).push(self.con_slider(d, "weight", ids[1])).push(self.con_slider(d, "force", ids[2]));
+            col = col.push(self.con_slider(d, "rebound", ids[3]));
+        }
+        if d.c.bodies[0].kind == Kind::Cymbal {
+            col = col.push(self.con_choice(d, "held", "pulse")).push(self.con_choice(d, "roll", "roll"));
         }
         if let Some(snap) = self.con_snap(d.seat) {
             col = col.push(snap);
@@ -755,12 +878,12 @@ impl Tangents {
             let id = |what: &str| format!("body{}{what}", i + 1);
             let mut part = Column::new().spacing(theme::ITEM_GAP).push(self.con_choice(d, &format!("body {}", i + 1), &id("")));
             if b.kind != Kind::None {
-                let sheet = matches!(b.kind, Kind::Plate | Kind::Bar);
+                let round = b.kind == Kind::Cymbal;
                 part = part.push(self.bench_materials(d, i, pads::inner(self.pane_w())));
                 let own =
                     [("stiffness", "_stiffness"), ("density g/cm³", "_density"), ("loss", "_loss"), ("size", "_size"), ("thickness", "_thickness")];
                 let held = [("shape", "_shape"), ("springs", "_springs"), ("spring loss", "_springs_loss"), ("springs inset", "_springs_place")];
-                for (label, what) in own.into_iter().chain(held.into_iter().filter(|_| sheet)) {
+                for (label, what) in own.into_iter().chain(held.into_iter().filter(|(_, what)| b.kind.lies() && !(round && ["_shape", "_springs_place"].contains(what)))) {
                     part = part.push(self.con_slider(d, label, &id(what)));
                 }
             }
@@ -818,7 +941,7 @@ impl Tangents {
                 part = part
                     .push(self.con_choice(d, "on body", &id("_on")))
                     .push(self.con_choice(d, "material", &id("_material")))
-                    .push(self.con_beside(d, pad, &[("weight", &id("_weight")), ("force", &id("_force"))]));
+                    .push(self.con_beside(d, pad, &[("weight", &id("_weight")), ("force", &id("_force")), ("rebound", &id("_rebound"))]));
             }
             col = col.push(part);
         }
