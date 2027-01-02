@@ -184,6 +184,30 @@ pub fn in_selection(notes: &[(NoteKey, u8)], s0: i64, l: i64, early: i64) -> Vec
     notes.iter().copied().filter(|(n, _)| n.start >= s0 - early && n.start < s0 + l - early).collect()
 }
 
+/// Notes `new` (song ticks) snapped to `steps`: starts and ends on its lines, a step long at
+/// least, one struck again not under the one before on its pitch.
+pub fn quantized(new: &[(NoteKey, u8)], steps: crate::model::grid::Steps) -> Vec<(NoteKey, u8)> {
+    let mut out: Vec<(NoteKey, u8)> = new
+        .iter()
+        .map(|(n, v)| {
+            let start = steps.snap(n.start);
+            let end = steps.snap(n.end()).max(steps.at(steps.index(start) + 1));
+            (NoteKey { start, length: end - start, ..*n }, *v)
+        })
+        .collect();
+    out.sort_by_key(|(n, v)| (n.pitch, n.start, std::cmp::Reverse(*v)));
+    out.dedup_by_key(|(n, _)| (n.pitch, n.start));
+    for i in 1..out.len() {
+        let next = out[i].0;
+        let n = &mut out[i - 1].0;
+        if n.pitch == next.pitch && n.end() > next.start {
+            n.length = next.start - n.start;
+        }
+    }
+    out.sort_by_key(|(n, _)| (n.start, n.pitch));
+    out
+}
+
 /// The anchor a part `len` long kept with its start on song tick `s0` gets over an arrangement
 /// `total` ticks long (see the module notes): `s0` modulo its length where it repeats on the
 /// arrangement's bars, the arrangement's start where it plays through the loop wraps.

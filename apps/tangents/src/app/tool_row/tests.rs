@@ -268,6 +268,8 @@ fn in_the_window_the_canvas_stays_put_and_the_panel_takes_the_presses_over_the_m
                 let at = iced::Point::new(x, y);
                 let ms: Vec<String> = look.press_messages(at).iter().filter(|m| under(m)).map(|m| format!("{m:?}")).collect();
                 look.settle(&[iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))]);
+                // (The rec button over the instruments' list is among them: its own panel away.)
+                look.app.sing_stop();
                 if !ms.is_empty() {
                     hits.push((at, ms));
                 }

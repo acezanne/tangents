@@ -142,8 +142,10 @@ struct Shared {
     peaks: [AtomicU32; PEAK_CHANNELS],
     /// tangents fork: the input latency the device last reported, in ns + 1 (0: none yet).
     late: AtomicU64,
-    /// tangents fork: a second reader of the input (see [`InputTap`]).
+    /// tangents fork: a second reader of the input (see [`InputTap`]), and a third, of one
+    /// channel ("audio to notes").
     tap: Arc<InputTap>,
+    listen: Arc<InputTap>,
 }
 
 /// tangents fork: a second reader of the input, beside takes and monitoring (tangents' events
@@ -158,6 +160,12 @@ pub struct InputTap {
     pub rate: u32,
     /// Samples lost while the ring was full.
     dropped: AtomicUsize,
+    /// The input channel the first of the copied ones is.
+    first: AtomicUsize,
+    /// Frames copied so far, and when the first of them was captured, as the latest block says
+    /// (nanoseconds, [`crate::clock::now_ns`]; before the clock began: wrapped round).
+    copied: AtomicU64,
+    begun: AtomicU64,
 }
 
 /// How much input the tap's ring holds (seconds).
@@ -168,7 +176,16 @@ impl InputTap {
     pub fn new(rate: u32, channels: usize) -> Arc<InputTap> {
         let channels = channels.clamp(1, 2);
         let ring = CaptureRing::new(if rate == 0 { 2 } else { (rate as usize).saturating_mul(channels * TAP_SECONDS).min(1 << 22) });
-        Arc::new(InputTap { ring, on: AtomicBool::new(false), channels, rate, dropped: AtomicUsize::new(0) })
+        Arc::new(InputTap {
+            ring,
+            on: AtomicBool::new(false),
+            channels,
+            rate,
+            dropped: AtomicUsize::new(0),
+            first: AtomicUsize::new(0),
+            copied: AtomicU64::new(0),
+            begun: AtomicU64::new(0),
+        })
     }
 
     /// Copying on or off (off: what was queued is dropped).
@@ -183,19 +200,39 @@ impl InputTap {
         self.on.load(Ordering::Acquire)
     }
 
-    /// The callback's side: `data` (interleaved, `channels` wide) copied while on. Real-time
-    /// safe.
-    fn push(&self, data: &[f32], channels: usize) {
+    /// The input channel the first of the copied ones is from now on (the input's last at most).
+    pub fn set_first(&self, channel: usize) {
+        self.first.store(channel, Ordering::Relaxed);
+    }
+
+    /// Frames copied so far.
+    pub fn copied(&self) -> u64 {
+        self.copied.load(Ordering::Acquire)
+    }
+
+    /// When the first frame copied was captured ([`crate::clock::now_ns`]), as the latest block
+    /// says: frame `n` was so many frames' time later. (Before the clock began: negative.)
+    pub fn begun(&self) -> i64 {
+        self.begun.load(Ordering::Acquire).cast_signed()
+    }
+
+    /// The callback's side: `data` (interleaved, `channels` wide), its first frame captured at
+    /// `captured`, copied while on. Real-time safe.
+    fn push(&self, data: &[f32], channels: usize, captured: u64) {
         if !self.on.load(Ordering::Relaxed) {
             return;
         }
         let (all, mine) = (channels.max(1), self.channels);
+        let first = self.first.load(Ordering::Relaxed);
         let frames = data.len() / all;
         let n = frames * mine;
-        let kept = self.ring.push(n, |i| data.get((i / mine) * all + (i % mine).min(all - 1)).copied().map_or(0.0, finite));
+        let kept = self.ring.push(n, |i| data.get((i / mine) * all + (first + i % mine).min(all - 1)).copied().map_or(0.0, finite));
         if kept < n {
             self.dropped.fetch_add(n - kept, Ordering::Relaxed);
         }
+        let before = self.copied.fetch_add((kept / mine) as u64, Ordering::AcqRel);
+        let since = (before as f64 * 1e9 / f64::from(self.rate.max(1))) as i64;
+        self.begun.store(captured.cast_signed().saturating_sub(since).cast_unsigned(), Ordering::Release);
     }
 
     /// The worker's side: up to `max` samples (interleaved, [`InputTap::channels`] wide), each
@@ -228,6 +265,7 @@ impl Shared {
             peaks,
             late: AtomicU64::new(0),
             tap: InputTap::new(0, 1),
+            listen: InputTap::new(0, 1),
         }
     }
 
@@ -245,7 +283,8 @@ impl Shared {
             }
         }
         monitor.push(data);
-        self.tap.push(data, channels);
+        self.tap.push(data, channels, captured);
+        self.listen.push(data, channels, captured);
         if self.armed.load(Ordering::Acquire) {
             let _ = self.started.compare_exchange(0, captured.saturating_add(1), Ordering::AcqRel, Ordering::Relaxed);
             self.capture(data, owed);
@@ -383,7 +422,8 @@ fn open_input(
     config.buffer_size = crate::devices::buffer_size(buffer, cfg.buffer_size());
     let channels = usize::from(config.channels).max(1);
     let ring = CaptureRing::new((config.sample_rate as usize).saturating_mul(channels * RING_SECONDS).min(1 << 25));
-    let shared = Arc::new(Shared { tap: InputTap::new(config.sample_rate, channels), ..Shared::new(ring) });
+    let shared =
+        Arc::new(Shared { tap: InputTap::new(config.sample_rate, channels), listen: InputTap::new(config.sample_rate, 1), ..Shared::new(ring) });
     let monitor = InputRing::new(usize::from(config.channels), config.sample_rate);
     let build = |config: cpal::StreamConfig| match format {
         cpal::SampleFormat::I32 => build_input::<i32>(device, config, &shared, &monitor),
@@ -495,7 +535,7 @@ impl Recorder {
         let channels = channels.max(1);
         let ring = CaptureRing::new((rate as usize).saturating_mul(channels * RING_SECONDS).min(1 << 25));
         Recorder {
-            shared: Arc::new(Shared { tap: InputTap::new(rate, channels), ..Shared::new(ring) }),
+            shared: Arc::new(Shared { tap: InputTap::new(rate, channels), listen: InputTap::new(rate, 1), ..Shared::new(ring) }),
             monitor: InputRing::new(channels, rate),
             #[cfg(not(target_os = "freebsd"))]
             _stream: None,
@@ -534,6 +574,11 @@ impl Recorder {
     /// tangents fork: the input's second reader (see [`InputTap`]).
     pub fn tap(&self) -> Arc<InputTap> {
         Arc::clone(&self.shared.tap)
+    }
+
+    /// tangents fork: the input's third reader, one channel of it ([`InputTap::set_first`]).
+    pub fn listen(&self) -> Arc<InputTap> {
+        Arc::clone(&self.shared.listen)
     }
 
     /// tangents fork: each input channel's peak since the last call (linear), then reset.

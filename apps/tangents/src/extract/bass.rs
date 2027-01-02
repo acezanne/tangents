@@ -49,16 +49,26 @@ const SMOOTH: usize = 3;
 /// Quieter than this everywhere: nothing to find (dBFS).
 const SILENT_DB: f32 = -90.0;
 
-/// `x` through 4th-order Butterworth high- and low-passes at `lo` and `hi` Hz.
-pub fn band(x: &[f32], rate: u32, lo: f32, hi: f32) -> Vec<f32> {
-    let sr = rate as f32;
-    let mut out = x.to_vec();
-    for kind in [FilterType::HighPass, FilterType::LowPass] {
-        let f = if kind == FilterType::HighPass { lo } else { hi };
-        for q in [0.541_196_1, 1.306_563] {
-            Biquad::design(kind, f, q, 0.0, sr).process_block(&mut out);
-        }
+/// 4th-order Butterworth high- and low-passes, kept from one block to the next.
+pub struct Band([Biquad; 4]);
+
+impl Band {
+    /// From `lo` to `hi` Hz.
+    pub fn new(rate: u32, (lo, hi): (f32, f32)) -> Band {
+        let f = |kind, hz, q| Biquad::design(kind, hz, q, 0.0, rate as f32);
+        let (q1, q2) = (0.541_196_1, 1.306_563);
+        Band([f(FilterType::HighPass, lo, q1), f(FilterType::HighPass, lo, q2), f(FilterType::LowPass, hi, q1), f(FilterType::LowPass, hi, q2)])
     }
+
+    pub fn process(&mut self, block: &mut [f32]) {
+        self.0.iter_mut().for_each(|b| b.process_block(block));
+    }
+}
+
+/// `x` through a [`Band`] from `lo` to `hi` Hz.
+pub fn band(x: &[f32], rate: u32, lo: f32, hi: f32) -> Vec<f32> {
+    let mut out = x.to_vec();
+    Band::new(rate, (lo, hi)).process(&mut out);
     out
 }
 
@@ -142,13 +152,22 @@ fn pitch_in(track: &[Frame], from: f64, to: f64, rate: f64) -> Option<f64> {
 
 /// The notes of `x` (mono, `rate` Hz), sung: see the module's notes.
 pub fn bass(x: &[f32], rate: u32) -> Vec<Note> {
-    let r = f64::from(rate);
-    let hop = (HOP * r).round() as usize;
-    if rate == 0 || hop == 0 || x.len() < 4 * hop {
+    if rate == 0 {
         return Vec::new();
     }
-    let voice = band(x, rate, LEVEL_BAND.0, LEVEL_BAND.1);
-    let raw = levels(&voice, hop, (LEVEL_SPAN * r) as usize);
+    let (track, _) = pitch::track_with(&band(x, rate, PITCH_BAND.0, PITCH_BAND.1), rate, &pitch::VOICE);
+    notes_of(&band(x, rate, LEVEL_BAND.0, LEVEL_BAND.1), &track, rate)
+}
+
+/// [`bass`] from the audio in the level's band ([`LEVEL_BAND`]) and the pitch track of it in the
+/// pitch's ([`PITCH_BAND`]).
+pub fn notes_of(voice: &[f32], track: &[Frame], rate: u32) -> Vec<Note> {
+    let r = f64::from(rate);
+    let hop = (HOP * r).round() as usize;
+    if rate == 0 || hop == 0 || voice.len() < 4 * hop {
+        return Vec::new();
+    }
+    let raw = levels(voice, hop, (LEVEL_SPAN * r) as usize);
     let loud = percentile(&raw, 0.95);
     if loud < SILENT_DB {
         return Vec::new();
@@ -156,14 +175,13 @@ pub fn bass(x: &[f32], rate: u32) -> Vec<Note> {
     let gate = (loud - RANGE_DB).max(percentile(&raw, 0.10) + OVER_NOISE_DB);
     let level = smooth(&raw, SMOOTH);
     let frames = |s: f64| (s / HOP).round() as usize;
-    let (track, _) = pitch::track_with(&band(x, rate, PITCH_BAND.0, PITCH_BAND.1), rate, &pitch::VOICE);
 
     let mut found: Vec<(f64, f64, Option<f64>, f32)> = Vec::new();
     for (a, b) in runs_over(&level, gate, frames(BRIDGE)) {
         for (s, e) in cut_at_dips(&level, a, b, frames(DIP_REACH), frames(MIN_NOTE)) {
-            let (from, to) = ((s * hop) as f64, ((e * hop) as f64).min(x.len() as f64));
+            let (from, to) = ((s * hop) as f64, ((e * hop) as f64).min(voice.len() as f64));
             let peak = level[s..e].iter().copied().fold(f32::MIN, f32::max);
-            found.push((from, to, pitch_in(&track, from, to, r), peak));
+            found.push((from, to, pitch_in(track, from, to, r), peak));
         }
     }
     // A piece with no pitched frame at all is a thump, a breath or a click, not a syllable.
