@@ -63,6 +63,22 @@ impl Studio {
         (self.samples_at(a), self.samples_at(b))
     }
 
+    /// The samples the player takes from sample `pos` of the timeline to `beats` further on in the
+    /// song, going round `lap` (ticks). Exact where a note is struck: it ends on a tick, whose
+    /// sample is the timeline's own, and each time round is as many whole samples as the player's.
+    /// (Beats times the samples a beat are neither: some samples late, a change on a bar line
+    /// misses the note struck on it.)
+    pub fn samples_on(&self, lap: (i64, i64), pos: i64, beats: f64) -> i64 {
+        let at = self.ticks_at(pos);
+        let tick = at + (beats * soundcraft_time::TICKS_PER_QUARTER as f64).round() as i64;
+        let (a, b) = lap;
+        let len = (b - a).max(1);
+        // (Past the lap already: it goes straight on.)
+        let laps = if tick >= b && at <= b { (tick - a).div_euclid(len) } else { 0 };
+        let round = self.samples_at(b) - self.samples_at(a);
+        (laps * round + self.samples_at(tick - laps * len) - pos).max(0)
+    }
+
     /// The region the transport goes round, samples (none: the arrangement, or the loop is off).
     pub fn looped_region(&self) -> Option<(i64, i64)> {
         (self.looping && self.region_now().is_some()).then(|| self.lap_range())
@@ -98,8 +114,19 @@ impl Tangents {
     /// The loop's length as it goes round, beats (see [`Tangents::loop_beats`]: the
     /// arrangement's).
     pub(super) fn lap_beats(&self) -> f64 {
-        let (a, b) = if self.studio.looping { self.studio.lap_ticks() } else { (0, self.studio.total_ticks()) };
+        let (a, b) = self.lap();
         (b - a) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
+    }
+
+    /// What the song goes round (ticks): the loop, or the arrangement with the loop off.
+    fn lap(&self) -> (i64, i64) {
+        if self.studio.looping { self.studio.lap_ticks() } else { (0, self.studio.total_ticks()) }
+    }
+
+    /// The free-clock sample `beats` on from the moment `clocks` were read (see
+    /// [`Tangents::sec_clocks`], [`Studio::samples_on`]).
+    pub(super) fn free_in(&self, (free, pos): (i64, i64), beats: f64) -> i64 {
+        free + self.studio.samples_on(self.lap(), pos, beats)
     }
 
     /// The free clock's `at` on the clock that counts the arrangement's passes (see

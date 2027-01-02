@@ -647,11 +647,11 @@ impl Tangents {
         if timing == Timing::Now || !self.sec_playing() {
             return None;
         }
-        let pos = self.timeline_now();
+        let (free, pos) = self.sec_clocks();
         let tick = self.studio.ticks_at(pos);
         let ticks = chords::landing(timing, tick, self.studio.ticks_per_beat(), self.studio.ticks_per_bar(), self.studio.total_ticks());
         let wait = (self.studio.samples_at(tick + ticks) - pos).max(0);
-        Some(self.sec_free() + wait)
+        Some(free + wait)
     }
 
     /// Whether a chosen chord still waits to come in.

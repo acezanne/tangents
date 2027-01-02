@@ -7,6 +7,7 @@ use soundcraft_engine::model::TrackId;
 
 mod auto;
 mod left_off;
+mod on_the_sample;
 
 /// The free clock's sample at song beat 0 of the first pass (made up).
 const F0: i64 = 1_000_000;

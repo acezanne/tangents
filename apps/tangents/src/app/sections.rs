@@ -327,9 +327,29 @@ impl Tangents {
         self.sections.fake.unwrap_or_else(|| self.player.free_position())
     }
 
+    /// The free clock's sample and the timeline's, of one moment: read one after the other, the
+    /// audio thread may play a block in between.
+    pub(super) fn sec_clocks(&self) -> (i64, i64) {
+        let read = || (self.sec_free(), self.timeline_now());
+        let mut was = read();
+        for _ in 0..8 {
+            let now = read();
+            if now == was {
+                break;
+            }
+            was = now;
+        }
+        was
+    }
+
     /// The song's beat now (within its loop).
     pub(super) fn sec_beat(&self) -> f64 {
-        self.studio.ticks_at(self.timeline_now()) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
+        self.beat_at(self.timeline_now())
+    }
+
+    /// The song's beat (within its loop) at sample `pos` of the timeline.
+    fn beat_at(&self, pos: i64) -> f64 {
+        self.studio.ticks_at(pos) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64
     }
 
     /// The arrangement loop's length, beats.
@@ -882,10 +902,10 @@ impl Tangents {
     /// a change of its own, with no lead-in.
     fn play_tick(&mut self) {
         let playing = self.sec_playing();
-        let pos = self.sec_beat();
+        let clocks = self.sec_clocks();
+        let pos = self.beat_at(clocks.1);
         let spb = self.samples_per_beat().max(1.0);
         let rate = f64::from(self.studio.engine.session().sample_rate.hz().max(1));
-        let free = self.sec_free();
         let bar = self.studio.ticks_per_bar() as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
         let lap = self.lap_beats();
         let set_beat = self.set_now().beat;
@@ -928,7 +948,7 @@ impl Tangents {
             // A step before the chord's change comes first.
             let step = self.next_step(set_at(p, song), &now, (b - song).min(AHEAD * rate / spb)).filter(|s| s.0 < b - song - 1e-6);
             if let Some((d, over)) = step {
-                let at = free + (d * spb).round() as i64;
+                let at = self.step_in(clocks, d);
                 tell = want.map(|w| (w, over, Some(at), None));
                 p.pending = Some(song + d);
                 p.came = song + d;
@@ -942,7 +962,7 @@ impl Tangents {
                 if ((b - song) * spb - early) / rate < AHEAD && clear {
                     let then = p.at(b + 1e-6);
                     if then.is_some() && (then != p.told || over != now) {
-                        let at = free + ((b - song) * spb).round() as i64;
+                        let at = self.free_in(clocks, b - song);
                         let window = window.filter(|_| then != p.told);
                         tell = then.clone().map(|w| (w, over, Some(at), window.map(|(len, steps)| (at - len, steps))));
                         p.told = then;
