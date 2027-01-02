@@ -350,15 +350,19 @@ impl Tangents {
         self.chord_plan(&run, part_id(s), passes)
     }
 
+    /// The sample of a mixdown `beat` beats from its start, round the arrangement as it loops.
+    fn rendered_at(&self, beat: f64) -> i64 {
+        self.studio.samples_on((0, self.studio.total_ticks()), 0, beat)
+    }
+
     /// Which song part plays from which sample over `beats` beats of `run` (part `part`'s own, or
     /// a structure's with its turns), as `mod_part_tick` tells the live mixer.
     fn parts_plan(&self, run: &Run, part: Option<u64>, beats: f64) -> Vec<(i64, Option<u64>)> {
-        let spb = self.samples_per_beat().max(1.0);
         let mut out = vec![(0, part.or_else(|| run.turn_at(0.0).map(|t| t.0)))];
         let mut b = 0.0;
         while let Some(next) = run.next_turn(b).filter(|n| *n < beats - 1e-6 && *n > b) {
             b = next;
-            out.push(((b * spb).round() as i64, run.turn_at(b).map(|t| t.0)));
+            out.push((self.rendered_at(b), run.turn_at(b).map(|t| t.0)));
         }
         out
     }
@@ -366,9 +370,9 @@ impl Tangents {
     /// A run of chords (part `part`'s, a row's, a structure's, or a chord held) over `passes`
     /// loops of the arrangement, from its first step at the mixdown's start: the maps every
     /// instrument track starts from (and its single notes over them, at a transposition depth:
-    /// see `model::depth`), and each change after, on the sample the player would be told it
-    /// (beats from the start times the samples a beat, rounded, as `app::sections` tells the
-    /// live table), counted straight on across the loops.
+    /// see `model::depth`), and each change after, on the sample the player would be told it (see
+    /// `Studio::samples_on`, as `app::sections` tells the live table), counted straight on across
+    /// the loops.
     /// The steps of the chord settings that rows move (see `chord_auto`) are in it, each a change
     /// with no lead-in.
     fn chord_plan(&mut self, run: &Run, part: Option<u64>, passes: u32) -> Plan {
@@ -383,7 +387,7 @@ impl Tangents {
         let told = self.chords.over;
         let moments = self.with_steps(sections::changes(run, beats), (run, part), beats);
         for (i, (b, sound, over, chord)) in moments.into_iter().enumerate() {
-            let at = (b * spb).round() as i64;
+            let at = self.rendered_at(b);
             self.chords.over = over;
             // Its lead-in, as the live player is told it: back from the change, never past the
             // change before.

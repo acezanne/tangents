@@ -198,6 +198,13 @@ impl Tangents {
         })
     }
 
+    /// The free-clock sample a step `d` beats on from `clocks` (see [`Tangents::sec_clocks`])
+    /// comes in at: on its grid, whatever part of a tick the clock was at.
+    pub(super) fn step_in(&self, clocks: (i64, i64), d: f64) -> i64 {
+        let beat = self.studio.ticks_at(clocks.1) as f64 / soundcraft_time::TICKS_PER_QUARTER as f64;
+        self.free_in(clocks, ((beat + d) * GRID).round() / GRID - beat)
+    }
+
     /// Each tick with no part playing: the settings stepping under the chord chosen by hand (see
     /// the module notes; a part's are told with its chords).
     pub(super) fn chord_steps_tick(&mut self) {
@@ -222,7 +229,7 @@ impl Tangents {
             let spb = self.samples_per_beat().max(1.0);
             let rate = self.studio.engine.session().sample_rate.as_f64();
             if let Some((d, over)) = self.next_step(at, &now, super::sections::AHEAD * rate / spb) {
-                let when = self.sec_free() + (d * spb).round() as i64;
+                let when = self.step_in(self.sec_clocks(), d);
                 self.chords.over = over;
                 self.apply_chords_led(Some(when), None);
                 // Also when no note is moved elsewhere by it: the step is told.
