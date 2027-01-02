@@ -33,7 +33,8 @@ Strudel-style mini-notation, where ONE CYCLE = ONE BAR, repeating over the arran
 ADDRESSING
 Projects: by id or by name (`tangents project list`). A project listed as damaged because its
 tangents file is missing or cut short is made again from its history with
-`tangents project recover <id>`. Tracks: by id or by name
+`tangents project recover <id>`. One file to take elsewhere: `tangents project export <project>
+--out x.tgp`, and `tangents project import x.tgp` (always a new project). Tracks: by id or by name
 (`tangents track list <project>`; ids are stable, names are what the app shows). Positions are
 bar.beat.sixteenth from 1 (`2.3.1` = bar 2, beat 3). Numbers in a synth pattern are scale
 degrees of the project's key (0 = the root at octave 3, 7 = an octave up in a 7-note scale,

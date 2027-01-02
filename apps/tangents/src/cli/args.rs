@@ -117,6 +117,33 @@ pub enum ProjectCmd {
         /// The project's id (a damaged project has no name to go by)
         id: String,
     },
+    /// Write a project, as saved, into one file to take elsewhere (.tgp): its audio, its undo
+    /// history and its custom drum kits with it
+    Export(ProjectExport),
+    /// Bring in a project someone exported (.tgp), as a new project; nothing here is changed
+    Import {
+        /// The file to read
+        #[arg(value_name = "FILE.tgp")]
+        file: PathBuf,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectExport {
+    /// The project, by id or name
+    pub project: String,
+    /// The file to write (one there is replaced)
+    #[arg(long, value_name = "FILE.tgp")]
+    pub out: PathBuf,
+    /// Leave the undo history out
+    #[arg(long)]
+    pub no_history: bool,
+    /// Keep the audio files whole, not only the parts the project uses
+    #[arg(long)]
+    pub no_trim: bool,
+    /// Leave the custom drum kits out
+    #[arg(long)]
+    pub no_kits: bool,
 }
 
 #[derive(Debug, Subcommand)]

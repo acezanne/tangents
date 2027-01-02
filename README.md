@@ -130,6 +130,10 @@ Commands that use a project need one of two options: `--data-dir <folder>` works
 own, `--real` in the normal data folder with your projects. An edit to an existing project goes into a
 new version of it, unless `--in-place` is given.
 
+`project export` packs a project into one file, `.tgp`, with its sounds, custom kits and undo history.
+`project import` makes a new project of one. In the window: "export…" in a project's menu, and the import
+button or a drop on the welcome screen.
+
 `tangents mcp` offers the commands as tools over the Model Context Protocol, on standard input and
 output. An MCP host starts it, for example with:
 
