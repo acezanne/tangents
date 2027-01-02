@@ -11,8 +11,8 @@
 //! solo (rings in the mixer's mute and solo colours, a filled dot while on: the mixer's own, an
 //! undo step each): mute on the track headers' fold chevrons' axis (`theme::CHEVRON_X` from the
 //! canvas' left), solo beside it, the rest of the margin's keyboard (`ui::play_strip`) left
-//! free to play ([`MARGIN_END`]). Then, on the canvas, where the grid begins: the colour dot (a
-//! click as on the name), the eye (hide: its shapes and note marks are not drawn nor
+//! free to play ([`MARGIN_END`]); left of mute the row's mute hotkey (see `mute_keys`). Then, on
+//! the canvas, where the grid begins: the colour dot (a click as on the name), the eye (hide: its shapes and note marks are not drawn nor
 //! picked, it still sounds; hidden, the eye struck through in the accent) and the lock (its
 //! shapes cannot be selected, moved, cut or erased, drawn receded; locked, the shackle closed
 //! and the padlock in the accent), both view settings kept per instrument in the tangents
@@ -30,6 +30,9 @@
 //!
 //! Groups, while there are any, are the topmost rows.
 //!
+//! Over them all, in the margin on mute's axis, a rec button: the instrument in front played
+//! from the audio input, its panel in the margin while it listens (see `sing`).
+//!
 //! Under them, while there are any, the modulation curves (see `Shape::mod_curve`): a row of
 //! their own, "curves", with lock and hide (they play nothing, so no mute or solo); a click
 //! selects them all and fits the canvas to them. Their flags are kept with the instruments', by
@@ -38,6 +41,7 @@
 use crate::ui::theme::Typeset as _;
 use super::{Message, Tangents};
 use crate::model::mix::Channel;
+use crate::model::mute_keys::MuteAt;
 use crate::model::shapes::Shape;
 use crate::model::viewport::{GUTTER, MAX_PX_PER_BEAT, Viewport, floor_of, grid_room};
 use crate::state::CanvasTool;
@@ -82,6 +86,8 @@ const LINE: f32 = 1.3;
 const NAME_PAD: f32 = 2.0;
 /// The room under the list.
 const FOOT: f32 = 6.0;
+/// Between the rec button and the list under it.
+const REC_GAP: f32 = 8.0;
 /// A row's toggles' side, and the glyph in it.
 const TOGGLE: f32 = 20.0;
 const GLYPH: f32 = 15.0;
@@ -106,12 +112,15 @@ pub enum Flag {
 
 /// The id of a grid column's cell (what the window's geometry test measures).
 pub const CELL_ID: &str = "canvas-list.cell";
+/// The id of the rec button's row's over the grid.
+pub const REC_ID: &str = "canvas-list.rec";
 
 /// A row's grid (see the module notes): mute and solo in the margin, then on the canvas `lead`
 /// (the dot's column), eye and lock, then `pick` (the name). `toggles`: mute, solo, eye, lock,
 /// each (flag, on, tip); None leaves its column empty. The part on the canvas is `indent`ed
 /// and, under the pointer (`hover`), on a faint backing, so its toggles read over the shapes
-/// (the active one has its own, the name's pill).
+/// (the active one has its own, the name's pill). `key`: its mute hotkey's mark, left of mute
+/// (see `mute_keys`).
 fn grid<'a>(
     i: usize,
     lead: Element<'a, Message>,
@@ -119,6 +128,7 @@ fn grid<'a>(
     pick: Element<'a, Message>,
     hover: bool,
     (indent, compact): (f32, bool),
+    key: Element<'a, Message>,
 ) -> Element<'a, Message> {
     let column = |e: Element<'a, Message>, w: f32| container(e).width(w).id(iced::advanced::widget::Id::new(CELL_ID));
     let toggle = |t: Option<(Flag, bool, &'static str)>, w: f32| {
@@ -140,7 +150,8 @@ fn grid<'a>(
         border: iced::Border { radius: 6.0.into(), ..iced::Border::default() },
         ..container::Style::default()
     });
-    row![toggle(mute, MARGIN_TOGGLE), toggle(solo, MARGIN_TOGGLE), iced::widget::space().width(INSIDE_X - MARGIN_END), inside].spacing(0).align_y(Alignment::Center).into()
+    let r = row![iced::widget::space().width(MARGIN_X), toggle(mute, MARGIN_TOGGLE), toggle(solo, MARGIN_TOGGLE), iced::widget::space().width(INSIDE_X - MARGIN_END), inside].spacing(0).align_y(Alignment::Center);
+    iced::widget::stack![r, key].into()
 }
 
 /// A grid cell: `g` in the middle of a `w` by [`TOGGLE`] button (the hit), its tip over it.
@@ -290,26 +301,28 @@ impl Tangents {
                 Some((Flag::Hide, hidden, if hidden { "show shapes" } else { "hide shapes" })),
                 Some((Flag::Lock, locked, if locked { "unlock shapes" } else { "lock shapes" })),
             ];
-            let r = grid(i, lead, toggles, pick.into(), hover, (0.0, compact));
+            let r = grid(i, lead, toggles, pick.into(), hover, (0.0, compact), self.mute_mark(MuteAt::Track(inst.track.0), TOGGLE));
             let r = mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i));
             col = col.push(self.sendable(Some(inst.track), r.into(), false));
         }
         if insts.len() > most {
             col = col.push(
                 container(text(format!("+{} more", insts.len() - most)).type_size(NAME_SIZE).color(theme::text_faint()))
-                    .padding(Padding { left: INSIDE_X - MARGIN_X + 18.0, ..Padding::ZERO }),
+                    .padding(Padding { left: INSIDE_X + 18.0, ..Padding::ZERO }),
             );
         }
         if let Some(r) = self.curves_row() {
             col = col.push(r);
         }
-        // From the margin's columns on (see the module notes).
-        let pad = Padding { left: MARGIN_X, bottom: FOOT + self.canvas_grip_h(), ..Padding::ZERO };
-        Some(container(super::context::object(col)).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
+        let rec = container(self.sing_button()).center_x(MARGIN_TOGGLE).center_y(TOGGLE).id(iced::advanced::widget::Id::new(REC_ID));
+        let col = iced::widget::column![container(rec).padding(Padding { left: MARGIN_X, bottom: REC_GAP, ..Padding::ZERO }), super::context::object(col)];
+        // From the canvas' left edge on (the mute hotkeys' column, then the margin's others).
+        let pad = Padding { bottom: FOOT + self.canvas_grip_h(), ..Padding::ZERO };
+        Some(container(col).padding(pad).align_left(Length::Fill).align_bottom(Length::Fill).into())
     }
 
-    /// How far up from the canvas' lower edge the list reaches (none: nothing listed), as
-    /// [`Tangents::canvas_list`] lays it out.
+    /// How far up from the canvas' lower edge the list reaches with the rec button over it (none:
+    /// nothing listed), as [`Tangents::canvas_list`] lays it out.
     pub(super) fn canvas_list_h(&self) -> f32 {
         let insts = self.studio.instruments();
         if self.view.editor != crate::state::Editor::Canvas || insts.is_empty() {
@@ -326,7 +339,7 @@ impl Tangents {
         };
         let picking = insts.iter().any(|x| self.pick_sends_to(x.track));
         let curves = if self.curve_count() > 0 { row } else { 0.0 };
-        groups + rows(insts.len(), if picking { insts.len() } else { MOST }) + curves + FOOT + self.canvas_grip_h()
+        TOGGLE + REC_GAP + groups + rows(insts.len(), if picking { insts.len() } else { MOST }) + curves + FOOT + self.canvas_grip_h()
     }
 
     /// The modulation curves' row (none while there are none): a dotted wave in the curve
@@ -354,7 +367,7 @@ impl Tangents {
             Some((Flag::Lock, locked, if locked { "unlock curves" } else { "lock curves" })),
         ];
         let compact = self.list_compact();
-        let r = grid(CURVES, lead, toggles, pick.into(), hover, (0.0, compact));
+        let r = grid(CURVES, lead, toggles, pick.into(), hover, (0.0, compact), iced::widget::space().into());
         Some(mouse_area(r).on_enter(Message::CanvasListHover(Some(CURVES))).on_exit(Message::CanvasListLeave(CURVES)).into())
     }
 
@@ -379,7 +392,7 @@ impl Tangents {
             .spacing(5)
             .align_y(Alignment::Center);
             let fold = button(line).padding([NAME_PAD, 5.0]).style(theme::icon_button(false)).on_press(Message::GroupsOpen(!open));
-            out.push(container(fold).padding(Padding { left: INSIDE_X - MARGIN_X, ..Padding::ZERO }).into());
+            out.push(container(fold).padding(Padding { left: INSIDE_X, ..Padding::ZERO }).into());
             if !open {
                 return out;
             }
@@ -424,11 +437,11 @@ impl Tangents {
                 Some((Flag::Hide, hidden, if hidden { "show group" } else { "hide group" })),
                 Some((Flag::Lock, locked, if locked { "unlock group" } else { "lock group" })),
             ];
-            let r = grid(i, lead, toggles, pick.into(), hover, (if folded && !compact { 10.0 } else { 0.0 }, compact));
+            let r = grid(i, lead, toggles, pick.into(), hover, (if folded && !compact { 10.0 } else { 0.0 }, compact), self.mute_mark(MuteAt::Group(g), TOGGLE));
             out.push(mouse_area(r).on_enter(Message::CanvasListHover(Some(i))).on_exit(Message::CanvasListLeave(i)).into());
         }
         if more > 0 {
-            out.push(container(text(format!("+{more} more")).type_size(NAME_SIZE).color(theme::text_faint())).padding(Padding { left: INSIDE_X - MARGIN_X + 28.0, ..Padding::ZERO }).into());
+            out.push(container(text(format!("+{more} more")).type_size(NAME_SIZE).color(theme::text_faint())).padding(Padding { left: INSIDE_X + 28.0, ..Padding::ZERO }).into());
         }
         out
     }

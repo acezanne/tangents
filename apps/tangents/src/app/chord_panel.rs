@@ -891,7 +891,7 @@ impl Tangents {
 
     /// The room for the panel and the canvas under it in the editors' height.
     fn chord_panel_room(&self, editors: f32) -> f32 {
-        editors - super::chords::ROW_H - self.events_slot_h() - self.key_panel_h() - BELOW
+        editors - self.chord_row_top() - self.chord_row_h() - self.key_panel_h() - BELOW
     }
 
     /// The measures as the matrix and the info make them.

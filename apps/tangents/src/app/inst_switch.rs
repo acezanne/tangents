@@ -4,6 +4,9 @@
 //! `unfinished`). ("midi out", on or off by itself, the track's notes to a MIDI port
 //! and channel (see `midi`), is on the head's icon strip: see `head_switch`.)
 //!
+//! It is one row: the ones that fit, the chosen one always among them, and a chevron that
+//! unfolds them all.
+//!
 //! - **plug-in** plays a hosted instrument (VST3, CLAP, Audio Units: whatever the engine
 //!   hosts; the other built-in instruments that have no place of their own, such as the
 //!   sampler, are listed with them). The first time it opens the plug-in chooser; once one
@@ -31,6 +34,7 @@
 //! routing, its device), like choosing a kit, and are not automatable.
 
 use crate::ui::theme::Typeset as _;
+use super::panel::{Fold, LIST_CHEVRON_W, list_chevron, one_row_fold, unfolding};
 use super::{Message, Tangents};
 use crate::model::settings::{self, MidiSetting};
 use crate::state::Popup;
@@ -137,9 +141,16 @@ pub(super) fn labelled<'a>(label: &'a str, switch: Element<'a, Message>) -> Elem
     container(row![label, switch].spacing(8).align_y(Alignment::Start)).padding(iced::Padding { left: 6.0, ..iced::Padding::ZERO }).into()
 }
 
-/// The switch's options per capsule for these labels (see `controls::group_rows`).
+/// The options per capsule of a switch behind its label, all of them shown (the drums', see
+/// `drum_switch`).
 pub fn rows_for(labels: &[&str]) -> Vec<usize> {
     controls::group_rows(labels, PAD_X, ROOM)
+}
+
+/// How the inspector's switch shows these labels, the one at `active` chosen.
+#[cfg(test)]
+fn fold_for(labels: &[&str], active: usize, open: bool) -> Fold {
+    one_row_fold(labels, PAD_X, active, ROOM - LIST_CHEVRON_W, open)
 }
 
 #[derive(Debug, Clone)]
@@ -338,8 +349,20 @@ impl Tangents {
             options.insert(6, ("tg-sampler".into(), false, None, "a made-up sixth position".into()));
         }
         let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
-        let rows = controls::group_rows(&labels, PAD_X, room);
-        let switch = controls::group_tipped(options, [2.0, PAD_X], &rows);
+        // One row: the ones that fit, the chosen one always among them, and a chevron that
+        // unfolds them all in place (as a drum's sounds, see `panel::variation_switch_of`).
+        let active = options.iter().position(|o| o.1).unwrap_or(0);
+        let key = format!("{id}.{}", if label.is_some() { "instrument" } else { "room-instrument" });
+        let unfolded = self.view.lists_open.contains(&key);
+        let fold = one_row_fold(&labels, PAD_X, active, room - LIST_CHEVRON_W, unfolded);
+        let whole = matches!(fold, Fold::All(_));
+        let (options, rows) = match fold {
+            Fold::All(rows) | Fold::Open(rows) => (options, rows),
+            Fold::Shut(shown) => (shown.iter().map(|&i| options[i].clone()).collect(), vec![shown.len()]),
+        };
+        let switch = container(controls::group_tipped(options, [2.0, PAD_X], &rows)).width(Length::Fill);
+        let chevron = (!whole).then(|| list_chevron(key.clone(), unfolded));
+        let switch = unfolding(key, unfolded, row![switch].push(chevron).align_y(Alignment::Start));
         let internal = match label {
             Some(l) => labelled(l, switch),
             None => switch,

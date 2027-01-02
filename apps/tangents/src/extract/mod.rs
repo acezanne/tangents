@@ -19,6 +19,7 @@
 
 pub mod bass;
 pub mod drums;
+pub mod live;
 pub mod melody;
 pub mod pitch;
 #[cfg(test)]

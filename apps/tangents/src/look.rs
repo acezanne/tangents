@@ -880,6 +880,9 @@ pub(crate) mod keys {
             "right" => named(N::ArrowRight, C::ArrowRight),
             "up" => named(N::ArrowUp, C::ArrowUp),
             "down" => named(N::ArrowDown, C::ArrowDown),
+            "f1" => named(N::F1, C::F1),
+            "f5" => named(N::F5, C::F5),
+            "f12" => named(N::F12, C::F12),
             s if s.chars().count() == 1 => {
                 let c = s.chars().next().unwrap_or(' ');
                 (Key::Character(c.to_string().into()), physical(code(c)))

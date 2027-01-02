@@ -363,6 +363,22 @@ pub fn system_fonts() -> &'static [Font] {
     })
 }
 
+/// The system's fixed-width typefaces, the first one there taken.
+const SYSTEM_MONO: [&str; 5] = ["Menlo", "Consolas", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"];
+
+/// The fixed-width font (found the first time it is asked). Named, as the text engine's own
+/// choice for "monospace" may be one the system does not have, and another, of any widths, drawn
+/// in its place.
+pub fn mono() -> Font {
+    static FOUND: OnceLock<Font> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let Ok(mut fs) = iced::advanced::graphics::text::font_system().write() else { return Font::MONOSPACE };
+        let db = fs.raw().db();
+        let has = |name: &str| db.faces().any(|f| f.families.iter().any(|(n, _)| n == name));
+        SYSTEM_MONO.into_iter().find(|n| has(n)).map_or(Font::MONOSPACE, |n| Font { family: IcedFamily::Name(n), ..Font::DEFAULT })
+    })
+}
+
 /// The one of `has` nearest `weight` (between two as near, the lighter).
 fn nearest(has: &[Font], weight: Weight) -> Font {
     has.iter().copied().min_by_key(|f| index(f.weight).abs_diff(index(weight))).unwrap_or(Font::DEFAULT)

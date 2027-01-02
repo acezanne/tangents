@@ -423,7 +423,15 @@ pub enum TailHit {
 /// (where the first row of [`tail_buttons`] is) and, shown, the six's (as [`tail_buttons`]
 /// places them, a row lower; moved up where that would leave the editor; in the shortest
 /// all of it moves up, so they stay clear of the toggle).
-pub fn folding_buttons(size: Size) -> (Point, Point, [(BarStep, Point); 6]) {
+///
+/// All of it `shift`ed down (see `app::edge_handles::bars_shift`).
+pub fn folding_buttons(size: Size, shift: f32) -> (Point, Point, [(BarStep, Point); 6]) {
+    let (label, toggle, six) = folding_buttons_at_rest(size);
+    let to = |p: Point| Point::new(p.x, p.y + shift);
+    (to(label), to(toggle), six.map(|(s, c)| (s, to(c))))
+}
+
+fn folding_buttons_at_rest(size: Size) -> (Point, Point, [(BarStep, Point); 6]) {
     let (label, b) = tail_buttons(size);
     let first = b.iter().map(|(_, c)| c.y).fold(f32::MAX, f32::min);
     let second = b.iter().map(|(_, c)| c.y).filter(|y| *y > first + 0.5).fold(f32::MAX, f32::min);
@@ -441,8 +449,8 @@ pub fn folding_buttons(size: Size) -> (Point, Point, [(BarStep, Point); 6]) {
 
 /// Which of the folding bar buttons `p` is on (a disabled one too: it takes the click and says
 /// why); the six only while `open`.
-pub fn folding_hit(size: Size, open: bool, p: Point) -> Option<TailHit> {
-    let (_, toggle, six) = folding_buttons(size);
+pub fn folding_hit(size: Size, shift: f32, open: bool, p: Point) -> Option<TailHit> {
+    let (_, toggle, six) = folding_buttons(size, shift);
     if p.distance(toggle) <= BAR_D / 2.0 + 1.0 {
         return Some(TailHit::Toggle);
     }
@@ -451,8 +459,8 @@ pub fn folding_hit(size: Size, open: bool, p: Point) -> Option<TailHit> {
 
 /// Draws the canvas's folding bar buttons at `bars` bars: the label, the "+/−" toggle (lit
 /// while open) and, open, the six on a popup's ground under it; `hot` says what it does.
-pub fn draw_folding_buttons(f: &mut Frame, bars: i64, size: Size, open: bool, hot: Option<TailHit>) {
-    let (top, toggle, six) = folding_buttons(size);
+pub fn draw_folding_buttons(f: &mut Frame, bars: i64, (size, shift): (Size, f32), open: bool, hot: Option<TailHit>) {
+    let (top, toggle, six) = folding_buttons(size, shift);
     label(f, &bars_words(bars), top, 10.0, theme::text_faint(), Alignment::Center);
     bar_button(f, toggle, "+/−", true, hot == Some(TailHit::Toggle) || open);
     if open {
@@ -988,7 +996,11 @@ fn note(f: &mut Frame, r: Rectangle, color: Color, look: Look, alpha: f32) {
 
 /// The "+" (or "−") button in the tail.
 pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: Alignment) {
-    f.fill_text(Text {
+    f.fill_text(label_text(s, at, size, color, align));
+}
+
+pub fn label_text(s: &str, at: Point, size: f32, color: Color, align: Alignment) -> Text {
+    Text {
         content: s.to_string(),
         position: at,
         color,
@@ -998,7 +1010,7 @@ pub fn label(f: &mut Frame, s: &str, at: Point, size: f32, color: Color, align: 
         align_x: align,
         align_y: Vertical::Center,
         ..Text::default()
-    });
+    }
 }
 
 impl canvas::Program<RollInput> for PianoRoll<'_> {

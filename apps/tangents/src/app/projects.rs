@@ -329,7 +329,14 @@ impl Projects {
         }
     }
 
-    /// Only the flags of groups `ids` kept: mute and solo, lock and hide (see `groups`).
+    /// The mute hotkey of `at` (`base`: the default drum track; see `model::mute_keys`): saved in
+    /// the tangents file, not an undo step.
+    pub fn set_mute_key(&mut self, base: soundcraft_engine::model::TrackId, at: crate::model::mute_keys::MuteAt, key: Option<crate::model::mute_keys::Hotkey>) {
+        crate::model::mute_keys::give(&mut self.meta.mute_keys, base.0, at, key);
+        self.meta_dirty = true;
+    }
+
+    /// Only the flags of groups `ids` kept: mute and solo, lock and hide, mute hotkeys (see `groups`).
     pub fn keep_group_flags(&mut self, ids: &[u64]) {
         let gone = |t: &u64| {
             // (`u64::MAX` itself is no group's flag: nothing to take from.)
@@ -337,6 +344,7 @@ impl Projects {
         };
         let (m, s) = (self.meta.group_muted.clone(), self.meta.group_soloed.clone());
         self.set_group_flags(m.into_iter().filter(|g| ids.contains(g)).collect(), s.into_iter().filter(|g| ids.contains(g)).collect());
+        self.meta_dirty |= crate::model::mute_keys::keep_groups(&mut self.meta.mute_keys, ids);
         for list in [&mut self.meta.hidden, &mut self.meta.locked] {
             if list.iter().any(gone) {
                 list.retain(|t| !gone(t));

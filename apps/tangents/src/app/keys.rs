@@ -5,7 +5,8 @@
 //! all · delete/backspace delete · escape close/clear · ←/→ move by a grid step (shift: a beat) ·
 //! ↑/↓ a semitone (shift: an octave) · alt +/− zoom, shift alt +/− up
 //! and down · cmd +/− the text size, a step of the typography settings' (on every screen) · 1…9, 0 mute or unmute drum rows 1…10
-//! from the kick up (by the key's place, so any layout; never with cmd, ctrl or alt) · shift
+//! from the kick up unless the project gives them others, with the letters no shortcut has and the
+//! f-keys the mute hotkeys (see `mute_keys`; digits by the key's place, so any layout; never with cmd, ctrl or alt) · shift
 //! 1…9 the chord field's basic chord of degree 1…9 (the scratchpad's chord in that place while
 //! the chord lane shows the scratchpad), shift ` the field off · alt 1…9 the song part in that
 //! place (as a click on it), alt ` no part; not while typing in a field.
@@ -48,10 +49,21 @@
 //! lets through; those wait for a check that no field has focus ([`unless_typing`]).
 
 use super::Message;
+use crate::model::mute_keys::{Hotkey, digit, reserved};
 use crate::state::{Axis, CANVAS_TOOLS, CanvasTool, TOOLS};
 use iced::Task;
 use iced::advanced::widget::operation::focusable;
 use iced::keyboard::{self, Key, key::Code, key::Named, key::Physical};
+
+/// The mute hotkey pressed: a number, a letter that is no shortcut, an f-key.
+fn mute_key(key: &Key, physical: &Physical, shift: bool) -> Option<Message> {
+    let k = Hotkey::of(key, physical).filter(|k| match k {
+        Hotkey::Digit(_) => true,
+        Hotkey::Letter(c) => !shift && reserved(*c).is_none(),
+        Hotkey::F(_) => !shift,
+    })?;
+    Some(Message::MuteKey(super::mute_keys::MuteKeyMsg::Press(k)))
+}
 
 /// A nudge of the selected notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,8 +129,8 @@ pub fn shortcut(event: &keyboard::Event) -> Option<Message> {
                     return Some(Message::Chords(super::chords::ChordMsg::Key(None)));
                 }
             }
-            if let Some(row) = digit(physical_key).and_then(crate::model::drums::row_for_digit) {
-                return Some(Message::ToggleRowMute(row));
+            if let Some(m) = mute_key(key, physical_key, shift) {
+                return Some(m);
             }
             let c = latin?;
             if shift && matches!(c, 'h' | 'v') {
@@ -260,18 +272,12 @@ pub fn select_all_in(root: &'static str, id: &'static str) -> Task<Message> {
     focus_in(root, id).chain(iced::advanced::widget::operate(scope(root.into(), text_input::select_all(id.into()))))
 }
 
-/// The digit on a key of the number row.
-fn digit(key: &Physical) -> Option<u8> {
-    let Physical::Code(code) = key else { return None };
-    let codes =
-        [Code::Digit0, Code::Digit1, Code::Digit2, Code::Digit3, Code::Digit4, Code::Digit5, Code::Digit6, Code::Digit7, Code::Digit8, Code::Digit9];
-    codes.iter().position(|c| c == code).and_then(|d| u8::try_from(d).ok())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Nudge, shortcut};
     use crate::app::Message;
+    use crate::app::mute_keys::MuteKeyMsg;
+    use crate::model::mute_keys::Hotkey;
     use crate::state::{CanvasTool, Tool};
     use iced::keyboard::{self, Key, Location, Modifiers, key};
 
@@ -302,7 +308,7 @@ mod tests {
         assert!(matches!(ch("z", Code::KeyZ, Modifiers::COMMAND | Modifiers::SHIFT), Some(Message::Redo)));
         assert!(matches!(ch("y", Code::KeyY, Modifiers::CTRL), Some(Message::Redo)));
         assert!(matches!(ch("я", Code::KeyZ, Modifiers::COMMAND), Some(Message::Undo)), "Cyrillic layout, physical Z");
-        assert!(ch("z", Code::KeyZ, Modifiers::empty()).is_none());
+        assert!(mutes(ch("z", Code::KeyZ, Modifiers::empty()), Hotkey::Letter('z')), "alone: a mute's, if the project gives it one");
         assert!(matches!(ch("a", Code::KeyA, Modifiers::empty()), Some(Message::Toggle(crate::state::Popup::Add))), "a: the add menu");
         assert!(matches!(ch("l", Code::KeyL, Modifiers::COMMAND), Some(Message::ToggleLoop)));
         assert!(matches!(ch("a", Code::KeyA, Modifiers::COMMAND), Some(Message::SelectAll)));
@@ -407,13 +413,32 @@ mod tests {
         assert!(super::passes_text_fields(&Message::AutoTab) && !super::passes_text_fields(&Message::ToggleSnap));
     }
 
+    fn mutes(m: Option<Message>, key: Hotkey) -> bool {
+        matches!(m, Some(Message::MuteKey(MuteKeyMsg::Press(k))) if k == key)
+    }
+
+    /// The letters a mute may have are those no shortcut has.
+    #[test]
+    fn every_letter_is_a_shortcut_or_free_for_a_mute_never_both() {
+        for c in 'a'..='z' {
+            // (Of no place on the keyboard: the letter itself counts.)
+            let m = ch(&c.to_string(), key::Code::Lang1, Modifiers::empty());
+            match crate::model::mute_keys::reserved(c) {
+                Some(whose) => assert!(!matches!(m, Some(Message::MuteKey(_))), "{c}: {whose}"),
+                None => assert!(mutes(m, Hotkey::Letter(c)), "{c}"),
+            }
+            assert!(!matches!(ch(&c.to_string(), key::Code::Lang1, Modifiers::SHIFT), Some(Message::MuteKey(_))), "shift {c}");
+        }
+        assert!(mutes(named(key::Named::F5, key::Code::F5, Modifiers::empty()), Hotkey::F(5)));
+    }
+
     #[test]
     fn number_keys_mute_drum_rows_but_not_with_cmd() {
         use key::Code;
-        assert!(matches!(ch("1", Code::Digit1, Modifiers::empty()), Some(Message::ToggleRowMute(0))), "1: the kick");
-        assert!(matches!(ch("2", Code::Digit2, Modifiers::empty()), Some(Message::ToggleRowMute(1))));
-        assert!(matches!(ch("0", Code::Digit0, Modifiers::empty()), Some(Message::ToggleRowMute(9))), "0: the tenth row");
-        assert!(matches!(ch("&", Code::Digit1, Modifiers::empty()), Some(Message::ToggleRowMute(0))), "AZERTY: the key's place counts");
+        assert!(mutes(ch("1", Code::Digit1, Modifiers::empty()), Hotkey::Digit(1)), "1: the kick");
+        assert!(mutes(ch("2", Code::Digit2, Modifiers::empty()), Hotkey::Digit(2)));
+        assert!(mutes(ch("0", Code::Digit0, Modifiers::empty()), Hotkey::Digit(0)), "0: the tenth row");
+        assert!(mutes(ch("&", Code::Digit1, Modifiers::empty()), Hotkey::Digit(1)), "AZERTY: the key's place counts");
         // Shift and a digit: the chord field's basic chords; shift and `: off; shift 0 nothing.
         use crate::app::chords::ChordMsg;
         assert!(matches!(ch("!", Code::Digit1, Modifiers::SHIFT), Some(Message::Chords(ChordMsg::Key(Some(0))))));
@@ -427,7 +452,7 @@ mod tests {
         assert!(matches!(ch("`", Code::Backquote, Modifiers::ALT), Some(Message::Section(SectionMsg::Key(None)))));
         assert!(ch("º", Code::Digit0, Modifiers::ALT).is_none() && ch("⁄", Code::Digit1, Modifiers::ALT | Modifiers::SHIFT).is_none());
         for m in [Modifiers::COMMAND, Modifiers::CTRL, Modifiers::ALT] {
-            assert!(!matches!(ch("0", Code::Digit0, m), Some(Message::ToggleRowMute(_))));
+            assert!(!matches!(ch("0", Code::Digit0, m), Some(Message::MuteKey(_))));
         }
         let mut held = press(Key::Character("1".into()), Code::Digit1, Modifiers::empty());
         if let keyboard::Event::KeyPressed { repeat, .. } = &mut held {

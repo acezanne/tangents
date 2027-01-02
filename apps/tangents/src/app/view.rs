@@ -425,11 +425,15 @@ impl Tangents {
     /// header is indented so its fold chevron starts on the canvas' left border (the panel would
     /// cover it); its controls on the right give way as in a narrow header. Always the same
     /// widgets (the indent no width otherwise).
-    pub(super) fn headed<'a>(&self, track: Option<TrackId>, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
+    pub(super) fn headed<'a>(&'a self, track: Option<TrackId>, header: Element<'a, Message>, unit: f32) -> Element<'a, Message> {
         let w = unit.max(HEADER_MIN_W).min(unit + TAIL);
         let indent = self.header_indent();
         let lit = track.and_then(|t| self.lit_id(|m| *m == super::lit::Mark::Track(t.0)));
         // In pick mode a track that plays notes takes a shape's (see `sends`).
+        let header = match track {
+            Some(t) => self.marked(t, header),
+            None => header,
+        };
         let header = self.sendable(track, container(super::context::object(header)).width(w - indent).into(), true);
         row![space().width(indent), Self::lit_box(header, lit), space().width(unit + TAIL - w)].into()
     }
@@ -572,6 +576,7 @@ impl Tangents {
             time: self.time_of(self.studio.synth),
             bars: self.studio.bars(),
             bars_open: self.view.bars_open,
+            bars_shift: self.bars_shift(),
             scale,
             head: self.head(),
             ghost_opacity: self.look.prefs.ghost(),
@@ -758,10 +763,10 @@ impl Tangents {
         let top = if canvas { self.with_auto_strip(super::auto_strip::CANVAS, self.canvas_editor(), false) } else { self.roll() };
         // The chord field over the editor, from the bars' left edge.
         // The note colours' switch in the margin left of it (the lane's toggle is at its right).
-        let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(super::chords::ROW_H).width(crate::model::viewport::GUTTER);
+        let toggle = container(self.note_colours_toggle()).center_x(crate::model::viewport::GUTTER).center_y(self.chord_row_h()).width(crate::model::viewport::GUTTER);
         // Over it the events lane's height, what is left of that lane in a layer of its own: it
         // reaches over the lane's beginning while the pointer is on it (see `events`).
-        let field = row![column![space().height(self.events_slot_h()), toggle], container(self.chord_field()).width(Length::Fill)];
+        let field = row![column![space().height(self.chord_row_top()), toggle], container(self.chord_field()).width(Length::Fill)];
         let field = iced::widget::stack![field, self.events_nav()];
         // The chord panel under the field, as wide as the canvas's grid: from the bar-1 line to
         // the grid's right edge, the margins either side left to their icons (an empty slot
@@ -931,12 +936,19 @@ impl Tangents {
             timing: if folded { Vec::new() } else { self.hit_marks(t) },
             marks: self.look.prefs.timing.marks,
             keys: self.drum_armed() == Some(t),
-            chains: self.chain_marks(t),
+            chain_b: self.chain_marks(t).unwrap_or(0),
+            mute_keys: std::array::from_fn(|r| self.mute_key(crate::model::mute_keys::MuteAt::Row(t.0, r))),
         };
         let w = self.view.block(self.studio.total_ticks()).width();
         let h = drum_ui::height(folded, n, self.drum_row_h_of(t));
         let e: Element<'_, _> = canvas(grid).width(w).height(h).into();
-        let e = self.with_links(t, e.map(Message::Drums), (w, h), folded);
+        let on_grid = move |i| match i {
+            drum_ui::DrumInput::KeyMenu { row, window } => {
+                Message::MuteKey(super::mute_keys::MuteKeyMsg::Menu(crate::model::mute_keys::MuteAt::Row(t.0, row), window))
+            }
+            i => Message::Drums(i),
+        };
+        let e = self.with_links(t, e.map(on_grid), (w, h), folded);
         let h = h + if folded { 0.0 } else { self.link_strip_h(t) };
         let e = self.with_tips(super::margin::Owner::Drums(t.0), e, w);
         // A hit's variation menu, where it was opened.

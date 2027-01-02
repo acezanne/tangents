@@ -112,8 +112,9 @@ impl Tangents {
     /// The tracks' height under the editor, headers and helpers and all, as laid out.
     pub(super) fn lanes_natural_h(&self) -> f32 {
         let lanes = self.lane_tracks();
-        let helpers = [self.rec.open, self.roll_rec.open].into_iter().flatten().filter(|t| lanes.contains(t)).count();
-        self.lanes_h() + helpers as f32 * super::audio_view::HELPER_H
+        let audio = self.rec.open.filter(|t| lanes.contains(t)).map_or(0.0, |_| super::audio_view::HELPER_H);
+        let roll = self.roll_rec.open.filter(|t| lanes.contains(t)).map_or(0.0, |t| self.roll_helper_h(t));
+        self.lanes_h() + audio + roll
     }
 
     /// Folds tracks, the least recently touched first, until the tracks fit under the canvas at

@@ -1,6 +1,6 @@
 //! The drum rows' mutes as a control of the matrix's (`What::RowMute`, a stepped target: on from
 //! a half): every way of switching one (its name in the grid, the pad's dot in the sampler's
-//! panel, the keys 1 … 0) is a bound control's pick, so the events lane keeps it, a loop of it
+//! panel, its mute hotkey) is a bound control's pick, so the events lane keeps it, a loop of it
 //! becomes its automation, and rows, drawn curves and controllers reach it as any switch.
 //!
 //! **Its own setting** stays what it was: a performance toggle kept in the tangents file, no undo
@@ -34,10 +34,15 @@ impl Tangents {
         Message::Bound(Box::new(BoundEvent { axes, input, host: None, apply: apply.map(Box::new) }))
     }
 
-    /// Row `row` of drum track `t` switched (a key, its name in the grid).
+    /// Row `row` of drum track `t` muted or not, as a control's pick.
+    pub(super) fn row_mute_to(t: TrackId, row: usize, on: bool) -> Message {
+        Self::row_mute_event(t, row, BoundInput::Pick(usize::from(on)), Some(Message::Mix(MixMsg::RowMute(t.0, row, on))))
+    }
+
+    /// Row `row` of drum track `t` switched (its name in the grid).
     pub(super) fn row_mute_press(&self, t: TrackId, row: usize) -> Message {
         let on = !self.studio.row_mutes_of(t).get(row).copied().unwrap_or(false);
-        Self::row_mute_event(t, row, BoundInput::Pick(usize::from(on)), Some(Message::Mix(MixMsg::RowMute(t.0, row, on))))
+        Self::row_mute_to(t, row, on)
     }
 
     /// A right click on row `row`'s name at `at` in the window: its automation menu.

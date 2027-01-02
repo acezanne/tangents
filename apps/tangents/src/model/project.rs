@@ -641,6 +641,9 @@ pub struct ProjectFile {
     pub group_muted: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_soloed: Vec<u64>,
+    /// The mute hotkeys that differ from the presets (see `model::mute_keys`): not undo steps.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub mute_keys: crate::model::mute_keys::MuteKeys,
     /// Tracks' heights set by hand (their header's handle dragged; see `app::heights`): the
     /// lane or grid under the header, in points, by track id. A view setting, not an undo step.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -886,6 +889,7 @@ impl ProjectFile {
             hidden: Vec::new(),
             group_muted: Vec::new(),
             group_soloed: Vec::new(),
+            mute_keys: std::collections::BTreeMap::new(),
             heights: std::collections::BTreeMap::new(),
             autos: std::collections::BTreeMap::new(),
             tracks: std::collections::BTreeMap::new(),

@@ -358,7 +358,21 @@ pub fn lane(room: f32, slots: usize, parts: usize, fixed: f32) -> Fit {
     Fit { chord, part, gap, label }
 }
 
+/// A chord's block over the folded matrix, at the least (where the lane has the room).
+pub const CHORD_SHUT: f32 = 35.0;
+
 impl Fit {
+    /// The lane with the matrix folded: its `slots` blocks no wider than their `words` need (at
+    /// least [`CHORD_SHUT`]), never wider than now; the `parts` get what that leaves of `room`
+    /// (`fixed` as in [`lane`]), up to their own width.
+    pub fn compact(self, words: f32, room: f32, slots: usize, parts: usize, fixed: f32) -> Fit {
+        let chord = words.ceil().max(CHORD_SHUT).min(self.chord);
+        let left = room - fixed - BETWEEN - slots as f32 * (chord + self.gap);
+        let part = if parts == 0 { self.part } else { (left / parts as f32 - self.gap).floor().clamp(PART_MIN, PART_W) };
+        let label = if self.label == Label::Full { Label::Short } else { self.label };
+        Fit { chord, part, label, ..self }
+    }
+
     /// A chord column's pitch: a block and the gap after it.
     pub fn pitch(&self) -> f32 {
         self.chord + self.gap

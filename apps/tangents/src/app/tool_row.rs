@@ -94,6 +94,12 @@ impl Tangents {
         self.panel_in_margin() && self.view.shape_sel.iter().any(|i| *i < self.canvas.shapes.len())
     }
 
+    /// Whether a panel is shown in the margin: the selection's, or "audio to notes" (see
+    /// `sing`), which stands over it in the same column.
+    fn margin_panels(&self) -> bool {
+        self.shape_panel_shown() || self.sing_panel_shown()
+    }
+
     /// Where the panel stands now (see [`stand`]).
     pub(super) fn panel_stand(&self) -> Stand {
         stand(self.canvas_origin().0, self.corner_top() - CLEAR - self.under_rail())
@@ -101,7 +107,7 @@ impl Tangents {
 
     /// Whether the panel shows over the canvas' margin (no room left of it).
     pub(super) fn panel_over_margin(&self) -> bool {
-        self.shape_panel_shown() && self.hist.rewind.is_none() && self.panel_stand() == Stand::Over
+        self.margin_panels() && self.hist.rewind.is_none() && self.panel_stand() == Stand::Over
     }
 
     /// Just under the rail, in the window.
@@ -112,7 +118,7 @@ impl Tangents {
     /// Whether the switcher is the compact row (the panel shows, no room for the rail with it)
     /// rather than the rail.
     pub(super) fn tools_compact(&self) -> bool {
-        matches!(self.panel_stand(), Stand::Row | Stand::Over) && self.view.editor == Editor::Canvas && self.tools_shown() && self.hist.rewind.is_none() && self.shape_panel_shown()
+        matches!(self.panel_stand(), Stand::Row | Stand::Over) && self.view.editor == Editor::Canvas && self.tools_shown() && self.hist.rewind.is_none() && self.margin_panels()
     }
 
     /// The rail's height as laid out (see `tools::rail`): its buttons, dividers and padding.
@@ -139,18 +145,23 @@ impl Tangents {
     /// The row's top left in the window: its right edge on the panel's line (never left of
     /// the column), centred on the chord row's line.
     pub(super) fn tool_row_at(&self) -> (f32, f32) {
-        let line = TOP + self.key_panel_h() + self.events_slot_h();
-        ((self.panel_line() - ROW_W).max(0.0), line + ((super::chords::ROW_H - ROW_H) / 2.0).round())
+        let line = TOP + self.key_panel_h() + self.chord_row_top();
+        ((self.panel_line() - ROW_W).max(0.0), line + ((self.chord_row_h() - ROW_H) / 2.0).round())
     }
 
-    /// The panel's top in the window: just under the chord row, which the compact row is on (or
-    /// under the rail).
+    /// The selection's panel's top in the window: the column's, or under "audio to notes".
     pub(super) fn panel_top(&self) -> f32 {
+        self.column_top() + if self.sing_panel_shown() { super::sing::PANEL_H + theme::GAP } else { 0.0 }
+    }
+
+    /// Where the panels in the margin begin in the window: just under the chord row, which the
+    /// compact row is on (or under the rail).
+    pub(super) fn column_top(&self) -> f32 {
         if self.panel_stand() == Stand::Under {
             return self.under_rail();
         }
         let pad = if self.events_slot_h() > 0.0 { super::events::PAD } else { 0.0 };
-        TOP + self.key_panel_h() + self.events_slot_h() + super::chords::ROW_H + pad
+        TOP + self.key_panel_h() + self.chord_row_top() + self.chord_row_h() + pad
     }
 
     /// The panel's top left in the window: its right edge on the line (never left of the

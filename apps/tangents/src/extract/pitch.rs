@@ -61,23 +61,71 @@ pub fn track_with(x: &[f32], rate: u32, s: &Search) -> (Vec<Frame>, f64) {
     if rate == 0 || x.is_empty() {
         return (Vec::new(), 0.0);
     }
-    let factor = (rate / TARGET_RATE).max(1) as usize;
+    let factor = factor_of(rate);
     let y = decimate(x, factor);
-    let out_rate = f64::from(rate) / factor as f64;
-    let max_lag = (out_rate / s.min_hz).ceil() as usize;
-    let min_lag = ((out_rate / s.max_hz).floor() as usize).max(2);
-    // The integration window: one longest period (or the least asked for).
-    let w = max_lag.max((s.min_window * out_rate).round() as usize);
-    let len = w + max_lag + 1;
-    let hop = ((out_rate * HOP_SECONDS).round() as usize).max(1);
+    let mut r = Reader::new(rate, s, HOP_SECONDS);
     let mut frames = Vec::new();
-    if y.len() < len {
-        return (frames, (len * factor) as f64);
-    }
-    let mut d = vec![0.0f64; max_lag + 2];
     let mut p = 0;
-    while p + len <= y.len() {
-        let win = &y[p..p + len];
+    while let Some(win) = y.get(p..p + r.len) {
+        frames.push(r.frame(win, p));
+        p += r.hop;
+    }
+    (frames, r.window())
+}
+
+/// How many input samples make one of the decimated.
+fn factor_of(rate: u32) -> usize {
+    (rate / TARGET_RATE).max(1) as usize
+}
+
+/// Reads the pitch of one window of the decimated signal (the scratch it needs kept).
+struct Reader {
+    s: Search,
+    factor: usize,
+    /// The decimated rate.
+    rate: f64,
+    min_lag: usize,
+    max_lag: usize,
+    /// The integration window, the whole window, and the step from one to the next.
+    w: usize,
+    len: usize,
+    hop: usize,
+    d: Vec<f64>,
+    cmnd: Vec<f64>,
+}
+
+impl Reader {
+    fn new(rate: u32, s: &Search, hop_seconds: f64) -> Reader {
+        let factor = factor_of(rate);
+        let out_rate = f64::from(rate) / factor as f64;
+        let max_lag = (out_rate / s.min_hz).ceil() as usize;
+        let min_lag = ((out_rate / s.max_hz).floor() as usize).max(2);
+        // The integration window: one longest period (or the least asked for).
+        let w = max_lag.max((s.min_window * out_rate).round() as usize);
+        let hop = ((out_rate * hop_seconds).round() as usize).max(1);
+        Reader {
+            s: *s,
+            factor,
+            rate: out_rate,
+            min_lag,
+            max_lag,
+            w,
+            len: w + max_lag + 1,
+            hop,
+            d: vec![0.0; max_lag + 2],
+            cmnd: vec![1.0; max_lag + 2],
+        }
+    }
+
+    /// The window's length in input frames.
+    fn window(&self) -> f64 {
+        (self.len * self.factor) as f64
+    }
+
+    /// The frame of `win` ([`Self::len`] long), which starts at decimated sample `p`.
+    fn frame(&mut self, win: &[f32], p: usize) -> Frame {
+        let (s, w, min_lag, max_lag, len) = (self.s, self.w, self.min_lag, self.max_lag, self.len);
+        let (d, cmnd) = (&mut self.d, &mut self.cmnd);
         let rms = (win.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>() / len as f64).sqrt() as f32;
         // The difference function.
         for (tau, dv) in d.iter_mut().enumerate().take(max_lag + 2).skip(1) {
@@ -93,7 +141,6 @@ pub fn track_with(x: &[f32], rate: u32, s: &Search) -> (Vec<Frame>, f64) {
             *dv = s;
         }
         // Cumulative mean normalised.
-        let mut cmnd = vec![1.0f64; max_lag + 2];
         let mut run = 0.0;
         for tau in 1..max_lag + 2 {
             run += d[tau];
@@ -123,17 +170,70 @@ pub fn track_with(x: &[f32], rate: u32, s: &Search) -> (Vec<Frame>, f64) {
         } else {
             tau as f64
         };
-        let f0 = (value < s.unvoiced && refined > 0.0).then(|| out_rate / refined);
-        frames.push(Frame { at: (p as f64 + len as f64 / 2.0) * factor as f64, f0, clarity: 1.0 - value.min(1.0), rms });
-        p += hop;
+        let f0 = (value < s.unvoiced && refined > 0.0).then(|| self.rate / refined);
+        Frame { at: (p as f64 + len as f64 / 2.0) * self.factor as f64, f0, clarity: 1.0 - value.min(1.0), rms }
     }
-    (frames, (len * factor) as f64)
 }
 
-/// `x` low-passed below the new Nyquist (a Hann-windowed sinc) and kept every `factor`th sample.
-fn decimate(x: &[f32], factor: usize) -> Vec<f32> {
+/// [`track_with`] on a signal that is still coming in (see `super::live`): the same frames, each
+/// as soon as its window is full.
+pub struct Stream {
+    reader: Reader,
+    taps: Vec<f64>,
+    /// The last of the input the next decimated sample needs, its first at input frame `x_from`.
+    x: Vec<f32>,
+    x_from: usize,
+    /// The last of the decimated the next window needs, its first the `y_from`th.
+    y: Vec<f32>,
+    y_from: usize,
+    /// The next window's first decimated sample.
+    p: usize,
+}
+
+impl Stream {
+    /// Looking for what `s` says, a frame every `hop` seconds (none: as [`track_with`]).
+    pub fn new(rate: u32, s: &Search, hop: Option<f64>) -> Stream {
+        let reader = Reader::new(rate.max(1), s, hop.unwrap_or(HOP_SECONDS));
+        let taps = taps(reader.factor);
+        Stream { reader, taps, x: Vec::new(), x_from: 0, y: Vec::new(), y_from: 0, p: 0 }
+    }
+
+    /// The window's length in input frames.
+    pub fn window(&self) -> f64 {
+        self.reader.window()
+    }
+
+    /// More of the input; the frames it completes go to `out`.
+    pub fn push(&mut self, more: &[f32], out: &mut Vec<Frame>) {
+        self.x.extend_from_slice(more);
+        let (factor, half) = (self.reader.factor, self.taps.len() / 2);
+        loop {
+            let c = (self.y_from + self.y.len()) * factor;
+            if c + half >= self.x_from + self.x.len() {
+                break;
+            }
+            self.y.push(filtered(&self.x, self.x_from, c, &self.taps));
+        }
+        while let Some(win) = self.p.checked_sub(self.y_from).and_then(|a| self.y.get(a..a + self.reader.len)) {
+            out.push(self.reader.frame(win, self.p));
+            self.p += self.reader.hop;
+        }
+        // What neither needs again goes.
+        let drop = self.p.saturating_sub(self.y_from).min(self.y.len());
+        self.y.drain(..drop);
+        self.y_from += drop;
+        let need = ((self.y_from + self.y.len()) * factor).saturating_sub(half);
+        let drop = need.saturating_sub(self.x_from).min(self.x.len());
+        self.x.drain(..drop);
+        self.x_from += drop;
+    }
+}
+
+/// The low-pass under the new Nyquist for keeping every `factor`th sample: a Hann-windowed sinc
+/// (a single 1 when every sample is kept).
+fn taps(factor: usize) -> Vec<f64> {
     if factor <= 1 {
-        return x.to_vec();
+        return vec![1.0];
     }
     let half = 8 * factor;
     let cutoff = 0.4 / factor as f64; // of the input rate
@@ -146,21 +246,29 @@ fn decimate(x: &[f32], factor: usize) -> Vec<f32> {
         })
         .collect();
     let gain: f64 = taps.iter().sum();
-    let taps: Vec<f64> = taps.iter().map(|t| t / gain).collect();
-    let n = x.len() / factor;
-    (0..n)
-        .map(|m| {
-            let c = m * factor;
-            let mut s = 0.0f64;
-            for (i, t) in taps.iter().enumerate() {
-                let k = (c + i).checked_sub(half);
-                if let Some(v) = k.and_then(|k| x.get(k)) {
-                    s += f64::from(*v) * t;
-                }
-            }
-            s as f32
-        })
-        .collect()
+    taps.iter().map(|t| t / gain).collect()
+}
+
+/// `x` (its first sample at frame `from`) through `taps` around frame `c`, silence beyond it.
+fn filtered(x: &[f32], from: usize, c: usize, taps: &[f64]) -> f32 {
+    let half = taps.len() / 2;
+    let mut s = 0.0f64;
+    for (i, t) in taps.iter().enumerate() {
+        let k = (c + i).checked_sub(half + from);
+        if let Some(v) = k.and_then(|k| x.get(k)) {
+            s += f64::from(*v) * t;
+        }
+    }
+    s as f32
+}
+
+/// `x` low-passed below the new Nyquist and kept every `factor`th sample.
+fn decimate(x: &[f32], factor: usize) -> Vec<f32> {
+    if factor <= 1 {
+        return x.to_vec();
+    }
+    let taps = taps(factor);
+    (0..x.len() / factor).map(|m| filtered(x, 0, m * factor, &taps)).collect()
 }
 
 /// The frequency of MIDI pitch `m`.
@@ -191,6 +299,24 @@ pub mod tests {
             assert!(voiced.len() * 10 >= frames.len() * 9, "{hz} Hz: mostly voiced");
             let mid = voiced[voiced.len() / 2];
             assert!((midi_of(mid) - midi_of(hz)).abs() < 0.1, "{hz} Hz read as {mid}");
+        }
+    }
+
+    #[test]
+    fn a_signal_coming_in_bit_by_bit_gives_the_same_frames() {
+        for rate in [48_000, 44_100, 22_050] {
+            let mut x = sine(110.0, 0.3, rate, 0.5);
+            x.extend(sine(220.0, 0.3, rate, 0.3));
+            let (whole, window) = track_with(&x, rate, &VOICE);
+            let mut stream = Stream::new(rate, &VOICE, None);
+            let mut got = Vec::new();
+            for part in x.chunks(317) {
+                stream.push(part, &mut got);
+            }
+            assert_eq!(stream.window(), window);
+            // (The last may still wait for what the low-pass looks ahead at.)
+            assert!(got.len() + 1 >= whole.len() && !got.is_empty(), "{} of {}", got.len(), whole.len());
+            assert_eq!(got[..], whole[..got.len()], "{rate}");
         }
     }
 

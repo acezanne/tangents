@@ -16,7 +16,7 @@
 
 use crate::model::grid::{Grid, Steps};
 use crate::model::render::{BASE_PITCH, ScaleMap, line_of};
-use crate::model::shapes::{Anchor, Pt, Shape};
+use crate::model::shapes::{Anchor, NoteMark, Pt, Shape};
 use soundcraft_time::TICKS_PER_QUARTER;
 
 /// How many rounds with notes are kept.
@@ -38,6 +38,11 @@ pub struct Round {
     pub inst: usize,
     pub notes: Vec<Played>,
     pub strikes: Vec<Strike>,
+    /// The notes heard in the audio input, one at a time: read again while they come in, and put
+    /// in place then (see `app::sing`).
+    pub sung: Vec<Played>,
+    /// Which round it is, for them (0: none yet).
+    pub id: u64,
 }
 
 /// A strike of a key held to repeat (see `app::note_repeat`): its pitch, its tick, the grid it
@@ -51,12 +56,13 @@ pub struct Strike {
 
 impl Round {
     pub fn is_empty(&self) -> bool {
-        self.notes.is_empty() && self.strikes.is_empty()
+        self.notes.is_empty() && self.strikes.is_empty() && self.sung.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.notes.clear();
         self.strikes.clear();
+        self.sung.clear();
     }
 }
 
@@ -188,6 +194,62 @@ pub fn shapes_of(notes: &[Placed], inst: usize, scale: &ScaleMap) -> Vec<Shape> 
     out.into_iter().map(|a| Shape::new(inst, a)).collect()
 }
 
+/// The least a note off the grid lasts, and the longest rest a line of them goes over (ticks).
+const LEAST: i64 = TICKS_PER_QUARTER / 32;
+const JOIN: i64 = TICKS_PER_QUARTER / 8;
+/// How much of a note's time a curve through notes off the grid stays on its pitch.
+const LEVEL: f64 = 0.6;
+
+/// The notes of a line as played, on no grid, one at a time and in time order; one still held
+/// ends at `now`.
+pub fn placed_free(notes: &[Played], total: i64, now: i64) -> Vec<Placed> {
+    let mut sorted: Vec<&Played> = notes.iter().filter(|n| n.from < total).collect();
+    sorted.sort_by_key(|n| n.from);
+    let mut out: Vec<Placed> = Vec::new();
+    for n in sorted {
+        let s = n.from.max(0);
+        let e = n.to.unwrap_or(now).max(s + LEAST).min(total);
+        if let Some(prev) = out.last_mut() {
+            prev.2 = prev.2.min(s);
+        }
+        out.retain(|p| p.2 > p.1);
+        out.push((n.pitch, s, e));
+    }
+    out
+}
+
+/// The shapes that play `notes` (see [`placed_free`]) where and as long as they are: their pulse
+/// unlocked (see `model::pulse`), a note begun on an anchor of each. One per run of notes at
+/// different pitches with no more than a short rest ([`JOIN`]) between them, as a curve or in
+/// steps.
+pub fn free_shapes_of(notes: &[Placed], inst: usize, scale: &ScaleMap, curve: bool) -> Vec<Shape> {
+    let beat = |t: i64| t as f64 / TICKS_PER_QUARTER as f64;
+    let mut runs: Vec<Vec<Placed>> = Vec::new();
+    for n in notes {
+        match runs.last_mut() {
+            Some(r) if r.last().is_some_and(|l| n.1 - l.2 <= JOIN && l.0 != n.0) => r.push(*n),
+            _ => runs.push(vec![*n]),
+        }
+    }
+    let shape = |run: Vec<Placed>| {
+        // Each note's anchors: where it begins, and where its level stretch ends.
+        let mut points = Vec::new();
+        for (i, &(pitch, s, e)) in run.iter().enumerate() {
+            let d = degree_for(scale, pitch);
+            let (a, held) = (beat(s), run.get(i + 1).map_or(e, |n| n.1));
+            let b = if curve && i + 1 < run.len() { a + (beat(held) - a) * LEVEL } else { beat(held) };
+            points.extend([Pt::new(a, d), Pt::new(b, d)]);
+        }
+        let mut anchors = if curve { crate::model::fit_curve::handles(&points) } else { points.into_iter().map(Anchor::corner).collect() };
+        for (i, &(_, s, e)) in run.iter().enumerate() {
+            let rest = run.get(i + 1).is_some_and(|n| n.1 > e);
+            anchors[2 * i].note = Some(NoteMark { start: true, len: rest.then(|| beat(e - s)), ..NoteMark::default() });
+        }
+        Shape { free: true, ..Shape::new(inst, anchors) }
+    };
+    runs.into_iter().map(shape).collect()
+}
+
 /// The rounds kept after `done` ended: it joins them if it has notes, the oldest going past
 /// [`KEEP`].
 pub fn keep(kept: &mut Vec<Round>, done: Round) {
@@ -274,6 +336,19 @@ mod tests {
         let mut want: Vec<NoteKey> = notes.iter().map(|n| NoteKey { pitch: n.0, start: n.1, length: n.2 - n.1 }).collect();
         want.sort();
         assert_eq!(rendered(&shapes, total), want);
+    }
+
+    #[test]
+    fn off_the_grid_the_shapes_play_the_notes_where_they_were() {
+        let notes = [note(57, 13, 400), note(60, 433, 700), note(64, 700, 1111), note(64, 1130, 1500), note(62, 2000, 2003)];
+        let placed = placed_free(&notes, 16 * Q, 0);
+        for curve in [true, false] {
+            let shapes = free_shapes_of(&placed, 0, &minor(), curve);
+            assert_eq!(shapes.len(), 3, "a repeat and a rest begin another");
+            let mut got: Vec<_> = rendered(&shapes, 16 * Q).iter().map(|k| (k.pitch, k.start, k.start + k.length)).collect();
+            got.sort_by_key(|n| n.1);
+            assert_eq!(got, placed, "curve: {curve}");
+        }
     }
 
     #[test]

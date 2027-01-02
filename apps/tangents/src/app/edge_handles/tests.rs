@@ -116,12 +116,12 @@ fn the_handles_keep_clear_of_the_pitch_labels_the_bar_buttons_and_each_other() {
         for r in [left, canvas, right] {
             assert!(r.y >= top - 0.01 && r.y + r.height <= top + h + 0.01, "{h}: on the canvas' height: {r:?}");
         }
-        // A little over the list's mute and solo, the ‖ over the =; the right ‖ level with it.
-        let foot = canvas.y + canvas.height;
-        assert!((top + h - list - foot - LEFT_GAP).abs() < 0.01 && left.y + left.height <= canvas.y, "{h}: {left:?}, {canvas:?}");
+        // A little over the list's mute and solo, the = over the ‖; the right ‖ level with it.
+        let foot = left.y + left.height;
+        assert!((top + h - list - foot - LIST_GAP).abs() < 0.01 && canvas.y + canvas.height <= left.y, "{h}: {left:?}, {canvas:?}");
         assert!(s.right.1 == s.left.unwrap().1 || h < 160.0, "{h}: level: {s:?}");
         // Not on the bar buttons.
-        let (_, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h));
+        let (_, toggle, _) = crate::ui::piano_roll::folding_buttons(Size::new(block.width(), h), bars_shift(Size::new(block.width(), h), list));
         let c = iced::Point::new(toggle.x, toggle.y + top);
         let near = iced::Point::new(c.x.clamp(right.x, right.x + right.width), c.y.clamp(right.y, right.y + right.height));
         assert!(near.distance(c) > 14.0, "{h}: the ‖ clear of the bar button at {c:?}: {right:?}");
@@ -168,6 +168,30 @@ fn in_the_window_the_left_handles_stand_on_the_chevrons_axis_at_both_sizes() {
     }
 }
 
+/// Where the bar buttons stood level with the left ‖ they move aside, as far as the canvas has room
+/// for them, and the right ‖ is level with it; clear of them whether they could or not.
+#[test]
+fn the_bar_buttons_step_aside_for_the_right_handle() {
+    let block = Block { left: 40.0, grid_w: 900.0 };
+    for (h, lists) in [(220.0, 54..90), (240.0, 70..110), (360.0, 54..230)] {
+        let size = Size::new(block.width(), h);
+        let mut moved = 0;
+        for list in lists.step_by(4).map(|l| l as f32) {
+            let s = spots(block, 0.0, h, 0.0, list);
+            let shift = bars_shift(size, list);
+            let (label, toggle, six) = folding_buttons(size, shift);
+            if shift != 0.0 {
+                moved += 1;
+                assert_eq!(Some(s.right.1), s.left.map(|l| l.1), "{h} {list}");
+                assert!(label.y > RULER_H && six.iter().all(|b| b.1.y > RULER_H && b.1.y + 14.0 < h), "{h} {list}");
+            }
+            let half = edge_handle::HIT_H / 2.0;
+            assert!(s.right.1 - half >= toggle.y + 14.0 || s.right.1 + half <= toggle.y - 14.0, "{h} {list}: {s:?}, {toggle:?}");
+        }
+        assert!(moved > 0, "{h}");
+    }
+}
+
 /// Where the list leaves no room over it the ‖ gives way first, then the =; the right ‖ stays on
 /// the canvas, clear of the bar buttons.
 #[test]
@@ -182,10 +206,10 @@ fn in_a_short_canvas_the_left_handles_give_way_to_the_list() {
     assert!(s.right.1 - 16.0 >= 10.0 && s.right.1 + 16.0 <= 140.0, "{s:?}");
 }
 
-/// In the window: a little over the mute and solo of the list's first row, with any number of
+/// In the window: a little over the rec button over the list's mute and solo, with any number of
 /// instruments; the right ‖ level with the left one.
 #[test]
-fn in_the_window_the_handles_stand_just_over_the_mute_and_solo() {
+fn in_the_window_the_handles_stand_just_over_the_rec_button() {
     use iced::advanced::widget::{Id, Operation};
     #[derive(Default)]
     struct Seen(Vec<iced::Rectangle>, Vec<(Which, iced::Rectangle)>);
@@ -194,7 +218,7 @@ fn in_the_window_the_handles_stand_just_over_the_mute_and_solo() {
             operate(self);
         }
         fn container(&mut self, id: Option<&Id>, bounds: iced::Rectangle) {
-            if id == Some(&Id::new(crate::app::canvas_list::CELL_ID)) {
+            if id == Some(&Id::new(crate::app::canvas_list::REC_ID)) {
                 self.0.push(bounds);
             }
             for w in [Which::Left, Which::Canvas, Which::Right] {
@@ -216,9 +240,9 @@ fn in_the_window_the_handles_stand_just_over_the_mute_and_solo() {
         let list = s.0.iter().map(|r| r.y).fold(f32::MAX, f32::min);
         let of = |w: Which| s.1.iter().find(|h| h.0 == w).unwrap_or_else(|| panic!("{size}: {w:?} in {:?}", s.1)).1;
         let (left, canvas, right) = (of(Which::Left), of(Which::Canvas), of(Which::Right));
-        let gap = list - (canvas.y + canvas.height);
-        assert!((LEFT_GAP - 0.6..=LEFT_GAP + 0.6).contains(&gap), "{size}, {more} more: {gap} over the list");
-        assert!(left.y + left.height <= canvas.y);
+        let gap = list - (left.y + left.height);
+        assert!((LIST_GAP - 0.6..=LIST_GAP + 0.6).contains(&gap), "{size}, {more} more: {gap} over the list");
+        assert!(canvas.y + canvas.height <= left.y);
         assert!((left.center_y() - right.center_y()).abs() < 0.6, "{size}: level: {left:?}, {right:?}");
     }
 }
