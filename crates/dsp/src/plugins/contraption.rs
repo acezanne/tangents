@@ -29,6 +29,7 @@
 
 mod bank;
 pub mod bodies;
+pub mod chain;
 pub mod cymbal;
 pub mod formed;
 mod machine;
@@ -43,6 +44,7 @@ mod tests;
 mod tied;
 
 pub use super::pop::{MATERIALS, Material};
+use chain::Chain;
 use formed::Formed;
 pub use machine::{DETAIL_MAX, Machine, VOICES};
 use mics::Mics;
@@ -55,6 +57,8 @@ pub const DAMPERS: usize = 2;
 pub const EXCITERS: usize = 2;
 pub const PICKUPS: usize = 2;
 pub const SENSORS: usize = 2;
+/// The places a chain rests on a cymbal at.
+pub const RESTS: usize = 4;
 
 /// What a body is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -430,6 +434,8 @@ pub struct ContraptionReading {
     pub shake: f32,
     /// What each sensor reads (see [`sway::READ_NAMES`]): 0 … 1, a half at rest and where there is none.
     pub sensors: [[f32; sway::READS]; SENSORS],
+    /// How high the links of the chain are thrown where it rests, from the middle out (metres).
+    pub chain: [f32; RESTS],
 }
 
 impl Default for ContraptionReading {
@@ -440,6 +446,7 @@ impl Default for ContraptionReading {
             struck: [(Spot::NONE, 0.0); SEEN],
             shake: 0.0,
             sensors: [[0.5; sway::READS]; SENSORS],
+            chain: [0.0; RESTS],
         }
     }
 }
@@ -512,6 +519,8 @@ pub struct Contraption {
     pub sensors: [Sensor; SENSORS],
     /// Two microphones in the air about the first body, and the room they are in.
     pub mics: Mics,
+    /// A chain on the first body, if that is a cymbal.
+    pub chain: Chain,
     /// The first pickup left and the second right (1) … both in the middle (0).
     pub width: f32,
     pub notes: Notes,
@@ -537,6 +546,7 @@ impl Contraption {
         pickups: [Pickup::NONE; PICKUPS],
         sensors: Sensor::APART,
         mics: Mics::USUAL,
+        chain: Chain::NONE,
         width: 1.0,
         notes: Notes::Both,
         tuned: None,

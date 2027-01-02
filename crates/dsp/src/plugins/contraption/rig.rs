@@ -645,6 +645,7 @@ impl Rig {
                 t.run(n, None, &mut more);
                 out.iter_mut().flatten().zip(more.iter().flatten()).for_each(|(o, m)| *o += m);
                 ears.iter_mut().flatten().zip(t.in_air().iter().flatten()).for_each(|(o, m)| *o += m);
+                self.machine.moved(n, &more);
             }
             self.bounced(true);
             let mut air = [[0.0f32; CHUNK]; MICS];

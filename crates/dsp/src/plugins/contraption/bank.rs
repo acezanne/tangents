@@ -14,7 +14,7 @@
 //! strikes' weights are new at once: a strike is where it is now, and shorter than the fade.
 
 use super::mics::{EARS, MICS, WEIGHED};
-use super::{PICKUPS, Sense};
+use super::{PICKUPS, RESTS, Sense};
 use std::ops::Range;
 
 pub const LANES: usize = 16;
@@ -32,6 +32,8 @@ const STILL: f32 = 1.0e-8;
 /// Who may hear the modes: the pickups, then the microphones and the room ([`super::mics`]), which cost nothing
 /// until they are asked ([`Bank::run_heard`]).
 const HEARS: usize = PICKUPS + WEIGHED;
+/// And the places a chain rests at ([`Bank::run_hung`]).
+const ALL: usize = HEARS + RESTS;
 
 type Lanes = [f32; LANES];
 const NOUGHT: Lanes = [0.0; LANES];
@@ -42,10 +44,12 @@ struct Weights {
     cos: Lanes,
     sin: Lanes,
     push: [Lanes; SOURCES],
-    hear: [Lanes; HEARS],
+    hear: [Lanes; ALL],
+    /// What the blows of a chain's links give them, at each place it rests at.
+    blow: [Lanes; RESTS],
 }
 
-const NONE: Weights = Weights { cos: NOUGHT, sin: NOUGHT, push: [NOUGHT; SOURCES], hear: [NOUGHT; HEARS] };
+const NONE: Weights = Weights { cos: NOUGHT, sin: NOUGHT, push: [NOUGHT; SOURCES], hear: [NOUGHT; ALL], blow: [NOUGHT; RESTS] };
 
 #[derive(Clone, Copy)]
 struct Group {
@@ -57,9 +61,12 @@ struct Group {
     taken: [bool; LANES],
     going: [bool; LANES],
     sounding: bool,
+    /// How much of a low tone each is, to a chain.
+    deep: Lanes,
 }
 
-const EMPTY: Group = Group { re: NOUGHT, im: NOUGHT, now: NONE, to: NONE, taken: [false; LANES], going: [false; LANES], sounding: false };
+const EMPTY: Group =
+    Group { re: NOUGHT, im: NOUGHT, now: NONE, to: NONE, taken: [false; LANES], going: [false; LANES], sounding: false, deep: NOUGHT };
 
 impl Group {
     fn used(&self) -> bool {
@@ -90,6 +97,8 @@ pub struct Bank {
 pub struct Pushes<'a> {
     pub signal: &'a [[f32; CHUNK]; SOURCES],
     pub on: [bool; SOURCES],
+    /// The blows of a chain's links, if any land.
+    pub blows: Option<&'a [[f32; CHUNK]; RESTS]>,
 }
 
 impl Bank {
@@ -123,7 +132,8 @@ impl Bank {
             for l in 0..LANES {
                 g.going[l] |= std::mem::take(&mut g.taken[l]);
             }
-            (g.to.push, g.to.hear) = ([NOUGHT; SOURCES], [NOUGHT; HEARS]);
+            (g.to.push, g.to.hear) = ([NOUGHT; SOURCES], [NOUGHT; ALL]);
+            (g.to.blow, g.now.blow) = ([NOUGHT; RESTS], [NOUGHT; RESTS]);
         }
     }
 
@@ -164,6 +174,15 @@ impl Bank {
         self.hear(lane, PICKUPS + of, by);
     }
 
+    /// The mode in `lane` where a chain rests for the `rest`th time: how it moves the chain there, and what it gets
+    /// of a blow.
+    pub fn hang(&mut self, lane: usize, rest: usize, moves: f32, gets: f32) {
+        self.hear(lane, HEARS + rest, moves);
+        if let Some(g) = self.groups.get_mut(lane / LANES) {
+            (g.to.blow[rest][lane % LANES], g.now.blow[rest][lane % LANES]) = (gets, gets);
+        }
+    }
+
     /// Over to what has been said since, as [`Bank::go_over`], the pickups as they are.
     pub fn go_on(&mut self) {
         self.left = FADE;
@@ -199,6 +218,19 @@ impl Bank {
         self.groups.iter().any(|g| g.sounding)
     }
 
+    /// The mode in `lane` is so much of a low tone to a chain.
+    pub fn deep(&mut self, lane: usize, much: f32) {
+        if let Some(g) = self.groups.get_mut(lane / LANES) {
+            g.deep[lane % LANES] = much;
+        }
+    }
+
+    /// Half the sum of the low tones' squares.
+    pub fn lows(&self) -> f32 {
+        let low = |g: &Group| (0..LANES).map(|l| g.deep[l] * (g.re[l] * g.re[l] + g.im[l] * g.im[l])).sum::<f32>();
+        0.5 * self.groups.iter().filter(|g| g.sounding).map(low).sum::<f32>()
+    }
+
     /// Half the sum of the modes' squares.
     #[cfg(test)]
     pub fn energy(&self) -> f64 {
@@ -214,15 +246,35 @@ impl Bank {
     pub fn run_heard(&mut self, n: usize, pushes: &Pushes, out: &mut [[f32; CHUNK]; PICKUPS], ears: &mut [[f32; CHUNK]; EARS]) {
         let heard = self.all::<HEARS>(n, pushes);
         add_up(&heard, out, n);
-        for (ear, by) in ears.iter_mut().zip(heard[PICKUPS..].chunks(2)) {
+        Self::in_air(&heard[PICKUPS..], ears, n);
+    }
+
+    fn in_air(heard: &[[Lanes; CHUNK]], ears: &mut [[f32; CHUNK]; EARS], n: usize) {
+        for (ear, by) in ears.iter_mut().zip(heard.chunks(2)) {
             by.iter().for_each(|by| add_up(std::slice::from_ref(by), std::slice::from_mut(ear), n));
         }
     }
 
+    /// As [`Bank::run_heard`], with a chain on it: how the places it rests at move is added to `rests`.
+    pub fn run_hung(
+        &mut self,
+        n: usize,
+        pushes: &Pushes,
+        out: &mut [[f32; CHUNK]; PICKUPS],
+        ears: &mut [[f32; CHUNK]; EARS],
+        rests: &mut [[f32; CHUNK]; RESTS],
+    ) {
+        let heard = self.all::<ALL>(n, pushes);
+        add_up(&heard, out, n);
+        Self::in_air(&heard[PICKUPS..HEARS], ears, n);
+        add_up(&heard[HEARS..], rests, n);
+    }
+
     fn all<const H: usize>(&mut self, n: usize, pushes: &Pushes) -> [[Lanes; CHUNK]; H] {
         let n = n.min(CHUNK);
-        let pushed = pushes.on.iter().any(|p| *p);
-        let mut turned = [true; H];
+        let pushed = pushes.on.iter().any(|p| *p) || pushes.blows.is_some();
+        // (A chain feels how fast they go.)
+        let mut turned: [bool; H] = std::array::from_fn(|h| h < HEARS);
         turned[..PICKUPS].copy_from_slice(&self.turned);
         for m in 0..MICS {
             turned.iter_mut().skip(PICKUPS + 2 * m + 1).take(1).for_each(|t| *t = false);
@@ -316,6 +368,13 @@ impl Weights {
                 let by = pushes.signal[s][i];
                 for l in 0..LANES {
                     push[l] += by * self.push[s][l];
+                }
+            }
+        }
+        if let Some(blows) = pushes.blows {
+            for (signal, by) in blows.iter().zip(&self.blow).filter(|(signal, _)| signal[i] != 0.0) {
+                for l in 0..LANES {
+                    push[l] += signal[i] * by[l];
                 }
             }
         }

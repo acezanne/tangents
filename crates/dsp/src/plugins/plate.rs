@@ -23,6 +23,7 @@
 //! toolkit's config with a panel's worth of parameters.
 
 use super::contraption::bodies::Form;
+use super::contraption::chain::{Chain, LENGTHS};
 use super::contraption::formed::{Formed, POINTS};
 use super::contraption::mics::{APART, FARTHEST, Mics, NEAREST, ROOMS};
 use super::contraption::presets::PLATE;
@@ -48,6 +49,7 @@ pub static SENSOR_COUNTS: [&str; 3] = ["none", "one", "two"];
 
 /// Whether the microphones stand about it.
 pub static MICS_ON: [&str; 2] = ["off", "on"];
+pub static CHAIN_ON: [&str; 2] = ["off", "on"];
 
 /// What pitch notes have: the sheet's own tones, or each its own.
 pub static PITCHES: [&str; 2] = ["free", "tuned"];
@@ -62,7 +64,7 @@ const P: Contraption = PLATE;
 const FORM: Formed = Formed::USUAL;
 const AIR: Mics = Mics::USUAL;
 
-static PLATE_PARAMS: [ParamInfo; 107] = [
+static PLATE_PARAMS: [ParamInfo; 113] = [
     lin("level", "Level", -36.0, 12.0, 0.0, Unit::Db),
     // (Both full in the middle: the dry sound fades out above it, the plate below it.)
     lin("mix", "Mix", 0.0, 100.0, 50.0, Unit::Percent),
@@ -175,6 +177,13 @@ static PLATE_PARAMS: [ParamInfo; 107] = [
     log("room_size", "Room Size", ROOMS[0], ROOMS[1], AIR.room, Unit::None),
     lin("room_reflections", "Room Reflections", 0.0, 1.0, AIR.reflections, Unit::None),
     lin("room_tone", "Room Tone", 0.0, 1.0, AIR.tone, Unit::None),
+    // A chain that lies on the cymbal and sizzles (see [`super::contraption::chain`]).
+    choice("chain", "Chain", &CHAIN_ON, 0),
+    lin("chain_turn", "Chain Round", -180.0, 180.0, Chain::NONE.turn, Unit::None),
+    lin("chain_length", "Chain Length", LENGTHS[0], LENGTHS[1], Chain::NONE.length, Unit::None),
+    lin("chain_links", "Chain Links", 0.0, 1.0, Chain::NONE.links, Unit::None),
+    lin("chain_weight", "Chain Weight", 0.0, 1.0, Chain::NONE.weight, Unit::None),
+    lin("chain_loose", "Chain Looseness", 0.0, 1.0, Chain::NONE.loose, Unit::None),
 ];
 /// The tracks whose notes are its kept knocks (what tg-plate and tg-workshop share).
 pub(super) const KNOCKED: [ParamInfo; KNOCKS.len()] = [
@@ -204,6 +213,7 @@ const CURVES: usize = 53;
 const REBOUND: usize = 87;
 const PULSED: usize = 89;
 const MICS: usize = 91;
+const CHAIN: usize = 107;
 /// Where the copies' lowest tone is before a note tunes it, Hz: amid what is played.
 const AMID: f64 = 220.0;
 /// The springs under a copy, N/m for each kilogram: it sways a few times a second.
@@ -292,6 +302,8 @@ fn contraption(v: impl Fn(usize) -> f32) -> Contraption {
         reflections: m(14),
         tone: m(15),
     };
+    let m = |i: usize| v(CHAIN + i);
+    c.chain = Chain { on: m(0) >= 0.5, turn: m(1), length: m(2), links: m(3), weight: m(4), loose: m(5) };
     for (i, s) in c.sensors.iter_mut().enumerate().take(pick(SENSORS)) {
         let at = SENSORS + 1 + 4 * i;
         *s = Sensor { at: Spot::on(0, v(at), v(at + 1)), smooth: v(at + 2), scale: v(at + 3) };

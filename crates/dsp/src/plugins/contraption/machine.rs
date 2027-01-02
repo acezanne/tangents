@@ -19,14 +19,15 @@
 use super::super::pop::{ENERGY, ceiling, model, pulse_share};
 use super::bank::{Bank, CHUNK, FADE, Pushes, SHAKEN, SOURCES};
 use super::bodies::{Form, GAP, Mode, Modes, Reach};
+use super::chain::{Chain, Links, bright, deep};
 use super::cymbal::{TABLE, on_it};
 use super::mics::{self, EARS, Ears, MICS, Mics, SEATS};
 use super::rebound::{Bounce, LASTS};
 use super::sway::Sway;
 use super::tied::{EACH, Frame, N, ROWS, Row, Tie, Voice, turning};
 use super::{
-    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, LIGHTEST, Notes, PICKUPS, SEEN, SPLIT,
-    Sense, Spot, TIPS, Way, place_of,
+    BODIES, Contraption, ContraptionReading, DAMPERS, EXCITER_NOTE, EXCITERS, Exciter, Hold, JOINTS, Kind, LIGHTEST, Notes, PICKUPS, RESTS, SEEN,
+    SPLIT, Sense, Spot, TIPS, Way, place_of,
 };
 use crate::biquad::{Biquad, FilterType};
 use std::f64::consts::TAU;
@@ -76,8 +77,9 @@ const QUIET: f32 = 1.0e-9;
 /// How soon the transducer's reading falls off, seconds.
 const SHAKE_FALLS: f64 = 0.1;
 
-/// The places kept read: the transducer, the exciters, the hand, the pickups, the dampers.
-const PLACES: usize = SOURCES + PICKUPS + DAMPERS;
+/// The places kept read: the transducer, the exciters, the hand, the pickups, the dampers, a chain's rests.
+const PLACES: usize = RESTED + RESTS;
+const RESTED: usize = SOURCES + PICKUPS + DAMPERS;
 
 #[derive(Default)]
 struct Place {
@@ -172,6 +174,12 @@ pub struct Machine {
     in_air: [[f32; CHUNK]; EARS],
     /// How long the blow lasts by which they are as loud as they are.
     struck: f64,
+    /// The chain as it hangs and as it is to, its links, and what else moves the metal under it (see
+    /// [`Machine::moved`]).
+    hung: Chain,
+    hang: Chain,
+    links: Links,
+    moved: [f32; CHUNK],
 }
 
 impl Default for Machine {
@@ -228,6 +236,10 @@ impl Machine {
             listened: 0,
             in_air: [[0.0; CHUNK]; EARS],
             struck: 0.0,
+            hung: Chain::NONE,
+            hang: Chain::NONE,
+            links: Links::new(),
+            moved: [0.0; CHUNK],
         };
         m.prepare(48_000.0);
         m
@@ -293,9 +305,23 @@ impl Machine {
         }
         // (Nor are its microphones, which may move as much: see [`Machine::listen`].)
         c.mics = Mics::USUAL;
+        // (Nor a chain.)
+        self.hang = std::mem::replace(&mut c.chain, Chain::NONE);
         if c != self.want {
             self.want = c;
             self.glide = (GLIDE / (SETTLE as f64 * self.dt)).round() as usize;
+        }
+    }
+
+    /// Whether a chain lies on it.
+    fn chained(&self) -> bool {
+        self.hung.on && self.round() && self.c.tuned.is_none()
+    }
+
+    /// What its copy in tune sounded like in the last chunk, `n` samples: the chain lies on that too.
+    pub fn moved(&mut self, n: usize, by: &[[f32; CHUNK]; PICKUPS]) {
+        if self.chained() {
+            self.moved = std::array::from_fn(|i| if i < n { (0.5 / HEARD) as f32 * (by[0][i] + by[1][i]) } else { 0.0 });
         }
     }
 
@@ -532,8 +558,12 @@ impl Machine {
             (c.pickups[1].at, c.pickups[1].sense == Sense::Air),
             (c.dampers[0].at, false),
             (c.dampers[1].at, false),
+            (Spot::NONE, false),
+            (Spot::NONE, false),
+            (Spot::NONE, false),
+            (Spot::NONE, false),
         ];
-        for (i, (at, patch)) in spots.into_iter().enumerate() {
+        for (i, (at, patch)) in spots.into_iter().enumerate().take(RESTED) {
             self.read_place(i, &at, patch);
         }
     }
@@ -666,12 +696,46 @@ impl Machine {
         }
     }
 
+    /// The chain is hung as it is to be: where it rests, and how the modes move it there.
+    fn hang(&mut self) {
+        let was = std::mem::replace(&mut self.hung, self.hang);
+        self.links.set(&self.hung, self.dt);
+        if !self.chained() {
+            self.links.rest();
+            if !was.on {
+                return;
+            }
+            (0..self.modes[0].list.len()).for_each(|i| {
+                let lane = self.from[0] + usize::from(self.modes[0].list[i].seat);
+                (0..RESTS).for_each(|r| self.bank.hang(lane, r, 0.0, 0.0));
+            });
+            return;
+        }
+        for (m, (w, _)) in self.modes[0].list.iter().zip(&self.rings[0]) {
+            self.bank.deep(self.from[0] + usize::from(m.seat), deep(*w) as f32);
+        }
+        let loud = f64::from(self.hung.loud());
+        for (r, at) in self.hung.rests(0).iter().enumerate() {
+            self.read_place(RESTED + r, at, false);
+            let at = &self.places[RESTED + r];
+            let mut gives = 0.0;
+            for (m, (w, _)) in self.modes[0].list.iter().zip(&self.rings[0]) {
+                // (What moves the chain is moved by it as much: or what that costs could not be reckoned up.)
+                let (by, deep) = (at.at(0, m) * f64::from(m.stands_for).sqrt() * bright(*w, loud), deep(*w));
+                gives += 0.5 * deep * by * by;
+                self.bank.hang(self.from[0] + usize::from(m.seat), r, (deep * by) as f32, by as f32);
+            }
+            self.links.gives[r] = gives as f32;
+        }
+    }
+
     /// Who pushes and who hears each mode, and how much, and the balance (see the module text).
     fn weigh(&mut self) {
         let c = self.c;
         for source in 0..SOURCES {
             self.weigh_source(source);
         }
+        self.hang();
         let senses: [Sense; PICKUPS] = std::array::from_fn(|p| c.pickups[p].sense);
         self.bank.go_over(senses);
         self.frame.was = if senses == self.frame.sense { self.frame.hear } else { [[0.0; N]; PICKUPS] };
@@ -1116,6 +1180,11 @@ impl Machine {
         if (self.want != self.c || self.forming()) && self.since >= SETTLE {
             self.build(false);
         }
+        if self.hang != self.hung && self.since >= SETTLE {
+            self.since = 0;
+            self.hang();
+            self.bank.go_on();
+        }
         self.since = self.since.saturating_add(n);
         self.listened = self.listened.saturating_add(n);
         // (Another head is another loudness.)
@@ -1129,8 +1198,11 @@ impl Machine {
         let shaken = self.shaken(n, input, &mut signal[SHAKEN]);
         let t = self.c.transducer.at;
         self.sway.run(n, t.body.filter(|_| self.seen.shake > 0.0).map(|b| (b, [t.x, t.y], self.seen.shake)));
-        if !shaken && self.at_rest() {
+        let moved = std::mem::replace(&mut self.moved, [0.0; CHUNK]);
+        if !shaken && self.at_rest() && moved.iter().all(|v| v.abs() < 1e-5) {
             self.arrive();
+            self.links.rest();
+            self.seen.chain = [0.0; RESTS];
             return;
         }
         // Each voice's strikes, and all of them together for the free modes.
@@ -1146,8 +1218,23 @@ impl Machine {
             }
         }
         let by = 1.0 / FADE as f32;
-        let (pushes, listens) = (Pushes { signal: &signal, on }, self.ears.on());
-        if listens {
+        let (chained, listens) = (self.chained(), self.ears.on());
+        let blows = if chained { self.links.blows(n) } else { [[0.0; CHUNK]; RESTS] };
+        let pushes = Pushes { signal: &signal, on, blows: blows.iter().flatten().any(|b| *b != 0.0).then_some(&blows) };
+        if chained {
+            let mut metal = [[0.0; CHUNK]; RESTS];
+            self.bank.run_hung(n, &pushes, out, &mut self.in_air, &mut metal);
+            self.frame.nearer();
+            let (c, seconds) = (self.hung, self.dt as f32 * n as f32);
+            // (What moves it from elsewhere gives its share too.)
+            let more = moved.iter().map(|v| v * v).sum::<f32>() / n.max(1) as f32 * self.forms[0].map_or(0.0, |f| f.mass as f32);
+            let left = self.links.take(&c, self.bank.lows() + more, seconds);
+            self.bank.hush(left);
+            self.links.spent(n, &blows, &metal);
+            metal.iter_mut().for_each(|at| at.iter_mut().zip(&moved).for_each(|(v, more)| *v += more));
+            self.links.go(&c, n, &metal, self.dt as f32);
+            self.seen.chain = self.links.seen();
+        } else if listens {
             self.bank.run_heard(n, &pushes, out, &mut self.in_air);
             self.frame.nearer();
         } else {
