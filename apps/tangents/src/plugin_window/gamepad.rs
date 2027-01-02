@@ -307,7 +307,7 @@ impl Window {
             col = col.push(row![snap, space().width(Length::Fill)]);
             let round = self.plate.bodies[0].kind == Kind::Cymbal;
             let plays = if round {
-                ["sticks: exciter 1 and 2 over the cymbal, as you see it", "l1 r1: strike, held: on the beat · l2 r2: rebound, further: roll"]
+                ["sticks: exciter 1 and 2 over the cymbal, as you see it", "l1 r1: strike, held: on the beat · l2 r2: roll, with l1 r1: rebound"]
             } else {
                 ["sticks: exciter 1 and 2 over the plate, as you see it", "l1 r1: set them off · l2 r2: smaller, bigger"]
             };

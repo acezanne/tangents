@@ -183,9 +183,9 @@ fn the_sticks_go_as_the_model_is_seen() {
     }
 }
 
-/// On a cymbal a trigger pulled a little is its exciter's rebound; pulled further alone it rolls, faster the
-/// further it is, each stroke kept, and the rebound is what it was. The bumper held, it is the rebound all the
-/// way. Let go, there is nothing to undo.
+/// On a cymbal a trigger pulled alone rolls, from early on and faster the further it is, each stroke kept, and the
+/// rebound is what it was. At rest, if not quite, it does nothing. The bumper held, it is the rebound. Let go,
+/// there is nothing to undo.
 #[test]
 fn on_a_cymbal_the_triggers_roll() {
     for insert in [false, true] {
@@ -198,12 +198,11 @@ fn on_a_cymbal_the_triggers_roll() {
         peak(&mut d, 4);
         let kept = |r: &Rig| r.a.events.body.notes.len();
         let none = kept(&r);
-        r.hold([0.0; 2], [0.0; 2], [0.18, 0.0], 30);
-        assert!(r.get(REBOUND[0]) > 0.05 && r.get(REBOUND[1]) == 0.25);
-        assert_eq!(kept(&r), none, "it only waits for a hit");
+        r.hold([0.0; 2], [0.0; 2], [0.02, 0.0], 30);
+        assert_eq!((kept(&r), REBOUND.map(|id| r.get(id))), (none, [0.0, 0.25]), "only its rest");
         assert!(peak(&mut d, 20) < 1e-5);
         let mut before = 0;
-        for pull in [0.3, 0.6, 1.0] {
+        for pull in [0.08, 0.5, 1.0] {
             let was = kept(&r);
             r.hold([0.0; 2], [0.0; 2], [pull, 0.0], 90);
             let strokes = kept(&r) - was;

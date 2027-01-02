@@ -314,9 +314,9 @@ mod pad {
         ticks(&mut w, &mut now, 2);
         let size = fake.value("size");
         let pull = |value| PadEvent::Trigger { pad: PAD.into(), side: Side::Left, value };
-        w.pad_feed(vec![pull(0.18)]);
+        w.pad_feed(vec![pull(0.02)]);
         ticks(&mut w, &mut now, 3);
-        assert!(fake.peak() < 1e-6 && fake.value("exciter1_rebound") > 0.05, "it waits");
+        assert!(fake.peak() < 1e-6 && fake.value("exciter1_rebound") == 0.0, "it rests");
         w.pad_feed(vec![pull(1.0)]);
         ticks(&mut w, &mut now, 3);
         assert!(fake.peak() > 1e-3, "it rolls");
@@ -328,6 +328,10 @@ mod pad {
         w.pad_feed(button(true));
         ticks(&mut w, &mut now, 2);
         assert!(w.pad_holds()[0]);
+        w.pad_feed(vec![pull(0.5)]);
+        ticks(&mut w, &mut now, 2);
+        assert!(fake.value("exciter1_rebound") > 0.05, "held, it is the rebound");
+        w.pad_feed(vec![pull(0.0)]);
         w.pad_feed(button(false));
         ticks(&mut w, &mut now, 2);
         assert!(!w.pad_holds()[0]);

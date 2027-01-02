@@ -23,9 +23,9 @@
 //!
 //! - a bumper strikes, and held it goes on striking on the device's `pulse`, which keeps the time itself (see
 //!   the rig's `hand::HELD`);
-//! - a trigger pulled alone past its first fifth is the fingers that keep the stick bouncing: a roll, in its own
+//! - a trigger pulled alone, from a twentieth of its way on, is the fingers that keep the stick bouncing: a roll, in its own
 //!   time and faster the further it is pulled, or on the song's lines if the device's `roll` says so (the device
-//!   keeps the time, see the rig's `hand::ROLL`). Pulled less, or with the bumper held, it is how hard the
+//!   keeps the time, see the rig's `hand::ROLL`). With the bumper held it is how hard the
 //!   exciter is pushed back down as it bounces: from what the panel's rebound says at rest to all the way,
 //!   always back with the trigger;
 //! - the touchpad pressed grabs it, which damps it until it is let go (snap back has its switch in the panel);
@@ -75,8 +75,8 @@ pub(crate) const TAP: f32 = 0.05;
 /// or a third).
 const BEND: f32 = 0.33;
 /// How far a trigger is pulled before its exciter rolls, and how far back before it stops.
-const ROLLS: f32 = 0.2;
-const STILLS: f32 = 0.16;
+const ROLLS: f32 = 0.05;
+const STILLS: f32 = 0.03;
 /// A beat this near after the last strike (of the time between two) is that strike, as the device has it.
 const SAME: f64 = 0.4;
 /// How far a trigger may be off its rest and do nothing.
@@ -279,7 +279,7 @@ pub(crate) fn over_plate([right, away]: [f32; 2], yaw: f32, shape: f32) -> [f32;
     [x * far, y * far]
 }
 
-/// How hard each exciter is rolled by its trigger (0: not), having been rolled `was`.
+/// How hard each exciter is rolled by its trigger, pulled so far (0: not), having been rolled `was`.
 pub(crate) fn rolled(triggers: [f32; EXCITERS], was: [f32; EXCITERS]) -> [f32; EXCITERS] {
     std::array::from_fn(|e| {
         let on = triggers[e] >= if was[e] > 0.0 { STILLS } else { ROLLS };
@@ -319,9 +319,10 @@ pub(crate) fn pushes(hub: &crate::controls::Hub, pad: &str, since: u64, tap: f32
         let push = plays.yaw.map_or([x, y], |yaw| over_plate([x, y], yaw, if round { 1.0 } else { plays.shape }));
         what.extend(ids.into_iter().zip(push).map(|(id, v)| (id, v * far)));
     }
-    let triggers = [Side::Left, Side::Right].map(|side| dead_zone(at(PadInput::Trigger { side }), TRIGGER_REST));
+    let pulled = [Side::Left, Side::Right].map(|side| at(PadInput::Trigger { side }));
+    let triggers = pulled.map(|v| dead_zone(v, TRIGGER_REST));
     let down = [PadButton::LeftShoulder, PadButton::RightShoulder].map(|button| at(PadInput::Button { button }) >= 0.5);
-    let rolls = if round { rolled(triggers, plays.rolls) } else { [0.0; EXCITERS] };
+    let rolls = if round { rolled(pulled, plays.rolls) } else { [0.0; EXCITERS] };
     if round {
         what.extend((0..EXCITERS).filter(|e| down[*e] || rolls[*e] == 0.0).map(|e| (REBOUND[e], triggers[e])));
     } else {
