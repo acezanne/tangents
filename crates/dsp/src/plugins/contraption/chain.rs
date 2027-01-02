@@ -242,7 +242,6 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::super::hand;
-    use crate::Plugin;
 
     /// The left of tg-plate struck once by hand as `with` has it, a block of 480 at a time, `each` setting more
     /// before each.
@@ -255,7 +254,9 @@ mod tests {
         for b in 0..(seconds * 100.0) as usize {
             assert!(each(b).iter().all(|(id, v)| p.set_param(id, *v)));
             if b == 2 {
-                [(hand::WITH, 1), (hand::HARD, 110), (hand::KNOCK, 1)].map(|(cc, v)| p.midi(0, [0xB0, cc, v]));
+                for (cc, v) in [(hand::WITH, 1), (hand::HARD, 110), (hand::KNOCK, 1)] {
+                    p.midi(0, [0xB0, cc, v]);
+                }
             }
             let mut io = vec![vec![0.0f32; 480]; 2];
             p.process(&mut io, 480);
