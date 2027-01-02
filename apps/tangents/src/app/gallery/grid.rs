@@ -13,6 +13,7 @@
 //! then, a backspace held a moment too long would be the welcome screen's "delete".
 
 use super::{ENTRY_GAP, GAP, Gallery, GalleryMsg, Message, Slot, Tangents, cells_first_of, entry, family_ground, first_heading, grid_cols, moved};
+use crate::app::project_bundle::BundleMsg;
 use crate::model::project::Listed;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::theme::{self, CAPTION, Ruled as _, TEXT_SM, Typeset as _};
@@ -55,6 +56,11 @@ pub fn find_msg(key: &Key, mods: Modifiers, picked: bool) -> Option<GalleryMsg> 
         Key::Character(c) if c == "f" && mods.command() => Some(GalleryMsg::Find(true)),
         _ => None,
     }
+}
+
+/// A button of the header with what it does (and its key) in a tooltip.
+fn tipped<'a>(b: button::Button<'a, Message>, tip: &'static str) -> Element<'a, Message> {
+    tooltip(b, container(text(tip).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4).into()
 }
 
 /// How far down to scroll so that `row` is in sight, now `at` with `h` showing: the least that
@@ -204,13 +210,15 @@ impl Tangents {
         let (glyph, tip) = if open { (Icon::Close, "close  esc") } else { (Icon::Search, "search  /") };
         let glass = button(container(icon(glyph, 15.0, theme::text_dim())).center(Length::Fill)).width(22).height(22).padding(0);
         let glass = glass.style(theme::icon_button(false)).on_press(g(GalleryMsg::Find(!open)));
-        let glass = tooltip(glass, container(text(tip).type_size(CAPTION)).padding([4, 8]).style(theme::popover), tooltip::Position::Top).gap(4);
+        let glass = tipped(glass, tip);
+        let import = button(container(icon(Icon::Import, 15.0, theme::text_dim())).center(Length::Fill)).width(22).height(22).padding(0);
+        let import = tipped(import.style(theme::icon_button(false)).on_press(Message::Bundle(BundleMsg::Import)), "import a project  .tgp");
         let name = row![
             text("your projects").type_size(TEXT_SM).font(theme::heading()).color(theme::text_dim()),
             text(n.to_string()).type_size(TEXT_SM).color(theme::text_faint())
         ]
         .spacing(8);
-        row![name, line, glass].spacing(12).height(HEAD_H).align_y(Alignment::Center).into()
+        row![name, line, row![import, glass].spacing(6)].spacing(12).height(HEAD_H).align_y(Alignment::Center).into()
     }
 
     /// Row `r` of the projects' cells.

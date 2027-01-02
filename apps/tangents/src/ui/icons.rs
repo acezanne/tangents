@@ -80,6 +80,8 @@ pub enum Icon {
     Record,
     /// Export: an arrow up out of a tray.
     Export,
+    /// Import: an arrow down into the tray.
+    Import,
     /// Notes from audio: a short waveform on the left, note dashes stepping up on the right.
     Extract,
     /// A waveform between two brackets: pick a loop from a file.
@@ -263,6 +265,11 @@ fn shape(icon: Icon) -> (Path, bool) {
             poly(b, &[(4.5, 13.5), (4.5, 19.0), (19.5, 19.0), (19.5, 13.5)]);
             poly(b, &[(12.0, 4.5), (12.0, 15.0)]);
             poly(b, &[(8.0, 8.5), (12.0, 4.5), (16.0, 8.5)]);
+        }
+        Icon::Import => {
+            poly(b, &[(4.5, 13.5), (4.5, 19.0), (19.5, 19.0), (19.5, 13.5)]);
+            poly(b, &[(12.0, 4.5), (12.0, 15.0)]);
+            poly(b, &[(8.0, 11.0), (12.0, 15.0), (16.0, 11.0)]);
         }
         Icon::LoopPick => {
             poly(b, &[(6.5, 5.0), (4.0, 5.0), (4.0, 19.0), (6.5, 19.0)]);

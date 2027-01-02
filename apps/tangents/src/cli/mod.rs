@@ -17,7 +17,9 @@ pub mod mcp;
 pub mod measure;
 
 use crate::app::agent::{self, Command, Reply, TrackKind2};
+use crate::bundle;
 use crate::model::project::{Listed, ProjectFile, Store};
+use crate::studio::Studio;
 use args::{Cli, Command as Cmd, Global, PatternCmd, PatternKind, ProjectCmd, SessionArg, SessionCmd, TrackCmd, TrackKindArg};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -421,6 +423,37 @@ fn project_cmd(p: &ProjectCmd, g: &Global, out: &mut dyn Write) -> Result<(), Fa
                 let _ = writeln!(out, "made {}", project_line(&v));
             }
         }
+        ProjectCmd::Export(a) => {
+            let m = find_project(&store, &a.project)?;
+            let with = bundle::Options { history: !a.no_history, trim: !a.no_trim, kits: !a.no_kits };
+            let ids = bundle::survey_saved(&store, &m.id)?.plugins;
+            // (A scan of the plugins here only when it plays any.)
+            let known = if ids.is_empty() { Vec::new() } else { Studio::new().map(|mut s| s.hosted_plugins(true).into_iter().chain(s.hosted_plugins(false)).collect()).unwrap_or_default() };
+            let plugins = bundle::named(&ids, &known);
+            let e = bundle::export(&store, &m.id, &a.out, with, plugins.clone(), &mut |_| true)?;
+            if g.json {
+                let v = json!({"out": e.file.display().to_string(), "bytes": e.bytes, "plugins": plugins, "notes": e.notes});
+                print_json(out, &v, g.compact);
+            } else {
+                let _ = writeln!(out, "exported {} ({})", e.file.display(), crate::history::size_text(e.bytes));
+                say_plugins(out, &plugins);
+                e.notes.iter().for_each(|n| drop(writeln!(out, "  {n}")));
+            }
+        }
+        ProjectCmd::Import { file } => {
+            if g.dry_run {
+                return Err(Fail::Usage("import has no dry run: it makes a new project and changes none".into()));
+            }
+            let i = bundle::import(&store, file, &mut |_| true)?;
+            if g.json {
+                print_json(out, &json!({"id": i.id, "name": i.name, "kits": i.kits, "plugins": i.plugins, "notes": i.notes}), g.compact);
+            } else {
+                let _ = writeln!(out, "imported {}  {}", i.id, i.name);
+                i.kits.iter().for_each(|k| drop(writeln!(out, "  added the kit {k}")));
+                say_plugins(out, &i.plugins);
+                i.notes.iter().for_each(|n| drop(writeln!(out, "  {n}")));
+            }
+        }
         ProjectCmd::Info(a) => {
             let m = find_project(&store, &a.project)?;
             let mut v = project_json(&store, &m);
@@ -571,6 +604,14 @@ fn session_cmd(c: &SessionCmd, g: &Global, out: &mut dyn Write) -> Result<(), Fa
     Ok(())
 }
 
+/// Says which third-party plugins a bundle needs.
+fn say_plugins(out: &mut dyn Write, plugins: &[bundle::Plugin]) {
+    if !plugins.is_empty() {
+        let names: Vec<&str> = plugins.iter().map(|p| p.name.as_str()).collect();
+        let _ = writeln!(out, "  it plays third-party plugins: without them it sounds different ({})", names.join(", "));
+    }
+}
+
 fn project_json(store: &Store, m: &ProjectFile) -> Value {
     let lock = crate::lock::holder(&store.dir(&m.id));
     json!({
@@ -625,11 +666,11 @@ fn screenshot(g: &Global, project: &str, to: &Path, size: Option<&str>, out: &mu
 }
 
 /// Which commands edit (their usage, and whether they write).
-const EDITS: &[&str] = &["pattern set", "tempo", "key", "bars", "swing", "track add", "undo", "redo", "project new", "project version"];
+const EDITS: &[&str] = &["pattern set", "tempo", "key", "bars", "swing", "track add", "undo", "redo", "project new", "project version", "project import"];
 
 /// Which commands write files without editing a project's document: exports, a session's
 /// arrangement, and a project's file made again from its history.
-const WRITES: &[&str] = &["bounce", "screenshot", "session unroll", "session export", "project recover"];
+const WRITES: &[&str] = &["bounce", "screenshot", "session unroll", "session export", "project recover", "project export"];
 
 /// Whether `command` writes files of its own (see [`WRITES`]).
 fn writes_files(command: &str) -> bool {

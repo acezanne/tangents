@@ -157,6 +157,14 @@ impl Tangents {
             AudioMsg::Hover(on) => self.drop_hover = on,
             AudioMsg::Dropped(path) => {
                 self.drop_hover = false;
+                // A project someone exported comes in beside the others, wherever it is dropped.
+                if crate::bundle::is_bundle(&path) {
+                    if self.room.open {
+                        self.report(Err("drop a project on the welcome screen, not in the piano room".into()));
+                        return Task::none();
+                    }
+                    return self.bundle_msg(super::project_bundle::BundleMsg::Files(vec![path]));
+                }
                 // Dropped on the piano room: a MIDI file plays on its piano (see `piano_room`).
                 if self.room.open {
                     self.room_drop(&path);

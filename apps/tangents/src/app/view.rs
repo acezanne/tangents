@@ -49,7 +49,7 @@ const ADD_MENU_W: f32 = 264.0;
 pub const NAME_ID: &str = "tangents-name";
 
 /// A dialog's window-dragging band: the window's top, short of the dialog's 48-point inset.
-const MODAL_DRAG_H: f32 = 44.0;
+pub(super) const MODAL_DRAG_H: f32 = 44.0;
 
 /// An empty area, `w` by `h`, that a press on moves the window (it has no title bar of its own:
 /// see `view`). Laid under the content, it takes only presses nothing above it took.
@@ -150,6 +150,10 @@ impl Tangents {
             dialog = true;
         }
         if let Some(d) = self.bring_dialog() {
+            layers = layers.push(d);
+            dialog = true;
+        }
+        if let Some(d) = self.bundle_dialog() {
             layers = layers.push(d);
             dialog = true;
         }

@@ -507,6 +507,7 @@ impl Tangents {
         row![
             a("new project", Message::NewProject),
             a("new version", Message::CopyProject(self.projects.meta.id.clone())),
+            a("export…", Message::Bundle(super::project_bundle::BundleMsg::Ask(self.projects.meta.id.clone()))),
             a("show in finder", p(PanelMsg::RevealProject)),
             a("all projects…", Message::Gallery(super::gallery::GalleryMsg::Home)),
         ]
